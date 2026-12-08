@@ -1,6 +1,6 @@
 # Service resource admission contract
 
-Owner: `airk-kernel::service_resources` ([source](../service_resources.rs)). The project supervisor calls it from its single admission actor. [Service resources](../../../../docs/service-resources.md) describes the presets, overrides and observations.
+Owner: `airk-kernel::service_resources` ([source](../service_resources.rs)). The project supervisor calls it from its single admission actor. [Service resources](../../../../docs/architecture/service/service-resources.md) describes the presets, overrides and observations.
 
 ## Reservations
 
@@ -33,7 +33,7 @@ The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware re
 
 ## Cap refusal message
 
-**Contract decision (user decision, 6 December 2026).** The supervisor reports a full cap as `ConnectionSetupPending::ResidentCap { resident_limit }`, only when admission's wait reason is `resident_capacity`. A refusal caused by memory budget, pressure or policy stays `ResidentCapacity`. Both carry the code `project_capacity_busy`. The text comes from one Rust function, `airk_core::service_resources::resident_capacity_message`. For a cap, the MCP scoped setup-failure envelope adds the advisory `error.message` and `error.resident_limit`. Its code, `retryable`, `retry_after_ms` and `fresh_brokerage_required` are unchanged, so retry decisions do not change. VS Code, Admin and the CLI show the bare code until 1.9.x ([known issue](../../../../docs/Workbench-v2/known-issues.md)). The bundled Help topic "Recover from an error" explains the caps in the same words.
+**Contract decision (user decision, 6 December 2026).** The supervisor reports a full cap as `ConnectionSetupPending::ResidentCap { resident_limit }`, only when admission's wait reason is `resident_capacity`. A refusal caused by memory budget, pressure or policy stays `ResidentCapacity`. Both carry the code `project_capacity_busy`. The text comes from one Rust function, `airk_core::service_resources::resident_capacity_message`. For a cap, the MCP scoped setup-failure envelope adds the advisory `error.message` and `error.resident_limit`. Its code, `retryable`, `retry_after_ms` and `fresh_brokerage_required` are unchanged, so retry decisions do not change. VS Code, Admin and the CLI show the bare code until 1.9.x ([known issue](../../../../docs/campaigns/workbench-v2/known-issues.md)). The bundled Help topic "Recover from an error" explains the caps in the same words.
 
 ## Safety properties
 

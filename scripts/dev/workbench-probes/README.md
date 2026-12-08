@@ -74,7 +74,7 @@ diagnostics on stderr. It reuses the descendant fixture for the guarded Stop cas
 
 One user click per test prompt and a recorded paid-batch ceiling apply to any
 model-backed rerun. Use the
-[probe matrix](../../../docs/Workbench-v2/phase0/client-matrix.md) for the
+[probe matrix](../../../docs/campaigns/workbench-v2/phase0/client-matrix.md) for the
 client arguments, effective routes and observed results.
 
 ## Workbench lifecycle fixtures

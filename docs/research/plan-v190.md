@@ -27,7 +27,7 @@ and earlier tested payload identities independent from this numeric working
 version. The original P0b 1.9.0 checkpoint remains dated history; this decision
 does not authorize CI dispatch or publication.
 
-P3 implementation decisions are captured in [ADR 002](../decisions/002-projects-indexes-and-query-scope.md), [ADR 003](../decisions/003-dated-saved-source-verification.md) and the executable [design contract pack](contracts-v190/README.md). These settle selector names, grants, persistent policy ownership, registry-12 upgrade stages, bounded receipt semantics and profile-family inputs. They enable no new runtime behavior. Enabled verification uses explicit resolved budgets; P4 local measurements and qualification limits are recorded in the ledger.
+P3 implementation decisions are captured in [ADR 002](../architecture/decisions/002-projects-indexes-and-query-scope.md), [ADR 003](../architecture/decisions/003-dated-saved-source-verification.md) and the executable [design contract pack](contracts-v190/README.md). These settle selector names, grants, persistent policy ownership, registry-12 upgrade stages, bounded receipt semantics and profile-family inputs. They enable no new runtime behavior. Enabled verification uses explicit resolved budgets; P4 local measurements and qualification limits are recorded in the ledger.
 
 **P4 maintainer decision:** Report is the default for evidence reads and completed
 response-level plans. This is a user-requested change from the earlier Off design;
@@ -60,12 +60,12 @@ The [1 November MCP investigation](../history/mcp-recommendations.md) is supplem
 evidence; its implementation backlog is reconciled below rather than treated as
 a competing delivery plan.
 
-The [3 November audit](../issue-analysis/audit-report.md) and
-[open-issue analysis](../issue-analysis/open-issue-analysis.md) add dated
+The [3 November audit](../history/issue-analysis/audit-report.md) and
+[open-issue analysis](../history/issue-analysis/open-issue-analysis.md) add dated
 operational evidence. Their assessment and implementation boundaries are woven
 into [the remaining-phase remediation sequence](#operational-research-and-remaining-phase-sequence).
 
-The [Shark Tank remediation draft](../reviews/shark-tank-todos.md), also dated
+The [Shark Tank remediation draft](../history/reviews/shark-tank-todos.md), also dated
 3 November and based on 1.8.7, supplies additional qualification proposals.
 The [selective integration below](#selective-shark-tank-remediation) adopts useful
 items within the remaining phases and records exclusions; its separate milestones
@@ -375,7 +375,7 @@ development uses isolated
 source/runtime test environments with exact commit/payload identities. Withhold
 distribution of installable candidates until the chosen release gate. If changed
 VSIXs must be distributed earlier, revisit the version schedule: existing
-[versioning policy](../versioning.md) requires a new unused numeric patch for each
+[versioning policy](../development/versioning.md) requires a new unused numeric patch for each
 changed distributed candidate, not different bytes labeled 1.9.0. Never relabel
 tested binaries or weaken the existing same-version replacement protection.
 
@@ -962,7 +962,7 @@ resource thresholds before candidate runs; keep held-out queries out of tuning.
 - Keep connection scope distinct from a request filter. Apply the enforced
   intersection centrally, including explicit paths, locators and follow-up reads;
   prevent UI selection or relationship expansion from bypassing it.
-- Keep ownership per [architecture](../architecture.md): Core contracts, Ingest
+- Keep ownership per [architecture](../architecture/architecture.md): Core contracts, Ingest
   adapter policy, Store objects/registry/publication, Kernel selection/budgets,
   CLI process/transport adapters and extension review/presentation. Use existing
   jobs, receipts, leases and quotas; introduce no parallel index authority.
@@ -981,7 +981,7 @@ schemas, help, errors and acceptance fixtures.
 
 X0 must produce **ADR 002: Projects, indexes and many-to-many query scope**;
 V0 must produce **ADR 003: dated saved-source verification** under
-`docs/decisions/`, following the existing ADR format. Include alternatives,
+`docs/architecture/decisions/`, following the existing ADR format. Include alternatives,
 invariants, migration/compatibility and consequences. These are required future
 decision records, not approvals invented by this planning edit.
 
@@ -1109,7 +1109,7 @@ direct CLI cannot bypass that requirement. Do not relax managed activation rules
 for intermediate same-version development builds.
 
 The 1.9.0 extension must add **1.9** to supported forward runtime lines and stage
-upgrades from supported older installs according to [versioning](../versioning.md).
+upgrades from supported older installs according to [versioning](../development/versioning.md).
 After the Project registry migration, 1.9→1.8 is a blocked ordinary downgrade;
 a matching older extension alone cannot make the newer database readable. Only
 the reviewed U-stage recovery boundary permits restoring a compatible backup
@@ -1160,7 +1160,7 @@ and setup copy, synchronized with native help.
 | Q0 | All current behavior/version surfaces above, dated release evidence, unresolved qualification and explicitly deferred features |
 
 Names without paths refer to the corresponding files under `docs/`; ADR and new
-release-record paths are future deliverables. Update `docs/architecture.md` when
+release-record paths are future deliverables. Update `docs/architecture/architecture.md` when
 component responsibilities change, preserving dependency direction.
 
 ### Risk register
@@ -1221,7 +1221,7 @@ associated tests were read, not executed as a new runtime qualification:
   requested revision and known hash against retained indexed identity and bind
   representation validators. They do not compare the current on-disk file.
 - [Coverage](../../crates/airk-kernel/src/coverage.rs) and its
-  [documented contract](../index-coverage.md) already compare full source hashes,
+  [documented contract](../product/indexing/index-coverage.md) already compare full source hashes,
   account for extraction/version/root binding, and reject invalid comparisons.
   A workspace inventory is broader and more expensive than checking just the
   returned references. Its cached measurement is not a fresh per-result receipt.

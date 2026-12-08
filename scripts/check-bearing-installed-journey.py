@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Verify one serial Claude Code Read witness. See docs/Bearing/installed-journey.md."""
+"""Verify one serial Claude Code Read witness. See docs/history/campaigns/bearing/installed-journey.md."""
 
 import argparse
 import hashlib

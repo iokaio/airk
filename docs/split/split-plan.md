@@ -51,8 +51,8 @@ as U27, and two new front-end packages (§10); revision 1's statement that no
 new crate is needed no longer fits the lightweight `airkctl` boundary.
 
 Dependency direction and the single resident service in
-[architecture](../architecture.md) stay in force. Contract, deletion and review
-rules in [the simplification plan](../simplify-plan.md) apply to every step
+[architecture](../architecture/architecture.md) stay in force. Contract, deletion and review
+rules in [the simplification plan](../history/campaigns/simplify/simplify-plan.md) apply to every step
 here. Simplification work that touches a split-owned component is folded into
 the split's phases (U35); this plan starts no unrelated simplification
 milestone.
@@ -129,11 +129,11 @@ These came from the user's request and answers. They are not agent choices.
 | U62 | (11 November) At Phase 8 the full qualification workflow and the local T3 ladder run once per host on frozen inputs without asking, with reruns under U52. |
 | U63 | (11 November) At the start of Phase 8 the agent sets version 1.9.0 in every manifest, lockfile and versioned document, and writes the 1.9.0 release notes and Marketplace text, so qualification runs on the release version and the branch is ready for the user's PR. |
 | U64 | (11 November) The Neo checkout is `~/code/airk`. Its connection details stay in the git-ignored `artifacts/v190/neo-connection.local.json`, never in tracked files. |
-| U65 | (11 November) The Neo holds AIRK's own signing keychain `~/Library/Keychains/airk-signing.keychain-db` with the `notarytool` profile `airk-notary` ([native signing](../native-signing.md)), so split-branch macOS arm64 builds are signed, notarized, stapled and Gatekeeper-checked there. |
+| U65 | (11 November) The Neo holds AIRK's own signing keychain `~/Library/Keychains/airk-signing.keychain-db` with the `notarytool` profile `airk-notary` ([native signing](../development/native-signing.md)), so split-branch macOS arm64 builds are signed, notarized, stapled and Gatekeeper-checked there. |
 | U66 | (11 November) No Intel Mac evidence is produced before the user's PR. macOS x64 signing and qualification run in hosted CI on `main` after the user merges; until then no x64 macOS claim is made. |
 | U67 | (11 November) When work is blocked on the user (OS trust dialog, a U55 high or critical finding, a new decision), the agent sends a push notification, records the blocker in the task ledger and continues independent work. |
 | U68 | (11 November) The Neo's existing checkout `~/code/airk` (clean, on `feat/finetuning`) is switched to `feat/split` for split work. No uncommitted work may be discarded; a dirty checkout stops the batch. |
-| U69 | (11 November) Over SSH the Neo's login keychain is locked. The user creates an owner-only password file once at `~/.airk-signing/keychain-pass` (mode 600) on the Neo. Each signing batch unlocks the login keychain with it, reads the `airk-signing-keychain-password` item there into memory to unlock `airk-signing.keychain-db` (as [native signing](../native-signing.md) documents), signs and notarizes with `--keychain-profile airk-notary` and that keychain, and locks both keychains again, including after a failure. The password never enters the repository, logs or receipts. |
+| U69 | (11 November) Over SSH the Neo's login keychain is locked. The user creates an owner-only password file once at `~/.airk-signing/keychain-pass` (mode 600) on the Neo. Each signing batch unlocks the login keychain with it, reads the `airk-signing-keychain-password` item there into memory to unlock `airk-signing.keychain-db` (as [native signing](../development/native-signing.md) documents), signs and notarizes with `--keychain-profile airk-notary` and that keychain, and locks both keychains again, including after a failure. The password never enters the repository, logs or receipts. |
 | U70 | (11 November) This machine has no code-signing certificate, and the repository signs locally only with a certificate thumbprint. Local Windows signing therefore installs the pinned Microsoft Trusted Signing client outside the repository and any AIRK root, and adds a local adapter to `scripts/sign-native.py`: `signtool /dlib` with the same account and certificate profile as CI and the Azure CLI credential, verified with the existing publisher policy. The hosted signing path and its guards are unchanged; local receipts stay distinct from hosted provenance. |
 | U71 | (11 November) Simplification D4 is resolved for two untracked harnesses: the receipt runner (`artifacts/one-process/runner.py`) and golden capture (`artifacts/one-process/golden/capture.py`) are copied into committed scripts under `scripts/dev/`, and reviewed, normalized CLI goldens are committed under `fixtures/cli-golden/` with no absolute paths or user names. The `artifacts/` originals stay untouched. |
 | U72 | (11 November) Amends §9.3 "no old binary is executed" for one case: an old macOS SMAppService login agent is unregistered by running only `runtime mac-login --action unregister` from the old installed binary, and only when its code signature and digest match its install receipt. Otherwise the agent is left and reported. No other old binary runs. |
@@ -371,7 +371,7 @@ exact-pair requirement or approve an unspecified version range.
 ### 4.3 Process model after the split
 
 Exactly one `airk` stays resident per user: the service. This replaces the
-list in [process ownership](../process-model.md).
+list in [process ownership](../architecture/process-model.md).
 
 | Process | Lifetime |
 |---|---|
@@ -436,7 +436,7 @@ admin API share management handlers; all evidence surfaces share canonical
 read handlers. Keep exhaustive per-plane enums and a reviewed operation table
 for catalog completeness, authorization and conformance applicability.
 
-Preserve the metadata/evidence separation in [architecture](../architecture.md):
+Preserve the metadata/evidence separation in [architecture](../architecture/architecture.md):
 the metadata actor never opens project indexes, and evidence never queues
 behind it. Browser search does not become a management request internally.
 Workbench keeps one admitted lifetime through composed reads. Collection,
@@ -671,8 +671,8 @@ browsers there warn until the user provisions trust. Each browser is
 qualified separately.
 
 **Documents that change with O3:** the statements in
-[architecture](../architecture.md) and the
-[local HTTPS API](../local-http-api.md) that HTTP exposes no lifecycle or
+[architecture](../architecture/architecture.md) and the
+[local HTTPS API](../product/interfaces/local-http-api.md) that HTTP exposes no lifecycle or
 index-management commands and that browser origins are refused.
 
 ### 7.3 Pages in the first release
@@ -1303,13 +1303,13 @@ packager being tested.
 ### 10.6 Documentation
 
 Updated with the change that makes each statement true, not before:
-[architecture](../architecture.md), [process ownership](../process-model.md),
-[local HTTPS API](../local-http-api.md),
-[installation](../service-installation.md),
-[replacement policy](../upgrade-rebuild-fallback.md),
-[agent setup](../agent-integration.md), [headless use](../headless-cli.md),
-the CLI guide and generated reference, [extension](../vscode-extension.md),
-[read parity](../read-interface-parity.md), [versioning](../versioning.md),
+[architecture](../architecture/architecture.md), [process ownership](../architecture/process-model.md),
+[local HTTPS API](../product/interfaces/local-http-api.md),
+[installation](../product/setup/service-installation.md),
+[replacement policy](../product/setup/upgrade-rebuild-fallback.md),
+[agent setup](../product/setup/agent-integration.md), [headless use](../headless-cli.md),
+the CLI guide and generated reference, [extension](../product/setup/vscode-extension.md),
+[read parity](../product/interfaces/read-interface-parity.md), [versioning](../development/versioning.md),
 the README, the documentation index, release notes and the Marketplace
 description. The extension README carries the service download link and
 install steps (U59) in the same change that removes the extension's install
@@ -1377,7 +1377,7 @@ version or source identity.
 
 Find defects with the cheapest check that can expose them. Record exact
 selections, non-zero selected-test counts, input identities and receipts in
-the [task ledger](../simplify/one-process-ledger.md). Mocks establish
+the [task ledger](../history/campaigns/simplify/one-process-ledger.md). Mocks establish
 decision behavior, not installation or signed artifacts.
 
 | Gate | Required observations |
@@ -1518,13 +1518,13 @@ plan JSON gains additive `takeover`/`set_aside` keys.
 |---|---|
 | Native CLI and roles | `crates/airk-cli/src/main.rs`, `tools.rs`, `process_roles.rs`, `session_commands.rs`, `session_protocol.rs` |
 | Local IPC and clients | `crates/airk-cli/src/local_ipc.rs`, `local_ipc_windows.rs`, `local_ipc_unix.rs`, `service_ipc.rs`, `project_client.rs`, `client_requests.rs`, `service_frontend.rs`; `crates/airk-core/src/service.rs` |
-| HTTPS | `crates/airk-cli/src/http_gateway.rs`, `http_endpoint.rs`, `service_runtime/http.rs`; `crates/airk-mcp/src/remote/http.rs`; [local HTTPS API](../local-http-api.md) |
-| Installation | [Installation guide](../service-installation.md), [layout contract](../../crates/airk-host/src/install_layout/CONTRACT.md), [file contract](../../crates/airk-host/src/install_files/CONTRACT.md), `crates/airk-cli/src/runtime_install/replacement.rs`, `standalone_setup.rs`, `user_paths.rs`, `service_manager.rs` |
-| Packaging and signing | `installers/`, `scripts/package-standalone-*.py`, `standalone-installer-contract.py`, `build-service-runtime.py`, `sign-native.py`; [signing contract](../native-signing.md), [release verification](../release-verification.md) |
+| HTTPS | `crates/airk-cli/src/http_gateway.rs`, `http_endpoint.rs`, `service_runtime/http.rs`; `crates/airk-mcp/src/remote/http.rs`; [local HTTPS API](../product/interfaces/local-http-api.md) |
+| Installation | [Installation guide](../product/setup/service-installation.md), [layout contract](../../crates/airk-host/src/install_layout/CONTRACT.md), [file contract](../../crates/airk-host/src/install_files/CONTRACT.md), `crates/airk-cli/src/runtime_install/replacement.rs`, `standalone_setup.rs`, `user_paths.rs`, `service_manager.rs` |
+| Packaging and signing | `installers/`, `scripts/package-standalone-*.py`, `standalone-installer-contract.py`, `build-service-runtime.py`, `sign-native.py`; [signing contract](../development/native-signing.md), [release verification](../product/setup/release-verification.md) |
 | Extension | `packages/vscode/src/serviceExtension.ts`, `serviceBootstrap.ts`, `nativeSession.ts`, `serviceClient.ts`, `explorerEvidence.ts`, `explorerContracts.ts`, `agentConfigHealth.ts`, `agentMigration.ts`; `packages/vscode/scripts/build-explorer.cjs` |
 | Release and site | `.github/workflows/github-release.yml`, `extension-release.yml`, `downloads.yml`; `scripts/github-release.py`, `build-downloads.py`, `verify-published-release.py`; `site/` |
-| CI selection, identity and local building | `.github/workflows/ci.yml`, `.github/workflows/qualification.yml`, `.github/workflows/release-tag.yml`; `scripts/ci-plan.py`, `scripts/ci-runtime.py`, `scripts/ci-candidates.py`, `scripts/ci-local.ps1`; [CI and builds](../ci-and-builds.md), [contributor checks](../../CONTRIBUTING.md); proposed local entry points in §10.5.1 |
-| Governing documents | [Architecture](../architecture.md), [simplification plan](../simplify-plan.md), [process ownership](../process-model.md), [replacement policy](../upgrade-rebuild-fallback.md), [agent setup](../agent-integration.md), [read parity](../read-interface-parity.md), [installer stop record](../research/installer-stop-2026-11-09.md) |
+| CI selection, identity and local building | `.github/workflows/ci.yml`, `.github/workflows/qualification.yml`, `.github/workflows/release-tag.yml`; `scripts/ci-plan.py`, `scripts/ci-runtime.py`, `scripts/ci-candidates.py`, `scripts/ci-local.ps1`; [CI and builds](../development/ci-and-builds.md), [contributor checks](../../CONTRIBUTING.md); proposed local entry points in §10.5.1 |
+| Governing documents | [Architecture](../architecture/architecture.md), [simplification plan](../history/campaigns/simplify/simplify-plan.md), [process ownership](../architecture/process-model.md), [replacement policy](../product/setup/upgrade-rebuild-fallback.md), [agent setup](../product/setup/agent-integration.md), [read parity](../product/interfaces/read-interface-parity.md), [installer stop record](../research/installer-stop-2026-11-09.md) |
 
 These are source-review starting points, not claims that tests, installers or
 signatures have passed for the split. This planning change runs documentation

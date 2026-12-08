@@ -24,7 +24,7 @@ AIRK 1.9 is the first release of AIRK Workbench v2. It is ready for daily use. W
 - **Agent scope.** Agents connected through MCP need a configured scope or folder default. Commands you run yourself use the index that covers your current folder.
 - **Removing your data.** To delete AIRK's data when uninstalling, choose **Remove everything**, or pass both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to a silent uninstall.
 
-The full list is in the [known issues](../Workbench-v2/known-issues.md).
+The full list is in the [known issues](../campaigns/workbench-v2/known-issues.md).
 
 ## What's next
 

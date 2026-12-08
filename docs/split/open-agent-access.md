@@ -5,7 +5,7 @@
 > `airk agents connect --scope`), else the workspace default of the client's
 > open folder, and MCP offers no `list_scopes` and no scope arguments. The CLI
 > keeps per-call `--index`, `--set` and `--workspace`. See
-> [agent integration](../agent-integration.md).
+> [agent integration](../product/setup/agent-integration.md).
 >
 > **Superseded in part by U110 (user decision, 15 November 2026).** `/mcp` now
 > takes no token: the gateway strips and ignores any `Authorization` header
@@ -20,7 +20,7 @@
 > the URL and `X-AIRK-Response-Mode`; `agents default` and `--open` no longer
 > matter for agents. Still current from this document: id/name resolution,
 > descriptions, whole-index reads, set expansion and `limit_per_index`. See
-> [agent integration](../agent-integration.md) and split-plan §2.1 U110.
+> [agent integration](../product/setup/agent-integration.md) and split-plan §2.1 U110.
 
 Status: written 13 November 2026 from a read-only source trace of `feat/split`
 (after `6fc3d356`). Decisions: split-plan §2.1 U104 (items 3-5), U105, U106.

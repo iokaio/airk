@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `locate_folder`: from any absolute path to the index whose source folder
-//! contains it (`docs/arbiter/back-to-rust.md` Phase 2 step 2.1). Pure: the
+//! contains it (`docs/history/campaigns/arbiter/back-to-rust.md` Phase 2 step 2.1). Pure: the
 //! service supplies the indexes' canonical source folders and, for a Git
 //! worktree, the text of the worktree's `.git` file. "Not indexed" is an
 //! ordinary answer. Contract: `CONTRACT.md` decision A6.

@@ -2,7 +2,7 @@
 """Run one acting agent on one task, with or without Gather Context, and record what it cost.
 
 Evaluation tooling for the cost comparison of 27 November 2026 (plan
-``docs/arbiter/retrieval-strategy-combined.md``, "Strategy from 27 November
+``docs/history/campaigns/arbiter/retrieval-strategy-combined.md``, "Strategy from 27 November
 2026"). The result of that comparison is the percentage lower model cost
 with the tool, guarded by a result that is no less correct.
 
@@ -525,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
     for path in args.guidance_file:
         # A client loads project guidance at session start only in a folder it trusts, and a session
         # folder made for a run is never one. This places the same text before the task, in the form the
-        # client uses, as a stated stand-in (docs/arbiter/agent-needs-sessions.md, section 11.4).
+        # client uses, as a stated stand-in (docs/history/campaigns/arbiter/agent-needs-sessions.md, section 11.4).
         text = path.resolve(strict=True).read_text(encoding="utf-8-sig")
         guidance.append({"name": path.name, "bytes": len(text.encode("utf-8")), "sha256": common.sha256_file(path.resolve())})
         prompt = "\n".join(["<system-reminder>",

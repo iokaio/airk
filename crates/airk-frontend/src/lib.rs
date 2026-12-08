@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The frontend part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).
+//! The frontend part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).
 extern crate self as airk_frontend;
 pub(crate) use airk_host::cli_io;
 pub(crate) use airk_host::project_protocol;

@@ -3,7 +3,7 @@
 Core owns the inert request/result types and pure decisions in
 `combined_reads.rs` and this directory. Native admission, transport lifetime,
 catalog expansion and active caller state remain with their service/client
-owners. See [combined reads](../../../../docs/combined-reads.md) for the full
+owners. See [combined reads](../../../../docs/product/interfaces/combined-reads.md) for the full
 result, provenance, budget and delivery contract.
 
 ## Member execution time

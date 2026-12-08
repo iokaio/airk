@@ -1,0 +1,60 @@
+# Bearing subscription and CLI dispatch
+
+Use this procedure when Opus is ready to dispatch one Bearing packet to Codex, Copilot, Grok or the Claude worker through Orca. The budget is the existing Claude, Codex, Copilot and Grok plan allowances of one human account holder. On 29 November 2026 the user changed the spending rules, as follows:
+
+| Seat | Paid usage allowed | Notes |
+| --- | --- | --- |
+| Codex | Yes | Seat work may draw on purchased credits and automatic reload within the user’s ChatGPT settings. |
+| Claude (coordinator and worker) | Yes | Seat work may use purchased credits and auto-reload if needed. |
+| Copilot | No | Included usage only; overage stays off. |
+| Grok | No | Included usage only; overage stays off. |
+
+Paid **actor and judge tests** (release studies and the post-completion Haiku benchmark) draw on a separate **$300 Bearing study budget**. The ledger records each study’s spend. Seat spend does not count against the $300. Opus owns the [work queue and packet template](parallel-execution.md). A successful login establishes the authentication route. Remaining capacity, model entitlement, paid overage settings and data-transfer authorization are separate checks.
+
+## Check once per launch environment
+
+A seat is ready when every check that names it has passed. Until then dispatch nothing to that seat; record the unmet check and keep the ready seats working. Bundle any genuinely missing account confirmations into one question to the user.
+
+1. **Identity and launchers.** Verify the active Windows human, token SID, default owner and session through the [checked Windows procedure](../../../../CONTRIBUTING.md#checked-windows-execution). Resolve the actual Orca, Claude, Codex, Copilot and Grok launchers. For an npm distribution, inspect the official package manifest and launcher and resolve its native executable. Record absolute binary path, version and hash, working directory and approved state/output roots. Recheck when a binary, account, setting, environment or working scope changes. Use the human’s existing logins. Keep alternate profiles, copied tokens and service accounts out of this path.
+2. **Claude, the coordinator seat.** Verify the active session is Claude Code on `claude-opus-5-5`. From the session’s effective environment run `claude auth status` and parse its JSON. Require a successful exit, a logged-in Claude.ai subscription and the first-party provider. Check environment override **names and presence only**, including `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, external base URLs, cloud-provider selectors and federation profiles. Check the effective provider and applicable settings for an API key helper or gateway. An ambiguous credential or provider route stops the plan, because this seat integrates everything. The Claude worker is a second Claude Code process on the same login and model; repeat these checks from its worktree. [Authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence) · [CLI status fields](https://code.claude.com/docs/en/cli-reference)
+3. **Codex.** Check `codex login status` in the worker’s launch context and require ChatGPT authentication in the intended subscription workspace. Confirm `gpt-6.2-sol` appears in `codex debug models`. Check included allowance and reset in the actual usage view. Purchased credit balances can be spent automatically after the included limit, even when automatic purchases are off. Stop before drawing on a paid balance. Keep API billing, credit purchases, paid resets and automatic reload outside this assignment. [Codex plan access](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) · [Codex credits and automatic reload](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-plus-pro)
+4. **Copilot.** Require the Copilot CLI’s own stored login for this human and GitHub-hosted models. Check names and presence only of `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN`, which override the stored login, and of `COPILOT_PROVIDER_*`, `COPILOT_PROVIDERS_CONFIG`, a saved `providers.json` and `COPILOT_OFFLINE`, which route requests to a bring-your-own model. Confirm `claude-sonnet-5.5` is offered in `/model`. `copilot help environment`, `copilot help providers` and `copilot help billing` own the details.
+5. **Grok.** Run `grok models`. Require a grok.com login and `grok-4.7` in the list. Check names and presence only of `GROK_DEPLOYMENT_KEY`, and check `~/.grok/config.toml` for custom model, API key or auth-provider entries that would route requests away from the subscription. `grok inspect` shows the configuration Grok discovers for a directory.
+6. **Paid-usage policy per seat.** For Copilot and Grok, confirm that the account’s paid usage, extra usage or overage setting is disabled. For Codex and Claude, confirm that the account follows the user’s recorded allowance (purchased credits and reload permitted for seat work). Record which setting was observed. Use an authorized account usage/settings observation, or the user’s scoped confirmation if the setting is invisible. Record the account alias, evidence type and time without secrets. Reuse that confirmation until the account or policy changes or a contrary billing signal appears. Subscription sign-in also applies to personal noninteractive runs; a Console or API key selects a different billing route. [Anthropic’s noninteractive billing FAQ](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) · [Paid usage controls](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)
+7. **Data transfer.** A worker reads its whole worktree. Find the authorization recorded in the [current assignment](../../../campaigns/agent-current-work.md) for that seat’s provider to receive this repository’s tracked source and the packet’s task material. Without one, the seat stays idle and the missing authorization goes to the user. Keep private held-out labels and private study material outside every worker’s worktree.
+8. **Worker boundaries.** Each harness has its own tools, hooks, MCP servers and sandbox. Review which hooks and integrations would run before sending a packet. On a bounded preflight in the worker’s worktree, verify the worker’s process owner SID and session, and have it write one probe file whose owner you audit. A Codex shell that defaults to a sandbox identity uses the verified human execution path. Reject alternate credentials and unverified tool writers. If identity, output ownership, material scope or billing cannot be preserved for a seat, work the other seats and record the specific dependency. Keep credential contents, raw account output, private paths outside scope and private holdouts out of routine receipts.
+
+## Dispatch one bounded packet through Orca
+
+Load Orca’s installed `orchestration` skill and print its version-matched guide before any Orca command. That guide owns the commands, flags, wake-ups, retries and cleanup; this section adds only the Bearing values. Write the packet to a file in an approved private location and pass the file, never the text, on the command line.
+
+| Seat | Orca agent | Model pin | How the pin is applied |
+| --- | --- | --- | --- |
+| Codex | `codex` | `gpt-6.2-sol` | Passed at launch. |
+| Claude worker | `claude` | `claude-opus-5-5` | Passed at launch. |
+| Grok | `grok` | `grok-4.7` | Passed at launch. |
+| Copilot | `copilot` | `claude-sonnet-5.5` | Orca passes no model for this agent. Set Copilot’s own default with `/config model` or `COPILOT_MODEL` before launch. Never use `auto`. |
+
+A first launch for a seat creates its child worktree:
+
+```powershell
+& $env:ORCA_CLI_COMMAND orchestration worker-start --environment local `
+    --spec-file $packetFile --worktree new-child --name bearing-codex `
+    --agent codex --model gpt-6.2-sol
+```
+
+Later packets for the same seat reuse that worktree. Record the dispatch intent in the ledger before the launch, then the run, task and dispatch IDs from the start receipt.
+
+Record the requested and the observed agent and model. Take the observed model from the start receipt or the worker’s own usage output; for Copilot, `/usage` lists each model used. If the effective model cannot be observed or differs from the pin, mark model identity unverified and reconcile before accepting the packet. An unavailable entitlement, silent model fallback, exhausted quota or failed startup is an explicit packet outcome. Changing a seat’s pin is a recorded coordinator decision at a packet boundary. For Grok, `grok-4.7-build-fast` is the candidate if calibration shows `grok-4.7` draining the allowance too fast.
+
+Orca wakes the coordinator when a worker reports. Read the report, then review the worktree’s uncommitted changes against the packet. Require a matching packet ID and base and a complete change or finding. Send a correction to the same worker through Orca. A turn or time bound limits a packet’s length. It does not cap spending. Protect the budget through the authentication, overage and allowance rules. Never interpret a reported dollar-equivalent cost as a bill or remaining subscription credit.
+
+An existing Arbiter actor-study runner has its own tools, prompts, receipts and study authority. Use it only for the evaluation task it qualifies. A hosted matched study requires its own authorized inputs and budget. Using a client as a producer seat is not actor qualification of that client. Team members reviewing the plan can leave all worker commands unexecuted.
+
+## Budget, rebalancing and restart
+
+- Record a small allowance observation for every seat before and after each calibration block and at later packet boundaries. For each provider separately record the available session/weekly headroom, reset time and data source when visible, plus completed output, review time, retries and elapsed time. Keep unreported values **unknown**. Other activity on the account can affect a delta.
+- Start with **three units of forecast effort for Codex, two for Claude and one each for Copilot and Grok**. Claude’s two units cover coordination, review and integration first, then the Claude worker’s cases. Keep enough Claude capacity to finish the next review and commit before assigning new implementation, and pause the Claude worker before that reserve is touched. Use the calibration’s measured draw for that reserve. Until then, use short packets and batch source requests.
+- Compare each seat’s observed fraction consumed per accepted packet with its own headroom and reset. Never add different providers’ tokens, credits or dollar-equivalent counters. If one producer seat is likely to reach its reserve first, move an unopened packet that another seat can safely own. Preserve independent fixture authorship, source approval and the native target owners. Check active workers through Orca, without a new model call.
+- On a hard quota, rate limit or billing warning, capture the provider’s reason and reset if given. Quarantine an ambiguous launch until its output and process are reconciled. Keep the other seats productive. Resume from the saved checkpoint after capacity returns. If the coordinator seat runs out, report the exact resume action. There is no silent model substitution and no billing fallback on Copilot or Grok. Codex and Claude may continue on paid usage under the policy above. Record any paid draw at the next checkpoint.
+- After the calibration, replace the earlier unconstrained schedule with a subscription-paced forecast. For each producer seat, divide the estimated remaining comparable work by its observed accepted work per usable allowance window. Do the same for the coordinator’s review and integration load. Use the slowest seat, include reset waits, and add only serial integration/study work that cannot overlap. Report a range and its assumptions. Update it after the first shared resolver and a real authorized actor pair.

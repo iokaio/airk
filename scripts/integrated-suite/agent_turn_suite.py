@@ -65,7 +65,7 @@ class ProductFailure(Exception):
 
 
 EDIT_WITNESS_MISSING = "The edit to the payout module was absent from recorded activity"
-# Approved 1.9 known issues (docs/arbiter/knownissues.md). These cases report
+# Approved 1.9 known issues (docs/history/campaigns/arbiter/knownissues.md). These cases report
 # KNOWN only when this exact gap is the case's sole finding.
 CLAUDE_CHILDREN_CODE = "workbench_claude_children_unavailable"
 KNOWN_CLAUDE_CHILDREN = ("Approved 1.9 known issue: Claude Code safe mode drops the airk-child server, "

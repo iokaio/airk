@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Load the sealed Bearing study task book, write solver files, build the counterbalanced schedule and freeze.
 
-Evaluation tooling for ``docs/Bearing/actor-study-design.md`` (Task sample, Order and
+Evaluation tooling for ``docs/history/campaigns/bearing/actor-study-design.md`` (Task sample, Order and
 counterbalancing, Freeze checklist). The task book and keys are sealed: this tool takes their paths
 as inputs and never prints a task text. Everything it writes goes under ``--output``, which must
 be private (outside any checkout).

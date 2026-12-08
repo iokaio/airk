@@ -8,7 +8,7 @@ analysis in [folders/workspaces research](vs-code-folders-workspaces.md).
 
 ## P3 implementation decisions
 
-[ADR 002](../decisions/002-projects-indexes-and-query-scope.md) and the [contract pack](contracts-v190/README.md) settle this design for implementation: typed `project_ids`/`index_ids`, granted-only `query_scope`, initial fan-out one, registry schema 12, exact membership attribution, original remainder plus one split destination, and persistent native policy outside deletable collection data. Immutable backing identity survives legacy registration purge; its optional active-registration FK uses `ON DELETE SET NULL`. Existing data-root relocation must settle before upgrade. Ordinary opens continue rejecting WAL overlays; consistent backup is an explicit owned migration operation. [ADR 003](../decisions/003-dated-saved-source-verification.md) fixes dated verification and explicit budgets; the [family inventory](profile-family-inventory-v190.md) separates legacy retention from future profiles. These decisions supersede illustrative alternatives below. Actual migration/policy/transport/performance acceptance remains in P4-P14.
+[ADR 002](../architecture/decisions/002-projects-indexes-and-query-scope.md) and the [contract pack](contracts-v190/README.md) settle this design for implementation: typed `project_ids`/`index_ids`, granted-only `query_scope`, initial fan-out one, registry schema 12, exact membership attribution, original remainder plus one split destination, and persistent native policy outside deletable collection data. Immutable backing identity survives legacy registration purge; its optional active-registration FK uses `ON DELETE SET NULL`. Existing data-root relocation must settle before upgrade. Ordinary opens continue rejecting WAL overlays; consistent backup is an explicit owned migration operation. [ADR 003](../architecture/decisions/003-dated-saved-source-verification.md) fixes dated verification and explicit budgets; the [family inventory](profile-family-inventory-v190.md) separates legacy retention from future profiles. These decisions supersede illustrative alternatives below. Actual migration/policy/transport/performance acceptance remains in P4-P14.
 
 ## Outcome and examples
 
@@ -47,7 +47,7 @@ fewer accidental duplicate indexes; and evidence whose origin remains inspectabl
 
 Inspected live files and contracts:
 
-- [Collections](../collections.md) bind an owner root and optional source aliases
+- [Collections](../product/indexing/collections.md) bind an owner root and optional source aliases
   to independent storage. Current publications, source identity, quota, locks,
   recovery and deletion remain collection-scoped.
 - [Root configuration](../../crates/airk-store/src/roots.rs) supports 16 explicit
@@ -60,7 +60,7 @@ Inspected live files and contracts:
 - [Unified MCP](../../crates/airk-mcp/src/unified.rs) already supports 1–32
   configured projects, lists only those projects and requires a single selected
   project when there is no default. This is multi-project routing, not a combined
-  query. The [public contract](../unified-mcp.md) preserves configured connection
+  query. The [public contract](../product/interfaces/unified-mcp.md) preserves configured connection
   scope independently of Explorer's current project selector.
 - [Current search](../../crates/airk-kernel/src/current/search.rs) retrieves within
   one authenticated current read. Cross-index results need explicit composition;
@@ -534,7 +534,7 @@ The inspected [registry owner](../../crates/airk-store/src/service/registry.rs)
 accepts SQLite `user_version` 1 through 11 on the writable migration path and
 2 through 11 on the read-only saved open path. Both check application/namespace
 ownership as applicable; do not generalize writable acceptance to saved reads.
-[Storage formats](../storage-formats.md) separate registry schema from public
+[Storage formats](../product/indexing/storage-formats.md) separate registry schema from public
 `service-v1`/`index-v1` identities. This feature requires a new registry schema
 version, assigned after reviewing the then-current tree; do not assume 12 will
 still be free. Version every changed IPC/config/receipt format separately.
@@ -613,7 +613,7 @@ must not open/mutate the new schema. Do not weaken unknown-schema rejection or
 dual-write unversioned fields to keep old writers running.
 
 The 1.9.0 extension adds the 1.9 forward runtime line under
-[versioning policy](../versioning.md). After migration, 1.9→1.8 is a blocked
+[versioning policy](../development/versioning.md). After migration, 1.9→1.8 is a blocked
 ordinary downgrade; using an older matching extension does not undo the database
 upgrade. Refuse incompatible activation/setup/evidence access from a second older
 VS Code build/profile at the native boundary, returning an upgrade-required

@@ -29,7 +29,7 @@ driver and OS updates keep the route. An absent prerequisite raises
 `PrerequisiteMissing`. Different bytes, size, SONAME or imports raise
 `PrerequisiteMismatch`. `linux_cuda_provenance --product` emits the
 descriptor from the actual ELF images (see
-`docs/Workbench-v2/linux-cuda-release-runbook.md`).
+`docs/campaigns/workbench-v2/linux-cuda-release-runbook.md`).
 
 With debug assertions and the I4 fixture feature, the native Windows and
 Linux loaders can hold one explicitly selected developer directory. Each

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The session map (`docs/arbiter/back-to-rust.md` section 6.10, "The session
+//! The session map (`docs/history/campaigns/arbiter/back-to-rust.md` section 6.10, "The session
 //! map" and "Map size"; Phase 3; contract `airk-core/src/agent_assist/CONTRACT.md`
 //! decision A8). Built from index structure only: languages, project files,
 //! test layout and folders. No free text from a repository file is copied into

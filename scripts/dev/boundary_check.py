@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Boundary gates for docs/simplify-plan.md principle 8 and Milestone S5.
+"""Boundary gates for docs/history/campaigns/simplify/simplify-plan.md principle 8 and Milestone S5.
 
 Gated (exit 1 on a violation, with one precise message per finding):
 
@@ -62,7 +62,7 @@ REASONS = {
     "feature-switched-alternative": "A feature-switched alternative module; the canonical location is occupied "
     "by the other alternative.",
     "embed-pool-include": "Part of the embed-pool include! scheme; replacing it needs feature-build checks "
-    "(docs/simplify-plan.md S4).",
+    "(docs/history/campaigns/simplify/simplify-plan.md S4).",
 }
 UNCLASSIFIED = "unclassified"
 
@@ -378,7 +378,7 @@ def build_baseline(facts, previous):
         "crate_edges": {
             "note": "Allowed normal (non-dev, non-build) dependencies between workspace crates, seeded from "
             "the edges present when the gate was introduced. Adding an edge is a reviewed diff against "
-            "docs/architecture.md and docs/simplify-plan.md section 4.1.",
+            "docs/architecture/architecture.md and docs/history/campaigns/simplify/simplify-plan.md section 4.1.",
             "allowed": facts["edges"],
         },
         "module_cycles": {

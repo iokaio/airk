@@ -25,7 +25,7 @@ try {
             } elseif ($airkFirstLine -notmatch 'SPDX-License-Identifier: Apache-2.0') { throw "Missing SPDX: $airkFile" }
         }
         # The preserved console exploration refers to its original, untracked mock images.
-        if ($airkFile -like '*.md' -and $airkFile -cne 'docs/Workbench-v2/design/alt-airk.original.md') {
+        if ($airkFile -like '*.md' -and $airkFile -cne 'docs/campaigns/workbench-v2/design/alt-airk.original.md') {
             $airkText = Get-Content -LiteralPath $airkFile -Raw
             foreach ($airkMatch in [regex]::Matches($airkText, '\[[^\]]*\]\(([^)]+)\)')) {
                 $airkLink = $airkMatch.Groups[1].Value

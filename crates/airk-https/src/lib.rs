@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The https part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).
+//! The https part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).
 extern crate self as airk_https;
 pub(crate) use airk_installer::control_client;
 pub use airk_ipc as ipc;

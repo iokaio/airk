@@ -36,7 +36,7 @@ persisted state contract. A version string or copied new executable cannot label
 old state as compatible. This line will be stabilized before a future public
 1.9.0 release; no 1.9.0 bump, CI dispatch or publication is authorized here.
 
-The [clean-break contract](../upgrade-rebuild-fallback.md) supersedes optional
+The [clean-break contract](../product/setup/upgrade-rebuild-fallback.md) supersedes optional
 pre-baseline migration/rebuild choices. Implementation and installed acceptance
 of the new policy remain incomplete.
 

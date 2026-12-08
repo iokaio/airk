@@ -7,7 +7,7 @@ per-installer authorization. The scope is a Windows AIRK Service installer and V
 
 **Why.** With 1.8.30 there was no way to create an index. The admin pages had no Index library,
 and the Explorer's Indexing page failed with `catalog_control_connection_unavailable`. The gap
-map and plan are in the [ledger](../simplify/one-process-ledger.md#split-completion-12-november-2026).
+map and plan are in the [ledger](../history/campaigns/simplify/one-process-ledger.md#split-completion-12-november-2026).
 
 ## What changed
 
@@ -42,7 +42,7 @@ map and plan are in the [ledger](../simplify/one-process-ledger.md#split-complet
   - Local installer builds use a `release-local` profile and build `airk` and `airkctl` in one
     Cargo invocation.
   - The former `airk-cli` crate is split into ten crates
-    ([record](../simplify/airk-cli-split.md)), with no behavior change: test identities are
+    ([record](../history/campaigns/simplify/airk-cli-split.md)), with no behavior change: test identities are
     identical before and after.
   - Published releases are still built in CI with the release profile.
 

@@ -9,7 +9,7 @@ verification, installed-editor acceptance and broader release qualification
 have separate receipts. Merge, publication and release-branch actions require
 separate authorization.
 
-The [release-readiness ledger](../simplify/release-readiness.md) owns the blocker
+The [release-readiness ledger](../history/campaigns/simplify/release-readiness.md) owns the blocker
 roster, input identities, exact selections, commands, receipt paths and collected
 results. Source findings, reproduced failures, passing hypotheses and final
 qualification are recorded separately. Earlier debug packages cannot qualify
@@ -39,7 +39,7 @@ The [1.8.16 record](release-1.8.16.md) and
 earlier package-verified VSIX's failed installed-editor acceptance. The later
 authority-based binding correction has deterministic regressions; installed
 acceptance of the new candidate still needs its own receipt. The
-[simplification handoff](../simplify/handoff-2026-11-10.md) retains the structural
+[simplification handoff](../history/campaigns/simplify/handoff-2026-11-10.md) retains the structural
 work and its original qualification scopes.
 
 ## Focused closeout changes
@@ -59,8 +59,8 @@ work and its original qualification scopes.
   through **23 November 2026**, owner **Tyler Jensen**, because its intermittent
   failure and quota-margin assumption lack a confirmed root cause. All its
   assertions remain intact; this is an unresolved coverage exclusion. See the
-  [investigation](../simplify/qualification-evidence.md#kernel-quota-flake-evidence-and-remaining-uncertainty)
-  and [ignore inventory](../testing/ignore-triage.md).
+  [investigation](../history/campaigns/simplify/qualification-evidence.md#kernel-quota-flake-evidence-and-remaining-uncertainty)
+  and [ignore inventory](../development/testing/ignore-triage.md).
 - Host-dependent qualification uses supported owner-controlled fixture
   directories. Initial capability failures and failed fixtures retain their
   original identities.
@@ -114,7 +114,7 @@ No publication, signing or cross-platform success is inferred from this record.
 
 ## Qualification evidence
 
-The [release-readiness ledger](../simplify/release-readiness.md) identifies
+The [release-readiness ledger](../history/campaigns/simplify/release-readiness.md) identifies
 reviewed input freezes, native and extension artifact hashes, exact commands,
 selected test identities, completed results, retained failures and remaining
 gates. Its process-preflight result and subsequent fixture investigation remain

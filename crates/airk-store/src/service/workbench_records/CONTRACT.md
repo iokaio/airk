@@ -128,7 +128,7 @@ A refused attempt creates no payload row, sequence allocation, retry entry,
 search index entry, or text hash. Turning a class off stops new writes.
 Existing records keep their accepted retention policy and remain subject
 to separate review and removal. This also preserves the Phase 0 deletion
-preview requirement. [Surface inventory](../../../../../docs/Workbench-v2/phase0/surface-inventory.md)
+preview requirement. [Surface inventory](../../../../../docs/campaigns/workbench-v2/phase0/surface-inventory.md)
 
 Native reads suppress expired payloads at the acceptance-time deadline.
 Removal and expiry cleanup are separate from class configuration. Once a

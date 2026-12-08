@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run a series of study sessions one after another, grade each, and stop at a spending ceiling.
 
-Evaluation tooling for the agent study (``docs/arbiter/agent-needs-sessions.md``).
+Evaluation tooling for the agent study (``docs/history/campaigns/arbiter/agent-needs-sessions.md``).
 For every task file given and every repeat it prepares the task's starting
 copy if that is not done yet (``study_session.py prepare``), runs one session
 with ordinary tools (``agent_cost_run.py``, arm ``plain``), grades it

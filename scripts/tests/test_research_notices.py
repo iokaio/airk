@@ -186,7 +186,7 @@ class ResearchNoticeContracts(unittest.TestCase):
 
     def test_readmes_and_shipped_notice_credit_real_authors_without_new_training_claim(self):
         base = (ROOT / "README.md").read_text(encoding="utf-8")
-        arbiter = (ROOT / "docs/arbiter/README.md").read_text(encoding="utf-8")
+        arbiter = (ROOT / "docs/history/campaigns/arbiter/README.md").read_text(encoding="utf-8")
         notice = (ROOT / "third_party/research/ARBITER-RESEARCH-NOTICES.md").read_text(encoding="utf-8")
         for name in ["CoSQA","CodeSearchNet","ContextBench","TechQA","QASPER","HotpotQA","Requests"]:
             self.assertIn(name,base)
@@ -219,7 +219,7 @@ class ResearchNoticeContracts(unittest.TestCase):
         self.assertEqual(provenance["original_readme"]["sha256"],"c5a58ed7f2780fb2c4f2e06f8933ec4afbd06b5f29f6797c7857f3812f824060")
         self.assertFalse(provenance["wrapper_metadata_is_original_license"])
         self.assertFalse(provenance["raw_data_bundled"])
-        for name in ["docs/arbiter/README.md","third_party/research/ARBITER-RESEARCH-NOTICES.md"]:
+        for name in ["docs/history/campaigns/arbiter/README.md","third_party/research/ARBITER-RESEARCH-NOTICES.md"]:
             text = (ROOT / name).read_text(encoding="utf-8")
             for author in ["Vittorio Castelli","Rishav Chakravarti","Mohamed Nasr","Rosario Uceda-Sosa","Rong Zhang"]:
                 self.assertIn(author,text)

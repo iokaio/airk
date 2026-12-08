@@ -2,7 +2,7 @@
 
 Owner: `airk-core/src/agent_assist.rs` (shapes and the compiled catalog) and
 `airk-kernel/src/agent_assist.rs` (the lookup). Plan:
-[back-to-rust.md](../../../../docs/arbiter/back-to-rust.md), section 10,
+[back-to-rust.md](../../../../docs/history/campaigns/arbiter/back-to-rust.md), section 10,
 Phases 1 and 2. Recorded 28 November 2026 as the contract decisions those
 phases require before their transports.
 
@@ -155,7 +155,7 @@ typed receipt admission. Codex registration repair drops the old
 The existing event and reply wire shapes remain available for older clients.
 The service returns an empty addition and an empty legacy prompt detector
 list. An unbound I1 vendor session cannot create a Workbench trail row.
-[Implementation and remaining admission work](../../../../docs/Workbench-v2/hooks-retirement.md)
+[Implementation and remaining admission work](../../../../docs/campaigns/workbench-v2/hooks-retirement.md)
 
 ## Decision A5: the session record and its state file, `airk.agent.sessions/1`
 
@@ -202,8 +202,8 @@ delivered within the output budget are marked supplied.
 
 Accepted 29 November 2026. The bounded `command_result` extension belongs
 on an attributable terminal `PostToolUse` event for `Other`. The
-[approved proposal](../../../../docs/Bearing/0R-receipt-observation-proposal.md)
-owns the field meanings, budgets and [0E surface pin](../../../../docs/Bearing/0R-receipt-observation-proposal.md#0e-surface-pin).
+[approved proposal](../../../../docs/history/campaigns/bearing/0R-receipt-observation-proposal.md)
+owns the field meanings, budgets and [0E surface pin](../../../../docs/history/campaigns/bearing/0R-receipt-observation-proposal.md#0e-surface-pin).
 The adapter parses the observed invocation and output once through the
 [Core parser](receipt.rs) and sends only its typed observation. A bounded
 unknown result carries no inferred execution. The read/search observation
@@ -320,7 +320,7 @@ stale program:
 
 ### A4 and A7 amended, 28 November 2026: Codex and GitHub Copilot (Phase 6)
 
-From the delivery probes of `docs/arbiter/back-to-rust.md` section 5.10
+From the delivery probes of `docs/history/campaigns/arbiter/back-to-rust.md` section 5.10
 (Codex 0.171.0, Copilot CLI 1.0.117):
 
 - `HookClient` gains `codex` and `copilot`; `copilot` is Copilot's CLI and its
@@ -402,7 +402,7 @@ The [D8 writer contract](../../../airkctl/src/agents/config/CONTRACT.md) applies
 
 ## Decision A8: the session map, `airk.agent.map/1`
 
-Recorded 28 November 2026 for Phase 3 (`docs/arbiter/back-to-rust.md`
+Recorded 28 November 2026 for Phase 3 (`docs/history/campaigns/arbiter/back-to-rust.md`
 section 6.10, "The session map" and "Map size").
 
 | Field | Meaning |
@@ -538,7 +538,7 @@ using the native outline, document facts and indexed range reads. No
 calls to an extractor, passage ranker or model are needed at read time.
 The public name is `read_document`, the native name is
 `airk_read_document`, and the CLI entry is `airk read-document`. The
-operation needs no rename-table row. [Workbench decision 64](../../../../docs/Workbench-v2/decisions.md)
+operation needs no rename-table row. [Workbench decision 64](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ### Request
 
@@ -677,7 +677,7 @@ already read; nothing when the search or read named no indexed definition.
 
 ## Decision A14: agent assistance settings, `airk.agent.settings/1`
 
-Decided by the user on 28 November 2026 (`docs/arbiter/back-to-rust.md`
+Decided by the user on 28 November 2026 (`docs/history/campaigns/arbiter/back-to-rust.md`
 question 30): the tuning levers become settings, kept in one JSON file and
 edited on an Admin page, so experiments change behavior without a rebuild.
 Owner: `airk-core/src/agent_assist/settings.rs`.
@@ -795,7 +795,7 @@ declares these global keys in the existing catalog and stores them in
 `agent-settings.json`. A profile or repository override is refused under
 A14. The default is compiled into every setting reader. The conversation's
 **Allow sub-agents** choice starts unchecked and travels with the
-human-confirmed Send. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+human-confirmed Send. [Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 | Key | Type and accepted values | Default |
 | --- | --- | --- |
@@ -946,7 +946,7 @@ tool flag through its real entry points.
 ## Decision A15: no change history; freshness from the file itself
 
 Recorded 29 November 2026 with the user's approval of
-[back-to-rust.md step 7.5](../../../../docs/arbiter/back-to-rust.md#retiring-retained-change-history-75).
+[back-to-rust.md step 7.5](../../../../docs/history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75).
 It amends A9 and A10.
 
 - **History is retired.** AIRK keeps no record of past publications' changes.
@@ -977,7 +977,7 @@ It amends A9 and A10.
 ## Decision A16: the maintained owner of a generated file (Bearing C2)
 
 Recorded 29 November 2026 for Bearing Phase 2 item 2A
-([coding playbook section 2](../../../../docs/Bearing/coding-playbook.md));
+([coding playbook section 2](../../../../docs/history/campaigns/bearing/coding-playbook.md));
 revised twice the same day after independent review, the second time to a
 strict recognizer. It amends A4, A5 and A14 without changing the event, the
 reply or the state file's format. Owner:

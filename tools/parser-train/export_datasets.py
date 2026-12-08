@@ -431,7 +431,7 @@ extra-training through `../fit-saved.py` use the restored examples and held-out
 sets without source checkouts or harvested vocabulary. Only full corpus
 regeneration needs the verified public vocabulary inputs described in
 `../TRAINING.md`. The expanded examples can be inspected without training tools.
-See the contributor workflow in `../../../docs/parser-training.md`.
+See the contributor workflow in `../../../docs/development/parser-training.md`.
 
 After an authorized campaign freezes, refresh the reviewed branch data with:
 `python tools/parser-train/export_datasets.py publish`

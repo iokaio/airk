@@ -5,7 +5,7 @@ the current crate manifests and owning contracts. It describes implemented
 owners and request paths, not a released artifact or a claim that all platforms,
 models, installed journeys and transports are qualified. The [current release
 record](../releases/release-1.9.0.md) and [execution
-ledger](../simplify/one-process-ledger.md) carry that evidence separately.
+ledger](../history/campaigns/simplify/one-process-ledger.md) carry that evidence separately.
 
 AIRK is a local Artifact Indexing and Retrieval Kernel. Original workspaces are
 authoritative; indexes are derived. Users and AI agents obtain scoped evidence
@@ -126,7 +126,7 @@ worker executable, model sidecar, separate database server or agent proxy.
 | I1 | Same-user local control requests, scoped reads and private native Admin calls | [IPC framing and peer admission](../../crates/airk-ipc/CONTRACT.md) |
 | I2 | CLI results and protocol-2 framed editor/session requests and events | [airk contract](../../crates/airkctl/src/contract/CONTRACT.md) |
 | I3 | Browser Admin HTTP authentication, operation admission and envelopes | [AdminPlane](../../crates/airk-https/src/admin_plane/CONTRACT.md) |
-| Evidence HTTP / MCP | Authenticated read tools and their complete canonical results | [Read-surface parity](../read-interface-parity.md), [canonical MCP](../../crates/airk-mcp/src/lib.rs) |
+| Evidence HTTP / MCP | Authenticated read tools and their complete canonical results | [Read-surface parity](../product/interfaces/read-interface-parity.md), [canonical MCP](../../crates/airk-mcp/src/lib.rs) |
 
 Editor management uses the same native Admin owner through a private I1/I2
 bridge; it does not forge browser HTTP credentials. Cookie/anti-forgery custody
@@ -230,7 +230,7 @@ do not implement another native catalog, source authority or model worker.
 The manifests and [boundary gate](../../scripts/dev/boundary_check.py) remain
 the enforcement sources; this explanatory inventory creates no new permitted
 edge. Source ownership and allowed direction are also described in the
-[architecture reference](../architecture.md). Its dated pre-split descriptions
+[architecture reference](architecture.md). Its dated pre-split descriptions
 must be read with the current [split decisions](../split/split-plan.md) and
 contracts, particularly for extracted crate owners.
 
@@ -278,7 +278,7 @@ handlers. Their adapters preserve supported arguments and full outputs:
 publication identity, original citations, provenance, readiness, coverage,
 continuations, partial results, errors and retry details. A renderer summary
 is not the export authority. The [parity
-matrix](../read-interface-parity.md) distinguishes handler evidence from actual
+matrix](../product/interfaces/read-interface-parity.md) distinguishes handler evidence from actual
 transport and packaged-client qualification.
 
 A combined read uses one original deadline and cancellation context. The
@@ -295,7 +295,7 @@ the fingerprints compiled into the AIRK build.
 Owners: [canonical reads](../../crates/airk-mcp/src/lib.rs),
 [combined reads](../../crates/airk-frontend/src/combined_frontend.rs),
 [original read lifetime](../../crates/airk-mcp/src/read_attempt.rs),
-[Workbench scoring](../Workbench-v2/scoring-contract.md).
+[Workbench scoring](../campaigns/workbench-v2/scoring-contract.md).
 
 ## 6. Scope, trust and isolation
 
@@ -508,27 +508,27 @@ optional: the operating narrative and glossary are contained in the document.
 
 ## Component contract map
 
-Paths below are repository-relative unless qualified by a crate. Private roots and host details are in the [current campaign instructions](../agent-current-work.md).
+Paths below are repository-relative unless qualified by a crate. Private roots and host details are in the [current campaign instructions](../campaigns/agent-current-work.md).
 
 | Path | What it owns | Contract |
 |---|---|---|
 | `crates/airk-core/` | Shared native types and read/service contracts | `src/read_limits/CONTRACT.md`, `src/service_records/CONTRACT.md`, `src/install_record/CONTRACT.md` |
 | `crates/airk-process/`, `crates/airk-host/` | Native processes, platform adapters, install files/layout and checkpoint fences | Host `src/{native_command,install_files,install_layout,checkpoint_fence}/CONTRACT.md` |
 | `crates/airk-ingest/`, `crates/airk-store/`, `crates/airk-retrieval/` | Extraction, persisted indexes and retrieval/inference primitives | Store `src/store_fs/CONTRACT.md`; otherwise owning source/tests |
-| `crates/airk-kernel/` | Publication, query execution, budgets and Workbench plans | Owning source/tests and `docs/architecture.md` |
-| `crates/airk-mcp/` | Canonical evidence handlers, MCP schemas and SDK transport | `docs/read-interface-parity.md`, native schemas/tests |
+| `crates/airk-kernel/` | Publication, query execution, budgets and Workbench plans | Owning source/tests and `docs/architecture/architecture.md` |
+| `crates/airk-mcp/` | Canonical evidence handlers, MCP schemas and SDK transport | `docs/product/interfaces/read-interface-parity.md`, native schemas/tests |
 | `crates/airk-ipc/` | Same-user transport, frames and I1 control protocol | `CONTRACT.md` |
 | `crates/airkctl/` | CLI, session and agent-config writing | `src/contract/CONTRACT.md` (I2) |
 | `crates/airk-endpoint/`, `crates/airk-https/` | Endpoint contracts, loopback HTTP gateway and Admin handlers | Endpoint `src/admin_contract/CONTRACT.md`; HTTPS `src/admin_plane/CONTRACT.md` (I3) |
 | `crates/airk-catalog-control/`, `crates/airk-frontend/` | Catalog mutations and service-side client/read adapters | Owning source/tests; I1/I2/I3 where crossed |
-| `crates/airk-inference/`, `crates/airk-supervisor/` | Inference lifetime and in-process workers | Owning source/tests and `docs/process-model.md` |
+| `crates/airk-inference/`, `crates/airk-supervisor/` | Inference lifetime and in-process workers | Owning source/tests and `docs/architecture/process-model.md` |
 | `crates/airk-installer/`, `crates/airk-service/`, `crates/airk-cli/` | Installation, resident service/setup and thin `airksvc` executable | Service `src/setup_role/CONTRACT.md`; Core install-record contract |
 | `packages/vscode/` | VS Code host, Explorer and Workbench | I2 plus `docs/split/contracts.md` |
 | `packages/admin/` | Browser/Admin presentation and shared UI workflows | I3 plus `docs/split/contracts.md` |
-| `scripts/`, `.github/workflows/` | Checks, packaging, installers and release workflows | `CONTRIBUTING.md`, `docs/ci-and-builds.md`, script tests |
+| `scripts/`, `.github/workflows/` | Checks, packaging, installers and release workflows | `CONTRIBUTING.md`, `docs/development/ci-and-builds.md`, script tests |
 | `temp/`, `.airk/` and private fixture/state subpaths under `artifacts/` (listed in the current campaign instructions) | Local scratch and private/index state. Never staged, packaged or published. | none |
 
-Contract paths in the table are relative to their named crate. Dependency direction: clients/transports call owning service/kernel APIs; kernel uses ingest/store/retrieval, which use Core contracts. Core and process foundations have no AIRK dependencies. Exact edges live in Cargo manifests and `scripts/dev/boundary-exceptions.json`; architectural rationale is in docs/architecture.md.
+Contract paths in the table are relative to their named crate. Dependency direction: clients/transports call owning service/kernel APIs; kernel uses ingest/store/retrieval, which use Core contracts. Core and process foundations have no AIRK dependencies. Exact edges live in Cargo manifests and `scripts/dev/boundary-exceptions.json`; architectural rationale is in docs/architecture/architecture.md.
 
 ## Agent workflow glossary
 

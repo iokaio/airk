@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Arm profiles for the Bearing actor comparison: write them, probe their digests, pin and verify them.
 
-Evaluation tooling for ``docs/Bearing/actor-study-design.md`` (Arms). Both arms use the same
+Evaluation tooling for ``docs/history/campaigns/bearing/actor-study-design.md`` (Arms). Both arms use the same
 installed candidate. Each uses its own settings file and hook profile
 (``AIRK_ASSIST_PROFILE``; contract decision A14):
 

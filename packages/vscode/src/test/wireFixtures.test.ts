@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Shared wire fixtures (docs/simplify-plan.md S1.2/S1.3). The same reviewed
+// Shared wire fixtures (docs/history/campaigns/simplify/simplify-plan.md S1.2/S1.3). The same reviewed
 // decision cases are asserted against the native Rust rule in airk-core, so the
 // hand-written TypeScript mirror is checked against one independent set of
 // expectations instead of its own copy. `expected_ts` marks a recorded

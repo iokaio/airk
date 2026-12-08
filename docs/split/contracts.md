@@ -8,7 +8,7 @@ deletion or wire change; each section lands as its own reviewed Phase 1 step
 ([split plan](split-plan.md) §2.1) and the ledger row "P0 decisions" are final.
 Inputs: the [commands](inventory/commands.md), [dependencies](inventory/dependencies.md),
 [extension](inventory/extension.md) and [build](inventory/build.md) inventories,
-the current contract sources and the [generation pilot](../simplify/contract-generation-pilot.md).
+the current contract sources and the [generation pilot](../history/campaigns/simplify/contract-generation-pilot.md).
 
 ## 0. Conventions and step map
 
@@ -263,7 +263,7 @@ or its original request deadline, whichever comes first. The 30-second idle
 period starts again when the last hold ends. A late worker reply cannot
 extend it. Close, release, replacement, service restart, scope revocation
 and source-policy fences can still refuse delivery during a hold.
-[Decision 89](../Workbench-v2/combined-read-rework.md)
+[Decision 89](../campaigns/workbench-v2/combined-read-rework.md)
 
 All W state is in memory, scoped to `service_instance`; a restart loses it,
 `window_unknown` tells agents to list windows again, and sessions re-open and

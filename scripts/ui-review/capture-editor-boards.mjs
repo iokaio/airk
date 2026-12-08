@@ -143,7 +143,7 @@ async function run(id) {
     assert.ok(Number.isInteger(port) && port>0 && port<65536);
     ui=await uiHelpers.editorUi(port,deadline);
     host=await eventually(()=>ui.workbench('document.title'),'VS Code workbench');
-    const accepted=await readFile(path.resolve('docs/Workbench-v2/design/images2',name+'.png'));
+    const accepted=await readFile(path.resolve('docs/campaigns/workbench-v2/design/images2',name+'.png'));
     const width=accepted.readUInt32BE(16),height=accepted.readUInt32BE(20);
     await host.client.call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     const liveProject='document.querySelector(".wk-breadcrumb")?.innerText.includes('+q(projectName)+')';

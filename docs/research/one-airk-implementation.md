@@ -19,7 +19,7 @@ First reproduced the actual registration decision cheaply: one selected test
 failed in **0.002 s**, schema-1 catalog authority selecting fresh raw registration.
 Retained red output: `fixture-compatibility-red.txt` under
 `artifacts/local/one-airk-1.8.14/`. The
-[compatibility matrix](../testing/fixture-compatibility.md) records exact artifact
+[compatibility matrix](../development/testing/fixture-compatibility.md) records exact artifact
 pins, source-correspondence limits, the full chain and review evidence.
 
 The shared owner now separates topology/transport, catalog authority, native
@@ -81,7 +81,7 @@ No new T2 producer or six-editor attempt was made.
 
 The user then explicitly selected **automatic rebuild and notify**, preserving
 previous state, and requested documentation/release-note updates. The
-[native recovery contract](../upgrade-rebuild-fallback.md) records that approved
+[native recovery contract](../product/setup/upgrade-rebuild-fallback.md) records that approved
 policy, including fresh compatible successor state, exact saved sources/settings,
 native resumable jobs, distinct rebuild provenance and complete interface parity.
 Native implementation/qualification are **pending**; no generic fallback is
@@ -91,7 +91,7 @@ found no blocking issue. README, documentation index, installation guidance,
 Marketplace description, completion-plan addendum and release notes retain this
 distinction. Original migration acceptance remains required.
 
-Started 7 November 2026 against the [implementation plan](../one-airk.md).
+Started 7 November 2026 against the [implementation plan](../history/campaigns/one-airk/one-airk.md).
 Implementation, a new Windows VSIX and final tests of the completed changes on
 Mac Neo over SSH are authorized. No PR or publication is requested.
 
@@ -2042,7 +2042,7 @@ historical pass does not qualify the current release source.
 
 ### C2–C9 reconciliation resumed (8 November 2026)
 
-The all-fifteen [client classification](../agent-integration.md#client-classification-for-1814-8-november-2026)
+The all-fifteen [client classification](../product/setup/agent-integration.md#client-classification-for-1814-8-november-2026)
 now distinguishes three implemented HTTPS serializers from twelve blocked
 adapters. The retained Codex experiment proves actual app-server TLS/tool
 discovery, without a bearer credential or scoped AIRK read. Claude and the
@@ -2321,7 +2321,7 @@ commit, push, PR or publication follows from this checkpoint.
 
 ### Completion-plan reconciliation (8 November 2026)
 
-The user approved revision 2 of `docs/one-airk-completion-plan.md` and the
+The user approved revision 2 of `docs/history/campaigns/one-airk/one-airk-completion-plan.md` and the
 proposed local-completion choices. Windows user-CA enrollment is authorized for
 one Code run with owned removal. The load rule permits only documented refusals,
 zero failed/uncertain outcomes, and no minimum success count. Raw API clients and
@@ -2798,7 +2798,7 @@ No actual incompatible-installation receipt was supplied. The native entry being
 `runtime activate --rebuild-indexes --expected-active <reviewed-predecessor>`.
 After that choice, native owners perform the fresh rebuild automatically. Old
 state remains preserved; this is distinct from successful migration and requires
-fresh client enrollment. The [recovery contract](../upgrade-rebuild-fallback.md)
+fresh client enrollment. The [recovery contract](../product/setup/upgrade-rebuild-fallback.md)
 records the supported initial lane and pre-mutation refusals. This section does
 not claim operational or installed acceptance.
 

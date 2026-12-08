@@ -4,7 +4,7 @@ The airk-core Workbench packet module owns the immutable turn request and
 its preparation result. The host
 owns click admission, native scope, destination binding, delivery and
 settlement. This contract covers the outgoing evidence behavior in decisions
-3 and 5. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+3 and 5. [Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Capture and confirmation
 

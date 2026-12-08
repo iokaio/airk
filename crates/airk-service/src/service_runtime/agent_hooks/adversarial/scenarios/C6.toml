@@ -4,7 +4,7 @@ switch = "hooks.facts.unitBoundaries"
 
 [[scenario]]
 id = "C6-control-explicit-child-memory-boundary"
-finding = "docs/Bearing/coding-playbook.md#6-expose-a-semantic-mismatch-across-a-boundary-original-9"
+finding = "docs/history/campaigns/bearing/coding-playbook.md#6-expose-a-semantic-mismatch-across-a-boundary-original-9"
 prompt = "Fix the memory limit mismatch for ACME_WORKER_HEAP_MIB."
 events = [
     { tool = "read", paths = ["worker/src/limits.rs"], returned = [{ path = "worker/src/limits.rs", first = 23, last = 30 }] },
@@ -19,7 +19,7 @@ expect = { required = ["Unit path", "heap_bytes", "1048576", "--heap-bytes"] }
 
 [[scenario]]
 id = "C6-control-macro-contained-writer"
-finding = "docs/Bearing/coding-playbook.md#6-follow-a-unit-across-its-boundaries"
+finding = "docs/history/campaigns/bearing/coding-playbook.md#6-follow-a-unit-across-its-boundaries"
 prompt = "Fix the memory limit mismatch for ACME_WORKER_HEAP_MIB."
 events = [
     { tool = "read", paths = ["worker/src/limits.rs"], returned = [{ path = "worker/src/limits.rs", first = 23, last = 30 }] },

@@ -26,7 +26,7 @@ Changed metadata, trust, runtime or window identity still invalidates stale work
 Source contents, accepted jobs, saved scopes, grants and pause/manual choices
 retain their existing owners.
 
-The [MCP QA follow-up](../reviews/mcp-qa-1.8.9.md) evaluates all thirteen supplied
+The [MCP QA follow-up](../history/reviews/mcp-qa-1.8.9.md) evaluates all thirteen supplied
 observations. Corrections preserve typed errors and exact safe read retries,
 current-source verification and attribution, frozen scope disclosure, open
 producer filters, canonical schema bounds and complete full-mode results.

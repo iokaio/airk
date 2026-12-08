@@ -58,7 +58,7 @@ target saved-association and explicit-grant controls removed by the inherited
 installation failure. Current bootstrap/tab-handoff and Restricted Mode passes
 do not qualify full index-creation, checkbox-selection or multi-window GUI
 journeys. The native installer/client/process/MCP gates remain separate; see the
-[CI scope and bounded follow-up](../ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics).
+[CI scope and bounded follow-up](../development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics).
 
 ## Validation and package evidence
 
@@ -474,7 +474,7 @@ campaign, signing, notarization or keychain change occurred in this preflight.
 No additional production launcher-source or process-role defect was found in
 this review. Current Intel, notarization/staple, downloaded-artifact Gatekeeper,
 historical affected-editor upgrade and published-channel acceptance remain
-separate gates. The [release verification procedure](../release-verification.md#mac-installed-artifact-and-channel-acceptance)
+separate gates. The [release verification procedure](../product/setup/release-verification.md#mac-installed-artifact-and-channel-acceptance)
 now names these checks explicitly. Neither issue 66 nor issue 67 is established
 as resolved in a public release by this local review.
 

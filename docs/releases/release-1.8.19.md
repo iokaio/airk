@@ -24,7 +24,7 @@ The user made this decision on 10 November 2026 because there are almost no
 installed predecessors, and the in-place clean break (capture, rebuild,
 predecessor process proofs) kept refusing real installations with a long
 history of failed updates. It supersedes the
-[clean-break rebuild contract](../upgrade-rebuild-fallback.md) for installs
+[clean-break rebuild contract](../product/setup/upgrade-rebuild-fallback.md) for installs
 before 1.9.0.
 
 What is removed:
@@ -63,6 +63,6 @@ installer before 1.9.0; its removal is a separate step.
 
 ## Qualification
 
-See the [release-readiness ledger](../simplify/release-readiness.md). Results
+See the [release-readiness ledger](../history/campaigns/simplify/release-readiness.md). Results
 are bound to this candidate's own artifacts; earlier 1.8.18 results do not
 qualify it. Windows only; macOS and Linux were not built or tested.

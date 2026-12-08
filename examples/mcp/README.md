@@ -65,7 +65,7 @@ Actual client initialization, tool discovery, scope and a cited read remain
 qualification gates. Other client schemas remain compatibility blockers until
 verified; do not translate these formats by guessing.
 
-See [agent integration](../../docs/agent-integration.md),
-[local HTTP API](../../docs/local-http-api.md),
-[MCP tools](../../docs/mcp.md) and
-[service setup](../../docs/service-project-setup.md).
+See [agent integration](../../docs/product/setup/agent-integration.md),
+[local HTTP API](../../docs/product/interfaces/local-http-api.md),
+[MCP tools](../../docs/product/interfaces/mcp.md) and
+[service setup](../../docs/product/setup/service-project-setup.md).

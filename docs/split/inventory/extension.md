@@ -609,7 +609,7 @@ After Phase 6 the §4.4 boundary scan should find no `net`/`tls`/`http`/
 
 This is the reviewable P6a inventory for [codex-plan §7](../codex-plan.md#7-shared-adminexplorer-experience-in-vs-code-and-browser),
 continuing this existing inventory rather than creating another execution ledger.
-The execution ledger remains [one-process-ledger.md](../../simplify/one-process-ledger.md).
+The execution ledger remains [one-process-ledger.md](../../history/campaigns/simplify/one-process-ledger.md).
 **No intentional workflow loss, source migration or duplicate deletion is approved
 by this inventory.** Existing browser, Explorer and Workbench entry points remain
 served until their named surviving owners qualify. P6b contract changes and pilot

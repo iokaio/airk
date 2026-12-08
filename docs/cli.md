@@ -1,18 +1,18 @@
 # AIRK command-line guide
 
 P7 adds explicit reviewed combined sessions, unique-index execution, shared
-budgets and complete member-qualified results. [Combined-read contracts](combined-reads.md)
+budgets and complete member-qualified results. [Combined-read contracts](product/interfaces/combined-reads.md)
 record selectors, discovery, publication vectors, plan verification and the
 current qualification boundary. Legacy source bindings retain their one-index
 meaning. Use the actual connection catalog for supported inputs.
 
-The 1.8.8 working build supplies optional [evidence guidance](evidence-guidance.md)
+The 1.8.8 working build supplies optional [evidence guidance](product/interfaces/evidence-guidance.md)
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
 
 Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. `airksvc` with no arguments starts the installed service in the background (through the `airk` installed beside it) or says it is already running; with any other arguments it says that `airksvc` takes no commands and reports whether the service is running. This guide explains how the `airk` commands fit together. The [CLI reference](cli-reference.md) documents every public command and option exactly as `airk <command> --help` prints them; it is generated from the parser, and a test keeps it current. [Running AIRK headless](headless-cli.md) maps each VS Code feature to its command.
 
-For each command's purpose, implementation, tests and guarded behavior, see the [CLI developer guide](cli-developer-guide.md). The [MCP developer guide](mcp-developer-guide.md) covers the corresponding agent interface. In the unpublished 1.8.14 implementation, `rk tools list`, `tools help`, `tools call` and `tools shell` use the public HTTPS tool catalog and its shared alias and argument validation. Historical `airk_<operation>` aliases remain accepted. The selected native backend retains the same reviewed scope; public routing neither grants access nor attaches an unrelated Explorer window. Scoped diagnostics explicitly report unavailable process/work context where exposing project-wide information would exceed that scope. Native management commands provide their separately authorized lifecycle observations.
+For each command's purpose, implementation, tests and guarded behavior, see the [CLI developer guide](product/interfaces/cli-developer-guide.md). The [MCP developer guide](product/interfaces/mcp-developer-guide.md) covers the corresponding agent interface. In the unpublished 1.8.14 implementation, `rk tools list`, `tools help`, `tools call` and `tools shell` use the public HTTPS tool catalog and its shared alias and argument validation. Historical `airk_<operation>` aliases remain accepted. The selected native backend retains the same reviewed scope; public routing neither grants access nor attaches an unrelated Explorer window. Scoped diagnostics explicitly report unavailable process/work context where exposing project-wide information would exceed that scope. Native management commands provide their separately authorized lifecycle observations.
 
 ## Run commands with rk
 
@@ -78,22 +78,22 @@ bundle layout on macOS. You can also invoke the canonical client directly:
 `.\runtime\airk.exe --help` on Windows, `./runtime/airk --help` on Linux,
 or `./runtime/AIRK.app/Contents/MacOS/airk --help` on macOS. CLI help works
 without starting the service; service commands still need their normal setup
-and runtime prerequisites. See [native installation](service-installation.md)
+and runtime prerequisites. See [native installation](product/setup/service-installation.md)
 for setup, portable registration and recovery.
 
 ## Complete read results in 1.8.7
 
-The 1.8.8 working build adds [Lean/Rich reply selection](reply-detail.md): use
+The 1.8.8 working build adds [Lean/Rich reply selection](product/interfaces/reply-detail.md): use
 `--reply-detail lean|rich` on read aliases or `reply_detail` in tools-call/shell
 JSON. This is independent of retained indexing detail. Omitting it preserves
 the inherited defaults described below; conflicts with legacy projection flags
 reject instead of choosing precedence.
 
-CLI tool calls, dedicated read commands and Workbench plans share the MCP read handlers. Full results retain provenance, publication, readiness, coverage, continuations and error/retry details. `rk tools call airk_status` returns its MCP envelope, while `rk parse --execute '/status'` places the complete status result under `steps[].result`, including `query_concurrency`. The shell pretty-prints the same tool content. Defaults can differ between convenience commands; use matching arguments and [the parity audit](read-interface-parity.md) when comparing results.
+CLI tool calls, dedicated read commands and Workbench plans share the MCP read handlers. Full results retain provenance, publication, readiness, coverage, continuations and error/retry details. `rk tools call airk_status` returns its MCP envelope, while `rk parse --execute '/status'` places the complete status result under `steps[].result`, including `query_concurrency`. The shell pretty-prints the same tool content. Defaults can differ between convenience commands; use matching arguments and [the parity audit](product/interfaces/read-interface-parity.md) when comparing results.
 
 For explicit plans, put a JSON object in the `plan` field and pass the request through `rk tools call airk_parse --args-file request.json`. Do not encode the plan object as a string. Workbench's complete JSON/Markdown exports retain the full response; selected-evidence exports identify their selected subset.
 
-MCP-compatible status results can report `status_timeout` with `index_error.stage: setup`, unknown readiness and null evidence. During the first five minutes after the service starts, `airk index status` reports `index_error.code: service_starting` with unknown readiness and null evidence instead of a timeout refusal, and exits 0; check again shortly. Later polls preserve that explicit setup-deadline outcome after already accepted work drains. Apply the existing bounded read-retry contract with the same scope; genuine setup failures and ordinary session cancellation retain their failure handling. See the [status contract](mcp.md).
+MCP-compatible status results can report `status_timeout` with `index_error.stage: setup`, unknown readiness and null evidence. During the first five minutes after the service starts, `airk index status` reports `index_error.code: service_starting` with unknown readiness and null evidence instead of a timeout refusal, and exits 0; check again shortly. Later polls preserve that explicit setup-deadline outcome after already accepted work drains. Apply the existing bounded read-retry contract with the same scope; genuine setup failures and ordinary session cancellation retain their failure handling. See the [status contract](product/interfaces/mcp.md).
 
 ## Per-file profile metadata — P11a
 
@@ -128,7 +128,7 @@ with the same representation controls.
 
 The console prints a banner, prompts and `Result:` before canonical JSON content;
 it is not a JSON-only stream. One-shot tools calls retain the MCP envelope and
-error flag. See the [profile-family guide](profile-family-reporting.md) for the
+error flag. See the [profile-family guide](product/indexing/profile-family-reporting.md) for the
 18-family observations and [qualification evidence and limits](research/implementation-v190.md#p11a--local-phase-checkpoint-6-november-2026).
 P11a qualification and primary review passed. P11a is accepted for unpublished local development; the working version remains 1.8.8.
 
@@ -138,7 +138,7 @@ For a known type/function, use compact `rk symbol` first, scoped `rk refs` for t
 
 `symbol` and `code-facts` keep exact matching by default; `--name-match suffix|contains` explicitly expands simple/qualified names case-sensitively. `--include-count` requests a qualified count, whose total can remain unknown under bounded scanning. `code-facts --path <file> --start-line N --end-line M` returns the facts whose own lines overlap that inclusive range (the definition containing a line, the calls inside a body); `--minimal` returns small rows with each fact's enclosing scope (`owner`) and states the file's path, content hash and provenance once. Search and refs accept indexed `--language`, `--evidence-kind code|document|configuration|unknown` and literal `--exclude-path-prefix`, applied before candidate ranking rather than to a tiny returned top-k.
 
-References add `--order index|path|code_first`, `--include-files`, `--include-count`, `--cursor`, `--limit` and `--max-bytes`. New selectors opt into a paged response; omitted selectors preserve the preceding response contract. Continue with the same identifier, scope, filters and ordering. File summaries count matching lines returned on this page, not every occurrence or every matching file. A too-small byte budget can produce an empty page with required bytes and a resumable cursor; terminal scan/absolute-record limits instead remain explicit coverage gaps. See the [developer guide](cli-developer-guide.md#identifier-investigations-and-bounded-discovery) for the full contract and examples.
+References add `--order index|path|code_first`, `--include-files`, `--include-count`, `--cursor`, `--limit` and `--max-bytes`. New selectors opt into a paged response; omitted selectors preserve the preceding response contract. Continue with the same identifier, scope, filters and ordering. File summaries count matching lines returned on this page, not every occurrence or every matching file. A too-small byte budget can produce an empty page with required bytes and a resumable cursor; terminal scan/absolute-record limits instead remain explicit coverage gaps. See the [developer guide](product/interfaces/cli-developer-guide.md#identifier-investigations-and-bounded-discovery) for the full contract and examples.
 
 ## Conventions
 
@@ -166,8 +166,8 @@ There are two ways to reach a service:
 The working build activates authority-1 catalogs through the qualified native
 installer. New indexes require the catalog setup flow; `init` and `service register`
 cannot bypass it. Query Project membership and evidence grants are separate from
-creating an index. [Reviewed setup](service-project-setup.md) describes those
-boundaries; [combined reads](combined-reads.md) describes evidence selection.
+creating an index. [Reviewed setup](product/setup/service-project-setup.md) describes those
+boundaries; [combined reads](product/interfaces/combined-reads.md) describes evidence selection.
 
 Headless administration uses the same native methods as the editor. Save one
 method JSON value in a file and run:
@@ -218,7 +218,7 @@ catalog revision and request key, and `change: {"operation":"retire_index"}`.
 Review and explicitly apply its exact `request` and `preview_digest` through
 `catalog_apply`, then read `catalog_receipt` using the original caller/key.
 Retirement removes current references while preserving frozen grants; physical
-cleanup has its own proof. See [guarded index retirement](service-project-retirement.md).
+cleanup has its own proof. See [guarded index retirement](product/setup/service-project-retirement.md).
 The legacy `configure`/`unregister` path does not replace this catalog review.
 
 ## Legacy authority-zero registration examples
@@ -255,7 +255,7 @@ Current MCP clients use the service's authenticated HTTPS endpoint.
 `rk agents connect` enrolls a reviewed selection and writes AIRK's entry for
 Codex, Claude Code or VS Code; `agents list`, `repair`, `remove` and `verify`
 classify, fix, remove and probe those entries. Writing an entry does not prove
-that a client connected. See [native agent setup](agent-integration.md#native-setup-output).
+that a client connected. See [native agent setup](product/setup/agent-integration.md#native-setup-output).
 The `mcp` and `bridge` stdio commands are retired.
 After complete known-client migration, current installation must finish native
 legacy-launcher cleanup and retire all approved superseded executable versions,

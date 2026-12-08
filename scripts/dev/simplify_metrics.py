@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Report-only structural metrics for docs/simplify-plan.md section 8.1.
+"""Report-only structural metrics for docs/history/campaigns/simplify/simplify-plan.md section 8.1.
 
 Nothing here is a gate: the script always exits 0 after printing a report,
 unless its own arguments are invalid. The figures describe source structure,
@@ -425,7 +425,7 @@ def read_tool_names(root):
     return names
 
 
-CONTEXT_FILES = ("AGENTS.md", "README.md", "CONTRIBUTING.md", "docs/architecture.md")
+CONTEXT_FILES = ("AGENTS.md", "README.md", "CONTRIBUTING.md", "docs/architecture/architecture.md")
 CONTEXT_METHOD = "estimated tokens = ceil(bytes / 4) per file, summed; an approximation, not a tokenizer count"
 CONTEXT_TARGET_TOKENS = 25000
 

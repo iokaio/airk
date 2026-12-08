@@ -59,9 +59,9 @@ deterministically built bootstrap and UI bytes. The VSIX retains its single
 `extension/out/help-manifest.json` entry for offline IDE Help and authenticated
 published Help extraction. It reads optional scoring
 capability from the authenticated installed service through the existing native
-client paths. Render the service's typed scoring status. 1.9 scoring is CPU-only ([decision 86](../../../../../docs/Workbench-v2/decisions.md)). Service
+client paths. Render the service's typed scoring status. 1.9 scoring is CPU-only ([decision 86](../../../../../docs/campaigns/workbench-v2/decisions.md)). Service
 capability drives UI availability. The service owns the scoring roster,
 qualification, status,
 acquisition and execution. Retain the full existing Publication /3 checks
 and supported predecessor decode and trust routes. [Proposed service package
-and bootstrap contract](../../../../../docs/Workbench-v2/scoring-contract.md#service-package-and-editor-bootstrap)
+and bootstrap contract](../../../../../docs/campaigns/workbench-v2/scoring-contract.md#service-package-and-editor-bootstrap)

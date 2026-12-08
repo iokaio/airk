@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Integrated installed test suite
 
-Use this suite to qualify signed Windows AIRK 1.8.217 against the actual installation and an index of munarium. It reads the source repository, uses the installed local service, and retains evidence for the [integrated test plan](../../docs/testing/integrated-suite.md).
+Use this suite to qualify signed Windows AIRK 1.8.217 against the actual installation and an index of munarium. It reads the source repository, uses the installed local service, and retains evidence for the [integrated test plan](../../docs/development/testing/integrated-suite.md).
 
 The CLI sections create indexes and fixtures, change and restore Search scoring, and stop and start the service when selected. Sections 9 and 15 use the separate [keep-data runner](#keep-data-removal-reinstall-and-copy-only-setup) with a disposable install for each fixture journey. Removal requires explicit consent. The separate section 6A runner sends subscription-backed Workbench turns and tests one reversible working-tree edit when the Windows execution guard permits it.
 
 ## Gate runbook for 1.8.220
 
-This is the command order for the [1.9.0 release gate](../../docs/testing/integrated-suite.md#11-release-gate-for-190) on the Windows 1.8.220 candidate. The working installation is 1.8.219 with a ready munarium index. Run every step as **TYAI\tdotn** in PowerShell 7 from a checkout of the reviewed 1.8.220 source commit, which must include `-Version` and `-UpgradeInstalled` on `Invoke-IntegratedSuite.ps1`. Durations are estimates unless a receipt is named; record the measured times in the ledger.
+This is the command order for the [1.9.0 release gate](../../docs/development/testing/integrated-suite.md#11-release-gate-for-190) on the Windows 1.8.220 candidate. The working installation is 1.8.219 with a ready munarium index. Run every step as **TYAI\tdotn** in PowerShell 7 from a checkout of the reviewed 1.8.220 source commit, which must include `-Version` and `-UpgradeInstalled` on `Invoke-IntegratedSuite.ps1`. Durations are estimates unless a receipt is named; record the measured times in the ledger.
 
 **Parallel or serial.** Steps P1–P6 can run in parallel with each other and while the build finishes. Gate steps G1–G9 and preflights F1–F3 share one installed service, its catalog, its settings and its restarts, so run them one at a time in the order given. G9 removes and restores the working installation, so it runs last.
 
@@ -75,7 +75,7 @@ Decision 86 later made scoring CPU-only.
 | R5 | Retired by decision 86 (7 December 2026): 1.9 scoring is CPU-only, so there is no GPU route, timing or off switch to check. | Not run. |
 | R6 | Retired by decision 86 (7 December 2026): 1.9 scoring is CPU-only, so there is no GPU route, timing or off switch to check. | Not run. |
 | R7 | Retired by decision 86 (7 December 2026): 1.9 scoring is CPU-only, so there is no GPU route, timing or off switch to check. | Not run. |
-| R8 | The Records cases from decision 82, as the candidate's [integrated test plan](../../docs/testing/integrated-suite.md) defines them, using the browser and extension runners' `-Case` selectors. | Every decision 82 Records case passes. These were excluded from 1.8.220 because that build lacks decision 82. |
+| R8 | The Records cases from decision 82, as the candidate's [integrated test plan](../../docs/development/testing/integrated-suite.md) defines them, using the browser and extension runners' `-Case` selectors. | Every decision 82 Records case passes. These were excluded from 1.8.220 because that build lacks decision 82. |
 
 **Comparison with 1.8.220.** Report each section side by side with the 1.8.220 result. Use these columns: section, case, 1.8.220 verdict and receipt, 1.8.221 verdict and receipt, and change. Mark every case that passed on 1.8.220 and does not pass on 1.8.221 as a regression, and list regressions first. A case that failed on 1.8.220 and passes now is a fix; cite the change that fixed it. The 1.8.220 results are in the Workbench ledger entry for that gate run.
 
@@ -145,7 +145,7 @@ Each case writes a receipt with its commands, elapsed time, verdict and evidence
 
 **Section 7.** Use the [VS Code runbook](vscode-extension.md) for the private extension profile and the installed service checks.
 
-Select the Records cases on a candidate that includes decision 82 browsing and v3 transfer. Browser cases 6.10 and 6.11 browse and download Records through Admin in private Edge. Editor cases 13.11 and 13.12 use Export Workbench Records and Run Workbench Record Request in an isolated VS Code profile. Each case seeds its own two fictional indexes and verifies its set and index cleanup. The runner preserves the request, full replies and export bytes. [Portable record transfer](../../docs/testing/integrated-suite.md#portable-record-transfer-automated)
+Select the Records cases on a candidate that includes decision 82 browsing and v3 transfer. Browser cases 6.10 and 6.11 browse and download Records through Admin in private Edge. Editor cases 13.11 and 13.12 use Export Workbench Records and Run Workbench Record Request in an isolated VS Code profile. Each case seeds its own two fictional indexes and verifies its set and index cleanup. The runner preserves the request, full replies and export bytes. [Portable record transfer](../../docs/development/testing/integrated-suite.md#portable-record-transfer-automated)
 
 ## Automated Workbench agent turns
 
@@ -198,7 +198,7 @@ Case 12.4 requires `-Case 12.4 -AllowServiceRemoval` and an already empty AIRK i
 
 ## Keep-data removal, reinstall and copy-only setup
 
-Run sections 9 and 15 after the non-removal checks. Reserve the per-user AIRK slot for the entire run. Close clients and quiesce source and service writers. The working AIRK must be a signed default-location Inno installation with a ready munarium index and a build already qualified for silent default keep under decision 77. Use its exact signed reinstall artifact and the registered uninstall DAT digest recorded during that qualification. The runner checks the DAT before it stops the service. Supply the reviewed signed Inno EXE and Windows portable ZIP for the candidate, along with their SHA-256 hashes and version. [Decision 77](../../docs/Workbench-v2/decisions.md) · [Test plan](../../docs/testing/integrated-suite.md#15-keep-data-uninstall-and-copy-only-setup-decision-77)
+Run sections 9 and 15 after the non-removal checks. Reserve the per-user AIRK slot for the entire run. Close clients and quiesce source and service writers. The working AIRK must be a signed default-location Inno installation with a ready munarium index and a build already qualified for silent default keep under decision 77. Use its exact signed reinstall artifact and the registered uninstall DAT digest recorded during that qualification. The runner checks the DAT before it stops the service. Supply the reviewed signed Inno EXE and Windows portable ZIP for the candidate, along with their SHA-256 hashes and version. [Decision 77](../../docs/campaigns/workbench-v2/decisions.md) · [Test plan](../../docs/development/testing/integrated-suite.md#15-keep-data-uninstall-and-copy-only-setup-decision-77)
 
 Budget the stopped working data and state copy, the candidate install, up to two extracted portable payloads in one case, retained roots from the preceding fixture until their native owner is archived, native recovery payloads, service scratch and caches, and retained receipts. Set `$reservedGiB` from that peak budget. Set `$floorGiB` from the approved free-space floor for the workstation. Record both in the Workbench ledger before running.
 
@@ -258,7 +258,7 @@ signed installer and its SHA-256 from the reviewed build receipt.
 The runner captures the installed pair, locations, library and munarium
 readiness before setup. It installs headless using those same locations and
 compares the full library and ordered search result afterward. The receipt
-keeps the raw outputs and setup log. See [section 10](../../docs/testing/integrated-suite.md#10-in-place-upgrade).
+keeps the raw outputs and setup log. See [section 10](../../docs/development/testing/integrated-suite.md#10-in-place-upgrade).
 
 To upgrade the working default installation instead of a fixture, replace
 `-UpgradeFixtureRoot` with `-UpgradeInstalled` and set `-Version` to the
@@ -270,7 +270,7 @@ it defaults to 1.8.217.
 
 `-ReceiptDir` defaults to a new timestamped folder below `temp/integrated-suite/`. The optional override must also name a fresh directory below that root. Each executed CLI check writes its argv, working directory, exit code, elapsed milliseconds, verdict and reason, plus separate UTF-8 stdout and stderr. The summaries are `summary.json` and `summary.md`. A failed assertion exits nonzero. The two-hour index observation budget and 15-second interval can be selected with `-ReadinessSeconds` and `-PollSeconds`. The readiness receipt measures elapsed time from before the setup draft on a fresh index. A resumed run records how long it took to observe readiness, with the original build timings left unset. The runner polls `airk index status` and stops after a failed sample. Section 3.3 separately verifies the typed `airk progress` refusal for the catalog index.
 
-Retain screenshots and the receipts for the original operation on a failure. Report completion, qualified checks, failures and skips in the existing [Workbench ledger](../../docs/Workbench-v2/ledger.md). Keep evidence and fixture files private. This suite's source-only validation does not establish installed results.
+Retain screenshots and the receipts for the original operation on a failure. Report completion, qualified checks, failures and skips in the existing [Workbench ledger](../../docs/campaigns/workbench-v2/ledger.md). Keep evidence and fixture files private. This suite's source-only validation does not establish installed results.
 
 ### Decision 80 private Windows ACP qualification
 

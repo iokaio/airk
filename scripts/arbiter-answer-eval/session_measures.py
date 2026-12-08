@@ -2,7 +2,7 @@
 """Take the study's six transcript measurements from finished sessions.
 
 Evaluation tooling for the agent study. The rules are written down in
-``docs/arbiter/agent-needs-sessions.md`` (section 12) and were fixed before
+``docs/history/campaigns/arbiter/agent-needs-sessions.md`` (section 12) and were fixed before
 the Egret series was read. This script applies them mechanically; nothing
 here judges correctness, which comes from each session's grade.
 

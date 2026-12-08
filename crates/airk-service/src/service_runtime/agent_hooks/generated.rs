@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Generated-file ownership after a read (Bearing C2; `docs/Bearing/coding-playbook.md` section 2,
+//! Generated-file ownership after a read (Bearing C2; `docs/history/campaigns/bearing/coding-playbook.md` section 2,
 //! contract `airk-core/src/agent_assist/CONTRACT.md` decision A16). After a completed read of a
 //! generated file, say which maintained files own a change to it, only when a strict reader
 //! verifies the link in the live working folder. The hint is always conditional: the generator

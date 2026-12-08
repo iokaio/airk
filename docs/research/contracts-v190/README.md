@@ -4,8 +4,8 @@ Date: 2 November 2026. P3 design acceptance only. These original synthetic
 fixtures specify future behavior; they do not prove migration, source verification,
 policy enforcement, transport parity or installed-platform performance.
 
-Read [ADR 002](../../decisions/002-projects-indexes-and-query-scope.md),
-[ADR 003](../../decisions/003-dated-saved-source-verification.md),
+Read [ADR 002](../../architecture/decisions/002-projects-indexes-and-query-scope.md),
+[ADR 003](../../architecture/decisions/003-dated-saved-source-verification.md),
 [the feature design](../cross-project-indexing.md),
 [profile inventory](../profile-family-inventory-v190.md) and
 [phase ledger](../implementation-v190.md) together. ADRs settle implementation

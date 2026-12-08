@@ -8,8 +8,8 @@ references while preserving frozen grants and healthy indexes. A fresh 1.8.7
 upgrade can separately review an unavailable old index, save its exact native
 authorization and explicitly resume the same candidate. Logical Applied,
 physical cleanup, activation readiness and evidence authority remain separate.
-See [guarded retirement](../service-project-retirement.md) and
-[upgrade recovery](../service-installation.md#unavailable-legacy-index-during-upgrade).
+See [guarded retirement](../product/setup/service-project-retirement.md) and
+[upgrade recovery](../product/setup/service-installation.md#unavailable-legacy-index-during-upgrade).
 
 The first post-P14 focused run failed. The completed selected recovery checks,
 combined native test acceptance and local Windows package are recorded below,
@@ -158,7 +158,7 @@ Linux and release publication remain separate qualification.
 
 ### 6 November 2026 - branch review validation checkpoint
 
-The [full branch review](../reviews/branch-v190-review-2026-11-06.md) starts at
+The [full branch review](../history/reviews/branch-v190-review-2026-11-06.md) starts at
 `8546b54` against merge base `0dbd2f0`, covering **737 changed files** across eight
 parallel areas and subsequent dependency reviews. Its corrections address
 unknown watcher policy, scope-installation recovery, retained retirement/fence
@@ -246,7 +246,7 @@ remain unfinished. Version **1.8.8** is unpublished.
 
 **Dated, superseded P14 evidence:** source `d4e48a53...` included the cold-default model correction. Its 15 final Windows stages, 2,624-case workspace suite and two scoped Neo cases passed on that earlier source. These records retain their original identity and do not qualify the newer producer. The P12 record below likewise retains its original source and limits. P14 had not yet been accepted at that dated checkpoint.
 
-The [refresh guide](../source-verification.md#explicit-reference-refresh)
+The [refresh guide](../product/interfaces/source-verification.md#explicit-reference-refresh)
 keeps native mutation review separate from read-only verification and MCP evidence.
 The [implementation ledger](../research/implementation-v190.md) records accepted
 P9–P12 local checkpoints on source `4121692a…` / 960 native inputs. The
@@ -264,7 +264,7 @@ this identity too. This working build is unpublished.
 P6b adds durable helper cooldown recovery, measured healthy reset, native exit
 codes and isolated worker-grant repair. Local Windows/Mac ARM gates and all 84
 unchanged-bound latency comparisons passed;
-see the [recovery contract](../service-embedding.md#helper-recovery) and ledger.
+see the [recovery contract](../architecture/service/service-embedding.md#helper-recovery) and ledger.
 
 The completed P1–P4 implementation includes compact plan repairs, independent
 Lean/Rich replies, evidence guidance and saved-source verification with **Report**
@@ -278,7 +278,7 @@ backup/migration/import/recovery, candidate-process handoff and a gated installe
 coordinator. P6f's working candidate activates only qualified authority-1 catalogs
 with reviewed Indexing/setup/grant consumers. P7 adds combined reads and P8 adds
 Recommendations. P9 exclusions, P10 splitting and P11a/P11b profile work are
-accepted for unpublished local development, including P12 reviewed refresh. Earlier dated receipts retain their original scope. See the [storage boundary](../storage-formats.md#development-catalog-boundary).
+accepted for unpublished local development, including P12 reviewed refresh. Earlier dated receipts retain their original scope. See the [storage boundary](../product/indexing/storage-formats.md#development-catalog-boundary).
 
 Complete implementation and local gates, then manually test the identified 1.8.8
 native pair and VSIX before the CI/release handoff. Use explicit isolated testing
@@ -352,4 +352,4 @@ The 3 November 2026 policy checkpoint passed with the three existing dated
 advisory dispositions. Its exact locked vet graph retained 46 fully covered
 imported paths, one partial path and 319 baseline exemptions. Offline checks
 remain explicitly limited and do not check npm advisories; see the
-[setup and policy limits](../dependency-advisories.md).
+[setup and policy limits](../development/dependency-advisories.md).

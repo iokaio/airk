@@ -77,7 +77,7 @@ The retired page credentials and leases remain historical. Keep the private nati
 existing I1/I2 wire, deadlines, request custody and canonical dispatch.
 The browser cannot enter that private slot or use it as admission.
 [I3 admission proposal](../../../airk-endpoint/src/admin_contract/CONTRACT.md#local-trust-under-decision-20)
-· [Design and deletion inventory](../../../../docs/Workbench-v2/local-trust.md)
+· [Design and deletion inventory](../../../../docs/campaigns/workbench-v2/local-trust.md)
 
 ### Browser feedback review
 
@@ -126,7 +126,7 @@ request only from an explicit option activation and never auto-approves.
 
 ### Workbench passage display
 
-The browser displays an admitted passage search response and its coverage when the native result is ready. It reads optional source outlines separately against the same publication. If an outline is unavailable, the browser keeps the passage and reports the outline status. A view, scope, or session change discards a pending outline response. [Decision 69](../../../../docs/Workbench-v2/decisions.md)
+The browser displays an admitted passage search response and its coverage when the native result is ready. It reads optional source outlines separately against the same publication. If an outline is unavailable, the browser keeps the passage and reports the outline status. A view, scope, or session change discards a pending outline response. [Decision 69](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ### Browser record disclosure and owner policy under decision 21
 
@@ -157,11 +157,11 @@ Native execution independently requires the authenticated owner channel
 at the policy effect boundary. This covers the decision 8 MCP disclosure
 setting, child limit and caution acceptance. Preserve the private
 CLI/I2 full-text projection and MCP's existing decision 8 projection.
-[Disclosure design and checks](../../../../docs/Workbench-v2/local-trust.md#browser-record-disclosure)
+[Disclosure design and checks](../../../../docs/campaigns/workbench-v2/local-trust.md#browser-record-disclosure)
 
 ### Admin Records and Local scoring
 
-The service bookmarks `manage/records` and `manage/scoring` serve the ordinary authenticated shell under the same loopback, peer and origin admission as the other Manage pages. Opening Records reads only service health and the project catalog. Local scoring adds the existing scoring-status read. Project links open the selected records view or the built-in scoring details in Workbench Search. [Decision 67](../../../../docs/Workbench-v2/decisions.md)
+The service bookmarks `manage/records` and `manage/scoring` serve the ordinary authenticated shell under the same loopback, peer and origin admission as the other Manage pages. Opening Records reads only service health and the project catalog. Local scoring adds the existing scoring-status read. Project links open the selected records view or the built-in scoring details in Workbench Search. [Decision 67](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ### Browser scoring status
 

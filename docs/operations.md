@@ -3,15 +3,15 @@
 ## Local service and agent setup
 
 Install the verified service and create an index using
-[reviewed index setup](service-project-setup.md). Choose the index in
-**Search scope**, then [connect the agent](agent-integration.md).
+[reviewed index setup](product/setup/service-project-setup.md). Choose the index in
+**Search scope**, then [connect the agent](product/setup/agent-integration.md).
 Current clients connect to the service's loopback HTTP endpoint. Consult
 the [template boundaries](../examples/mcp/README.md) when a client runs
 outside the service's host.
 
 Replacement completes the owned predecessor's removal and starts with an
 empty catalog. Add and index the intended sources before connecting agents.
-[Installation and recovery](service-installation.md#workbench-clean-reinstall)
+[Installation and recovery](product/setup/service-installation.md#workbench-clean-reinstall)
 
 ## Historical 1.2 operations
 
@@ -21,7 +21,7 @@ new-install or update guidance for 1.8.14.
 
 ## Upgrading to 1.2
 
-AIRK 1.2 starts fresh collection/configuration ownership in `collections-1.2/`; it does not import the old `collections/` indexes or per-collection settings. Old state remains untouched and still consumes disk space. Review roots, extraction detail, vector selection, ingestion limits and quotas for the new collection, then index saved sources. Shared model assets require digest verification. See the [current-index contract](current-index-runtime.md).
+AIRK 1.2 starts fresh collection/configuration ownership in `collections-1.2/`; it does not import the old `collections/` indexes or per-collection settings. Old state remains untouched and still consumes disk space. Review roots, extraction detail, vector selection, ingestion limits and quotas for the new collection, then index saved sources. Shared model assets require digest verification. See the [current-index contract](architecture/current-index-runtime.md).
 
 Refresh generated client configuration and reconnect agents after replacing a helper or changing storage. The extension connection guide preserves existing client settings. Verify helper identity and actual tool discovery separately.
 
@@ -36,7 +36,7 @@ airk --root /projects/a --data-dir /fast-disk/airk --collection project-a inspec
 airk --root /projects/a --data-dir /fast-disk/airk --collection project-a usage report
 ~~~
 
-Windows accepts a path such as D:/indexes/airk. State is stored under <data-dir>/collections-1.2/<id>. Each collection binds to a canonical primary root and optional [source aliases](source-roots.md). Native setup prints actual absolute paths. Source and alias changes take effect through successful indexing; old evidence retains its published locations. Unchanged runs keep their current token and reuse extracted facts/chunks; they still scan and hash eligible files.
+Windows accepts a path such as D:/indexes/airk. State is stored under <data-dir>/collections-1.2/<id>. Each collection binds to a canonical primary root and optional [source aliases](product/indexing/source-roots.md). Native setup prints actual absolute paths. Source and alias changes take effect through successful indexing; old evidence retains its published locations. Unchanged runs keep their current token and reuse extracted facts/chunks; they still scan and hash eligible files.
 
 Unsupported binary, empty extracted document and oversized files are reported as skipped. Arbitrary UTF-8 files remain eligible without an extension allowlist. The next successful index removes excluded entries. Ignore-excluded content is not traversed and does not generate per-file skip records. Reports retain at most 1000 detailed skip records and count further omissions. Corpus/extracted-text limits or filesystem failures retain the previous current index.
 
@@ -70,9 +70,9 @@ airk inspect
 airk usage report --format markdown
 ```
 
-The pre-split `index --scheduled`, `schedule …` and `coverage --refresh` commands no longer exist: the AIRK service owns the queue and its worker, `airk watch on` keeps the index current after edits and `airk inspect` refreshes coverage. Supply the same root/data-dir/collection options as the workspace. The [native scheduler](native-scheduler.md) persists revisions, full/manual requests, pause and blocked failures. Explicit indexing can run while automatic work is paused. A foreground watch worker consumes registered intents and periodically runs bounded coverage inventories for those registered roots, queueing saved changes without an editor. It never discovers arbitrary source trees. Paused/blocked collections are skipped; scan errors wait the five-minute reconciliation interval. The extension also supplies coalesced requests and periodically reconciles [coverage](index-coverage.md). Usage commands expose [content-free aggregates and signed estimates](usage-reporting.md); disabling/clearing usage does not delete the index.
+The pre-split `index --scheduled`, `schedule …` and `coverage --refresh` commands no longer exist: the AIRK service owns the queue and its worker, `airk watch on` keeps the index current after edits and `airk inspect` refreshes coverage. Supply the same root/data-dir/collection options as the workspace. The [native scheduler](architecture/native-scheduler.md) persists revisions, full/manual requests, pause and blocked failures. Explicit indexing can run while automatic work is paused. A foreground watch worker consumes registered intents and periodically runs bounded coverage inventories for those registered roots, queueing saved changes without an editor. It never discovers arbitrary source trees. Paused/blocked collections are skipped; scan errors wait the five-minute reconciliation interval. The extension also supplies coalesced requests and periodically reconciles [coverage](product/indexing/index-coverage.md). Usage commands expose [content-free aggregates and signed estimates](product/usage/usage-reporting.md); disabling/clearing usage does not delete the index.
 
-Lexical retrieval needs no model. Optional vector/hybrid modes require explicitly supplied, digest-checked [local model assets](local-models.md). Model changes publish a new coherent generation during indexing; invalid assets preserve the preceding revision. No remote fallback is used.
+Lexical retrieval needs no model. Optional vector/hybrid modes require explicitly supplied, digest-checked [local model assets](product/indexing/local-models.md). Model changes publish a new coherent generation during indexing; invalid assets preserve the preceding revision. No remote fallback is used.
 
 ## Space management
 
@@ -82,11 +82,11 @@ airk service requests prepare --service-project <binding> --kind maintain
 airk service requests retry <nonce>
 ```
 
-The former `collections list`, `collections maintain` and `collections remove` commands no longer exist; a project is removed with its unregister operation ([project retirement](service-project-retirement.md)).
+The former `collections list`, `collections maintain` and `collections remove` commands no longer exist; a project is removed with its unregister operation ([project retirement](product/setup/service-project-retirement.md)).
 
 Listing reports logical managed bytes and current indexed counts. Cleanup proves ownership before deleting bounded unreferenced current objects. Removal obtains writer, scheduler, usage and request exclusion and removes only the selected managed collection and its registration. Source files and other collections remain untouched. Active requests can block it; idle kernels cannot. Unknown ownership, corrupt state and links require diagnosis rather than blind deletion.
 
-Quotas reserve growth before participating writes. Explicit [relocation](storage-relocation.md) copies and verifies current state, records recovery markers and preserves old managed payloads. Update client configuration explicitly after relocation. The extension provides current cleanup, storage limits and removal controls.
+Quotas reserve growth before participating writes. Explicit [relocation](product/indexing/storage-relocation.md) copies and verifies current state, records recovery markers and preserves old managed payloads. Update client configuration explicitly after relocation. The extension provides current cleanup, storage limits and removal controls.
 
 ## Recovery
 
@@ -127,6 +127,6 @@ The current database records Prepared and Applying. Prepared keeps the base read
 
 Unsupported versions, foreign roots and corruption fail explicitly. They are never interpreted as an empty collection. Do not manually remove an object merely because it looks unreferenced: pending work can still own it. Use a fresh collection when deliberately abandoning incompatible derived state, and preserve source identity. `index --full` rebuilds compatible current state with saved 1.2 policies.
 
-Process-exit qualification is separate from power-loss, full-device races, network filesystems and other-platform qualification. See [current storage](current-index-runtime.md) for work limits and availability semantics.
+Process-exit qualification is separate from power-loss, full-device races, network filesystems and other-platform qualification. See [current storage](architecture/current-index-runtime.md) for work limits and availability semantics.
 
 The extension makes at most three bounded native joins per turn, then displays **still queued**, releases its busy slot and revisits the same durable revision after 30 seconds. Pause stops continuation; other collections can proceed. Progress events carry the emitting collection ID, so one worker cannot update another collection's sidebar. Source scanning polls Pause at most every two seconds between artifacts, with additional checks at publication boundaries. A scan reserves up to 2 MiB for failure reporting before capture; if reporting also fails (for example due to I/O or journal recovery), the original typed error is preserved with that additional context.

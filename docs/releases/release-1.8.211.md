@@ -5,11 +5,11 @@ trust phases. This fixes the upgrade refusal from a compatible 1.8.206
 installation and lets setup proceed with the existing indexes.
 
 The service and extension share version 1.8.211 for the
-[Bearing installed journey](../Bearing/installed-journey.md) and
-[actor study](../Bearing/reports/actor-study-2026-12-01.md). The installed study
+[Bearing installed journey](../history/campaigns/bearing/installed-journey.md) and
+[actor study](../history/campaigns/bearing/reports/actor-study-2026-12-01.md). The installed study
 used a signed 1.8.211 candidate and recorded zero Bearing additions.
 
-The later [phase 2 route proof](../Bearing/analysis/phase2-route-proof.md)
+The later [phase 2 route proof](../history/campaigns/bearing/analysis/phase2-route-proof.md)
 records the delivery gate and receipt losses observed on the installed Windows
 hook.
 

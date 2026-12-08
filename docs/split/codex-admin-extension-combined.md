@@ -240,7 +240,7 @@ These ten images explore the combined host experience; they do not replace the p
 
 ## Conditional migration and review gates
 
-This is a sequence to consider if the direction is accepted, not work started by this document. It must be reconciled with [the simplification plan](../simplify-plan.md), its active milestone, open decisions and compatibility/deletion rules. No new crate, wire format, persisted schema, broad extraction or stopped installer repair is authorized here. Stop at the applicable milestone gate rather than treating this list as permission to run through later stages.
+This is a sequence to consider if the direction is accepted, not work started by this document. It must be reconciled with [the simplification plan](../history/campaigns/simplify/simplify-plan.md), its active milestone, open decisions and compatibility/deletion rules. No new crate, wire format, persisted schema, broad extraction or stopped installer repair is authorized here. Stop at the applicable milestone gate rather than treating this list as permission to run through later stages.
 
 | Gate | Concrete outcome to review | Evidence required before proceeding |
 | --- | --- | --- |

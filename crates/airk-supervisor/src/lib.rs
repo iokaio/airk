@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The supervisor part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).
+//! The supervisor part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).
 extern crate self as airk_supervisor;
 pub(crate) use airk_catalog_control::catalog_admission;
 pub(crate) use airk_catalog_control::catalog_authority;

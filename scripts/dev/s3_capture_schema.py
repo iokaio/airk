@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Step S3: capture the retained `airk-state/1` SQLite schema fixtures
-(docs/simplify-plan.md section 5.2, S3; compatibility inventory Appendix D).
+(docs/history/campaigns/simplify/simplify-plan.md section 5.2, S3; compatibility inventory Appendix D).
 
 The fixtures record what the *baseline's own* code writes to every persisted
 SQLite database of an `airk-state/1` installation. The script never builds or

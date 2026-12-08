@@ -52,14 +52,14 @@ class CutoverRules(unittest.TestCase):
 
     def test_history_exclusions_have_explicit_reasons(self):
         for path in (
-            "docs/Bearing/FAILURE.md",
-            "docs/Workbench-v2/decisions.md",
-            "docs/Workbench-v2/ledger.md",
-            "docs/Workbench-v2/analysis/frozen.md",
+            "docs/history/campaigns/bearing/FAILURE.md",
+            "docs/campaigns/workbench-v2/decisions.md",
+            "docs/campaigns/workbench-v2/ledger.md",
+            "docs/campaigns/workbench-v2/analysis/frozen.md",
         ):
             with self.subTest(path=path):
                 self.assertTrue(exclusion(path))
-        self.assertIsNone(exclusion("docs/Workbench-v2/rename-plan.md"))
+        self.assertIsNone(exclusion("docs/campaigns/workbench-v2/rename-plan.md"))
         self.assertTrue(exclusion("fixtures/split/i4/i4_cases.json"))
         self.assertIsNone(exclusion("fixtures/split/i4/i4_records_2.json"))
 
@@ -209,7 +209,7 @@ class CutoverRules(unittest.TestCase):
         self.assertEqual([], refusals)
 
     def test_cli_map_preserves_explicit_predecessor_side(self):
-        path = "docs/Workbench-v2/cli-map.md"
+        path = "docs/campaigns/workbench-v2/cli-map.md"
         content = b'| After \x60airkctl\x60 | After \x60airk\x60 | Change |'
         after, _, refusals = plan_file(path, content)
         self.assertEqual(content, after)

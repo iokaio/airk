@@ -13,7 +13,7 @@ Development candidate on `feat/usage`. Native and extension manifests and their 
 | Cost workflow | Report-local dated rates, cache assumptions, optional output price, exported scenario, separate session and context equivalents | Unknown cache splits and missing output measurements remain unpriced; no verified billing claim |
 | Durable reporting | Atomic bounded native cumulative aggregate surviving daily expiry; clear/reset safety; independent enabled/disabled and multiworker overhead harness | Starts with newly recorded 1.1.3 activity; imported session details remain daily; recording remains partial |
 
-The [user and evaluator guide](../usage-evaluation.md) gives exact commands, supported counter schemas, evaluation protocol and limits. The [native accounting contract](../usage-reporting.md) retains the collection/root, privacy and budget boundaries.
+The [user and evaluator guide](../product/usage/usage-evaluation.md) gives exact commands, supported counter schemas, evaluation protocol and limits. The [native accounting contract](../product/usage/usage-reporting.md) retains the collection/root, privacy and budget boundaries.
 
 ## Concurrent accounting correction
 
@@ -42,7 +42,7 @@ The results and installed-editor/package evidence below describe the initial PR 
 - Extension suite: **68 passed, 1 skipped**. The skipped old/new-helper upgrade fixture needs a previous helper. Tests use the real helper and cover allowlisted panel messages, stale actions, scope, cancellation, exports, escaping, signed estimates and missing measurements.
 - Python contracts: **89 passed, 1 Linux-only test skipped on Windows**. Native usage-input smoke passed, including concurrent subprocess accounting, import preview, retained request links, replay, signed prices, unknown cache splits, disabled no-writes and clearing.
 - Native ZIP and VSIX were rebuilt and package-verified. Dependency notices were generated for 466 packages; four previously documented dependencies without standalone legal text remain release-review items.
-- Repository and whitespace checks passed. The [eight UI previews](../ui/usage-reporting.md) remain renderings of the actual UI with fictional measurements.
+- Repository and whitespace checks passed. The [eight UI previews](../history/campaigns/sidebar-1.1/usage-reporting.md) remain renderings of the actual UI with fictional measurements.
 
 ## Installed VS Code acceptance
 
@@ -50,7 +50,7 @@ The final Windows VSIX passed all five scenarios in VS Code **1.142.0**, across 
 
 The reporting scenario exercised real webview buttons and VS Code dialogs: seven-day selection (also verified in the exported CSV metadata), CSV/Markdown exports, measurement file selection and preview/confirmation, input/cached-input/output prices and their removal, recording off/on, two collection reports, clear cancellation and confirmation, and stale-panel rejection after a storage change. Native readback verified the other collection's supplied measurement survived clearing, and source bytes and both indexes were preserved. Untrusted workspaces rejected indexing and reporting commands, exposed no MCP definitions and left storage untouched. Shared-window scenarios verified MCP reads during indexing and collection isolation.
 
-The harness uses private profiles, fictional sources, VS Code's simple file dialogs and a loopback debugging endpoint. It does not alter the user's editor profile. OS-native dialogs, live trust-revocation/reload, remote hosts and other operating systems are outside this result. See [installed-editor qualification](../windows-local-build.md#installed-extension-and-two-window-qualification) for reproducible commands and the optional `AIRK_EDITOR_SCENARIOS` selector.
+The harness uses private profiles, fictional sources, VS Code's simple file dialogs and a loopback debugging endpoint. It does not alter the user's editor profile. OS-native dialogs, live trust-revocation/reload, remote hosts and other operating systems are outside this result. See [installed-editor qualification](../development/windows-local-build.md#installed-extension-and-two-window-qualification) for reproducible commands and the optional `AIRK_EDITOR_SCENARIOS` selector.
 
 The final unsigned local packages are under `artifacts/local/usage-1.1.3-ready/native/publish/` and `artifacts/local/usage-1.1.3-ready/vscode/publish/`. They are development candidates; nothing has been published or installed into the normal user profile.
 

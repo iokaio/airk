@@ -1,21 +1,21 @@
 # AIRK 1.8.208 local source candidate
 
 Prepared 24 November 2026 (UTC) for phase D of the
-[local trust plan](../simplify/local-trust-plan.md). Native and extension
+[local trust plan](../history/campaigns/simplify/local-trust-plan.md). Native and extension
 manifests and lockfiles are synchronized at 1.8.208. This is a Windows
 candidate for the user's manual check; 1.9.0 remains reserved for final
 delivery after its applicable gates pass. Package files, hashes, signing and
 installed outcomes are recorded separately in the
-[execution ledger](../simplify/one-process-ledger.md).
+[execution ledger](../history/campaigns/simplify/one-process-ledger.md).
 
 ## Implemented source behavior
 
-- **Local trust simplification** ([plan](../simplify/local-trust-plan.md),
+- **Local trust simplification** ([plan](../history/campaigns/simplify/local-trust-plan.md),
   phases A to C):
   - the service, Admin and agents talk over plain HTTP on loopback
     (`http://127.0.0.1:<port>/mcp`); there is no AIRK certificate authority,
     no TLS issuer and no certificate step in the browser. The
-    [local HTTP API](../local-http-api.md) replaces the HTTPS API page;
+    [local HTTP API](../product/interfaces/local-http-api.md) replaces the HTTPS API page;
   - reads need no token, credential or grant: they are authorized by the
     window and Admin selections and open reads, and each read names its
     indexes, index sets or a workspace default. The credential ledger, its
@@ -45,7 +45,7 @@ installed outcomes are recorded separately in the
 ## Qualification limits
 
 Scoped regressions, workspace Clippy and the upgrade test recorded in the
-ledger and the [Answer loop change log](../arbiter/answer-loop-changes.md)
+ledger and the [Answer loop change log](../history/campaigns/arbiter/answer-loop-changes.md)
 (entries 68 to 71) retain their exact source identities. The installer and
 VSIX built from this version are candidates for the user's manual check; no
 installed journey, macOS or Linux qualification, model qualification or

@@ -15,7 +15,7 @@ publication or relabel an existing binary.
 The previous [1.8.22 artifact](release-1.8.22.md) failed manual acceptance:
 Reconnect created an index before rejecting a valid singleton combined search
 scope. Its version, hashes, failed receipts and observed process identities stay
-unchanged. The [manual-test task ledger](../simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026)
+unchanged. The [manual-test task ledger](../history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026)
 retains the investigation, reproductions and exact source-validation receipts.
 Scoped checks and package verification do not establish installed-editor or full release qualification.
 
@@ -60,7 +60,7 @@ checks passed. This debug candidate does not establish optimized release,
 installed-editor or cross-platform qualification. A pre-existing structural
 boundary check failure remains recorded in the task ledger.
 
-The [task ledger](../simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026)
+The [task ledger](../history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026)
 is the source-validation record; each receipt keeps its own source and artifact
 identity. No passing earlier build qualifies 1.8.23.
 

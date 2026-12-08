@@ -843,7 +843,7 @@ The maintainer explicitly selected Report as the default on 2 November 2026,
 superseding P3's original Off default. Evidence reads resolve omitted controls to
 8 distinct sources, 16 MiB aggregate raw bytes and a cooperative 2,000-ms deadline;
 Off remains an explicit no-hashing path. Metadata-only reads/plans skip capture.
-The [guide](../source-verification.md) records controls, receipts and limitations.
+The [guide](../product/interfaces/source-verification.md) records controls, receipts and limitations.
 
 Implemented, not yet accepted: bounded reference inventory; read-only native
 streamed SHA-256 capture with policy, identity and publication fences; complete
@@ -1570,7 +1570,7 @@ Nothing was installed, pushed, dispatched to CI or published.
 ### P5 review boundary and installed-pin correction
 
 The maintainer now authorizes completing P5, committing and pushing this branch,
-including both files under `docs/issue-analysis/`, with **no PR**, followed by a
+including both files under `docs/history/issue-analysis/`, with **no PR**, followed by a
 stop for review. P6 must not start. The working version remains 1.8.8.
 
 The first actual staged installer campaign failed before migration: the ordinary
@@ -1631,7 +1631,7 @@ doctests, the actual staged release-pair campaign, retained-predecessor transpor
 tests and the four-core managed smoke results above qualify this same frozen
 native source identity. No native changes were made during the performance run.
 
-The requested issue-research agent read both reports under `docs/issue-analysis/`
+The requested issue-research agent read both reports under `docs/history/issue-analysis/`
 and integrated an ordered P6a–P6f remediation sequence into `plan-v190.md`, carrying
 its regression obligations through P7–P14. The primary agent reviewed the plan
 diff against the stop boundary: it changes future implementation/testing order,
@@ -1711,7 +1711,7 @@ relevance qualification remain outstanding. The user's installed 1.8.7 service
 and its configuration were preserved. Working source stays **1.8.8**. After final
 repository checks, create the human DCO-signed P5 commit, push only
 `feat/finetuning`, create no PR and stop for maintainer review. Preserve the
-unrelated untracked `docs/reviews/shark-tank-todos.md` outside the commit.
+unrelated untracked `docs/history/reviews/shark-tank-todos.md` outside the commit.
 
 Final source review checks passed: `cargo fmt --all --check`,
 `python scripts/release-version.py check --expected 1.8.8`,
@@ -3343,7 +3343,7 @@ fixtures), with three skips. The bootstrap mocks had intercepted Python's own
 macOS platform subprocess; those tests now isolate the platform observation as
 existing sibling tests already do. The other three fixtures require the removed
 pre-1.4 standalone command syntax, already documented as historical in
-`docs/windows-local-build.md`; they now require explicit separate legacy binary
+`docs/development/windows-local-build.md`; they now require explicit separate legacy binary
 and model inputs. No legacy input was supplied, so those three remain unavailable
 and are reported as skipped, not successful current-service qualification.
 Current-service coverage is the actual native campaign described above.
@@ -3410,7 +3410,7 @@ agent integrates the shared contracts and performs a separate review. At entry,
 full P7 acceptance remained pending the native process, complete repository and
 frozen performance checks; the observations below begin with development checkpoints.
 
-Implemented contracts are described in [combined reads](../combined-reads.md):
+Implemented contracts are described in [combined reads](../product/interfaces/combined-reads.md):
 explicit grant-bound Project/index selection, canonical unique-index unions,
 fan-out one, deterministic shared budgets, equal-rank contributions, precise
 source/Project origins, complete member failures and verification, publication
@@ -3960,7 +3960,7 @@ remain pending, and 1.9.0 promotion/publication remains a later reviewed handoff
 P9 remains **unaccepted** on working version **1.8.8**. P10–P14 have not started.
 The resumed work preserves the existing native admission, read fences, removal,
 durable policy capsule, cleanup receipts and extension consumers. The
-[usage contract](../source-policy.md) describes implemented candidate behavior
+[usage contract](../product/indexing/source-policy.md) describes implemented candidate behavior
 and its explicit limitations; it is not a release-qualification claim.
 
 The checkpoint's two actual native/CLI/MCP trim tests pass after the remaining
@@ -4339,7 +4339,7 @@ Discovery, coverage, watcher planning and saved-source verification share that
 adapter. Native input checks still apply to global configuration and its selected
 excludes file. Failed verification configuration is cached per root rather than
 reread for every source. The ordinary empty-restriction path retains its adapter.
-The [source-policy guide](../source-policy.md) records explicit control-byte,
+The [source-policy guide](../product/indexing/source-policy.md) records explicit control-byte,
 directory, encoding and supported-reference limits, including unqualified
 worktree/commondir indirection and ambiguous global excludes values.
 
@@ -4903,7 +4903,7 @@ stages and **19** scoped ARM64 Neo tests passed; Neo cleanup exited zero and
 removed the target. This is a local phase checkpoint, not publication or final
 installed-editor acceptance.
 
-The [refresh guide](../source-verification.md#explicit-reference-refresh)
+The [refresh guide](../product/interfaces/source-verification.md#explicit-reference-refresh)
 describes the first wave: one existing index and at most 64 referenced sources,
 subject to wire limits, with complete configured-source metadata authority even
 for selected work. Partial Project/path grants and several refreshed indexes in
@@ -5324,7 +5324,7 @@ installed VS Code host, Mac optimized/signing repeat or full platform matrix.
 
 ### 6 November 2026 - branch review validation checkpoint
 
-The [branch review](../reviews/branch-v190-review-2026-11-06.md) covers the
+The [branch review](../history/reviews/branch-v190-review-2026-11-06.md) covers the
 **737-file** snapshot at `8546b54` against merge base `0dbd2f0`, eight parallel
 areas and follow-up dependency reviews. Current corrections retain native
 watcher authority, scope-installation retirement, complete cleanup/fence evidence,

@@ -376,7 +376,7 @@ links pin the two Copilot research revisions; they do not follow a moving `main`
 [A2]: ../../crates/airk-store/src/current/lexical.rs
 [A3]: ../../crates/airk-ingest/src/chunking.rs
 [A4]: ../../crates/airk-core/src/lib.rs
-[A5]: ../architecture.md
+[A5]: ../architecture/architecture.md
 [A6]: ../../crates/airk-retrieval/src/vector/mutable.rs
 [A7]: ../../crates/airk-retrieval/src/model_catalog.json
 [A8]: ../../crates/airk-kernel/src/current/conditional.rs

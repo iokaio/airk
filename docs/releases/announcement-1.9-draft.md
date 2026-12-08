@@ -17,7 +17,7 @@ AIRK 1.9 introduces Workbench v2, where you can review an agent's work against e
 - **Upgrades keep your indexes.** Installing a newer AIRK over a 1.9-format installation upgrades it in place. If an upgrade is interrupted, it recovers.
 - **Portable deployment.** On Windows, macOS and Linux, you can unpack AIRK and run it without an installer.
 
-On the development workstation, a warm request of eight long pairs took about 1.2 s, and about 1.9 s when limited to 4 cores. Final 1.9.0 gate timings are **TBD**. [Workbench ledger](../Workbench-v2/ledger.md)
+On the development workstation, a warm request of eight long pairs took about 1.2 s, and about 1.9 s when limited to 4 cores. Final 1.9.0 gate timings are **TBD**. [Workbench ledger](../campaigns/workbench-v2/ledger.md)
 
 Index-set reads honor the selected sources, and failed set creation cleans up after itself. VS Code Search recovers from stale selections. Claude Stop preserves the first terminal outcome, and scoring resumes warming after resource or settings changes. Setup can retire an owned index root after a quota writer stops partway through a reservation. Registry clients report uncertain outcomes and can recover the result with the original request key where supported.
 
@@ -34,7 +34,7 @@ The release checks cover Admin bookmark and Evidence watch timing, VS Code cover
 - **Agent scope.** Agents connected through MCP need a configured scope or folder default. Commands you run yourself use the index that covers your current folder.
 - **Uninstalling.** The Windows uninstaller keeps indexes and settings by default. Choose **Remove everything** to remove AIRK's data. Your source folders are never touched.
 
-The full list is in the [known issues](../Workbench-v2/known-issues.md).
+The full list is in the [known issues](../campaigns/workbench-v2/known-issues.md).
 
 ## What's next
 

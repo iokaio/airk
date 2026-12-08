@@ -22,7 +22,7 @@ FILES = {
     "AGENTS.md": b"# Agents\n",
     "src/code.rs": b"// code\n",
     "docs/current.md": b"# Current\n\n## Section\n",
-    "docs/simplify-plan.md": b"# Plan\n",
+    "docs/history/campaigns/simplify/simplify-plan.md": b"# Plan\n",
     # Outbound links, a link between moved files and an anchor-only link.
     "docs/old-plan.md": (b"# Old plan (2026-10-01)\n\n[code](../src/code.rs) [current](current.md#section)\n"
                          b"[review](old-review.md#findings) [self](#top) [web](https://example.com/x.md)\n"),

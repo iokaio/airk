@@ -3,7 +3,7 @@
 **Date:** 24 November 2026. **Status:** local Windows source candidate, built for
 Focus and Arbiter qualification work. It is not published, and installed and
 platform qualification are recorded separately in the
-[execution ledger](../simplify/one-process-ledger.md).
+[execution ledger](../history/campaigns/simplify/one-process-ledger.md).
 
 This record describes the November 24 build. The subsequent agent work on the 1.8.209 source branch is recorded in the [1.9 candidate notes](release-1.9.0.md). The Windows service and extension inspected on November 28 were both installed at 1.8.206.
 

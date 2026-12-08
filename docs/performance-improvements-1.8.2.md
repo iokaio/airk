@@ -48,7 +48,7 @@ Workbench improvements are part of the release's main installed-experience story
 | Linked Select all N and Copy selected | Top/bottom controls select and copy the returned set, including unexpanded or filtered selections under the documented rules. | Functional keyboard/filter/copy/budget fixtures; no extra page is fetched. |
 | Conversational evidence requests | Supported developer, writer, architect and QA phrasing prepares bounded native evidence plans while preserving identifiers. | 476-case inventory plus 48 known role regressions; unsupported/compound requests retain clarification and explicit review. |
 
-See the [Workbench implementation](workbench/implementation.md), [release notes](releases/release-1.8.7.md#candidate-1-8-2) and [UI preparation/reuse record](history/optimizations.md#f16af17-ui-preparation-and-workbench-reuse). These usability and work-reduction improvements are separate from kernel throughput.
+See the [Workbench implementation](history/campaigns/workbench-1.7/implementation.md), [release notes](releases/release-1.8.7.md#candidate-1-8-2) and [UI preparation/reuse record](history/optimizations.md#f16af17-ui-preparation-and-workbench-reuse). These usability and work-reduction improvements are separate from kernel throughput.
 
 ## Why responsiveness improved without a general native speedup
 

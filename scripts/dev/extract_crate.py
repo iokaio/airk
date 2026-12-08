@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Move one module group of `airk-cli` into its own workspace crate (docs/simplify/airk-cli-split.md).
+"""Move one module group of `airk-cli` into its own workspace crate (docs/history/campaigns/simplify/airk-cli-split.md).
 
     python scripts/dev/extract_crate.py --group os --crate airk-host [--dry-run]
 
@@ -31,7 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "crates" / "airk-cli"
-GROUPS = ROOT / "docs" / "simplify" / "airk-cli-groups.json"
+GROUPS = ROOT / "docs" / "history" / "campaigns" / "simplify" / "airk-cli-groups.json"
 CRATES = {"os": "airk-host", "endpoint": "airk-endpoint", "inference": "airk-inference",
           "catalog": "airk-catalog-control", "supervisor": "airk-supervisor", "installer": "airk-installer",
           "frontend": "airk-frontend", "https": "airk-https", "service": "airk-service"}
@@ -191,7 +191,7 @@ def main(argv=None):
     used_aliases = {name for name in list(ALIASES) + ["owner_acl"]
                     if name in named or any(f"crate::{name}" in text for text in rewritten.values())}
     header = ["// SPDX-License-Identifier: Apache-2.0",
-              f"//! The {group} part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).",
+              f"//! The {group} part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).",
               f"extern crate self as {ident(crate)};"]
     # Grouped imports (`use crate::{a, b}`) are not rewritten; alias each earlier-crate module
     # they name so `crate::<module>` keeps resolving in the moved code.

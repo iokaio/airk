@@ -1,7 +1,7 @@
 # `airk_host::install_files` contract
 
 **Owner:** `airk-host`. **Introduced:** Milestone S1.4 of the
-[simplification plan](../../../../docs/simplify-plan.md), 9 November 2026.
+[simplification plan](../../../../docs/history/campaigns/simplify/simplify-plan.md), 9 November 2026.
 
 ## Purpose
 

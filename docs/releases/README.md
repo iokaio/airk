@@ -49,7 +49,7 @@ Repair and qualification stopped at the user's direction on 10 November 2026.
 - [1.9.0](release-1.9.0.md): the release notes, followed by the original development checkpoints and performance/relevance controls; historical tested identities remain unchanged.
 - [1.8.7](release-1.8.7.md): all unpublished 1.8.0-1.8.6 changes, complete CLI/MCP/Workbench read results, configured concurrency and dated validation.
 
-Versioned release notes and dated release evidence live here. Each record retains its original version, date and qualification limits; a record alone does not establish publication. Current release procedures remain in the [release workflow](../release-workflow.md).
+Versioned release notes and dated release evidence live here. Each record retains its original version, date and qualification limits; a record alone does not establish publication. Current release procedures remain in the [release workflow](../development/release-workflow.md).
 
 ## Versions
 

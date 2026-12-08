@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Agent assistance settings (`airk.agent.settings/1`; `docs/arbiter/back-to-rust.md`
+//! Agent assistance settings (`airk.agent.settings/1`; `docs/history/campaigns/arbiter/back-to-rust.md`
 //! section 6.12 and question 30; contract `CONTRACT.md` decision A14).
 //!
 //! One JSON file in AIRK's own state folder, shaped like a VS Code settings

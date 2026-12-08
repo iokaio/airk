@@ -462,7 +462,7 @@ both legacy receipt admission paths, unsupported or missing capability,
 image/version mismatch and a bound receipt with unsupported result.
 Verify old/new pairs independently. Report unavailable pairings and
 platform proof separately, using actual wire and runtime evidence before
-advertising support. [Phase 0 client observations](../../../../docs/Workbench-v2/phase0/client-matrix.md)
+advertising support. [Phase 0 client observations](../../../../docs/campaigns/workbench-v2/phase0/client-matrix.md)
 
 ### POSIX process witnesses
 

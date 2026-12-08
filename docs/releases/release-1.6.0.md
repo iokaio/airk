@@ -28,7 +28,7 @@ those future outcomes. Previous release records retain their historical scope.
 - Package pinned native CPU inference libraries and their licenses on Windows,
   Linux and both Mac architectures. The bundled Mac library requires macOS 13.3
   or later. Keep inference dependencies and weights out of the main executable.
-- Retain the [Guidance plan](../explorer/guidance-plan.md) and its design mockups as
+- Retain the [Guidance plan](../history/campaigns/explorer/guidance-plan.md) and its design mockups as
   documentation for a later release. No Guidance functionality is implemented.
 
 ## Upgrade behavior
@@ -46,7 +46,7 @@ additional model profile.
 
 ## Experiment evidence before integration
 
-See [Semantic index optimization](../semantic-index-optimization.md) for reproducible inputs,
+See [Semantic index optimization](../product/indexing/semantic-index-optimization.md) for reproducible inputs,
 asset hashes, measurement scope and limitations. The local Windows AVX2 benchmark
 used the published 1.5.12 helper and ONNX Runtime 1.22.1, with two fresh processes
 per profile and identical 2,048-passage BigDotNetProject samples.

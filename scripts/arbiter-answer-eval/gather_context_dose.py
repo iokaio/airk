@@ -2,7 +2,7 @@
 """Model-dose step: a reranker chooses the passages of a Gather Context brief.
 
 Evaluation tooling for the model-dose experiment (plan
-``docs/arbiter/retrieval-strategy-combined.md``, "How much local
+``docs/history/campaigns/arbiter/retrieval-strategy-combined.md``, "How much local
 inference"). The 4B model is not in the runtime, so its choice is applied
 here, between the service and the acting agent, and measured by what the
 agent then spends. Timing here says nothing about the product.

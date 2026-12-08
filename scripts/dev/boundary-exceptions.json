@@ -2,7 +2,7 @@
   "schema": "airk-boundary-exceptions/1",
   "note": "Reviewed expectations for scripts/dev/boundary_check.py. Changing any entry is a reviewed diff; never edit it to make a check pass without review. Identities are line-independent.",
   "crate_edges": {
-    "note": "Allowed normal (non-dev, non-build) dependencies between workspace crates, seeded from the edges present when the gate was introduced. Adding an edge is a reviewed diff against docs/architecture.md and docs/simplify-plan.md section 4.1.",
+    "note": "Allowed normal (non-dev, non-build) dependencies between workspace crates, seeded from the edges present when the gate was introduced. Adding an edge is a reviewed diff against docs/architecture/architecture.md and docs/history/campaigns/simplify/simplify-plan.md section 4.1.",
     "allowed": {
       "airk-catalog-control": [
         "airk-core",
@@ -505,6 +505,6 @@
     "multi-declaration": "The file is reached from more than one module declaration, so it has no single canonical location.",
     "parent-dir-mount": "A ../ mount that leaves its directory or Cargo target (shared test protocol or source).",
     "feature-switched-alternative": "A feature-switched alternative module; the canonical location is occupied by the other alternative.",
-    "embed-pool-include": "Part of the embed-pool include! scheme; replacing it needs feature-build checks (docs/simplify-plan.md S4)."
+    "embed-pool-include": "Part of the embed-pool include! scheme; replacing it needs feature-build checks (docs/history/campaigns/simplify/simplify-plan.md S4)."
   }
 }

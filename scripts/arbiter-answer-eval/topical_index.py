@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Research prototype: a topical index of files, built without embeddings.
 
-Evaluation tooling for ``docs/arbiter/topical-index-research.md`` (user
+Evaluation tooling for ``docs/history/campaigns/arbiter/topical-index-research.md`` (user
 direction, 27 November 2026). It is a prototype for measuring an idea and
 not product code: one small record per file says what the file is and what
 it defines, so a request can find *which files* in one lookup and then read

@@ -11,6 +11,6 @@ cannot finish, the service reports the reason and returns ordinary Search order
 or the unscored selection. Relevance can vary with query and indexed content.
 This candidate uses INT8 inference on CPU.
 
-The [Workbench ledger](../Workbench-v2/ledger.md) records build and installed
+The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records build and installed
 qualification. See the [installation notes](workbench-v2-installer.md) for
 setup and record transfer guidance.

@@ -2,7 +2,7 @@
 
 The legacy actor and replay commands target retired native surfaces and are kept as a study record.
 
-These scripts prepare and assess the [integrated actor comparison](../../docs/Bearing/actor-study-design.md). The [agent-study harness](../arbiter-answer-eval/README.md) runs the actors. Only the actor and judge commands make paid model calls. The arm probe runs the installed `airkctl hook claude-code` locally.
+These scripts prepare and assess the [integrated actor comparison](../../docs/history/campaigns/bearing/actor-study-design.md). The [agent-study harness](../arbiter-answer-eval/README.md) runs the actors. Only the actor and judge commands make paid model calls. The arm probe runs the installed `airkctl hook claude-code` locally.
 
 The task book, keys and every output are private. Pass their paths as arguments and write outputs outside any checkout. No tool here prints a task text or key content.
 
@@ -153,7 +153,7 @@ The JSON output contains aggregate counts and reason codes. Append
 verified links. The sample selection uses seed 20261201. Report only aggregate
 audit findings. The count issues no actor calls, executes no retained tests
 and reads the retained inputs in place. See the
-[Phase 1 count](../../docs/Bearing/analysis/phase1-opportunity-count.md).
+[Phase 1 count](../../docs/history/campaigns/bearing/analysis/phase1-opportunity-count.md).
 
 ## Phase 2 Cargo route
 
@@ -183,7 +183,7 @@ service instance and rendering separately.
 
 ## Prove pilot tasks
 
-The [pilot task set](../../docs/Bearing/analysis/pilot-task-set.md) is built for phase 5 of the [revised plan](../../docs/Bearing/revised-impl-plan.md#4-phases). Task texts, patches and hidden checks are private and stay outside every checkout. The prover shows that each hidden check separates the states it must separate.
+The [pilot task set](../../docs/history/campaigns/bearing/analysis/pilot-task-set.md) is built for phase 5 of the [revised plan](../../docs/history/campaigns/bearing/revised-impl-plan.md#4-phases). Task texts, patches and hidden checks are private and stay outside every checkout. The prover shows that each hidden check separates the states it must separate.
 
 ```powershell
 python -I -B scripts/bearing-study/bearing_pilot_prove.py `

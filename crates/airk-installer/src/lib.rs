@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The installer part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).
+//! The installer part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).
 extern crate self as airk_installer;
 pub(crate) use airk_host::runtime_pair;
 pub use airk_ipc as ipc;

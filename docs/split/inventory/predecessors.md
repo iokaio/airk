@@ -7,8 +7,8 @@ This inventory serves [split-plan.md](../split-plan.md) §9.3 (roster and rules)
 the item is found, which AIRK ownership receipt proves it, the shutdown proof it
 needs, and the reviewed fixture cases and expected installer outcome that the Phase 7
 **retirement** module (setup role, §10.2 last row) will be tested against. §8 gives
-rows in the [simplify-plan.md](../../simplify-plan.md) Appendix D format, which
-extend [compatibility-inventory.md](../../simplify/compatibility-inventory.md).
+rows in the [simplify-plan.md](../../history/campaigns/simplify/simplify-plan.md) Appendix D format, which
+extend [compatibility-inventory.md](../../history/campaigns/simplify/compatibility-inventory.md).
 
 Method and limits:
 

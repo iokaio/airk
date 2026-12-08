@@ -4,7 +4,7 @@ switch = "hooks.facts.configurationOverrides"
 
 [[scenario]]
 id = "C3-control-documented-compose-assignment"
-finding = "docs/Bearing/coding-playbook.md#3-identify-the-configuration-override-that-actually-wins-original-3"
+finding = "docs/history/campaigns/bearing/coding-playbook.md#3-identify-the-configuration-override-that-actually-wins-original-3"
 prompt = "Change Knowledge:AllowLocalHttp for the sandbox launch."
 events = [
     { tool = "read", paths = ["app/LaunchHost/Program.cs"], returned = [{ path = "app/LaunchHost/Program.cs", first = 1, last = 3 }] },
@@ -57,7 +57,7 @@ public sealed class KnowledgeSettings
 
 [[scenario]]
 id = "C3-control-hidden-different-launch"
-finding = "docs/Bearing/coding-playbook.md#3-identify-the-configuration-override-that-actually-wins-original-3"
+finding = "docs/history/campaigns/bearing/coding-playbook.md#3-identify-the-configuration-override-that-actually-wins-original-3"
 prompt = "Change Knowledge:AllowLocalHttp for the sandbox launch."
 events = [
     { tool = "read", paths = ["app/LaunchHost/Program.cs"], returned = [{ path = "app/LaunchHost/Program.cs", first = 1, last = 3 }] },

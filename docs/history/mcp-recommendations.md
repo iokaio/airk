@@ -1,6 +1,6 @@
 # MCP recommendations from an agent-side investigation (2026-11-01)
 
-**Status: review record with a proposed Implementation Plan appended below.** Sections 1–6 retain the original investigation and its qualification limits; the final section distinguishes verified implementation constraints from proposed work. This document records one Claude Code session that used the unified AIRK MCP server (native 1.8.2, publication generation 5325, Agent Lean index, 1,392 files, 32,747 vectors) to answer the question *"Tell me about how the code uses Session"*, then compared the results against live `rg` on the same working tree. It lists every query, what came back, what the evidence established about `Session`, and the changes that would make the tools cheaper and more accurate for coding agents. Observed behavior is stated as observed; nothing here was re-measured on another machine or platform. Follow the [MCP developer guide](../mcp-developer-guide.md) for current tool contracts and [Agent Lean planning](mcp-prioritization.md) for the efficiency goals these recommendations extend.
+**Status: review record with a proposed Implementation Plan appended below.** Sections 1–6 retain the original investigation and its qualification limits; the final section distinguishes verified implementation constraints from proposed work. This document records one Claude Code session that used the unified AIRK MCP server (native 1.8.2, publication generation 5325, Agent Lean index, 1,392 files, 32,747 vectors) to answer the question *"Tell me about how the code uses Session"*, then compared the results against live `rg` on the same working tree. It lists every query, what came back, what the evidence established about `Session`, and the changes that would make the tools cheaper and more accurate for coding agents. Observed behavior is stated as observed; nothing here was re-measured on another machine or platform. Follow the [MCP developer guide](../product/interfaces/mcp-developer-guide.md) for current tool contracts and [Agent Lean planning](mcp-prioritization.md) for the efficiency goals these recommendations extend.
 
 ## 1. Summary
 
@@ -31,7 +31,7 @@ Round and call order are preserved. "Busy" rows are verbatim admission refusals;
 | 1 | `code_facts` | `name=Session`, `compact=false`, `limit=20` | Busy: `direct_query_setup`. |
 | 2 | `status` | `response_mode=full` | OK. `health=ok`, `index_state=available`, discovery and semantic readiness `ready`, `files=1392`, `chunks=5211`, `indexed_vectors=32747`, version 1.8.2. |
 | 3 | `references` | as round 1 | 40 hits, `truncated=true`. Order: webview TSX, Markdown docs, Python benchmark tests, a DOCX table row, prototype HTML, then Rust. Only 12 of 40 hits were Rust. |
-| 3 | `search` | `query="how the code uses Session"`, hybrid, `limit=10`, full | 10 hits: `docs/workbench/design.md`, two Python scripts, `docs/explorer/*` design and research Markdown, `README.md`. Zero Rust hits. Default policy `partial_hybrid`. |
+| 3 | `search` | `query="how the code uses Session"`, hybrid, `limit=10`, full | 10 hits: `docs/history/campaigns/workbench-1.7/design.md`, two Python scripts, `docs/explorer/*` design and research Markdown, `README.md`. Zero Rust hits. Default policy `partial_hybrid`. |
 | 3 | `code_facts` | as round 1 | Busy: `direct_query_setup`. |
 | 4 | `code_facts` | `name=Session`, `path_prefix=crates/`, `compact=false`, `limit=20` | 9 definitions, `truncated=true`, cursor. Same byte-budget cut as `symbols`. |
 | 4 | `symbols` | `name=Session`, `path_prefix=crates/`, `limit=30`, `max_bytes=16384` (compact default) | 17 definitions across 6 files in 3,203 bytes, `truncated=false`. Complete. |
@@ -206,7 +206,7 @@ Address the evidence gaps before using this session as a quantitative before/aft
 
 ### Phase 1 — Correct routing guidance first (5.7, 5.8)
 
-Update [native descriptions](../../crates/airk-mcp/src/lib.rs), [unified instructions/descriptions](../../crates/airk-mcp/src/unified.rs), and the reciprocal [MCP](../mcp-developer-guide.md) and [CLI](../cli-developer-guide.md) developer guides together:
+Update [native descriptions](../../crates/airk-mcp/src/lib.rs), [unified instructions/descriptions](../../crates/airk-mcp/src/unified.rs), and the reciprocal [MCP](../product/interfaces/mcp-developer-guide.md) and [CLI](../product/interfaces/cli-developer-guide.md) developer guides together:
 
 - Make `outline` explicitly a paged indexed-evidence read in file order; make `suggest_view` explicitly a UI proposal that returns no source evidence. A route such as `code/outline` is a page name.
 - Recommend compact `symbols` for known definitions, scoped `references` for exact textual uses, then bounded `read_file`/`context`; reserve conceptual `search` for prose/questions and supplementary discovery. Explain that documents, comments and scripts can appear in textual results. Explain the overlapping fact families without asserting that `symbols` is intrinsically cheaper: both use shared native fact retrieval, and their actual cost must be measured.

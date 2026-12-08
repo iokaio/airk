@@ -2,7 +2,7 @@
 
 `workbench.rs` maps Workbench commands to the existing native tool and control handlers. It accepts the same scoped read arguments as `tools call` and requests full native responses by default. Text output renders the native result body with indentation. JSON output emits the complete native tool envelope on one line. Results and refusals preserve native coverage, truncation, continuation and retry details. `chat.rs` owns inert Core packet preview and the console entry.
 
-Use `airk search --index <index> <query> --output json` for a complete result. Use `find` for definitions, references or indexed text through the native Find operation. Use `--args` or `--args-file` when passing a full native argument object. `airk workbench preview --scope-id <digest> --destination <candidate>` reads a UTF-8 prompt from stdin and returns a Core preview. The direct one-shot CLI also accepts `--prompt-file`. I2 preview accepts only bounded inline stdin, and refuses a prompt path before reading it. The supplied scope and destination are draft data. Terminal Send requires an authenticated terminal owner and a private, one-use admission claim. [I2 owner contract](../../contract/CONTRACT.md) · [Workbench design and parity map](../../../../../docs/Workbench-v2/cli-parity.md)
+Use `airk search --index <index> <query> --output json` for a complete result. Use `find` for definitions, references or indexed text through the native Find operation. Use `--args` or `--args-file` when passing a full native argument object. `airk workbench preview --scope-id <digest> --destination <candidate>` reads a UTF-8 prompt from stdin and returns a Core preview. The direct one-shot CLI also accepts `--prompt-file`. I2 preview accepts only bounded inline stdin, and refuses a prompt path before reading it. The supplied scope and destination are draft data. Terminal Send requires an authenticated terminal owner and a private, one-use admission claim. [I2 owner contract](../../contract/CONTRACT.md) · [Workbench design and parity map](../../../../../docs/campaigns/workbench-v2/cli-parity.md)
 
 Use `airk project <project-id> --output json` to check the project's index
 and source readiness. This calls the same authenticated description as browser
@@ -60,7 +60,7 @@ Use `/trail` to open the recorded session for the last turn in this console. Aft
 
 With `--output json`, redirect stdout to a separate sink for native results and typed events. Terminal paint and prompts use the diagnostics console. A redirected input gets typed one-shot guidance. Use the existing `workbench preview` command to prepare inert input in a pipe.
 
-The console uses the native catalog, scoped tools, record and scoring operations directly. Decision 32 moves the general one-shots at the rename while keeping these operations available to the console. [Console plan](../../../../../docs/Workbench-v2/design/alt-airk.md) · [Decisions](../../../../../docs/Workbench-v2/decisions.md)
+The console uses the native catalog, scoped tools, record and scoring operations directly. Decision 32 moves the general one-shots at the rename while keeping these operations available to the console. [Console plan](../../../../../docs/campaigns/workbench-v2/design/alt-airk.md) · [Decisions](../../../../../docs/campaigns/workbench-v2/decisions.md)
 
 | Role fixture | Coverage of the CLI regression | Remaining owner work |
 | --- | --- | --- |

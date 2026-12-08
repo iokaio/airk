@@ -9,7 +9,7 @@ const { renderSidebar, sidebarControlGroups } = require('../packages/vscode/out/
 process.env.TZ = 'UTC';
 
 const root = path.resolve(__dirname, '..');
-const output = path.join(root, 'docs/ui/images');
+const output = path.join(root, 'docs/history/campaigns/sidebar-1.1/images');
 const browserPath = process.env.AIRK_BROWSER || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const start = Date.parse('2026-09-19T00:00:00Z');

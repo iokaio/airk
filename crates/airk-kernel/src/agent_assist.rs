@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which tests cover a piece of code, and how to run only those
-//! (`docs/arbiter/back-to-rust.md` section 10.4, Phase 1; reply contract
+//! (`docs/history/campaigns/arbiter/back-to-rust.md` section 10.4, Phase 1; reply contract
 //! `airk-core/src/agent_assist/CONTRACT.md`).
 //!
 //! A view derived from the current publication when asked; nothing is stored

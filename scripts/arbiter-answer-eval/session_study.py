@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Code agent cost sessions turn by turn: where the turns and the money went.
 
-Evaluation tooling for the study in ``docs/arbiter/back-to-rust.md``
+Evaluation tooling for the study in ``docs/history/campaigns/arbiter/back-to-rust.md``
 (section 5.1, user direction of 28 November 2026). It reads each session
 folder's ``stream.jsonl`` and judges nothing about correctness. For every
 session it reports:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The inference part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).
+//! The inference part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).
 extern crate self as airk_inference;
 // The endpoint dependency carries feature forwarding without an API import.
 use airk_endpoint as _;

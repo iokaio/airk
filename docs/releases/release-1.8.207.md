@@ -1,12 +1,12 @@
 # AIRK 1.8.207 local source candidate
 
 Prepared 15 November 2026 (America/Denver) under the
-[Arbiter final implementation plan](../arbiter/final-plan.md).
+[Arbiter final implementation plan](../history/campaigns/arbiter/final-plan.md).
 Native and extension manifests and lockfiles are synchronized at 1.8.207.
 This is the Windows candidate milestone; 1.9.0 remains reserved for final
 delivery after its applicable gates pass. Package files, hashes, signing and
 installed outcomes are recorded separately in the
-[execution ledger](../simplify/one-process-ledger.md).
+[execution ledger](../history/campaigns/simplify/one-process-ledger.md).
 
 ## Implemented source behavior
 
@@ -24,7 +24,7 @@ installed outcomes are recorded separately in the
   submissions still require fresh admission. Transport allows five additional
   seconds for response handling. Focus keeps
   its static 512-token pair width. See the
-  [runtime budget contract](../arbiter/runtime-budget-contract.md).
+  [runtime budget contract](../history/campaigns/arbiter/runtime-budget-contract.md).
 - Service and Agents present current state, retry/manual setup and separate
   Focus/Context controls. The twelve-destination rail uses distinct icons,
   a flat layout and accessible collapsed navigation.
@@ -54,7 +54,7 @@ installed checks remain incomplete.
 Bundled MiniLM retains the selected original publisher weights. Optional Focus,
 Context Compact and Context Large remain separate downloads and require their
 own current-artifact quality, calibration, resource and composed evidence.
-The [software-v2 data audit](../arbiter/software-v2-data-audit.md) records missing
+The [software-v2 data audit](../history/campaigns/arbiter/software-v2-data-audit.md) records missing
 software supervision and suitable human judgments. No new training gain or
 terminal qualification is claimed. The terminal classes remain unavailable
 without their own human-backed evidence. Earlier 2048-token/30-second results

@@ -198,7 +198,7 @@ titles-only projection, independently of the MCP setting. The admitted
 I3 record expander can request the saved text of one exact record in Detail
 mode. The native projection binds this access to its class and identity and
 rejects a different record, a trace, or a continuation. No public input
-selects the owner-private caller. [I3 disclosure boundary](../../../../docs/Workbench-v2/local-trust.md#browser-record-disclosure)
+selects the owner-private caller. [I3 disclosure boundary](../../../../docs/campaigns/workbench-v2/local-trust.md#browser-record-disclosure)
 
 Full text includes the admitted class-specific body fields, save time
 and retention. The root record carries its original locator or
@@ -359,4 +359,4 @@ cursor authentication, live capture and the transport adapters consume the
 reviewed contract. Compare complete results for identical request,
 admitted scope, disclosure and snapshot. Normalize only documented
 transport framing and timing. Exercise real CLI/session, Admin,
-Workbench and MCP paths before qualifying parity. [MCP catalog draft](../../../airk-mcp/src/workbench_reads/CONTRACT.md) · [Plan](../../../../docs/Workbench-v2/implementation-plan.md)
+Workbench and MCP paths before qualifying parity. [MCP catalog draft](../../../airk-mcp/src/workbench_reads/CONTRACT.md) · [Plan](../../../../docs/campaigns/workbench-v2/implementation-plan.md)

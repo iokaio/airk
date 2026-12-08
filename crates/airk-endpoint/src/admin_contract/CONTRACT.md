@@ -11,7 +11,7 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
 ## Service management bookmarks
 
-Decision 67 adds `/admin/spaces/service/manage/records` and `/admin/spaces/service/manage/scoring` to the shell allowlist. Both use the existing shell admission and credential rules. The Records page lists catalog projects and links to the selected project's records screen. The Local scoring page reads the existing installation status and links to the project’s Local scoring details. The corresponding project path uses `/workbench/records` or `/workbench/search`. [Decision 67](../../../../docs/Workbench-v2/decisions.md)
+Decision 67 adds `/admin/spaces/service/manage/records` and `/admin/spaces/service/manage/scoring` to the shell allowlist. Both use the existing shell admission and credential rules. The Records page lists catalog projects and links to the selected project's records screen. The Local scoring page reads the existing installation status and links to the project’s Local scoring details. The corresponding project path uses `/workbench/records` or `/workbench/search`. [Decision 67](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Installed Workbench clients
 
@@ -44,9 +44,9 @@ same-account peer and standard JSON admission checks. This
 installation-wide management read requires the browser cookie or a valid
 Bearer credential under decision 25. A successful I3 envelope retains the native
 `WorkbenchScoring` result with its `WorkbenchScoringStatus` payload.
-The operation row uses `admin_local_read` authorization. The response reports the built-in model, revision, file verification, active route and both effective settings. Changes to either setting use the authenticated private owner channel under decisions 21 and 74. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+The operation row uses `admin_local_read` authorization. The response reports the built-in model, revision, file verification, active route and both effective settings. Changes to either setting use the authenticated private owner channel under decisions 21 and 74. [Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
 
-**I3 change note, decision 86 (7 December 2026).** Scoring runs on CPU only. `WorkbenchScoringStatus` lost `fallback_reason` and `active_route.detail`, the `WorkbenchScoringFallbackReason` type was removed with its eleven values (`no_gpu_route`, `disabled_by_setting`, `os_unsupported`, `prerequisite_missing`, `prerequisite_mismatch`, `provider_load_failed`, `model_verification_failed`, `device_unavailable`, `insufficient_memory`, `session_failed`, `gpu_warming`), and the status schema is now `airk.workbench.scoring-status/3`. The scoring read refusal lost nine GPU-only values: `provider_unavailable`, `provider_placement`, `untrusted_library_location`, `prerequisite_missing`, `prerequisite_mismatch`, `driver_mismatch`, `insufficient_discrete_memory`, `insufficient_shared_memory` and `shared_budget_unavailable`. Scored Search metadata gained the required `eligible_count` and the optional `scored_query_tokens`, and each scored position gained the optional `scored_passage_tokens`. Scored Screen context gained the required `eligible_count` and the optional `truncated` list (`WorkbenchContextTruncation`) and `scored_query_tokens`. The `workbench.scoring.gpu` setting row was removed. The `service.allow_gpu` operation, the `set_gpu_allowed` method and the `SetGpuAllowed` and `GpuOptIn` types were removed, and `ResourceConfiguration` lost `allow_gpu`, `gpu_opt_in` and `allow_embedding_gpu`. There is no compatibility layer, under the no-backward-compatibility rule. [Decision 86](../../../../docs/Workbench-v2/decisions.md)
+**I3 change note, decision 86 (7 December 2026).** Scoring runs on CPU only. `WorkbenchScoringStatus` lost `fallback_reason` and `active_route.detail`, the `WorkbenchScoringFallbackReason` type was removed with its eleven values (`no_gpu_route`, `disabled_by_setting`, `os_unsupported`, `prerequisite_missing`, `prerequisite_mismatch`, `provider_load_failed`, `model_verification_failed`, `device_unavailable`, `insufficient_memory`, `session_failed`, `gpu_warming`), and the status schema is now `airk.workbench.scoring-status/3`. The scoring read refusal lost nine GPU-only values: `provider_unavailable`, `provider_placement`, `untrusted_library_location`, `prerequisite_missing`, `prerequisite_mismatch`, `driver_mismatch`, `insufficient_discrete_memory`, `insufficient_shared_memory` and `shared_budget_unavailable`. Scored Search metadata gained the required `eligible_count` and the optional `scored_query_tokens`, and each scored position gained the optional `scored_passage_tokens`. Scored Screen context gained the required `eligible_count` and the optional `truncated` list (`WorkbenchContextTruncation`) and `scored_query_tokens`. The `workbench.scoring.gpu` setting row was removed. The `service.allow_gpu` operation, the `set_gpu_allowed` method and the `SetGpuAllowed` and `GpuOptIn` types were removed, and `ResourceConfiguration` lost `allow_gpu`, `gpu_opt_in` and `allow_embedding_gpu`. There is no compatibility layer, under the no-backward-compatibility rule. [Decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Local trust under decision 20
 
@@ -140,7 +140,7 @@ refusals, wrong ports and suffixes, missing Origin for static and API
 paths, foreign/duplicate/null Origin, missing peer proof, service/project
 event separation and the retired paths. Browser and non-browser HTTP
 requests with the same facts must produce the same admission result.
-[Design and deletion inventory](../../../../docs/Workbench-v2/local-trust.md)
+[Design and deletion inventory](../../../../docs/campaigns/workbench-v2/local-trust.md)
 
 ### Browser record disclosure under decision 21
 
@@ -172,7 +172,7 @@ or body. The HTTP allowlist excludes every policy mutation, including
 decision 8 disclosure and child-limit or caution settings, on both
 service and project paths and through generic or reviewed wrappers.
 Only the separately authenticated native owner channel may update them.
-[Disclosure design and checks](../../../../docs/Workbench-v2/local-trust.md#browser-record-disclosure)
+[Disclosure design and checks](../../../../docs/campaigns/workbench-v2/local-trust.md#browser-record-disclosure)
 
 ## Interface
 

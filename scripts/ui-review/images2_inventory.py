@@ -9,7 +9,7 @@ import sys
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-DESIGN = ROOT / "docs/Workbench-v2/design"
+DESIGN = ROOT / "docs/campaigns/workbench-v2/design"
 sys.path.insert(0, str(DESIGN / "review-flow"))
 import storyboard
 from PIL import Image, ImageChops
@@ -232,7 +232,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    inventory = ROOT / "docs/Workbench-v2/ui-review-inventory.md"
+    inventory = ROOT / "docs/campaigns/workbench-v2/ui-review-inventory.md"
     marker = "<!-- images2 element counts and tables -->\n"
     text = inventory.read_text(encoding="utf-8")
     before, found, existing = text.partition(marker)

@@ -9,7 +9,7 @@ numbers refer to `feat/split` at `caab8ec9`.
 
 - Inputs: split-plan §9.4, §10.5.1–§10.5.5 and §12; U19, U21, U22, U29, U33,
   U37, U44, U46, U60, U66 and U70. Ledger entries S0.2 (Inno Setup) and S0.3
-  (Artifact Signing client) in `docs/simplify/one-process-ledger.md`.
+  (Artifact Signing client) in `docs/history/campaigns/simplify/one-process-ledger.md`.
 - The AIRK MCP server failed to connect in this session (connection closed). The
   review therefore used local reads and `rg`.
 - **[V]** means the line was read in source. The primary agent read the runtime
@@ -466,7 +466,7 @@ All entries below are [V], from ledger S0.3 and the source.
   - keychain `~/Library/Keychains/airk-signing.keychain-db`;
   - notary profile `airk-notary`;
   - unlock password stored in the login keychain as the generic-password item
-    `airk-signing-keychain-password` (`docs/native-signing.md:51-73`);
+    `airk-signing-keychain-password` (`docs/development/native-signing.md:51-73`);
   - over SSH, the login keychain is unlocked first, from
     `~/.airk-signing/keychain-pass` (U69);
   - identity `Developer ID Application: Ioka LLC (5PX7D99PXA)`, team
@@ -713,10 +713,10 @@ Companion tests:
 
 ## B.6 Documentation to update in the implementing step
 
-- `docs/native-signing.md`: a new "Local Windows signing (Artifact Signing
+- `docs/development/native-signing.md`: a new "Local Windows signing (Artifact Signing
   client)" section with the explicit inputs. It states that local signatures
   do not establish hosted provenance (U22/U60).
 - CONTRIBUTING: prerequisites.
 - The U37 script help.
-- `docs/simplify/one-process-ledger.md`: record the full digests (the client
+- `docs/history/campaigns/simplify/one-process-ledger.md`: record the full digests (the client
   nupkg and DLL are currently recorded only by prefix).

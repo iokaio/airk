@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Milestone S4 mechanical step: replace hidden `#[path]` mounts with files at
-their canonical module locations (docs/simplify-plan.md S4).
+their canonical module locations (docs/history/campaigns/simplify/simplify-plan.md S4).
 
 Every Rust file's canonical location follows from its module path. A child
 of a crate root or `mod.rs` file lives beside it as `name.rs`. A child of any
@@ -333,7 +333,7 @@ def relink(all_moves):
     link = re.compile(r"(\]\()([^)#\s]+)((?:#[^)]*)?\))")
     for path in tracked_files():
         # Captured records describe the tree they were taken from.
-        if not path.is_file() or "docs/simplify/records/" in rel(path):
+        if not path.is_file() or "docs/history/campaigns/simplify/records/" in rel(path):
             continue
         try:
             text = path.read_text(encoding="utf-8")

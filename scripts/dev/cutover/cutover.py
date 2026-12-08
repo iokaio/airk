@@ -137,7 +137,7 @@ def plan_file(path, content):
     source = suffix in SOURCE_SUFFIXES
     unowned_bins = {option.start("name") for option in BIN_SELECTOR.finditer(content) if option.start("name") not in explicit}
     cargo_metadata = Path(path).name in ("Cargo.lock", "Cargo.toml")
-    audit_examples = path == "docs/Workbench-v2/rename-plan.md"
+    audit_examples = path == "docs/campaigns/workbench-v2/rename-plan.md"
     for expression in (*IDENTITY, *WIRE_IDENTITY, *(SOURCE_IDENTITY if source else ())):
         for match in re.finditer(expression, content):
             if not any(i in explicit for i in range(match.start(), match.end())):

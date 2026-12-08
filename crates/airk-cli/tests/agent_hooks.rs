@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The hook operation through a real private service and its canonical open read
-//! (`docs/arbiter/back-to-rust.md` Phase 2; contract `airk-core/src/agent_assist/CONTRACT.md`
+//! (`docs/history/campaigns/arbiter/back-to-rust.md` Phase 2; contract `airk-core/src/agent_assist/CONTRACT.md`
 //! decisions A4 to A6). Literal expectations on an original fictional fixture.
 use airk_core::agent_assist::hook::{
     HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, HookReason, HookReply, StartSource, ToolKind,

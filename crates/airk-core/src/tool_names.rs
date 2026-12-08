@@ -23,7 +23,7 @@ pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 8] = [
 ];
 
 /// `(catalog, mcp)`: the one tool MCP names differently from the unified catalog. Question 29
-/// of `docs/arbiter/back-to-rust.md` (28 November 2026): help is `airk_help` on MCP, since a bare
+/// of `docs/history/campaigns/arbiter/back-to-rust.md` (28 November 2026): help is `airk_help` on MCP, since a bare
 /// `help` reads as the client's own. The catalog, CLI and Explorer keep `help`.
 pub const MCP_ALIASES: [(&str, &str); 1] = [("help", "airk_help")];
 
@@ -45,7 +45,7 @@ pub fn catalog_name(mcp: &str) -> &str {
 
 /// The public tools an MCP client sees and may call: the original two agent tools
 /// (`agent_assist/CONTRACT.md` decision A13). The user's decision on
-/// question 22 of `docs/arbiter/back-to-rust.md` section 6.10 (28 November
+/// question 22 of `docs/history/campaigns/arbiter/back-to-rust.md` section 6.10 (28 November
 /// 2026) dropped the seven earlier retrieval tools from MCP outright. Every
 /// other operation, those seven included, stays in the CLI, Admin, Explorer
 /// and Workbench; an MCP call to it is refused as an unknown tool, under its

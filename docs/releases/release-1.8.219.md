@@ -9,6 +9,6 @@
 - Windows Setup shows clearer refusal headlines so you can see why setup
   stopped before opening the detailed report.
 
-See the [Windows installation guide](../service-installation.md) for setup,
-upgrade, and removal. The [Workbench ledger](../Workbench-v2/ledger.md) records
+See the [Windows installation guide](../product/setup/service-installation.md) for setup,
+upgrade, and removal. The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records
 build and installed qualification.

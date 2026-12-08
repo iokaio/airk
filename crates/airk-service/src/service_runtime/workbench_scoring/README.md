@@ -39,7 +39,7 @@ median 1,239 ms with two sessions of four threads, and 1,867 ms with two
 sessions of two threads when limited to 4 cores. Peak working set was
 549 MiB. `airksvc --verify-workbench-scoring-threads` times chosen
 policies and checks each against the INT8 witness. See the
-[scoring contract](../../../../../docs/Workbench-v2/scoring-contract.md#cpu-only-scoring-in-19-decision-86).
+[scoring contract](../../../../../docs/campaigns/workbench-v2/scoring-contract.md#cpu-only-scoring-in-19-decision-86).
 
 The required native model lane enables `gte-model-tests`. Set
 `AIRK_TEST_GTE_PAYLOAD` to the verified five-file model directory and run

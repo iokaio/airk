@@ -24,7 +24,7 @@ def require_historical_runtime(payload):
     value = json.loads(metadata.read_bytes())
     import re
     if type(value.get("schema")) is not int or value["schema"] != 1 or not isinstance(value.get("version"), str) or not re.fullmatch(r"1\.4\.(0|[1-9][0-9]*)", value["version"]):
-        raise ValueError("historical_fixture_only: check-macos-login.py requires schema-1 AIRK 1.4. Use check-macos-direct-runtime.py for current single-image SMAppService/HTTPS acceptance; see docs/macos-build.md.")
+        raise ValueError("historical_fixture_only: check-macos-login.py requires schema-1 AIRK 1.4. Use check-macos-direct-runtime.py for current single-image SMAppService/HTTPS acceptance; see docs/development/macos-build.md.")
 
 
 def digest(path):

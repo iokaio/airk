@@ -74,13 +74,13 @@ def render(rows, exclusions, revision, date):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="Write docs/testing/ignore-triage.md instead of stdout")
+    parser.add_argument("--write", action="store_true", help="Write docs/development/testing/ignore-triage.md instead of stdout")
     args = parser.parse_args()
     revision = subprocess.check_output(["git", "-c", f"safe.directory={ROOT.as_posix()}", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     rows, exclusions = inventory()
     content = render(rows, exclusions, revision, datetime.now(timezone.utc).date().isoformat())
     if args.write:
-        destination = ROOT / "docs/testing/ignore-triage.md"
+        destination = ROOT / "docs/development/testing/ignore-triage.md"
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(content, encoding="utf-8")
         print(f"Wrote {len(rows)} Rust ignores and {len(exclusions)} profile exclusions to {destination}")

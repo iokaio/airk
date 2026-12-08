@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { renderSidebar, sidebarControlGroups } = require('../packages/vscode/out/sidebar');
 
 const root = path.resolve(__dirname, '..');
-const output = path.join(root, 'docs/ui/images');
+const output = path.join(root, 'docs/history/campaigns/sidebar-1.1/images');
 const width = 360;
 const browserPath = process.env.AIRK_BROWSER || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));

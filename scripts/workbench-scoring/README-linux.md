@@ -59,7 +59,7 @@ After `core`, run `widen` once. It reconfigures the same graph for the lock's
 CUDA architectures (`86-real;86-virtual`) and applies `project_provider`.
 Then run `build` and `seal`, so that the providers and the static core come
 from one graph. `linux_cuda_product.py` turns that output into the shipped
-product projection. The [Linux CUDA runbook](../../docs/Workbench-v2/linux-cuda-release-runbook.md)
+product projection. The [Linux CUDA runbook](../../docs/campaigns/workbench-v2/linux-cuda-release-runbook.md)
 gives the full order, inputs and timings.
 
 ## Linux gte model probe

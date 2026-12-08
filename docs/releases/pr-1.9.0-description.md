@@ -2,7 +2,7 @@
 
 Merge `feat/workbench2` into `main` for the AIRK 1.9.0 release.
 
-> **Not ready to open.** This PR is opened only after the [1.9.0 release gate](../testing/integrated-suite.md#11-release-gate-for-190) passes on the installed 1.8.x candidate specified by the release gate, and the user authorizes the PR. Items marked `TBD` are filled in at that point.
+> **Not ready to open.** This PR is opened only after the [1.9.0 release gate](../development/testing/integrated-suite.md#11-release-gate-for-190) passes on the installed 1.8.x candidate specified by the release gate, and the user authorizes the PR. Items marked `TBD` are filled in at that point.
 
 ## Summary
 
@@ -28,7 +28,7 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 - Admin Edge bookmark and Evidence watch deadline fixes preserve the original assertions. The hook evidence recheck uses a controlled clock in its regression.
 - Registry clients surface unknown outcomes and check recovery with the original key where supported. Fixtures settle every registry request. The service publishes quota reservations atomically and can retire owned roots after a writer leaves a partial reservation.
 - The background scorer reloads when settings or resources change during warm-up. Native fixture reads wait for readiness. Records Help explains cross-index browsing and opening record details.
-- Hosted workflows acquire authenticated model build inputs using `AIRK_MODEL_BUILD_INPUT_ASSET_ID`. [Build-input asset receipt](../Workbench-v2/ledger.md#8-december-2026--hosted-model-build-input-asset)
+- Hosted workflows acquire authenticated model build inputs using `AIRK_MODEL_BUILD_INPUT_ASSET_ID`. [Build-input asset receipt](../campaigns/workbench-v2/ledger.md#8-december-2026--hosted-model-build-input-asset)
 
 ## Version and build identities
 
@@ -42,7 +42,7 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 
 ## Decisions included
 
-All decisions are in [Workbench decisions](../Workbench-v2/decisions.md). Rows that were later superseded remain as record.
+All decisions are in [Workbench decisions](../campaigns/workbench-v2/decisions.md). Rows that were later superseded remain as record.
 
 | Area | Decisions |
 | --- | --- |
@@ -72,7 +72,7 @@ All decisions are in [Workbench decisions](../Workbench-v2/decisions.md). Rows t
 
 ## Validation performed
 
-The [Workbench ledger](../Workbench-v2/ledger.md) holds the exact commands, source identities, test counts, timings, disk observations and receipt paths. All runs below are local Windows x64 unless stated. They are not cross-platform qualification.
+The [Workbench ledger](../campaigns/workbench-v2/ledger.md) holds the exact commands, source identities, test counts, timings, disk observations and receipt paths. All runs below are local Windows x64 unless stated. They are not cross-platform qualification.
 
 ### Release gate
 
@@ -90,16 +90,16 @@ The [Workbench ledger](../Workbench-v2/ledger.md) holds the exact commands, sour
 
 These receipts are scoped evidence. None of them is a gate pass.
 
-- **Installed 1.8.219, section 6A console** ([ledger](../Workbench-v2/ledger.md#6-december-2026--section-6a-installed-console-results)). Six confirmed turns. Claude and Codex each completed a payout turn and a read-only edit request, and Stop passed for both. Trail recording of AIRK tool calls, trail reload and rendering failed. Copilot, Grok and Antigravity were skipped as not verified signed in. 6A did not qualify. The fixes followed in decisions 78 and 81 and the [edit and Trail follow-up](../Workbench-v2/ledger.md#6-december-2026--section-6a-edit-and-trail-follow-up).
-- **Installed 1.8.219, browser suite** ([ledger](../Workbench-v2/ledger.md#6-december-2026--installed-admin-and-workbench-browser-suite)). 19 cases selected. Six passed in installed runs, and 5.1 matched on re-comparison. Admin Agents roster, Admin Stop outcome, read parity (5.10, 6.1) and Workbench default scope failed. The [journey diagnosis](../Workbench-v2/ledger.md#6-december-2026--browser-journey-diagnosis-before-18220) prepared fixes that still need installed validation on 1.8.220.
-- **Decision 78** ([turn-scoped MCP](../Workbench-v2/ledger.md#6-december-2026--decision-78-turn-scoped-mcp), [security review follow-up](../Workbench-v2/ledger.md#6-december-2026--decision-78-security-review-follow-up), [transport and recovery recheck](../Workbench-v2/ledger.md#6-december-2026--decision-78-transport-and-recovery-recheck)). Warnings-denied Clippy and scoped Nextest batches for service, console and adapters, store and Core records passed with guarded fixtures and no model calls. Copilot reviewed the security-sensitive paths. A disposable installed journey remains part of 6A.
-- **Decisions 79 and 80** ([qualification](../Workbench-v2/ledger.md#6-december-2026--decision-79-windows-agent-qualification), [Full-access adapters](../Workbench-v2/ledger.md#6-december-2026--decision-80-full-access-acp-adapters), [Antigravity completion and revocation](../Workbench-v2/ledger.md#6-december-2026--antigravity-tool-progress-and-prompt-acknowledgement)). Grok and Antigravity failed the restricted-mode checks, which led to decision 80. In the private Windows fixture, both started Full-access turns, made a cited read through the AIRK bridge, drained their process trees and reopened the Trail. A copied locator after teardown returned zero bytes.
-- **Decision 81** ([validation](../Workbench-v2/ledger.md#decision-81-validation), [rebase](../Workbench-v2/ledger.md#decision-81-rebase-and-validation), [landing regressions](../Workbench-v2/ledger.md#decision-81-landing-regressions), [permission decoding](../Workbench-v2/ledger.md#decision-81-permission-resolution-decoding), [Copilot trust steps](../Workbench-v2/ledger.md#copilot-folder-trust-steps)). Clippy, adapter, console, contract, service, Help and Edge batches passed. The rebase Nextest selected 115 and passed 114. The remaining case expected the old sign-in refusal and passed after correction.
-- **Decision 77** ([keep-data adoption](../Workbench-v2/ledger.md#6-december-2026--decision-77-keep-data-uninstall-and-adoption), [suite tooling](../Workbench-v2/ledger.md#6-december-2026--decision-77-installed-suite-tooling)). Clippy and 118 Nextest cases passed, including native setup-role journeys on disposable I4 roots. Installed section 15 is part of the gate.
-- **Installer and upgrade** ([schema-1 predecessor reset](../Workbench-v2/ledger.md#5-december-2026--windows-schema-1-predecessor-reset), [current-format upgrade](../Workbench-v2/ledger.md#5-december-2026--current-format-windows-upgrade)). The native fixture advanced 1.8.217 to 1.8.218 with the same catalog namespace, revision, index bytes and lexical results.
-- **Decision 89, phases 6–7.** The Windows gate on `40af85ba3` passed all 5,664 selected native cases, including all 104 combined-read cases, in one batch with three test threads and zero retries. [Windows batch receipt](../Workbench-v2/ledger.md#8-december-2026--decision-89--combined-gate-for-phases-6-and-7)
-- **Decision 89, phases 8–9.** Three full-workspace Windows runs on unchanged inputs each passed 6,083 of 6,083 active tests, including 106 of 106 combined-read cases, with zero retries. The installed 1.8.222 gate remains TBD. [Full-workspace proof receipts](../Workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
-- **Native suites** ([CLEAN-TESTS Windows validation](../Workbench-v2/ledger.md#5-december-2026--clean-tests-windows-validation), [1.8.215 native failure triage](../Workbench-v2/ledger.md#5-december-2026--18215-native-failure-triage), [four native scope-landing failures](../Workbench-v2/ledger.md#6-december-2026--four-native-scope-landing-failures)). The remaining failures have owners and are listed in the known issues.
+- **Installed 1.8.219, section 6A console** ([ledger](../campaigns/workbench-v2/ledger.md#6-december-2026--section-6a-installed-console-results)). Six confirmed turns. Claude and Codex each completed a payout turn and a read-only edit request, and Stop passed for both. Trail recording of AIRK tool calls, trail reload and rendering failed. Copilot, Grok and Antigravity were skipped as not verified signed in. 6A did not qualify. The fixes followed in decisions 78 and 81 and the [edit and Trail follow-up](../campaigns/workbench-v2/ledger.md#6-december-2026--section-6a-edit-and-trail-follow-up).
+- **Installed 1.8.219, browser suite** ([ledger](../campaigns/workbench-v2/ledger.md#6-december-2026--installed-admin-and-workbench-browser-suite)). 19 cases selected. Six passed in installed runs, and 5.1 matched on re-comparison. Admin Agents roster, Admin Stop outcome, read parity (5.10, 6.1) and Workbench default scope failed. The [journey diagnosis](../campaigns/workbench-v2/ledger.md#6-december-2026--browser-journey-diagnosis-before-18220) prepared fixes that still need installed validation on 1.8.220.
+- **Decision 78** ([turn-scoped MCP](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-78-turn-scoped-mcp), [security review follow-up](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-78-security-review-follow-up), [transport and recovery recheck](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-78-transport-and-recovery-recheck)). Warnings-denied Clippy and scoped Nextest batches for service, console and adapters, store and Core records passed with guarded fixtures and no model calls. Copilot reviewed the security-sensitive paths. A disposable installed journey remains part of 6A.
+- **Decisions 79 and 80** ([qualification](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-79-windows-agent-qualification), [Full-access adapters](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-80-full-access-acp-adapters), [Antigravity completion and revocation](../campaigns/workbench-v2/ledger.md#6-december-2026--antigravity-tool-progress-and-prompt-acknowledgement)). Grok and Antigravity failed the restricted-mode checks, which led to decision 80. In the private Windows fixture, both started Full-access turns, made a cited read through the AIRK bridge, drained their process trees and reopened the Trail. A copied locator after teardown returned zero bytes.
+- **Decision 81** ([validation](../campaigns/workbench-v2/ledger.md#decision-81-validation), [rebase](../campaigns/workbench-v2/ledger.md#decision-81-rebase-and-validation), [landing regressions](../campaigns/workbench-v2/ledger.md#decision-81-landing-regressions), [permission decoding](../campaigns/workbench-v2/ledger.md#decision-81-permission-resolution-decoding), [Copilot trust steps](../campaigns/workbench-v2/ledger.md#copilot-folder-trust-steps)). Clippy, adapter, console, contract, service, Help and Edge batches passed. The rebase Nextest selected 115 and passed 114. The remaining case expected the old sign-in refusal and passed after correction.
+- **Decision 77** ([keep-data adoption](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-77-keep-data-uninstall-and-adoption), [suite tooling](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-77-installed-suite-tooling)). Clippy and 118 Nextest cases passed, including native setup-role journeys on disposable I4 roots. Installed section 15 is part of the gate.
+- **Installer and upgrade** ([schema-1 predecessor reset](../campaigns/workbench-v2/ledger.md#5-december-2026--windows-schema-1-predecessor-reset), [current-format upgrade](../campaigns/workbench-v2/ledger.md#5-december-2026--current-format-windows-upgrade)). The native fixture advanced 1.8.217 to 1.8.218 with the same catalog namespace, revision, index bytes and lexical results.
+- **Decision 89, phases 6–7.** The Windows gate on `40af85ba3` passed all 5,664 selected native cases, including all 104 combined-read cases, in one batch with three test threads and zero retries. [Windows batch receipt](../campaigns/workbench-v2/ledger.md#8-december-2026--decision-89--combined-gate-for-phases-6-and-7)
+- **Decision 89, phases 8–9.** Three full-workspace Windows runs on unchanged inputs each passed 6,083 of 6,083 active tests, including 106 of 106 combined-read cases, with zero retries. The installed 1.8.222 gate remains TBD. [Full-workspace proof receipts](../campaigns/workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
+- **Native suites** ([CLEAN-TESTS Windows validation](../campaigns/workbench-v2/ledger.md#5-december-2026--clean-tests-windows-validation), [1.8.215 native failure triage](../campaigns/workbench-v2/ledger.md#5-december-2026--18215-native-failure-triage), [four native scope-landing failures](../campaigns/workbench-v2/ledger.md#6-december-2026--four-native-scope-landing-failures)). The remaining failures have owners and are listed in the known issues.
 
 Not performed yet: macOS and Linux installed journeys, Intel Mac qualification and macOS signing and notarization.
 
@@ -107,8 +107,8 @@ Not performed yet: macOS and Linux installed journeys, Intel Mac qualification a
 
 The release notes summarize them. The full lists with owners and receipts are:
 
-- [Workbench known issues](../Workbench-v2/known-issues.md), covering product limits and accepted Windows native test exceptions.
-- [Candidate known issues](../arbiter/knownissues.md), covering the 1.9 agent CLI limits, the two deferred trail redaction items and the native scope-landing failures.
+- [Workbench known issues](../campaigns/workbench-v2/known-issues.md), covering product limits and accepted Windows native test exceptions.
+- [Candidate known issues](../history/campaigns/arbiter/knownissues.md), covering the 1.9 agent CLI limits, the two deferred trail redaction items and the native scope-landing failures.
 
 The most significant are MCP `scope_required` without a saved default, Grok and Antigravity in Full access only, unsigned macOS packages, the deferred trail redaction and URL-guidance items, and the remaining timing and installed-gate evidence for combined reads.
 
@@ -123,8 +123,8 @@ The most significant are MCP `scope_required` without a saved default, Grok and 
 | Trail and record formats | `crates/airk-core/src/workbench_records/` (trail, transfer and case witness contracts) |
 | Store, retention and transfer | `crates/airk-store/src/service/workbench_records/` |
 | Setup, upgrade and keep-data | `crates/airk-service/src/setup_role/CONTRACT.md` and the Inno wrapper |
-| Scorer | `crates/airk-inference/` and the [scoring contract](../Workbench-v2/scoring-contract.md) |
-| Loopback HTTP, token and browser planes | `crates/airk-https/` and the [local HTTP API](../local-http-api.md) |
+| Scorer | `crates/airk-inference/` and the [scoring contract](../campaigns/workbench-v2/scoring-contract.md) |
+| Loopback HTTP, token and browser planes | `crates/airk-https/` and the [local HTTP API](../product/interfaces/local-http-api.md) |
 | Browser and editor UIs | `packages/admin/`, `packages/ui/`, `packages/vscode/` |
 | Generated contracts and Help | `packages/contracts-gen/`, `packages/ui/generated/` |
 
@@ -141,7 +141,7 @@ The most significant are MCP `scope_required` without a saved default, Grok and 
 
 ### Running the integrated suite
 
-The [integrated suite](../testing/integrated-suite.md) runs against a real installation on the workstation, as the verified human account, with no paid model calls. The [gate runbook](../../scripts/integrated-suite/README.md) gives the command order for the 1.8.220 candidate, for example:
+The [integrated suite](../development/testing/integrated-suite.md) runs against a real installation on the workstation, as the verified human account, with no paid model calls. The [gate runbook](../../scripts/integrated-suite/README.md) gives the command order for the 1.8.220 candidate, for example:
 
 ```powershell
 ./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 10 -UpgradeInstalled -Version 1.8.219 -UpgradeVersion 1.8.220 -InstallerPath $installer -InstallerSha256 $sha256

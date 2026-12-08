@@ -42,7 +42,7 @@ before query submission, including on a multi-index selection. The service
 retains its admission and delivery fences for the selection. The kernel
 binds both selectors to the same authorized publication. A foreign selector
 returns `scoped_read_unavailable`. Coverage and truncation keep the ordinary
-search contract. [Decision 61](../../../../docs/Workbench-v2/decisions.md)
+search contract. [Decision 61](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Agent hook control methods
 
@@ -52,7 +52,7 @@ detectors, and receipt capability unavailable while I1 hook requests lack
 an admitted Workbench session. The hook path performs no automatic reads,
 scoring or legacy cache writes. The installed receipt route still checks the
 original service image and producer boundaries.
-[Workbench hook recording contract](../../../../docs/Workbench-v2/hooks-retirement.md)
+[Workbench hook recording contract](../../../../docs/campaigns/workbench-v2/hooks-retirement.md)
 
 ## Setup exclusion at startup
 
@@ -253,7 +253,7 @@ at each write. Revocation, cancellation or expiry can stop delivery, including
 a partially written frame. Grant and worker authorization remain in force
 through the actual handoff.
 
-The Workbench scoring owner verifies the built-in gte files at load and reports the model, revision, verification and execution route. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. 1.9 scoring uses the INT8 graph on CPU on every platform, and embeddings run on the CPU pool ([decision 86](../../../../docs/Workbench-v2/decisions.md)).
+The Workbench scoring owner verifies the built-in gte files at load and reports the model, revision, verification and execution route. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. 1.9 scoring uses the INT8 graph on CPU on every platform, and embeddings run on the CPU pool ([decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)).
 
 An open full `find_code` read uses the same scoring presentation for CLI and MCP regardless of the usage client label. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The metadata reports scored positions or the ordinary retrieval reason under the admitted scope.
 

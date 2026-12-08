@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embed only explicitly prepared, pinned assets. Never fetch from a build script.
-//! The sealed bundle stays at `crates/airk-cli/admin-assets/` (docs/simplify/airk-cli-split.md, step 3h).
+//! The sealed bundle stays at `crates/airk-cli/admin-assets/` (docs/history/campaigns/simplify/airk-cli-split.md, step 3h).
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
 

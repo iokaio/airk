@@ -98,7 +98,7 @@ qualification; unchanged Usage input keeps its original identity.
 
 ## Help documents and `airk_help` (28 November 2026)
 
-`docs/arbiter/back-to-rust.md` step 5.3 and question 29, both decided by the
+`docs/history/campaigns/arbiter/back-to-rust.md` step 5.3 and question 29, both decided by the
 user on 28 November 2026.
 
 - **The documents.** `docs.md` holds small documents, one question each:
@@ -127,10 +127,10 @@ user on 28 November 2026.
 
 ## Workbench v2 Help (proposal)
 
-This amendment is for WB-4-HELP review. The [Help plan](../../../../docs/Workbench-v2/help-plan.md)
+This amendment is for WB-4-HELP review. The [Help plan](../../../../docs/campaigns/workbench-v2/help-plan.md)
 lists the proposed guides and skills, the surface owners that supply coverage
 inputs, and the acceptance evidence. The
-[Workbench decisions](../../../../docs/Workbench-v2/decisions.md) govern
+[Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md) govern
 shipping behavior, including terminal chat and the executable rename.
 
 ### Release guides and citations

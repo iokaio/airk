@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check locked dependencies, source/license policy and frozen review coverage.
 
-Policy (docs/dependency-advisories.md): every vulnerability and every
+Policy (docs/development/dependency-advisories.md): every vulnerability and every
 unmaintained/unsound/yanked warning needs a dated disposition. A finding fails
 unless a matching, unexpired exception covers it; an exception that no longer
 matches any finding also fails, so stale approvals cannot accumulate. Scanner

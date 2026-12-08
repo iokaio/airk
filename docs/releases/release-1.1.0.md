@@ -4,11 +4,11 @@
 
 This release raises workstation ingestion allowances and makes limits inspectable in the extension. Automatic eligible-source sizing uses one eighth of detected memory, capped at 2 GiB, with a 512 MiB fallback. The largest automatic profile permits 256 MiB raw files, 32 MiB extracted text per file, 4 GiB extracted text per collection, 100,000 files, one million discovery entries and 8 GiB pass reads. Existing explicit policies remain unchanged.
 
-UTF-8 sources above 4 MiB retain exact searchable text with explicit partial status instead of entering structured parsers. Format/fact bounds, disk quotas, source isolation and atomic publication remain enforced. Coverage adds measured source/extracted byte totals and the largest eligible files; limit failures identify measured totals and the triggering file. See [ingestion limits](../ingestion-limits.md) for configuration and remaining parser limits.
+UTF-8 sources above 4 MiB retain exact searchable text with explicit partial status instead of entering structured parsers. Format/fact bounds, disk quotas, source isolation and atomic publication remain enforced. Coverage adds measured source/extracted byte totals and the largest eligible files; limit failures identify measured totals and the triggering file. See [ingestion limits](../product/indexing/ingestion-limits.md) for configuration and remaining parser limits.
 
 The shared inventory ceiling increases from 128 MiB to 512 MiB, including full change-tracking metadata. Real-repository testing exposed the old aggregate limit on a code-heavy workspace. Publication and retrieval readers now use the same ceiling; continuity is retained rather than omitted. Encoded metadata limits do not bound process memory, and larger inventories also consume disk quota.
 
-The branch also retains CI cache fallback and authenticated reuse of signed extension rehearsal artifacts. See [CI builds](../ci-and-builds.md) and [release workflow](../release-workflow.md).
+The branch also retains CI cache fallback and authenticated reuse of signed extension rehearsal artifacts. See [CI builds](../development/ci-and-builds.md) and [release workflow](../development/release-workflow.md).
 
 When a collection budget stops indexing, the extension can offer a reviewed, explicit increase up to the native hard ceiling and retry once. The approval explains memory, runtime and storage costs; cancellation makes no policy change. Saving compares the reviewed policy with current state to preserve concurrent edits. Native per-file and storage bounds remain enforced.
 

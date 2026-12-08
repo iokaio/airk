@@ -45,7 +45,7 @@ git diff --check
 - [ ] Run `python scripts/check-document-tables.py --binary <candidate-helper>` against the exact native candidate; verify DOCX/XLSX facts, coordinates, hashes, budgets and failure/reindex behavior.
 - [ ] Run `python scripts/check-storage-lifecycle.py --binary <candidate-helper>` for aliases, pinned origins, quota rollback, relocation and source-preserving pruning/removal.
 - [ ] Run `python scripts/check-usage-inputs.py --binary <candidate-helper>` for optional input validation, replay, calibration, price scenarios and disabled recording.
-- [ ] Run the manual **Extended qualification** workflow on the candidate, with the 16,384-file fixture and optional pinned CPython/model inputs. Retain numeric reports; inspect correctness gates separately from timing. Follow [scale qualification](../scale-qualification.md).
+- [ ] Run the manual **Extended qualification** workflow on the candidate, with the 16,384-file fixture and optional pinned CPython/model inputs. Retain numeric reports; inspect correctness gates separately from timing. Follow [scale qualification](../architecture/scale-qualification.md).
 - [ ] Run `check-publication-faults.py` on the candidate and inspect surviving generation, citation hash and actual content. Dedicated tmpfs exhaustion tests full-volume admission/recovery; separately qualify mid-write ENOSPC and physical power loss.
 - [ ] Run `check-transformer-model.py` with deliberately provisioned pinned assets and `qualify-local-model.py` against an independent runtime. Small known-query/vector agreement is not production retrieval relevance.
 - [ ] Run `check-local-providers.py` against explicitly selected real LSP, Universal Ctags and OCR binaries/models, including original PDF page selection. Record executable/model digests and partial provider capabilities.
@@ -68,7 +68,7 @@ Fill every cell with a result and evidence link; `pending` is the initial state.
 - [ ] Test WSL, SSH and dev-container hosts where advertised. Verify the helper and data directory reside on the workspace host. Browser-only use must fail clearly.
 - [ ] Record minimum supported OS/editor versions based on real tests. Confirm the manifest's editor engine is available on every tested host.
 - [ ] Review Windows signing, macOS signing/notarization and Linux executable permissions; label unsigned artifacts honestly.
-- [ ] Continue [the Mac signing handoff](../native-signing.md) on the owner's original Mac with the matching private key. Verify Developer ID team `5PX7D99PXA`, certificate expiry, hardened runtime, timestamp, notarization acceptance and final package hashes. A public `.cer` file alone cannot sign.
+- [ ] Continue [the Mac signing handoff](../development/native-signing.md) on the owner's original Mac with the matching private key. Verify Developer ID team `5PX7D99PXA`, certificate expiry, hardened runtime, timestamp, notarization acceptance and final package hashes. A public `.cer` file alone cannot sign.
 - [ ] Exercise `check-user-service.py --allow-user-service-fixture` only on an approved isolated login session. Verify actual install/background indexing/native edit/start/stop/uninstall and cleanup on each supported OS; Windows success does not qualify launchd/systemd.
 
 ## 4. Discovery, extraction and citations
@@ -152,7 +152,7 @@ For each client, record exact version, configuration scope, startup/tool-list/st
 
 - [ ] Merge the reviewed workflow changes through a PR. Run **Actions → Extension release → Run workflow**, choose the exact checked-in version/channel and leave **publish** false. Inspect all four verified native/VSIX artifacts and receipts.
 - [ ] Verify deliberate wrong version/platform/channel/digest/incomplete-set inputs fail before publication. Build-only and PR jobs must have no publishing identity.
-- [ ] Configure the dedicated Entra publisher application's GitHub federation for AIRK's immutable `vscode-marketplace` environment subject, set its client/tenant environment variables, verify its profile ID, and add that ID to publisher `iokaio` as Contributor. Follow the [publication setup](../release-workflow.md#configure-publication-once). Publication uses short-lived Entra credentials; no client secret or PAT fallback.
+- [ ] Configure the dedicated Entra publisher application's GitHub federation for AIRK's immutable `vscode-marketplace` environment subject, set its client/tenant environment variables, verify its profile ID, and add that ID to publisher `iokaio` as Contributor. Follow the [publication setup](../development/release-workflow.md#configure-publication-once). Publication uses short-lived Entra credentials; no client secret or PAT fallback.
 - [ ] Verify the `vscode-marketplace` GitHub environment permits only `main`. A publisher account/trust policy is an external prerequisite; workflow code cannot prove it exists.
 - [ ] Review pinned dependency notices and a complete SBOM/license record, including native parsers, storage/vector engine, embedding assets and distributed binaries.
 - [ ] Human approves the exact release candidate, public description, version/channel and known limitations.

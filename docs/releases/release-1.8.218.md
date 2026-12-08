@@ -12,5 +12,5 @@
 
 The native package includes the [offline Workbench scorer](release-1.8.214.md).
 See the [installation notes](workbench-v2-installer.md) for setup and record
-transfer guidance. The [Workbench ledger](../Workbench-v2/ledger.md) records
+transfer guidance. The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records
 build and installed qualification.

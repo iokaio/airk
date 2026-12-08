@@ -991,11 +991,11 @@ regenerated from the parser.
 `airk workbench` and its browser/VS Code counterparts. Decision 19 names the
 two shipped executables. The only public CLI is `airk`, and `airksvc` owns
 the resident service and short-lived native roles. The first renamed
-release drops the installed `airk` name. [Binary decision](../../../../docs/Workbench-v2/cli-parity.md#binary-names-and-executables-decision-19)
+release drops the installed `airk` name. [Binary decision](../../../../docs/campaigns/workbench-v2/cli-parity.md#binary-names-and-executables-decision-19)
 
 Capability strings, route selectors and frame sketches below are proposed. The Workbench host,
 1E events, service handlers and generated consumer types must agree before
-advertisement. [CLI action map and journeys](../../../../docs/Workbench-v2/cli-parity.md)
+advertisement. [CLI action map and journeys](../../../../docs/campaigns/workbench-v2/cli-parity.md)
 
 ### Terminal owner and preview
 
@@ -1134,4 +1134,4 @@ Linux and macOS broker the same Workbench owner frames over an inherited
 private Unix socket. The host verifies that both streams identify its
 live native launcher before reading owner frames.
 
-**I2 change note, decision 86 (7 December 2026).** Scoring runs on CPU only. The scoring read refusal lost nine GPU-only values: `provider_unavailable`, `provider_placement`, `untrusted_library_location`, `prerequisite_missing`, `prerequisite_mismatch`, `driver_mismatch`, `insufficient_discrete_memory`, `insufficient_shared_memory` and `shared_budget_unavailable`. Scored Search metadata gained the required `eligible_count` and the optional `scored_query_tokens`, and each scored position gained the optional `scored_passage_tokens`. Scored Screen context gained the required `eligible_count` and the optional `truncated` list (`WorkbenchContextTruncation`) and `scored_query_tokens`. I2 does not carry the scoring status. There is no compatibility layer, under the no-backward-compatibility rule. [Decision 86](../../../../docs/Workbench-v2/decisions.md)
+**I2 change note, decision 86 (7 December 2026).** Scoring runs on CPU only. The scoring read refusal lost nine GPU-only values: `provider_unavailable`, `provider_placement`, `untrusted_library_location`, `prerequisite_missing`, `prerequisite_mismatch`, `driver_mismatch`, `insufficient_discrete_memory`, `insufficient_shared_memory` and `shared_budget_unavailable`. Scored Search metadata gained the required `eligible_count` and the optional `scored_query_tokens`, and each scored position gained the optional `scored_passage_tokens`. Scored Screen context gained the required `eligible_count` and the optional `truncated` list (`WorkbenchContextTruncation`) and `scored_query_tokens`. I2 does not carry the scoring status. There is no compatibility layer, under the no-backward-compatibility rule. [Decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)

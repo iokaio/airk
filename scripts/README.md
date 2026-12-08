@@ -1,6 +1,6 @@
 # Repository tooling
 
-The [source rescue catalogue](../docs/arbiter/source-rescue.md) links every receiving README and records coverage and reproduction limits.
+The [source rescue catalogue](../docs/history/campaigns/arbiter/source-rescue.md) links every receiving README and records coverage and reproduction limits.
 
 Build, verification and model-reproduction implementation belongs in tracked
 source folders. Generated artifacts, datasets, weights, caches and execution
@@ -23,7 +23,7 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
   --vsix-dir <matching VSIX publish dir> --output artifacts/<fresh dir>`
   produces a Windows or macOS ZIP or a Linux tar.gz with the selected
   channel's VSIX. Its manifest binds the same native bytes used by the
-  corresponding installer. See the [portable plan](../docs/alt-installers.md).
+  corresponding installer. See the [portable plan](../docs/history/superseded/alt-installers.md).
 - [Bearing study tools](bearing-study/README.md): retained actor and replay tools,
   opportunity counting, pilot checks and route fixtures.
 

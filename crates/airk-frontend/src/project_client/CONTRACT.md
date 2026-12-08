@@ -12,7 +12,7 @@ worker channel. The earlier of that share and the original parent deadline
 bounds execution. A combined Find or Related read starts the share inside
 the worker after acquiring its publication reader. Count and byte limits,
 admission capacity, cancellation, settlement and source-policy fences still
-apply at their respective boundaries. [Decision 89](../../../../docs/Workbench-v2/combined-read-rework.md)
+apply at their respective boundaries. [Decision 89](../../../../docs/campaigns/workbench-v2/combined-read-rework.md)
 
 ## D06 accepted read and connection admission are separate clocks
 

@@ -80,9 +80,9 @@ was run for this plan.
 | MiniLM INT8 on this processor, one thread, one text per call | 21.5 passages/s | the inference ceiling today |
 | 1,000 files of 1 KiB each, cold, vectors off, debug build | 75 s | 13 files/s |
 
-Sources: the [ledger](../simplify/one-process-ledger.md#L15813) (line 15813
-onward), [00-setup.md section 2.3](../arbiter/answer-evaluation/00-setup.md),
-[semantic-index-optimization.md](../semantic-index-optimization.md) and the
+Sources: the [ledger](../history/campaigns/simplify/one-process-ledger.md#L15813) (line 15813
+onward), [00-setup.md section 2.3](../history/campaigns/arbiter/answer-evaluation/00-setup.md),
+[semantic-index-optimization.md](../product/indexing/semantic-index-optimization.md) and the
 [October speed review](../history/indexing-speed-review-2026-10-21.md).
 
 Three readings of these figures:
@@ -182,7 +182,7 @@ Q4 covers when to change that.
 ### 2.4 Where the design came from
 
 [inspiration.md](../inspiration.md) and
-[ADR 001](../decisions/001-local-retrieval-kernel.md) record what was taken as
+[ADR 001](../architecture/decisions/001-local-retrieval-kernel.md) record what was taken as
 ideas. No code was copied.
 
 | Origin | What it contributed | Cost today |
@@ -335,7 +335,7 @@ of the base pass runs before design work depends on the ranking in section
   and share one index.
 - D6 is supported by the standing assignment text, "Current-version index
   regeneration is authorized when upgrade cannot preserve the current
-  contract" ([agent-current-work.md](../agent-current-work.md)). The user's
+  contract" ([agent-current-work.md](../campaigns/agent-current-work.md)). The user's
   acceptance on 24 November settles it for this plan.
 
 ## 5. Design sketch: the plain store
@@ -749,7 +749,7 @@ No pull request, merge, publication or deployment is authorized.
 
 ### Q8. Records for other sessions
 
-`docs/agent-current-work.md` and the "Current assignment" paragraph of
+`docs/campaigns/agent-current-work.md` and the "Current assignment" paragraph of
 `CLAUDE.md` and `AGENTS.md` still name the Answer evaluation as the active
 plan.
 
@@ -922,7 +922,7 @@ Notes for P2.1, from reading on 24 November 2026:
 | P5.3 | File reads, context, file information and listings. | Parity on the corpus |
 | P5.4 | Changes, stable handles, move following and conditional reads. | Parity on the corpus |
 | P5.5 | Status, readiness, coverage and diagnostics. | Parity apart from the counters of section 5.13 |
-| P5.6 | The per-surface selections of [read-interface-parity.md](../read-interface-parity.md) for CLI, MCP, Admin and Workbench through real transports. | Recorded per surface |
+| P5.6 | The per-surface selections of [read-interface-parity.md](../product/interfaces/read-interface-parity.md) for CLI, MCP, Admin and Workbench through real transports. | Recorded per surface |
 
 **P6. Service integration.**
 

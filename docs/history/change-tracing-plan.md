@@ -8,7 +8,7 @@ The supplied versioning/lineage proposal provides the starting direction. This p
 
 ## 1. Architectural direction
 
-Keep immutable published revisions, atomic pointer commits, content-addressed retained objects, native extraction, Tantivy, exact-fact SQLite and the selected disk-backed DiskANN implementation. Preserve the [crate dependency direction](../architecture.md), one host per user/machine, independent collections and read-only source roots. No new crate, external database, cloud provider, agent orchestration or automatic model/provider invocation is required.
+Keep immutable published revisions, atomic pointer commits, content-addressed retained objects, native extraction, Tantivy, exact-fact SQLite and the selected disk-backed DiskANN implementation. Preserve the [crate dependency direction](../architecture/architecture.md), one host per user/machine, independent collections and read-only source roots. No new crate, external database, cloud provider, agent orchestration or automatic model/provider invocation is required.
 
 The [inspiration record](../inspiration.md) describes ideas reviewed from Munarium and VCP, not imported implementations. The changes below replace AIRK's own current policies and assumptions; they do not require either reference project or access to private reference material.
 
@@ -246,7 +246,7 @@ Implement a validated per-collection `retention.json`, visible in CLI/extension 
 
 Recent/hourly selections form a union before applying caps. Protect checkpoints, then favor the newest unpinned history. Count each history-exclusive retained object once by content-addressed identity, plus history metadata, rather than once per revision. Active/searchable dependencies remain in total quota accounting. A shared object's transition into history-only ownership can increase history bytes even with no new object. Leases/checkpoints can leave policy targets exceeded; display the reason and actual retained bytes.
 
-Automatic retention changes the documented manual-only behavior. Update [collections](../collections.md), [operations](../operations.md), [quotas](../storage-quotas.md), extension controls and security guidance in the implementation phase that activates it. Do not silently apply a new eviction policy to existing installations. Manual mode continues to require explicit pruning; pressure in manual mode yields a useful failure, not an implicit policy change.
+Automatic retention changes the documented manual-only behavior. Update [collections](../product/indexing/collections.md), [operations](../operations.md), [quotas](../product/indexing/storage-quotas.md), extension controls and security guidance in the implementation phase that activates it. Do not silently apply a new eviction policy to existing installations. Manual mode continues to require explicit pruning; pressure in manual mode yields a useful failure, not an implicit policy change.
 
 Checkpoints are CLI/extension mutations pinning an already committed revision. They do not read Git or capture unindexed edits. Do not install hooks or services as a side effect. Checkpoint names are bounded labels, never filesystem paths. Changing policy cannot silently revoke checkpoints.
 
@@ -360,7 +360,7 @@ Measure cold/warm p50/p95 read latency, publish latency, source bytes read, pars
 
 Initial acceptance is structural and comparative: warm metadata lookups avoid full inventory parsing; identical embedding inputs avoid inference; compatible moved content avoids extraction; unpinned retained storage reaches a policy-bounded plateau; optimized retrieval preserves qualified results. Set absolute latency/size targets after phase 0 measurements, rather than inventing performance promises.
 
-Run paired Claude Code and Codex tasks for session resumption, edit/index/revalidate, stale-path recovery, document requirement changes and concurrent edits. Record success, tool round trips and serialized evidence bytes using [usage reporting](../usage-reporting.md). Token/billing reductions require separately supplied calibrated evidence; fewer bytes alone do not prove billed savings. Record the real client versions and tool-selection behavior.
+Run paired Claude Code and Codex tasks for session resumption, edit/index/revalidate, stale-path recovery, document requirement changes and concurrent edits. Record success, tool round trips and serialized evidence bytes using [usage reporting](../product/usage/usage-reporting.md). Token/billing reductions require separately supplied calibrated evidence; fewer bytes alone do not prove billed savings. Record the real client versions and tool-selection behavior.
 
 For every implementation phase, run the checks in [CONTRIBUTING.md](../../CONTRIBUTING.md): workspace build, formatting, clippy, workspace tests, repository checks, license notices, Python contract tests and whitespace checks. Add extension tests when changing extension behavior and container checks where available. Qualify Windows, macOS and Linux independently, especially leases, rename/recovery and filesystem case behavior. Unsupported/network filesystems and unperformed power-loss campaigns remain unqualified.
 

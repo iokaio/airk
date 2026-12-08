@@ -8,7 +8,7 @@ Live contracts: [IndexDetail/adapter capabilities](../../crates/airk-core/src/ex
 [native continuity](../../crates/airk-ingest/src/continuity/mod.rs),
 [policy application](../../crates/airk-kernel/src/extraction.rs),
 [explicit providers/OCR](../../crates/airk-kernel/src/analysis.rs), and
-[P2a reply projection](../reply-detail.md). Those files, not zero query hits,
+[P2a reply projection](../product/interfaces/reply-detail.md). Those files, not zero query hits,
 establish the statements below. Adapter support remains narrower than complete
 language/document understanding.
 

@@ -11,6 +11,6 @@ configuration, licence and notice. This candidate uses INT8 inference on CPU.
 Windows, Linux and macOS portable packages use the same native setup as the
 installers. The separate universal VSIX provides the editor interface.
 
-Build and installed qualification are tracked in the [Workbench ledger](../Workbench-v2/ledger.md).
+Build and installed qualification are tracked in the [Workbench ledger](../campaigns/workbench-v2/ledger.md).
 See [Workbench installation notes](workbench-v2-installer.md) for setup and
 record transfer guidance.

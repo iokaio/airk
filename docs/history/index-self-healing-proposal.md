@@ -1,6 +1,6 @@
 # Proposal: bounded automatic recovery for indexing
 
-27 October 2026. Original design proposal, retained as design history. The user subsequently authorized implementation in 1.5.6 on the same branch. See [implemented automatic recovery](../index-self-healing.md) for the actual contracts, limits and validation links; the optional artifact-quarantine idea remains deferred.
+27 October 2026. Original design proposal, retained as design history. The user subsequently authorized implementation in 1.5.6 on the same branch. See [implemented automatic recovery](../product/indexing/index-self-healing.md) for the actual contracts, limits and validation links; the optional artifact-quarantine idea remains deferred.
 
 AIRK should recover common temporary failures without requiring users to know about workers, helpers or inspection jobs. Recovery belongs to the native service and must continue without VS Code. The default experience should be one status and one useful action, with the last usable publication retained whenever native integrity rules allow it.
 

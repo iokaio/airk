@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Measurement, not a regression: `covering_tests` on a real repository copy
-//! (`docs/arbiter/back-to-rust.md` Phase 1 step 1.7). Ignored by default; run with
+//! (`docs/history/campaigns/arbiter/back-to-rust.md` Phase 1 step 1.7). Ignored by default; run with
 //!
 //! ```text
 //! AIRK_MEASURE_ROOT=<repository copy> AIRK_MEASURE_CASES=<cases.json> AIRK_MEASURE_OUT=<new report.json> \

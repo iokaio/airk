@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Every language the indexer lists has a test-run catalog entry, even if the entry is "no test
-//! convention known" (`docs/arbiter/back-to-rust.md` section 6.10). A language added to the
+//! convention known" (`docs/history/campaigns/arbiter/back-to-rust.md` section 6.10). A language added to the
 //! registry without one fails here; "none" is an answer AIRK can give, silence is not.
 use airk_core::agent_assist::test_catalog;
 use airk_ingest::adapters::registry::AdapterRegistry;

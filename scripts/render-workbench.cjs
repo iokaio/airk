@@ -365,7 +365,7 @@ async function main(){
         }
         if(process.argv.includes('--icons')){
             await call('Emulation.setDeviceMetricsOverride',{width:1320,height:900,deviceScaleFactor:1,mobile:false});
-            await call('Page.navigate',{url:pathToFileURL(path.join(root,'docs/workbench/icon-options.html')).href});await until(`document.querySelectorAll('.sample svg').length===18`);
+            await call('Page.navigate',{url:pathToFileURL(path.join(root,'docs/history/campaigns/workbench-1.7/icon-options.html')).href});await until(`document.querySelectorAll('.sample svg').length===18`);
             assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'icon preview horizontal overflow');
             let png=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await fs.writeFile(path.join(root,'docs/workbench/images/workbench-icon-options.png'),Buffer.from(png.data,'base64'));
             await evaluate(`document.querySelector('#Facet .choose').click()`);assert.equal(await evaluate(`document.querySelector('#Facet').classList.contains('selected')`),true);

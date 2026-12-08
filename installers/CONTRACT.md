@@ -25,7 +25,7 @@ placed file. The release candidate manifest binds both receipts. The CLI
 verifies the C7 images, signatures and payload inventory through native I4. The default
 portable setup leaves PATH, login startup and certificate trust alone.
 
-The built-in INT8 Workbench model files and notices are covered by C7 and I4 ([decision 86](../docs/Workbench-v2/decisions.md))
+The built-in INT8 Workbench model files and notices are covered by C7 and I4 ([decision 86](../docs/campaigns/workbench-v2/decisions.md))
 inventories. Windows and Linux install the `models/workbench-scoring/` subtree
 beside `service/`. macOS seals that subtree under `AIRK.app/Contents/Resources/`
 before app signing and notarization. Windows Authenticode applies to the pair,
@@ -86,7 +86,7 @@ before using the stored catalog and index publications without reindexing.
 Choose the original data and cache locations if you previously customized
 them. A live installation of the other kind blocks setup until it is
 uninstalled.
-[Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/Workbench-v2/install-clean-break.md)
+[Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/campaigns/workbench-v2/install-clean-break.md)
 
 ## Original-operation wrapper recovery
 

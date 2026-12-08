@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prove a study task's check: it fails on the starting code and passes on the real change.
 
-Evaluation tooling for the agent study (``docs/arbiter/agent-needs-sessions.md``,
+Evaluation tooling for the agent study (``docs/history/campaigns/arbiter/agent-needs-sessions.md``,
 section 4.1). A coding task is drawn from a commit: the session starts from
 ``base_commit`` and the independent check is a set of tests the solver never
 sees. A commit often bundles several changes, so the check is usually a few

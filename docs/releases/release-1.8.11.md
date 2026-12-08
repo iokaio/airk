@@ -30,8 +30,8 @@ physical cleanup completion has not been observed in that view. Source files, sh
 untouched. A differently shaped new index can cover some of the same source files
 without splitting: use a distinct storage leaf, collection and backing identity.
 The exact retired backing cannot be reactivated or used to clear its permanent
-exclusion policy. See [setup](../service-project-setup.md) and
-[deletion details](../service-project-retirement.md).
+exclusion policy. See [setup](../product/setup/service-project-setup.md) and
+[deletion details](../product/setup/service-project-retirement.md).
 
 ## VSIX updates
 

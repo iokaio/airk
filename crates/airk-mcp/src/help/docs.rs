@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The help documents (`docs.md`): small documents, one question each, with a title and the words
-//! people use for it (`docs/arbiter/back-to-rust.md` step 5.3; contract `help/CONTRACT.md`).
+//! people use for it (`docs/history/campaigns/arbiter/back-to-rust.md` step 5.3; contract `help/CONTRACT.md`).
 //! `airk_help question=...` returns the documents that best match a plain-language question.
 use super::Topic;
 use std::collections::{BTreeMap, BTreeSet};

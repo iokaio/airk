@@ -52,7 +52,7 @@ relationship, exact commands and same-session silence after a repeat edit.
 The other N2 requirements remain in the coverage register. C2 and C3 have pinned
 public scenarios that remain open for evaluator evidence. C3 names the required
 switch and carries only public source observations.
-[Coverage register](../../../../docs/Bearing/coverage.md)
+[Coverage register](../../../../docs/history/campaigns/bearing/coverage.md)
 
 ## Describe a scenario
 
@@ -187,7 +187,7 @@ Choose literals against pinned facts, exact command selectors, or cited
 locations so the checker can distinguish a correct witness from a plausible
 one. Actual client delivery timing, regenerated behavior, and independent
 grading of the actor's edits are separate study steps.
-[Replay and integration plan](../../../../docs/Bearing/product-roadmap.md#replay-integration-and-actor-evaluation)
+[Replay and integration plan](../../../../docs/history/campaigns/bearing/product-roadmap.md#replay-integration-and-actor-evaluation)
 
 
 ## Run a native evaluator batch

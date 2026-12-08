@@ -269,7 +269,7 @@ rows, format refusal and caller meta. The current types' writer is
 ## Decision, 29 November 2026: no change history (format 2)
 
 With the user's approval of
-[back-to-rust.md step 7.5](../../../../docs/arbiter/back-to-rust.md#retiring-retained-change-history-75):
+[back-to-rust.md step 7.5](../../../../docs/history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75):
 
 - The `changes` table, `IndexReader::changes_since`, the writer's change log
   and the 4,096-sequence change limit are removed. `USER_VERSION` becomes 2.

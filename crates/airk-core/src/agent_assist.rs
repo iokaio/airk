@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Facts for coding agents and the people beside them: which tests cover a
-//! piece of code and how to run only those (`docs/arbiter/back-to-rust.md`
+//! piece of code and how to run only those (`docs/history/campaigns/arbiter/back-to-rust.md`
 //! section 6.10, capabilities 1 and 2). This module owns the shared shapes:
 //! the compiled test-run catalog ([`test_catalog`]) and the reply of the
 //! `covering_tests` read (`airk.agent.tests/1`). The lookup itself is the

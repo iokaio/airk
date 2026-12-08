@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The hook operation (`docs/arbiter/back-to-rust.md` Phase 2, steps 2.2,
+//! The hook operation (`docs/history/campaigns/arbiter/back-to-rust.md` Phase 2, steps 2.2,
 //! 2.3 and 2.5; contract `airk-core/src/agent_assist/CONTRACT.md` decisions
 //! A4 to A7). One neutral event a call, from `airk hook <client> <event>`:
 //! resolve the working folder to an index, keep the session record, and after

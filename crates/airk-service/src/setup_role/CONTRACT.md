@@ -208,7 +208,7 @@ plan, prepare, recovery projections, completion, sealing and startup
 admission. The interrupted wrapper exits after replacing one executable.
 The fixture models Authenticode and the CLI launch with inert images.
 Signed installer and service process qualification use integrated suite
-section 10. [Installed suite](../../../../docs/testing/integrated-suite.md#10-in-place-upgrade)
+section 10. [Installed suite](../../../../docs/development/testing/integrated-suite.md#10-in-place-upgrade)
 
 Native program cleanup uses the original opened program object and nofollow
 ancestors, retaining changed/aliased payload files. Windows opens each file
@@ -859,7 +859,7 @@ checks. Windows Setup and portable setup require the other installation to be
 uninstalled first. Portable setup requests a service start only when adopting
 kept data. The native owner checks its adoption proof before admitting that
 start. Source files remain read-only.
-[Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+[Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Disposable runtime replacement tests
 
@@ -886,4 +886,4 @@ receipt, lock and recovery adapters. Only the fixed fixture roots and
 portable installer class are admitted. PATH probing, login startup, real
 registry or installer registration work, and predecessor retirement are
 outside the fixture boundary. Normal targets and release builds have no
-fixture selector. [Windows fixture design](../../../../docs/Workbench-v2/portable-i4-fixture-proposal.md)
+fixture selector. [Windows fixture design](../../../../docs/campaigns/workbench-v2/portable-i4-fixture-proposal.md)

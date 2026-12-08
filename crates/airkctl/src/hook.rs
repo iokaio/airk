@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airk hook <client> [event]`: the hook adapter (`docs/arbiter/back-to-rust.md`
+//! `airk hook <client> [event]`: the hook adapter (`docs/history/campaigns/arbiter/back-to-rust.md`
 //! Phase 2 step 2.4 and Phase 6 step 6.2; contract `airk-core/src/agent_assist/CONTRACT.md`
 //! decision A4).
 //!

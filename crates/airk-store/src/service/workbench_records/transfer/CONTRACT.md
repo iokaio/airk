@@ -1,6 +1,6 @@
 # Imported Workbench records
 
-The coordinator approved the [Decision 82 recorded transfer contract](../../../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)
+The coordinator approved the [Decision 82 recorded transfer contract](../../../../../../docs/campaigns/workbench-v2/record-transfer-v3-proposal.md)
 in `04ca3377d` on 6 December 2026. `airk.workbench.import-store/3`
 retains the exact /2 table layout and accepts both encodings. The first
 committed multi-index item upgrades the marker atomically with the item

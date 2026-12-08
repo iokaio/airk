@@ -342,7 +342,7 @@ def plane_neutral_body(body):
     (crates/airk-cli/tests/combined_reads/management_evidence.rs
     `owner_neutral`). The open route's `read_scope` is the scope-resolution
     observation that route adds (U110, open_reads.rs `with_scope`); per
-    docs/read-interface-parity.md such interface-added scope observations are
+    docs/product/interfaces/read-interface-parity.md such interface-added scope observations are
     retained when present and distinguished from indexed evidence, so it must
     name exactly the read's members before it is set aside. Members,
     memberships, revisions, publication and results stay exact.

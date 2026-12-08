@@ -66,7 +66,7 @@ test exercises process stdin and stdout.
   returning ping loop fails in milliseconds instead of exhausting memory.
   The test's assertions are unchanged.
 - **Evidence:** private receipts under `answer-loop\mcp-idle` (logs listed in
-  `docs/arbiter/answer-loop-changes.md` entry 18).
+  `docs/history/campaigns/arbiter/answer-loop-changes.md` entry 18).
 
 ## Supported reads and delivery
 

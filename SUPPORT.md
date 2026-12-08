@@ -4,4 +4,4 @@ AIRK is an early scaffold with no support SLA. Use [GitHub Issues](https://githu
 
 State whether a result used current or indexed content. For extraction problems, include format, extraction method and parse status rather than private source. Do not upload `.airk/`, shared collection volumes or `temp/`.
 
-Read the [format matrix](docs/formats.md), [MCP guide](docs/mcp.md), [operations](docs/operations.md) and [roadmap](docs/roadmap.md) before reporting an unsupported capability. Sensitive reports follow [SECURITY.md](SECURITY.md).
+Read the [format matrix](docs/product/indexing/formats.md), [MCP guide](docs/product/interfaces/mcp.md), [operations](docs/operations.md) and [roadmap](docs/history/superseded/roadmap.md) before reporting an unsupported capability. Sensitive reports follow [SECURITY.md](SECURITY.md).

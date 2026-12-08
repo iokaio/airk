@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The session record kept by the service for each client session
-//! (`docs/arbiter/back-to-rust.md` section 6.10, "The session record and the
+//! (`docs/history/campaigns/arbiter/back-to-rust.md` section 6.10, "The session record and the
 //! hook adapter, session-aware"). Pure decisions over an injected clock: the
 //! service owns the clock, the lock and the file. Contract: `CONTRACT.md`
 //! decision A5.

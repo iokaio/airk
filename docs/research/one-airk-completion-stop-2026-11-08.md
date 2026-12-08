@@ -117,7 +117,7 @@ workspace/doctests, ci-local, optimized packaging and release gates remain unrun
 The approved limitations and original historical receipts retain their scope.
 
 At the original stop, further repair/validation required the user's authorization
-for a new cycle under the [completion plan](../one-airk-completion-plan.md#02-run-rules).
+for a new cycle under the [completion plan](../history/campaigns/one-airk/one-airk-completion-plan.md#02-run-rules).
 
 ## Authorized fixture repair cycle — 8 November 2026
 

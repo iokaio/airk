@@ -80,4 +80,4 @@ contract tests. These do not execute the Pascal script or change a registry.
 Actual Inno compilation, registry/type/Unicode round-trips, signed setup/uninstall and hosted signing/publication remain
 separate qualification gates. Standalone installers initially use the stable
 channel; preview native archives remain separate downloads.
-1.9 packages the CPU runtime and the built-in INT8 gte catalog ([decision 86](../../docs/Workbench-v2/decisions.md)).
+1.9 packages the CPU runtime and the built-in INT8 gte catalog ([decision 86](../../docs/campaigns/workbench-v2/decisions.md)).

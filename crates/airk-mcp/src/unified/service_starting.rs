@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The typed "service starting" status of a scoped status read (decision of
-//! 6 December 2026, recorded in the project_client CONTRACT and docs/mcp.md).
+//! 6 December 2026, recorded in the project_client CONTRACT and docs/product/interfaces/mcp.md).
 //!
 //! A scoped status read whose observation deadline expires after it was
 //! dispatched on a connection, while that connection's service incarnation

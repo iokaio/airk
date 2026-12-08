@@ -1,6 +1,6 @@
 # AIRK 1.9.0
 
-**Status: TBD.** This is the release text for 1.9.0. It is not a published release. 1.9.0 is built only after the [release gate](../testing/integrated-suite.md#11-release-gate-for-190) passes on an installed 1.8.x candidate. Until then every build is 1.8.x. The final version and build identities, the gate results and the platform packages below are marked `TBD`.
+**Status: TBD.** This is the release text for 1.9.0. It is not a published release. 1.9.0 is built only after the [release gate](../development/testing/integrated-suite.md#11-release-gate-for-190) passes on an installed 1.8.x candidate. Until then every build is 1.8.x. The final version and build identities, the gate results and the platform packages below are marked `TBD`.
 
 | Item | Value |
 | --- | --- |
@@ -17,7 +17,7 @@ AIRK 1.9 is the first release of AIRK Workbench v2. Workbench is where you check
 
 ### Workbench v2 and the four role flows
 
-Workbench starts from what each role is trying to settle. [Four ways to review agent work](../Workbench-v2/design-recommendations-v2.md)
+Workbench starts from what each role is trying to settle. [Four ways to review agent work](../campaigns/workbench-v2/design-recommendations-v2.md)
 
 - **Architect.** Find which behavior governs when a contract and its implementation disagree. Save a recommendation that names the owner who must decide.
 - **Developer.** Find the definition behind a field, even in a workbook outside the repository. Send the selected evidence to an agent and review the patch, with any remaining consumer check named.
@@ -26,7 +26,7 @@ Workbench starts from what each role is trying to settle. [Four ways to review a
 
 Workbench has three front ends over the same service operations:
 
-- `airk workbench` opens the terminal console. `airk workbench --web` opens the browser Workbench. One-shot subcommands such as `airk workbench preview` and `airk workbench send` run the same steps from a script ([decision 31](../Workbench-v2/decisions.md#decision-31--opening-workbench)).
+- `airk workbench` opens the terminal console. `airk workbench --web` opens the browser Workbench. One-shot subcommands such as `airk workbench preview` and `airk workbench send` run the same steps from a script ([decision 31](../campaigns/workbench-v2/decisions.md#decision-31--opening-workbench)).
 - The VS Code extension has its own Workbench and Management views, built for the editor. They reach the service only through `airk` (decision 13).
 - Everything you can do in a Workbench UI you can also do with the `airk` CLI. The CLI calls the same service operation and offers text and JSON output (decision 18).
 
@@ -48,13 +48,13 @@ Each agent CLI that Workbench starts for a turn gets its own private AIRK MCP co
 - is bound to the turn's agent process and is shared by the sub-agents that turn starts;
 - is revoked when the turn ends or you press Stop. A locator copied out of a finished turn returns no data.
 
-Every AIRK tool call on that connection is recorded in the turn's trail, with the tool, the argument digest, the scope, the revision, the result digest and the citations. The trail reopens after a reload. Claude Code receives the connection as an explicit strict server, Codex as a process-local server entry, and the ACP clients (Copilot, Grok and Antigravity) as a private stdio descriptor. [Decision 78 receipt](../Workbench-v2/ledger.md#6-december-2026--decision-78-turn-scoped-mcp)
+Every AIRK tool call on that connection is recorded in the turn's trail, with the tool, the argument digest, the scope, the revision, the result digest and the citations. The trail reopens after a reload. Claude Code receives the connection as an explicit strict server, Codex as a process-local server entry, and the ACP clients (Copilot, Grok and Antigravity) as a private stdio descriptor. [Decision 78 receipt](../campaigns/workbench-v2/ledger.md#6-december-2026--decision-78-turn-scoped-mcp)
 
 ### Agent CLIs and permission levels
 
 Workbench offers three permission levels that map onto each CLI's own modes: **Full access**, **Auto** and **Ask before editing**. Full access is the default. Before the first launch at that level, you acknowledge that the agent can edit files and run commands without asking. You can revoke the acknowledgement, lower any agent's level, and save a level per agent. Where a CLI cannot express a level exactly, Workbench uses the nearest stricter mode and shows it (decisions 53–55).
 
-These versions were checked on Windows x64 on 6 December 2026. [Current adapter status](../Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
+These versions were checked on Windows x64 on 6 December 2026. [Current adapter status](../campaigns/workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
 
 | Agent CLI | Workbench levels | Limits |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ When an agent that Workbench started needs a decision, or stops with a reason, W
 
 - Where the vendor's interface can relay a choice, Workbench shows the agent's own text and options and passes on only the option you pick. AIRK never answers for you and never writes the agent's configuration.
 - Where it cannot, Workbench shows the agent's message or its last diagnostic output with secrets removed, a typed reason and the exact step to take. An exit code alone is never the only result.
-- Copilot asks to confirm folder trust only in its own terminal. Workbench shows numbered steps with the exact command: run Copilot in that folder, choose "Yes, and remember this folder for future sessions", exit and retry. Workbench does not pass Copilot's `--trust-folder`, because that also activates the folder's hooks, MCP servers and plugin settings. [Copilot folder trust steps](../Workbench-v2/ledger.md#copilot-folder-trust-steps)
+- Copilot asks to confirm folder trust only in its own terminal. Workbench shows numbered steps with the exact command: run Copilot in that folder, choose "Yes, and remember this folder for future sessions", exit and retry. Workbench does not pass Copilot's `--trust-folder`, because that also activates the folder's hooks, MCP servers and plugin settings. [Copilot folder trust steps](../campaigns/workbench-v2/ledger.md#copilot-folder-trust-steps)
 - The turn's trail records each prompt, your answer and the outcome.
 
 ### Files changed during a turn
@@ -94,7 +94,7 @@ Hooks no longer add context to the agent's prompt. They record activity and exit
 
 ### Plain-HTTP agent connection
 
-Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. AIRK ignores any `Authorization` header. Because there is no token, any local process that can reach the endpoint can read the indexes this installation serves. The service checks Host and Origin and accepts only the same OS account on the `/mcp` routes (decisions 20 and 25). [Local HTTP API](../local-http-api.md) · [Agent setup](../agent-integration.md)
+Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. AIRK ignores any `Authorization` header. Because there is no token, any local process that can reach the endpoint can read the indexes this installation serves. The service checks Host and Origin and accepts only the same OS account on the `/mcp` routes (decisions 20 and 25). [Local HTTP API](../product/interfaces/local-http-api.md) · [Agent setup](../product/setup/agent-integration.md)
 
 - `airk agents endpoint` prints the URL. `airk agents connect --client claude|codex|vscode` writes the client's entry.
 - An agent does not choose its own scope. Its reads use the scope in its entry or the saved workspace default.
@@ -117,9 +117,9 @@ Scoring runs the built-in INT8 model on the CPU. The user decided this on 7 Dece
 - **The time limit keeps the scored prefix.** Scoring has 2 seconds once the model is loaded, and 10 seconds when a request must load it. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and leaves the rest in ordinary order.
 - **Threads follow the service preset.** Scoring uses up to half the logical processors under Balanced and Throughput, or a quarter under Responsive, with a minimum of one and a maximum of eight threads. Two sessions can score in parallel from four threads up when the memory budget permits.
 
-On the development workstation (Threadripper PRO 5975WX), a warm request of eight 512-token pairs took about 1.2 s with the shipped policy. Limited to 4 cores, it took about 1.9 s. A real service run over eight long munarium passages scored all eight on shortened spans in about 1.5 s. Slower machines will reach the 2 s limit sooner and report a shorter scored prefix. [Workbench ledger](../Workbench-v2/ledger.md) · [Scoring contract](../Workbench-v2/scoring-contract.md)
+On the development workstation (Threadripper PRO 5975WX), a warm request of eight 512-token pairs took about 1.2 s with the shipped policy. Limited to 4 cores, it took about 1.9 s. A real service run over eight long munarium passages scored all eight on shortened spans in about 1.5 s. Slower machines will reach the 2 s limit sooner and report a shorter scored prefix. [Workbench ledger](../campaigns/workbench-v2/ledger.md) · [Scoring contract](../campaigns/workbench-v2/scoring-contract.md)
 
-If scoring produces zero scores, AIRK gives the reason and returns ordinary Search order or unscored Screen context. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
+If scoring produces zero scores, AIRK gives the reason and returns ordinary Search order or unscored Screen context. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../campaigns/workbench-v2/scoring-contract.md)
 
 The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernBERT) ship with the model. The old Arbiter and Focus models, `airk arbiter` commands, Answer and Gather Context are removed (decision 72).
 
@@ -127,14 +127,14 @@ The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernB
 
 Windows uninstall asks whether to **Keep my indexes and settings (recommended)** or **Remove everything** (decision 77). Silent uninstall keeps data by default. Deleting data needs both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Keep-data removes the program, the login registration and the PATH entry.
 
-A later installer setup or copy-only (portable) setup under the same account adopts the kept data, in either direction, after its format checks pass. Nothing is reindexed. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+A later installer setup or copy-only (portable) setup under the same account adopts the kept data, in either direction, after its format checks pass. Nothing is reindexed. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
 Copy-only setup runs AIRK from an extracted archive with no installer. The archive root holds the whole payload: the programs under `runtime/` and, on Windows and Linux, the model files under `models/` (decision 75).
 
 ### Record browsing and multi-index transfer (portable v3)
 
 - **Browsing.** The browser Records page, the console and `airk records` list a project's saved records across its indexes. You no longer need recent local history or a record ID. The list is filtered, paged and bounded. Each continuation and detail read rechecks the live scope. If a record is outside the live scope or its scope cannot be verified, the list marks it as omitted with a typed reason (`outside_scope` or `scope_unverifiable`). Open an admitted row to view its details (decision 82).
-- **Transfer.** A record that cites several indexes can be exported and imported on its own or in bulk. Each cited index's identity and snapshot are kept. Bundles that need this use the new portable v3 schema, `airk.workbench.transfer/3`. A citation to an index outside the exporting scope is disclosed only as a typed omission. Local case witnesses and MCP read witnesses stay on the machine. [Recorded transfer contract](../Workbench-v2/record-transfer-v3-proposal.md) · [Decision 82](../Workbench-v2/decisions.md)
+- **Transfer.** A record that cites several indexes can be exported and imported on its own or in bulk. Each cited index's identity and snapshot are kept. Bundles that need this use the new portable v3 schema, `airk.workbench.transfer/3`. A citation to an index outside the exporting scope is disclosed only as a typed omission. Local case witnesses and MCP read witnesses stay on the machine. [Recorded transfer contract](../campaigns/workbench-v2/record-transfer-v3-proposal.md) · [Decision 82](../campaigns/workbench-v2/decisions.md)
 - **Import.** Import previews against the destination project and your live scope. It resolves each citation separately, as an exact revision, matching bytes or a typed unresolved reason. It creates no index, grant or source root.
 - **Compatibility.** Existing bundles (schema `airk.workbench.transfer/1`, called portable v2 in the Workbench documents) still import. A bundle with no multi-index content can still be written in the old schema.
 
@@ -144,23 +144,23 @@ The private archive of imported records moves to `airk.workbench.import-store/3`
 
 ### Index split removed
 
-Version 1.9 removes the operation that moved part of an index into a new destination index (decision 85). The Admin and VS Code controls, native operations, split jobs and recovery, and Help are removed with it. To work with groups that have different lifecycles, use query filters or set up a separate index. [Decision 85](../Workbench-v2/decisions.md)
+Version 1.9 removes the operation that moved part of an index into a new destination index (decision 85). The Admin and VS Code controls, native operations, split jobs and recovery, and Help are removed with it. To work with groups that have different lifecycles, use query filters or set up a separate index. [Decision 85](../campaigns/workbench-v2/decisions.md)
 
 ### Reads across indexes
 
-Each read across indexes resolves its approved selection once, including source restrictions when an index belongs to more than one selected set. Eligible indexes read from their pinned published views. An index with work to do starts its share of execution time when it is ready, within the overall request deadline. A read in progress keeps its Window alive until it finishes or reaches that deadline. Closing the Window or changing its grant prevents delivery under the old grant. Status and job queries can use committed data during storage maintenance. CLI, MCP, Admin and both Workbench hosts preserve native ranks, qualified locations and per-index coverage, including why an index could not contribute. [Decision 89](../Workbench-v2/combined-read-rework.md)
+Each read across indexes resolves its approved selection once, including source restrictions when an index belongs to more than one selected set. Eligible indexes read from their pinned published views. An index with work to do starts its share of execution time when it is ready, within the overall request deadline. A read in progress keeps its Window alive until it finishes or reaches that deadline. Closing the Window or changing its grant prevents delivery under the old grant. Status and job queries can use committed data during storage maintenance. CLI, MCP, Admin and both Workbench hosts preserve native ranks, qualified locations and per-index coverage, including why an index could not contribute. [Decision 89](../campaigns/workbench-v2/combined-read-rework.md)
 
-The three full-workspace Windows load proofs are complete. Three runs on unchanged inputs each passed 6,083 of 6,083 active tests with zero retries, including all 106 combined-read cases in each run. The installed 1.8.222 gate is **TBD**. [Full-workspace proof receipts](../Workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
+The three full-workspace Windows load proofs are complete. Three runs on unchanged inputs each passed 6,083 of 6,083 active tests with zero retries, including all 106 combined-read cases in each run. The installed 1.8.222 gate is **TBD**. [Full-workspace proof receipts](../campaigns/workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
 
 ### Startup status and resident-project caps
 
 When a scoped index status read reaches its deadline during the service startup window, AIRK reports **Service starting** (decision 84). Index readiness and counts are unknown until the service supplies an observation. After the startup window, a read that reaches its deadline reports the timeout.
 
-AIRK applies the resident-project cap when admitting a new project. The available memory budget can lower the limit further. Balanced and Responsive cap resident projects at 1 below 15 GiB of detected RAM, 2 from 15 to below 30 GiB, 4 from 30 to below 60 GiB, and 8 at 60 GiB or more. Throughput doubles those caps. An explicit memory override uses the computed limit from its configured budget. The default Balanced preset keeps at most one project resident on an 8 GiB machine. [Resident-project caps](../Workbench-v2/ledger.md#6-december-2026--resident-project-caps-user-decision-prepmemory-reservation)
+AIRK applies the resident-project cap when admitting a new project. The available memory budget can lower the limit further. Balanced and Responsive cap resident projects at 1 below 15 GiB of detected RAM, 2 from 15 to below 30 GiB, 4 from 30 to below 60 GiB, and 8 at 60 GiB or more. Throughput doubles those caps. An explicit memory override uses the computed limit from its configured budget. The default Balanced preset keeps at most one project resident on an 8 GiB machine. [Resident-project caps](../campaigns/workbench-v2/ledger.md#6-december-2026--resident-project-caps-user-decision-prepmemory-reservation)
 
 ### Contributor guidance
 
-`AGENTS.md` is the repository’s sole agent rules file. The root `CLAUDE.md` was removed. Claude Code 2.1.277 and later can read `AGENTS.md` directly. [Workbench decision 87](../Workbench-v2/decisions.md)
+`AGENTS.md` is the repository’s sole agent rules file. The root `CLAUDE.md` was removed. Claude Code 2.1.277 and later can read `AGENTS.md` directly. [Workbench decision 87](../campaigns/workbench-v2/decisions.md)
 
 ## Fixes
 
@@ -178,7 +178,7 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 ## Upgrade and compatibility
 
 - **From 1.8.213 or earlier.** Uninstall the old version through Windows Settings or its own uninstaller first. If Setup finds verified leftovers, it describes the reset and asks for consent in the wizard, or `/ACKNOWLEDGE-RESET=1` for silent setup. The new installation starts with an empty catalog. Index your source folders again. [1.8.218 notes](release-1.8.218.md)
-- **From a current-format installation.** Windows Setup upgrades an `airk-install-record/2` installation in place. It keeps the install ID and the indexes, and refuses a downgrade. [In-place upgrade](../testing/integrated-suite.md#10-in-place-upgrade)
+- **From a current-format installation.** Windows Setup upgrades an `airk-install-record/2` installation in place. It keeps the install ID and the indexes, and refuses a downgrade. [In-place upgrade](../development/testing/integrated-suite.md#10-in-place-upgrade)
 - **Executable names.** The service is `airksvc` and the CLI is `airk` (decision 19). `airkctl` is no longer installed, and there are no compatibility aliases. Setup offers `rk` as a shortcut for `airk`. Update scripts that call `airkctl`.
 - **CLI tree.** General commands are top-level `airk` commands, and `--index` narrows the scope. `--output json` replaces `--json`. Index pause and resume still require `--index` (decisions 32 and 34). `airk records` can now browse the selected project across its indexes (decision 82).
 - **Index split state.** Setup refuses a catalog with source-policy contract 2 or higher or with retired split tables. It reports `index_catalog_split_retired` and leaves the catalog unchanged. Current-format catalogs without these markers remain eligible for an in-place upgrade.
@@ -204,10 +204,10 @@ The downloads page at https://airk.ioka.io/ lists every installer, portable arch
 
 ## Known issues
 
-The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) and [candidate known issues](../arbiter/knownissues.md). These affect most users:
+The full lists are in [Workbench known issues](../campaigns/workbench-v2/known-issues.md) and [candidate known issues](../history/campaigns/arbiter/knownissues.md). These affect most users:
 
 - **Agent scope over MCP.** An MCP read that has only a workspace path returns `scope_required` until you save a default with `airk scope default` or pass an explicit index or set. CLI reads can infer the single index that covers the current folder.
-- **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
+- **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../history/campaigns/arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
 - **Agent answer text in full-text trails.** The streamed answer is shown to you unchanged. With full-text recording on, the retained trail uses its existing partial secret filter rather than the shared diagnostic redactor. Deferred until after 1.9.
 - **URL guidance in the agent-decision trail.** A prompt or diagnostic that contains a URL is shown in full, but the retained decision trail keeps no text or labels for it. Text is lost, not disclosed. Deferred until after 1.9.
 - **Scoring speed.** Scoring is CPU-only on every machine. A long request can reach the time limit before all eight results are scored; the result says how many were. Intel Macs are not qualified.
@@ -224,7 +224,7 @@ The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) 
 
 ## Validation
 
-The [Workbench ledger](../Workbench-v2/ledger.md) records every build, test run and installed journey with its receipts. Local Windows results are not cross-platform qualification.
+The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records every build, test run and installed journey with its receipts. Local Windows results are not cross-platform qualification.
 
 - **Release gate (sections 5, 6 and 6A, 12, 13, 15 and the remaining sections of the integrated suite on the installed candidate): TBD.**
 - Section 6A gate results by agent: TBD.
@@ -245,27 +245,27 @@ and prompts the user to open Admin again with `airk open` to sign in.
 
 ### Workbench source, 3 December 2026
 
-Workbench decision 64 adds `read_document` to the six-tool agent MCP catalog. The tool returns indexed document text with original page, section, cell or paragraph locators and the checked revision. The terminal command is `airk read-document`. [Workbench decisions](../Workbench-v2/decisions.md)
+Workbench decision 64 adds `read_document` to the six-tool agent MCP catalog. The tool returns indexed document text with original page, section, cell or paragraph locators and the checked revision. The terminal command is `airk read-document`. [Workbench decisions](../campaigns/workbench-v2/decisions.md)
 
 ### Windows source candidate, 28 November 2026
 
-The service and extension source manifests and lockfiles are at 1.8.209. The Windows machine used for this review has service and extension 1.8.206 installed. Candidate installation and qualification remain open. Version 1.9.0 is reserved for final delivery. [Windows acceptance plan](../arbiter/back-to-rust.md) · [Execution ledger](../simplify/one-process-ledger.md)
+The service and extension source manifests and lockfiles are at 1.8.209. The Windows machine used for this review has service and extension 1.8.206 installed. Candidate installation and qualification remain open. Version 1.9.0 is reserved for final delivery. [Windows acceptance plan](../history/campaigns/arbiter/back-to-rust.md) · [Execution ledger](../history/campaigns/simplify/one-process-ledger.md)
 
 - **Coding agents.** `find_code` searches indexed definitions, uses and text. `related_code` returns locations relevant to a change or a trace. `airk_help` answers questions from the bundled help. These three tools form the agent-facing MCP catalog. [Native tool catalog](../../crates/airk-core/src/tool_names.rs)
-- **Session maps and hooks.** AIRK can supply an index-derived map at session start, a verified representative test on a relevant read, and fresh test information after edits. `hooks.covering.onRead` controls early delivery. Delivery varies by client. Codex requires trust in `/hooks`. In Copilot CLI, neither tested sub-agent received tool facts and map delivery varied by sub-agent. Existing ordinary client profiles require manual setup, repair and removal. [Known client limits](../arbiter/knownissues.md#agent-hooks-in-the-19-candidate) · [Manual hook instructions](../../crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal)
-- **Explorer and Workbench.** Explorer’s Code → Outline view exposes the map, covering tests and related locations. Management → Agents shows tracked sessions. Workbench exposes agent facts for inspection. [Implementation and validation checklist](../arbiter/back-to-rust.md#phase-5-the-same-facts-for-people-1)
+- **Session maps and hooks.** AIRK can supply an index-derived map at session start, a verified representative test on a relevant read, and fresh test information after edits. `hooks.covering.onRead` controls early delivery. Delivery varies by client. Codex requires trust in `/hooks`. In Copilot CLI, neither tested sub-agent received tool facts and map delivery varied by sub-agent. Existing ordinary client profiles require manual setup, repair and removal. [Known client limits](../history/campaigns/arbiter/knownissues.md#agent-hooks-in-the-19-candidate) · [Manual hook instructions](../../crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal)
+- **Explorer and Workbench.** Explorer’s Code → Outline view exposes the map, covering tests and related locations. Management → Agents shows tracked sessions. Workbench exposes agent facts for inspection. [Implementation and validation checklist](../history/campaigns/arbiter/back-to-rust.md#phase-5-the-same-facts-for-people-1)
 
-- **No change history (29 November 2026).** AIRK keeps no record of past publications' changes. `airk_changes`, `airkctl changes`, the change retention window, the Explorer and Admin Indexed changes views and `related_code`'s `since` input are removed. The plain index store is format 2: an index built before this change is reported as needing a rebuild and is not migrated. A location an agent tool states is checked against the file itself; use Git for what changed. [Plan step 7.5](../arbiter/back-to-rust.md#retiring-retained-change-history-75)
+- **No change history (29 November 2026).** AIRK keeps no record of past publications' changes. `airk_changes`, `airkctl changes`, the change retention window, the Explorer and Admin Indexed changes views and `related_code`'s `since` input are removed. The plain index store is format 2: an index built before this change is reported as needing a rebuild and is not migrated. A location an agent tool states is checked against the file itself; use Git for what changed. [Plan step 7.5](../history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75)
 
 ### Historical status, 15 November 2026
 
-The manifests at that checkpoint were 1.8.207. Work then followed the [Arbiter final plan](../arbiter/final-plan.md). Earlier packages and model evaluations retain their recorded identities and results.
+The manifests at that checkpoint were 1.8.207. Work then followed the [Arbiter final plan](../history/campaigns/arbiter/final-plan.md). Earlier packages and model evaluations retain their recorded identities and results.
 
 ### Historical advanced split candidate (14 November 2026)
 
 At that checkpoint, native and extension manifests and lockfiles were synchronized at **1.9.0**. Official GitHub release/tag inventories and the Marketplace version inventory contained no 1.9.0 collision when selected. The retained decision receipt is `artifacts/advanced-split/release-version-decision.json`.
 
-That checkpoint was an unpublished, unqualified source candidate. The [active plan](../split/codex-plan.md) and [execution ledger](../simplify/one-process-ledger.md) record implementation and qualification status. Earlier artifact receipts retain their original source and version identities. Cross-platform qualification, installed journeys and verification of published installers, portable ZIPs, VSIX and Help remain required. Current source changes include the shared editor/browser destinations and generated offline Help catalog; explicit portable setup and same-request recovery; one online CLI admission policy that preserves saved Stop and mismatch refusals; private native Admin custody with bounded full-result chunks, original deadlines and nonretryable unknown outcomes; and typed request-key projection/recovery rather than exposing held keys. Optional Arbiter adds explicit configuration/provisioning controls and the canonical contextual answer path inside the service, with per-index enrollment and model availability/qualification gates. These descriptions identify implemented source paths, not completed platform, artifact or model acceptance.
+That checkpoint was an unpublished, unqualified source candidate. The [active plan](../split/codex-plan.md) and [execution ledger](../history/campaigns/simplify/one-process-ledger.md) record implementation and qualification status. Earlier artifact receipts retain their original source and version identities. Cross-platform qualification, installed journeys and verification of published installers, portable ZIPs, VSIX and Help remain required. Current source changes include the shared editor/browser destinations and generated offline Help catalog; explicit portable setup and same-request recovery; one online CLI admission policy that preserves saved Stop and mismatch refusals; private native Admin custody with bounded full-result chunks, original deadlines and nonretryable unknown outcomes; and typed request-key projection/recovery rather than exposing held keys. Optional Arbiter adds explicit configuration/provisioning controls and the canonical contextual answer path inside the service, with per-index enrollment and model availability/qualification gates. These descriptions identify implemented source paths, not completed platform, artifact or model acceptance.
 
 The first complete native six-family retrieval campaign failed its frozen absolute quality gates. Both trained candidates reached 52.3% mean fact recall and 35.1% complete-support recall against required 85% and 70%, despite improving complete-support recall by 13.66 percentage points over the shipped baseline. Separate byte-set verification matched all 1,230 graded queries. The result remains failed; no model promotion or completed release is claimed. The ledger retains the source identities, exact scores and other qualification work.
 
@@ -297,7 +297,7 @@ P14 checkpoints below. Manual acceptance remains separate; no promotion is claim
 This is the planned promotion record, not a published release. The current
 working version remains **1.8.8**. P9 exclusions, P10 splitting and P11a/P11b
 profile work are accepted for unpublished local development. P12's explicit
-[reference refresh/requery](../source-verification.md#explicit-reference-refresh)
+[reference refresh/requery](../product/interfaces/source-verification.md#explicit-reference-refresh)
 passed 39 focused Windows native tests, all 12 final release qualification
 stages and 19 scoped Neo tests with successful cleanup. Primary review accepted
 P12 for unpublished local development; installed-editor and final plan acceptance
@@ -316,7 +316,7 @@ No promotion or publication is implied. Exact accepted and historical evidence i
 
 Checkpoint native source `237f8969...` / **960 inputs** adds bounded native installation-lock admission before accepting lifecycle work. Only typed installation-lock contention can wait within the **60-second admission budget** before Stop/Restart mutation acceptance. After acquiring the lock, native code rechecks the same instance/runtime and retains the lock through authority checks and completion. Submitted actions are never replayed; generic text and other failures do not become retryable. Scoped CLI Clippy passed in **32.292 s**, the unaccepted-state timeout regression passed in **36.053 s**, a fresh matched debug pair built in **90.262 s**, and the actual held-lock Stop integration passed in **29.522 s**. The current optimized producer passed in **734.0468 s**; native packaging passed in **15.255 s** and VSIX packaging in **17.183 s**. The fresh current-source legacy fixture passed in **68.399 s** and its whole installed-editor scenario in **33.561 s**, including native Stop and canonical cleanup. The subsequent whole usage scenario passed in **97.960 s**, including its native Stop and cleanup. A preceding **259.85 s** quick-pick failure remains unresolved and intermittent; the successful rerun used observational diagnostics, with no product picker correction or cause claim. All six selected editor scenarios are covered using four retained old-source scenarios and fresh current-source usage/legacy. Current-source Windows qualification passed formatting (**6.244 s**), strict workspace Clippy (**24.3543 s**) and full Nextest: **2,627 passed / 0 failed / 51 skipped**, with no retries. All four restored long campaigns passed: compact reads (**246.170 s**), retention plateau (**146.632 s**), sparse catalog edits (**29.658 s**) and manual backlog (**108.021 s**). Nextest ran for **1,542.644 s**; its wrapper took **1,617.6504 s**. Serial doctests passed across **8 crate targets** in **18.6745 s**; there were **0 eligible examples**, not eight executed examples. Immutable JUnit and Cargo timing reports retain this current-source run. These are selected local qualification results; manual acceptance and release promotion remain separate.
 
-P7 implements [combined Project reads](../combined-reads.md) with complete
+P7 implements [combined Project reads](../product/interfaces/combined-reads.md) with complete
 native, CLI, MCP, Workbench, plan/session, verification and export support.
 Windows release and Apple Silicon debug native suites passed, as did all 84
 unchanged legacy latency gates and 120 Windows fan-out trials. Exact evidence
@@ -324,7 +324,7 @@ and unrun platform/release checks are in the
 [implementation ledger](../research/implementation-v190.md#p7--combined-retrieval-and-consumers).
 The unpublished working version remains **1.8.8**.
 
-P6c's [search execution contract](../search-execution.md) discloses policy-qualified lexical results when the embedding helper is unavailable, preserving strict explicit semantic requests and independent source-verification receipts. Local Windows/Mac ARM gates and all 84 unchanged-bound latency comparisons passed; the ledger records exact coverage and remaining release limits.
+P6c's [search execution contract](../product/interfaces/search-execution.md) discloses policy-qualified lexical results when the embedding helper is unavailable, preserving strict explicit semantic requests and independent source-verification receipts. Local Windows/Mac ARM gates and all 84 unchanged-bound latency comparisons passed; the ledger records exact coverage and remaining release limits.
 
 Started 2 November 2026 on `feat/finetuning`, from the 1.8.7 source baseline.
 Native workspace/local lock entries, extension manifest/npm lock entries and
@@ -337,7 +337,7 @@ versions. Publication and installed-artifact acceptance require separate gates.
 P6b adds durable helper cooldown recovery, measured healthy reset, native exit
 codes and isolated worker-grant repair. Local Windows/Mac ARM gates and all 84
 unchanged-bound latency comparisons passed;
-see the [recovery contract](../service-embedding.md#helper-recovery) and ledger.
+see the [recovery contract](../architecture/service/service-embedding.md#helper-recovery) and ledger.
 
 ### Accepted work and current behavior
 
@@ -345,7 +345,7 @@ P5's foundation passed local isolated qualification at working version 1.8.8.
 P6f enables guarded authority-1 activation in the 1.8.8 working candidate.
 Its catalog upgrade fixtures exercise candidate-owned migration, retained predecessor
 refusal, bounded backup/import/recovery and the no-restore barrier after writes.
-The [storage boundary](../storage-formats.md#development-catalog-boundary)
+The [storage boundary](../product/indexing/storage-formats.md#development-catalog-boundary)
 and [ledger](../research/implementation-v190.md) record qualified coordinator and
 performance results, including completed local UI/grant qualification and the
 completed full Neo checkpoint before P7. Installing
@@ -382,13 +382,13 @@ Their validated implementation will carry forward into 1.9.0.
   are independent of retained indexing detail; omission preserves legacy defaults.
   Conflicting old/new flags reject. No storage/profile migration or implicit
   enrichment occurs. Rich search keeps focused snippets; `full_chunks` remains
-  an independent explicit choice. See [the reply guide](../reply-detail.md).
+  an independent explicit choice. See [the reply guide](../product/interfaces/reply-detail.md).
 
 - **P2b — evidence guidance:** optional bounded reasons
   distinguish returned capability, retention, work, selection and truncation
   observations. Empty results remain unknown. Workbench displays inert next-read
   advice and retains it in exports. No profile/storage or hidden scan changes.
-  See [evidence guidance](../evidence-guidance.md).
+  See [evidence guidance](../product/interfaces/evidence-guidance.md).
 
 - **P3 - design safeguards:** [ADRs, schemas and original fixtures](../research/contracts-v190/README.md) fix explicit many-to-many scope, persistent denial ownership, migration/recovery boundaries and dated verification contracts. This phase changes documentation/design validation only; it activates no schema, source verification, trim, split or new profile.
 
@@ -406,7 +406,7 @@ explicitly skips checks; Require preserves full attempted evidence and a
 nonretryable failure when checks do not satisfy the requirement. Plans deduplicate
 final references, and Workbench/Inspector/Checker preserve original dates and
 uncertainty. No source refresh or schema upgrade occurs in P4. See the
-[guide](../source-verification.md) and [phase ledger](../research/implementation-v190.md).
+[guide](../product/interfaces/source-verification.md) and [phase ledger](../research/implementation-v190.md).
 P4 passed local native/transport checks and frozen/preceding latency and relevance
 gates. Report adds intentional checking cost: small-file median 135.76 ms versus
 66.67 ms with Off in the final warm-cache campaign. This does not qualify installed

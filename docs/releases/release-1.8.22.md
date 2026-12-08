@@ -3,14 +3,14 @@
 **Unpublished Windows x64 manual-test candidate, 10 November 2026.**
 
 1.8.22 corrects [1.8.19](release-1.8.19.md) and [1.8.20](release-1.8.20.md),
-which broke the [One AIRK plan](../one-airk.md). After installing 1.8.20 the
+which broke the [One AIRK plan](../history/campaigns/one-airk/one-airk.md). After installing 1.8.20 the
 maintainer saw two resident `airk.exe` processes. The replacement had also
 deleted `airk-launcher.exe` while the workspace's Claude Code and Codex
 entries still started it, and Explorer gave no warning. The correction is
-recorded in the [release-readiness ledger](../simplify/release-readiness.md).
-The user's decisions are at the top of [one-airk.md](../one-airk.md). The
+recorded in the [release-readiness ledger](../history/campaigns/simplify/release-readiness.md).
+The user's decisions are at the top of [one-airk.md](../history/campaigns/one-airk/one-airk.md). The
 implementation and its evidence are in the
-[one-process ledger](../simplify/one-process-ledger.md).
+[one-process ledger](../history/campaigns/simplify/one-process-ledger.md).
 
 **About 1.8.21.** A 1.8.21 VSIX of this same work was built on 10 November
 2026 but never handed out. Its installed-editor check failed after a window
@@ -237,7 +237,7 @@ AIRK never claims that a running agent reconnected.
 ## Verified so far
 
 All results are from Windows. Receipts are in `artifacts/one-process/` and are
-listed in the [one-process ledger](../simplify/one-process-ledger.md).
+listed in the [one-process ledger](../history/campaigns/simplify/one-process-ledger.md).
 
 | Area | Receipt and result |
 | --- | --- |

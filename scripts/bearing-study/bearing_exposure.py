@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Find the hook additions a study actor saw, classify the Bearing ones, and the first new action after each.
 
-Evaluation tooling for ``docs/Bearing/actor-study-design.md`` (Exposure and secondary measures).
+Evaluation tooling for ``docs/history/campaigns/bearing/actor-study-design.md`` (Exposure and secondary measures).
 An addition counts as delivered when the client transcript shows it: the hook lifecycle rows of
 ``stream.jsonl`` decoded by ``heron_hook_text.extract`` for the product's own hook command, as
 registered in the session receipt. The first newly issued action is the first block of the next

@@ -10,7 +10,7 @@ opens the same native host with its live W4 selection. The resident
 `airksvc` owns no agent, descendant,
 approval target or process handle.
 The [I2 contract](../contract/CONTRACT.md#workbench-lifecycle) owns the private
-messages and their negotiation. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+messages and their negotiation. [Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Local scoring controls
 
@@ -19,7 +19,7 @@ native owner pipe. Status presents the service's scoring status in full.
 Provision, import, cancel, recover and remove carry the explicit expected
 configuration revision and profile digest. The client has no model loader
 or cache access and reports native refusals. I2 refuses this command group
-and raw scoring control requests. [Scoring contract](../../../../docs/Workbench-v2/scoring-contract.md)
+and raw scoring control requests. [Scoring contract](../../../../docs/campaigns/workbench-v2/scoring-contract.md)
 
 ## Opening a saved citation
 
@@ -327,7 +327,7 @@ Under decision 22, the host uses the CLI's normal profile and the relevant
 vendor credential environment when provided. For the selected vendor only, an explicitly set CLAUDE_CONFIG_DIR, CODEX_HOME or COPILOT_HOME must resolve to an absolute protected directory without redirection or parent traversal. An invalid selection refuses status and launch. It does not launch a login
 flow, copy or persist credentials, or direct clients to a replacement
 profile, account store or endpoint.
-[Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+[Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ### Permission levels and preferences
 
@@ -406,8 +406,8 @@ JSON-RPC error with no data and is not sent to the service. Claude's
 coordinator `airk-child` server is a stdio server and is dropped the same way.
 For 1.9 a Claude turn that asks for children is refused with
 `workbench_claude_children_unavailable`, and the picker does not offer
-children for Claude ([known issue](../../../../docs/arbiter/knownissues.md),
-[1.9.x design](../../../../docs/Workbench-v2/claude-subagent-connections.md)). Codex
+children for Claude ([known issue](../../../../docs/history/campaigns/arbiter/knownissues.md),
+[1.9.x design](../../../../docs/campaigns/workbench-v2/claude-subagent-connections.md)). Codex
 gets a per-process replacement of the MCP server table. Copilot gets an ACP
 stdio descriptor and explicit AIRK tool names in its launch allowlist. Grok
 and Antigravity use the same ACP stdio descriptor when their route can start.
@@ -462,7 +462,7 @@ input with `workbench_codex_import_timeout`. Fresh status reads return the typed
 refusal. Cursor replay retains the terminal snapshot and a plain-language
 message. Vendor diagnostics and local profile paths stay off the wire.
 [Codex app-server](https://learn.chatgpt.com/docs/app-server) ·
-[Phase 0 probe matrix](../../../../docs/Workbench-v2/phase0/client-matrix.md)
+[Phase 0 probe matrix](../../../../docs/campaigns/workbench-v2/phase0/client-matrix.md)
 
 ### ACP clients
 
@@ -504,7 +504,7 @@ inside the same native job. Full access requests each vendor's native bypass.
 The job covers local process lifetime. File writes and terminal commands can
 reach beyond the intended folder. The AIRK tool grant stays scoped to the turn.
 
-The [Windows client inventory](../../../../docs/Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
+The [Windows client inventory](../../../../docs/campaigns/workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
 records the checked versions, offered permission levels and enforcement limits
 for Claude Code, Codex, GitHub Copilot CLI, Grok and Antigravity. Grok 1.0.100
 returned model and reasoning options without an effective ACP permission
@@ -617,7 +617,7 @@ panel is live. If another Workbench request holds the foreground broker, the
 renewal uses the existing host's reply router and checks the original epoch
 and generation. Closing the owner invalidates this route. A renewal cannot
 create a host, restore a closed owner or transfer a grant.
-[Decision 89](../../../../docs/Workbench-v2/combined-read-rework.md)
+[Decision 89](../../../../docs/campaigns/workbench-v2/combined-read-rework.md)
 
 An OS process guard handles abrupt launcher exit,
 and a monotonic lease covers tab closure while the browser stays alive. Renew
@@ -870,7 +870,7 @@ The claim carries neither a process credential nor its transfer deadline.
   `RenewOwner`. The page gets a preview receipt, binding display and click
   ID, plus the exact frozen attachment text for a ready preview under
   decision 56. Confirmation returns status, and the complete packet and claim stay
-  on the native connection. [Local browser trust](../../../../docs/Workbench-v2/local-trust.md)
+  on the native connection. [Local browser trust](../../../../docs/campaigns/workbench-v2/local-trust.md)
 
   After native registration the verified helper opens a separate private
   recording connection for its generation. The host stages the held
@@ -1056,7 +1056,7 @@ trim and remove commands apply to both forms.
 
 ### Browser local scoring
 
-The authenticated browser reads the resident service's built-in model, revision, verification, active route and settings through `workbench.scoring_status`. A project link opens those settings in Workbench Search. The CLI and editor change Search reranking and Screen context selection independently on the private owner channel, using the reviewed configuration revision. Both settings default on. The signed payload supplies the model on every installation. [Decision 74](../../../../docs/Workbench-v2/decisions.md)
+The authenticated browser reads the resident service's built-in model, revision, verification, active route and settings through `workbench.scoring_status`. A project link opens those settings in Workbench Search. The CLI and editor change Search reranking and Screen context selection independently on the private owner channel, using the reviewed configuration revision. Both settings default on. The signed payload supplies the model on every installation. [Decision 74](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 Under decision 62, an explicit read of a turn may return recording_address in the top-level snapshot. It contains the recording index and recording session for that click. The owner requests it from its authenticated recording connection at read time. A missing registration, disabled activity policy, expired scope, or unavailable recorder omits the field. Stored events, vendor messages and the frozen packet carry no recording address. The CLI, I2 and project browser use the same turn read.
 

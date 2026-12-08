@@ -2,7 +2,7 @@
 """Record and compare Rust test identities and outcomes per test binary.
 
 Structural steps compare selected test identities and outcomes, never counts
-(docs/simplify-plan.md section 3.10). This helper builds the selected test
+(docs/history/campaigns/simplify/simplify-plan.md section 3.10). This helper builds the selected test
 binaries once, lists every test in each, optionally runs them, and writes a
 JSON record keyed by `<package>::<kind>/<target>`. `compare` reports added,
 removed and changed identities between two records.

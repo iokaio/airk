@@ -5,7 +5,7 @@ database contract](../../../airk-store/src/service/workbench_records/CONTRACT.md
 owns durability and reopen. The service admits the installation and scope. Workbench decisions 6, 7 and 11
 authorize the original formats. Workbench decision 37 adds the saved query
 and reusable read plan classes. The transfer contract owns portable bundles
-and their manifest. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+and their manifest. [Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Common encoding and identity
 
@@ -131,7 +131,7 @@ and relay outcome for the admitted activity scope. Missing client
 coverage is recorded with a gap. In particular, Phase 0 established no
 Codex turn result in that launch context, partial tool coverage from several
 streams, and a Claude permission request and denial. None of those observations
-proves an output assertion. [Client matrix](../../../../docs/Workbench-v2/phase0/client-matrix.md) · [Surface inventory](../../../../docs/Workbench-v2/phase0/surface-inventory.md)
+proves an output assertion. [Client matrix](../../../../docs/campaigns/workbench-v2/phase0/client-matrix.md) · [Surface inventory](../../../../docs/campaigns/workbench-v2/phase0/surface-inventory.md)
 
 ## Case witness · airk.workbench.trail-event/2
 

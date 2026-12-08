@@ -35,7 +35,7 @@ export function installedParityValue(value:any):any {
     if(result.allocation&&Object.hasOwn(result.allocation,'deadline_ms')){assert.ok(Number.isSafeInteger(result.allocation.deadline_ms)&&result.allocation.deadline_ms>0,'Original allocation deadline must be positive');result.allocation.deadline_ms=0;}
     if(result.delivery_observation?.receipt)delete result.delivery_observation.receipt.result_digest;
     // Separate requests report different remaining verification windows. As in
-    // the native parity fixture (docs/read-interface-parity.md), only a member's
+    // the native parity fixture (docs/product/interfaces/read-interface-parity.md), only a member's
     // source_verification deadline observations are elapsed timing, and only after
     // they are validated against that member's admitted verification allocation.
     const limits=result.result?.source_verification?.limits,admitted=value.allocation;

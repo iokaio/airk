@@ -6,7 +6,7 @@ module-graph library were read and executed read-only). Authorizes no move or
 deletion. Decisions U1–U71 (split-plan §2.1) are taken as final.
 
 Serves [split-plan.md](../split-plan.md) §4.1–4.2, §6.1, §7.1, §9.5, §10.1–10.2,
-U26, U27, U36, U39, and [simplify-plan.md](../../simplify-plan.md) §5.2 S1.4.
+U26, U27, U36, U39, and [simplify-plan.md](../../history/campaigns/simplify/simplify-plan.md) §5.2 S1.4.
 Companion: [predecessors.md](predecessors.md) §1 (pre-split path map).
 
 ## Conventions
@@ -238,7 +238,7 @@ after each group is still required [V for simulation only].
 | **G4** | Move `NativeReadFailure`/`require_native_success` → `ipc/read_failure.rs`. Move `administrative_read` → `usage_client` (callers `main.rs:1807`, `service_configuration.rs:106,207`). Make `read_attempt::encode` take `(deadline, retry_deadline)` and move it to `ipc/read_budget.rs`. Add `ipc::fresh_incarnation()` (`getrandom`); client callers stop calling `kernel::new_instance_id`. | Structural | ~12 / ~300 | Simulated: `project_client`, `usage_client` leave. |
 | **G5** | Restore the ratchet (A0). `service_runtime` injects `project_worker::serve` into `Supervisor::start` (removes `project_supervisor → project_worker`). It also passes the rebuild-observation function into the worker init (removes `project_worker → runtime_install`). These are hooks, not new branches. | Structural | ~4 / ~100 | Simulated after G2–G5: cycles `{catalog_admission, catalog_coordinator, project_supervisor}` (= baseline), 10-module remainder of the 14-cycle, `client_requests`↔`service_configuration`, plus the two unchanged small cycles — all subsets; gate green. |
 | **C1** (Phase 1, airk-core, before any consumer) | Move `kernel::usage_page` to core (kernel re-exports). Fix `StatusReceipt` (mcp re-export) only if any non-service consumer remains under Option A; otherwise defer. Add I1 methods: tool call, scoped `NativeRead`, catalog/help, explorer, resolve/registration (§5.2), each with independent fixtures. | Contract | ~8 / ~600 incl. fixtures | — |
-| **G6** | Extract the crate. `crates/airk-ipc` gets `ipc/*` by committed script. Rewrite `crate::ipc::` → `airk_ipc::` by script. Update the workspace manifest and lockfile. `boundary-exceptions.json` crate edges: `airk-ipc: [airk-core, airk-process]`; `airk-cli` adds `airk-ipc`. Add SPDX headers and notices (`dependency-audit.py`, `license-notices.py`). Update `docs/architecture.md`. Prove the T0 command runs without the process stack (§10.1 criterion 4). | Structural | ~35 files (call sites scripted) / ~250 hand-written | — |
+| **G6** | Extract the crate. `crates/airk-ipc` gets `ipc/*` by committed script. Rewrite `crate::ipc::` → `airk_ipc::` by script. Update the workspace manifest and lockfile. `boundary-exceptions.json` crate edges: `airk-ipc: [airk-core, airk-process]`; `airk-cli` adds `airk-ipc`. Add SPDX headers and notices (`dependency-audit.py`, `license-notices.py`). Update `docs/architecture/architecture.md`. Prove the T0 command runs without the process stack (§10.1 criterion 4). | Structural | ~35 files (call sites scripted) / ~250 hand-written | — |
 
 Rules applied:
 

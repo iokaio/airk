@@ -1,7 +1,7 @@
 # `airk_host::native_command` contract
 
 **Owner:** `airk-host` (forwarder); implementation owner: `airk-process`. **Introduced:** step S7.1 of the
-[S6/S7 untangling plan](../../../../docs/simplify/s6-s7-plan.md), 9 November
+[S6/S7 untangling plan](../../../../docs/history/campaigns/simplify/s6-s7-plan.md), 9 November
 2026.
 
 ## Purpose

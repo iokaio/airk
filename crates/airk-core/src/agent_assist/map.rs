@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The session map's shape (`airk.agent.map/1`) and its size rule
-//! (`docs/arbiter/back-to-rust.md` section 6.10, "Map size"; contract
+//! (`docs/history/campaigns/arbiter/back-to-rust.md` section 6.10, "Map size"; contract
 //! `CONTRACT.md` decision A8). The kernel builds it (`airk-kernel/src/agent_assist/map.rs`).
 use serde::{Deserialize, Serialize};
 

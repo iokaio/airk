@@ -2,7 +2,7 @@
 
 Decision 82 authorizes `airk.workbench.transfer/3` for multi-index items
 and scoped citation omissions. The coordinator approved the [recorded
-transfer contract](../../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)
+transfer contract](../../../../../docs/campaigns/workbench-v2/record-transfer-v3-proposal.md)
 in `04ca3377d` on 6 December 2026. That contract defines v3 bytes,
 digests, limits, selection and compatibility. The legacy format below
 uses the literal `airk.workbench.transfer/1` and is still readable.
@@ -11,7 +11,7 @@ A person exports selected Workbench v2 classes and reviews the bundle
 before importing it on another workstation. Core owns portable encoding
 and validation. The resident service owns selection, disclosure and
 admission. Store owns imported records and retry.
-[Phase 4 transfer](../../../../../docs/Workbench-v2/implementation-plan.md#phase-4--complete-the-release-scope-and-retire-the-old-ui) · [Workbench decisions](../../../../../docs/Workbench-v2/decisions.md)
+[Phase 4 transfer](../../../../../docs/campaigns/workbench-v2/implementation-plan.md#phase-4--complete-the-release-scope-and-retire-the-old-ui) · [Workbench decisions](../../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Selection and capture
 
@@ -72,7 +72,7 @@ and returns the manifest, capture counts and omissions under the browser
 bundle and response limits. The per-record detail rule applies to other
 browser record downloads. CLI and VS Code use the private owner channel.
 MCP provides no transfer operation.
-[Decision 21](../../../../../docs/Workbench-v2/decisions.md)
+[Decision 21](../../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Bundle and manifest
 
@@ -253,4 +253,4 @@ leaves no reference in the reviewed snapshot, portable record, item
 facts or receipt. The item byte length and digest cover the projected
 record. The legacy native exporter preserves its existing `/1` record
 encoding and references. An archive re-export preserves sender bytes.
-[Recorded contract](../../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)
+[Recorded contract](../../../../../docs/campaigns/workbench-v2/record-transfer-v3-proposal.md)

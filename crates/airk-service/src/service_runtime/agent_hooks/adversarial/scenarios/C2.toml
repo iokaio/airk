@@ -4,7 +4,7 @@ switch = "hooks.facts.generatedOwner"
 
 [[scenario]]
 id = "C2-control-returned-output-map"
-finding = "docs/Bearing/coding-playbook.md#2-point-from-generated-output-to-its-maintained-source-original-1"
+finding = "docs/history/campaigns/bearing/coding-playbook.md#2-point-from-generated-output-to-its-maintained-source-original-1"
 prompt = "Change the inventory client's item URL."
 events = [
     { tool = "read", paths = ["client/InventoryApi.Generated.cs"], returned = [{ path = "client/InventoryApi.Generated.cs", first = 1, last = 2 }] },
@@ -28,7 +28,7 @@ def outputs():
 
 [[scenario]]
 id = "C2-control-uncorroborated-header"
-finding = "docs/Bearing/coding-playbook.md#2-point-from-generated-output-to-its-maintained-source-original-1"
+finding = "docs/history/campaigns/bearing/coding-playbook.md#2-point-from-generated-output-to-its-maintained-source-original-1"
 prompt = "Change the handwritten inventory client transport."
 events = [
     { tool = "read", paths = ["client/InventoryTransport.cs"], returned = [{ path = "client/InventoryTransport.cs", first = 1, last = 2 }] },

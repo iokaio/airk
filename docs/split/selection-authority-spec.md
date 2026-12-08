@@ -343,7 +343,7 @@ For each M3 call:
    replacing the grant still revokes the original read. The service checks
    that generation and the source-policy fences before returning evidence.
    Client W2 renewals remain independent of outstanding reads.
-   [Decision 89](../Workbench-v2/combined-read-rework.md)
+   [Decision 89](../campaigns/workbench-v2/combined-read-rework.md)
 2. Run `scope_grant::check(selection)` outside every lock. The result must
    equal the stored `(scope_identity, catalog_revision)` exactly. `decide`
    requires the selection's exact revision, so any of these refuses with
@@ -825,7 +825,7 @@ airk:
 Docs:
 - contracts §2.5/§2.7;
 - `admin_plane/CONTRACT.md`;
-- `docs/admin-pages.md`;
+- `docs/product/setup/admin-pages.md`;
 - the ledger row.
 
 Tests:

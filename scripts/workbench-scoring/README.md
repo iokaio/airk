@@ -122,7 +122,7 @@ From the repository root, run
 ignored build cache. Use `AIRK_GTE_MODEL_CACHE` to select an existing
 verified cache. Service builds stage the five catalog files before signing
 and packaging. The installers and portable archives carry the model for
-offline use. [Build and release commands](../../docs/ci-and-builds.md)
+offline use. [Build and release commands](../../docs/development/ci-and-builds.md)
 
 The Windows-only Qwen producer, its hosted signing transfer and its
 ephemeral scoring runner were retired by Decision 74. Earlier tool and

@@ -520,11 +520,11 @@ Links refer to the reviewed worktree. Existing dated research remains historical
 [S3]: ../../crates/airk-mcp/src/workbench.rs
 [S4]: ../../crates/airk-mcp/src/lib.rs
 [S5]: ../../crates/airk-mcp/src/response.rs
-[S6]: ../extraction-policy.md
+[S6]: ../product/indexing/extraction-policy.md
 [S7]: ../history/mcp-prioritization.md
 [S8]: ../../crates/airk-ingest/src/project_schemas/manifests.rs
 [S9]: ../../crates/airk-ingest/src/prose.rs
 [S10]: ../../crates/airk-ingest/src/tables.rs
 [S11]: ../../crates/airk-ingest/src/adapters/profile.rs
-[S12]: ../architecture.md
+[S12]: ../architecture/architecture.md
 [S13]: https://github.com/iokaio/airk/blob/5adb4677dbfe90952d324a8daadc87042250e0ef/crates/airk-cli/src/tools.rs

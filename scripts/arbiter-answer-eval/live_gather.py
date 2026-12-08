@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Research prototype: answer a Gather Context call from the live files.
 
-Evaluation tooling for ``docs/arbiter/topical-index-research.md`` (user
+Evaluation tooling for ``docs/history/campaigns/arbiter/topical-index-research.md`` (user
 direction, 27 November 2026). No index of file contents and no model: the
 topical map (``topical_index.py``) says which names exist and which files
 are about what, and everything else is read from the files at request time.

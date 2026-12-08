@@ -75,7 +75,7 @@ fails, nothing is moved.
 
 ## Qualification
 
-See the [release-readiness ledger](../simplify/release-readiness.md). Results
+See the [release-readiness ledger](../history/campaigns/simplify/release-readiness.md). Results
 are bound to this candidate's own artifacts; 1.8.19 results do not qualify it.
 Windows only; macOS and Linux were not built or tested, and the macOS login
 adapter remains unqualified.

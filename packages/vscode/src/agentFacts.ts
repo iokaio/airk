@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The four agent facts shown to people (docs/arbiter/back-to-rust.md §10.4, step 5.2): the tests that
+// The four agent facts shown to people (docs/history/campaigns/arbiter/back-to-rust.md §10.4, step 5.2): the tests that
 // cover a file or symbol (`airk_covering_tests`, `airk.agent.tests/1`), what belongs with a file or
 // symbol (`airk_related_code`, `airk.agent.related/1`), the session map (`airk_session_map`,
 // `airk.agent.map/1`) and the client sessions AIRK tracks (`airk agents sessions`). The Explorer and

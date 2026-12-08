@@ -56,5 +56,5 @@ independent security review (U38/U55). macOS login startup
 workflows carry `TODO(split 10.5.2)` for split assembly. Installed-editor,
 macOS/Linux and full release qualification are pending; nothing is published.
 
-The [task ledger](../simplify/one-process-ledger.md) records each step's
+The [task ledger](../history/campaigns/simplify/one-process-ledger.md) records each step's
 evidence and the build receipts.

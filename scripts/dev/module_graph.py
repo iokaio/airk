@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Top-level module graph of one crate: production lines per module, `crate::<module>`
-references between modules, and the cycles they form (docs/simplify/airk-cli-split.md).
+references between modules, and the cycles they form (docs/history/campaigns/simplify/airk-cli-split.md).
 
     python scripts/dev/module_graph.py [--crate airk-cli] [--json OUT]
 
@@ -161,7 +161,7 @@ def main(argv=None):
     parser.add_argument('--include-tests', action='store_true',
                         help='count references in unit tests too (each crate must compile its tests)')
     parser.add_argument('--groups', type=Path,
-                        help='a module-group file (docs/simplify/airk-cli-groups.json); reports back edges')
+                        help='a module-group file (docs/history/campaigns/simplify/airk-cli-groups.json); reports back edges')
     args = parser.parse_args(argv)
     source = ROOT / 'crates' / args.crate / 'src'
     lines, edges = measure(source, args.include_tests)

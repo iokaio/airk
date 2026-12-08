@@ -2,7 +2,7 @@
 
 Date: 2026-10-30. The native workspace, local Cargo lock entries, extension and npm lock entries are synchronized at 1.7.6. Publication requires green PR and exact-main CI plus the manual release workflows. The intended channel on both destinations is **stable**. Those workflows succeeded on 2026-10-31; see [Publication](#publication-2026-10-31).
 
-1.7.6 addresses the outstanding items from [repository review 02](../reviews/review02/README.md); the [review response](../reviews/review02-response.md) maps each draft to its outcome.
+1.7.6 addresses the outstanding items from [repository review 02](../history/reviews/review02/README.md); the [review response](../history/reviews/review02-response.md) maps each draft to its outcome.
 
 Version note: this work was first numbered 1.7.4 and then 1.7.5. Both numbers were used only for unpublished local test packages. VS Code cannot replace a running same-version extension on Windows because it locks the installed folder, so each locally tested rebuild took the next patch number to install beside the running copy. 1.7.6 followed the change from refusing shared storage to warning about it. No 1.7.4 or 1.7.5 release exists on either destination.
 
@@ -29,9 +29,9 @@ Version note: this work was first numbered 1.7.4 and then 1.7.5. Both numbers we
 
 ## Release and dependency controls
 
-- `scripts/dependency-audit.py` and the separate dependency audit workflow check both lockfiles against advisory databases. Dated dispositions are recorded in [dependency advisories](../dependency-advisories.md): the unmaintained `paste` and `ttf-parser` crates are covered by exceptions until 2027-01-31, and the MSAL advisory was assessed against the Marketplace publish job. Routine CI is unchanged.
+- `scripts/dependency-audit.py` and the separate dependency audit workflow check both lockfiles against advisory databases. Dated dispositions are recorded in [dependency advisories](../development/dependency-advisories.md): the unmaintained `paste` and `ttf-parser` crates are covered by exceptions until 2027-01-31, and the MSAL advisory was assessed against the Marketplace publish job. Routine CI is unchanged.
 - The maintainer accepted the publisher license declarations of pdf-extract 0.12.1, adobe-cmap-parser 0.4.1 and type1-encoding-parser 0.1.1 for these exact versions. `license-notices.py --release`, which every sealed runtime payload uses, fails for any later package without a matching disposition.
-- `scripts/verify-published-release.py` and [release verification](../release-verification.md) let users check a downloaded package against its published records. The published 1.7.3 Windows x64 package was verified this way (all inventories matched, Authenticode valid).
+- `scripts/verify-published-release.py` and [release verification](../product/setup/release-verification.md) let users check a downloaded package against its published records. The published 1.7.3 Windows x64 package was verified this way (all inventories matched, Authenticode valid).
 
 ## Local validation and remaining qualification
 
@@ -66,4 +66,4 @@ The Unix storage-privacy tests are `cfg(unix)`. They passed in CI's Linux and ma
 | GitHub release | Run `41163334759` signed Windows (Azure Artifact Signing) and macOS (signing and notarization) for both architectures, then published [`v1.7.6`](https://github.com/iokaio/airk/releases/tag/v1.7.6) with 19 assets at 2026-10-31T03:16:09Z and redeployed the downloads site |
 | Marketplace | Rehearsal run `41163364640` packaged all four platforms; publish run `41163787620` published `iokaio.airk` 1.7.6 for win32-x64, linux-x64, darwin-x64 and darwin-arm64 on the stable channel. The public Marketplace query listed all four about six minutes later |
 
-The published Windows x64 and Linux x64 GitHub assets were checked with [release verification](../release-verification.md#recorded-result-176-windows-x64-and-linux-x64-2026-10-31). The macOS assets were signed and notarized by the release workflow but not re-checked locally.
+The published Windows x64 and Linux x64 GitHub assets were checked with [release verification](../product/setup/release-verification.md#recorded-result-176-windows-x64-and-linux-x64-2026-10-31). The macOS assets were signed and notarized by the release workflow but not re-checked locally.

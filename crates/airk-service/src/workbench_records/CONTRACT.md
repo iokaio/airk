@@ -195,7 +195,7 @@ record fields. The service returns the compact bundle containing the
 record or its typed citation omissions. Linked targets keep their own
 detail requests. Conversation remains reserved to the owner. Browser
 bulk export and upload retain their recipe-only scope.
-[Recorded transfer contract](../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)
+[Recorded transfer contract](../../../../docs/campaigns/workbench-v2/record-transfer-v3-proposal.md)
 
 ## Project disposition admission (decisions 57 and 58)
 

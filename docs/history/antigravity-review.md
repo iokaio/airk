@@ -99,7 +99,7 @@ All automated quality gates were executed against the codebase:
 
 ## 1. Architectural Adherence & Dependency Boundaries
 
-AIRK strictly adheres to the layered architecture outlined in [architecture.md](../architecture.md):
+AIRK strictly adheres to the layered architecture outlined in [architecture.md](../architecture/architecture.md):
 
 * **[`airk-core`](../../crates/airk-core/src/lib.rs)**: Strictly pure contracts, schemas, and traits (`serde`, `sha2`, `anyhow`). It remains completely free of parsers, filesystem state, network, or transport implementations.
 * **[`airk-store`](../../crates/airk-store/src/lib.rs)**: Manages content-addressed object storage, compact catalogs, generation metadata, SQLite WAL storage, quotas, relocation, and retention. It depends solely on `airk-core`.

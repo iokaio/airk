@@ -1,7 +1,7 @@
 # Workbench case witness contract
 
-[Decision 60](../../../../docs/Workbench-v2/decisions.md) defines the witness.
-Under [decision 59](../../../../docs/Workbench-v2/decisions.md), a QA reviewer
+[Decision 60](../../../../docs/campaigns/workbench-v2/decisions.md) defines the witness.
+Under [decision 59](../../../../docs/campaigns/workbench-v2/decisions.md), a QA reviewer
 can accept one build, fixture, format and assertion set after AIRK witnesses a
 foreground run and checks that run's output. The saved Decision retains the
 exact receipt. Acceptance records the person's judgment about that case.

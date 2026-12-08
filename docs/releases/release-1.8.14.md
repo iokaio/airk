@@ -60,7 +60,7 @@ Linux x64 standalone packaging and GitHub workflow attestations for its installe
 and GitHub-hosted VSIX files are also implemented in source. Attestations authenticate
 workflow provenance; Linux still has no native OS installer signature.
 Marketplace retains Microsoft's automatic extension signing. The
-[canonical standalone guide](../agent-integration.md#standalone-onboarding-without-vs-code)
+[canonical standalone guide](../product/setup/agent-integration.md#standalone-onboarding-without-vs-code)
 records asset names and verification; website links and the version asset catalog
 remain pending until exact artifacts are published and verified.
 
@@ -68,8 +68,8 @@ remain pending until exact artifacts are published and verified.
 implemented in the working tree to discover/start native service, select or create indexes
 with explicit source review, and obtain native grant/credential references plus
 client trust/provisioning instructions. Existing-selector setup alone does not
-provide this first-use flow. The [agent guide](../agent-integration.md#standalone-onboarding-without-vs-code)
-and [HTTPS API](../local-http-api.md#obtain-the-endpoint) distinguish standalone
+provide this first-use flow. The [agent guide](../product/setup/agent-integration.md#standalone-onboarding-without-vs-code)
+and [HTTPS API](../product/interfaces/local-http-api.md#obtain-the-endpoint) distinguish standalone
 client environment provisioning from the VS Code resolver; bearer values remain
 in native owner-protected files and never project JSON. Headless use requires
 the native service, not a running VS Code proxy. Rebuilding into a successor
@@ -89,7 +89,7 @@ This replaces the earlier incompatible-failure trigger; no actual incompatible
 failure receipt is retained, and exhaustive failure permutations are outside
 this bounded implementation. The authentic 1.5.12 schema-8 metadata bridge passed
 its scoped regression using original DDL independently of this rebuild path. The
-[recovery contract](../upgrade-rebuild-fallback.md) records ownership, scope,
+[recovery contract](../product/setup/upgrade-rebuild-fallback.md) records ownership, scope,
 pause/watch policy, durable resume and interface parity requirements. Rebuilding
 will remain separate from successful migration coverage. Versions remain 1.8.14;
 production changes require a new candidate identity, preserving r26 evidence.
@@ -113,7 +113,7 @@ not installed recovery, actual installer/signing or frozen qualification.
 
 **8 November fixture compatibility repair:** a retained failing T0 regression
 reproduced schema-1 catalog authority selecting raw registration. The
-[compatibility matrix](../testing/fixture-compatibility.md) separates topology,
+[compatibility matrix](../development/testing/fixture-compatibility.md) separates topology,
 lifecycle, authority, input preparation, original scope and migration provenance.
 The imported-legacy producer now requires a verified compatible managed raw
 predecessor before installation and preserves exact launcher forwarding and scope.
@@ -242,7 +242,7 @@ VSIX passed actual same-window Explorer update in **16.858 s**, with native
 execution disabled. These debug installed results do not qualify the final
 optimized artifact or the other scenario/platform matrix entries.
 
-The user authorized implementation of [One AIRK](../one-airk.md), including its
+The user authorized implementation of [One AIRK](../history/campaigns/one-airk/one-airk.md), including its
 section 12.2 version adjustment to **1.8.14**. This record begins with C0 source
 metadata preparation. It does not claim that the planned architecture or its
 user-visible changes have shipped. Subsequent source integration and scoped
@@ -903,7 +903,7 @@ pending; earlier failures are not relabeled as passes. Neo r10, current-source
 editor/platform and final VSIX/release gates are still incomplete.
 
 **8 November — C2–C9 reconciliation resumed:** all fifteen client entries are
-now [classified](../agent-integration.md); three have implemented HTTPS adapters
+now [classified](../product/setup/agent-integration.md); three have implemented HTTPS adapters
 and twelve stay explicitly blocked. Actual scoped Claude and Code/Copilot MCP
 host acceptance remains pending. The retained Codex TLS experiment did not use
 a bearer credential or execute a scoped AIRK read.
@@ -1118,7 +1118,7 @@ support must be explicit.
 
 ## Distribution status
 
-The [local HTTPS API guide](../local-http-api.md) documents the unpublished
+The [local HTTPS API guide](../product/interfaces/local-http-api.md) documents the unpublished
 developer contract, including canonical tool discovery, full JSON results,
 scoped credentials, local CA validation, asynchronous admission and reconnect
 behavior. Native CLI setup returns a setup bundle with configuration and

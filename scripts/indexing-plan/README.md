@@ -25,7 +25,7 @@ service.
 ### Build the harness
 
 Build through the verified static runtime environment, as
-[the model document](../../docs/onnx-models.md) describes:
+[the model document](../../docs/product/indexing/onnx-models.md) describes:
 
 ```console
 python scripts/static-runtime-environment.py --environment-file <verified-report> -- cargo test -p airk-kernel --test vector_performance --features airk-core/stage-timing --locked --offline --timings --no-run

@@ -191,14 +191,14 @@ user AIRK installation and its processes were left untouched.
 Source, tests and documentation from this repair are checkpointed. Generated
 packages, private state/indexes, logs, immutable transfer archives and failed
 fixtures remain ignored and local. The separately edited user documents
-`docs/simplify-plan.md` and `docs/airk-feature-review.md` are preserved outside
+`docs/history/campaigns/simplify/simplify-plan.md` and `docs/airk-feature-review.md` are preserved outside
 this repair commit. The checkpoint does not approve their proposals or erase
 unrelated work. No PR is to be created.
 
 ## Follow-up: source correction (9 November 2026, after the S1 review)
 
 The user authorized the repair (decision D10 in the
-[S1 review record](../simplify/s1-review.md#10-review-decisions-user-9-november-2026)).
+[S1 review record](../history/campaigns/simplify/s1-review.md#10-review-decisions-user-9-november-2026)).
 This section records a source correction only. **No installed-editor journey,
 VSIX, runtime build or Neo batch has run since this stop.** The
 `clean-break-r39-installed-editor-r3` gate is still unqualified.

@@ -13,7 +13,7 @@ Native, extension and lockfiles are synchronized at 1.5.1. The service namespace
 
 The [1.5.0 release record](release-1.5.0.md) and its installer receipts retain their original scope. No 1.5.1 installer or publication is implied by this source change. Browser previews use the actual bundled UI with fictional host observations; they do not qualify a native runtime or installed editor.
 
-Validation receipts are recorded in the [Explorer action plan](../explorer/code-review-action-plan.md). Full native rebuilds, installed-editor acceptance and Linux/macOS/remote qualification remain separate.
+Validation receipts are recorded in the [Explorer action plan](../history/campaigns/explorer/code-review-action-plan.md). Full native rebuilds, installed-editor acceptance and Linux/macOS/remote qualification remain separate.
 
 
 Review follow-up: changed source paths are prioritized ahead of documentation, declaration samples are spread across files, and test directories are searched before applying reference-hit limits. Changed test files appear even without indexed declarations and are labeled as Git observations. Native reference replies retain their nested publication identity; mismatched publications still fail closed. Reports disclose inspected-path/declaration limits, incomplete inventory and Git availability. Review considers uncommitted changes and textual candidates, not resolved callers or executed test coverage.

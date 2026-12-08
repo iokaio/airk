@@ -3,7 +3,7 @@
 
 Four profile kinds. ``pytest`` and ``node-cases`` run one repository's public
 checks inside a tight offline worker. ``dotnet-test`` and ``cargo-test``
-(added 28 November 2026 for the agent study, ``docs/arbiter/agent-needs-sessions.md``)
+(added 28 November 2026 for the agent study, ``docs/history/campaigns/arbiter/agent-needs-sessions.md``)
 run a repository's own .NET or Rust tests: the acting agent picks among the
 profile's listed projects or packages and may add a test-name filter, and never
 supplies command text. Those two kinds build and run the edited checkout's code

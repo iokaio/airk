@@ -17,5 +17,5 @@ surface. Use the installed publication identity in the receipt. This fixture
 contains only product Help expectations. `ranking.json` holds the separate
 top-three questions for the committed native Help tasks.
 
-Read the [Help plan](../../../docs/Workbench-v2/help-plan.md) for candidate,
+Read the [Help plan](../../../docs/campaigns/workbench-v2/help-plan.md) for candidate,
 transport and installed acceptance cases.

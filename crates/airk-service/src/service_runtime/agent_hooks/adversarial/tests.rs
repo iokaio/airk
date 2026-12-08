@@ -135,7 +135,7 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) -> b
     assert!(ids.insert(id.to_owned()), "{id}: duplicate scenario ID");
     let finding = string(scenario, "finding", id);
     let report = finding.contains("/reviews/") && finding.contains(".md");
-    let playbook = finding.starts_with("docs/Bearing/coding-playbook.md#");
+    let playbook = finding.starts_with("docs/history/campaigns/bearing/coding-playbook.md#");
     assert!(
         report || playbook,
         "{id}: finding must name a review report or playbook case"

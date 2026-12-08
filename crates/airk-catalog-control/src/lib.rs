@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The catalog part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).
+//! The catalog part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).
 extern crate self as airk_catalog_control;
 pub use airk_ipc as ipc;
 pub use ipc::endpoint as local_ipc;

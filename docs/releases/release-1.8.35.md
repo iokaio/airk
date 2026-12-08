@@ -10,7 +10,7 @@ retains partial action errors. Admin job details and catalog pages fence stale
 replies and retain retry successor receipts. Native Admin outcome handling and UI receipt controls retain original
 requests through uncertain outcomes and page/index navigation within a live
 browser session. Reload and browser reply-loss recovery remain unqualified. Targeted Windows
-checks are recorded in the [execution ledger](../simplify/one-process-ledger.md).
+checks are recorded in the [execution ledger](../history/campaigns/simplify/one-process-ledger.md).
 No installer or VSIX was rebuilt for this checkpoint; retained artifact receipts
 continue to identify their original sources. The candidate version stays 1.8.35.
 

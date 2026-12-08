@@ -99,10 +99,10 @@ DEFAULT_REPOSITORIES = ("bookbuilder-v2", "munarium")
 # Benchmark paths denied through the airk index's own source policy (formats.md).
 EXCLUSIONS = {
     "airk": [
-        ("exact", "docs/arbiter/final-plan-fp16.md"),
-        ("subtree", "docs/arbiter/answer-evaluation"),
-        ("exact", "docs/simplify/one-process-ledger.md"),
-        ("exact", "docs/agent-current-work.md"),
+        ("exact", "docs/history/campaigns/arbiter/final-plan-fp16.md"),
+        ("subtree", "docs/history/campaigns/arbiter/answer-evaluation"),
+        ("exact", "docs/history/campaigns/simplify/one-process-ledger.md"),
+        ("exact", "docs/campaigns/agent-current-work.md"),
         ("subtree", "scripts/arbiter-answer-eval"),
     ],
     # Credential-like scripts found by credential_probe.py (22 Nov 2026), denied on the primary agent's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! AIRK's hook entries in each client's user-level configuration (`docs/arbiter/back-to-rust.md`
+//! AIRK's hook entries in each client's user-level configuration (`docs/history/campaigns/arbiter/back-to-rust.md`
 //! Phase 2 step 2.6 and Phase 6 step 6.3; contract `airk-core/src/agent_assist/CONTRACT.md`
 //! decision A7).
 //!

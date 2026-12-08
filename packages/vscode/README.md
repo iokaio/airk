@@ -64,7 +64,7 @@ Workbench never signs in for you. A CLI that is not signed in shows as unavailab
 
 Agents can also call AIRK directly. Run **AIRK: Connect Coding Agent** to write the entry for Claude Code, Codex or VS Code / GitHub Copilot, then reconnect that client. Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. Because there is no token, any local program that can reach that address can read the indexes this installation serves. An agent reads the scope in its entry or the saved workspace default; it cannot widen its own scope.
 
-The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/main/docs/agent-integration.md)
+The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/main/docs/product/setup/agent-integration.md)
 
 ## Manage AIRK from VS Code
 
@@ -78,7 +78,7 @@ Scoring runs the built-in INT8 model on the CPU. Nothing else needs to be instal
 
 ## Code and documents in one index
 
-AIRK combines lexical and local semantic search with bounded reads. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations keep original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. [Formats and limits](https://github.com/iokaio/airk/blob/main/docs/document-indexing.md)
+AIRK combines lexical and local semantic search with bounded reads. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations keep original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. [Formats and limits](https://github.com/iokaio/airk/blob/main/docs/product/indexing/document-indexing.md)
 
 Results identify the indexed revision and source hash. Unsaved edits, pending indexing, skipped extraction and parser limits can affect what is available. Code references are candidates, not complete language understanding or impact analysis.
 
@@ -88,7 +88,7 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 - Grok and Antigravity run only in Full access. Workbench-managed sub-agent limits are unavailable for both.
 - macOS packages are for Apple silicon. Intel Macs have not been qualified.
 
-The complete list is in the [known issues](https://github.com/iokaio/airk/blob/main/docs/Workbench-v2/known-issues.md).
+The complete list is in the [known issues](https://github.com/iokaio/airk/blob/main/docs/campaigns/workbench-v2/known-issues.md).
 
 ## Privacy
 
@@ -96,4 +96,4 @@ AIRK does not use a remote inference service. When you send evidence to a coding
 
 AIRK stands for **Artifact Indexing and Retrieval Kernel**. It is an independent local indexing and retrieval engine, licensed under Apache-2.0.
 
-[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/main/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.9.0.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/main/docs/service-installation.md)
+[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/main/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.9.0.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/main/docs/product/setup/service-installation.md)

@@ -1,7 +1,7 @@
 # Running AIRK headless
 
 P7 adds explicit reviewed combined sessions, unique-index execution, shared
-budgets and complete member-qualified results. [Combined-read contracts](combined-reads.md)
+budgets and complete member-qualified results. [Combined-read contracts](product/interfaces/combined-reads.md)
 record selectors, discovery, publication vectors, plan verification and the
 current qualification boundary. Legacy source bindings retain their one-index
 meaning. Use the actual connection catalog for supported inputs.
@@ -14,7 +14,7 @@ Everything AIRK indexes and answers is available without VS Code. This page maps
 
 To experiment without any installation, build with `build.ps1` or `build.sh` at the repository root. Each build writes `builds/<UTC timestamp>-<platform>/` with the runtime and a README that walks through starting the service and registering a project.
 
-For command purpose, implementation ownership, effects and catalog differences, use the [CLI developer guide](cli-developer-guide.md). The companion [MCP developer guide](mcp-developer-guide.md) explains the agent tool interface and links back to CLI commands.
+For command purpose, implementation ownership, effects and catalog differences, use the [CLI developer guide](product/interfaces/cli-developer-guide.md). The companion [MCP developer guide](product/interfaces/mcp-developer-guide.md) explains the agent tool interface and links back to CLI commands.
 
 ## Feature map
 
@@ -29,10 +29,10 @@ For command purpose, implementation ownership, effects and catalog differences, 
 | Project settings | `rk <scope> settings <view>` to read; `configure --file`/`--stdin` to change |
 | Search and navigation | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `changes`, `code-facts`, `relationships`, or any tool through `tools call` |
 | Workbench evidence plans | `rk <scope> parse "<request>"` (plan only) and `--execute` |
-| Agent connection | `rk agents connect --client claude` (or `codex`, `vscode`) writes AIRK's entry; use `rk scope default` to set a workspace default (see [agent integration](agent-integration.md#connect-from-a-terminal)); `agents list`, `repair`, `remove`, `verify`, `launch` and `revoke` manage connections. Agents connect over HTTPS; the stdio `mcp` command is retired |
+| Agent connection | `rk agents connect --client claude` (or `codex`, `vscode`) writes AIRK's entry; use `rk scope default` to set a workspace default (see [agent integration](product/setup/agent-integration.md#connect-from-a-terminal)); `agents list`, `repair`, `remove`, `verify`, `launch` and `revoke` manage connections. Agents connect over HTTPS; the stdio `mcp` command is retired |
 | Usage reports | `rk <scope> usage report`, `policy`, `configure`, `clear`, `feedback`, `import` |
 | Management status and logs | `rk service status`, `service health`, `service logs`, `service rpc`, `tools call airk_status` and `airk_diagnostics` |
-| Retire an index | Prepare `catalog_source_mutation_draft` with `change: {"operation":"retire_index"}`, then explicitly apply its exact native request and preview digest through `catalog_apply`; inspect the exact receipt. [Retirement and physical cleanup](service-project-retirement.md) are separate. |
+| Retire an index | Prepare `catalog_source_mutation_draft` with `change: {"operation":"retire_index"}`, then explicitly apply its exact native request and preview digest through `catalog_apply`; inspect the exact receipt. [Retirement and physical cleanup](product/setup/service-project-retirement.md) are separate. |
 | Review and remove AIRK data, login startup, uninstall | Not yet `airk` commands. Until the Phase 7 setup role and installer replace them, the pre-split `runtime inventory`, `runtime purge`, `runtime login …` and `runtime uninstall` are reachable only as `airksvc __airk_role setup-interim runtime …` (non-shippable interim, U93) |
 
 For current evidence reads, `<scope>` can be `--catalog-session <reviewed-session-json>`
@@ -46,7 +46,7 @@ native backing registration rather than an evidence-session flag.
 
 ## Editor-only features
 
-Headless reads and executed plans retain the same complete native results as MCP and Workbench. Direct status/diagnostics include configured `query_concurrency`; completed plan steps carry that field inside their result. CLI `tools call` preserves the MCP envelope and the interactive tools shell renders its text content. See [read interface parity](read-interface-parity.md) for all operations, input defaults, scoped observations and result/export limits.
+Headless reads and executed plans retain the same complete native results as MCP and Workbench. Direct status/diagnostics include configured `query_concurrency`; completed plan steps carry that field inside their result. CLI `tools call` preserves the MCP envelope and the interactive tools shell renders its text content. See [read interface parity](product/interfaces/read-interface-parity.md) for all operations, input defaults, scoped observations and result/export limits.
 
 Status replies can carry the explicit `status_timeout` setup stage with unknown readiness and null evidence. Later polls retain that deadline outcome after accepted setup work settles. Genuine setup failures and ordinary session cancellation keep their failure behavior; follow only the bounded typed read-retry contract with the original scope.
 

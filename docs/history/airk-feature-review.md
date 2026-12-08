@@ -6,8 +6,8 @@ changes. It is not a release record.
 
 It combines three sources:
 
-- [One AIRK](../one-airk.md) and the [One AIRK completion plan](../one-airk-completion-plan.md);
-- the current [architecture](../architecture.md), [README](../../README.md) and the
+- [One AIRK](campaigns/one-airk/one-airk.md) and the [One AIRK completion plan](campaigns/one-airk/one-airk-completion-plan.md);
+- the current [architecture](../architecture/architecture.md), [README](../../README.md) and the
   feature references linked below;
 - a direct reading of the source in `crates/` and `packages/vscode/`.
 
@@ -223,7 +223,7 @@ Every read that fails returns a typed receipt:
 - **Uncertain catalog writes** are reported with the note "Missing observation is
   not evidence that no effects occurred".
 
-Results can also carry [evidence guidance](../evidence-guidance.md)
+Results can also carry [evidence guidance](../product/interfaces/evidence-guidance.md)
 ([`guidance.rs`](https://github.com/iokaio/airk/blob/b11638dcae27b9d8c405b7bee3e5ba75e0d885b2/crates/airk-core/src/guidance.rs)). This is inert advice built
 only from metadata already in the response, at most eight observations. Each
 observation has a reason, a subject, a basis, a message and a suggested next read.
@@ -267,7 +267,7 @@ the instructions or the literal paths they mention
   `.netrc`, SSH private keys, `*.pfx`, `*.jks`, kubeconfig, `*.tfstate`,
   `.docker/config.json` and others. The code calls this "a convenience default,
   not secret detection".
-- **[Permanent exclusions](../source-policy.md)** are deny rules owned by one index.
+- **[Permanent exclusions](../product/indexing/source-policy.md)** are deny rules owned by one index.
   - They take precedence over includes, ignore negation and grants.
   - On Windows and macOS, any uncertainty about Unicode or case-folded names
     counts as a refusal ("Unknown Unicode collation is never proof of disjoint
@@ -306,7 +306,7 @@ Each adapter records:
 - its written limitations.
 
 The adapter and dialect choice are part of the file's effective profile identity.
-The full matrix is in [formats](../formats.md).
+The full matrix is in [formats](../product/indexing/formats.md).
 
 ### 5.2 Coverage
 
@@ -386,12 +386,12 @@ Collections choose one of four levels of retained detail:
 - **Rich Structure** (`balanced`)
 - **Detailed**
 
-[Retention profiles](../retention.md) choose which fact families are kept per file
+[Retention profiles](../product/indexing/retention.md) choose which fact families are kept per file
 type. The semantic-unit projection is separate from the retained detail, so a
 lean index can still embed well-bounded declaration and heading units.
 
 **Opt-in per-file family reporting**
-([profile families](../profile-family-reporting.md)) reports 18 fact families. For
+([profile families](../product/indexing/profile-family-reporting.md)) reports 18 fact families. For
 each one it gives three values: whether the adapter supports it, whether it was
 retained, and whether it was included in this reply. It does not rescan the
 source.
@@ -481,7 +481,7 @@ Nothing in `airk-cli` or `airk-mcp` calls any of them today (see
 - **Space accounting.** Quotas are logical reservations that survive a process
   crash; they are not OS quotas. WAL and shared-memory allowances scale with the
   admitted database image.
-- **[Storage formats](../storage-formats.md)** carry their own version identities,
+- **[Storage formats](../product/indexing/storage-formats.md)** carry their own version identities,
   independent of release versions. A new format is adopted by rebuilding derived
   state, never by silently migrating old evidence.
 - **Integrity checks.** The store verifies authenticated FTS5 shadow tables, runs
@@ -547,7 +547,7 @@ Windows debug r26 build. Native INT8 platform qualification is pending.
   unrelated texts in a batch, which keeps exact-input caching sound.
 - **Separate identities.** Model and pipeline digest, approved execution identity
   and provider incarnation are kept distinct
-  ([One AIRK §6.1](../one-airk.md#61-separate-model-identity-execution-identity-and-runtime-ownership)).
+  ([One AIRK §6.1](campaigns/one-airk/one-airk.md#61-separate-model-identity-execution-identity-and-runtime-ownership)).
   Vectors are reused only when the full model, tokenizer, preprocessing,
   quantisation and dimensions all match.
 - **No fallback vectors.** No vector is invented for unknown text, and nothing is
@@ -570,16 +570,16 @@ Windows debug r26 build. Native INT8 platform qualification is pending.
   - `RequireComplete`.
 - **Disclosure.** Every search records the requested mode, the mode actually
   served, and any `IncompleteReason` (helper unavailable, coverage incomplete,
-  upgrade pending) ([search execution](../search-execution.md)). A Default search can
+  upgrade pending) ([search execution](../product/interfaces/search-execution.md)). A Default search can
   fall back to lexical during an inference outage and says so. An explicit vector
   or hybrid search, or `RequireComplete`, refuses instead.
-- **[Vector selection](../vector-selection.md)** rules keep lockfiles and minified
+- **[Vector selection](../product/indexing/vector-selection.md)** rules keep lockfiles and minified
   assets out of the vector index while keeping their lexical and fact evidence.
 
 ### 8.5 Combined reads across indexes
 
 **Status: implemented and locally checked (P7).** See
-[combined reads](../combined-reads.md).
+[combined reads](../product/interfaces/combined-reads.md).
 
 - **Selection.** A reviewed grant can select up to 32 indexes. Each unique index
   runs once, even when several selected projects contain it.
@@ -634,8 +634,8 @@ Explorer's dropdown.
 
 ### 9.2 Response shaping that never changes what is indexed
 
-These options are described in [response modes](../mcp-response-modes.md) and
-[reply detail](../reply-detail.md).
+These options are described in [response modes](../product/interfaces/mcp-response-modes.md) and
+[reply detail](../product/interfaces/reply-detail.md).
 
 - **Terse** (the default) sends status and readiness once per connection, and
   again only when they change or `include_status=true`. It replaces repeated
@@ -678,7 +678,7 @@ These options are described in [response modes](../mcp-response-modes.md) and
   **A learned proposal never runs without an explicit plan submission.** A test
   enforces this. Training data, its catalog, attribution and a byte-identical
   replay receipt are public under [`tools/parser-train`](../../tools/parser-train)
-  ([parser training](../parser-training.md)).
+  ([parser training](../development/parser-training.md)).
 - **Never** writes, runs commands or nests plans.
 
 ### 9.4 Drafts for review, not actions
@@ -718,7 +718,7 @@ attached, trusted Explorer window. Nothing runs until the user applies it.
 ## 10. Parity across CLI, Workbench, MCP and HTTPS
 
 **Status: implemented.** Full transport parity across installed hosts is
-unqualified. The contract is in [read-interface parity](../read-interface-parity.md).
+unqualified. The contract is in [read-interface parity](../product/interfaces/read-interface-parity.md).
 
 AIRK treats parity as a compatibility requirement, not a convenience. The
 mechanism:
@@ -827,7 +827,7 @@ service, which is then recovered by its OS manager.
 
 **Status: implemented.** Actual client and platform qualification is incomplete
 ([§18](#18-qualification-state-and-known-gaps)). See the
-[local HTTPS API](../local-http-api.md).
+[local HTTPS API](../product/interfaces/local-http-api.md).
 
 ### 12.1 Endpoint and relocation
 
@@ -1019,7 +1019,7 @@ service. It does not do a live cutover.
 
 ### 13.3 Predecessor migration and mandatory cleanup
 
-This is described in [One AIRK §10](../one-airk.md#10-upgrade-path-for-older-multi-process-installations).
+This is described in [One AIRK §10](campaigns/one-airk/one-airk.md#10-upgrade-path-for-older-multi-process-installations).
 
 - **Starting points.** Upgrades come directly from any earlier official version,
   without intermediate installs. Adapters are chosen by validated state format,
@@ -1071,18 +1071,18 @@ cross-platform qualification are recorded separately.
 
   Cancellation before the fence restores the original. After the fence, recovery
   completes the restriction.
-- **[Permanent exclusions](../source-policy.md)** and reviewed
-  [retirement](../service-project-retirement.md) (**Delete index**) keep sources
+- **[Permanent exclusions](../product/indexing/source-policy.md)** and reviewed
+  [retirement](../product/setup/service-project-retirement.md) (**Delete index**) keep sources
   intact and show logical and physical cleanup separately. A missing source root
   is retired only after two confirmed observations at least 10 s apart.
-- **[Recommendations](../recommendations.md)** (`query_scope` view). This is
+- **[Recommendations](../product/interfaces/recommendations.md)** (`query_scope` view). This is
   metadata-only advice: "Help me choose indexes". It runs no evidence query, no
   source scan and no model load. Coverage, overlap and cost that have not been
   observed are reported as **unknown**.
-- **[Explicit reference refresh](../source-verification.md#explicit-reference-refresh)**
+- **[Explicit reference refresh](../product/interfaces/source-verification.md#explicit-reference-refresh)**
   re-indexes up to 64 selected source locators through a reviewed native
   Configure job.
-- **[Self-healing](../index-self-healing.md).** The service owns recovery. Accepted
+- **[Self-healing](../product/indexing/index-self-healing.md).** The service owns recovery. Accepted
   settings finish without the editor, temporary source or storage failures wait
   for conditions to recover, and retry budgets survive restarts. Stalls are
   detected from real progress.
@@ -1130,7 +1130,7 @@ pending.**
 - **Review** joins the editor's Git changes with indexed facts and builds
   candidate impact and test checklists. It never runs tests.
 - **Workbench**
-  ([Workbench implementation](../workbench/implementation.md)):
+  ([Workbench implementation](campaigns/workbench-1.7/implementation.md)):
   - slash commands for the read tools;
   - 18 tool forms;
   - recipes;
@@ -1217,7 +1217,7 @@ pending.**
 
 ## 16. Usage reporting and observability
 
-**Status: implemented.** See [usage reporting](../usage-reporting.md).
+**Status: implemented.** See [usage reporting](../product/usage/usage-reporting.md).
 
 - **Content-free daily aggregates per collection by default.** There is no query
   or source content, no network telemetry and no external database. Modes are
@@ -1246,7 +1246,7 @@ pending.**
 ## 17. Engineering process as a product property
 
 Several practices in `CLAUDE.md`/`AGENTS.md` and the
-[completion plan](../one-airk-completion-plan.md) directly shape the product's
+[completion plan](campaigns/one-airk/one-airk-completion-plan.md) directly shape the product's
 trustworthiness:
 
 - **Cost-tiered testing.** T0 tests take seconds, T1 1–2 minutes, T2 2–12 minutes
@@ -1310,7 +1310,7 @@ Taken from the completion plan and the latest ledger entries, 8 November 2026.
   Developer ID / notarised artifacts, and publication.
 
 The local finish line is defined in
-[§8 of the completion plan](../one-airk-completion-plan.md#8-completion-and-handoff).
+[§8 of the completion plan](campaigns/one-airk/one-airk-completion-plan.md#8-completion-and-handoff).
 Commits, pushes, PRs and publication remain unauthorised.
 
 ## 19. Inconsistencies found during this review
@@ -1326,13 +1326,13 @@ changed.
    [`vector/mutable.rs:3`](../../crates/airk-retrieval/src/vector/mutable.rs) and
    [`vector.rs:32`](../../crates/airk-retrieval/src/vector.rs). The kernel's search
    and update paths do use it.
-3. [`code-facts-and-relationships.md`](../code-facts-and-relationships.md) documents
-   `airk analysis prepare`, and [formats](../formats.md) describes explicit local
+3. [`code-facts-and-relationships.md`](../product/indexing/code-facts-and-relationships.md) documents
+   `airk analysis prepare`, and [formats](../product/indexing/formats.md) describes explicit local
    OCR. The kernel entry points (`import_scip`, `run_provider`, `extract_ocr`)
    have no callers in `airk-cli` or `airk-mcp` today.
-4. [`process-model.md`](../process-model.md) still describes `airk-embed` as a live
+4. [`process-model.md`](../architecture/process-model.md) still describes `airk-embed` as a live
    process. The README and the 1.8.14 single-image runtime say it is gone.
-5. [`agent-integration.md:53`](../agent-integration.md) still says no actual Claude
+5. [`agent-integration.md:53`](../product/setup/agent-integration.md) still says no actual Claude
    TLS or scoped-read acceptance is retained. The completion plan already
    schedules that fix for its final documentation pass.
 6. One AIRK §4.1 says to "validate Origin when present". The gateway refuses
