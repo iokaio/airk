@@ -223,7 +223,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; 
   }
 
   const visible = rows.filter(row => (!bookmark || row.ref.id === bookmark) && row.title.toLowerCase().includes(filter.trim().toLowerCase()));
-  return <section class="wb-search" aria-labelledby="project-records">
+  return <section class="wb-search wb-records" aria-labelledby="project-records">
     <h1 id="project-records">Saved records</h1>
     {!bookmark ? <>
       <ProjectRunActivity key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />

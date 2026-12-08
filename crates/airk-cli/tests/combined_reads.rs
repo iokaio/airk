@@ -9106,6 +9106,35 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
 
     assert_workbench_record_list_parity(&fixture, &mut i2, &mut mcp, &owner).await?;
 
+    // The decision is the only matching row, and the fixture saves other classes
+    // with greater IDs. An exact-size page can still have storage rows to scan.
+    let mut decision_list = json!({
+        "view":"list","project_id":fixture.projects[2],"classes":["decision"],"limit":1
+    });
+    let first = record_mcp_envelope(&mut mcp, 42, &decision_list)?;
+    let first = &first["structuredContent"]["result"];
+    assert_eq!(
+        first["records"].as_array().context("decision rows")?.len(),
+        1
+    );
+    assert_eq!(
+        first["records"][0]["ref"],
+        json!({"class":"decision","id":id(1)})
+    );
+    decision_list["cursor"] = json!(
+        first["next_cursor"]
+            .as_str()
+            .context("decision scan continuation")?
+    );
+    let terminal = record_mcp_envelope(&mut mcp, 43, &decision_list)?;
+    assert_eq!(
+        terminal["structuredContent"],
+        json!({"schema":"airk.workbench.read-work-list/1","result":{
+            "project_id":fixture.projects[2],"index_id":index,"disclosure":"full_text",
+            "records":[],"next_cursor":null
+        }})
+    );
+
     let human = owner(&["records", "trace", "decision", &decision])?;
     assert!(
         human.status.success(),
@@ -9310,7 +9339,11 @@ async fn assert_workbench_record_list_parity(
         result["records"][0]["record"],
         legacy_next["structuredContent"]["result"]["records"][0]["record"]
     );
-    assert_eq!(result["next_cursor"], Value::Null);
+    assert_eq!(result.get("next_cursor"), Some(&Value::Null));
+    assert_eq!(
+        legacy_next["structuredContent"]["result"].get("next_cursor"),
+        Some(&Value::Null)
+    );
     let activity = &result["records"][0];
     assert_eq!(activity["ref"]["class"], "activity");
     assert_eq!(activity["record"]["full_text"]["body"]["state"], "reviewed");
@@ -10716,6 +10749,17 @@ mod surface_closure {
             record_session_envelope(&record_session_invoke(&mut i2, &i2_next, 0)?)?
         );
         let fresh = owner(&[&base[..], &["--limit", "4"]].concat(), 0)?;
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        {
+            let terminal = capture_record_console(
+                &fixture,
+                project,
+                &[*first, *second],
+                "/records --limit 4",
+                "record-list-terminal-console.jsonl",
+            )?;
+            assert_eq!(terminal, fresh);
+        }
         let fresh_result = &fresh["structuredContent"]["result"];
         let fresh_rows = fresh_result["records"]
             .as_array()
@@ -10732,6 +10776,65 @@ mod surface_closure {
         assert_eq!(
             row["record"]["full_text"]["body"]["excerpt"],
             "Private fixture excerpt from index 1"
+        );
+
+        // The known omissions fill the two-row page. The remaining saved
+        // evidence is excluded by the class filter, so resuming ends empty.
+        let filtered_argv = [&base[..], &["--limit", "2", "--class", "brief"]].concat();
+        let filtered_cli = owner(&filtered_argv, 0)?;
+        let filtered_i2 =
+            record_session_envelope(&record_session_invoke(&mut i2, &filtered_argv, 0)?)?;
+        let mut filter_request =
+            json!({"view":"project_list","project_id":project,"classes":["brief"],"limit":2});
+        let filtered_browser = browser_read(
+            &fixture,
+            &endpoint,
+            project,
+            &selection,
+            "read_work",
+            &filter_request,
+        )
+        .await?;
+        let expected_omissions = json!([denied, unverifiable]);
+        for page in [
+            &filtered_cli["structuredContent"],
+            &filtered_i2["structuredContent"],
+            &filtered_browser,
+        ] {
+            assert_eq!(page["result"]["records"], expected_omissions);
+        }
+        let filtered_cli_cursor = cursor(&filtered_cli["structuredContent"])?;
+        let filtered_i2_cursor = cursor(&filtered_i2["structuredContent"])?;
+        filter_request["cursor"] = json!(cursor(&filtered_browser)?);
+        let terminal_cli = owner(
+            &[&filtered_argv[..], &["--cursor", &filtered_cli_cursor]].concat(),
+            0,
+        )?;
+        let terminal_i2 = record_session_envelope(&record_session_invoke(
+            &mut i2,
+            &[&filtered_argv[..], &["--cursor", &filtered_i2_cursor]].concat(),
+            0,
+        )?)?;
+        assert_eq!(terminal_cli, terminal_i2);
+        let terminal = |disclosure| {
+            json!({
+                "schema":"airk.workbench.read-work-list/2","result":{
+                    "project_id":project,"disclosure":disclosure,"records":[],"next_cursor":null
+                }
+            })
+        };
+        assert_eq!(terminal_cli["structuredContent"], terminal("full_text"));
+        assert_eq!(
+            browser_read(
+                &fixture,
+                &endpoint,
+                project,
+                &selection,
+                "read_work",
+                &filter_request
+            )
+            .await?,
+            terminal("titles_only")
         );
 
         let expired = |reply: Value| -> Result<()> {

@@ -132,12 +132,17 @@ owner listing through the CLI, framed I2 and the Windows console. It checks
 the browser's titles-only listing and verifies that a cursor returns
 `cursor_expired` after a filter, scope or catalog revision changes. Admitted
 rows retain their storage index, and class and retention filters keep
-withheld rows anonymous.
+withheld rows anonymous. A full one-row page can leave filtered storage
+rows in the scan. Case 6.10 follows that continuation and checks for an
+empty terminal page when those rows remain.
+[Records browse contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
 
 The [Admin DOM test](../../../packages/admin/test/workbenchSearch.dom.test.mjs)
 checks the two-index listing, pagination and class and retention controls.
 It verifies that exact record text is fetched only when a user expands a
-record.
+record. The browse, download review, lookup, export, bookmark and run
+activity views also check for page overflow and clipped controls at 375
+and 390 pixels in light and dark themes.
 
 ### Portable record transfer (automated)
 

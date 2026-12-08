@@ -8,7 +8,7 @@ import { body } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
 import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
-import { browserRecordCases } from './browser-records.mjs';
+import { browserRecordCases, readOneRowRecordPages } from './browser-records.mjs';
 import records from './records-cases.cjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -32,6 +32,27 @@ test('Records browsing refuses a leaked omission, a leaked body and an overfull 
   assert.throws(() => records.browsePage(page([{...withheld,ref:{id:'secret'}}]),project,1));
   assert.throws(() => records.browsePage(page([{...found,record:{full_text:'secret'}}]),project,1));
   assert.throws(() => records.browsePage(page([found,found]),project,1));
+});
+test('Records one-row scans accept an empty terminal page after the last note', async () => {
+  const first = {records:[{ref:{id:'fixture-first'}}],next_cursor:'cursor-1'};
+  const second = {records:[{ref:{id:'fixture-second'}}],next_cursor:'cursor-2'};
+  const terminal = {records:[],next_cursor:null};
+  const requested = [];
+  const read = async cursor => {
+    requested.push(cursor);
+    return new Map([[undefined,first],['cursor-1',second],['cursor-2',terminal]]).get(cursor);
+  };
+  assert.deepEqual(await readOneRowRecordPages(read), {first,second,terminal});
+  assert.deepEqual(requested, [undefined,'cursor-1','cursor-2']);
+  requested.length = 0;
+  second.next_cursor = null;
+  assert.deepEqual(await readOneRowRecordPages(read), {first,second,terminal:null});
+  assert.deepEqual(requested, [undefined,'cursor-1']);
+  second.next_cursor = 'cursor-2';
+  terminal.next_cursor = 'unexpected';
+  await assert.rejects(readOneRowRecordPages(read), /one-row page 3 must exhaust the fixture scan/);
+  terminal.records = [{ref:{id:'unexpected'}}];
+  await assert.rejects(readOneRowRecordPages(read), /one-row page 3 must contain no additional review notes/);
 });
 test('the AIRK process probe excludes Orca seats, unrelated service instances and reused parent PIDs', () => {
   const processes = [

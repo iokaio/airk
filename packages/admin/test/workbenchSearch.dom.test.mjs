@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { inspectLayout } from '../../../scripts/integrated-suite/browser-evidence.mjs';
 import { describe, exporterLine, exporterText, indexes, project, query, respond, revision, scopeIdentity, settlement, workspace, worksheet } from '../../ui/test/fixtures/workbenchSearch.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -788,6 +789,9 @@ test('project records browse both indexes and bookmarks fetch one record only on
   const firstDetail = Promise.withResolvers();
   const releaseFirstDetail = Promise.withResolvers();
   const staleText = 'The collapsed expansion returned this obsolete fixture text.';
+  const recordIndexes = indexes.slice(0, 2).map((index, position) => ({
+    ...index, name: 'editor-fixture-' + String(position + 1).repeat(32),
+  }));
   let moved = false, expectBookmarkSummary = false;
   const firstListed = { status: 'found', index_id: indexes[0].id, ref: record, owner: 'Maya',
     record: page('titles_only').result.record };
@@ -836,10 +840,22 @@ test('project records browse both indexes and bookmarks fetch one record only on
     if (operation === 'project.describe') {
       if (req.url.includes(missing)) return ok({ state: 'not_found', project_id: missing });
       if (req.url.includes(unindexed)) return ok(describe([], { state: 'unindexed', project_id: unindexed, name: 'Unindexed fixture' }));
-      return ok(moved ? describe([{ ...indexes[0], root: 'C:\\Moved\\Exporter' }, indexes[1]], { name: 'Moved developer fixtures' }) : describe());
+      return ok(moved
+        ? describe([{ ...recordIndexes[0], root: 'C:\\Moved\\Exporter' }, recordIndexes[1]], { name: 'Moved developer fixtures' })
+        : describe(recordIndexes));
     }
+    if (operation === 'workbench.scope') return ok({
+      selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision },
+    });
     if (operation === 'search.call') {
       const call = request.method.tools_call;
+      if (call.tool === 'workbench_records_preview') {
+        return ok({ status: 'tool_result', result: { isError: false, structuredContent: {
+          scope_identity: scopeIdentity,
+          items: [{ id: '31'.repeat(16), index_id: indexes[0].id, kind: 'record', class: 'review_note',
+            snapshot: 'a3'.repeat(32), title: 'Fixture review note' }],
+        } } });
+      }
       if (expectBookmarkSummary && call.tool === 'read_work' && call.arguments.view === 'detail') {
         expectBookmarkSummary = false;
         summary.resolve(observed);
@@ -888,6 +904,25 @@ test('project records browse both indexes and bookmarks fetch one record only on
   const projectRows = 'document.querySelector("[aria-label=\\"Project record results\\"]")';
   const disclosure = 'document.querySelector(".wb-disclosure input")';
   const bodyText = 'document.querySelector(".wb-record-text")?.textContent';
+  const narrowLayout = async view => {
+    for (const width of [375, 390]) {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+      for (const theme of ['light', 'dark']) {
+        await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+        const actual = await browser.evaluate(`(() => ({
+          ...(${inspectLayout})(), width: innerWidth,
+          themeMatches: matchMedia('(prefers-color-scheme: ${theme})').matches,
+        }))()`);
+        const label = `${view}, ${width}px, ${theme}`;
+        assert.equal(actual.width, width, label);
+        assert.equal(actual.themeMatches, true, label);
+        assert.deepEqual({ pageWidth: actual.pageWidth, clipped: actual.clipped },
+          { pageWidth: actual.viewport, clipped: [] }, label);
+      }
+    }
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 320, height: 730, deviceScaleFactor: 1, mobile: false });
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  };
   const space = async () => {
     await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' });
     await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
@@ -912,6 +947,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   assert.equal(titles().length, 0);
   assert.equal(details().length, 0);
   await noProse();
+  await narrowLayout('Saved Records browse');
   await click('Next page');
   await browser.observed(projectRows + '?.textContent.includes("Second index brief")');
   assert.deepEqual(listings()[1].request.method.tools_call.arguments,
@@ -929,7 +965,11 @@ test('project records browse both indexes and bookmarks fetch one record only on
   assert.deepEqual(listings().at(-1).request.method.tools_call.arguments,
     { view: 'project_list', project_id: project, classes: ['brief'], retention: 'until_removed' });
   assert.equal(details().length, 0);
+  await click('Review portable downloads');
+  await browser.observed('[...document.querySelectorAll("button")].some(node => node.textContent === "Download record")');
   await browser.evaluate('[...document.querySelectorAll("summary")].find(node=>node.textContent==="Look up a known record ID").click()');
+  await browser.evaluate('document.querySelector(".wb-export").open = true');
+  await narrowLayout('Records transfer, lookup and export');
   await browser.evaluate('const id=document.querySelector(".wb-lookup input");id.value=' + JSON.stringify(record.id)
     + ';id.dispatchEvent(new Event("input",{bubbles:true}));');
   await browser.observed('!document.querySelector(".wb-lookup button").disabled');
@@ -985,6 +1025,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   await browser.observed('window.detailResponses === 2');
   await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
   assert.equal(await browser.evaluate(bodyText), prose);
+  await narrowLayout('Expanded Record bookmark');
   assert.equal(await browser.evaluate('document.body.textContent.includes(' + JSON.stringify(staleText) + ')'), false);
   assert.equal(await browser.evaluate('document.querySelector(".wb-record-text img")'), null);
   assert.equal(await browser.evaluate('[...Object.values(localStorage),...Object.values(sessionStorage)].some(value=>String(value).includes("Save the recommendation."))'), false);
@@ -1023,6 +1064,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   await click('Read trail');
   await browser.observed(activity + '.textContent.includes("cases::fails")');
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline' });
+  await narrowLayout('Records run activity');
   const activityText = await browser.evaluate(activity + '.textContent');
   assert.match(activityText, /completion unknown · 1/);
   assert.match(activityText, /Write folder is outside the indexed project/);

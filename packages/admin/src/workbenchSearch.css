@@ -62,11 +62,18 @@
 
 .wb-search {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   max-width: 72rem;
   min-width: 0;
   margin-inline: auto;
   overflow-wrap: anywhere;
+}
+
+.wb-records :is(input, select, textarea),
+.wb-records :is(.wb-actions, .wb-lookup) > label {
+  max-inline-size: 100%;
+  min-inline-size: 0;
 }
 
 .wb-search h1,

@@ -10247,3 +10247,83 @@ The audit verified ownership of 14,064 build and test outputs and the
 shared Cargo cache database. The native writers exited. Exact commands,
 source and input digests and test receipts are under
 `temp/duplicate-index-name/d90-review/`.
+## Records browser gate fixes (8 December 2026)
+
+The 1.8.223 R8 receipts for 6.10 and 6.11 came from the installed gate.
+The fixes are on `fix/records-gate`, based on `a6401bc206f665d685a6be4f38826e03a34c45ee`.
+The Windows session, shell and default file owner matched `TYAI\tdotn`,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP discovery
+was unavailable in the worker session. The installed service and
+munarium stayed outside the fixture runs.
+
+**6.10 was a harness defect.** `f0b353481` expected the second one-row
+page to exhaust the scan. In the last index, the fixture review note
+sorts before its saved evidence. The canonical
+`read_work` list introduced in `dc990efc1` can reach its response limit
+with storage keys still inside the scan fence. Filtering those keys on
+the next request can yield an empty terminal page. The 6.10 receipt
+omitted the assertion name. A follow-up got HTTP 409
+`scoped_read_unavailable` after fixture retirement. The seed receipts
+and scan order identify the second assertion. Case 6.10 now names its
+assertions and checks for an empty terminal page with a null cursor
+when a continuation remains after the second note.
+[Records browse contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+
+**6.11 was a product layout defect.** The implicit grid track dates to
+`a41086a7f`. `505eb13d5` placed Records in that grid, and the later
+activity and disposition forms sized their index pickers to their
+longest option. The v3 transfer added by `b20ceb34d` inherited that
+layout. Case 6.11, added in `f0b353481`, reported seven clipped controls
+and a 421-pixel page at an effective viewport of 375 CSS pixels. The
+fix makes the grid track shrink and bounds the Records controls. In
+the new Edge DOM regression, the original browse layout measured 427
+CSS pixels in a 360 CSS pixel content viewport. The fix passed at
+375 and 390 pixel window widths in light and dark themes for browse,
+download review, lookup, export, expanded bookmark and run activity.
+The Admin producer rebuilt and verified the four sealed assets.
+
+Pinned Node 24.15.0 and Edge 158.0.4370.61 ran the UI checks. Admin
+passed 291 cases with 2 skips, shared Workbench passed 257 with 1 skip,
+and VS Code passed 1,129 with 2 skips. The initial shared run lacked
+compiled editor assets and the initial VS Code run lacked the
+`artifacts/` fixture parent. The complete reruns used both prerequisites.
+The browser harness passed 14 cases with one optional fixture skipped.
+The integrated-suite Python tests passed 22 cases with the verified
+console Python. Three setup errors in the first invocation came from
+the base Python missing Pillow. The separate read comparison tests
+passed all 14 cases. Logs are in this worktree's ignored `temp/`.
+
+The native batches used Rust 1.100.1, Nextest 0.9.148, the worktree's
+`target/`, `CARGO_INCREMENTAL=1`, six build jobs and the private
+`fix-records-gate-source-scratch` sibling for native fixtures. Slot 3
+recorded 605,453,750,272 free bytes on C: before compilation, with an
+80 GiB peak reservation above a 180 GiB floor. The pinned CPU ORT
+archives passed re-verification. Input hashes, commands, elapsed times
+and the two fixture client hashes are in `temp/native-receipts/`.
+The Admin asset manifest SHA-256 was
+`ad1b30cc6b4484025072acc66d8caec69f03494ad303918152d79b7ef9770137`.
+
+Warnings-denied Clippy passed for `airk-cli` across all targets and
+features, with `airk-retrieval/test-support`. The initial compilation
+completed in 2m 47s before the receipt wrapper failed to record disk
+space. The corrected wrapper observed exit 0 after 3.47 seconds on the
+warm target. The matching fixture clients built in 78.63 seconds.
+The first Nextest invocation used two spellings of the test-thread
+option and selected no tests. The corrected scoped run passed both
+Records tests with 116 filtered out. Its runtime was 21.786 seconds.
+CLI, framed I2 and authenticated I3 followed their own project-list
+cursors and agreed on the empty terminal page. The Workbench console
+returned a terminal project list with a null cursor. MCP checked
+the single-index list and its empty terminal page.
+
+The full `airk-cli` Nextest run used `ci`, all features,
+`airk-retrieval/test-support`, `--ignore-default-filter` and two test
+threads. All 679 selected tests passed across 39 binaries, with 18
+skipped. Runtime was 1,588.730 seconds and elapsed time including the
+build was 1,725.611 seconds. Both Records parity tests and the native
+v3 transfer case passed in that run. The crate's doctest harness
+reported zero examples. Format, whitespace, check-repo and the boundary
+check passed. Self-review checked the retained scope, cursor
+authorization and browser test diagnostics against the owning contracts.
+The isolated browser and native runs leave installed qualification to
+the installed gate.
