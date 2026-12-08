@@ -28,6 +28,11 @@ export type AssertionOutcome = "passed" | "failed";
 
 export type Authority = "unverified";
 
+/**
+ * Why a before hash is absent although the file existed at the baseline.
+ */
+export type BeforeUnavailable = "changed_before_hashed" | "budget" | "unreadable";
+
 export type Binding = {
     arg: string;
     from: string;
@@ -76,11 +81,16 @@ export type ClientCoverage = "supported" | "unsupported" | "unknown";
 
 export type Completion = "finished_tests" | "build_failed" | "build_only" | "discovery_only" | "interrupted" | "unknown";
 
+/**
+ * Every reason the change list may be incomplete.
+ */
+export type CoverageLimit = "time" | "files" | "bytes" | "rows" | "unreadable" | "drain_unconfirmed" | "baseline_unavailable" | "settlement_missing" | "write_folder_outside_project";
+
 export type CurrentSession = "current";
 
 export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
 
-export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "case_witness" | "mcp_read" | "agent_decision" | "gap";
+export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "case_witness" | "mcp_read" | "agent_decision" | "gap" | "workspace_change" | "workspace_change_coverage";
 
 export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
 
@@ -104,6 +114,11 @@ export type IndexId = string;
 export type LeadBasis = "related_open_not_witnessed";
 
 export type LeadCoverage = "complete" | "partial" | "unavailable";
+
+export type LineCounts = {
+    added: number;
+    removed: number;
+};
 
 export type ListedStatus = "found";
 
@@ -181,6 +196,37 @@ export type Observation = {
     kind: "agent_decision";
 } | {
     kind: "gap";
+} | {
+    after_sha256: Sha256Digest | null;
+    before_sha256: Sha256Digest | null;
+    before_unavailable: BeforeUnavailable | null;
+    change: WorkspaceChangeKind;
+    kind: "workspace_change";
+    lines: LineCounts | null;
+    /**
+     * Source-root-relative slash path, in the indexer's exact walk spelling.
+     */
+    path: string;
+    /**
+     * A privacy-excluded file: only the path and change kind are kept.
+     */
+    sensitive: boolean;
+    source_root_id: SourceRootId;
+} | {
+    complete: boolean;
+    counts: WorkspaceCounts;
+    kind: "workspace_change_coverage";
+    limits: Array<CoverageLimit>;
+    observed: WorkspaceObserved;
+    /**
+     * Null when the write folder lies outside the project.
+     */
+    source_root_id: SourceRootId | null;
+    window: WorkspaceWindow | null;
+    /**
+     * Source-root-relative write folder. Empty for the root itself.
+     */
+    write_folder: string | null;
 };
 
 export type Output = {
@@ -596,7 +642,7 @@ export type TrailSummary = {
     test_receipt_event_ids: Array<WorkbenchId>;
 };
 
-export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2" | "airk.workbench.trail-event/3" | "airk.workbench.trail-event/4" | "airk.workbench.trail-event/5";
+export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2" | "airk.workbench.trail-event/3" | "airk.workbench.trail-event/4" | "airk.workbench.trail-event/5" | "airk.workbench.trail-event/6";
 
 export type TurnComparison = {
     asserted_event_ids: Array<WorkbenchId>;
@@ -707,3 +753,39 @@ export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_
 export type WorkbenchId = string;
 
 export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
+
+export type WorkspaceChangeKind = "added" | "modified" | "removed";
+
+export type WorkspaceCounts = {
+    added: number;
+    /**
+     * Files compared between the two snapshots.
+     */
+    compared: number;
+    /**
+     * Entries skipped by the indexer's ignore rules.
+     */
+    ignored: number;
+    links_not_followed: number;
+    /**
+     * Change rows written for this turn.
+     */
+    listed: number;
+    modified: number;
+    removed: number;
+    /**
+     * Changes found but not listed, or files that could not be classified.
+     */
+    unlisted: number;
+    unreadable: number;
+};
+
+/**
+ * What the witness looked at. Only the write folder is observed in layer 1.
+ */
+export type WorkspaceObserved = "write_folder_only";
+
+export type WorkspaceWindow = {
+    baseline_started_ms: number;
+    settled_ms: number | null;
+};

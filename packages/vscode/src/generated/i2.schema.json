@@ -6795,7 +6795,9 @@
         "output_assertion",
         "file_action",
         "test_receipt",
-        "gap"
+        "gap",
+        "workspace_change",
+        "workspace_change_coverage"
       ],
       "type": "string"
     },
