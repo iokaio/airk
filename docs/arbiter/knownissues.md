@@ -77,7 +77,7 @@ landing batch is `UI-gte-1819-scope-parity-landing/native-parity-provisioned.log
 The filtered console log, JUnit and invocation are under
 `wb-gte-scorer/temp/scope-parity/four-case-rerun.*`.
 
-### One Tree CLI status — pre-existing
+### One Tree CLI status — fixed in source by decision 89
 
 **Owner** Native combined read observation in
 [airk-frontend](../../crates/airk-frontend/src/unified_mcp.rs).
