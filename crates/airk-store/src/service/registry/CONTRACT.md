@@ -11,7 +11,8 @@ for an exact replay before testing the name, catalog revision or storage
 binding. It commits the reservation and receipt together, then native setup
 prepares the storage and records completion.
 
-A new binding may claim only an available display name. Names compare by
+Under [decision 90](../../../../../docs/campaigns/workbench-v2/decisions.md),
+a new binding may claim only an available display name. Names compare by
 Unicode lowercase across all non-tombstoned definitions, including those
 awaiting setup completion. Draft checks the current catalog. Apply checks
 again under the immediate transaction that reserves the definition, and a name
