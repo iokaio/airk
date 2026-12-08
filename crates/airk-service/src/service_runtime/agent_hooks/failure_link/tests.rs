@@ -230,7 +230,7 @@ fn failure_link_joins_only_exact_target_and_test() {
 
 #[cfg(any(unix, windows))]
 #[test]
-fn failure_link_detects_source_rewrites_with_restored_bytes_and_modified_time() {
+fn failure_link_detects_changed_bytes_with_restored_modified_time() {
     use std::fs::{File, FileTimes};
     let root = fixture();
     let stop = AtomicBool::new(false);
@@ -245,16 +245,23 @@ fn failure_link_detects_source_rewrites_with_restored_bytes_and_modified_time() 
         &scan(),
     )
     .unwrap();
+    assert!(prepared.snapshot.recheck(root.path(), &scan()).is_some());
+
     let path = root.path().join(TEST_PATH);
-    let earlier = fs::metadata(&path).unwrap().modified().unwrap();
-    fs::write(&path, TEST.replace("calculate_total", "other")).unwrap();
-    fs::write(&path, TEST).unwrap();
+    let earlier = fs::metadata(&path).unwrap();
+    let modified = earlier.modified().unwrap();
+    let changed = TEST.replace("assert_eq!(result, 1)", "assert_eq!(result, 9)");
+    assert_ne!(changed, TEST);
+    fs::write(&path, changed).unwrap();
     File::options()
         .write(true)
-        .open(path)
+        .open(&path)
         .unwrap()
-        .set_times(FileTimes::new().set_modified(earlier))
+        .set_times(FileTimes::new().set_modified(modified))
         .unwrap();
+    let current = fs::metadata(&path).unwrap();
+    assert_eq!(current.len(), earlier.len());
+    assert_eq!(current.modified().unwrap(), modified);
     assert!(prepared.snapshot.recheck(root.path(), &scan()).is_none());
 }
 

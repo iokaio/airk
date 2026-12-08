@@ -3728,7 +3728,10 @@ owns its prompt-driven summaries under its own switch.
    in a qualified rerun footer to match the selection. Before rendering,
    recheck the publication and absence dependencies. Reopen the edited
    file, test, manifest and module declarations to verify their hashes,
-   identities and change timestamps. When more than one failure matches,
+   identities and change timestamps. A passing recheck establishes that the
+   evidence matches the observed file state. A rewrite can pass if the file
+   identity, bytes and timestamps still match. On Windows, `ChangeTime`
+   can stay the same across a rewrite. When more than one failure matches,
    select the first whose witnesses have not all been seen and whose fact
    was not already admitted. Decline when no candidate qualifies or work
    exceeds a bound or misses the delivery deadline.
