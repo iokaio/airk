@@ -468,6 +468,26 @@ impl ServiceRegistry {
         Ok(result)
     }
 
+    /// Observe committed metadata across several existing read transactions.
+    /// SQLite's data_version is comparable only on the same connection. A commit
+    /// by another connection during the observation invalidates the whole result.
+    pub fn with_unchanged_saved_before<T>(
+        root: &Path,
+        deadline: std::time::Instant,
+        read: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<Option<T>> {
+        Self::with_saved_before(root, Some(deadline), None, |registry| {
+            let version = |registry: &Self| -> rusqlite::Result<i64> {
+                registry
+                    .connection
+                    .pragma_query_value(None, "data_version", |row| row.get(0))
+            };
+            let before = version(registry)?;
+            let result = read(registry)?;
+            Ok((version(registry)? == before).then_some(result))
+        })
+    }
+
     /// The namespace of a saved registry, authenticated by one read-only open that waits for a
     /// writer until `deadline` and stops waiting as soon as `cancel` is set. The connection is
     /// closed; the namespace is not queried again.
@@ -1292,6 +1312,29 @@ mod stopped_recovery_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_observation_discards_the_result_when_another_connection_commits() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut writer =
+            ServiceRegistry::open(directory.path(), Incarnation::from_bytes([91; 16]))?;
+        let selection = project("saved-observation");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let changed =
+            ServiceRegistry::with_unchanged_saved_before(directory.path(), deadline, |reader| {
+                assert!(!reader.is_registered(selection.binding)?);
+                writer.register(&selection)?;
+                assert!(reader.is_registered(selection.binding)?);
+                Ok(true)
+            })?;
+        assert_eq!(changed, None);
+        let current =
+            ServiceRegistry::with_unchanged_saved_before(directory.path(), deadline, |reader| {
+                reader.is_registered(selection.binding)
+            })?;
+        assert_eq!(current, Some(true));
+        Ok(())
+    }
 
     #[test]
     fn automatic_missing_registration_recovery_cannot_reactivate_a_removed_project() -> Result<()> {

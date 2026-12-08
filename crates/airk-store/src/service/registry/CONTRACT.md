@@ -241,3 +241,14 @@ return `SplitCatalogRetired`, and above 4 return its existing
 (contracts 2, 4, 5 and `i64::MAX`, a foreign table that would fail shape
 matching, and contracts 0 and 1 still opening) and
 `catalog::tests::split_written_policy_two_catalog_is_refused_typed_and_left_unchanged`.
+
+
+## Stable committed registry observations
+
+Decision 89 phase 5 uses `with_unchanged_saved_before` to compose existing
+read-only operations under one deadline. Store compares SQLite's
+`PRAGMA data_version` on the same query-only connection before and after
+those operations. A concurrent commit makes the result unavailable for
+independent delivery. The service can then use its original serialized
+registry owner. Existing per-operation transactions, rollback journals,
+durable receipt keys and persisted formats retain their contracts.

@@ -1660,6 +1660,8 @@ async fn serve_with_admission(
         log.clone(),
         _ownership.clone(),
         catalog_binding,
+        #[cfg(test)]
+        None,
     )?;
     // Publish no control listener until native pending fences have been restored
     // by the accepted metadata owner and its strict Ready handshake completed.

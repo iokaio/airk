@@ -160,6 +160,25 @@ retains its charge until the actor settles it. A subsequent status read uses
 the same job ID. Keyed mutation callers reconcile an unknown reply with
 their original request key.
 
+Decision 89 phase 5 gives maintenance one exclusive turn with the original
+writable registry and catalog coordinator. The turn covers plan advancement,
+catalog and policy continuation, missing-source recovery and clean-break
+maintenance. The request actor keeps the 32-entry mailbox. During that turn
+it can answer an independent observation from the committed registry under
+the original reply deadline. A real database lock can still exhaust that
+deadline. Owner-private diagnostics record time in the queue and the budget
+remaining at dispatch and refusal.
+
+A saved observation checks the original registry namespace and service
+instance. For an active catalog it also checks the live gate clock. Store
+discards an observation if a concurrent commit changes its database view.
+Requests needing reconciliation retain their original place and identity.
+Mutations, native connection issues and fence-reconciling catalog receipts
+wait for the exclusive owner. A worker completion wakes the actor even when
+all 32 request slots are occupied. Recovery and checkpoint freezes fence
+admission. The service retains its ownership lease and pending-work charge
+until the maintenance turn settles, including during shutdown.
+
 ## Catalog source resolution
 
 A fresh Store observation for the exact source-change begin operation can
