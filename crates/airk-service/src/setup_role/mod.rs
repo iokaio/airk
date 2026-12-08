@@ -1305,6 +1305,8 @@ impl Setup {
         }
         if self.mode == Mode::Prepare && in_place::is_replacement(&self.operation) {
             in_place::verify_state(&self.state())?;
+            // The wrapper will replace the on-disk inventory during placement.
+            in_place::retain_prior_inventory(self)?;
         }
         if self.mode != Mode::Prepare
             && !plan::removes(self.operation.kind)
@@ -1393,9 +1395,15 @@ impl Setup {
 
     fn verify_placement(&mut self) -> Result<()> {
         let signatures = self.verify_payload()?;
+        let retired = if in_place::is_replacement(&self.operation) {
+            let removed = in_place::retire_prior_payload(self)?;
+            format!("; retired {removed} files from the original payload")
+        } else {
+            String::new()
+        };
         self.record(
             SetupPhase::Placed, "verified", format!(
-                "{} files match the payload inventory; the pair reports version {VERSION}; {signatures}",
+                "{} files match the payload inventory; the pair reports version {VERSION}; {signatures}{retired}",
                 self.inventory.files.len()
             ),
         )

@@ -60,7 +60,8 @@ registration points to the reviewed program folder.
 
 Upgrade and repair keep the existing program location, data, state, cache,
 logs and user integration settings. Setup drains the service under the
-replacement notice, verifies the placed pair and starts it again. Run
+replacement notice, verifies the placed pair, retires predecessor-only files
+that match the predecessor's sealed inventory, and starts the service again. Run
 `/VERYSILENT` without `/ACKNOWLEDGE-RESET` for a headless upgrade that keeps the
 indexes. The GUI shows the same plan on its review page.
 

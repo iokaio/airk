@@ -144,13 +144,15 @@ fn package(
     record: &InstallRecord,
     version: &str,
     image_contents: &[u8],
+    extra_files: &[(&str, &[u8])],
 ) -> Result<Vec<u8>> {
     let ctl = format!("airk {version}\n");
     let mut listed = serde_json::Map::new();
-    for (relative, bytes) in [
-        (&record.executables.airk.path, image_contents),
-        (&record.executables.airkctl.path, ctl.as_bytes()),
-    ] {
+    let executables = [
+        (record.executables.airk.path.as_str(), image_contents),
+        (record.executables.airkctl.path.as_str(), ctl.as_bytes()),
+    ];
+    for (relative, bytes) in executables.into_iter().chain(extra_files.iter().copied()) {
         let destination = folder.join(relative);
         airk_ipc::endpoint::prepare_root(destination.parent().context("payload parent")?)?;
         write(&destination, bytes)?;
@@ -207,13 +209,18 @@ fn new_receipt(operation: &SetupOperation) -> SetupReceipt {
     }
 }
 
-fn seed_installed(fixture: &Fixture, version: &str) -> Result<InstallationImage> {
+fn seed_installed(
+    fixture: &Fixture,
+    version: &str,
+    extra_files: &[(&str, &[u8])],
+) -> Result<InstallationImage> {
     let program = Path::new(&fixture.original.record.locations.program);
     let inventory_bytes = package(
         program,
         &fixture.original.record,
         version,
         b"original service",
+        extra_files,
     )?;
     let original_wrapper = program.with_file_name("original-wrapper");
     let mut operation = operation_for(fixture, OperationKind::Install, &inventory_bytes);
@@ -293,15 +300,26 @@ struct Journey {
 }
 
 impl Journey {
-    fn new(old_version: &str, kind: OperationKind) -> Result<Self> {
+    fn new(
+        old_version: &str,
+        kind: OperationKind,
+        original_files: &[(&str, &[u8])],
+        replacement_files: &[(&str, &[u8])],
+    ) -> Result<Self> {
         let fixture = fixture(false)?;
         let retained = seed_retained(&fixture)?;
-        let original =
-            seed_installed(&fixture, old_version).context("seed settled Inno fixture")?;
+        let original = seed_installed(&fixture, old_version, original_files)
+            .context("seed settled Inno fixture")?;
         let root = fixture.pointer.parent().unwrap().parent().unwrap();
         let payload = root.join("wrapper");
         airk_ipc::endpoint::prepare_root(&payload)?;
-        let inventory = package(&payload, &original.record, VERSION, b"replacement service")?;
+        let inventory = package(
+            &payload,
+            &original.record,
+            VERSION,
+            b"replacement service",
+            replacement_files,
+        )?;
         let operation = operation_for(&fixture, kind, &inventory);
         let request = payload.join("operation-request.json");
         write(&request, &canonical(&operation))?;
@@ -368,13 +386,24 @@ impl Journey {
 
     async fn finish(&self) -> Result<()> {
         let program = Path::new(&self.operation.locations.program);
-        for relative in [
-            self.original.record.executables.airk.path.as_str(),
-            self.original.record.executables.airkctl.path.as_str(),
-            INVENTORY_FILE,
-        ] {
-            let placed = fs::read(self.request.parent().unwrap().join(relative))?;
-            write(&program.join(relative), &placed)?;
+        let payload = self
+            .request
+            .parent()
+            .context("fixture payload root missing")?;
+        let inventory = files::read_inventory(
+            &payload.join(INVENTORY_FILE),
+            self.operation.payload_inventory_sha256,
+        )?;
+        for relative in inventory
+            .files
+            .keys()
+            .map(String::as_str)
+            .chain([INVENTORY_FILE])
+        {
+            let placed = fs::read(payload.join(relative))?;
+            let destination = program.join(relative);
+            airk_ipc::endpoint::prepare_root(destination.parent().context("payload parent")?)?;
+            write(&destination, &placed)?;
         }
         self.run(SetupMode::Complete).await?;
         self.run(SetupMode::SealInno).await?;
@@ -412,7 +441,7 @@ impl Journey {
 
 #[tokio::test]
 async fn same_version_repair_prepares_places_and_keeps_the_index() -> Result<()> {
-    let journey = Journey::new(VERSION, OperationKind::Repair)?;
+    let journey = Journey::new(VERSION, OperationKind::Repair, &[], &[])?;
     journey.prepare("repair").await?;
     journey.finish().await
 }
@@ -440,6 +469,7 @@ impl ReinstallJourney {
             &fixture.original.record,
             VERSION,
             b"fixture service",
+            &[],
         )?;
         let scope = scoped_platform(
             &fixture,
@@ -487,6 +517,7 @@ impl ReinstallJourney {
             &self.fixture.original.record,
             VERSION,
             b"fixture service",
+            &[],
         )?;
         write(&self.program().join("unins000.exe"), b"fixture uninstaller")?;
         write(
@@ -783,7 +814,7 @@ fn portable_package(journey: &ReinstallJourney, id: u8, start: bool) -> Result<S
     record.executables.airkctl.path = ctl.into();
     record.executables.airk.path = main.into();
     let program = journey.program().with_file_name(format!("portable-{id}"));
-    let inventory = package(&program, &record, VERSION, b"portable service")?;
+    let inventory = package(&program, &record, VERSION, b"portable service", &[])?;
     let mut operation = operation_for(&journey.fixture, OperationKind::Install, &inventory);
     operation.operation_id = Incarnation::from_bytes([id; 16]);
     operation.requested_by = "airkctl-portable".into();
@@ -1200,7 +1231,17 @@ async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
         return interrupted_wrapper(Path::new(&root));
     }
-    let journey = Journey::new("1.8.216", OperationKind::Upgrade)?;
+    let old_notice = "notices/dependencies/static-onnx-runtime/abseil_cpp/LICENSE-old.txt";
+    let shared_notice = "notices/dependencies/static-onnx-runtime/onnxruntime/LICENSE.txt";
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[
+            (old_notice, b"original notice"),
+            (shared_notice, b"shared notice"),
+        ],
+        &[(shared_notice, b"shared notice")],
+    )?;
     journey.prepare("upgrade").await?;
     let test = module_path!()
         .split_once("::")
@@ -1243,6 +1284,39 @@ async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()
             .with_file_name(format!("recovery-{}.txt", field.name()));
         assert_eq!(fs::read(projection)?, b"true");
     }
+    assert_eq!(fs::read(program.join(old_notice))?, b"original notice");
     journey.run(SetupMode::Prepare).await?;
-    journey.finish().await
+    journey.finish().await?;
+    assert!(!program.join(old_notice).try_exists()?);
+    assert_eq!(fs::read(program.join(shared_notice))?, b"shared notice");
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_place_upgrade_refuses_unlisted_notice_at_candidate_destination() -> Result<()> {
+    let relative = "notices/dependencies/static-onnx-runtime/abseil_cpp/LICENSE-new.txt";
+    let notice = b"candidate notice";
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[],
+        &[(relative, notice)],
+    )?;
+    let collision = Path::new(&journey.operation.locations.program).join(relative);
+    airk_ipc::endpoint::prepare_root(collision.parent().context("notice parent missing")?)?;
+    write(&collision, notice)?;
+
+    journey.run(SetupMode::Plan).await?;
+    let plan: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    let refusal = format!("in_place_payload_unverified: {relative} belongs to no verified payload");
+    assert_eq!(plan["blockers"], json!([refusal]));
+    let error = journey.run(SetupMode::Prepare).await.unwrap_err();
+    assert!(format!("{error:#}").contains(&refusal));
+    assert_eq!(fs::read(collision)?, notice);
+    assert_eq!(
+        files::read_installation()?.unwrap().pointer,
+        journey.original.pointer
+    );
+    journey.retained.assert_preserved()
 }

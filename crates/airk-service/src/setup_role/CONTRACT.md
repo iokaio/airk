@@ -182,8 +182,18 @@ A Windows Inno plan classifies a verified `airk-install-record/2` at the same
 five locations as `upgrade` for a newer release or `repair` for the installed
 release. It refuses an older candidate, a change of roots, or a reset request.
 The existing installation must have a verified pair, finalized Inno custody
-and a completed payload inventory. Existing candidate destinations must be
-regular private files that match the original approved inventory.
+and a completed payload inventory. Existing candidate destinations and
+predecessor-only payload files must be regular private files that match the
+original approved inventory. Other files do not authorize replacement or
+removal.
+
+Prepare saves the original inventory under the admitted operation in the
+private setup receipts before Inno can replace it. Completion verifies the
+candidate, reopens the saved inventory against the predecessor's settled
+receipt, and retires predecessor-only files inside the pinned program root.
+Each removal checks the original length and digest on the opened file.
+Missing files are allowed on resume. A changed file blocks completion and
+is preserved. Files shared with the candidate stay in its payload.
 
 Native setup checks the recorded `airk-state/1`, saved registry and catalog
 capabilities, and retained index formats using the store's read-only

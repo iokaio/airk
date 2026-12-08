@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission for a verified current-format Inno replacement in the same roots.
 use super::*;
-use airk_core::install_record::{IndexDeletion, OperationKind, setup_recovery::InstallationImage};
+use airk_core::install_record::{
+    IndexDeletion, OperationKind,
+    setup_recovery::{InstallationImage, active::Target},
+};
 use airk_installer::runtime_install::state_contract::release_version;
 use airk_store::service::registry::{catalog, checkpoint, runtime_contract};
+use std::{collections::HashSet, io::ErrorKind};
 
 pub(super) fn is_replacement(operation: &SetupOperation) -> bool {
     operation.requested_by == "inno"
@@ -93,7 +97,12 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
             && original.executables.airkctl == record.executables.airkctl.path,
         "in_place_payload_unverified: the original inventory names a different installed pair"
     );
-    for relative in setup.inventory.files.keys() {
+    let replaced = setup.inventory.files.keys();
+    let retired = original
+        .files
+        .keys()
+        .filter(|relative| !setup.inventory.files.contains_key(*relative));
+    for relative in replaced.chain(retired) {
         let path = plan::program_file(program, relative);
         for parent in path
             .ancestors()
@@ -105,7 +114,7 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
             }
         }
         match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),
             Ok(_) => {}
         }
@@ -119,4 +128,76 @@ pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Resul
         );
     }
     verify_state(Path::new(&installed.record.locations.state))
+}
+
+fn retained_prior_inventory(
+    setup: &Setup,
+) -> Result<(PayloadInventory, airk_process::directory::OpenedDirectory)> {
+    let owner = setup.owner.as_ref().context("setup owner missing")?;
+    let Target::Place { publication } = &owner.active.target else {
+        bail!("in-place replacement has no placement owner");
+    };
+    let prior = publication
+        .prior
+        .as_ref()
+        .context("in-place replacement has no predecessor")?;
+    ensure!(
+        prior.record.locations == setup.operation.locations,
+        "in_place_locations_mismatch: predecessor cleanup requires the original program root"
+    );
+    let pointer = files::pointer_path()?;
+    let digest = airk_ipc::install_reader::completed_inventory(&pointer, prior)?
+        .context("in_place_payload_unverified: the original Inno payload inventory has no completed setup proof")?;
+    let program = owner
+        .pinned_root("program")?
+        .context("program root not pinned")?;
+    let inventory = owner.prior_inventory(&program, digest)?;
+    Ok((inventory, program))
+}
+
+pub(super) fn retain_prior_inventory(setup: &Setup) -> Result<()> {
+    retained_prior_inventory(setup)?;
+    Ok(())
+}
+
+pub(super) fn retire_prior_payload(setup: &Setup) -> Result<usize> {
+    use effects::program_files::{Removal, remove};
+
+    let (prior, root) = retained_prior_inventory(setup)?;
+    let mut obsolete = prior
+        .files
+        .iter()
+        .filter(|(relative, _)| !setup.inventory.files.contains_key(*relative))
+        .peekable();
+    if obsolete.peek().is_none() {
+        return Ok(0);
+    }
+    let program = setup.program();
+    // Windows resolves different spellings and short names to the same file.
+    // Never retire a name that resolves to one of the verified placed files.
+    let placed = setup
+        .inventory
+        .files
+        .keys()
+        .map(|relative| plan::program_file(&program, relative).canonicalize())
+        .collect::<std::io::Result<HashSet<_>>>()?;
+    let mut removed = 0;
+    for (relative, entry) in obsolete {
+        match plan::program_file(&program, relative).canonicalize() {
+            Ok(path) if placed.contains(&path) => continue,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| format!("cannot resolve {relative}")),
+        }
+        match remove(&root, relative, entry.sha256, Some(entry.bytes))
+            .with_context(|| format!("in_place_payload_unverified: cannot retire {relative}"))?
+        {
+            Removal::Absent => {}
+            Removal::Removed => removed += 1,
+            Removal::Changed => {
+                bail!("in_place_payload_unverified: {relative} changed since installation")
+            }
+        }
+    }
+    Ok(removed)
 }

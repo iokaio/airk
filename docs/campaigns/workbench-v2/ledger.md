@@ -9996,3 +9996,89 @@ removed after verification on the Neo. The exact traced commands, outputs,
 model and signature checks, timings and cleanup receipt are under
 `~/airk-builds/wb-rehearsal-f17a06107/evidence/`. The retained packages
 are under `~/airk-builds/wb-rehearsal-f17a06107/src/artifacts/rehearsal-*/`.
+
+## 8 December 2026 — Retire obsolete files during Inno upgrades
+
+R1 refused the 1.8.221 CUDA to 1.8.222 CPU upgrade before placement
+with exit 7, `in_place_payload_unverified`. Native setup checked existing
+candidate paths against the current install's settled inventory. The
+1.8.221 inventory sealed 781 files and omitted 33 static ONNX Runtime
+notice files that the previous CPU installation had left in the program
+root. All 33 match the 1.8.220 packaging inventory in length and SHA-256.
+That inventory's digest,
+`cc2ebb3a97f2189240dad7d04cd1b52b10f79fc92a7a8b0b0fd9b31676995e90`,
+matches the settled 1.8.220 operation named by the 1.8.221 operation's prior
+I4 image. Both images name the same installation and program root.
+
+The worker recorded each path, byte count and hash in
+`temp/upgrade-notice-recovery-before.json` under the `wb-upgrade-verify`
+child worktree. Its digest is
+`c8e44a533ff0c03f06da418d0b93a49d30f62496a386800f491866adc074efc2`.
+Automatic approval review blocked the worker's deletion command before
+execution. The coordinator independently reverified the roster, owners and
+bytes against both inventories and removed those 33 files and 16 empty notice
+directories. The audit verified all 781 files against the 1.8.221 inventory
+(`e7798bed665f1c77292823130ca755b25b0c8c74ac542d5536534b43f48f9fb8`)
+and found only the 10 expected setup-owned files outside it. The coordinator's
+receipt is `temp/upgrade-notice-recovery-after.json`, SHA-256
+`be75a549ae911ca8e189a44b6b00e2b9ee7263af0cd51237112be4e091c9df54`.
+The service and the munarium data were outside this cleanup. The coordinator
+will rerun R1 with 1.8.223 after Grok's review and the candidate build.
+
+The forward fix saves the digest-verified original inventory under the
+admitted operation before Inno replaces it. After verifying the placed
+candidate, native setup reopens that inventory against the predecessor's
+settled receipt and removes only predecessor-only files with matching bytes
+through the pinned program root. The same operation can resume after partial
+placement or retirement. A foreign file at a candidate destination still
+blocks preparation, even if its bytes match the candidate. Version 1.8.223
+has no historical inventory input.
+
+The worker verified the shell, token owner and interactive Explorer as
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. Windows slot 1 uses the child worktree's own
+`target`, eight Cargo jobs, incremental compilation and isolated temporary
+directories. The C: volume had 687,606,882,304 free bytes before the cold
+build. This lane budgets up to 100 GiB above a 150 GiB free-space floor,
+including target output, the Cargo cache and child scratch. The worker owns
+the target and scratch through validation, with logs under
+`temp/upgrade-validation/`.
+
+The Windows checks passed workspace formatting, scoped warnings-denied
+`airk-service` Clippy, repository checks and whitespace. The Clippy build
+took 114 seconds. Its wrapper failed to append the final receipt line after
+the lint command completed successfully. Nextest compiled in 164 seconds and
+ran 491 cases in 59.928 seconds, with 1,173 filtered out. All 106 native setup
+cases and 359 runtime-install cases passed, including the interrupted upgrade
+with an obsolete notice and the plan and Prepare refusals for an unlisted
+notice at a candidate destination. Of 26 CLI integration cases, 22 passed
+and four stopped because their Windows fixtures require `test-i4-fixture`.
+
+The installer and setup Python selection passed 178 cases with six host
+skips. The Decision 50 modules passed 232 with 16 host skips, and all ten
+container input checks passed. The selections share four modules. Across
+the distinct modules there were 348 passes and 16 skips after a focused
+34-case rerun. The initial invocation needed the ignored `artifacts/`
+parent for the Windows shortcut fixture and `scripts/tests` on the import
+path for local test setup. Both prerequisites are accounted for in
+`python-fixtures.log`. The Windows checks used the verified Inno Setup
+6.7.1 compiler with SHA-256
+`eb6f4410c8db367a5f74127e8025ad2ccacc0afabbe783959d237df3050f97fb`.
+
+The four CLI fixture failures passed with `test-i4-fixture` and the
+matching local `airk` test client. Two same-build replacement journeys
+then stopped at the native self-test because the fixture service lacked
+`local-inference`. Both passed using that feature with the verified
+static CPU ONNX Runtime and pinned FP16 MiniLM inputs. Nextest ran the
+final two cases in 56.303 seconds with 20 filtered out. All six CLI
+upgrade and replacement cases passed across their applicable
+configurations. The positive upgrade fixture exercises native
+replacement and recovery with inert signed-image stand-ins.
+
+The run retained the exact commands, timing reports, three JUnit files
+and tested Rust hashes under `temp/upgrade-validation/`.
+`settled-audit.json` recorded human ownership for 28,828 outputs, no
+remaining writers and 665,724,125,184 free bytes on C:. Three disposable
+binary copies totaling 812,823,040 bytes were removed after matching them
+to retained originals. The failure diagnostics and warm target remain
+in the child worktree.
