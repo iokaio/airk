@@ -3,14 +3,14 @@ import type { JSX } from 'preact';
 import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
+import { searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
 import { searchCounts } from '../../ui/src/searchCounts';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
 import { observeBrowserScoring } from './api';
-import { nativeScoringStatus } from '../../vscode/src/scoringPresentation';
-import { orderSearchHits, scoredPassageNote, scoringMessage, scoringStatusLines } from '../../vscode/src/explorerSearch';
+import { nativeScoringStatus, searchScoreLabel } from '../../vscode/src/scoringPresentation';
+import { scoringMessage, scoringStatusLines } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
@@ -266,22 +266,13 @@ export function WorkbenchSearchScreen(props: {
     setViewer(undefined);
   }
 
-  const codeRanks = result?.scoredCodeIds && new Map(result.scoredCodeIds.map((key, index) => [key, index]));
-  const visibleCitations = result && (codeRanks && !ordinaryOrder
-    ? [...result.citations].sort((left, right) => (codeRanks.get(left.key) ?? codeRanks.size) - (codeRanks.get(right.key) ?? codeRanks.size))
-    : orderSearchHits(result.citations, result.scoring, ordinaryOrder));
+  const order = result && searchResultOrder(result.citations, row => row.key, result.scoring, result.scoredCodeIds, ordinaryOrder);
 
   function card(citation: SearchCitation) {
     const inContext = kept.Context.some(value => value.key === citation.key);
     const pinned = kept.Brief.some(value => value.key === citation.key);
     const found = result?.citations.find(value => value.key === citation.key);
-    const position = result && found ? result.citations.indexOf(found) + 1 : 0;
-    const ranked = !ordinaryOrder && result?.scoring?.state === 'scored'
-      ? codeRanks ? result.scoring.scored[codeRanks.get(citation.key) ?? -1]
-        : result.scoring.scored.find(row => row.ordinary_rank === position)
-      : undefined;
-    const score = ranked?.score;
-    const ordinaryRank = ranked?.ordinary_rank;
+    const ranked = order?.scores.get(citation.key);
     if (props.graphical && activity === 'Search') {
       const collected = props.chatItems?.find(row => row.key === retainedKey(citation) && !row.evidence.removed);
       const trigger = (event?: Event) => {
@@ -294,7 +285,7 @@ export function WorkbenchSearchScreen(props: {
           + (['moved', 'indexed_only', 'unchecked'].includes(citation.sourceState) ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''),
         excerpt: citation.excerpt || citation.text || citation.kind, collected: !!collected,
         disabled: !found || busy || viewer?.status === 'loading',
-        score: score === undefined ? undefined : 'Score ' + score.toFixed(2) + ' · ordinary rank ' + ordinaryRank + scoredPassageNote(ranked?.scored_passage_tokens),
+        score: ranked && searchScoreLabel(ranked, 2),
         open: (event?: Event) => { if (found) void open(found, trigger(event)); },
         context: (event?: Event) => {
           if (collected) {
@@ -311,7 +302,7 @@ export function WorkbenchSearchScreen(props: {
       <h3>{citation.title}</h3>
       <p class="wb-locator">{citation.indexName} · <code>{citation.relative}</code> · {citation.label}</p>
       <p class="wb-muted">{citation.kind}{citation.sourceState !== 'document' ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''}</p>
-      {score !== undefined && <p class="wb-muted">Score {score.toFixed(3)} · ordinary rank {ordinaryRank}{scoredPassageNote(ranked?.scored_passage_tokens)}</p>}
+      {ranked && <p class="wb-muted">{searchScoreLabel(ranked, 3)}</p>}
       {citation.text ? <pre>{citation.text}</pre> : null}
       <div class="wb-actions">
         {openCitation}
@@ -432,7 +423,7 @@ export function WorkbenchSearchScreen(props: {
       </details>}
       {localModel && !scoringStatus && <p role="status">Local scoring status is unavailable.</p>}
       {result?.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
-      {result?.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
+      {order?.canToggle && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
         onClick={() => setOrdinaryOrder(!ordinaryOrder)}>{ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}</button>}</div>;
   const queryInput = <input id="wb-query" placeholder="Search the index" ref={input} type="search" autocomplete="off" value={query}
             onInput={event => setQuery(event.currentTarget.value)} />;
@@ -441,7 +432,7 @@ export function WorkbenchSearchScreen(props: {
     {!props.graphical && activityNav}
     {activity === 'Search' ? <>
       {props.graphical ? workbench.SearchForm({
-        input: <>{queryLabel}{queryInput}</>, scored: result?.scoring?.state === 'scored' && !ordinaryOrder, busy,
+        input: <>{queryLabel}{queryInput}</>, scored: !!order?.scores.size, busy,
         submit: () => { void search(); },
       }) : <form class="wb-form" onSubmit={event => { event.preventDefault(); void search(); }}>
         {queryLabel}<div class="wb-search-input">{queryInput}
@@ -472,7 +463,7 @@ export function WorkbenchSearchScreen(props: {
     {activity === 'Search' && result ? <section aria-labelledby="wb-results">
       <h2 id="wb-results" class={props.graphical ? "wk-sr" : undefined}>Search results</h2>
       {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages}/> : null}
-      {visibleCitations?.length ? <ul class="wb-citations">{visibleCitations.map(card)}</ul> : <p>No cited locations were returned.</p>}
+      {order?.ordered.length ? <ul class="wb-citations">{order.ordered.map(card)}</ul> : <p>No cited locations were returned.</p>}
       {result.titleReads?.length ? <details><summary>Indexed source outlines</summary><pre>{JSON.stringify(result.titleReads,null,2)}</pre></details> : null}
       {result.native.length ? <details><summary>Complete native search responses</summary>
         <pre>{JSON.stringify(result.native, null, 2)}</pre>

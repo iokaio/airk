@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, RankedOrigin } from '../../../contracts-gen/i3';
+import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, RankedOrigin, ScoredSearchPosition, WorkbenchSearchScoring } from '../../../contracts-gen/i3';
 
 export const ROLE_GUIDES = [
   { role: 'Architect', question: 'Which behavior governs when the contract and implementation disagree?', query: 'Manuscript DOCX' },
@@ -126,6 +126,26 @@ export type SearchCoverage = {
   state: AgentCoverage;
   reasons: readonly string[];
 };
+// Code scores carry a verified location ID. Passage scores refer directly to
+// the ordinary native ranking. Both graphical hosts retain that original list.
+export function searchResultOrder<T>(rows: readonly T[], keyOf: (row: T) => string,
+  scoring: WorkbenchSearchScoring | undefined, codeIds: readonly string[] | undefined, ordinary: boolean) {
+  const original = { ordered: rows, scores: new Map<string, ScoredSearchPosition>(), canToggle: false };
+  if (scoring?.state !== 'scored' || !scoring.scored.length) return original;
+  if (codeIds ? codeIds.length !== scoring.scored.length : rows.length !== scoring.ordinary_count) return original;
+  const scores = new Map<string, ScoredSearchPosition>();
+  const byId = new Map(rows.map(row => [keyOf(row), row]));
+  const prefix: T[] = [];
+  for (const [offset, position] of scoring.scored.entries()) {
+    const row = codeIds ? byId.get(codeIds[offset]) : rows[position.ordinary_rank - 1];
+    if (row === undefined || scores.has(keyOf(row))) return original;
+    scores.set(keyOf(row), position);
+    prefix.push(row);
+  }
+  if (ordinary) return { ...original, canToggle: true };
+  return { ordered: [...prefix, ...rows.filter(row => !scores.has(keyOf(row)))], scores, canToggle: true };
+}
+
 export type SearchProjection = { citations: SearchCitation[]; coverage: SearchCoverage[]; partial: boolean };
 
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
@@ -172,6 +192,22 @@ function pointerTarget(body: Fields, pointer: string): unknown {
   // Only the fixed native pointer shapes below are passed here.
   return pointer.slice(1).split('/').reduce<unknown>((current, segment) => Array.isArray(current)
     ? current[Number(segment)] : fields(current)[segment], body);
+}
+
+// Find returns a result object, a first-use path with a line, or a test path.
+// Resolve only the emitted pointer into this member's own result.
+export function nativeCodeLocation(body: Fields, position: number, pointer: string, lines: LineRange) {
+  const match = new RegExp('^/members/' + position + '/result(?:/structuredContent)?/results/(?:0|[1-9][0-9]*)(?:/(first_uses|tests)/(?:0|[1-9][0-9]*))?$').exec(pointer);
+  if (!match) return undefined;
+  const target = pointerTarget(body, pointer), row = fields(target);
+  const supporting = match[1];
+  if (supporting === 'first_uses') {
+    const use = /^(.*):([1-9][0-9]*)$/.exec(string(target));
+    if (!use || Number(use[2]) !== lines.start || lines.start !== lines.end) return undefined;
+    return { row, path: use[1], role: 'First use' };
+  }
+  if (supporting === 'tests') return { row, path: string(target), role: 'Covering test' };
+  return { row, path: string(row.path), role: string(row.role) || 'Code' };
 }
 
 function lineLabel(lines: LineRange): string {
@@ -225,28 +261,25 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
     const nativeMember = fields(members[position]);
     for (const item of member.locations) {
       const location = fields(item), pointer = string(location.result_pointer);
-      const match = new RegExp('^/members/' + position + '/result(?:/structuredContent)?/results/(?:0|[1-9][0-9]*)(?:/(first_uses|tests)/(?:0|[1-9][0-9]*))?$').exec(pointer);
       const origin = fields(location.origin);
       const revision = indexedRevision(body, origin.publication_ref, position, index);
       const lines = range(location.indexed_range), liveRange = range(location.live_range);
       const sourceState = location.source_state as AgentLocation['source_state'];
-      const target = match ? pointerTarget(body, pointer) : undefined;
-      const row = fields(target), supporting = match?.[1];
-      const use = supporting === 'first_uses' ? /^(.*):([1-9][0-9]*)$/.exec(string(target)) : null;
-      const path = authorizedPath(origin, index, supporting === 'tests' ? target : supporting ? use?.[1] : row.path);
+      const native = lines && nativeCodeLocation(body, position, pointer, lines);
+      const path = native && authorizedPath(origin, index, native.path);
       if (!path || !revision || !lines || nativeMember.outcome !== 'complete' || nativeMember.is_error === true
           || !array(member.admitted_source_root_ids).includes(path.rootId)
           || !['current', 'moved', 'unchecked', 'indexed_only'].includes(sourceState)
           || (sourceState === 'current' && (liveRange?.start !== lines.start || liveRange.end !== lines.end))
           || (sourceState === 'moved' && !liveRange)
-          || (['unchecked', 'indexed_only'].includes(sourceState) && location.live_range != null)
-          || (use && (Number(use[2]) !== lines.start || lines.start !== lines.end))) {
+          || (['unchecked', 'indexed_only'].includes(sourceState) && location.live_range != null)) {
         invalid = true;
         continue;
       }
+      const row = native.row;
       citations.push(citationKey({ ...path, resultPointer: pointer, indexId: index.id, indexName: index.name, revision, range: lines, liveRange,
         title: string(row.name) || path.relative.split('/').at(-1)!, label: lineLabel(lines),
-        kind: supporting === 'tests' ? 'Covering test' : supporting ? 'First use' : string(row.role) || 'Code',
+        kind: native.role,
         sourceState, text: string(row.why) || string(row.signature) || undefined, excerpt: string(row.signature) || undefined }));
     }
     const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);

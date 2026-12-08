@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { nativeContextSelection } from '../scoringPresentation';
-import { publicationNotice } from './searchProjection';
+import { nativeCodeLocation, publicationNotice } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
@@ -134,19 +134,7 @@ export function editItem(state: ComposerState, id: string, action: 'remove' | 'r
     });
     return { ...state, items, preview: undefined, previewError: undefined };
 }
-export function resolvePointer(value: unknown, pointer: string): unknown {
-    if (!pointer.startsWith('/')) return undefined;
-    let current: unknown = value;
-    for (const encoded of pointer.slice(1).split('/')) {
-        const key = encoded.replaceAll('~1', '/').replaceAll('~0', '~');
-        if (Array.isArray(current) && /^\d+$/.test(key)) current = current[Number(key)];
-        else if (current && typeof current === 'object' && !Array.isArray(current) && Object.hasOwn(current, key)) current = (current as Record<string, unknown>)[key];
-        else return undefined;
-    }
-    return current;
-}
 const text = (value: unknown, fallback: string, maximum = 4096): string => typeof value === 'string' && value ? value.slice(0, maximum) : fallback;
-const line = (value: unknown, fallback: number): number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : fallback;
 const id = (generation: number, index: string, member: number, location: number): string => `${generation}-${index.slice(-12)}-${member}-${location}`;
 const publicationMembers = (payload: Record<string, unknown>): Record<string, unknown>[] => {
     const vector = object(payload.publication_vector);
@@ -173,24 +161,36 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
     const results: SearchLocation[] = [];
     for (const [memberIndex, member] of evidence.members.entries()) {
         const index = byId.get(member.index_id);
-        if (!index) continue;
+        const head = vectorMembers[memberIndex];
+        if (!index || head?.index_id !== member.index_id || publicationNotice(head)) continue;
+        const publication = object(head.publication);
+        const nativeMember = Array.isArray(payload.members) ? object(payload.members[memberIndex]) : {};
+        let invalid = false;
         for (const [locationIndex, location] of member.locations.entries()) {
-            const native = object(resolvePointer(payload, location.result_pointer));
-            const relative = indexedRelativePath(native.path);
-            if (!relative) continue;
-            const head = vectorMembers[memberIndex];
-            if (location.origin.publication_ref.member !== memberIndex || head?.index_id !== member.index_id || publicationNotice(head)) continue;
-            const publication = object(head.publication);
-            if (!publication.collection || typeof publication.collection !== 'string') continue;
-            const indexed = location.indexed_range;
-            const name = text(native.name, relative);
-            const start = line(native.line, indexed.start), end = line(object(native.range).end, indexed.end);
+            const hit = nativeCodeLocation(payload, memberIndex, location.result_pointer, location.indexed_range);
+            const relative = indexedRelativePath(hit?.path);
+            if (!hit || !relative || location.origin.index_id !== member.index_id
+                || location.origin.publication_ref.member !== memberIndex
+                || !member.admitted_source_root_ids.includes(location.origin.source_root_id)
+                || typeof publication.collection !== 'string' || !publication.collection
+                || nativeMember.is_error === true || (nativeMember.outcome !== undefined && nativeMember.outcome !== 'complete')) {
+                invalid = true;
+                continue;
+            }
+            const native = hit.row;
+            const name = text(native.name, relative.split('/').at(-1)!);
+            const {start, end} = location.indexed_range;
             results.push({ id: id(generation, member.index_id, memberIndex, locationIndex), generation, resultPointer: location.result_pointer, indexId: member.index_id, indexName: index.name, root: index.root, relative,
-                startLine: start, endLine: end, name, role: text(native.role, 'evidence', 128), text: text(native.why, text(native.signature, ''), 1024), sourceState: location.source_state, coverage: member.coverage,
+                startLine: start, endLine: end, name, role: text(hit.role, 'Code', 128), text: text(native.why, text(native.signature, ''), 1024), sourceState: location.source_state, coverage: member.coverage,
                 truncated: native.truncated === true,
                 ...(typeof native.content_hash === 'string' ? { contentHash: native.content_hash } : {}),
                 origin: { index_id: member.index_id, source_root_id: location.origin.source_root_id, project_ids: [...location.origin.project_ids], source_relative_path: location.origin.source_relative_path,
                     publication: publication as SearchLocation['origin']['publication'] } });
+        }
+        if (invalid) {
+            const row = coverage[memberIndex];
+            if (row.coverage === 'complete') row.coverage = 'partial';
+            row.reasons = [...row.reasons, 'unverified citation'];
         }
     }
     const query = text(object(object(payload.request)).query, prior?.query ?? '');

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { contextScoringLines } from '../scoringPresentation';
+import { contextScoringLines, searchScoreLabel } from '../scoringPresentation';
 import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { workbenchComponents, type Destination, type WorkbenchTab } from '../../../ui/src/workbench/shell';
@@ -10,7 +10,7 @@ import { confirmedContext, contextSentSummary, recordedActivity, useActivityView
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
 import { searchCounts } from '../../../ui/src/searchCounts';
-import { ROLE_GUIDES } from '../../../ui/src/workbench/search';
+import { ROLE_GUIDES, searchResultOrder } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
 import { evidenceText, type ContextItem } from '../../../ui/src/workbench/composeDraft';
@@ -23,7 +23,7 @@ const { Shell, Card, Source, Agent, badge } = workbenchComponents<ComponentChild
 const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord, PacketSummary } = roleSurfaceComponents<ComponentChildren>(element);
 const { ContextItems, Claims, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;
-export { agentDisplayName };
+export { agentDisplayName, searchScoreLabel };
 const leaf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 type Send = (message: Record<string, unknown>) => void;
 const commandScreens: Partial<Record<Destination, string>> = {
@@ -61,7 +61,11 @@ function EditorTurnActivity({activity, phase, summary, send}:{
     controls:<button class="wk-link" onClick={()=>send({type:'turn.activity'})}>Refresh</button>});
 }
 
-function Editor({ state, send }: { state: SearchState; send: Send }) {
+export function resultOrder(state: SearchState, ordinary: boolean) {
+  return searchResultOrder(state.results, row => row.id, state.codeScoring, state.scoredCodeIds, ordinary);
+}
+
+function Editor({ state, send, order }: { state: SearchState; send: Send; order: ReturnType<typeof resultOrder> }) {
   const [destination, navigate] = useState<Destination>('Search');
   const [tab, setTab] = useState<WorkbenchTab>('Conversation');
   const [role, setRole] = useState('');
@@ -181,7 +185,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     : destination === 'Briefs' ? Card('Pinned evidence',ContextItems(items.filter(row=>row.evidence.pinned),row=>send({type:'open',id:row.key}),rootName))
     : Card(guide ? ({QA:'QA · find what the retest must show',Developer:'Developer · find the code to change',Writer:'Writer · find what the guide may claim',Architect:'Architect · find the governing requirement'}[guide.role]) : 'Search the indexed project',
       <section class="wb-search">{SearchForm({input:<input aria-label="Search project indexes" type="search" autocomplete="off" placeholder="Search the index" value={term}
-        onInput={e=>setTerm(e.currentTarget.value)}/>,busy:state.busy,scored:state.codeScoring?.state==='scored',submit:()=>{if(!state.busy)search(term);}})}
+        onInput={e=>setTerm(e.currentTarget.value)}/>,busy:state.busy,scored:order.scores.size > 0,submit:()=>{if(!state.busy)search(term);}})}
         <details class="wk-search-options"><summary>Search options · scope and search tools</summary>
           {node ? <button type="button" onClick={()=>selectNode(undefined)}>Search the whole project</button> :
             <label>Search for <select value={searchKind} onChange={e=>chooseKind(e.currentTarget.value === 'code' ? 'code' : 'passages')}>
@@ -195,19 +199,21 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
         {state.scoringWithheld && !state.busy && <p>{state.scoringWithheld}</p>}
         {state.coverage.length>0 && <details><summary>Coverage by index</summary><ul>{state.coverage.map(row=><li key={row.indexId}>{row.name} · {row.coverage}{row.reasons.length?' · '+row.reasons.join(', '):''}</li>)}</ul>
           {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}</details>}
-        <Controls ids="missing scoringControl scoringProgress codeScoring"/>
-        <ul class="wb-citations wb-results" aria-label="Search results" tabindex={0}>{state.results.map(row=>{
+        <Controls ids="missing scoringControl scoringProgress codeScoring codeOrder"/>
+        <ul class="wb-citations wb-results" aria-label="Search results" tabindex={0}>{order.ordered.map(row=>{
+          const position = order.scores.get(row.id);
           const collected=state.context.includes(row.id);
           const extension=leaf(row.relative).split('.').at(-1)?.toUpperCase();
           return SearchResult({id:row.id,title:row.name,fileKind:extension ?? row.role,
             locator:row.indexName+' · '+row.origin.source_relative_path+' · '+(row.locator ?? ('Lines '+row.startLine+'–'+row.endLine)),
             excerpt:row.text||row.role,collected,disabled:state.busy,
+            score:position && searchScoreLabel(position, 2),
             open:()=>{inspectContext(undefined);send({type:'open',id:row.id,target:'source'});},
             context:()=>send({type:'context',id:row.id})});})}</ul>
         <Controls ids="searchReceipt"/>
         {!!state.titleReads?.length && <details><summary>Indexed source outlines</summary><pre>{JSON.stringify(state.titleReads,null,2)}</pre></details>}
         {state.initialized && !state.busy && !state.results.length && <p>No results for this search.</p>}
-        <details><summary>Result order and pin controls</summary><Controls ids="codeOrder results"/></details></section>);
+        <details><summary>Result order and pin controls</summary><Controls ids="results"/></details></section>);
   const current = packet ? OmissionRecord((c.preview?.receipt as {omissions?:unknown})?.omissions,items,rootName,
     row=>send({type:'composer.item',id:row.key,action:'restore'})) : destination === 'Conflicts' ? Source(activeClaim?.title ?? 'Select a supporting source',
     <p>{activeClaim ? 'Inspect the selected indexed passage, add it to context or pin it to the brief.' : 'Choose a cited passage to support the selected claim.'}</p>,
@@ -304,6 +310,6 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
   </>;
 }
 
-export function present(state:SearchState, send:Send) {
-  render(<Editor state={state} send={send}/>,lookup('editorShell'));
+export function present(state:SearchState, send:Send, order:ReturnType<typeof resultOrder>) {
+  render(<Editor state={state} send={send} order={order}/>,lookup('editorShell'));
 }

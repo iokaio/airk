@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { indexes, packet, project } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { createRequire } from 'node:module';
 import { browserAvailable, browserHarness } from '../../../ui/test/browserHarness.mjs';
 
@@ -8,15 +9,19 @@ const require = createRequire(import.meta.url);
 const { workbenchHtml } = require('../../out/workbench/webview.js');
 const { initialState } = require('../../out/workbench/model.js');
 
+async function loadShell(browser) {
+  const tag = '<script nonce="fixture">';
+  const html = workbenchHtml('fixture').replace(tag, tag+'window.acquireVsCodeApi=()=>({postMessage(){}});');
+  const { frameTree } = await browser.call('Page.getFrameTree');
+  await browser.call('Page.setDocumentContent',{frameId:frameTree.frame.id,html});
+}
+
 test('the shipped editor shell visibly discloses the frozen turn, blocked previews and project cutoffs',
   { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async () => {
     const browser = await browserHarness();
     try {
       await browser.call('Emulation.setDeviceMetricsOverride',{width:1680,height:1030,deviceScaleFactor:1,mobile:false});
-      const tag = '<script nonce="fixture">';
-      const html = workbenchHtml('fixture').replace(tag, tag+'window.acquireVsCodeApi=()=>({postMessage(){}});');
-      const { frameTree } = await browser.call('Page.getFrameTree');
-      await browser.call('Page.setDocumentContent',{frameId:frameTree.frame.id,html});
+      await loadShell(browser);
       const initial = initialState();
       const state = {...initial,tree:{binding:'fixture',label:'Project',nodes:[{id:'p',kind:'project',label:'Project',
         children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 root',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root'}]}],status:'Partial · continuation unavailable',partial:true}]}};
@@ -60,3 +65,62 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       assert.ok(await browser.evaluate('document.getElementById("send").disabled'));
     } finally { await browser.close(); }
   });
+
+test('shipped editor cards follow native scores across indexes and restore ordinary order from the same read',
+  { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async () => {
+    const browser = await browserHarness();
+    try {
+      await loadShell(browser);
+      const state = initialState();
+      const row = (id, name, indexId) => ({
+        id, name, indexId, indexName:indexId, relative:name+'.rs', role:'Evidence', sourceState:'current', coverage:'complete',
+        text:'Full '+name, startLine:1, endLine:1, origin:{index_id:indexId,source_relative_path:name+'.rs'},
+      });
+      const results = [row('a','Alpha','first'),row('b','Beta','second'),row('c','Gamma','first')];
+      const scored = {state:'scored',availability:'verified',profile_sha256:'09'.repeat(32),ordinary_count:3,eligible_count:3,
+        scored:[{ordinary_rank:2,score:0.9,scored_passage_tokens:30},{ordinary_rank:1,score:0.6}]};
+      for (const [generation, ids, expected] of [[1, undefined, ['Beta','Alpha','Gamma']], [2,['c','a'],['Gamma','Alpha','Beta']]]) {
+        const searchRead = {request:{arguments:{query:'combined'}}, response:{structuredContent:{members:[{index_id:'first'},{index_id:'second'}],
+          ranking:['a','b','c'],cursor:'retained'},_meta:{'airk.workbench.search-scoring/1':scored}}};
+        const next = {...state,generation,initialized:true,query:'combined',results,codeScoring:scored,scoredCodeIds:ids,searchRead};
+        await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'+JSON.stringify({type:'state',state:next})+'})); true');
+        await browser.observed('document.querySelectorAll(".wb-results .wk-result-title").length === 3');
+        const titles = () => browser.evaluate('[...document.querySelectorAll(".wb-results .wk-result-title")].map(el=>el.textContent)');
+        assert.deepEqual(await titles(), expected);
+        assert.match(await browser.evaluate('document.querySelector(".wb-results .wk-score").textContent'), /0[.]90.*ordinary rank 2.*30 tokens/);
+        assert.equal(await browser.evaluate('document.getElementById("codeOrder").hidden'),false);
+        await browser.evaluate('document.getElementById("codeOrder").click()');
+        assert.deepEqual(await titles(), ['Alpha','Beta','Gamma']);
+        assert.equal(await browser.evaluate('document.querySelectorAll(".wb-results .wk-score").length'),0);
+        await browser.evaluate('document.getElementById("codeOrder").click()');
+        assert.deepEqual(await titles(), expected);
+        const secondary = await browser.evaluate('document.querySelector("#results article p.meta").textContent');
+        assert.match(secondary,/ordinary rank 2.*30 tokens/);
+        assert.deepEqual(await browser.evaluate('JSON.parse(document.querySelector("#searchReceipt pre").textContent)'),searchRead);
+      }
+    } finally { await browser.close(); }
+  });
+
+test('editor keeps first-use and covering-test locations from both selected indexes', () => {
+  const {projectSearch} = require('../../out/workbench/model.js');
+  const source = packet('find_code', indexes.slice(0,2));
+  const before = structuredClone(source);
+  const view = projectSearch(source, indexes.slice(0,2), []);
+  assert.deepEqual(view.results.map(row=>[row.indexName,row.relative,row.role]), [
+    ['Exporter','src/csv.rs',source.members[0].result.structuredContent.results[0].role],
+    ['Exporter','src/csv.rs','First use'], ['Exporter','checks/test_csv_export.py','Covering test'],
+    ['Importer','tests/payout.rs',source.members[1].result.structuredContent.results[0].role],
+  ]);
+  assert.deepEqual(view.results.map(row=>row.origin.project_ids), [[project],[project],[project],[project]]);
+  assert.equal(view.results[1].startLine,88);
+  assert.equal(view.results[2].origin.publication.token,indexes[0].publication.token);
+  assert.deepEqual(source,before);
+  const crossed = structuredClone(source);
+  crossed.agent_evidence.members[0].locations[1].result_pointer = '/members/1/result/structuredContent/results/0/first_uses/0';
+  const partial = projectSearch(crossed,indexes.slice(0,2),[]);
+  assert.equal(partial.partial,true);
+  assert.equal(partial.coverage[0].coverage,'partial');
+  assert.ok(partial.coverage[0].reasons.includes('unverified citation'));
+  assert.equal(partial.coverage[1].coverage,'complete');
+  assert.equal(partial.results.length,3);
+});

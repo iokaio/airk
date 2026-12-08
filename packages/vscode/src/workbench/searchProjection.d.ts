@@ -2,6 +2,8 @@
 // build-explorer bundles the implementation in workbenchWebview/searchProjection.ts.
 import type { WorkbenchOwnerEvent, WorkbenchTurnSnapshot } from '../generated/i2';
 import type { ActivityProjection } from './contracts';
+export function nativeCodeLocation(body: Record<string, unknown>, position: number, pointer: string, lines: {start:number; end:number}):
+    { row: Record<string, unknown>; path: string; role: string } | undefined;
 export function publicationNotice(member: Record<string, unknown>): string | undefined;
 export interface OwnerTranscript {text:string;through:number;gap:boolean;turn?:WorkbenchTurnSnapshot;permissions:Extract<WorkbenchOwnerEvent,{kind:'permission_request'}>[]}
 export const emptyTranscript: OwnerTranscript;

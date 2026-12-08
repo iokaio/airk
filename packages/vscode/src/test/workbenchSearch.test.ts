@@ -239,7 +239,10 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     assert.deepEqual(searchArgs.index_ids, selectedScope.index_ids); assert.deepEqual(searchArgs.project_ids, selectedScope.project_ids); assert.equal(searchArgs.member_availability, 'report');
     assert.ok(!f.invocations[0].includes('--index') && !f.invocations[0].includes('--set'), 'search uses the exact WindowScope grant'); assert.ok(!JSON.stringify(f.invocations).match(/owner-stdio|agent|claude|codex|copilot/i), 'search starts no agent process');
     const state = f.posted.filter(value => value?.type === 'state').at(-1).state;
-    assert.equal(state.query, 'settlement date'); assert.deepEqual(state.results.map((row: any) => row.relative), ['src/probe.rs', 'src/probe.rs']);
+    assert.equal(state.query, 'settlement date'); assert.deepEqual(state.results.map((row: any) => [row.relative, row.startLine, row.indexId]), [
+        ['src/probe.rs',1,indexIds[0]], ['src/probe.rs',3,indexIds[0]],
+        ['src/probe.rs',2,indexIds[1]], ['src/probe.rs',3,indexIds[1]],
+    ]);
     assert.ok(state.missing.some((row: any) => row.name === 'payments'), 'unindexed fixture child remains explicit');
     owned.dispose();
 });
@@ -274,7 +277,7 @@ test('Workbench selection search reads the stored workspace scope without an act
         assert.deepEqual(JSON.parse(command[4]), { query: 'settlement date', limit: 32, max_bytes: 65536, detail: true,
             project_ids: [], member_availability: 'report', response_mode: 'full' });
         assert.equal(panel.snapshot().error, undefined);
-        assert.equal(panel.snapshot().results.length, 2);
+        assert.equal(panel.snapshot().results.length, 4);
     } finally { panel.dispose(); }
 });
 
@@ -343,7 +346,7 @@ test('Workbench projects scores onto exact original code rows and leaves its ord
     const payload = combinedPayload();
     const ordinary = projectSearch(payload, roots, []);
     const before = structuredClone(ordinary.results);
-    const [first, second] = ordinary.results;
+    const [first, , second] = ordinary.results;
     const ranked = { ...payload, ranking: [first, second].map(row => ({ index_id: row.indexId, result_pointer: row.resultPointer })) };
     const scoring = { state: 'scored', scope: selectedScope.selection, availability: 'unverified',
         profile_sha256: '09'.repeat(32), ordinary_count: 2, eligible_count: 2,
@@ -1336,14 +1339,14 @@ test('Workbench search under a stored workspace default binds scoring only to th
         assert.deepEqual(panel.snapshot().codeScoring, { state: 'ordinary', reason: 'timed_out', scope: openScope.selection });
         assert.equal(panel.snapshot().scoringWithheld, undefined);
         assert.equal(panel.snapshot().resultStale, undefined, 'an exactly bound read is current');
-        assert.equal(panel.snapshot().results.length, 2);
+        assert.equal(panel.snapshot().results.length, 4);
         assert.deepEqual(log, [['resolve', stored], ['send'], ['confirm', { state: 'workspace', ...scope }]], 'resolved before sending');
         // Revision race: resolved at 2, the reply was admitted at 1.
         resolvedRevision = 2;
         await panel.open('settlement date');
         unscored(/index library changed during the read/, 'revision race');
         assert.equal(panel.snapshot().resultStale, true, 'revision drift marks the ordinary results stale');
-        assert.equal(panel.snapshot().results.length, 2, 'the ordinary results still show');
+        assert.equal(panel.snapshot().results.length, 4, 'the ordinary results still show');
         resolvedRevision = 1;
         scoringScope = { ...openScope.selection, scope_identity: 'ef'.repeat(32) };
         await panel.open('settlement date');
@@ -1386,7 +1389,7 @@ test('an unscored Workbench Open reply is still marked stale after a catalog rev
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
     const settled = (stale: true | undefined, label: string) => {
         assert.equal(panel.snapshot().error, undefined, label);
-        assert.equal(panel.snapshot().results.length, 2, label + ': the ordinary results still show');
+        assert.equal(panel.snapshot().results.length, 4, label + ': the ordinary results still show');
         assert.equal(panel.snapshot().codeScoring, undefined, label);
         assert.equal(panel.snapshot().resultStale, stale, label);
     };

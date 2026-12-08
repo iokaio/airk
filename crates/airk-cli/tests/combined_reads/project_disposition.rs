@@ -249,6 +249,137 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
         "{refusal}"
     );
     assert!(!refusal.contains("The foreign evidence must not cross the narrowed export."));
+    retained_workspace_change(fixture, endpoint, project, &selection, &narrow, &owner).await
+}
+
+async fn retained_workspace_change(
+    fixture: &Fixture,
+    endpoint: &airk_core::service_http::EndpointDescriptor,
+    project: QueryProjectId,
+    selection: &Value,
+    narrow: &Value,
+    owner: &impl Fn(&Value, Value) -> Result<Value>,
+) -> Result<()> {
+    use airk_core::workbench_records::{Observation, TrailDraft, TrailEvent, transfer::Bundle};
+    use airk_service::workbench_records::{Lookup, RecordScope, WriteResult, bind};
+
+    let retained =
+        include_str!("../../../airk-core/tests/fixtures/workbench_records/trail-event-v6.jsonl");
+    let template = TrailEvent::decode(
+        retained
+            .lines()
+            .next()
+            .context("retained witness")?
+            .as_bytes(),
+    )?;
+    let index = fixture.indexes[1];
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([51; 16]));
+    let store = bind(&fixture.control)?;
+    let scope = RecordScope::new(index, [root]);
+    let Observation::WorkspaceChange(mut change) = template.event else {
+        anyhow::bail!("expected a retained workspace change")
+    };
+    // Place the retained observation at this fixture's admitted index, root and path.
+    change.source_root_id = root;
+    change.path = "api/policy.md".into();
+    let event = Observation::WorkspaceChange(change);
+    let id = template.id;
+    let saved = store.append(
+        &scope,
+        TrailDraft {
+            id,
+            index_id: index,
+            session_id: template.session_id,
+            turn_id: template.turn_id,
+            observed_at_ms: template.observed_at_ms,
+            witness: template.witness,
+            status: template.status,
+            publication: template.publication,
+            gaps: template.gaps,
+            event: event.clone(),
+        },
+    )?;
+    assert!(matches!(saved, WriteResult::Accepted(_)));
+    let Lookup::Found(reopened) = store.read_event(&scope, id)? else {
+        anyhow::bail!("stored workspace witness was unavailable")
+    };
+    assert_eq!(reopened.event, event);
+    let grant = surface_closure::browser(
+        fixture,
+        endpoint,
+        project,
+        "workbench.scope",
+        selection.clone(),
+    )
+    .await?;
+    let identity = &grant["selection"]["scope_identity"];
+    let preview = surface_closure::browser_read(
+        fixture,
+        endpoint,
+        project,
+        selection,
+        "workbench_records_preview",
+        &json!({"class":"activity","scope_identity":identity}),
+    )
+    .await?;
+    let rows = preview["items"]
+        .as_array()
+        .context("project activity preview")?;
+    let witness = rows
+        .iter()
+        .find(|r| r["id"] == json!(id))
+        .context("workspace change in project export preview")?;
+    let key = json!({"id":id,"index_id":index,"kind":"trail_event","class":"activity","snapshot":witness["snapshot"]});
+    let mut browser_request = key.clone();
+    browser_request["scope_identity"] = identity.clone();
+    let reply = surface_closure::browser_read(
+        fixture,
+        endpoint,
+        project,
+        selection,
+        "workbench_record_export",
+        &browser_request,
+    )
+    .await?;
+    let browser_bundle = Bundle::decode(
+        reply["bundle"]
+            .as_str()
+            .context("browser workspace witness bundle")?
+            .as_bytes(),
+    )?;
+    let output = fixture.owner.path().join("record-workspace-change.json");
+    owner(
+        selection,
+        json!({"operation":"export","classes":["activity"],"output":output,"record":key}),
+    )?;
+    let file_bundle = Bundle::decode(&std::fs::read(output)?)?;
+    assert_eq!(file_bundle.items().count(), 1);
+    let (item, _) = file_bundle.items().next().unwrap();
+    assert_eq!(
+        item.bytes()?,
+        browser_bundle
+            .items()
+            .next()
+            .context("browser exported witness")?
+            .0
+            .bytes()?
+    );
+    let wire: Value = serde_json::from_str(item.payload().get())?;
+    assert_eq!(wire["event"]["kind"], "workspace_change");
+    assert_eq!(wire["event"]["path"], "api/policy.md");
+    assert_eq!(wire["event"]["lines"], json!({"added":2,"removed":1}));
+    assert_eq!(wire["event"]["before_sha256"], "aa".repeat(32));
+    assert_eq!(wire["event"]["after_sha256"], "bb".repeat(32));
+    assert!(wire["event"]["root_scope"].is_string());
+    assert!(wire["event"].get("source_root_id").is_none());
+    let outside = owner(
+        narrow,
+        json!({"operation":"preview_export","class":"activity"}),
+    )?;
+    let rows = outside["items"]
+        .as_array()
+        .context("narrow activity preview")?;
+    assert!(rows.iter().all(|r| r["id"] != json!(id)));
     Ok(())
 }
 

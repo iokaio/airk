@@ -128,10 +128,15 @@ test('browser Workbench renders indexed passages while their optional outlines a
       const member = data.members[0].result.structuredContent;
       member.scope_observation.members[0].source_root_ids = [index.rootId];
       member.scope_observation.members[0].memberships = [{ project_id: project }];
+      const original = member.hits[0];
+      member.hits = ['First', 'Second', 'Third'].map(label => ({...original, text:query+' '+label}));
       data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
-      data.ranking = [{ index_id: index.id, result_pointer: '/members/0/result/structuredContent/hits/0',
-        origin: { index_id: index.id, project_ids: [project], source_root_id: index.rootId,
-          source_relative_path: sourcePath, publication_ref: { member: 0 } } }];
+      data.ranking = member.hits.map((_, offset) => ({ index_id:index.id, result_pointer:'/members/0/result/structuredContent/hits/'+offset,
+        origin:{index_id:index.id,project_ids:[project],source_root_id:index.rootId,
+          source_relative_path:sourcePath,publication_ref:{member:0}} }));
+      result.result._meta = {'airk.workbench.search-scoring/1':{state:'scored',scope:data.selection.selection,
+        availability:'verified',profile_sha256:'09'.repeat(32),ordinary_count:3,eligible_count:3,
+        scored:[{ordinary_rank:2,score:0.9,scored_passage_tokens:30},{ordinary_rank:1,score:0.6}]}};
       result.result.content = [{ type: 'text', text: JSON.stringify(data) }];
     } else if (tool === 'airk_outline') {
       requestedOutline.resolve(request);
@@ -164,6 +169,12 @@ test('browser Workbench renders indexed passages while their optional outlines a
 
   const results = 'document.querySelector(\'[aria-labelledby="wb-results"] .wb-citations\')';
   await browser.observed(results + '?.innerText.includes("src/csv.rs")');
+  const excerpts = () => browser.evaluate('[...'+results+'.querySelectorAll(".wk-result-excerpt")].map(el=>el.textContent)');
+  assert.deepEqual(await excerpts(), ['Second','First','Third'].map(label=>query+' '+label));
+  assert.match(await browser.evaluate(results+'.querySelector(".wk-score").textContent'), /0[.]90.*ordinary rank 2.*30 tokens/);
+  await browser.evaluate('[...document.querySelectorAll("button")].find(el=>el.textContent==="Show ordinary order").click()');
+  assert.deepEqual(await excerpts(), ['First','Second','Third'].map(label=>query+' '+label));
+  assert.equal(await browser.evaluate(results+'.querySelectorAll(".wk-score").length'),0);
   const outline = await requestedOutline.promise;
   assert.deepEqual(outline.selection.index_ids, [index.id]);
   assert.equal(outline.method.tools_call.arguments.origin_publication, index.publication.token);

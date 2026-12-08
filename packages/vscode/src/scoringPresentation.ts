@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { WorkbenchContextSelection, WorkbenchScoringStatus } from './generated/i3';
+import type { ScoredSearchPosition, WorkbenchContextSelection, WorkbenchScoringStatus } from './generated/i3';
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object'
     && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -117,6 +117,10 @@ export function scoringCoverageNotes(purpose: 'search' | 'screen_context', score
 }
 
 /** The per-result disclosure beside a score, or nothing when the whole passage was scored. */
+export function searchScoreLabel(position: ScoredSearchPosition, decimals: number): string {
+    return 'Score ' + position.score.toFixed(decimals) + ' · ordinary rank ' + position.ordinary_rank
+        + scoredPassageNote(position.scored_passage_tokens);
+}
 export function scoredPassageNote(tokens: number | null | undefined): string {
     return tokens == null ? '' : ' · scored on the first ' + tokens + ' tokens';
 }
