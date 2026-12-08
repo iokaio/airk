@@ -106,3 +106,9 @@ Cheap checks: `combined_reads::tests::context::`,
 `combined_frontend::answer::tests::`. These include exact byte boundaries,
 disabled-stage preservation, worst-stage roster sizing and retained unknown
 custody; they do not establish live transport or model qualification.
+
+## Decision 89 · Member publications
+
+An admitted combined member pins its selected service incarnation. Its first indexed read attaches the source policy and installed scope to one `CurrentRead`. Evidence lookup, rendering and source projection share that transaction. A later publication can commit while the member finishes. Each use checks reader liveness, including the source policy and scope revocation fences. A refused acquisition retains no transaction. The last accepted handler releases the request reader and the service object when it settles.
+
+Find and Related apply this rule to their origin check, evidence and source projection. Read Document verifies the saved file and checks the current head again before delivery, as required by its stale-document contract. A resumed combined cursor checks the publications of exhausted members as well as the members it will query. Each member's token identifies its own publication.

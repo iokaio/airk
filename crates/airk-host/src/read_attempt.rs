@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native read budget conversion samples monotonic clocks conservatively.
+pub mod member;
 use airk_core::{
     identity::Incarnation,
     read_attempt::{MAX_READ_BUDGET, ReadAttemptBudget, ReadClock},
@@ -266,6 +267,142 @@ mod lexical_repair_tests {
                 fingerprint: Sha256Digest::from_bytes([7; 32]),
             },
         }
+    }
+
+    #[test]
+    fn member_capture_only_returns_metadata_from_the_accepted_live_submission() -> Result<()> {
+        use airk_mcp::read_attempt::MemberReadCapture;
+        let expected = consumer();
+        let channel = member::RedeemedChannel::from_token(Sha256Digest::from_bytes([81; 32]));
+        let other_channel = member::RedeemedChannel::from_token(Sha256Digest::from_bytes([82; 32]));
+        let capture = MemberReadCapture::new(
+            expected.scope.index_id,
+            expected.worker.project,
+            expected.scope.fingerprint,
+            false,
+        );
+        let context = ReadAttemptContext::for_transport(Default::default())
+            .with_member_capture(capture.clone());
+        let wire = encode(&context, Incarnation::from_bytes([24; 16]))?;
+        let offer = member::offer(
+            &context,
+            wire,
+            channel,
+            expected.worker,
+            expected.scope,
+            "airk_file_info",
+        )?
+        .unwrap();
+        offer.deliver();
+        assert!(!capture.has_local_delivery());
+        assert!(
+            member::claim(
+                wire,
+                other_channel,
+                expected.worker,
+                expected.scope,
+                "airk_file_info"
+            )
+            .is_none()
+        );
+        let mut foreign = expected.scope;
+        foreign.lease_generation += 1;
+        assert!(member::claim(wire, channel, expected.worker, foreign, "airk_file_info").is_none());
+        assert!(
+            member::claim(
+                wire,
+                channel,
+                expected.worker,
+                expected.scope,
+                "airk_search"
+            )
+            .is_none()
+        );
+        let stale = ReadAttemptBudget {
+            remaining_ns: wire.remaining_ns - 1,
+            ..wire
+        };
+        assert!(
+            member::claim(
+                stale,
+                channel,
+                expected.worker,
+                expected.scope,
+                "airk_file_info"
+            )
+            .is_none()
+        );
+        let submitted = member::claim(
+            wire,
+            channel,
+            expected.worker,
+            expected.scope,
+            "airk_file_info",
+        )
+        .unwrap();
+        assert!(!Arc::ptr_eq(&submitted, &capture));
+        assert!(
+            member::claim(
+                wire,
+                channel,
+                expected.worker,
+                expected.scope,
+                "airk_file_info"
+            )
+            .is_none()
+        );
+        offer.deliver();
+        assert!(capture.has_local_delivery());
+
+        let canceled = capture.submission();
+        let context = ReadAttemptContext::for_transport(Default::default())
+            .with_member_capture(canceled.clone());
+        let offer = member::offer(
+            &context,
+            wire,
+            channel,
+            expected.worker,
+            expected.scope,
+            "airk_file_info",
+        )?
+        .unwrap();
+        context.cancellation().cancel();
+        assert!(
+            member::claim(
+                wire,
+                channel,
+                expected.worker,
+                expected.scope,
+                "airk_file_info"
+            )
+            .is_none()
+        );
+        offer.deliver();
+        assert!(!canceled.has_local_delivery());
+        let stopped = capture.submission();
+        let context = ReadAttemptContext::for_transport(Default::default())
+            .with_member_capture(stopped.clone());
+        let offer = member::offer(
+            &context,
+            wire,
+            channel,
+            expected.worker,
+            expected.scope,
+            "airk_file_info",
+        )?
+        .unwrap();
+        let _accepted = member::claim(
+            wire,
+            channel,
+            expected.worker,
+            expected.scope,
+            "airk_file_info",
+        )
+        .unwrap();
+        context.cancellation().cancel();
+        offer.deliver();
+        assert!(!stopped.has_local_delivery());
+        Ok(())
     }
 
     #[test]

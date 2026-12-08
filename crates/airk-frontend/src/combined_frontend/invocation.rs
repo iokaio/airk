@@ -230,10 +230,7 @@ impl<S: Session> Backend<S> {
     ) -> Result<Value> {
         let deadline = admission.context.deadline();
         match native {
-            "airk_query_scope" => {
-                self.discover(args, selected, before, deadline, now_ms)
-                    .await
-            }
+            "airk_query_scope" => self.discover(args, before, deadline, now_ms).await,
             "airk_parse" => {
                 self.parse(
                     args,
@@ -249,10 +246,7 @@ impl<S: Session> Backend<S> {
                 self.verify_projection(args, selected, before, admission.context)
                     .await
             }
-            _ => {
-                self.execute_read(native, args, selected, before, admission)
-                    .await
-            }
+            _ => self.execute_read(native, args, before, admission).await,
         }
     }
 }

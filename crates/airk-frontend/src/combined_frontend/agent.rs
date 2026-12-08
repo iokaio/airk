@@ -32,7 +32,6 @@ impl<S: Session> Backend<S> {
         &self,
         tool: &str,
         mut args: Map<String, Value>,
-        selected: &QuerySelection,
         before: Snapshot<S::Authority, S::Child>,
         admission: ReadAdmission,
     ) -> Result<Value> {
@@ -145,12 +144,10 @@ impl<S: Session> Backend<S> {
         {
             return Ok(origin_required());
         }
-        let after = self.selection.snapshot(&self.control, selected).await?;
-        ensure!(before.identity == after.identity, ScopeReadRefused);
         let request = CompositionRequest {
             selection: before.resolved,
             budgets,
-            authority: before.identity,
+            authority: before.delivery.identity,
             observed_from_unix_ms: started,
             observed_to_unix_ms: now_ms().max(started),
             index_names: before
@@ -163,13 +160,8 @@ impl<S: Session> Backend<S> {
             &request, operation, inputs,
         )?)?);
         check_public_reply(&result)?;
-        self.finalize(
-            selected,
-            before.identity,
-            result,
-            admission.context.deadline(),
-        )
-        .await
+        self.finalize(&before.delivery, result, admission.context.deadline())
+            .await
     }
 
     async fn read_agent_member(

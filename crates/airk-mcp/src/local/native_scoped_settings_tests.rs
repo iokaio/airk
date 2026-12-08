@@ -60,6 +60,60 @@ fn authority(kernel: &Kernel, prefix: &str) -> Result<SelectionReadAuthority> {
     })
 }
 
+#[tokio::test]
+async fn scoped_file_read_returns_its_publication_and_sources_before_owner_release() -> Result<()> {
+    use crate::read_attempt::{MemberReadCapture, ReadAttemptContext};
+    let (_root, kernel) = fixture()?;
+    let grant = authority(&kernel, "public")?;
+    let fingerprint = grant.fingerprint()?;
+    let capture = MemberReadCapture::new(grant.index_id, grant.backing, fingerprint, true);
+    let mut owner = LocalTools::new(kernel.clone()).await?;
+    let mut selected = owner.selection_session(grant.clone()).await?;
+    let context =
+        ReadAttemptContext::for_transport(Default::default()).with_member_capture(capture.clone());
+    let result = selected
+        .call_with_read_context(
+            "airk_file_info".into(),
+            json!({"path":"public/a.rs","response_mode":"full"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            context,
+        )
+        .await?;
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+    let body: Value = serde_json::from_str(&result.content[0].as_text().unwrap().text)?;
+    let observed = capture
+        .projection()
+        .expect("metadata captured by the admitted router")
+        .as_ref()
+        .unwrap();
+    assert_eq!(observed.scope_fingerprint, fingerprint);
+    assert_eq!(observed.sources.len(), 1);
+    assert_eq!(
+        observed.sources[0].source_root_id,
+        grant.sources[0].source_root_id
+    );
+    assert_eq!(
+        observed.sources[0].original_root,
+        grant.sources[0].original_root
+    );
+    assert!(observed.sources[0].primary && observed.sources[0].aliases.is_empty());
+    assert_eq!(
+        json!(observed.publication.token),
+        body["read"]["publication"]["token"]
+    );
+    std::fs::write(kernel.root().join("public/a.rs"), "pub struct Second;\n")?;
+    kernel.index()?;
+    assert_ne!(
+        kernel.status_summary()?["publication"]["token"],
+        json!(observed.publication.token)
+    );
+    selected.close().await?;
+    owner.close().await?;
+    Ok(())
+}
+
 async fn settings(
     tools: &LocalTools,
     project: airk_core::service::ProjectBinding,

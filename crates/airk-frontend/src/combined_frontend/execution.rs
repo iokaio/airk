@@ -127,120 +127,89 @@ impl<S: Session> Backend<S> {
             child_args.retain(|key, _| !key.starts_with("verification"));
             child_args.insert("verification".into(), json!("off"));
         }
-        // Change-log entry 67: a publication that replaces the member's
-        // evidence publication under the same authority is read again when
-        // the member's work was read-only, at most
-        // `MEMBER_PUBLICATION_ATTEMPTS` times.
-        let mut attempts = 0;
-        let (mut result, published_sources) = loop {
-            attempts += 1;
-            let remaining = Duration::from_millis(budgets.deadline_ms)
-                .saturating_sub(started.elapsed())
-                .min(Duration::from_millis(allocation.deadline_ms));
-            let mut result = observe_member(
-                remaining,
-                child.call_with_read_context(
-                    plan.tool.into(),
-                    child_args.clone(),
-                    plan.capacity,
-                    context.narrowed(Instant::now() + remaining),
-                ),
-                &self.selection.requested(),
+        let fingerprint = member.authority.member_fingerprint()?;
+        let remaining = Duration::from_millis(budgets.deadline_ms)
+            .saturating_sub(started.elapsed())
+            .min(Duration::from_millis(allocation.deadline_ms));
+        let capture = airk_mcp::read_attempt::MemberReadCapture::new(
+            member.index.id,
+            member.index.backing.binding,
+            fingerprint,
+            plan.origin.is_some(),
+        );
+        let mut result = observe_member(
+            remaining,
+            child.call_with_read_context(
+                plan.tool.into(),
+                child_args,
+                plan.capacity,
+                context
+                    .narrowed(Instant::now() + remaining)
+                    .with_member_capture(capture.clone()),
+            ),
+            &self.selection.requested(),
+        )
+        .await;
+        if let Some(expected) = plan.origin {
+            let body = canonical_body(&result);
+            let actual = publication_token(&body).map(str::to_owned);
+            if actual.as_deref() != Some(expected) {
+                result = failure(
+                    "origin_publication_expired",
+                    Some(true),
+                    &self.selection.requested(),
+                );
+            }
+        }
+        if let Some(continuation) = plan.continuation {
+            let body = canonical_body(&result);
+            if publication_token(&body).is_none_or(|token| {
+                continuation
+                    .validate_publication(member.index.id, token)
+                    .is_err()
+            }) {
+                return Ok(MemberRead::Stop(failure(
+                    "combined_cursor_expired",
+                    Some(true),
+                    &self.selection.requested(),
+                )));
+            }
+        }
+        let mut published_sources = Vec::new();
+        let body = canonical_body(&result);
+        if !result_failed(&result)
+            && airk_core::combined_reads::member_requires_source_projection(
+                &body,
+                plan.origin.is_some(),
             )
-            .await;
-            if let Some(expected) = plan.origin {
-                let body = canonical_body(&result);
-                let actual = publication_token(&body).map(str::to_owned);
-                if actual.as_deref() != Some(expected) {
-                    result = failure(
-                        "origin_publication_expired",
-                        Some(true),
-                        &self.selection.requested(),
-                    );
-                }
-            }
-            if let Some(continuation) = plan.continuation {
-                let body = canonical_body(&result);
-                if publication_token(&body).is_none_or(|token| {
-                    continuation
-                        .validate_publication(member.index.id, token)
-                        .is_err()
-                }) {
-                    return Ok(MemberRead::Stop(failure(
-                        "combined_cursor_expired",
-                        Some(true),
-                        &self.selection.requested(),
-                    )));
-                }
-            }
-            let mut published_sources = Vec::new();
-            let mut moved = false;
-            if !result_failed(&result)
-                && (plan.origin.is_some()
-                    || !airk_core::verification::ReferenceInventory::collect(&canonical_body(
-                        &result,
-                    ))
-                    .references
-                    .is_empty())
-            {
-                let body = canonical_body(&result);
-                let expected = publication_token(&body)
-                    .context("member evidence publication required")?
-                    .parse()?;
-                let remaining =
-                    Duration::from_millis(budgets.deadline_ms).saturating_sub(started.elapsed());
-                let projection = if let Some(projection) = plan.resume_status.get(&member.index.id)
+        {
+            let expected = publication_token(&body)
+                .context("member evidence publication required")?
+                .parse()?;
+            let observation = capture.delivered_projection();
+            match observation {
+                Some(Ok(projection))
+                    if projection.validate().is_ok()
+                        && projection.publication.token == expected
+                        && projection.scope_fingerprint == fingerprint =>
                 {
-                    Ok(Ok(projection.clone()))
-                } else {
-                    tokio::time::timeout(
-                        remaining,
-                        child.call_native_with_context(
-                            airk_core::native_reads::NativeRead::SourceProjection {
-                                publication: expected,
-                            },
-                            context.narrowed(Instant::now() + remaining),
-                        ),
-                    )
-                    .await
-                };
-                match projection {
-                    Ok(Ok(projection)) => {
-                        match serde_json::from_value::<
-                            airk_core::scoped_reads::ScopedSourceProjection,
-                        >(canonical_body(&projection))
-                        {
-                            Ok(projection)
-                                if projection.validate().is_ok()
-                                    && projection.publication.token == expected
-                                    && projection.scope_fingerprint
-                                        == member.authority.member_fingerprint()? =>
-                            {
-                                published_sources = projection
-                                    .sources
-                                    .into_iter()
-                                    .map(|source| airk_kernel::combined_reads::MemberSource {
-                                        source_root_id: source.source_root_id,
-                                        original_root: source.original_root,
-                                        primary: source.primary,
-                                        aliases: source.aliases,
-                                    })
-                                    .collect();
-                            }
-                            _ if projection_publication_moved(&projection) => moved = true,
-                            _ => result = source_projection_failure(&result, Some(projection)),
-                        }
-                    }
-                    _ => result = source_projection_failure(&result, None),
+                    published_sources = projection
+                        .sources
+                        .iter()
+                        .map(|source| airk_kernel::combined_reads::MemberSource {
+                            source_root_id: source.source_root_id,
+                            original_root: source.original_root.clone(),
+                            primary: source.primary,
+                            aliases: source.aliases.clone(),
+                        })
+                        .collect();
                 }
+                Some(Err(observation)) => {
+                    result = source_projection_failure(&result, Some(observation.clone()))
+                }
+                _ => result = source_projection_failure(&result, None),
             }
-            if !moved {
-                break (result, published_sources);
-            }
-            if attempts >= MEMBER_PUBLICATION_ATTEMPTS {
-                break (publication_busy_failure(&result), Vec::new());
-            }
-        };
+        }
         if plan.enabled && plan.verification_budget.is_some() && !result_failed(&result) {
             let projection = canonical_body(&result);
             let controls = airk_core::verification::VerificationControls {
@@ -334,20 +303,17 @@ impl<S: Session> Backend<S> {
         &self,
         tool: &str,
         mut args: Map<String, Value>,
-        selected: &QuerySelection,
         before: Snapshot<S::Authority, S::Child>,
         admission: ReadAdmission,
     ) -> Result<Value> {
         if tool == airk_core::agent_assist::document::NATIVE_TOOL {
             return self
-                .execute_document(args, selected, before, &admission.context)
+                .execute_document(args, before, &admission.context)
                 .await;
         }
         if airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(tool).is_some()
         {
-            return self
-                .execute_agent_code(tool, args, selected, before, admission)
-                .await;
+            return self.execute_agent_code(tool, args, before, admission).await;
         }
         let ReadAdmission {
             remaining_deadline_ms,
@@ -677,14 +643,14 @@ impl<S: Session> Backend<S> {
                 }
             }
         }
-        let after = self.selection.snapshot(&self.control, selected).await?;
-        ensure!(before.identity == after.identity, ScopeReadRefused);
         if node_search
             && let Some(input) = results.first()
             && input.is_error
             && input.result.pointer("/error/code").and_then(Value::as_str)
                 == Some("scoped_read_unavailable")
         {
+            delivery::check_delivery_scope(&self.control, &before.delivery, context.deadline())
+                .await?;
             return Ok(failure(
                 "scoped_read_unavailable",
                 Some(false),
@@ -699,7 +665,7 @@ impl<S: Session> Backend<S> {
         let request = CompositionRequest {
             selection: before.resolved,
             budgets,
-            authority: before.identity,
+            authority: before.delivery.identity,
             observed_from_unix_ms,
             observed_to_unix_ms: now_ms().max(observed_to_unix_ms),
             index_names,
@@ -760,8 +726,7 @@ impl<S: Session> Backend<S> {
         let result = json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":response.error.is_some() || verification_failed});
         check_public_reply(&result)?;
         self.finalize(
-            selected,
-            before.identity,
+            &before.delivery,
             result,
             started + Duration::from_millis(budgets.deadline_ms),
         )

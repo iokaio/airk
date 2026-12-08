@@ -471,6 +471,7 @@ impl Kernel {
         // reader. The write phase holds only its own replacement and writer
         // leases after Collection releases its shared selection.
         selected.service_selection = None;
+        selected.request_publication = None;
         let capsule = if let Some(collection) = &self.service_collection {
             collection.with_selected_writer(|store, writer| {
                 selected.store = self.inherit_shared_models(store.clone())?;

@@ -2,11 +2,31 @@
 //! Verify the observed scope and attach its native delivery receipt.
 use super::*;
 
-/// The in-process final delivery of a selection or open read: the catalog
-/// path's `validate_delivery` (the same snapshot, still authorized at exactly
-/// the selection's revision), then the gate's receipt under the live nonce.
-pub(super) async fn deliver_in_process<S: Session>(
-    session: &S,
+/// Recheck the admitted revision, pending fence and every applied policy.
+pub(super) async fn check_delivery_scope(
+    control: &Path,
+    scope: &DeliveryScope,
+    deadline: Instant,
+) -> Result<()> {
+    let root = control.to_path_buf();
+    let scope = scope.clone();
+    tokio::time::timeout_at(
+        deadline.into(),
+        tokio::task::spawn_blocking(move || {
+            let until = deadline.min(Instant::now() + Duration::from_secs(2));
+            let mut registry = ServiceRegistry::open_saved_before(&root, Some(until))?;
+            airk_catalog_control::catalog_authority::CatalogReadPlan::new(
+                &mut registry,
+                scope.namespace,
+                scope.selection,
+            )
+            .check_delivery(&scope.policies)
+        }),
+    )
+    .await??
+}
+
+pub(super) async fn deliver_in_process(
     control: &Path,
     selection_ref: &SelectionScopeRef,
     namespace: Incarnation,
@@ -14,21 +34,17 @@ pub(super) async fn deliver_in_process<S: Session>(
     delivery: Delivery<'_>,
 ) -> Result<CombinedDeliveryReceipt> {
     let Delivery {
-        selected,
-        scope_identity,
+        scope,
         result_digest,
         deadline,
     } = delivery;
-    let current = tokio::time::timeout_at(
-        tokio::time::Instant::from_std(deadline),
-        session.snapshot(control, selected),
-    )
-    .await??;
-    let revision = selection_ref.catalog_revision;
     ensure!(
-        current.identity == scope_identity && current.revision == revision,
+        scope.selection == *selection_ref && scope.namespace == namespace,
         ScopeReadRefused
     );
+    check_delivery_scope(control, scope, deadline).await?;
+    let scope_identity = scope.identity;
+    let revision = selection_ref.catalog_revision;
     let receipt = issue(selection_ref, scope_identity, result_digest)?;
     ensure!(
         receipt.schema == 1
@@ -45,25 +61,17 @@ pub(super) async fn deliver_in_process<S: Session>(
 impl<S: Session> Backend<S> {
     pub(super) async fn finalize(
         &self,
-        selected: &QuerySelection,
-        scope_identity: Sha256Digest,
+        scope: &DeliveryScope,
         result: Value,
         deadline: Instant,
     ) -> Result<Value> {
-        self.finalize_budget(
-            selected,
-            scope_identity,
-            result,
-            deadline,
-            ReplyBudget::Read,
-        )
-        .await
+        self.finalize_budget(scope, result, deadline, ReplyBudget::Read)
+            .await
     }
 
     pub(super) async fn finalize_budget(
         &self,
-        selected: &QuerySelection,
-        scope_identity: Sha256Digest,
+        scope: &DeliveryScope,
         result: Value,
         deadline: Instant,
         budget: ReplyBudget,
@@ -87,8 +95,7 @@ impl<S: Session> Backend<S> {
                 &self.control,
                 &self.service_instance,
                 Delivery {
-                    selected,
-                    scope_identity,
+                    scope,
                     result_digest,
                     deadline,
                 },

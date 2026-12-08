@@ -58,6 +58,10 @@ pub(crate) fn envelope(read: &CurrentRead) -> Result<RevisionEnvelope> {
     ))
 }
 
+/// One admitted member call owns the transaction until its last handler clone settles.
+#[derive(Default)]
+pub(crate) struct RequestPublication(std::sync::Mutex<Option<Arc<CurrentRead>>>);
+
 struct SearchPresentation<'a> {
     node: &'a airk_core::SearchNodeFilter,
     navigation: bool,
@@ -149,7 +153,42 @@ impl Kernel {
         self.store.current_scope(&self.root_id(), &self.collection)
     }
 
+    /// Bind nested reads and response rendering to this scoped call's first publication.
+    /// Live-only operations and refused acquisitions keep no transaction.
+    pub fn for_scoped_read_request(&self) -> Result<Self> {
+        ensure!(
+            self.scoped_read_fingerprint()?.is_some(),
+            airk_core::scoped_reads::ScopeReadRefused
+        );
+        let mut request = if self.service_collection.is_some() && self.service_selection.is_none() {
+            self.refresh_service_snapshot()?
+        } else {
+            self.clone()
+        };
+        request
+            .request_publication
+            .get_or_insert_with(Default::default);
+        Ok(request)
+    }
+
     pub(crate) fn current_reader(&self) -> Result<Arc<CurrentRead>> {
+        let Some(publication) = &self.request_publication else {
+            return self.open_current_reader();
+        };
+        let mut pinned = publication
+            .0
+            .lock()
+            .map_err(|_| airk_core::scoped_reads::ScopeReadRefused)?;
+        if let Some(reader) = pinned.as_ref() {
+            reader.token()?;
+            return Ok(reader.clone());
+        }
+        let reader = self.open_current_reader()?;
+        *pinned = Some(reader.clone());
+        Ok(reader)
+    }
+
+    pub(crate) fn open_current_reader(&self) -> Result<Arc<CurrentRead>> {
         self.store.require_current_runtime_format()?;
         let scope = self
             .current_scope()?

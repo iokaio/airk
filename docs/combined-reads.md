@@ -28,6 +28,12 @@ memberships that permit that source. Identical paths or bytes in distinct indexe
 remain separate origins. File-specific follow-ups select one originating index;
 an ambiguous path does not select an arbitrary member.
 
+A member reads its indexed evidence and published source aliases from one scoped
+reader. A new generation may commit while that reader is in use. The reply carries
+the generation that supplied the evidence. Each member has its own publication
+token. Saved-source verification observes the file separately, and resuming a
+cursor checks every stored member token against the current publications.
+
 Composition starts with fan-out one, at most 32 unique indexes and deterministic
 budget allocation in canonical index-ID order. Result count, text bytes, time and
 saved-source checking allocations are shared. An exhausted or unavailable member

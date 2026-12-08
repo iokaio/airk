@@ -469,7 +469,12 @@ fn expired_projection_fixture() -> Result<(
         resolved,
         projects: vec![],
         members,
-        identity,
+        delivery: DeliveryScope {
+            selection: selection_ref,
+            namespace: backend.selection.window_selection.namespace,
+            identity,
+            policies: Arc::from([]),
+        },
         cursor_identity: identity,
     };
     let projection =
@@ -927,7 +932,6 @@ async fn unflagged_index_page_matches_the_base_bytes() -> Result<()> {
         let reply = backend
             .discover(
                 args.as_object().unwrap().clone(),
-                &selected,
                 before,
                 Instant::now() + Duration::from_secs(10),
                 || 1_800_000_000_000,
@@ -1050,7 +1054,10 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         assert!(resolved.scope[0].path.is_empty());
     }
     // Stable for the same scope; refused at any other revision.
-    assert_eq!(read_open(revision)?.identity, open.identity);
+    assert_eq!(
+        read_open(revision)?.delivery.identity,
+        open.delivery.identity
+    );
     assert!(read_open(revision.next()?).is_err());
     // A window selection of the fixture Projects reads the same two indexes.
     let projects = [60u8, 120]
@@ -1095,7 +1102,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
             .collect::<Vec<_>>(),
         index_ids
     );
-    assert_ne!(windowed.identity, open.identity);
+    assert_ne!(windowed.delivery.identity, open.delivery.identity);
     let alpha = windowed
         .members
         .iter()
@@ -1137,7 +1144,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
     };
     let one = admin(91, &narrowed)?;
     let two = admin(92, &narrowed)?;
-    assert_ne!(one.identity, two.identity);
+    assert_ne!(one.delivery.identity, two.delivery.identity);
     assert_ne!(
         one.members[0].authority.fingerprint()?,
         two.members[0].authority.fingerprint()?
@@ -1184,25 +1191,31 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         )?
         .encode()
     };
-    let open_token = token(open.identity)?;
-    cursor::Continuation::decode(&open_token, "airk_search", &args, open.identity, &index_ids)?;
+    let open_token = token(open.delivery.identity)?;
+    cursor::Continuation::decode(
+        &open_token,
+        "airk_search",
+        &args,
+        open.delivery.identity,
+        &index_ids,
+    )?;
     assert!(
         cursor::Continuation::decode(
             &open_token,
             "airk_search",
             &args,
-            windowed.identity,
+            windowed.delivery.identity,
             &index_ids
         )
         .is_err()
     );
-    let window_token = token(windowed.identity)?;
+    let window_token = token(windowed.delivery.identity)?;
     assert!(
         cursor::Continuation::decode(
             &window_token,
             "airk_search",
             &args,
-            open.identity,
+            open.delivery.identity,
             &index_ids
         )
         .is_err()
@@ -1210,30 +1223,21 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
     Ok(())
 }
 
-/// Distinguish a moving member publication from scope refusal and unrelated
-/// failures. An ordinary read can retry under the same authority.
 #[test]
-fn moved_member_publication_is_classified_by_its_typed_native_receipt() -> Result<()> {
-    let moved = anyhow::anyhow!("a newer publication replaced the expected one")
-        .context(airk_store::current::CurrentGateContention::Applying);
-    let rendered = serde_json::to_value(airk_mcp::response::error_result(&moved))?;
-    assert!(projection_publication_moved(&rendered), "{rendered}");
-    let refused = serde_json::to_value(airk_mcp::response::error_result(&anyhow::Error::new(
-        ScopeReadRefused,
-    )))?;
-    assert!(!projection_publication_moved(&refused), "{refused}");
-    let untyped = serde_json::to_value(airk_mcp::response::error_result(&anyhow::anyhow!(
-        "publication_busy"
-    )))?;
-    assert!(!projection_publication_moved(&untyped), "{untyped}");
-
-    let search = native_envelope(json!({"hits":[],"publication":{"token":"t"}}));
-    let busy = canonical_body(&publication_busy_failure(&search));
-    assert_eq!(busy["error"]["code"], "publication_busy");
-    assert_eq!(busy["error"]["retryable"], true);
-    assert_eq!(busy["error"]["action"], "repeat_same_request");
-    assert!(result_failed(&publication_busy_failure(&search)));
-    Ok(())
+fn missing_member_projection_preserves_the_body_and_discloses_no_replay() {
+    let search =
+        native_envelope(json!({"hits":[{"path":"public/a.rs"}],"publication":{"token":"t"}}));
+    let result = source_projection_failure(&search, None);
+    assert!(result_failed(&result));
+    let body = canonical_body(&result);
+    assert_eq!(body["publication"], json!({"token":"t"}));
+    assert_eq!(body["hits"], json!([{"path":"public/a.rs"}]));
+    assert_eq!(body["error"]["code"], "source_projection_expired");
+    assert_eq!(body["error"]["query_replay_safe"], false);
+    assert_eq!(
+        body["source_projection_observation"]["error"]["code"],
+        "source_projection_observation_unavailable"
+    );
 }
 
 /// Change-log entry 68 part 5: a delivered body crosses the service pipe as
@@ -1313,7 +1317,7 @@ async fn held_agent_member_crosses_its_allocation_without_observing_publication(
 
     let (_, _, snapshot, _) = expired_projection_fixture()?;
     let request = CompositionRequest {
-        authority: snapshot.identity,
+        authority: snapshot.delivery.identity,
         selection: snapshot.resolved,
         observed_from_unix_ms: 1,
         observed_to_unix_ms: 2,
@@ -1391,7 +1395,7 @@ async fn held_member_deadline_keeps_the_publication_unverified_until_observed() 
     use airk_kernel::combined_reads::{CompositionRequest, MemberInput, compose};
     let (_, _, snapshot, _) = expired_projection_fixture()?;
     let request = CompositionRequest {
-        authority: snapshot.identity,
+        authority: snapshot.delivery.identity,
         selection: snapshot.resolved,
         observed_from_unix_ms: 1,
         observed_to_unix_ms: 2,

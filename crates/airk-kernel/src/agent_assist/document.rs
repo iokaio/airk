@@ -77,7 +77,8 @@ impl Kernel {
             scan_deadline,
         )?;
         self.verify_document(&compact, &source, deadline)?;
-        let now = self.current_reader().map_err(document_read_error)?;
+        // The document contract checks the live head after its second saved-source check.
+        let now = self.open_current_reader().map_err(document_read_error)?;
         now.require_path(&request.path)
             .map_err(document_read_error)?;
         if revision(now.token().map_err(document_read_error)?) != current {

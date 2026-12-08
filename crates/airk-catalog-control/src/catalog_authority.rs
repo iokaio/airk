@@ -67,6 +67,7 @@ pub struct CatalogReadPlan<'a> {
     namespace: Incarnation,
     selection: SelectionScopeRef,
     projects: BTreeMap<QueryProjectId, QueryProject>,
+    policy_indexes: BTreeMap<IndexId, IndexDefinition>,
     window: BTreeMap<IndexId, ObservedReadMember<SelectionReadAuthority>>,
 }
 
@@ -98,6 +99,7 @@ impl<'a> CatalogReadPlan<'a> {
             namespace,
             selection,
             projects: BTreeMap::new(),
+            policy_indexes: BTreeMap::new(),
             window: BTreeMap::new(),
         }
     }
@@ -136,7 +138,34 @@ impl<'a> CatalogReadPlan<'a> {
             return Err(ScopeReadRefused.into());
         };
         require_policy_ready(self.registry, &index)?;
+        if index.policy.is_some() {
+            self.policy_indexes.insert(id, index.clone());
+        }
         Ok(index)
+    }
+
+    /// Membership, source definitions and policy references are versioned by
+    /// the catalog. A referenced policy's application receipt can change at
+    /// the same revision, including for a member omitted by later narrowing.
+    pub fn delivery_policies(self) -> Vec<IndexDefinition> {
+        self.policy_indexes.into_values().collect()
+    }
+
+    pub fn check_delivery(&self, policies: &[IndexDefinition]) -> Result<()> {
+        self.check_catalog()?;
+        ensure!(
+            self.registry.catalog_pending_fence()?.is_none(),
+            ScopeReadRefused
+        );
+        for index in policies {
+            require_policy_ready(self.registry, index)?;
+        }
+        self.check_catalog()?;
+        ensure!(
+            self.registry.catalog_pending_fence()?.is_none(),
+            ScopeReadRefused
+        );
+        Ok(())
     }
 
     pub fn projects(&self, ids: &[QueryProjectId]) -> Result<Vec<QueryProject>> {

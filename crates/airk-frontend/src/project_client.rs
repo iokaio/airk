@@ -208,6 +208,7 @@ fn setup_rejection(error: &anyhow::Error) -> Option<serde_json::Value> {
 }
 
 pub struct Connection {
+    member_channel: airk_host::read_attempt::member::RedeemedChannel,
     stream: Option<Stream>,
     identity: airk_core::service::WorkerIdentity,
     authorized_until: Instant,
@@ -431,6 +432,9 @@ impl Connection {
         Ok(Self {
             stream: Some(stream),
             identity: grant.identity,
+            member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
+                grant.token,
+            ),
             authorized_until: setup_started + Duration::from_secs(55),
             last_finished: Instant::now(),
             healthy: true,
@@ -579,6 +583,17 @@ impl Connection {
                 !context.cancellation().is_cancelled() && Instant::now() < context.deadline(),
                 "native read deadline or cancellation before submission"
             );
+            let member_offer = match (query.native.is_none(), query.read_attempt, self.read_scope) {
+                (true, Some(wire), Some(scope)) => airk_host::read_attempt::member::offer(
+                    &context,
+                    wire,
+                    self.member_channel,
+                    self.identity,
+                    scope,
+                    &query.tool,
+                )?,
+                _ => None,
+            };
             // A dropped async caller may leave an unread result on this stream. Mark
             // it unusable before the first write; restore only after a complete reply.
             self.healthy = false;
@@ -606,6 +621,11 @@ impl Connection {
                 // Only this exact proven pre-handler refusal can repeat. Keep
                 // the original serialized deadline, request ID, scope and args.
                 continue;
+            }
+            if result.read_admission.is_none()
+                && let Some(offer) = member_offer
+            {
+                offer.deliver();
             }
             return Ok(result.result);
         }
@@ -1675,6 +1695,9 @@ mod tests {
         let stream = local_ipc::connect(&endpoint).await?;
         let now = Instant::now();
         let mut connection = Connection {
+            member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
+                airk_core::identity::Sha256Digest::from_bytes([18; 32]),
+            ),
             stream: Some(stream),
             identity: airk_core::service::WorkerIdentity {
                 service: airk_core::identity::Incarnation::from_bytes([1; 16]),

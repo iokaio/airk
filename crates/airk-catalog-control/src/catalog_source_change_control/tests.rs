@@ -112,6 +112,107 @@ fn apply_policy_draft_fixture(
 }
 
 #[test]
+fn member_delivery_refuses_pending_fences_and_unapplied_policy_at_the_same_revision() -> Result<()>
+{
+    use crate::catalog_authority::CatalogReadPlan;
+    use airk_core::{
+        catalog_fences::{FencePlan, FencePreparation, WorkerDrainObligation},
+        index_catalog::PathScope,
+        scoped_reads::{ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef},
+        service::RequestKey,
+    };
+    let (_owner, control, mut registry, index, source) = policy_registry_fixture()?;
+    let caller = Incarnation::from_bytes([1; 16]);
+    let engine = Sha256Digest::from_bytes([2; 32]);
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    let revision = registry.catalog_state()?.unwrap().revision;
+    let grant = SelectionScopeRef {
+        owner: SelectionOwnerKind::Window,
+        grant_nonce: Incarnation::from_bytes([7; 16]),
+        service_instance: caller,
+        scope_identity: Sha256Digest::from_bytes([8; 32]),
+        catalog_revision: revision,
+    };
+    CatalogReadPlan::new(&mut registry, namespace, grant).check_delivery(&[])?;
+    let selection = SourceMutationDraftSelection {
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([99; 16]),
+        },
+        expected_catalog_revision: revision,
+        index_id: index.id,
+        change: SourceMutationSelection::TrimPath {
+            source_root_id: source.id,
+            kind: PathScope::Exact,
+            path: "original.txt".into(),
+        },
+    };
+    let draft = draft_native(&mut registry, &control, &selection, caller, engine)?;
+    let fence =
+        FencePlan::new(caller, 1, vec![])?.with_worker_obligation(WorkerDrainObligation {
+            index_id: index.id,
+            backing: index.backing.binding,
+            workers: vec![],
+            providers: vec![],
+        })?;
+    let FencePreparation::Prepared(intent) =
+        registry.catalog_prepare_fence(&draft.request, draft.preview_digest, &fence)?
+    else {
+        anyhow::bail!("fresh fence expected")
+    };
+    assert_eq!(registry.catalog_state()?.unwrap().revision, revision);
+    assert!(
+        CatalogReadPlan::new(&mut registry, namespace, grant)
+            .check_delivery(&[])
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    registry.catalog_record_fence_confirmations(
+        caller,
+        &draft.request.key,
+        intent.prepared_digest,
+        &[],
+    )?;
+    registry.catalog_apply_fenced(&draft.request, draft.preview_digest, intent.prepared_digest)?;
+    assert!(
+        CatalogReadPlan::new(&mut registry, namespace, grant)
+            .check_delivery(&[])
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    let current = registry.catalog_state()?.unwrap().revision;
+    let Some(CatalogItem::Index(current_index)) = registry
+        .catalog_detail(
+            &airk_core::catalog_management::CatalogEntity::Index { id: index.id },
+            Some(current),
+        )?
+        .item
+    else {
+        anyhow::bail!("trimmed index missing")
+    };
+    assert!(current_index.policy.is_some());
+    assert!(
+        registry
+            .catalog_policy_status(index.id)?
+            .unwrap()
+            .application
+            .is_none()
+    );
+    let current_grant = SelectionScopeRef {
+        catalog_revision: current,
+        ..grant
+    };
+    assert!(
+        CatalogReadPlan::new(&mut registry, namespace, current_grant)
+            .check_delivery(&[current_index])
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    Ok(())
+}
+
+#[test]
 fn native_unblock_review_recovers_terminal_pending_trim_without_requalifying_removed_selector()
 -> Result<()> {
     use airk_core::{

@@ -37,13 +37,21 @@ pub(crate) async fn select_read_snapshot(
             context.require_live()?;
         }
         let selected = kernel.clone();
+        let member = context
+            .and_then(|attempt| attempt.member_capture())
+            .cloned();
         let hold = permit.clone();
         let lifetime_guard = context.and_then(|context| context.lifetime_guard());
         let result = tokio::task::spawn_blocking(move || {
             let _hold = hold;
             let _lifetime_guard = lifetime_guard;
             selected.scoped_read_fingerprint()?;
-            selected.refresh_service_snapshot()
+            let selected = selected.refresh_service_snapshot()?;
+            if let Some(member) = member {
+                member.bind(&selected)
+            } else {
+                Ok(selected)
+            }
         })
         .await?;
         match result {
@@ -440,6 +448,10 @@ impl AirkServer {
         if let Some(context) = &self.read_attempt {
             context.mark_handler_started();
         }
+        let member_capture = self
+            .read_attempt
+            .as_ref()
+            .and_then(|attempt| attempt.member_capture().cloned());
         let mut execution = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _lifetime_guard = lifetime_guard;
@@ -451,7 +463,7 @@ impl AirkServer {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(kernel.clone())))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("retrieval worker failed")));
             // Serialization and all optional usage I/O stay off the protocol executor.
-            crate::render(
+            let rendered = crate::render(
                 &kernel,
                 (span, true),
                 result,
@@ -459,7 +471,11 @@ impl AirkServer {
                 (mode, options.reply_detail, verification, read_deadline),
                 options.include_status || control,
                 operation,
-            )
+            );
+            if let Some(capture) = member_capture {
+                capture.observe(&kernel, &rendered);
+            }
+            rendered
         });
         let completed = match verification_cancel {
             Some((cancel, flag)) => tokio::select! {

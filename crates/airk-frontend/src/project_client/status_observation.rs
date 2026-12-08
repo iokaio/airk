@@ -1240,6 +1240,9 @@ mod ownership_tests {
         let stream = local_ipc::connect(&endpoint).await?;
         let now = Instant::now();
         let mut connection = Connection {
+            member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
+                airk_core::identity::Sha256Digest::from_bytes([18; 32]),
+            ),
             scoped: false,
             read_scope: None,
             read_attempt_supported: false,

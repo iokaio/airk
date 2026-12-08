@@ -12,6 +12,21 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Locate the existing publication token in a canonical combined member body.
+pub fn member_publication_token(body: &serde_json::Value) -> Option<&str> {
+    body.pointer("/publication/token")
+        .or_else(|| body.pointer("/read/publication/token"))
+        .or_else(|| body.pointer("/evidence/publication/token"))
+        .and_then(serde_json::Value::as_str)
+}
+
+pub fn member_requires_source_projection(body: &serde_json::Value, origin_requested: bool) -> bool {
+    origin_requested
+        || !crate::verification::ReferenceInventory::collect(body)
+            .references
+            .is_empty()
+}
+
 pub const RANK_FUSION_POLICY: &str = "airk.rank-fusion.rrf-equal/1";
 pub const COMBINED_READ_SCHEMA: &str = "airk.combined-read/1";
 pub mod agent_evidence;

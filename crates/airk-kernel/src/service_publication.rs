@@ -91,6 +91,10 @@ impl Kernel {
     /// One request selects and pins its incarnation atomically with manifest
     /// handoff. Ordinary/legacy kernels remain unchanged; idle kernels pin none.
     pub fn refresh_service_snapshot(&self) -> Result<Self> {
+        if self.request_publication.is_some() {
+            self.scoped_read_fingerprint()?;
+            return Ok(self.clone());
+        }
         let Some(collection) = &self.service_collection else {
             return Ok(self.clone());
         };
@@ -125,6 +129,7 @@ impl Kernel {
         next.native_owner = Arc::new(std::sync::Mutex::new(None));
         next.store = self.inherit_shared_models(replacement.store())?;
         next.service_selection = None;
+        next.request_publication = None;
         let settings = collection::copy_settings(
             &previous.store,
             &next.store,

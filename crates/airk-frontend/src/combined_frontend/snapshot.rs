@@ -134,6 +134,7 @@ pub(super) fn read_selection_snapshot_with(
             selection: child,
         });
     }
+    let policies = plan.delivery_policies().into();
     ensure!(
         registry.catalog_state()?.as_ref() == Some(&state)
             && registry.catalog_pending_fence()?.is_none(),
@@ -187,7 +188,12 @@ pub(super) fn read_selection_snapshot_with(
         resolved,
         projects,
         members,
-        identity,
+        delivery: DeliveryScope {
+            selection: *selection_ref,
+            namespace: window.namespace,
+            identity,
+            policies,
+        },
         cursor_identity,
     })
 }
@@ -277,6 +283,7 @@ pub(super) fn read_open_snapshot(
         selected.resolve_open_members(&bases, &memberships, selection_ref.observation())?;
     let projects = plan.projects(&resolved.project_ids)?;
     members.sort_by_key(|member| member.index.id);
+    let policies = plan.delivery_policies().into();
     ensure!(
         registry.catalog_state()?.as_ref() == Some(&state)
             && registry.catalog_pending_fence()?.is_none(),
@@ -305,7 +312,12 @@ pub(super) fn read_open_snapshot(
         resolved,
         projects,
         members,
-        identity,
+        delivery: DeliveryScope {
+            selection: *selection_ref,
+            namespace,
+            identity,
+            policies,
+        },
         cursor_identity: identity,
     })
 }

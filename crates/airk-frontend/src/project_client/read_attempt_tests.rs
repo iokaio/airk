@@ -35,6 +35,9 @@ async fn dropping_actual_connection_wait_keeps_native_capacity_until_complete_re
     let stream = local_ipc::connect(&endpoint).await?;
     let now = Instant::now();
     let mut connection = Connection {
+        member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
+            airk_core::identity::Sha256Digest::from_bytes([18; 32]),
+        ),
         stream: Some(stream),
         identity: airk_core::service::WorkerIdentity {
             service: airk_core::identity::Incarnation::from_bytes([1; 16]),
@@ -192,6 +195,9 @@ async fn exchange_fixture(proof: &str, supported: bool, twice_busy: bool) -> Res
     let stream = local_ipc::connect(&endpoint).await?;
     let now = Instant::now();
     let mut connection = Connection {
+        member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
+            airk_core::identity::Sha256Digest::from_bytes([18; 32]),
+        ),
         stream: Some(stream),
         identity,
         authorized_until: now + Duration::from_secs(55),
@@ -255,6 +261,9 @@ async fn crossed_request_or_worker_proof_fails_closed_without_replay() -> Result
 
 fn admitted_lifetime_fixture(now: Instant) -> Connection {
     Connection {
+        member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
+            airk_core::identity::Sha256Digest::from_bytes([18; 32]),
+        ),
         stream: None,
         identity: airk_core::service::WorkerIdentity {
             service: airk_core::identity::Incarnation::from_bytes([81; 16]),

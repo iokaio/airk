@@ -29,6 +29,16 @@ impl Kernel {
         deadline: Instant,
     ) -> Result<AgentCodeMemberRead> {
         ensure!(self.scoped_read_fingerprint()?.is_some(), ScopeReadRefused);
+        let selected = self.refresh_service_snapshot()?.for_scoped_read_request()?;
+        selected.read_agent_code_member(project, request, deadline)
+    }
+
+    fn read_agent_code_member(
+        &self,
+        project: airk_core::service::ProjectBinding,
+        request: AgentCodeMemberRequest,
+        deadline: Instant,
+    ) -> Result<AgentCodeMemberRead> {
         let unavailable = |code| AgentCodeMemberRead {
             result: agent_member_error(code),
             projection: None,

@@ -311,6 +311,7 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
         "project ownership is draining"
     );
     let (session, purpose, authority) = admin::redeem(&state, &grant)?;
+    let member_channel = airk_host::read_attempt::member::RedeemedChannel::from_token(grant.token);
     let session_tools = match authority {
         Some(scopes::WorkerAuthority::Selection(authority)) => {
             state
@@ -439,6 +440,14 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 }
             };
             let read_context = read_context.map(|context| {
+                if state.execution.is_some()
+                    && purpose == SessionPurpose::Evidence
+                    && request.native.is_none()
+                    && let (Some(wire), Some(scope)) = (wire_attempt, grant.scope)
+                    && let Some(capture) = airk_host::read_attempt::member::claim(wire, member_channel, state.identity, scope, &request.tool)
+                {
+                    return context.with_member_capture(capture);
+                }
                 if state.execution.is_some()
                     && purpose == SessionPurpose::Evidence
                     && request.native.is_none()

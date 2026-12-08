@@ -10,7 +10,9 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod lexical_repair;
+mod member;
 pub use lexical_repair::LexicalRepairOrigin;
+pub use member::MemberReadCapture;
 
 const SELECTION_WAIT: Duration = Duration::from_millis(50);
 pub type WorkerReapObserver =
@@ -86,6 +88,7 @@ pub struct ReadAttemptContext {
     worker_settlement_requester: Option<WorkerSettlementRequester>,
     native_unsettled: Arc<AtomicBool>,
     read_ceiling: Duration,
+    member_capture: Option<Arc<MemberReadCapture>>,
     standalone_lexical_repair: Option<Arc<lexical_repair::StandaloneLexicalRepair>>,
     lexical_repair_selection: Option<(
         airk_core::scoped_reads::SelectionScopeRef,
@@ -116,6 +119,7 @@ impl ReadAttemptContext {
             worker_settlement_requester: None,
             native_unsettled: Arc::new(AtomicBool::new(false)),
             read_ceiling: airk_core::read_attempt::MAX_READ_BUDGET,
+            member_capture: None,
             standalone_lexical_repair: None,
             lexical_repair_selection: None,
             claimed_lexical_repair: None,
@@ -144,6 +148,15 @@ impl ReadAttemptContext {
             ));
         }
         context
+    }
+
+    pub fn with_member_capture(mut self, capture: Arc<MemberReadCapture>) -> Self {
+        self.member_capture = Some(capture);
+        self
+    }
+
+    pub fn member_capture(&self) -> Option<&Arc<MemberReadCapture>> {
+        self.member_capture.as_ref()
     }
 
     pub fn can_bind_standalone_lexical_repair(&self) -> bool {

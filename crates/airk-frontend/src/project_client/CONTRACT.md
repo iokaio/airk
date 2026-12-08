@@ -125,3 +125,9 @@ step `10-after-index` first polls this status every 5 s before one
 absolute `-StartupDeadlineSeconds` deadline (300 by default). Each
 probe's wall limit is the time left, and a probe finishing after the
 deadline fails whatever it returns. Any refusal fails without a retry.
+
+## Decision 89 · Combined member delivery
+
+For an in-process index owner, one member exchange can return the published source roots and aliases associated with its evidence. The frontend binds a private return slot to the actual worker, installed scope, tool and emitted read attempt. The worker claims it after broker admission. A new submission gets its own slot. Only metadata from the accepted submission becomes available to composition after the ordinary reply passes its delivery fence. Kernel retains the SQLite reader. Resuming a cursor uses the scoped source-projection operation to check every stored member token.
+
+The combined frontend checks the member token and scope fingerprint before using the metadata. Final delivery checks the admitted catalog revision and namespace, pending mutation fences and applied source policies, including policies observed before a Window narrowed its indexes. The existing issue ticket and live grant cover the receipt. The outer transport fences the actual write.

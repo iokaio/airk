@@ -116,6 +116,7 @@ const WORKSPACE_NOT_INDEXED: &str = "workspace is not indexed; run airk index fi
 pub struct Kernel {
     source_policy: Arc<std::sync::Mutex<source_policy::PolicyRuntime>>,
     read_scope: Option<Arc<scoped_reads::SessionScope>>,
+    request_publication: Option<Arc<current::runtime::RequestPublication>>,
     verification_cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     lexical_nomination_checkpoint: Option<LexicalNominationCheckpoint>,
     lexical_repair_reservation: Option<LexicalRepairReservation>,
@@ -422,6 +423,7 @@ impl Kernel {
                 store.directory().to_path_buf()
             })?,
             read_scope: None,
+            request_publication: None,
             verification_cancellation: None,
             lexical_nomination_checkpoint: None,
             lexical_repair_reservation: None,
@@ -484,6 +486,7 @@ impl Kernel {
                     .join(&registration.collection),
             )?,
             read_scope: None,
+            request_publication: None,
             verification_cancellation: None,
             lexical_nomination_checkpoint: None,
             lexical_repair_reservation: None,

@@ -25,7 +25,6 @@ impl<S: Session> Backend<S> {
     pub(super) async fn execute_document(
         &self,
         args: Map<String, Value>,
-        selected: &QuerySelection,
         before: Snapshot<S::Authority, S::Child>,
         context: &ReadAttemptContext,
     ) -> Result<Value> {
@@ -95,9 +94,9 @@ impl<S: Session> Backend<S> {
             Ok(result) => result,
             Err(error) => return Ok(call_refusal(&error, context)),
         };
-        // The existing delivery gate reopens the selection within the same deadline.
+        // Delivery rechecks the admitted catalog and live grant within the original deadline.
         match self
-            .finalize(selected, before.identity, result, context.deadline())
+            .finalize(&before.delivery, result, context.deadline())
             .await
         {
             Ok(result) => Ok(result),
@@ -121,7 +120,14 @@ impl<S: Session> Backend<S> {
                     .context("document tool arguments must be an object")?
                     .clone(),
                 1,
-                context.clone(),
+                context.clone().with_member_capture(
+                    airk_mcp::read_attempt::MemberReadCapture::new(
+                        member.index.id,
+                        member.index.backing.binding,
+                        member.authority.member_fingerprint()?,
+                        false,
+                    ),
+                ),
             ),
         )
         .await?

@@ -8,6 +8,7 @@
 //! catalog grants were removed (change-log entry 68 part 3). Only the [`Session`]
 //! steps differ; fan-out, budgets, composition, continuations, verification
 //! and failure shapes are shared.
+use airk_core::combined_reads::member_publication_token as publication_token;
 use airk_core::{
     catalog_management::CatalogSource,
     combined_reads::{MemberAvailability, QuerySelection, ResolvedSelection, SharedBudgets},
@@ -121,8 +122,16 @@ struct Snapshot<A, C> {
     resolved: ResolvedSelection,
     projects: Vec<QueryProject>,
     members: Vec<Member<A, C>>,
-    identity: Sha256Digest,
+    delivery: DeliveryScope,
     cursor_identity: Sha256Digest,
+}
+
+#[derive(Clone)]
+struct DeliveryScope {
+    selection: SelectionScopeRef,
+    namespace: Incarnation,
+    identity: Sha256Digest,
+    policies: Arc<[IndexDefinition]>,
 }
 
 type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
@@ -147,8 +156,7 @@ impl MemberAuthority for OpenReadAuthority {
 
 /// The final-delivery claim of one combined result.
 struct Delivery<'a> {
-    selected: &'a QuerySelection,
-    scope_identity: Sha256Digest,
+    scope: &'a DeliveryScope,
     result_digest: Sha256Digest,
     deadline: Instant,
 }
@@ -318,7 +326,6 @@ impl Session for SelectionScope {
         delivery: Delivery<'a>,
     ) -> Pending<'a, CombinedDeliveryReceipt> {
         Box::pin(deliver_in_process(
-            self,
             control,
             &self.selection_ref,
             self.window_selection.namespace,
@@ -497,7 +504,6 @@ impl Session for OpenScope {
         delivery: Delivery<'a>,
     ) -> Pending<'a, CombinedDeliveryReceipt> {
         Box::pin(deliver_in_process(
-            self,
             control,
             &self.selection_ref,
             self.namespace,
@@ -658,7 +664,6 @@ impl<S: Session> Backend<S> {
     async fn discover(
         &self,
         args: Map<String, Value>,
-        selected: &QuerySelection,
         before: Snapshot<S::Authority, S::Child>,
         deadline: Instant,
         observed_time: fn() -> u64,
@@ -693,21 +698,16 @@ impl<S: Session> Backend<S> {
                 observed_time(),
             )?;
             body["catalog_revision"] = json!(before.revision);
-            body["scope_identity"] = json!(before.identity);
+            body["scope_identity"] = json!(before.delivery.identity);
             body["source_boundaries"] = json!(before.members.iter().flat_map(|member| member.sources.iter().map(move |source| json!({"index_id":member.index.id,"source_root_id":source.id,"original_root":source.canonical_path,"aliases":source.aliases}))).collect::<Vec<_>>());
             body["instructions"] = airk_mcp::scope_instructions::generate(&selected_scope, &body)?;
-            let after = self.selection.snapshot(&self.control, selected).await?;
-            ensure!(
-                before.identity == after.identity && before.revision == after.revision,
-                ScopeReadRefused
-            );
             airk_core::index_catalog::encoded_size(
                 &body,
                 args.max_bytes()
                     .saturating_sub(DELIVERY_OBSERVATION_RESERVE),
             )?;
             let result = self
-                .finalize(selected, before.identity, native_envelope(body), deadline)
+                .finalize(&before.delivery, native_envelope(body), deadline)
                 .await?;
             airk_core::index_catalog::encoded_size(&canonical_body(&result), args.max_bytes())?;
             return Ok(result);
@@ -842,7 +842,7 @@ impl<S: Session> Backend<S> {
             } else {
                 None
             };
-            body = json!({"schema":"airk.query-scope/1","mode":mode,"view":view,"grant":grant,"catalog_revision":before.revision,"scope_identity":before.identity,"selection":before.resolved.observation()?,"observed_unix_ms":observed_time(),"items":page,"count":records.len(),"count_precision":"exact_selected_scope","truncated":next<records.len(),"cursor":cursor});
+            body = json!({"schema":"airk.query-scope/1","mode":mode,"view":view,"grant":grant,"catalog_revision":before.revision,"scope_identity":before.delivery.identity,"selection":before.resolved.observation()?,"observed_unix_ms":observed_time(),"items":page,"count":records.len(),"count_precision":"exact_selected_scope","truncated":next<records.len(),"cursor":cursor});
             if next == records.len() || page.len() == args.limit() {
                 break;
             }
@@ -862,16 +862,9 @@ impl<S: Session> Backend<S> {
             "query_scope_reply_budget"
         );
         airk_core::index_catalog::encoded_size(&body, page_bytes)?;
-        let after = self.selection.snapshot(&self.control, selected).await?;
-        ensure!(
-            before.identity == after.identity && before.revision == after.revision,
-            ScopeReadRefused
-        );
         let result = native_envelope(body);
         check_public_reply(&result)?;
-        let result = self
-            .finalize(selected, before.identity, result, deadline)
-            .await?;
+        let result = self.finalize(&before.delivery, result, deadline).await?;
         airk_core::index_catalog::encoded_size(&canonical_body(&result), args.max_bytes())?;
         Ok(result)
     }
@@ -899,7 +892,7 @@ impl<S: Session> Backend<S> {
         let result = airk_kernel::workbench::combined::execute_with_basis(
             request,
             selected.clone(),
-            before.identity,
+            before.delivery.identity,
             self.selection.workbench_basis(),
             |tool, mut args| {
                 if tool == "__airk_verify_projection" {
@@ -927,8 +920,6 @@ impl<S: Session> Backend<S> {
             },
         )
         .await?;
-        let after = self.selection.snapshot(&self.control, selected).await?;
-        ensure!(before.identity == after.identity, ScopeReadRefused);
         let failed = result.status == "failed" || result.status == "requirements_unmet";
         let output_max_bytes = result.plan.output.max_bytes;
         let budget = ReplyBudget::Plan {
@@ -938,7 +929,7 @@ impl<S: Session> Backend<S> {
         let result = json!({"content":[{"type":"text","text":body.to_string()}],"structuredContent":body,"isError":failed});
         check_public_reply_budget(&result, budget)?;
         let result = self
-            .finalize_budget(selected, before.identity, result, deadline, budget)
+            .finalize_budget(&before.delivery, result, deadline, budget)
             .await?;
         airk_core::index_catalog::encoded_size(&canonical_body(&result), output_max_bytes)
             .map_err(|_| airk_kernel::combined_reads::CombinedReplyBudget)?;
@@ -1126,7 +1117,7 @@ impl<S: Session> Backend<S> {
         // This private callback never delivers evidence itself. The enclosing
         // parse result is checked by the native final-delivery gate; starting a
         // new metadata observation here could extend an exhausted deadline.
-        let result = json!({"schema":"airk.combined-verification/1","scope_identity":before.identity,"members":members,"partial":failed,"error":if failed && budget.mode==airk_core::verification::VerificationMode::Require {Some(json!({"code":"member_verification_failed","retryable":false}))}else{None},"binding_basis":"member_pointer prefixes map canonical native receipt pointers to the final result projection"});
+        let result = json!({"schema":"airk.combined-verification/1","scope_identity":before.delivery.identity,"members":members,"partial":failed,"error":if failed && budget.mode==airk_core::verification::VerificationMode::Require {Some(json!({"code":"member_verification_failed","retryable":false}))}else{None},"binding_basis":"member_pointer prefixes map canonical native receipt pointers to the final result projection"});
         airk_core::index_catalog::encoded_size(&result, receipt_bytes)
             .map_err(|_| airk_kernel::combined_reads::CombinedReplyBudget)?;
         Ok(result)
@@ -1230,13 +1221,6 @@ fn canonical_body(result: &Value) -> Value {
     result.clone()
 }
 
-fn publication_token(body: &Value) -> Option<&str> {
-    body.pointer("/publication/token")
-        .or_else(|| body.pointer("/read/publication/token"))
-        .or_else(|| body.pointer("/evidence/publication/token"))
-        .and_then(Value::as_str)
-}
-
 fn extend_observation_interval(body: &Value, from: &mut u64, to: &mut u64) {
     for pointer in [
         "/observed_unix_ms",
@@ -1298,28 +1282,6 @@ fn verification_not_submitted(
     if mode == airk_core::verification::VerificationMode::Require {
         body["error"] = json!({"code":"verification_deadline_exhausted","retryable":false,"query_submitted":false,"verification_performed":false,"query_replay_safe":false});
     }
-    native_envelope(body)
-}
-
-/// Member reads of one combined read while the member's publication keeps
-/// moving under the same authority (change-log entry 67).
-const MEMBER_PUBLICATION_ATTEMPTS: usize = 3;
-
-/// The member's source projection was refused because a newer publication
-/// replaced the member's evidence publication under the same authority: the
-/// native read's typed `publication_busy` (change-log entry 67).
-fn projection_publication_moved(projection: &Value) -> bool {
-    let body = canonical_body(projection);
-    body.get("code").and_then(Value::as_str) == Some("publication_busy")
-        || body.pointer("/error/code").and_then(Value::as_str) == Some("publication_busy")
-}
-
-/// A read-only member whose publication kept moving through every read:
-/// the retryable `publication_busy` of the whole read.
-fn publication_busy_failure(result: &Value) -> Value {
-    let mut body = canonical_body(result);
-    body["error"] = json!({"code":"publication_busy","retryable":true,"retry_after_ms":25,
-        "action":"repeat_same_request","query_submitted":true,"query_replay_safe":true});
     native_envelope(body)
 }
 

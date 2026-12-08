@@ -2601,6 +2601,12 @@ mod tests {
         admin.add_root("docs", &roots.external)?;
         let configured = admin.configured_roots()?["docs"].clone();
         let scoped = admin.with_selection_reads(with_external(admin, configured)?)?;
+        let request = scoped.for_scoped_read_request()?;
+        let refusal = request
+            .current_reader()
+            .err()
+            .expect("unpublished root must refuse acquisition");
+        assert_eq!(hint_code(&refusal), Some("scope_reconcile_pending"));
         let error = scoped.status_summary().unwrap_err();
         assert!(!error.is::<ScopeReadRefused>(), "{error:#}");
         assert_eq!(hint_code(&error), Some("scope_reconcile_pending"));
@@ -2618,9 +2624,10 @@ mod tests {
         let error = foreign.status_summary().unwrap_err();
         assert!(error.is::<ScopeReadRefused>(), "{error:#}");
         assert!(hint_code(&error).is_none());
-        // The reconciling publication admits the same authority's reader.
+        // The refused acquisition released its transaction and kept the request empty.
         admin.index()?;
-        scoped.current_reader()?;
+        let current = scoped.current_reader()?.token()?;
+        assert_eq!(request.current_reader()?.token()?, current);
         Ok(())
     }
 
@@ -2769,6 +2776,66 @@ mod tests {
             .unwrap();
         assert!(!error.is::<ScopeReadRefused>(), "{error:#}");
         assert_eq!(hint_code(&error), Some("publication_busy"));
+        Ok(())
+    }
+
+    #[test]
+    fn member_request_projects_the_captured_publication_after_a_new_commit() -> Result<()> {
+        let roots = two_roots()?;
+        let admin = &roots.admin;
+        admin.add_root("docs", &roots.external)?;
+        admin.index()?;
+        let external = admin.configured_roots()?["docs"].clone();
+        let authority = with_external(admin, external.clone())?;
+        let backing = authority.backing;
+        let scoped = admin.with_selection_reads(authority)?;
+        let request = scoped.for_scoped_read_request()?;
+        let reader = request.current_reader()?;
+        let original = crate::current::runtime::revision(reader.token()?);
+        let weak = Arc::downgrade(&reader);
+        drop(reader);
+        admin.remove_root("docs")?;
+        admin.add_root("manual", &roots.external)?;
+
+        std::fs::write(
+            std::path::Path::new(&admin.root_id()).join("main.rs"),
+            "pub struct NextGeneration;\n",
+        )?;
+        admin.index()?;
+        assert_ne!(
+            crate::current::runtime::revision(admin.current_reader()?.token()?),
+            original
+        );
+        let projection = request.scoped_source_projection(backing, original)?;
+        assert_eq!(projection.publication.token, original);
+        let sources = &projection.sources;
+        assert_eq!(sources.len(), 2);
+        assert!(sources[0].primary && sources[0].aliases.is_empty());
+        assert_eq!(sources[0].original_root, admin.root_id());
+        assert!(!sources[1].primary);
+        assert_eq!(sources[1].original_root, external);
+        assert_eq!(sources[1].aliases, ["docs"]);
+        let next = crate::current::runtime::revision(admin.current_reader()?.token()?);
+        assert_eq!(
+            scoped.scoped_source_projection(backing, next)?.sources[1].aliases,
+            ["manual"]
+        );
+        assert!(Arc::ptr_eq(
+            &request.current_reader()?,
+            &weak.upgrade().expect("request retains its reader")
+        ));
+        scoped.revoke_scoped_reads();
+        assert!(
+            request
+                .scoped_source_projection(backing, original)
+                .unwrap_err()
+                .is::<ScopeReadRefused>()
+        );
+        drop(request);
+        assert!(
+            weak.upgrade().is_none(),
+            "the session cannot keep the request reader alive"
+        );
         Ok(())
     }
 
