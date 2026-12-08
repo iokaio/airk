@@ -5,6 +5,7 @@ use crate::contract::{
     ErrorLine, ExitClass,
     workbench_owner::{WorkbenchOwnerKind, WorkbenchOwnerOutcome, WorkbenchOwnerRequest},
 };
+use crate::workbench::window::WindowRenewal;
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     service::{
@@ -25,6 +26,7 @@ pub struct TerminalWorkbenchOwner {
     generation: u64,
     scope: Option<GrantedScope>,
     broker: Broker,
+    renewal: Option<WindowRenewal>,
 }
 
 impl TerminalWorkbenchOwner {
@@ -55,7 +57,7 @@ impl TerminalWorkbenchOwner {
                 ControlResponse::Health { observation } => observation.instance,
                 other => return Err(crate::service::refusal(&other)),
             };
-        let (id, lease) = match crate::service::request_fenced(
+        let (id, lease, ttl_ms) = match crate::service::request_fenced(
             &root,
             ControlMethod::WindowOpen {
                 label: label.into(),
@@ -68,8 +70,8 @@ impl TerminalWorkbenchOwner {
                 service_instance,
                 window_id,
                 lease,
-                ..
-            } if service_instance == instance => (window_id, lease),
+                ttl_ms,
+            } if service_instance == instance => (window_id, lease, ttl_ms),
             other => return Err(crate::service::refusal(&other)),
         };
         let mut owner = Self {
@@ -80,7 +82,15 @@ impl TerminalWorkbenchOwner {
             generation: 0,
             scope: None,
             broker: Broker::default(),
+            renewal: None,
         };
+        owner.renewal = Some(WindowRenewal::start(
+            &owner.root,
+            instance,
+            id,
+            &owner.lease,
+            ttl_ms,
+        )?);
         owner.select_scope(selection)?;
         Ok(owner)
     }
@@ -113,6 +123,10 @@ impl TerminalWorkbenchOwner {
     #[cfg(windows)]
     pub(crate) fn case_credentials(&self) -> (Incarnation, Incarnation, WindowLease) {
         (self.instance, self.id, self.lease.clone())
+    }
+
+    pub(crate) fn check_renewal(&self) -> Result<(), ErrorLine> {
+        self.renewal.as_ref().map_or(Ok(()), WindowRenewal::check)
     }
 
     pub fn scope_identity(&self) -> Option<Sha256Digest> {
@@ -209,6 +223,7 @@ impl TerminalWorkbenchOwner {
 
 impl Drop for TerminalWorkbenchOwner {
     fn drop(&mut self) {
+        drop(self.renewal.take());
         self.broker.close();
         let _ = self.native(ControlMethod::WindowClose {
             window_id: self.id,
@@ -224,4 +239,35 @@ fn unavailable(message: &str) -> ErrorLine {
         false,
         message,
     )
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn terminal_owner_renews_on_a_second_connection_while_its_read_is_pending()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("control");
+    let instance = Incarnation::from_bytes([1; 16]);
+    let id = Incarnation::from_bytes([2; 16]);
+    let lease = WindowLease::from_bytes([3; 32]);
+    let renewal = WindowRenewal::start(&root, instance, id, &lease, 30_000).unwrap();
+    let tick = renewal.tick_handle();
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(TerminalWorkbenchOwner {
+        root: root.clone(),
+        instance,
+        id,
+        lease,
+        generation: 1,
+        scope: None,
+        broker: Broker::default(),
+        renewal: Some(renewal),
+    }));
+    let call = owner.clone();
+    crate::workbench::window::renewal_test::while_reading(
+        &root,
+        tick,
+        move || call.lock().unwrap().read("airk_search".into(), Map::new()),
+        move || drop(owner),
+    )
+    .await
 }

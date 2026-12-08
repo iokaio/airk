@@ -776,6 +776,111 @@ fn hello_opens_a_window_renews_it_and_closes_it_without_leaking_the_lease() {
 }
 
 #[test]
+fn editor_session_renews_its_original_window_while_a_read_and_assistance_poll_are_held() {
+    struct HeldCalls {
+        service: Arc<FakeService>,
+        ready: Sender<&'static str>,
+        gate: Gate,
+    }
+    impl Service for HeldCalls {
+        fn instance(&self) -> Result<Incarnation, ErrorLine> {
+            self.service.instance()
+        }
+        fn request_until(
+            &self,
+            method: ControlMethod,
+            expected: Incarnation,
+            deadline: Option<std::time::Instant>,
+        ) -> Result<ControlResponse, ErrorLine> {
+            match method {
+                ControlMethod::AssistanceDrain { .. } => {
+                    self.ready.send("poll").unwrap();
+                    self.gate.pass();
+                    Ok(ControlResponse::AssistanceDrained {
+                        drafts: vec![],
+                        next: None,
+                    })
+                }
+                ControlMethod::ToolsCall {
+                    selection: airk_core::service::ToolSelection::Window { window_id, lease },
+                    ..
+                } => {
+                    assert_eq!(expected.to_string(), E1);
+                    assert_eq!(window_id.to_string(), id(0xa0));
+                    assert_eq!(lease.as_str(), "1a".repeat(32));
+                    self.ready.send("read").unwrap();
+                    self.gate.pass();
+                    Ok(ControlResponse::ToolResult { result: json!({}) })
+                }
+                other => self.service.request_until(other, expected, deadline),
+            }
+        }
+    }
+    let clock = Arc::new(ManualClock::default());
+    let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
+    script.extend(pipe(
+        "scope_select_in_memory_grant",
+        &["window_scope_grant"],
+        1,
+    ));
+    script.extend(pipe("renew_and_expiry", &["window_renew"], 1));
+    script.extend(close_a0());
+    let service = FakeService::new(E1, script.clone());
+    let (ready, arrived) = channel();
+    let gate = Gate::default();
+    gate.set(true);
+    let native = Arc::new(HeldCalls {
+        service: service.clone(),
+        ready,
+        gate: gate.clone(),
+    });
+    let handler = native.clone();
+    let mut opts = options(&clock, None, move |_, io| {
+        let route = io
+            .window
+            .as_ref()
+            .expect("session supplied its selected Window");
+        let result = handler
+            .request(
+                ControlMethod::ToolsCall {
+                    tool: "search".to_owned(),
+                    arguments: Default::default(),
+                    selection: airk_core::service::ToolSelection::Window {
+                        window_id: route.window_id,
+                        lease: route.lease.clone(),
+                    },
+                    response_mode: airk_core::service::ToolResponseMode::Full,
+                    usage_client: airk_core::usage::ClientFamily::Vscode,
+                    read_attempt: None,
+                },
+                route.instance,
+            )
+            .unwrap();
+        assert!(matches!(result, ControlResponse::ToolResult { .. }));
+        writeln!(io.stdout, "{{}}").unwrap();
+        0
+    });
+    opts.connect = Some(Arc::new(move || Some(native.clone() as Arc<dyn Service>)));
+    let mut client = Client::start(opts);
+    client.ask(&hello());
+    let select = session_steps("scope_select_in_memory_grant", "send");
+    assert_eq!(client.ask(&select[0])["outcome"]["status"], "scope");
+    assert_eq!(
+        client.ask(&session_steps("drain_and_ack", "send")[0])["outcome"]["status"],
+        "subscribed"
+    );
+    assert_eq!(arrived.recv_timeout(OBSERVE).unwrap(), "poll");
+    client.send(&select[1]);
+    assert_eq!(arrived.recv_timeout(OBSERVE).unwrap(), "read");
+    clock.advance(10_000);
+    service.wait_calls(3);
+    gate.set(false);
+    assert_eq!(client.next()["outcome"]["status"], "invoked");
+    assert_eq!(client.eof().1, 0);
+    service.finished(&script);
+}
+
+#[test]
 fn scope_grant_release_and_the_control_relay_follow_the_window_plane() {
     let clock = Arc::new(ManualClock::default());
     let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);

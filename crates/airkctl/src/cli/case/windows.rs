@@ -4,7 +4,6 @@ use super::{CaseRefusal as Refusal, Context};
 use crate::{install, workbench::broker::TerminalWorkbenchOwner};
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
-    service::{ControlMethod, ControlResponse, WindowLease},
     workbench_records::{
         CASE_BUILD_LIMIT, CASE_FIXTURE_LIMIT, CASE_OUTPUT_LIMIT, CASE_TIMEOUT, CaseObservation,
         CaseRunDeclaration, MANUSCRIPT_DOCX, WorkbenchId, require_unique_json_keys,
@@ -26,8 +25,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::mpsc::{RecvTimeoutError, sync_channel},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 pub(super) fn execute(
@@ -106,16 +104,20 @@ pub(super) fn execute(
         else {
             return Err(refusal(reserved));
         };
-        let observed = match with_live_window(&control, expected_instance, window_id, lease, || {
-            witness(
-                &control,
-                run_id,
-                &build,
-                &fixture,
-                expected_build,
-                expected_fixture,
-                deadline,
-            )
+        let observed = match witness(
+            &control,
+            run_id,
+            &build,
+            &fixture,
+            expected_build,
+            expected_fixture,
+            deadline,
+        )
+        .and_then(|observation| {
+            window
+                .check_renewal()
+                .map(|()| observation)
+                .map_err(|_| Refusal::Stale)
         }) {
             Ok(observed) => observed,
             Err(reason) => {
@@ -140,40 +142,6 @@ pub(super) fn execute(
             } if recorded == run_id => Ok(recorded),
             other => Err(refusal(other)),
         }
-    })
-}
-
-fn with_live_window<T>(
-    control: &Path,
-    instance: Incarnation,
-    window_id: Incarnation,
-    lease: WindowLease,
-    run: impl FnOnce() -> Result<T, Refusal>,
-) -> Result<T, Refusal> {
-    let (close, live) = sync_channel(1);
-    std::thread::scope(|scope| {
-        let renewal = scope.spawn(move || {
-            while live.recv_timeout(Duration::from_secs(10)) == Err(RecvTimeoutError::Timeout) {
-                let response = crate::service::request_fenced(
-                    control,
-                    ControlMethod::WindowRenew {
-                        connection_class: None,
-                        window_id,
-                        lease: lease.clone(),
-                    },
-                    env!("CARGO_PKG_VERSION"),
-                    Some(instance),
-                );
-                if !matches!(response, Ok(ControlResponse::WindowRenewed { .. })) {
-                    return Err(Refusal::Stale);
-                }
-            }
-            Ok(())
-        });
-        let result = run();
-        let _ = close.send(());
-        renewal.join().map_err(|_| Refusal::Stale)??;
-        result
     })
 }
 

@@ -3,7 +3,7 @@
 
 use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
 use crate::workbench::broker::WindowAuthority;
-use crate::workbench::window::GrantedScope;
+use crate::workbench::window::{GrantedScope, WindowRenewal};
 use airk_core::{
     identity::Incarnation,
     index_catalog::{IndexId, QueryProjectId},
@@ -26,7 +26,8 @@ pub(super) struct Scope {
     lease: WindowLease,
     grant: Option<GrantedScope>,
     selection_arguments: Map<String, Value>,
-    renew_at: Instant,
+    renewal: Option<WindowRenewal>,
+    refresh_at: Instant,
     last_busy_report: Option<Instant>,
 }
 
@@ -40,7 +41,8 @@ impl Scope {
             lease: WindowLease::from_bytes([3; 32]),
             grant: None,
             selection_arguments: Map::new(),
-            renew_at,
+            renewal: None,
+            refresh_at: renew_at,
             last_busy_report: None,
         }
     }
@@ -120,9 +122,17 @@ impl Scope {
                 ("index_ids".into(), serde_json::json!(selection.index_ids)),
                 ("member_availability".into(), "report".into()),
             ]),
-            renew_at: next_renew(ttl_ms),
+            renewal: None,
+            refresh_at: next_renew(ttl_ms),
             last_busy_report: None,
         };
+        scope.renewal = Some(WindowRenewal::start(
+            &scope.root,
+            instance,
+            window_id,
+            &scope.lease,
+            ttl_ms,
+        )?);
         let response = scope.request(ControlMethod::WindowScopeGrant {
             window_id,
             lease: scope.lease.clone(),
@@ -467,14 +477,14 @@ impl Scope {
     }
 
     pub fn renewal_due(&self) -> bool {
-        Instant::now() >= self.renew_at
+        Instant::now() >= self.refresh_at
     }
 
     pub fn renew(&mut self) -> Result<(), ErrorLine> {
-        if Instant::now() < self.renew_at {
-            return Ok(());
+        if self.renewal_due() {
+            self.refresh_at = next_renew(30_000);
         }
-        self.report_connection(None)
+        self.renewal.as_ref().map_or(Ok(()), WindowRenewal::check)
     }
 
     pub(super) fn report_connection(
@@ -489,13 +499,14 @@ impl Scope {
         let ControlResponse::WindowRenewed { ttl_ms } = response else {
             return Err(crate::service::refusal(&response));
         };
-        self.renew_at = next_renew(ttl_ms);
+        self.refresh_at = next_renew(ttl_ms);
         Ok(())
     }
 }
 
 impl Drop for Scope {
     fn drop(&mut self) {
+        drop(self.renewal.take());
         let _ = self.request(ControlMethod::WindowClose {
             window_id: self.window,
             lease: self.lease.clone(),
@@ -526,4 +537,25 @@ fn scope_unavailable() -> ErrorLine {
         "workbench_scope_unavailable",
         "The service did not admit the terminal's selected Workbench scope.",
     )
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn live_chat_and_console_send_w2_during_their_window_search() -> anyhow::Result<()> {
+    use std::sync::Arc;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("control");
+    let mut scope = Scope::fixture(root.clone(), Instant::now());
+    scope.renewal = Some(
+        WindowRenewal::start(&root, scope.instance, scope.window, &scope.lease, 30_000).unwrap(),
+    );
+    let scope = Arc::new(scope);
+    let call = scope.clone();
+    crate::workbench::window::renewal_test::while_reading(
+        &root,
+        scope.renewal.as_ref().unwrap().tick_handle(),
+        move || call.search("probe", None),
+        move || drop(scope),
+    )
+    .await
 }

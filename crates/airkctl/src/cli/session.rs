@@ -434,7 +434,8 @@ where
         acked: None,
         resync_sent: false,
         subscription: None,
-        maintaining: false,
+        renewing: false,
+        polling: false,
         suspect: false,
         renew_at: u64::MAX,
         poll_at: u64::MAX,
@@ -542,7 +543,8 @@ enum Event {
         outcome: Box<SessionOutcome>,
         effects: Box<Effects>,
     },
-    Maintained(Box<Effects>),
+    WindowMaintained(Box<Effects>),
+    SubscriptionsPolled(Box<Effects>),
     WindowClosed,
     AdminClosed,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -1642,8 +1644,22 @@ impl Worker {
         }
     }
 
-    /// Renewal, restart detection, Assistance drain and the event poll.
-    fn maintain(&self, snapshot: &Snapshot, plan: &Plan) -> Effects {
+    fn maintain_window(&self, snapshot: &Snapshot, suspect: bool) -> Effects {
+        let mut effects = Effects {
+            epoch: snapshot.epoch,
+            ..Effects::default()
+        };
+        if let Some(service) = &self.service {
+            match self.upkeep(service.as_ref(), snapshot, suspect) {
+                Upkeep::Same => effects.renewed = true,
+                Upkeep::Unreachable => {}
+                Upkeep::Reopened(instance, window) => effects.reopened = Some((instance, window)),
+            }
+        }
+        effects
+    }
+
+    fn poll_subscriptions(&self, snapshot: &Snapshot, plan: &SubscriptionPoll) -> Effects {
         let mut effects = Effects {
             epoch: snapshot.epoch,
             ..Effects::default()
@@ -1651,16 +1667,6 @@ impl Worker {
         let Some(service) = &self.service else {
             return effects;
         };
-        if plan.renew || plan.suspect || snapshot.window.is_none() {
-            match self.upkeep(service.as_ref(), snapshot, plan) {
-                Upkeep::Same => effects.renewed = true,
-                Upkeep::Unreachable => return effects,
-                Upkeep::Reopened(instance, window) => {
-                    effects.reopened = Some((instance, window));
-                    return effects;
-                }
-            }
-        }
         let (Some(instance), Some(window)) = (snapshot.instance, &snapshot.window) else {
             return effects;
         };
@@ -1691,9 +1697,9 @@ impl Worker {
     }
 
     /// Keep the window: renew it, or find the new instance and open another.
-    fn upkeep(&self, service: &dyn Service, snapshot: &Snapshot, plan: &Plan) -> Upkeep {
+    fn upkeep(&self, service: &dyn Service, snapshot: &Snapshot, suspect: bool) -> Upkeep {
         let mut instance = snapshot.instance;
-        if plan.suspect || instance.is_none() || snapshot.window.is_none() {
+        if suspect || instance.is_none() || snapshot.window.is_none() {
             match service.instance() {
                 Ok(observed) => instance = Some(observed),
                 Err(_) => return Upkeep::Unreachable,
@@ -1738,9 +1744,7 @@ fn unexpected() -> SessionOutcome {
     }
 }
 
-struct Plan {
-    renew: bool,
-    suspect: bool,
+struct SubscriptionPoll {
     drain: bool,
     poll: bool,
     cursor: Option<EventCursor>,
@@ -1778,7 +1782,8 @@ struct Session {
     /// A `resync { service_restarted }` was emitted for the current loss.
     resync_sent: bool,
     subscription: Option<Subscription>,
-    maintaining: bool,
+    renewing: bool,
+    polling: bool,
     suspect: bool,
     renew_at: u64,
     poll_at: u64,
@@ -1859,8 +1864,12 @@ impl Session {
                     };
                     self.apply(*effects, accepted);
                 }
-                Some(Event::Maintained(effects)) => {
-                    self.maintaining = false;
+                Some(Event::WindowMaintained(effects)) => {
+                    self.renewing = false;
+                    self.apply(*effects, false);
+                }
+                Some(Event::SubscriptionsPolled(effects)) => {
+                    self.polling = false;
                     self.apply(*effects, false);
                 }
                 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -1898,9 +1907,13 @@ impl Session {
             .filter(|entry| !entry.answered)
             .filter_map(|entry| entry.deadline_ms);
         let mut due = deadlines.chain(self.closing).chain(self.owner_at).min();
-        if self.closing.is_none() && self.greeted && self.service.is_some() && !self.maintaining {
-            let poll = self.subscription.as_ref().map(|_| self.poll_at);
-            due = due.into_iter().chain(Some(self.renew_at)).chain(poll).min();
+        if self.closing.is_none() && self.greeted && self.service.is_some() {
+            if !self.renewing {
+                due = Some(due.map_or(self.renew_at, |at| at.min(self.renew_at)));
+            }
+            if !self.polling && self.subscription.is_some() {
+                due = Some(due.map_or(self.poll_at, |at| at.min(self.poll_at)));
+            }
         }
         due
     }
@@ -1916,40 +1929,45 @@ impl Session {
             }
         }
         self.expire(now);
-        if self.closing.is_some() || !self.greeted || self.service.is_none() || self.maintaining {
+        if self.closing.is_some() || !self.greeted || self.service.is_none() {
             return;
         }
-        let renew = now >= self.renew_at;
-        let poll = self.subscription.is_some() && now >= self.poll_at;
-        if !(renew || poll || self.suspect) {
-            return;
-        }
-        if renew {
+        let poll = !self.polling && self.subscription.is_some() && now >= self.poll_at;
+        if !self.renewing
+            && (now >= self.renew_at || self.suspect || (poll && self.window.is_none()))
+        {
             self.renew_at = now + self.timing.renew_every_ms;
+            let suspect = std::mem::take(&mut self.suspect);
+            let (worker, snapshot, sender) = (self.worker(), self.snapshot(), self.sender.clone());
+            self.renewing = std::thread::Builder::new()
+                .name("airkctl-session-window".into())
+                .spawn(move || {
+                    let effects = worker.maintain_window(&snapshot, suspect);
+                    let _ = sender.send(Event::WindowMaintained(Box::new(effects)));
+                })
+                .is_ok();
         }
-        if poll {
-            self.poll_at = now + self.timing.event_poll_ms;
+        if !poll {
+            return;
         }
+        self.poll_at = now + self.timing.event_poll_ms;
         let cursor = self
             .subscription
             .as_ref()
             .and_then(|subscription| subscription.native.clone());
-        let plan = Plan {
-            renew,
-            suspect: std::mem::take(&mut self.suspect),
-            drain: poll && self.subscribed(EventTopic::Assistance),
-            poll: poll
-                && (cursor.is_none()
-                    || self.subscribed(EventTopic::Status)
-                    || self.subscribed(EventTopic::Jobs)),
+        let plan = SubscriptionPoll {
+            drain: self.subscribed(EventTopic::Assistance),
+            poll: cursor.is_none()
+                || self.subscribed(EventTopic::Status)
+                || self.subscribed(EventTopic::Jobs),
             cursor,
         };
         let (worker, snapshot, sender) = (self.worker(), self.snapshot(), self.sender.clone());
-        self.maintaining = std::thread::Builder::new()
-            .name("airkctl-session-window".into())
+        self.polling = std::thread::Builder::new()
+            .name("airkctl-session-events".into())
             .spawn(move || {
-                let effects = worker.maintain(&snapshot, &plan);
-                let _ = sender.send(Event::Maintained(Box::new(effects)));
+                let effects = worker.poll_subscriptions(&snapshot, &plan);
+                let _ = sender.send(Event::SubscriptionsPolled(Box::new(effects)));
             })
             .is_ok();
     }
