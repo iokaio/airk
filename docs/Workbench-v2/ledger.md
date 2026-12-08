@@ -9852,3 +9852,11 @@ The browser and shipped editor DOM order comparisons passed 2/2. The focused hos
 
 
 Warnings-denied Clippy passed for the native combined-read test target in 50.95 seconds. Focused work through 03:14 Mountain took 0.34 wall hours from 02:53:51, while the lander held the phase 6 base. Time for the independent review and full gates is still outstanding.
+
+### 8 December 2026 · Decision 89 · Combined gate for phases 6 and 7
+
+The Windows gate ran on `40af85ba3a7b199b142deb73c05fc20039d13eb6`, replayed onto `114518a06c2b6cada4d87bc2df05dceabca11193` after the hook-evidence and quota-reservation fixes. This source includes the phase 6 Help seal and the phase 7 transport and selection changes. Grok reviewed phases 6 and 7 in `ctx_c43b31ed9a86` and `ctx_50d1ed19b7b5`.
+
+Nextest executed all 5,664 selected identities once. All passed in 1,821.790 seconds, including all 104 combined-read identities. The selection included 106 binaries, 99 with active identities, and 87 ignored cases. All 46 results from the overlapping focused phase 6 and 7 selections were accounted for. Four Cargo jobs and three test threads used the exclusive warm target with incremental compilation. The JUnit SHA-256 is `faad6b50fb7286c7c2260a0e950c038d0cd2943bba82ad9ffcb56bafeae8569a`. This gate used zero retries and zero solo reruns.
+
+Warnings-denied Clippy passed for all targets of the 13 selected crates. The 15 decision 50 packaging modules passed 240 checks and skipped 18, including coverage of all ten container input checks. Admin passed 291 and skipped two, shared UI passed 257 and skipped one, and the desktop editor passed 1,129 and skipped two. The sealed Admin asset check and editor compilation passed. Commands, inventories, timings, hashes and the disk and owner audits are in `temp/combined-reads-phase67-gate/gate-complete.json` and its sibling receipts. The process audit found zero owned writers. The gate took 0.748 wall hours, or 0.822 hours including the replay and admission. Peak observed additional C: usage was 3,143,102,464 bytes. The 3,726,215 bytes of gate scratch remain for coordinator cleanup after the shell policy blocked recursive removal. The three full-workspace proof runs and installed candidate gate remain outstanding.
