@@ -9318,3 +9318,40 @@ full binary was rerun in this round. The checked Windows account and
 token owner were `TYAI\tdotn`, SID
 `S-1-5-21-3678370870-3858642417-826968105-1002`. Logs are retained under
 `temp/parity/`.
+
+## 7 December 2026 · Scorer release order and one load per change
+
+Antigravity checked `a6afb509d` and left two findings in the scoring
+owner, `workbench_scoring/runtime.rs`. Both are fixed as it proposed.
+
+The worker released the lane before its session on an early
+`ConfigurationChanged` return. A replacement load could then enter
+`Job::open` and reserve memory while the superseded session still held
+its decision 86 reservation. The worker now binds the session after the
+lane, so the session and its reservation are released first on every
+return. `a_warm_up_restarted_during_a_slow_cold_load_still_parks_the_model`
+holds the superseded session's release open and requires that the
+replacement has not started; it failed at that assertion with the old
+order (`temp/parity/round3-negative.log`).
+
+`prewarm` read the current ticket after the change had released custody,
+so two overlapping setting or resource changes could each start a load
+for the same generation. `apply_settings` and `reset_resources` now
+return the ticket they minted and `prewarm` takes it. A settings change
+that leaves scoring off mints none and starts no load.
+`concurrent_changes_start_one_warm_up_for_the_current_ticket` covers two
+resets before either load starts: the earlier load ends as
+`ConfigurationChanged` and one load runs. The settings path is not
+covered by a test of its own, because it writes the process-wide
+settings store.
+
+Checks, Windows, eight Cargo jobs, model staged: the `airk-service`
+scoring tests, the `airk-cli` `i4_fixture` binary and
+`airkctl_combined_reads_match_current_native_handlers` ran 40 cases with
+the inference, I4 and model-test features and all passed. The
+`i4_fixture` binary without local inference ran 16 and all passed.
+Warnings-denied Clippy passed for `airk-cli` and `airk-service` with all
+targets in the model-test and default feature sets, and for `airk-cli`
+with only `test-i4-fixture`. Formatting passed. No full binary was run.
+The checked Windows account and token owner were `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`.

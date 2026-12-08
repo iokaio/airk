@@ -222,7 +222,14 @@ pub(in crate::service_runtime) fn resource_policy(
     }
 }
 
-pub(in crate::service_runtime) fn prewarm(state: &Arc<super::super::State>) {
+/// Start the background load for the ticket generation the caller holds:
+/// the current one at service start, else the one its own change minted.
+/// Two concurrent changes then start one load each for their own ticket,
+/// and the earlier one is already cancelled.
+pub(in crate::service_runtime) fn prewarm(
+    state: &Arc<super::super::State>,
+    ticket: CancellationToken,
+) {
     let Some(store) = airk_core::agent_assist::settings::store() else {
         return;
     };
@@ -238,7 +245,6 @@ pub(in crate::service_runtime) fn prewarm(state: &Arc<super::super::State>) {
         return;
     }
     let owner = Arc::downgrade(state);
-    let ticket = state.scoring_runtime.ticket();
     let expected_revision = settings.revision.clone();
     let warming = Arc::clone(state);
     tokio::spawn(async move {
@@ -298,24 +304,29 @@ impl<T: Send + 'static> Owner<T> {
         self.admission.available_permits() < 2
     }
 
+    /// Apply a scoring-setting change. The second value is the ticket this
+    /// change minted when scoring stays requested: the caller starts the
+    /// background load with it.
     pub(in crate::service_runtime) fn apply_settings(
         &self,
         request: &SettingsApply,
-    ) -> ControlResponse {
+    ) -> (ControlResponse, Option<CancellationToken>) {
         let response = super::super::agent_hooks::settings_apply(request, true);
+        let mut minted = None;
         if let ControlResponse::AgentSettings { document } = &response {
             let mut custody = self.custody();
             let retired = custody.revoke();
             if super::scoring_requested(document) {
                 custody.enable();
+                minted = Some(custody.ticket.clone());
             }
             drop(custody);
             drop(retired);
         }
-        response
+        (response, minted)
     }
 
-    pub(super) fn ticket(&self) -> CancellationToken {
+    pub(in crate::service_runtime) fn ticket(&self) -> CancellationToken {
         self.custody().ticket.clone()
     }
 
@@ -324,12 +335,16 @@ impl<T: Send + 'static> Owner<T> {
         drop(retired);
     }
 
-    pub(in crate::service_runtime) fn reset_resources(&self) {
+    /// Retire the resident session after a resource change and return the
+    /// ticket this change minted, for the caller's background load.
+    pub(in crate::service_runtime) fn reset_resources(&self) -> CancellationToken {
         let mut custody = self.custody();
         let retired = custody.revoke();
         custody.enable();
+        let minted = custody.ticket.clone();
         drop(custody);
         drop(retired);
+        minted
     }
 
     pub(in crate::service_runtime) async fn close(&self) {
@@ -389,7 +404,7 @@ impl<T: Send + 'static> Owner<T> {
             permit = self.lane.clone().acquire_owned() => permit.map_err(|_| ReadRefusal::Busy)?,
         };
         job.check_live(context)?;
-        let mut model = self.custody().idle.take();
+        let model = self.custody().idle.take();
         let deadline = if model.is_some() {
             warm_deadline
         } else {
@@ -406,6 +421,10 @@ impl<T: Send + 'static> Owner<T> {
         let mut task = tokio::task::spawn_blocking(move || {
             let _lane = lane;
             let _admitted = admitted;
+            // Bound after the lane, so on every return the session and its
+            // memory reservation are released before the lane is. A waiting
+            // load can then never reserve beside a superseded resident.
+            let mut model = model;
             let mut verified = model.is_some();
             let output = job.attempt(
                 &mut model,
@@ -561,26 +580,41 @@ mod tests {
         release.send(()).unwrap();
     }
 
-    struct Model(Arc<AtomicBool>);
+    /// A stand-in session. Its release can be held open by the test, and it
+    /// records when the release has finished.
+    struct Model(Arc<AtomicBool>, Option<std::sync::mpsc::Receiver<()>>);
 
     impl Drop for Model {
         fn drop(&mut self) {
+            if let Some(gate) = &self.1 {
+                let _ = gate.recv();
+            }
             self.0.store(true, Ordering::SeqCst);
         }
     }
 
     /// A job whose cold load stays in the worker until the test releases it.
+    #[derive(Default)]
     struct LoadJob {
         ticket: CancellationToken,
-        started: Instant,
+        started: Option<Instant>,
+        /// Signals that the worker holds the lane and is about to load.
         entered: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+        /// Keeps the load in the worker until the test sends.
         hold: Option<std::sync::mpsc::Receiver<()>>,
+        /// Set once the model this job loads has been released.
         dropped: Arc<AtomicBool>,
+        /// Holds the release of this job's model open until the test sends.
+        release_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        /// The predecessor's release flag, and what it read when this job
+        /// began to load, which is where the real job reserves memory.
+        predecessor: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
+        loads: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl ScoreJob<Model> for LoadJob {
         fn admission(&self) -> (Instant, CancellationToken) {
-            (self.started, self.ticket.clone())
+            (self.started.expect("admitted job"), self.ticket.clone())
         }
 
         fn settings_current(&self) -> bool {
@@ -599,13 +633,22 @@ mod tests {
             _deadline: Instant,
             _verified: &mut bool,
         ) -> Result<Score, ReadRefusal> {
+            if let Some((released, seen)) = &self.predecessor {
+                seen.store(released.load(Ordering::SeqCst), Ordering::SeqCst);
+            }
             if let Some(entered) = &self.entered {
                 let _ = entered.send(());
             }
             if let Some(hold) = &self.hold {
                 let _ = hold.recv();
             }
-            model.get_or_insert_with(|| Model(self.dropped.clone()));
+            if model.is_none() {
+                self.loads.fetch_add(1, Ordering::SeqCst);
+                *model = Some(Model(
+                    self.dropped.clone(),
+                    self.release_gate.lock().unwrap().take(),
+                ));
+            }
             Ok(Score {
                 eligible: 1,
                 logits: vec![0.5],
@@ -616,50 +659,46 @@ mod tests {
     }
 
     impl LoadJob {
-        fn context(started: Instant) -> ReadAttemptContext {
-            ReadAttemptContext::new(
+        fn request(mut self, started: Instant) -> (Self, ReadAttemptContext) {
+            self.started = Some(started);
+            let context = ReadAttemptContext::new(
                 started + Duration::from_millis(GTE_COLD_MS),
                 CancellationToken::new(),
-            )
+            );
+            (self, context)
         }
     }
 
-    /// A resource change during the startup load: the superseded warm-up
-    /// keeps the lane past the warm budget, and the replacement still ends
-    /// with a resident model.
+    /// A resource change during the startup load. The superseded warm-up
+    /// keeps the lane past the warm budget and until its session is fully
+    /// released; the replacement waits for both, starts its budget only
+    /// then, and ends with a resident model.
     #[tokio::test]
     async fn a_warm_up_restarted_during_a_slow_cold_load_still_parks_the_model() {
         let scorer = Arc::new(Owner::<Model>::default());
         let (entered, mut loading) = tokio::sync::mpsc::unbounded_channel();
-        let (release, hold) = std::sync::mpsc::channel();
-        let first_dropped = Arc::new(AtomicBool::new(false));
+        let (finish_load, hold) = std::sync::mpsc::channel();
+        let (finish_release, release_gate) = std::sync::mpsc::channel();
+        let first_released = Arc::new(AtomicBool::new(false));
         let first = tokio::spawn({
             let scorer = scorer.clone();
             let ticket = scorer.ticket();
-            let dropped = first_dropped.clone();
-            async move {
-                scorer
-                    .warm_up(ticket.clone(), |started| {
-                        // The worker reports that it holds the lane before
-                        // its load blocks.
-                        let job = LoadJob {
-                            ticket,
-                            started,
-                            entered: Some(entered),
-                            hold: Some(hold),
-                            dropped,
-                        };
-                        (job, LoadJob::context(started))
-                    })
-                    .await
-            }
+            let job = LoadJob {
+                ticket: ticket.clone(),
+                entered: Some(entered),
+                hold: Some(hold),
+                dropped: first_released.clone(),
+                release_gate: Mutex::new(Some(release_gate)),
+                ..LoadJob::default()
+            };
+            async move { scorer.warm_up(ticket, |started| job.request(started)).await }
         });
         tokio::time::timeout(Duration::from_secs(10), loading.recv())
             .await
             .expect("the first warm-up must reach its load")
             .unwrap();
 
-        scorer.reset_resources();
+        let replacement = scorer.reset_resources();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(10), first)
                 .await
@@ -671,24 +710,22 @@ mod tests {
         assert_eq!(scorer.lane.available_permits(), 0);
 
         let built = Arc::new(AtomicBool::new(false));
-        let second_dropped = Arc::new(AtomicBool::new(false));
+        let second_released = Arc::new(AtomicBool::new(false));
+        let predecessor_was_released = Arc::new(AtomicBool::new(false));
         let mut second = tokio::spawn({
             let scorer = scorer.clone();
-            let ticket = scorer.ticket();
             let built = built.clone();
-            let dropped = second_dropped.clone();
+            let job = LoadJob {
+                ticket: replacement.clone(),
+                dropped: second_released.clone(),
+                predecessor: Some((first_released.clone(), predecessor_was_released.clone())),
+                ..LoadJob::default()
+            };
             async move {
                 scorer
-                    .warm_up(ticket.clone(), |started| {
+                    .warm_up(replacement, |started| {
                         built.store(true, Ordering::SeqCst);
-                        let job = LoadJob {
-                            ticket,
-                            started,
-                            entered: None,
-                            hold: None,
-                            dropped,
-                        };
-                        (job, LoadJob::context(started))
+                        job.request(started)
                     })
                     .await
             }
@@ -702,24 +739,63 @@ mod tests {
         );
         assert!(!built.load(Ordering::SeqCst));
 
-        release.send(()).unwrap();
+        // The superseded load returns, and its session is being released.
+        // The lane stays held for that whole release, so the replacement
+        // still cannot start, and so cannot reserve memory beside it.
+        finish_load.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut second)
+                .await
+                .is_err()
+        );
+        assert!(!built.load(Ordering::SeqCst));
+        assert!(!first_released.load(Ordering::SeqCst));
+
+        finish_release.send(()).unwrap();
         let score = tokio::time::timeout(Duration::from_secs(10), second)
             .await
             .expect("the replacement warm-up must finish")
             .unwrap();
         assert!(score.is_ok(), "{score:?}");
-        // The replacement is resident, and the superseded load is retired
-        // once its worker returns.
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while !first_dropped.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("the superseded model must be dropped");
-        assert!(!second_dropped.load(Ordering::SeqCst));
+        assert!(predecessor_was_released.load(Ordering::SeqCst));
+        assert!(first_released.load(Ordering::SeqCst));
+        assert!(!second_released.load(Ordering::SeqCst));
         assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
         assert!(scorer.custody().idle.is_some());
+    }
+
+    /// Two changes land before either background load starts. Each load
+    /// carries the ticket its own change minted, so the earlier one is
+    /// already cancelled and only one load runs for the current generation.
+    #[tokio::test]
+    async fn concurrent_changes_start_one_warm_up_for_the_current_ticket() {
+        let scorer = Arc::new(Owner::<Model>::default());
+        let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let earlier = scorer.reset_resources();
+        let later = scorer.reset_resources();
+        assert!(earlier.is_cancelled() && !later.is_cancelled());
+
+        let warm = |ticket: CancellationToken| {
+            let scorer = scorer.clone();
+            let job = LoadJob {
+                ticket: ticket.clone(),
+                loads: loads.clone(),
+                ..LoadJob::default()
+            };
+            tokio::spawn(
+                async move { scorer.warm_up(ticket, |started| job.request(started)).await },
+            )
+        };
+        let (first, second) = (warm(earlier), warm(later));
+        let (first, second) = tokio::time::timeout(Duration::from_secs(10), async {
+            (first.await.unwrap(), second.await.unwrap())
+        })
+        .await
+        .expect("both warm-ups must return");
+        assert_eq!(first, Err(ReadRefusal::ConfigurationChanged));
+        assert!(second.is_ok(), "{second:?}");
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
     }
 
     #[tokio::test]
@@ -727,7 +803,7 @@ mod tests {
         let mut custody = Custody::default();
         let dropped = Arc::new(AtomicBool::new(false));
         let ticket = custody.ticket.clone();
-        let mut model = Some(Model(dropped.clone()));
+        let mut model = Some(Model(dropped.clone(), None));
         custody.park(&ticket, &mut model).unwrap();
 
         // The blocking worker takes custody before its native call. Revocation

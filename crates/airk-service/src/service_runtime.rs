@@ -703,9 +703,9 @@ async fn connection(
                 #[cfg(feature = "local-inference")]
                 {
                     if request.changes_workbench_scoring() {
-                        let response = state.scoring_runtime.apply_settings(&request);
-                        if matches!(response, ControlResponse::AgentSettings { .. }) {
-                            workbench_scoring::runtime::prewarm(&state);
+                        let (response, ticket) = state.scoring_runtime.apply_settings(&request);
+                        if let Some(ticket) = ticket {
+                            workbench_scoring::runtime::prewarm(&state, ticket);
                         }
                         response
                     } else {
@@ -1401,8 +1401,8 @@ async fn update_resources(
     let response = state.supervisor.update_resources(update).await;
     #[cfg(feature = "local-inference")]
     if before != workbench_scoring::runtime::resource_policy(state) {
-        state.scoring_runtime.reset_resources();
-        workbench_scoring::runtime::prewarm(state);
+        let ticket = state.scoring_runtime.reset_resources();
+        workbench_scoring::runtime::prewarm(state, ticket);
     }
     response
 }
@@ -1753,7 +1753,7 @@ async fn serve_with_admission(
     let _recording = recording::Recording::start(&state).ok();
     agent_hooks::install_settings(&state.control_root);
     #[cfg(feature = "local-inference")]
-    workbench_scoring::runtime::prewarm(&state);
+    workbench_scoring::runtime::prewarm(&state, state.scoring_runtime.ticket());
     let _ = reader_state.set(Arc::downgrade(&state));
     let mut http_task = if let Some((owner, task)) = http::Owner::start(&state, _ownership.clone())?
     {
