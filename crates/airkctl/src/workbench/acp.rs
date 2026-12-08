@@ -112,8 +112,8 @@ fn authentication_required(error: &Value) -> bool {
 pub(super) fn copilot_arguments(mode: EditMode) -> Vec<String> {
     let tools = match mode {
         EditMode::ReadOnly => "view,grep,glob",
-        EditMode::FullAccess => "view,grep,glob,edit,create,bash,powershell",
-        _ => "view,grep,glob,edit,create",
+        EditMode::FullAccess => "view,grep,glob,apply_patch,bash,powershell",
+        EditMode::AskBeforeEditing | EditMode::Automatic => "view,grep,glob,apply_patch",
     };
     let mut args: Vec<String> = [
         "--acp",
@@ -881,6 +881,36 @@ fn picker_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_launch_arguments_match_each_permission_mode() {
+        for (mode, tools_and_permission) in [
+            (EditMode::ReadOnly, &["view,grep,glob"][..]),
+            (
+                EditMode::AskBeforeEditing,
+                &["view,grep,glob,apply_patch"][..],
+            ),
+            (EditMode::Automatic, &["view,grep,glob,apply_patch"][..]),
+            (
+                EditMode::FullAccess,
+                &["view,grep,glob,apply_patch,bash,powershell", "--allow-all"][..],
+            ),
+        ] {
+            let mut expected = vec![
+                "--acp",
+                "--model",
+                "mai-code-2",
+                "--no-auto-update",
+                "--disable-builtin-mcps",
+                "--no-custom-instructions",
+                "--sync-session=off",
+                "--disallow-temp-dir",
+                "--available-tools",
+            ];
+            expected.extend_from_slice(tools_and_permission);
+            assert_eq!(Client::Copilot.arguments(mode), expected, "{mode:?}");
+        }
+    }
 
     #[test]
     fn copilot_opens_a_private_stdio_server_and_reports_authentication_refusal() {

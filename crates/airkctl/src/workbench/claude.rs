@@ -1401,7 +1401,7 @@ mod tests {
                 );
                 assert_eq!(
                     flag_value(&args, "--available-tools"),
-                    "view,grep,glob,edit,create,airk-child-start,airk-child-send,airk-child-read,airk-child-wait,airk-child-stop,airk-child-list"
+                    "view,grep,glob,apply_patch,airk-child-start,airk-child-send,airk-child-read,airk-child-wait,airk-child-stop,airk-child-list"
                 );
                 let allow: Vec<_> = args
                     .iter()

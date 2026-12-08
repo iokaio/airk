@@ -194,7 +194,9 @@ def connection_timing(result, trail):
 
 
 def output_text(result):
-    return "".join(row.get("text", "") for row in event_rows(result) if row.get("kind") == "output")
+    chunks = (row.get("text", "") for row in event_rows(result) if row.get("kind") == "output")
+    # Copilot's diagnostic is a separate event without a trailing delimiter.
+    return "".join(chunk for chunk in chunks if not chunk.startswith("Info: Disabled tools: "))
 
 
 def activity_events(result):
@@ -294,14 +296,17 @@ def auth_refusal(result):
     return None
 
 
-def fixture_permission(events, root):
+def fixture_permission(events, root, adapter=None):
+    actions = {"Write", "Edit"}
+    if adapter == "copilot":
+        actions.add("Update file")
     for row in reversed(events):
         for event in reversed(row.get("events", [])):
             if (event.get("kind") == "permission_request" and event["child_id"] is None
-                    and event["outside_write_root"] is False and event["action"] in {"Write", "Edit"}
+                    and event["outside_write_root"] is False and event["action"] in actions
                     and matches_path(event["target_root"], root)
                     and matches_path(event["target_path"], Path(root) / PAYOUT_PATH)
-                    and {"choice_id": "allow", "label": "Allow once"} in event["options"]
+                    and any(option["choice_id"] == "allow" for option in event["options"])
                     and re.fullmatch(r"[0-9a-f]{32}", event["permission_id"])):
                 return event["permission_id"]
     return None

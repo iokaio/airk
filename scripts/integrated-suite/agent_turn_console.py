@@ -415,7 +415,9 @@ def run_turn(console, config, witness, result):
         if latest_turn(events)["phase"] == "waiting_for_approval":
             result["approval"] = True
             console.capture("approval", frame)
-            grant = fixture_permission(events, config["root"]) if config["action"] == "fixture-edit" else None
+            grant = None
+            if config["action"] == "fixture-edit":
+                grant = fixture_permission(events, config["root"], config["adapter"])
             if grant:
                 console.command(f"/permission {grant} allow")
                 result["fixture_permission"] = grant

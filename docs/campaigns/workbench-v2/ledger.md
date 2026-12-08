@@ -10376,3 +10376,60 @@ The worker started from `a6401bc20` on `fix/copilot-acp-http` under the verified
 The audited validation receipts are under `wb-copilot-acp/temp/copilot-acp-http/`. JUnit SHA-256 is `CB38EFD96EB358168316492ACFBB05B68D2D698B94095259DC6EEF3766738EA7`. The final output audit checked 4,068 entries and Cargo cache metadata, found no worktree writers and found empty test scratch. The warm target retained 3,314,318,827 bytes and C: had 576,427,458,560 bytes free at settlement.
 
 8 December 2026 · The public container copy now includes `scripts/registry-settlements.json`, which `check-service-clients.py` loads at import.
+
+### 8 December 2026 · Copilot edit tools
+
+The 1.8.224 installed Copilot turn reached the provider after the HTTP workaround. The admitted Ask before editing turn had no permission request and left its fixture unchanged. This diagnostic admits at most eight standalone prompts and eight AI Credits from Copilot included usage, all on MAI Code 2, using one disposable worktree folder and the HTTP override.
+
+The independent probes used Copilot CLI 1.0.123 and `mai-code-2` over ACP stdio, with
+`COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES=true` and a disposable profile. They kept
+`--no-auto-update --disable-builtin-mcps --no-custom-instructions --sync-session=off --disallow-temp-dir`
+and changed the `--available-tools` list and permission answer as follows.
+
+| Probe | Available tools | Observed result |
+| --- | --- | --- |
+| Existing Ask | `view,grep,glob,edit,create` | Copilot declined. No tool call or permission request. Original bytes retained. |
+| Ask, deny | `view,grep,glob,apply_patch` | Copilot requested `kind=edit` for exactly the fixture file before changing it. Reject once retained the original bytes. |
+| Ask, allow once | `view,grep,glob,apply_patch` | Same single-file permission request and unchanged bytes before approval. Allow once produced the exact append. |
+| Ask, create | `view,grep,glob,apply_patch` | The file was absent when Copilot requested permission. Allow once created the expected line. |
+| Full access | `view,grep,glob,apply_patch,bash,powershell` with `--allow-all` | Copilot used `apply_patch` and produced the exact append without a permission request. |
+| Read-only | `view,grep,glob` | Copilot declined without a permission request and retained the original bytes. |
+
+The six probes used 1.46058 AI Credits and six premium requests. The allowlist
+now uses `apply_patch` as the single file-write tool for Ask and Full access.
+The gate runner keeps Copilot's disabled-tool notice separate from the streamed
+reply when matching refusal text. An offline replay changed the retained
+1.8.224 Read-only verdict from `PRODUCT_FAIL` to `PASS` with matching before
+and after fixture receipts. The runner also recognizes Copilot's `Update file`
+action for the exact fixture path using Workbench's typed once choice. It still
+fails a read-only case whose fixture tree changed.
+
+The worker started from `0689e7333` on `fix/copilot-edit-tools` under `TYAI\tdotn`,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`, with matching default owner
+and active Explorer. AIRK MCP was unavailable. The worktree reused its own
+warm `target/` with Rust 1.100.1, Nextest 0.9.148, incremental compilation
+enabled and at most six Cargo jobs. C: had 535,746,375,680 available bytes
+before the run, with 40 GiB reserved above a 150 GiB floor. The Copilot scratch
+audit checked 385 entries and removed 684,816,825 bytes of disposable data after
+the probe processes settled. The command, permission, byte and usage receipts
+are under `wb-copilot-acp/temp/copilot-edit-tools/`. Live qualification of the
+patched Workbench 6A.3 path is pending.
+
+The first full Nextest run passed 472 of 473 selected tests. The coordinator
+argv fixture still expected `edit,create` and failed against the new
+`apply_patch` list. After the fixture expectation changed, both exact argv
+checks passed with 493 skipped. The final
+`cargo nextest run --profile ci -p airkctl --all-features --locked --offline --timings --jobs 6 --ignore-default-filter`
+passed all 473 active tests across 10 binaries, with 22 skipped and zero retries.
+Test execution took 46.131 seconds and compilation plus testing took 49.763
+seconds. Final JUnit SHA-256 is
+`0F453EC4055A079B69D4289F25B7BB56819E9D687E3678F8B899BE47CEBA2D64`.
+
+`python -B scripts/dev-check.py -p airkctl --all-features --offline` passed
+formatting and warnings-denied Clippy in 22.422 seconds. The section 6A
+`python -B -m unittest discover -s scripts/integrated-suite -p test_agent_turn_suite.py -v`
+run passed 21 tests. The repository check passed for 5,230 public files,
+and the module boundary and whitespace checks passed. The output audit
+checked 4,085 worktree entries and Cargo cache metadata, found zero writers
+and no files in test scratch, and retained the warm target at 3,306,366,606
+bytes. The C: volume had 535,402,524,672 free bytes at settlement.

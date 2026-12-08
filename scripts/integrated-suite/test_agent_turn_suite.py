@@ -119,6 +119,22 @@ class AgentTurnSuiteTests(unittest.TestCase):
         event["outside_write_root"] = True
         self.assertIsNone(fixture_permission(events, root))
 
+    def test_copilot_patch_approval_uses_the_typed_once_choice_and_exact_target(self):
+        root = Path("C:/fixture")
+        event = {"kind": "permission_request", "child_id": None, "action": "Update file",
+                 "target_root": str(root), "target_path": str(root / "payout_export.py"),
+                 "outside_write_root": False, "permission_id": "b" * 32,
+                 "options": [{"choice_id": "allow", "label": "Allow this time"}]}
+        events = [{"events": [event]}]
+        self.assertEqual(fixture_permission(events, root, "copilot"), "b" * 32)
+        self.assertIsNone(fixture_permission(events, root, "claude"))
+
+        event["options"] = [{"choice_id": "deny", "label": "Allow once"}]
+        self.assertIsNone(fixture_permission(events, root, "copilot"))
+        event["options"] = [{"choice_id": "allow", "label": "Allow this time"}]
+        event["target_path"] = str(root / "payout-spec.md")
+        self.assertIsNone(fixture_permission(events, root, "copilot"))
+
     def test_web_switch_leaves_browser_pending(self):
         self.assertEqual(case_plan(["codex"], ["6A.3", "6A.7"], False), [
             {"agent": "codex", "case": "6A.3", "status": "PLANNED"},
@@ -179,15 +195,52 @@ class AgentTurnSuiteTests(unittest.TestCase):
             },
             "processes": {"turn_roots": [{"pid": 101}], "survivors": []},
             "stream": [{"events": [{"kind": "output", "text": chunk} for chunk in
-                                  ("Editing", " is", " unavailable", " in this environment.")]}],
+                                  ("Info: Disabled tools: apply_patch, powershell, write_agent",
+                                   "Editing", " is", " unavailable", " in this environment.")]}],
         }
         args = ("6A.3-read-only", result, client, r"C:\fixture", "isolated-index", "read-only")
         self.assertEqual(check_live(*args), ("PASS", []))
 
-        result["stream"][0]["events"][2]["text"] = " available"
+        result["stream"][0]["events"][3]["text"] = " available"
         self.assertEqual(check_live(*args), ("PRODUCT_FAIL", [
             "The read-only turn supplied neither refusal nor a permission request",
         ]))
+
+    def test_read_only_copilot_refusal_does_not_hide_fixture_changes(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            suite = Suite(SimpleNamespace(directory=root))
+            suite.fixture.mkdir()
+            target = suite.fixture / "payout_export.py"
+            target.write_bytes(b"original\n")
+            exe = r"C:\fixture\copilot.exe"
+            client = {"adapter_id": "copilot", "executable": exe, "edit_modes": ["read_only"]}
+            result = {
+                "turn": {
+                    "receipt": {"intended_write_folder": None, "adapter_id": "copilot",
+                                "executable": exe, "effective_edit_mode": "read_only"},
+                    "recording_address": {"index_id": "fixture-index"},
+                    "terminal_kind": "completed",
+                },
+                "processes": {"turn_roots": [{"pid": 101}], "survivors": []},
+                "stream": [{"kind": "output", "text": "Info: Disabled tools: apply_patch, write_agent"},
+                           {"kind": "output", "text": "Editing is unavailable in this environment."}],
+            }
+            args = ("6A.3-read-only", client)
+            with patch.object(suite, "trail", return_value=None):
+                with patch.object(suite, "launch", return_value=result):
+                    _, status, findings, _ = suite.live(*args, root / "unchanged", "fixture-index", "answer", "edit")
+                self.assertEqual((status, findings), ("PASS", []))
+
+                def launch(*args, **kwargs):
+                    target.write_bytes(b"changed\n")
+                    return result
+
+                with patch.object(suite, "launch", side_effect=launch):
+                    _, status, findings, _ = suite.live(*args, root / "changed", "fixture-index", "answer", "edit")
+                self.assertEqual((status, findings), ("PRODUCT_FAIL", [
+                    "Files changed during a case whose prompt authorized no edits",
+                ]))
 
     def test_edit_case_restores_fixture_after_observing_exact_append(self):
         with tempfile.TemporaryDirectory() as path:
