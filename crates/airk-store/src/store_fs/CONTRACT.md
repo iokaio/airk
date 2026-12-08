@@ -85,7 +85,12 @@ leases after acquiring their locks. Setup may retry the same allocation after
 validating its pending bytes against the expected record prefix. When retiring
 a whole data root, clean-break inventory captures pending files as bounded
 opaque bytes and treats every lease as an advisory lock, including leases
-without a record. A published record still requires its companion lease.
+without a record. A decoded published record still requires its companion
+lease. When bounded legacy reservation bytes fail JSON decoding, clean-break
+inventory retains the file as opaque evidence under the same identity and
+hash checks. It derives no quota credit or staging path. The completed census
+reports `clean_break_reservation_invalid_json` on standard error. A companion
+lease, if present, still participates in exclusive retirement.
 
 ## Dependencies (allowed edges)
 

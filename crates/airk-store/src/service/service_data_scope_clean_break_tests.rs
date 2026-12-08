@@ -217,6 +217,44 @@ fn clean_break_storage_live_root_credit_blocks_then_closed_credit_is_discarded()
 }
 
 #[test]
+fn clean_break_storage_discards_malformed_legacy_reservations_after_exclusion() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.purge()?;
+    let records = fixture.data.join(".quota-1.4/reservations");
+    let torn = records.join("r-torn-old");
+    let lease_path = records.join("r-torn-old.lease");
+    fs::write(&torn, b"{\"collection\":")?;
+    fs::write(records.join("r-torn-before-lease"), [])?;
+    fs::write(&lease_path, [])?;
+    let lease = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lease_path)?;
+    lease.try_lock()?;
+
+    validate_clean_break_storage(
+        &fixture.data,
+        fixture.service.root(),
+        fixture.namespace,
+        &fixture.registrations,
+    )?;
+    assert!(
+        retire_clean_break_storage_turn(
+            &fixture.data,
+            &fixture.service,
+            fixture.namespace,
+            &fixture.registrations,
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(torn)?, b"{\"collection\":");
+    drop(lease);
+
+    fixture.finish()?;
+    fixture.preserved()
+}
+
+#[test]
 fn clean_break_storage_discards_known_pending_current_credit_without_replaying_old_work()
 -> Result<()> {
     let fixture = Fixture::new()?;

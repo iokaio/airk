@@ -9,7 +9,8 @@
 - Windows Setup shows clearer refusal headlines so you can see why setup
   stopped before opening the detailed report.
 - Reinstall can retire an owned index root after a stopped writer leaves an
-  unfinished quota reservation or an empty lease.
+  unfinished quota reservation or an empty lease. It reports torn quota
+  records written by older builds and continues retiring the owned root.
 
 See the [Windows installation guide](../service-installation.md) for setup,
 upgrade, and removal. The [Workbench ledger](../Workbench-v2/ledger.md) records

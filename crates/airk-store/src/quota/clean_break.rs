@@ -5,11 +5,25 @@ use crate::store_fs::{SetupDirectory, SetupFileMode};
 use airk_core::service::ProjectRegistration;
 use std::{collections::BTreeSet, ffi::OsStr};
 
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct MalformedReservation(PathBuf);
+
+impl std::fmt::Display for MalformedReservation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "clean_break_reservation_invalid_json: ignored quota credit in {:?}",
+            self.0
+        )
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct CleanBreakInventory {
     pub files: Vec<(Vec<String>, u64, bool)>,
     pub directories: Vec<Vec<String>>,
     pub staging: BTreeMap<airk_core::service::ProjectBinding, BTreeSet<PathBuf>>,
+    pub malformed_reservations: BTreeSet<MalformedReservation>,
 }
 impl CleanBreakInventory {
     pub(crate) fn file(&mut self, path: &[&str], maximum: u64, lock: bool) {
@@ -120,8 +134,17 @@ pub(crate) fn clean_break_inventory(
                             kind == ReservationEntry::Lease,
                         );
                     } else {
-                        let record: Record =
-                            serde_json::from_slice(&records.read_file(&name, RECORD_MAX)?)?;
+                        let bytes = records.read_file(&name, RECORD_MAX)?;
+                        result.file(&[".quota-1.4", text, value], RECORD_MAX, false);
+                        let Ok(record) = serde_json::from_slice::<Record>(&bytes) else {
+                            // A pre-atomic writer could die before granting credit.
+                            // Keep its exact file in the retirement census, without
+                            // deriving any collection or staging authority from it.
+                            result.malformed_reservations.insert(MalformedReservation(
+                                data.join(".quota-1.4").join(text).join(value),
+                            ));
+                            continue;
+                        };
                         ensure!(
                             record.bytes > 0
                                 && (record.collection.is_empty()
@@ -151,7 +174,6 @@ pub(crate) fn clean_break_inventory(
                                 .or_default()
                                 .insert(stage);
                         }
-                        result.file(&[".quota-1.4", text, value], RECORD_MAX, false);
                         published.push(format!("{value}.lease"));
                     }
                 }

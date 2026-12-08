@@ -327,6 +327,9 @@ fn storage_inventory(
                 let quota = clean_break_inventory(&root, data, registrations)?;
                 result.files.extend(quota.files);
                 result.directories.extend(quota.directories);
+                result
+                    .malformed_reservations
+                    .extend(quota.malformed_reservations);
                 for (binding, paths) in quota.staging {
                     result.staging.entry(binding).or_default().extend(paths);
                 }
@@ -624,13 +627,22 @@ fn capture_retirement(
         .collect::<BTreeSet<_>>();
     let after_directories = after.directories.iter().collect::<BTreeSet<_>>();
     ensure!(
-        before_files == after_files && before_directories == after_directories,
+        before_files == after_files
+            && before_directories == after_directories
+            && inventory.malformed_reservations == after.malformed_reservations,
         "storage retirement census changed during exclusion"
     );
     ensure!(
         serde_json::to_vec(&receipt)?.len() as u64 <= MAX_RECEIPT,
         "storage retirement receipt limit"
     );
+    if !after.malformed_reservations.is_empty() {
+        let mut stderr = std::io::stderr().lock();
+        for warning in after.malformed_reservations {
+            // The diagnostic must not prevent a valid retirement on a closed stream.
+            let _ = writeln!(stderr, "{warning}");
+        }
+    }
     Ok((receipt, held))
 }
 

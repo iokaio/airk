@@ -43,7 +43,7 @@ fn ctl_json_ok(args: &[&str]) -> Result<Value> {
         .with_context(|| format!("airk {} printed no JSON", args.join(" ")))
 }
 
-fn replacement_json(owner: &Path, args: &[&str]) -> Result<Value> {
+fn replacement_output(owner: &Path, args: &[&str]) -> Result<Output> {
     let output = common::fixture_command(owner, args)
         .with_context(|| format!("replacement fixture command {args:?}"))?;
     ensure!(
@@ -53,7 +53,11 @@ fn replacement_json(owner: &Path, args: &[&str]) -> Result<Value> {
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    serde_json::from_slice(&output.stdout)
+    Ok(output)
+}
+
+fn replacement_json(owner: &Path, args: &[&str]) -> Result<Value> {
+    serde_json::from_slice(&replacement_output(owner, args)?.stdout)
         .context("replacement fixture did not return complete native JSON")
 }
 
@@ -128,6 +132,17 @@ fn replacement_installation_flags_are_enforced_and_fresh_admission_replays_witho
 #[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empty() -> Result<()> {
+    same_build_cli_replacement(false)
+}
+
+#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
+#[test]
+fn same_build_cli_replacement_retires_torn_legacy_quota_reservation() -> Result<()> {
+    same_build_cli_replacement(true)
+}
+
+#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
+fn same_build_cli_replacement(torn_legacy_reservation: bool) -> Result<()> {
     use airk_store::service::registry::ServiceRegistry;
     let mut owner = tempfile::tempdir()?;
     let mut source_owner = tempfile::tempdir()?;
@@ -221,15 +236,18 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
             .bindings()?
             .is_empty()
     );
-    // Match the 14-byte interruption from the phase 5 failure, plus a
-    // stopped writer that created only its lease.
     let reservations = data.join(".quota-1.4/reservations");
-    fs::write(
-        reservations.join("r-interrupted.pending"),
-        b"{\"collection\":",
-    )?;
-    fs::write(reservations.join("r-interrupted.lease"), [])?;
-    fs::write(reservations.join("r-lease-only.lease"), [])?;
+    if torn_legacy_reservation {
+        fs::write(reservations.join("r-torn-old"), b"{\"collection\":")?;
+        fs::write(reservations.join("r-torn-old.lease"), [])?;
+    } else {
+        fs::write(
+            reservations.join("r-interrupted.pending"),
+            b"{\"collection\":",
+        )?;
+        fs::write(reservations.join("r-interrupted.lease"), [])?;
+        fs::write(reservations.join("r-lease-only.lease"), [])?;
+    }
     let previous_selection = fs::read(install.join("selected.json"))?;
     let previous_registry = fs::read(control.join("service-1.4.sqlite3"))?;
     let different = if digest == "0".repeat(64) {
@@ -263,10 +281,14 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
             && data.exists(),
         "refused replacement changed owned state"
     );
-    cleanup.predecessor = Some(common::FixtureForeground::spawn(&install, &owner_path)?);
-    cleanup.predecessor.as_mut().unwrap().wait_ready()?;
+    if !torn_legacy_reservation {
+        // Keep the live shutdown coverage separate from the torn-record case.
+        // Ordinary quota recovery on restart could remove the torn fixture.
+        cleanup.predecessor = Some(common::FixtureForeground::spawn(&install, &owner_path)?);
+        cleanup.predecessor.as_mut().unwrap().wait_ready()?;
+    }
     let token = "c".repeat(64);
-    let receipt = replacement_json(
+    let output = replacement_output(
         &owner_path,
         &[
             "runtime",
@@ -283,7 +305,18 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
             "--apply",
         ],
     )?;
+    let receipt: Value = serde_json::from_slice(&output.stdout)?;
     ensure!(receipt["replaced"] == true, "{receipt}");
+    if torn_legacy_reservation {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        ensure!(
+            stderr.lines().any(|line| {
+                line.starts_with("clean_break_reservation_invalid_json:")
+                    && line.contains("r-torn-old")
+            }),
+            "replacement did not report the torn legacy reservation: {stderr}"
+        );
+    }
     cleanup.predecessor.as_mut().unwrap().require_exited()?;
     ensure!(
         !install.exists() && !data.exists(),
@@ -332,7 +365,7 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
             })
             .count();
         ensure!(
-            captures >= 2,
+            captures >= if torn_legacy_reservation { 1 } else { 2 },
             "replacement fixture did not retain detached stderr"
         );
     }
