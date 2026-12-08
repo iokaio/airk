@@ -55,6 +55,14 @@ const I4_RECORD: u32 = 2;
 const STATE_CONTRACT: &str = airk_installer::runtime_install::state_contract::CONTRACT;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+fn setup_version() -> &'static str {
+    #[cfg(all(test, windows))]
+    if let Some(version) = in_place_journey::build_version() {
+        return version;
+    }
+    VERSION
+}
+
 /// What the `setup` role was asked to do with its operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetupMode {
@@ -1164,9 +1172,10 @@ impl Setup {
     fn operation_preflight(&self) -> Result<()> {
         if !plan::removes(self.operation.kind) {
             ensure!(
-                self.inventory.version == VERSION,
-                "candidate_build_mismatch: inventory {} differs from setup {VERSION}",
-                self.inventory.version
+                self.inventory.version == setup_version(),
+                "candidate_build_mismatch: inventory {} differs from setup {}",
+                self.inventory.version,
+                setup_version()
             );
         }
         plan::reset_admission(
@@ -1358,9 +1367,10 @@ impl Setup {
                 "installation_incomplete: {relative} differs from the payload inventory"
             );
         }
+        let version = setup_version();
         ensure!(
-            self.inventory.version == VERSION,
-            "pair_mismatch: the payload is version {}, this airk is {VERSION}",
+            self.inventory.version == version,
+            "pair_mismatch: the payload is version {}, this airk is {version}",
             self.inventory.version
         );
         let airkctl = plan::program_file(&program, &self.inventory.executables.airkctl);
@@ -1388,23 +1398,30 @@ impl Setup {
         let check_cli = airk_installer::service_manager::check_executable_identity;
         #[cfg(all(test, windows))]
         let check_cli = in_place_journey::check_cli;
-        check_cli(&airkctl, &format!("airk {VERSION}"))
+        check_cli(&airkctl, &format!("airk {version}"))
             .context("pair_mismatch: the placed airk reports another version")?;
         Ok(signatures)
     }
 
     fn verify_placement(&mut self) -> Result<()> {
         let signatures = self.verify_payload()?;
-        let retired = if in_place::is_replacement(&self.operation) {
-            let removed = in_place::retire_prior_payload(self)?;
-            format!("; retired {removed} files from the original payload")
+        let (files, folders) = if in_place::is_replacement(&self.operation) {
+            in_place::retire_prior_payload(self)?
+        } else {
+            (0, 0)
+        };
+        let retired = if files > 0 || folders > 0 {
+            format!(
+                "; retired {files} files and {folders} empty directories from the original payload"
+            )
         } else {
             String::new()
         };
         self.record(
             SetupPhase::Placed, "verified", format!(
-                "{} files match the payload inventory; the pair reports version {VERSION}; {signatures}{retired}",
-                self.inventory.files.len()
+                "{} files match the payload inventory; the pair reports version {}; {signatures}{retired}",
+                self.inventory.files.len(),
+                setup_version()
             ),
         )
     }

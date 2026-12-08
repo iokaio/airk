@@ -10082,3 +10082,56 @@ remaining writers and 665,724,125,184 free bytes on C:. Three disposable
 binary copies totaling 812,823,040 bytes were removed after matching them
 to retained originals. The failure diagnostics and warm target remain
 in the child worktree.
+
+### Follow-up to Grok's upgrade review
+
+Grok's review of `a9433d18a` found that obsolete payload directories
+could survive a successful upgrade and block the successor's later
+uninstall. Setup now checks only directories implied by the outgoing
+inventory's obsolete files. It walks deepest first, excludes the native
+identities used by the incoming inventory, and removes an empty directory
+only through the pinned program root. An absent directory or a directory
+with remaining content is left alone. The Windows handle checks refuse
+reparse points and prevent a directory rebind from authorizing deletion.
+
+The new native fixtures exercise a CPU-to-CUDA-to-CPU sequence
+(`1.8.220 → 1.8.221 → 1.8.223`), modification of an obsolete notice
+before Prepare and after candidate placement, and directory retirement
+with incoming, occupied and unlisted directory controls.
+
+The follow-up uses the same verified Windows human SID, the child
+worktree's existing Cargo target, at most eight build jobs, and
+isolated scratch under `temp/upgrade-followup/`. C: had 665,667,182,592
+free bytes before follow-up checks. The lane budgets up to 40 GiB of
+additional target, Cargo cache and scratch output above a 150 GiB
+free-space floor. AIRK MCP was unavailable.
+
+The Windows native selection ran 469 cases in 54.590 seconds and
+filtered out 1,127. It passed all 359 runtime-install cases and 109 setup
+cases, including the two-hop upgrade, modified-notice refusals and
+directory controls. The added junction fixture stopped before testing
+setup because `mklink` parsed a forward slash as an option. After joining
+the native path components, the exact case passed in 2.442 seconds
+with 1,595 cases filtered out. It verified that setup refused the
+junction and left both its empty target and the original notice intact.
+This brings the setup pass count to 110. Production Rust was identical
+between these two test runs.
+
+The 23 distinct Python modules ran 364 tests in 157.512 seconds, with
+348 passes and 16 host skips. That includes 178 installer/setup passes,
+232 Decision 50 packaging passes and all ten container-input tests.
+Four modules are shared between the installer/setup and packaging
+selections. Workspace formatting and warnings-denied Clippy passed.
+The final Clippy run took 5.90 seconds. The repository check passed
+for 5,230 public files, and the whitespace check passed.
+
+All 30 CLI upgrade, replacement and fixture cases passed in 52.321
+seconds, with 19 cases filtered out. The run reused the verified debug
+client and enabled `test-i4-fixture,local-inference` with pinned static
+CPU ONNX Runtime and FP16 MiniLM. The ledger's earlier installed R1
+recovery receipt is separate from these private fixture checks.
+
+`temp/upgrade-followup/` retains the commands, JUnit reports, timings
+and final Rust digests. The final audit confirmed human ownership of
+33,581 outputs, zero remaining workers, empty scratch directories and
+661,034,897,408 free bytes on C:.

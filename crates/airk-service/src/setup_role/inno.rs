@@ -581,7 +581,7 @@ fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
     );
     let own = own_image()?;
     ensure!(
-        own.1 == image.record.executables.airk.sha256 && image.record.version == VERSION,
+        own.1 == image.record.executables.airk.sha256 && image.record.version == setup_version(),
         "inno_seal_refused: exact original native image required"
     );
     verify_signature(&image.record.signing, &[own.0.as_path()])

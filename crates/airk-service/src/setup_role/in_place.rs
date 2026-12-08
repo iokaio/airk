@@ -160,17 +160,17 @@ pub(super) fn retain_prior_inventory(setup: &Setup) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn retire_prior_payload(setup: &Setup) -> Result<usize> {
+pub(super) fn retire_prior_payload(setup: &Setup) -> Result<(usize, usize)> {
     use effects::program_files::{Removal, remove};
 
     let (prior, root) = retained_prior_inventory(setup)?;
-    let mut obsolete = prior
+    let obsolete: Vec<_> = prior
         .files
         .iter()
         .filter(|(relative, _)| !setup.inventory.files.contains_key(*relative))
-        .peekable();
-    if obsolete.peek().is_none() {
-        return Ok(0);
+        .collect();
+    if obsolete.is_empty() {
+        return Ok((0, 0));
     }
     let program = setup.program();
     // Windows resolves different spellings and short names to the same file.
@@ -182,7 +182,7 @@ pub(super) fn retire_prior_payload(setup: &Setup) -> Result<usize> {
         .map(|relative| plan::program_file(&program, relative).canonicalize())
         .collect::<std::io::Result<HashSet<_>>>()?;
     let mut removed = 0;
-    for (relative, entry) in obsolete {
+    for &(relative, entry) in &obsolete {
         match plan::program_file(&program, relative).canonicalize() {
             Ok(path) if placed.contains(&path) => continue,
             Ok(_) => {}
@@ -196,6 +196,65 @@ pub(super) fn retire_prior_payload(setup: &Setup) -> Result<usize> {
             Removal::Removed => removed += 1,
             Removal::Changed => {
                 bail!("in_place_payload_unverified: {relative} changed since installation")
+            }
+        }
+    }
+    #[cfg(windows)]
+    let folders = retire_prior_folders(
+        &root,
+        &setup.inventory,
+        &obsolete
+            .into_iter()
+            .map(|(relative, _)| relative.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    #[cfg(not(windows))]
+    let folders = 0;
+    Ok((removed, folders))
+}
+
+#[cfg(windows)]
+fn retire_prior_folders(
+    root: &airk_process::directory::OpenedDirectory,
+    incoming: &PayloadInventory,
+    obsolete: &[String],
+) -> Result<usize> {
+    use effects::program_files::{open_folder, remove_folder};
+
+    let incoming_names: Vec<_> = incoming.files.keys().cloned().collect();
+    let incoming_folders = plan::program_folders(&incoming_names)
+        .into_iter()
+        .map(|name| open_folder(root, &name))
+        .collect::<Result<Vec<_>>>()?;
+    let needed = incoming_folders
+        .iter()
+        .map(|folder| folder.identity())
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let mut removed = 0;
+    for directory in plan::program_folders(obsolete) {
+        let result = (|| -> Result<bool> {
+            let identity = open_folder(root, &directory)?.identity()?;
+            // Compare the native objects so case differences and short names
+            // cannot retire a directory needed by the placed payload.
+            if needed.contains(&identity) {
+                return Ok(false);
+            }
+            remove_folder(root, &directory, identity)?;
+            Ok(true)
+        })();
+        match result {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(error)
+                if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                    matches!(
+                        error.kind(),
+                        ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
+                    )
+                }) => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("cannot retire program directory {directory}"));
             }
         }
     }

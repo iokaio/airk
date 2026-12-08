@@ -24,6 +24,7 @@ struct FixturePlatform {
     pointer: PathBuf,
     root: PathBuf,
     image: RefCell<PathBuf>,
+    version: Cell<&'static str>,
     signing: Signing,
     starts: Cell<usize>,
 }
@@ -52,6 +53,7 @@ fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
                 .unwrap()
                 .to_path_buf(),
             image: RefCell::new(image),
+            version: Cell::new(VERSION),
             signing: fixture.original.record.signing.clone(),
             starts: Cell::new(0),
         });
@@ -61,6 +63,10 @@ fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
 
 pub(super) fn pointer() -> Option<PathBuf> {
     PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.pointer.clone()))
+}
+
+pub(super) fn build_version() -> Option<&'static str> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.version.get()))
 }
 
 pub(super) fn own_image() -> Option<PathBuf> {
@@ -118,7 +124,7 @@ pub(super) fn check_cli(path: &Path, expected: &str) -> Result<()> {
 pub(super) fn start(airkctl: &Path) -> Option<Result<String>> {
     PLATFORM.with_borrow(|platform| {
         platform.as_ref().map(|fixture| {
-            check_cli(airkctl, &format!("airk {VERSION}"))?;
+            check_cli(airkctl, &format!("airk {}", fixture.version.get()))?;
             let installed = files::read_installation()?.context("fixture service is missing")?;
             let program = Path::new(&installed.record.locations.program);
             let launched = program.join(&installed.record.executables.airk.path);
@@ -299,9 +305,49 @@ struct Journey {
     request: PathBuf,
 }
 
+fn stage_candidate(
+    fixture: &Fixture,
+    original: &InstallRecord,
+    payload: &Path,
+    version: &str,
+    operation_id: Incarnation,
+    kind: OperationKind,
+    replacement_files: &[(&str, &[u8])],
+) -> Result<(SetupOperation, PathBuf)> {
+    airk_ipc::endpoint::prepare_root(payload)?;
+    let inventory = package(
+        payload,
+        original,
+        version,
+        format!("replacement service {version}").as_bytes(),
+        replacement_files,
+    )?;
+    let mut operation = operation_for(fixture, kind, &inventory);
+    operation.operation_id = operation_id;
+    let request = payload.join("operation-request.json");
+    write(&request, &canonical(&operation))?;
+    Ok((operation, request))
+}
+
 impl Journey {
     fn new(
         old_version: &str,
+        kind: OperationKind,
+        original_files: &[(&str, &[u8])],
+        replacement_files: &[(&str, &[u8])],
+    ) -> Result<Self> {
+        Self::new_with_version(
+            old_version,
+            VERSION,
+            kind,
+            original_files,
+            replacement_files,
+        )
+    }
+
+    fn new_with_version(
+        old_version: &str,
+        version: &'static str,
         kind: OperationKind,
         original_files: &[(&str, &[u8])],
         replacement_files: &[(&str, &[u8])],
@@ -312,21 +358,20 @@ impl Journey {
             .context("seed settled Inno fixture")?;
         let root = fixture.pointer.parent().unwrap().parent().unwrap();
         let payload = root.join("wrapper");
-        airk_ipc::endpoint::prepare_root(&payload)?;
-        let inventory = package(
-            &payload,
+        let (operation, request) = stage_candidate(
+            &fixture,
             &original.record,
-            VERSION,
-            b"replacement service",
+            &payload,
+            version,
+            fixture.operation.operation_id,
+            kind,
             replacement_files,
         )?;
-        let operation = operation_for(&fixture, kind, &inventory);
-        let request = payload.join("operation-request.json");
-        write(&request, &canonical(&operation))?;
         let scope = scoped_platform(
             &fixture,
             payload.join(&original.record.executables.airk.path),
         );
+        PLATFORM.with_borrow(|p| p.as_ref().unwrap().version.set(version));
         Ok(Self {
             _scope: scope,
             fixture,
@@ -335,6 +380,38 @@ impl Journey {
             operation,
             request,
         })
+    }
+
+    fn next_upgrade(
+        &mut self,
+        version: &'static str,
+        replacement_files: &[(&str, &[u8])],
+    ) -> Result<()> {
+        let installed = files::read_installation()?.context("fixture installation missing")?;
+        self.original = InstallationImage {
+            pointer: installed.pointer,
+            record: installed.record,
+        };
+        let root = self.fixture.pointer.parent().unwrap().parent().unwrap();
+        let payload = root.join("wrapper-next");
+        (self.operation, self.request) = stage_candidate(
+            &self.fixture,
+            &self.original.record,
+            &payload,
+            version,
+            Incarnation::from_bytes([0x72; 16]),
+            OperationKind::Upgrade,
+            replacement_files,
+        )?;
+        PLATFORM.with_borrow(|p| {
+            let platform = p.as_ref().unwrap();
+            platform.version.set(version);
+            platform.starts.set(0);
+            platform
+                .image
+                .replace(payload.join(&self.original.record.executables.airk.path));
+        });
+        Ok(())
     }
 
     async fn run(&self, mode: SetupMode) -> Result<()> {
@@ -384,7 +461,7 @@ impl Journey {
         Ok(())
     }
 
-    async fn finish(&self) -> Result<()> {
+    fn place(&self) -> Result<()> {
         let program = Path::new(&self.operation.locations.program);
         let payload = self
             .request
@@ -405,6 +482,11 @@ impl Journey {
             airk_ipc::endpoint::prepare_root(destination.parent().context("payload parent")?)?;
             write(&destination, &placed)?;
         }
+        Ok(())
+    }
+
+    async fn finish(&self) -> Result<()> {
+        self.place()?;
         self.run(SetupMode::Complete).await?;
         self.run(SetupMode::SealInno).await?;
         let receipt = self.receipt()?;
@@ -423,7 +505,7 @@ impl Journey {
             1
         );
         let installed = files::read_installation()?.context("replacement installation missing")?;
-        assert_eq!(installed.record.version, VERSION);
+        assert_eq!(installed.record.version, setup_version());
         assert_eq!(installed.record.install_id, self.original.record.install_id);
         assert_eq!(
             installed.record.installed_by.operation_id,
@@ -1261,7 +1343,7 @@ async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()
     let program = Path::new(&journey.operation.locations.program);
     assert_eq!(
         fs::read(program.join(&journey.original.record.executables.airk.path))?,
-        b"replacement service"
+        format!("replacement service {VERSION}").as_bytes()
     );
     assert_eq!(
         fs::read(program.join(&journey.original.record.executables.airkctl.path))?,
@@ -1318,5 +1400,142 @@ async fn in_place_upgrade_refuses_unlisted_notice_at_candidate_destination() -> 
         files::read_installation()?.unwrap().pointer,
         journey.original.pointer
     );
+    journey.retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn cpu_cuda_cpu_upgrade_chain_reuses_the_predecessors_retired_notice_path() -> Result<()> {
+    const CPU_NOTICE: &str = "notices/dependencies/static-onnx-runtime/abseil_cpp/LICENSE.txt";
+    const CUDA_NOTICE: &str = "notices/dependencies/cuda/LICENSE.txt";
+    let mut journey = Journey::new_with_version(
+        "1.8.220",
+        "1.8.221",
+        OperationKind::Upgrade,
+        &[(CPU_NOTICE, b"1.8.220 CPU notice")],
+        &[(CUDA_NOTICE, b"1.8.221 CUDA notice")],
+    )?;
+    let program = PathBuf::from(&journey.operation.locations.program);
+    let install_id = journey.original.record.install_id;
+    journey.prepare("upgrade").await?;
+    journey.finish().await?;
+    assert!(!program.join(CPU_NOTICE).try_exists()?);
+    assert_eq!(fs::read(program.join(CUDA_NOTICE))?, b"1.8.221 CUDA notice");
+
+    journey.next_upgrade("1.8.223", &[(CPU_NOTICE, b"1.8.223 CPU notice")])?;
+    assert_eq!(journey.original.record.version, "1.8.221");
+    assert_eq!(journey.original.record.install_id, install_id);
+    journey.prepare("upgrade").await?;
+    journey.finish().await?;
+    assert_eq!(fs::read(program.join(CPU_NOTICE))?, b"1.8.223 CPU notice");
+    assert!(!program.join(CUDA_NOTICE).try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn modified_obsolete_notice_is_refused_before_and_after_placement() -> Result<()> {
+    let relative = "notices/dependencies/retired/LICENSE.txt";
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[(relative, b"original")],
+        &[],
+    )?;
+    let path = Path::new(&journey.operation.locations.program).join(relative);
+    let refusal = format!("in_place_payload_unverified: {relative} changed since installation");
+
+    write(&path, b"modified")?;
+    journey.run(SetupMode::Plan).await?;
+    let report: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(report["blockers"], json!([refusal]));
+    let error = journey.run(SetupMode::Prepare).await.unwrap_err();
+    assert!(format!("{error:#}").contains(&refusal));
+    assert_eq!(fs::read(&path)?, b"modified");
+
+    write(&path, b"original")?;
+    journey.prepare("upgrade").await?;
+    journey.place()?;
+    write(&path, b"modified")?;
+    let error = journey.run(SetupMode::Complete).await.unwrap_err();
+    assert!(format!("{error:#}").contains(&refusal));
+    assert_eq!(fs::read(&path)?, b"modified");
+    assert!(!journey.receipt()?.reached(SetupPhase::Placed));
+    journey.retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn in_place_upgrade_retires_only_empty_directories_unused_by_the_incoming_payload()
+-> Result<()> {
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[
+            ("notices/obsolete/vendor/LICENSE.txt", b"obsolete"),
+            ("notices/shared/old.txt", b"replaced"),
+            ("notices/occupied/old.txt", b"obsolete"),
+        ],
+        &[("notices/SHARED/new.txt", b"candidate")],
+    )?;
+    let program = Path::new(&journey.operation.locations.program);
+    airk_ipc::endpoint::prepare_root(&program.join("unlisted"))?;
+    write(&program.join("notices/occupied/foreign.txt"), b"keep me")?;
+    journey.prepare("upgrade").await?;
+    journey.finish().await?;
+
+    assert!(!program.join("notices/obsolete").try_exists()?);
+    assert!(!program.join("notices/shared/old.txt").try_exists()?);
+    assert_eq!(
+        fs::read(program.join("notices/shared/new.txt"))?,
+        b"candidate"
+    );
+    assert!(!program.join("notices/occupied/old.txt").try_exists()?);
+    assert_eq!(
+        fs::read(program.join("notices/occupied/foreign.txt"))?,
+        b"keep me"
+    );
+    assert!(program.join("unlisted").is_dir());
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_place_directory_retirement_refuses_a_reparse_point() -> Result<()> {
+    use std::os::windows::{fs::MetadataExt, process::CommandExt};
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let journey = Journey::new(
+        "1.8.216",
+        OperationKind::Upgrade,
+        &[("notices/retired/LICENSE.txt", b"original notice")],
+        &[],
+    )?;
+    journey.prepare("upgrade").await?;
+    journey.place()?;
+    let program = Path::new(&journey.operation.locations.program);
+    let directory = program.join("notices").join("retired");
+    let retained = program.with_file_name("retained-notice");
+    let target = program.with_file_name("unrelated-empty-target");
+    fs::rename(&directory, &retained)?;
+    airk_ipc::endpoint::prepare_root(&target)?;
+    let result = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&directory)
+        .arg(&target)
+        .creation_flags(0x0800_0000)
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let error = journey.run(SetupMode::Complete).await.unwrap_err();
+    assert!(format!("{error:#}").contains("redirected directory refused"));
+    assert_ne!(
+        fs::symlink_metadata(&directory)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT,
+        0
+    );
+    assert!(target.is_dir());
+    assert_eq!(fs::read(retained.join("LICENSE.txt"))?, b"original notice");
+    fs::remove_dir(&directory)?;
     journey.retained.assert_preserved()
 }

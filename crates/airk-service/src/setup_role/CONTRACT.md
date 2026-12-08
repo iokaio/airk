@@ -194,6 +194,11 @@ receipt, and retires predecessor-only files inside the pinned program root.
 Each removal checks the original length and digest on the opened file.
 Missing files are allowed on resume. A changed file blocks completion and
 is preserved. Files shared with the candidate stay in its payload.
+Setup then checks the directories of the retired files, deepest first.
+It compares their native identities with the directories used by the
+candidate and removes only empty directories through the pinned program
+root. Setup treats missing directories as already removed and preserves
+nonempty directories. Directory opens refuse reparse points.
 
 Native setup checks the recorded `airk-state/1`, saved registry and catalog
 capabilities, and retained index formats using the store's read-only
