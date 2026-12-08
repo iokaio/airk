@@ -882,6 +882,44 @@ fn rebuild_ordinary_input_keeps_canonical_state_through_genesis_and_setup() -> R
 }
 
 #[test]
+fn rebuild_separate_registrations_with_the_same_collection_get_distinct_index_names() -> Result<()>
+{
+    let (_owner, root, mut journal) = successor_fixture(false)?;
+    let mut second = journal.roster.indexes[0].clone();
+    second.registration = ProjectRegistration::new(
+        second.registration.root.clone(),
+        root.parent()
+            .unwrap()
+            .join("second-original-data")
+            .to_str()
+            .unwrap()
+            .into(),
+        second.registration.collection.clone(),
+    )?;
+    journal.roster.indexes.push(second);
+    journal
+        .roster
+        .indexes
+        .sort_by_key(|saved| saved.registration.binding);
+    journal.indexes.push(journal.indexes[0].clone());
+    journal.save(&root)?;
+
+    let namespace = ServiceRegistry::open_saved(&journal.control())?.incarnation()?;
+    let mut registry = ServiceRegistry::open(&journal.control(), namespace)?;
+    for (position, name) in ["fixture", "fixture (2)"].into_iter().enumerate() {
+        prepare_index(&root, &mut journal, position, &mut registry)?;
+        let request = journal.indexes[position].request.as_ref().unwrap();
+        let receipt = registry
+            .index_setup_receipt(request.caller, &request.key)?
+            .unwrap();
+        assert_eq!(receipt.stage, SetupStage::Ready);
+        assert_eq!(receipt.request.name, name);
+        assert_eq!(receipt.request.registration.collection, "fixture");
+    }
+    Ok(())
+}
+
+#[test]
 fn rebuild_resume_each_setup_boundary_reuses_exact_native_receipts_and_index_job() -> Result<()> {
     for paused in [false, true] {
         for boundary in [

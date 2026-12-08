@@ -4,10 +4,11 @@
 use super::ServiceRegistry;
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
-    index_catalog::CatalogRevision,
+    index_catalog::{CatalogRevision, IndexId},
+    service::ProjectBinding,
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -25,6 +26,49 @@ const MAX_OBJECT_SQL: usize = 16384;
 // readers must refuse them rather than silently ignore source policy.
 pub const SUPPORTED_AUTHORITY_CONTRACT: u32 = 1;
 pub const SUPPORTED_POLICY_CONTRACT: u32 = 1;
+
+/// A live catalog definition already owns the requested display name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndexNameConflict {
+    pub index_id: IndexId,
+}
+
+impl IndexNameConflict {
+    pub const CODE: &str = "index_name_conflict";
+}
+
+impl std::fmt::Display for IndexNameConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "index name is already used by {}", self.index_id)
+    }
+}
+
+impl std::error::Error for IndexNameConflict {}
+
+fn require_index_name_available(
+    db: &Connection,
+    name: &str,
+    except_index: Option<IndexId>,
+    except_binding: Option<ProjectBinding>,
+) -> Result<()> {
+    let name = name.to_lowercase();
+    let mut query = db.prepare(
+        "SELECT id,name FROM index_definitions WHERE tombstone=0
+         AND (?1 IS NULL OR id<>?1) AND (?2 IS NULL OR legacy_binding<>?2) ORDER BY id",
+    )?;
+    let mut rows = query.query(params![
+        except_index.map(|id| id.to_string()),
+        except_binding.map(|binding| binding.to_string()),
+    ])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)?.to_lowercase() == name {
+            anyhow::bail!(IndexNameConflict {
+                index_id: row.get::<_, String>(0)?.parse()?,
+            });
+        }
+    }
+    Ok(())
+}
 
 /// Decision 85 (6 December 2026) removed index split. Only an accepted split
 /// installed policy contracts 2 to 4 and the `index_split_*` tables, and no

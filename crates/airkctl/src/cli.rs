@@ -1574,6 +1574,9 @@ fn report_control_error(cx: &mut Context, response: &ControlResponse) -> Option<
             }
             fail(cx, &line)
         }
+        ControlResponse::CatalogIndexNameConflict { .. } => {
+            fail(cx, &crate::service::refusal(response))
+        }
         ControlResponse::CatalogOutcomeUnknown { code, .. }
         | ControlResponse::SourceChangeBusy { code, .. } => {
             let class = if matches!(response, ControlResponse::CatalogOutcomeUnknown { .. }) {

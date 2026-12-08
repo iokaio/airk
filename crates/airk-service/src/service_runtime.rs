@@ -792,6 +792,7 @@ async fn connection(
     }
     if let ControlResponse::Failure { code, .. }
     | ControlResponse::CatalogOutcomeUnknown { code, .. }
+    | ControlResponse::CatalogIndexNameConflict { code, .. }
     | ControlResponse::SourceChangeBusy { code, .. }
     | ControlResponse::SourceChangeResolutionOutcomeUnknown { code, .. } = &response
     {

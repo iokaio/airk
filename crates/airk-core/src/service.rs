@@ -1126,6 +1126,11 @@ pub enum ControlResponse {
         project: crate::index_catalog::QueryProjectId,
         port: u16,
     },
+    /// A pre-commit setup or rename refusal with the live name's owner.
+    CatalogIndexNameConflict {
+        code: String,
+        index_id: crate::index_catalog::IndexId,
+    },
     SourceChangeBusy {
         code: String,
         busy: crate::catalog_source_change::SourceChangeBusy,

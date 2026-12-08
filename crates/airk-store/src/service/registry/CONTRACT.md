@@ -4,19 +4,36 @@ Owner: `airk-store::service::registry`.
 
 ## Reviewed index setup Apply
 
-A fresh Apply may report one of the three definitive refusals below when
-read-only review or reservation proves that reason before commit and the service
-confirms that the original caller and key have no saved setup receipt. The
-reservation transaction checks for an exact replay before testing the catalog
-revision or storage binding. It commits the reservation and receipt together,
-then native setup prepares the storage and records completion.
+A fresh Apply reports a definitive refusal when read-only review or reservation
+proves the reason before commit and the service confirms that the original
+caller and key have no saved setup receipt. The reservation transaction checks
+for an exact replay before testing the name, catalog revision or storage
+binding. It commits the reservation and receipt together, then native setup
+prepares the storage and records completion.
 
-Apply returns the existing `ControlResponse::Failure` shape with
-`catalog_revision_changed` for a stale catalog revision and
-`index_setup_storage_occupied` for occupied storage. The code
-`index_setup_already_registered` identifies an existing catalog identity or
-native registration for the requested binding. Two independent indexes can
-share a display name. Draft retains its path and alias refusal codes.
+A new binding may claim only an available display name. Names compare by
+Unicode lowercase across all non-tombstoned definitions, including those
+awaiting setup completion. Draft checks the current catalog. Apply checks
+again under the immediate transaction that reserves the definition, and a name
+conflict takes precedence over a stale setup revision. Rename checks the same
+rule in its preview and commit transaction, excluding its own index so a
+case-only edit can succeed. Retired names are available again. Existing
+definitions remain readable. If a prior version saved multiple owners for a
+name, the first conflicting index in ID order is reported.
+
+The native response `catalog_index_name_conflict` carries code
+`index_name_conflict` and `index_id` for the existing owner. Admin and the CLI
+keep it in their existing refusal envelopes. Other Apply refusals keep the
+`ControlResponse::Failure` shape. `catalog_revision_changed` means stale
+revision, `index_setup_storage_occupied` means occupied storage, and
+`index_setup_already_registered` means an existing identity or registration for
+the requested binding. Draft retains its path and alias refusal codes.
+
+Installer rebuilds use the same reservation. If multiple saved registrations
+share a case-insensitive collection identifier, the installer adds the roster
+position to subsequent display names. Older rebuild journals can update their
+generated names after confirming the request has no saved receipt. Accepted
+receipts keep their original names and request identities.
 
 After validating the request and caller, Apply reports every other error as
 `catalog_index_setup_outcome_unknown` with the original caller, key and request

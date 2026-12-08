@@ -134,6 +134,12 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             line.retry_after_ms = Some(retry_after_ms.get());
             line
         }
+        ControlResponse::CatalogIndexNameConflict { code, index_id } => ErrorLine::new(
+            ExitClass::Refused,
+            code,
+            false,
+            &format!("Index name is already used by {index_id}."),
+        ),
         ControlResponse::Failure { code } if code == REGISTRY_OUTCOME_UNKNOWN => ErrorLine::new(
             ExitClass::OutcomeUnknown,
             code,

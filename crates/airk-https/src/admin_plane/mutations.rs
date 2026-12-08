@@ -394,7 +394,10 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         {
             NativeOutcome::Unknown(code.clone())
         }
-        ControlResponse::Failure { code } | ControlResponse::Retry(airk_core::service::ManagementRetry { code, .. }) | ControlResponse::SourceChangeBusy { code, .. } => {
+        ControlResponse::Failure { code }
+        | ControlResponse::Retry(airk_core::service::ManagementRetry { code, .. })
+        | ControlResponse::CatalogIndexNameConflict { code, .. }
+        | ControlResponse::SourceChangeBusy { code, .. } => {
             NativeOutcome::Refused(code.clone())
         }
         ControlResponse::Incompatible { .. } => {

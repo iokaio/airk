@@ -10135,3 +10135,70 @@ recovery receipt is separate from these private fixture checks.
 and final Rust digests. The final audit confirmed human ownership of
 33,581 outputs, zero remaining workers, empty scratch directories and
 661,034,897,408 free bytes on C:.
+
+### 8 December 2026 · R4 G5 5.3 · Duplicate live index names
+
+The installed 1.8.223 receipts show that Admin applied a second index with the
+first index's name and different backing. The second request entered at catalog
+revision 102, reserved revision 103 and completed at 104. The CLI evidence
+captured a list of indexes before the second request. P6f commit
+`b523e5056` introduced setup without a display-name check.
+`b31683864` documented that duplicate display names were allowed. Decision 89
+did not change this reservation rule.
+
+The Store checks Unicode lowercase names inside the transaction that reserves a
+new index and the transaction that previews or applies a rename. Pending setup
+definitions hold their names. Draft reports conflicts early. A stale Apply
+whose name has since been claimed reports `index_name_conflict` with the
+existing index ID, and an exact accepted replay retains its original receipt.
+Admin I3, framed editor Admin, CLI setup and setup-apply share the same native
+setup control. Ordinary registration requires an existing catalog identity on
+an activated authority catalog, and the MCP roster has no index create or rename
+operation. Installer rebuild uses the Store reservation and adds deterministic
+suffixes when multiple registrations share a collection name.
+[Registry contract](../../../crates/airk-store/src/service/registry/CONTRACT.md)
+
+The worktree starts at `a6401bc206f665d685a6be4f38826e03a34c45ee`.
+The shell's effective and default-owner SID matched the current Windows
+Explorer session for `TYAI\tdotn`,
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tooling was unavailable
+in the worker. The installed receipts were read from the gate worktree and the
+native runs use private fixtures. The isolated target is
+`temp/duplicate-index-name/target` with incremental compilation enabled and
+eight Cargo jobs. The preflight measured 642,618,908,672 free bytes on C
+and 1,952,478,257,152 on D. C held a 100 GiB reservation for this worker and an
+allowance of 110 GiB for other work above a 170 GiB floor. D supplied read-only
+build inputs.
+
+| Check | Observed result |
+| --- | --- |
+| Warnings-denied Clippy, all targets of the eight changed crates and `airk-kernel`, with `airk-cli/local-inference,airk-cli/test-i4-fixture` | Passed in 35.093 s end to end. Timing `cargo-timing-20261208T184458621Z-67e28977fcb418fc.html`. An earlier invocation found one Clippy warning in a regression assertion. |
+| Nextest `ci`, same packages and features, with `--ignore-default-filter`, three test threads and zero retries. Filter selected stale/current reservation, rename, installer rebuild and authenticated Admin/editor/CLI catalog cases | 4 passed, 4,996 filtered out. Run `d628cd26-7d0c-48f3-b046-ea22f61228c5` took 18.313 s for tests and 376.521 s including the cold build. Timing `cargo-timing-20261208T184537737Z-67e28977fcb418fc.html`. |
+| Admin bundle check and `npm test --prefix packages/admin` | Bundle current. 291 passed and 2 skipped pending a native capture. An earlier run could not load the VS Code esbuild dependency. |
+| `python -B -m unittest -v scripts.tests.test_admin_assets_build scripts.tests.test_container_check scripts.tests.test_check_repo` | 17 passed. |
+| `cargo fmt --all --check`, `scripts/check-repo.ps1`, `scripts/dev/boundary_check.py`, `git diff --check` | Passed. |
+
+The first full attempt, `c2d99771-fcd4-4afd-be53-396768d155bc`, was interrupted
+after 16 tests refused the in-checkout temporary directory at fixture
+admission. The approved sibling scratch directory passed both selected
+admission regressions, with 4,998 other tests filtered out. Run
+`66e7fc00-b058-44b4-aa48-a1ef32a28b0f` took 25.153 s of tests and 32.000 s end to
+end. The source stayed unchanged between attempts.
+
+The corrected Windows Nextest run `76ff1f96-8a83-44e5-9e6e-bc52be4098a4` passed
+4,935 active tests across 97 binaries with 65 skipped and zero retries.
+It took 1,815.027 s for tests and 1,819.312 s end to end. Counts were 72
+Catalog Control, 677 CLI runtime, 475 Core, 152 HTTPS, 437 Installer, 589
+Kernel, 1,169 Service, 893 Store and 471 CLI controller. Timing
+`cargo-timing-20261208T185615374Z-67e28977fcb418fc.html`. JUnit SHA-256
+`b2193b47c0d5431d639a15ecce6266aa6505f54596c7574d8551c07722c1538f`.
+
+Exact commands, source digests and verified native inputs are retained under
+`temp/duplicate-index-name/`. The ownership audit checked 45,337 generated
+build, browser and cache entries with zero exceptions. Five interrupted
+fixture roots were removed after their writers exited. The settled sibling
+scratch still holds 18 audited disposable fixtures because automatic command
+review rejected recursive cleanup of that directory. The verified Windows
+Cargo target is retained for warm builds. Windows private-fixture
+validation is complete.
+Installed case 5.3 remains to be run against a rebuilt candidate.

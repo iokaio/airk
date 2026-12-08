@@ -960,6 +960,22 @@ fn replacement_data(root: &Path, operation: Incarnation, position: usize) -> Res
         .join(format!("rebuild-index-{operation}-{position}")))
 }
 
+fn rebuilt_index_name(roster: &settings::SavedRoster, position: usize) -> String {
+    let collection = &roster.indexes[position].registration.collection;
+    if roster.indexes[..position].iter().any(|saved| {
+        saved
+            .registration
+            .collection
+            .eq_ignore_ascii_case(collection)
+    }) {
+        // Collection identifiers cannot contain spaces or parentheses, so a
+        // position suffix cannot collide with another bare collection name.
+        format!("{collection} ({})", position + 1)
+    } else {
+        collection.clone()
+    }
+}
+
 fn prepare_index(
     root: &Path,
     journal: &mut Journal,
@@ -1019,7 +1035,7 @@ fn prepare_index_observing(
                 .catalog_state()?
                 .context("rebuild catalog missing")?
                 .revision,
-            name: saved.registration.collection.clone(),
+            name: rebuilt_index_name(&journal.roster, position),
             registration: ProjectRegistration::new(
                 saved.registration.root.clone(),
                 replacement_data(root, journal.operation, position)?
@@ -1049,15 +1065,23 @@ fn prepare_index_observing(
         .clone()
         .context("rebuild setup missing")?;
     let receipt = registry.index_setup_receipt(request.caller, &request.key)?;
-    if journal.clean_break && receipt.is_none() {
-        // No native admission exists: update only the review precondition, not
-        // the caller/key, source selection or original setup identity.
-        request.expected_catalog_revision = registry
-            .catalog_state()?
-            .context("rebuild catalog missing")?
-            .revision;
-        journal.indexes[position].request = Some(request.clone());
-        journal.save(root)?;
+    if receipt.is_none() {
+        let before = request.clone();
+        // Older journals saved bare collection names. Once native admission
+        // has been ruled out, disambiguate a repeat without changing its backing.
+        if request.name == saved.registration.collection {
+            request.name = rebuilt_index_name(&journal.roster, position);
+        }
+        if journal.clean_break {
+            request.expected_catalog_revision = registry
+                .catalog_state()?
+                .context("rebuild catalog missing")?
+                .revision;
+        }
+        if journal.clean_break || request != before {
+            journal.indexes[position].request = Some(request.clone());
+            journal.save(root)?;
+        }
     }
     if receipt
         .as_ref()

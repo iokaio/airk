@@ -84,9 +84,10 @@ sets, with their sources, memberships and policy state.
   never entered, existing index folders marked. The data location defaults to
   a folder named after the collection inside the installation's data
   location; the setup creates it. The service's full review is shown, then
-  **Create index** applies exactly that review. Setup also creates an index
-  set named after the index (1.8.34, U103), so agents and the Explorer can
-  read it at once.
+  **Create index** applies exactly that review. Index names must be unique
+  across live indexes, regardless of case. A refusal identifies the index
+  that already holds the name. Setup also creates an index set named after
+  the index (1.8.34, U103), so agents and the Explorer can read it at once.
 - **Make readable** (1.8.34): an index that belongs to no index set (created
   before 1.8.34) gets the set named after it, created or reused, with every
   enabled source root, through the same preview and apply as **Index sets**.

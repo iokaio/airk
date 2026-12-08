@@ -431,7 +431,10 @@ pub(super) fn mutate(
         | CatalogOperation::RetireIndex {..} => super::source_change::mutate(db,request,runtime)?,
         CatalogOperation::CreateProject{id,name}=>create_project(db,*id,name)?,
         CatalogOperation::RenameProject{id,expected_definition_revision,name}=>changed(db.execute("UPDATE query_projects SET name=?1,definition_revision=?2 WHERE id=?3 AND definition_revision=?4",params![name,number(expected_definition_revision.next()?),id.to_string(),number(*expected_definition_revision)])?)?,
-        CatalogOperation::RenameIndex{id,expected_definition_revision,name}=>changed(db.execute("UPDATE index_definitions SET name=?1,definition_revision=?2 WHERE id=?3 AND definition_revision=?4 AND tombstone=0",params![name,number(expected_definition_revision.next()?),id.to_string(),number(*expected_definition_revision)])?)?,
+        CatalogOperation::RenameIndex { id, expected_definition_revision, name } => {
+            super::require_index_name_available(db, name, Some(*id), None)?;
+            changed(db.execute("UPDATE index_definitions SET name=?1,definition_revision=?2 WHERE id=?3 AND definition_revision=?4 AND tombstone=0",params![name,number(expected_definition_revision.next()?),id.to_string(),number(*expected_definition_revision)])?)?;
+        }
         CatalogOperation::DeleteProject{id,expected_definition_revision,expected_scope_revision,expected_defaults_revision}=>{
             // Context joins/defaults are preferences. Deleting a Project cannot leave
             // implicit defaults for a no-longer-selected Project.
@@ -1348,6 +1351,51 @@ mod tests {
         )?;
         Ok((index, source))
     }
+    #[test]
+    fn rename_refuses_a_live_names_owner_and_allows_case_only_edits() -> Result<()> {
+        let (_temp, mut registry) = setup()?;
+        let (first, _) = seed_index(&registry, 1)?;
+        let (second, _) = seed_index(&registry, 2)?;
+        registry.connection.execute(
+            "UPDATE index_definitions SET name='Other' WHERE id=?1",
+            [second.to_string()],
+        )?;
+        let operation = CatalogOperation::RenameIndex {
+            id: second,
+            expected_definition_revision: CatalogRevision::INITIAL,
+            name: "FIXTURE".into(),
+        };
+        let request = request(&registry, 42, operation)?;
+        let rejected = registry.catalog_preview(&request).unwrap_err();
+        assert_eq!(
+            rejected.downcast_ref::<super::super::IndexNameConflict>(),
+            Some(&super::super::IndexNameConflict { index_id: first }),
+        );
+        let rejected = registry
+            .catalog_apply(&request, Sha256Digest::from_bytes([0; 32]))
+            .unwrap_err();
+        assert_eq!(
+            rejected.downcast_ref::<super::super::IndexNameConflict>(),
+            Some(&super::super::IndexNameConflict { index_id: first }),
+        );
+        assert_eq!(index_record(&registry.connection, second)?.name, "Other");
+        assert!(
+            registry
+                .catalog_receipt(request.caller, &request.key)?
+                .is_none()
+        );
+
+        let mut case_only = request.clone();
+        case_only.operation = CatalogOperation::RenameIndex {
+            id: first,
+            expected_definition_revision: CatalogRevision::INITIAL,
+            name: "FIXTURE".into(),
+        };
+        apply(&mut registry, &case_only)?;
+        assert_eq!(index_record(&registry.connection, first)?.name, "FIXTURE");
+        Ok(())
+    }
+
     #[test]
     fn deleting_project_preserves_shared_and_independent_context_defaults() -> Result<()> {
         let (_root, mut registry) = setup()?;

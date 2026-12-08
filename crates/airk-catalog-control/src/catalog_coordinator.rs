@@ -200,6 +200,7 @@ impl CatalogApplyOutcomeUnknown {
     ) -> anyhow::Error {
         if request.validate().is_err()
             || error.downcast_ref::<Self>().is_some()
+            || error.is::<airk_store::service::registry::catalog::IndexNameConflict>()
             || error
                 .downcast_ref::<CatalogApplyRejectedNoEffects>()
                 .is_some()

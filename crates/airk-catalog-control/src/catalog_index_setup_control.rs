@@ -9,7 +9,10 @@ use airk_core::{
 };
 use airk_store::service::registry::{
     ServiceRegistry, SourceBoundary,
-    catalog::setup::{IndexSetupConflict, IndexSetupReservationRejected},
+    catalog::{
+        IndexNameConflict,
+        setup::{IndexSetupConflict, IndexSetupReservationRejected},
+    },
 };
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
@@ -109,10 +112,13 @@ pub fn execute(
             let saved = registry.index_setup_receipt(draft.request.caller, &draft.request.key);
             // A failed lookup or commit can hide an accepted operation. A
             // refusal needs a recognized pre-commit failure and confirmed absence.
-            if let (ApplyFailure::BeforeReservation(error), Ok(None)) = (failure, &saved)
-                && let Some(code) = apply_refusal(&error)
-            {
-                return Err(error.context(IndexSetupRefused(code)));
+            if let (ApplyFailure::BeforeReservation(error), Ok(None)) = (failure, &saved) {
+                if error.is::<IndexNameConflict>() {
+                    return Err(error);
+                }
+                if let Some(code) = apply_refusal(&error) {
+                    return Err(error.context(IndexSetupRefused(code)));
+                }
             }
             let observation = saved
                 .ok()

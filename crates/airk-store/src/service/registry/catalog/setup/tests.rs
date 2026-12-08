@@ -57,6 +57,81 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
     };
     Ok((temp, registry, request))
 }
+#[test]
+fn setup_reservation_refuses_stale_and_current_requests_for_a_live_name() -> Result<()> {
+    use super::super::IndexNameConflict;
+
+    let (owner, mut registry, mut claim) = fixture()?;
+    claim.name = "Réviewed index".into();
+    let mut contender = claim.clone();
+    contender.key.nonce = Incarnation::from_bytes([75; 16]);
+    let other = owner.path().canonicalize()?.join("other");
+    contender.registration = ProjectRegistration::new(
+        other.to_str().unwrap().into(),
+        owner
+            .path()
+            .canonicalize()?
+            .join("other-data")
+            .to_str()
+            .unwrap()
+            .into(),
+        "other".into(),
+    )?;
+    contender.sources = vec![SetupSource {
+        canonical_path: contender.registration.root.clone(),
+        aliases: vec![],
+        owner: true,
+    }];
+
+    let reserved = registry.reserve_index_setup(&claim)?;
+    let expected = IndexNameConflict {
+        index_id: reserved.index_id,
+    };
+    let rejected = registry.reserve_index_setup(&contender).unwrap_err();
+    assert_eq!(
+        rejected.downcast_ref::<IndexNameConflict>(),
+        Some(&expected)
+    );
+    assert_eq!(
+        registry.catalog_state()?.unwrap().revision,
+        reserved.catalog_revision
+    );
+
+    let prepared = registry.record_index_preparation(
+        claim.caller,
+        &claim.key,
+        reserved.request_digest,
+        &native(&reserved, reserved.catalog_revision)?,
+    )?;
+    let ready = registry.complete_index_setup(
+        claim.caller,
+        &claim.key,
+        reserved.request_digest,
+        &completion(&prepared, prepared.catalog_revision),
+    )?;
+    contender.expected_catalog_revision = ready.catalog_revision;
+    for name in ["Réviewed index", "RÉVIEWED INDEX"] {
+        contender.name = name.into();
+        let rejected = registry.reserve_index_setup(&contender).unwrap_err();
+        assert_eq!(
+            rejected.downcast_ref::<IndexNameConflict>(),
+            Some(&expected)
+        );
+    }
+    assert_eq!(
+        registry.catalog_state()?.unwrap().revision,
+        ready.catalog_revision
+    );
+    assert!(
+        registry
+            .index_setup_receipt(contender.caller, &contender.key)?
+            .is_none()
+    );
+    assert!(!registry.is_registered(contender.registration.binding)?);
+    assert_eq!(registry.reserve_index_setup(&claim)?, ready);
+    Ok(())
+}
+
 fn native(
     receipt: &IndexSetupReceipt,
     revision: CatalogRevision,

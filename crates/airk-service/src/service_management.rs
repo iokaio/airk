@@ -247,6 +247,7 @@ fn finalize_catalog_response(
         response,
         ControlResponse::Failure { .. }
             | ControlResponse::CatalogOutcomeUnknown { .. }
+            | ControlResponse::CatalogIndexNameConflict { .. }
             | ControlResponse::SourceChangeBusy { .. }
             | ControlResponse::SourceChangeResolutionOutcomeUnknown { .. }
     ) {
@@ -464,6 +465,13 @@ fn request_can_use_saved_registry(method: &ControlMethod) -> bool {
     )
 }
 fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
+    use airk_store::service::registry::catalog::IndexNameConflict;
+    if let Some(conflict) = error.downcast_ref::<IndexNameConflict>() {
+        return ControlResponse::CatalogIndexNameConflict {
+            code: IndexNameConflict::CODE.into(),
+            index_id: conflict.index_id,
+        };
+    }
     // An index setup review that refused its folders names why (missing,
     // overlapping, occupied, redirected) instead of the generic code.
     if let Some(refused) =

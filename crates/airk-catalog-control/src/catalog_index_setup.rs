@@ -128,6 +128,9 @@ fn review_inner(
             "index setup is already ready; read its saved receipt"
         );
     } else {
+        registry
+            .preflight_index_setup_name(request)
+            .context(IndexSetupReviewRejected)?;
         if state.revision != request.expected_catalog_revision {
             return Err(anyhow::Error::new(IndexSetupConflict::StaleRevision)
                 .context(IndexSetupReviewRejected));

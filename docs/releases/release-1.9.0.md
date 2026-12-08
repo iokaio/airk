@@ -146,6 +146,12 @@ The private archive of imported records moves to `airk.workbench.import-store/3`
 
 Version 1.9 removes the operation that moved part of an index into a new destination index (decision 85). The Admin and VS Code controls, native operations, split jobs and recovery, and Help are removed with it. To work with groups that have different lifecycles, use query filters or set up a separate index. [Decision 85](../campaigns/workbench-v2/decisions.md)
 
+### Index names
+
+Setup and rename refuse a name already held by a live index, including names
+that differ only in case. The Admin and CLI refusal identifies the existing
+index. [Index library](../product/setup/admin-pages.md)
+
 ### Reads across indexes
 
 Each read across indexes resolves its approved selection once, including source restrictions when an index belongs to more than one selected set. Eligible indexes read from their pinned published views. An index with work to do starts its share of execution time when it is ready, within the overall request deadline. A read in progress keeps its Window alive until it finishes or reaches that deadline. Closing the Window or changing its grant prevents delivery under the old grant. Status and job queries can use committed data during storage maintenance. CLI, MCP, Admin and both Workbench hosts preserve native ranks, qualified locations and per-index coverage, including why an index could not contribute. [Decision 89](../campaigns/workbench-v2/combined-read-rework.md)

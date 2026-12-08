@@ -7,6 +7,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn assert_index_name_refusal(status: u16, envelope: &Value, native: &Value) {
+    assert_eq!(status, 409, "{envelope}");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(
+        envelope["error"]["code"], "index_name_conflict",
+        "{envelope}"
+    );
+    assert_eq!(envelope["error"]["retryable"], false, "{envelope}");
+    assert_eq!(&envelope["error"]["native"], native, "{envelope}");
+}
+
 // I3 public projection removes only the original native request keys and their
 // adjacent callers. Keep every other field, including opaque job extensions.
 fn source_public(mut raw: Value) -> Result<Value> {
@@ -195,6 +206,17 @@ impl Catalog<'_> {
     pub(super) fn index_setup(&mut self, root: &Path, data: &Path) -> Result<()> {
         let selection = json!({"expected_catalog_revision":self.revision()?,"name":"New management index","primary_root":root,"data_root":data,
             "collection":"catalog-setup","additional_roots":[],"setup_watch":false});
+        let duplicate_root = tempfile::tempdir()?;
+        let duplicate_data = tempfile::tempdir()?;
+        let duplicate_data = duplicate_data.path().join("index");
+        let mut duplicate = selection.clone();
+        duplicate["primary_root"] = json!(duplicate_root.path());
+        duplicate["data_root"] = json!(duplicate_data);
+        duplicate["collection"] = json!("duplicate-setup");
+        let stale = self.http_ok(
+            "catalog.index_setup_draft",
+            json!({"catalog_index_setup_draft":{"selection":duplicate}}),
+        )?;
         let review = self.http_ok(
             "catalog.index_setup_draft",
             json!({"catalog_index_setup_draft":{"selection":selection}}),
@@ -231,6 +253,43 @@ impl Catalog<'_> {
                         && show == [result]
                         && show[0]["detail"]["item"]["value"]["name"] == selection["name"]
                 );
+                let revision = self.revision()?;
+                let expected = json!({"status":"catalog_index_name_conflict",
+                    "code":"index_name_conflict","index_id":id});
+                let (status, refusal) = self.browser(
+                    "catalog.index_setup_apply",
+                    &json!({"review":stale["review"],"method":{"catalog_index_setup_apply":{
+                        "draft":stale["result"]["draft"]}}}),
+                )?;
+                assert_index_name_refusal(status, &refusal, &expected);
+
+                duplicate["expected_catalog_revision"] = json!(revision);
+                for name in ["New management index", "NEW MANAGEMENT INDEX"] {
+                    duplicate["name"] = json!(name);
+                    let (status, refusal) = self.both(
+                        "catalog.index_setup_draft",
+                        &json!({"catalog_index_setup_draft":{"selection":duplicate}}),
+                    )?;
+                    assert_index_name_refusal(status, &refusal, &expected);
+                    let (code, responses) = self.cli(
+                        &[
+                            "--root",
+                            duplicate_root.path().to_str().unwrap(),
+                            "--data-dir",
+                            duplicate_data.to_str().unwrap(),
+                            "library",
+                            "setup",
+                            "--name",
+                            name,
+                            "--apply",
+                        ],
+                        &Value::Null,
+                    )?;
+                    assert_eq!(code, airkctl::contract::ExitClass::Refused.code());
+                    assert_eq!(responses.as_slice(), std::slice::from_ref(&expected));
+                }
+                assert_eq!(self.revision()?, revision);
+                assert!(!duplicate_data.exists());
                 return Ok(());
             }
             ensure!(

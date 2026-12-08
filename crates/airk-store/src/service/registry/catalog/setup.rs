@@ -345,6 +345,16 @@ impl ServiceRegistry {
         self.connection.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 AND source_import_state='pending_metadata')", [binding.to_string()], |row|row.get(0)).map_err(Into::into)
     }
 
+    /// Early display-name review. The reservation repeats this under its write lock.
+    pub fn preflight_index_setup_name(&self, request: &IndexSetupRequest) -> Result<()> {
+        super::require_index_name_available(
+            &self.connection,
+            &request.name,
+            None,
+            Some(request.registration.binding),
+        )
+    }
+
     /// Reserve both the legacy storage binding and its new library identity in
     /// one transaction. No watcher, model, indexing job, Project or grant starts.
     pub fn reserve_index_setup(
@@ -393,6 +403,12 @@ impl ServiceRegistry {
         state: super::CatalogState,
     ) -> Result<IndexSetupReceipt> {
         no_pending_fence(tx)?;
+        super::require_index_name_available(
+            tx,
+            &request.name,
+            None,
+            Some(request.registration.binding),
+        )?;
         ensure!(
             state.revision == request.expected_catalog_revision,
             IndexSetupConflict::StaleRevision
