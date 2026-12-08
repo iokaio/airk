@@ -40,14 +40,14 @@ fn configured_query_capacity_updates_live_worker_and_reads_through_matching_chan
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     let result = tokio::runtime::Runtime::new()?.block_on(async {
-        ensure!(matches!(airk_cli::service_runtime::request(&runtime, Method::Register { project: project.clone() }).await?, Response::Registered { .. }), "registration failed");
+        ensure!(matches!(crate::common::registry::request(&runtime, Method::Register { project: project.clone() }).await?, Response::Registered { .. }), "registration failed");
         let backend = airk_cli::project_client::tools(runtime.clone(), project.binding);
         // Establish the worker first; later configurations must update this same owner.
         let first = read_retry::backend(backend.as_ref(), "airk_symbols", serde_json::json!({"name":"Copper"}).as_object().unwrap(), Instant::now()+Duration::from_secs(5), |reply| eprintln!("capacity fixture initial refusal: {reply}")).await?;
         ensure!(first["isError"] != true, "initial read failed: {first}");
         for concurrency in [4,16,64,4] {
             let configuration = ResourceConfiguration { query_concurrency: concurrency, ..Default::default() };
-            let configured = airk_cli::service_runtime::request(&runtime, Method::ConfigureResources { configuration }).await?;
+            let configured = crate::common::registry::request(&runtime, Method::ConfigureResources { configuration }).await?;
             ensure!(matches!(configured, Response::Resources { ref observation, configuration_error:false, .. } if observation.configuration.query_concurrency == concurrency), "capacity update was not acknowledged");
             let mut requests = tokio::task::JoinSet::new();
             for _ in 0..concurrency {
@@ -58,9 +58,9 @@ fn configured_query_capacity_updates_live_worker_and_reads_through_matching_chan
                 let reply = reply??;
                 ensure!(reply["isError"] != true, "{concurrency} channel read failed: {reply}");
             }
-            let Response::Health { observation } = airk_cli::service_runtime::request(&runtime, Method::Health).await? else { anyhow::bail!("health missing") };
+            let Response::Health { observation } = crate::common::registry::request(&runtime, Method::Health).await? else { anyhow::bail!("health missing") };
             ensure!(observation.policy.allocated.concurrent_queries == concurrency + 1, "service capacity differs from configured evidence channels plus status");
-            let persisted = airk_cli::service_runtime::request(&runtime, Method::Resources).await?;
+            let persisted = crate::common::registry::request(&runtime, Method::Resources).await?;
             ensure!(matches!(persisted, Response::Resources { observation, .. } if observation.configuration.query_concurrency == concurrency), "resource observation lost capacity");
         }
         backend.close();
@@ -160,7 +160,7 @@ fn service_owner_retires_pressured_receipts_without_console_polling() -> Result<
         fs::read(source.join("untouched.txt"))? == b"original source",
         "source changed"
     );
-    tokio::runtime::Runtime::new()?.block_on(airk_cli::service_runtime::request(
+    tokio::runtime::Runtime::new()?.block_on(crate::common::registry::request(
         &root,
         ControlMethod::Shutdown,
     ))?;
@@ -182,7 +182,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
     let mut children = Children(vec![start(&root)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         let Response::Health { observation } = request(Method::Health).await? else {
             anyhow::bail!("health unavailable")
         };
@@ -276,7 +276,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
     wait_ready(&other)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let Response::Health { observation } =
-            airk_cli::service_runtime::request(&other, Method::Health).await?
+            crate::common::registry::request(&other, Method::Health).await?
         else {
             anyhow::bail!("health failed with foreign logs")
         };
@@ -284,7 +284,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
             !observation.logs.available && observation.logs.write_failures > 0,
             "foreign logs were adopted or failure hidden"
         );
-        airk_cli::service_runtime::request(&other, Method::Shutdown).await?;
+        crate::common::registry::request(&other, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
@@ -332,7 +332,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
     wait_ready(&runtime)?;
     let executor = tokio::runtime::Runtime::new()?;
     let id = executor.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -398,7 +398,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
     children.0.push(start(&runtime)?);
     wait_ready(&runtime)?;
     executor.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         let Response::Plan { plan } = request(Method::Plan { id }).await? else {
             anyhow::bail!("durable preview lost")
         };
@@ -599,7 +599,7 @@ fn manually_changed_extra_roots_cannot_capture_another_projects_private_data() -
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         for registered in [project.clone(), other] {
             ensure!(matches!(request(Method::Register { project: registered }).await?, Response::Registered { .. }), "registration failed");
         }
@@ -662,7 +662,7 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -899,7 +899,7 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
     let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -1048,7 +1048,7 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
             ensure!(tokio::time::Instant::now() < until, "restart did not reconcile changes saved without an editor");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
@@ -1090,7 +1090,7 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
     ) -> Result<()> {
         let until = tokio::time::Instant::now() + Duration::from_secs(90);
         loop {
-            let watch = airk_cli::service_runtime::request(
+            let watch = crate::common::registry::request(
                 root,
                 Method::Watch {
                     project: project.binding,
@@ -1121,7 +1121,7 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let console = airk_cli::service_runtime::request(
+        let console = crate::common::registry::request(
             root,
             Method::Console {
                 after: None,
@@ -1139,7 +1139,7 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
     let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -1172,7 +1172,7 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         settle(&root, &project, &selection, "garnet beacon").await?;
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
@@ -1714,7 +1714,7 @@ fn wait_ready(root: &Path) -> Result<Value> {
         .enable_all()
         .build()?;
     loop {
-        if let Ok(response) = client.block_on(airk_cli::service_runtime::request(
+        if let Ok(response) = client.block_on(crate::common::registry::request(
             root,
             airk_core::service::ControlMethod::Health,
         )) {
@@ -1814,7 +1814,7 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
     let mut children = Children(vec![child]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -2350,7 +2350,7 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
     let project = airk_kernel::service_projects::registration(&source, &data, "fixture")?;
     let caller = airk_kernel::service_broker::new_instance_id()?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(root, method);
+        let request = |method| crate::common::registry::request(root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -2369,13 +2369,32 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         let second = owner.join("source-two");
         fs::create_dir(&second)?;
         let collision = airk_kernel::service_projects::registration(&second, &data, "fixture")?;
+        let collision_binding = collision.binding;
+        let response = request(Method::Register { project: collision }).await?;
         ensure!(
-            matches!(
-                request(Method::Register { project: collision }).await?,
-                Response::Failure { .. }
-            ),
+            matches!(response, Response::Failure { .. }),
             "conflicting storage accepted"
         );
+        if crate::common::registry::unknown(&response) {
+            let Response::Projects { page } = request(Method::Projects {
+                after: None,
+                revision: None,
+                limit: 8,
+            })
+            .await?
+            else {
+                anyhow::bail!("conflicting registration status unavailable");
+            };
+            ensure!(
+                page.after.is_none()
+                    && page.projects.iter().any(|row| row.registration == project)
+                    && page
+                        .projects
+                        .iter()
+                        .all(|row| row.registration.binding != collision_binding),
+                "conflicting registration changed the owned roster"
+            );
+        }
         let Response::RequestEpoch { namespace, epoch } = request(Method::RequestEpoch).await?
         else {
             anyhow::bail!("missing request epoch")
@@ -2409,11 +2428,15 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         // Lock only the metadata ledger; health must still answer without waiting for SQLite.
         let lock = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
         lock.execute_batch("BEGIN EXCLUSIVE")?;
-        let blocked = request(Method::Projects {
-            after: None,
-            revision: None,
-            limit: 8,
-        });
+        // This test holds the registry lock and checks the raw bounded reply.
+        let blocked = airk_cli::service_runtime::request(
+            root,
+            Method::Projects {
+                after: None,
+                revision: None,
+                limit: 8,
+            },
+        );
         let health = async {
             tokio::time::sleep(Duration::from_millis(100)).await;
             let started = Instant::now();
@@ -2481,7 +2504,7 @@ fn racing_launchers_elect_one_service_and_restart_changes_instance_without_proje
         second["observation"]["instance"]
     );
     tokio::runtime::Runtime::new()?.block_on(async {
-        let response = airk_cli::service_runtime::request(&root,airk_core::service::ControlMethod::Job { id:job.id }).await?;
+        let response = crate::common::registry::request(&root,airk_core::service::ControlMethod::Job { id:job.id }).await?;
         ensure!(matches!(response,airk_core::service::ControlResponse::Job { job:found } if found.id==job.id),"restart lost accepted receipt");
         Ok::<_,anyhow::Error>(())
     })?;
@@ -2525,7 +2548,7 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
     service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     fs::write(source.join("original.txt"), text)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&root, method);
+        let request = |method| crate::common::registry::request(&root, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -2787,8 +2810,8 @@ fn foreign_registry_state_is_preserved_and_does_not_disable_native_health() -> R
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         use airk_core::service::{ControlMethod,ControlResponse};
-        ensure!(matches!(airk_cli::service_runtime::request(&root,ControlMethod::RequestEpoch).await?,ControlResponse::Failure{code} if code=="registry_unavailable"),"foreign registry was admitted");
-        ensure!(matches!(airk_cli::service_runtime::request(&root,ControlMethod::Logs{limit:32}).await?,ControlResponse::Logs{..}),
+        ensure!(matches!(crate::common::registry::request(&root,ControlMethod::RequestEpoch).await?,ControlResponse::Failure{code} if code=="registry_unavailable"),"foreign registry was admitted");
+        ensure!(matches!(crate::common::registry::request(&root,ControlMethod::Logs{limit:32}).await?,ControlResponse::Logs{..}),
             "registry failure blocked independent process diagnostics");
         Ok::<_,anyhow::Error>(())
     })?;
@@ -2827,16 +2850,16 @@ fn restarted_service_defers_allocation_until_predecessor_ownership_releases() ->
     let mut children = Children(vec![start(&root)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let response=airk_cli::service_runtime::request(&root,Method::Connect{project:project.binding}).await?;
+        let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
         ensure!(matches!(response,Response::Failure{code} if code=="previous_workers_draining"),"replacement ignored predecessor ownership");
-        ensure!(matches!(airk_cli::service_runtime::request(&root,Method::Health).await?,Response::Health{..}),"predecessor drain blocked health");
+        ensure!(matches!(crate::common::registry::request(&root,Method::Health).await?,Response::Health{..}),"predecessor drain blocked health");
         drop(predecessor);
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let response=airk_cli::service_runtime::request(&root,Method::Connect{project:project.binding}).await?;
+        let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
         ensure!(matches!(response,Response::Failure{code} if code=="previous_workers_draining"),"replacement ignored surviving inference ownership");
         drop(embedding_predecessor);
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let response=airk_cli::service_runtime::request(&root,Method::Connect{project:project.binding}).await?;
+        let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
         ensure!(matches!(response,Response::Connection{grant,..} if grant.identity.fencing_generation==2),"new worker was not admitted after predecessor exit");
         Ok::<_,anyhow::Error>(())
     })?;
@@ -3153,7 +3176,7 @@ fn resource_configuration_failure_is_distinct_from_memory_and_cached_status_stay
             observation,
             configuration_error,
             ..
-        } = airk_cli::service_runtime::request(&root, ControlMethod::Resources).await?
+        } = crate::common::registry::request(&root, ControlMethod::Resources).await?
         else {
             anyhow::bail!("resource cache unavailable")
         };
@@ -3171,7 +3194,7 @@ fn resource_configuration_failure_is_distinct_from_memory_and_cached_status_stay
             configuration_error,
             observation,
             ..
-        } = airk_cli::service_runtime::request(
+        } = crate::common::registry::request(
             &root,
             ControlMethod::ConfigureResources { configuration },
         )
@@ -3252,7 +3275,7 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
     let mut children = Children(vec![start(&runtime)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime, method);
+        let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
             matches!(
                 request(Method::Register {
@@ -3479,7 +3502,7 @@ fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
     };
     let observe_health = || {
         executor.block_on(async {
-            match airk_cli::service_runtime::request(&root, ControlMethod::Health).await? {
+            match crate::common::registry::request(&root, ControlMethod::Health).await? {
                 ControlResponse::Health { observation } => Ok(observation),
                 unexpected => anyhow::bail!(
                     "unexpected fixture health reply: {}",
@@ -3688,12 +3711,11 @@ fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
             if ServiceLease::acquire(&root).is_err() {
                 // Drain the exact private process if explicit Stop failed or
                 // its outcome was unknown. Keep the original Stop failure.
-                let response =
-                    executor.block_on(airk_cli::service_runtime::request_for_instance(
-                        &root,
-                        ControlMethod::Shutdown,
-                        health.instance,
-                    ))?;
+                let response = executor.block_on(crate::common::registry::request_for_instance(
+                    &root,
+                    ControlMethod::Shutdown,
+                    health.instance,
+                ))?;
                 ensure!(
                     matches!(response, ControlResponse::Stopping),
                     "private runtime refused teardown shutdown: {}",
@@ -3712,7 +3734,7 @@ fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
             .context("private runtime still owns the service lease at teardown")?;
         ensure!(
             executor
-                .block_on(airk_cli::service_runtime::request(
+                .block_on(crate::common::registry::request(
                     &root,
                     ControlMethod::Health
                 ))
@@ -3779,7 +3801,7 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let Response::Health { observation } =
-                airk_cli::service_runtime::request(&root, Method::Health).await?
+                crate::common::registry::request(&root, Method::Health).await?
             else {
                 anyhow::bail!("health unavailable")
             };
@@ -3794,13 +3816,13 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
         }
         ensure!(
             matches!(
-                airk_cli::service_runtime::request(&root, Method::Register { project }).await?,
+                crate::common::registry::request(&root, Method::Register { project }).await?,
                 Response::Registered { .. }
             ),
             "safe registration failed"
         );
         let Response::RequestEpoch { namespace, epoch } =
-            airk_cli::service_runtime::request(&root, Method::RequestEpoch).await?
+            crate::common::registry::request(&root, Method::RequestEpoch).await?
         else {
             anyhow::bail!("fixture request epoch missing")
         };
@@ -3811,18 +3833,18 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
             "expected_catalog_revision":revision,"name":"Rejected log source",
             "primary_root":source,"data_root":base.join("private-data"),"collection":"private",
             "additional_roots":[],"setup_watch":false}}});
-        let allowed = airk_cli::service_runtime::request(&root, serde_json::from_value(draft.clone())?).await?;
+        let allowed = crate::common::registry::request(&root, serde_json::from_value(draft.clone())?).await?;
         ensure!(matches!(&allowed, Response::CatalogIndexSetupDraft { .. }), "matched safe source draft was refused: {}", serde_json::to_string(&allowed)?);
         // Change only the source root. Drafts are read-only, so both observations
         // retain the same request identity and catalog revision.
         draft["catalog_index_setup_draft"]["selection"]["primary_root"] = serde_json::json!(logs);
         let private = serde_json::from_value(draft)?;
-        let refused = airk_cli::service_runtime::request(&root, private).await?;
+        let refused = crate::common::registry::request(&root, private).await?;
         ensure!(
             matches!(&refused, Response::Failure { code } if code == "index_setup_paths_overlap"),
             "native log location was admitted as source or refused for an unrelated reason: {}", serde_json::to_string(&refused)?
         );
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(wait_exit(&mut children.0[0])?, "service did not stop");
@@ -3849,7 +3871,7 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let Response::Health { observation } =
-                airk_cli::service_runtime::request(&root, Method::Health).await?
+                crate::common::registry::request(&root, Method::Health).await?
             else {
                 anyhow::bail!("health unavailable after binding loss")
             };
@@ -3867,7 +3889,7 @@ fn installed_log_binding_places_the_ring_outside_control_and_missing_ownership_n
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        airk_cli::service_runtime::request(&root, Method::Shutdown).await?;
+        crate::common::registry::request(&root, Method::Shutdown).await?;
         Ok::<_, anyhow::Error>(())
     })?;
     ensure!(
@@ -3902,7 +3924,7 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
     let executor = tokio::runtime::Runtime::new()?;
     let namespace = executor.block_on(async {
         let Response::RequestEpoch { namespace, .. } =
-            airk_cli::service_runtime::request(&root, Method::RequestEpoch).await?
+            crate::common::registry::request(&root, Method::RequestEpoch).await?
         else {
             anyhow::bail!("request namespace missing")
         };
@@ -3951,7 +3973,7 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
     executor.block_on(async {
         let Response::RequestEpoch {
             namespace: actual, ..
-        } = airk_cli::service_runtime::request(&root, Method::RequestEpoch).await?
+        } = crate::common::registry::request(&root, Method::RequestEpoch).await?
         else {
             anyhow::bail!("restored namespace missing")
         };
@@ -3995,7 +4017,7 @@ fn installed_control_loss_rejects_native_startup_and_restoration_retains_registr
     executor.block_on(async {
         let Response::RequestEpoch {
             namespace: actual, ..
-        } = airk_cli::service_runtime::request(&root, Method::RequestEpoch).await?
+        } = crate::common::registry::request(&root, Method::RequestEpoch).await?
         else {
             anyhow::bail!("twice-restored namespace missing")
         };
@@ -4047,7 +4069,7 @@ fn separate_services_cannot_register_the_same_owned_data_root_or_change_its_evid
     tokio::runtime::Runtime::new()?.block_on(async {
         ensure!(
             matches!(
-                airk_cli::service_runtime::request(
+                crate::common::registry::request(
                     &first,
                     Method::Register {
                         project: project.clone()
@@ -4059,7 +4081,7 @@ fn separate_services_cannot_register_the_same_owned_data_root_or_change_its_evid
             "original service rejected its owned data"
         );
         let response =
-            airk_cli::service_runtime::request(&second, Method::Register { project }).await?;
+            crate::common::registry::request(&second, Method::Register { project }).await?;
         ensure!(
             matches!(response,Response::Failure {code} if code=="data_root_scope_conflict"),
             "foreign service did not report storage ownership conflict"
@@ -4164,7 +4186,7 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
     let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&runtime)?;
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let request = |method| airk_cli::service_runtime::request(&runtime,method);
+        let request = |method| crate::common::registry::request(&runtime,method);
         // Cover startup inference, query headroom and two concurrent residents
         // under the same fixture budget that admits three native readers.
         const TWO_WORKER_MEMORY_BYTES: u64 = 10 << 30;
@@ -4270,7 +4292,7 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
         .enable_all()
         .build()?
         .block_on(async {
-            let request = |method| airk_cli::service_runtime::request(&runtime, method);
+            let request = |method| crate::common::registry::request(&runtime, method);
             request(Method::Register {
                 project: project.clone(),
             })
@@ -4431,7 +4453,7 @@ fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> R
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(airk_cli::service_runtime::request(
+        .block_on(crate::common::registry::request(
             &runtime,
             Method::Register {
                 project: project.clone(),
@@ -4547,7 +4569,7 @@ fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> R
         let rejected = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(airk_cli::service_runtime::request_for_instance(
+            .block_on(crate::common::registry::request_for_instance(
                 &runtime,
                 Method::Shutdown,
                 airk_kernel::service_broker::new_instance_id()?,
@@ -4768,23 +4790,31 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
         .context("first-start saved catalog observation")?
         .context("the first start created no index catalog")?;
     ensure!(catalog.authority_contract == 1 && catalog.activated);
-    let page = airkctl::service::request(
-        &root,
-        ControlMethod::CatalogPage {
-            request: CatalogPageRequest {
-                kind: CatalogKind::Indexes,
-                index_id: None,
-                project_id: None,
-                after: None,
-                expected_catalog_revision: None,
-                limit: MAX_SELECTION,
-                max_bytes: MAX_PAGE_BYTES,
-            },
+    let observation = ControlMethod::CatalogPage {
+        request: CatalogPageRequest {
+            kind: CatalogKind::Indexes,
+            index_id: None,
+            project_id: None,
+            after: None,
+            expected_catalog_revision: None,
+            limit: MAX_SELECTION,
+            max_bytes: MAX_PAGE_BYTES,
         },
-        version,
-    )
-    .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
-    .context("first-start empty catalog page")?;
+    };
+    let until = Instant::now() + Duration::from_secs(30);
+    let page = loop {
+        let response = airkctl::service::request(&root, observation.clone(), version)
+            .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
+            .context("first-start empty catalog page")?;
+        if !crate::common::registry::unknown(&response) {
+            break response;
+        }
+        ensure!(
+            Instant::now() + Duration::from_millis(25) < until,
+            "first-start Catalog Page did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
     let ControlResponse::CatalogPage { page, .. } = page else {
         anyhow::bail!(
             "the index library did not answer: {}",

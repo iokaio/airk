@@ -137,7 +137,7 @@ impl Fixture {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(airk_cli::service_runtime::request(&self.control, method))
+            .block_on(common::registry::request(&self.control, method))
     }
 
     fn command(&self) -> common::ctl::Ctl {

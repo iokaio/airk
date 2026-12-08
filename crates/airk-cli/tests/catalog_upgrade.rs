@@ -437,20 +437,28 @@ fn exercise_native_catalog_transports(
     runtime: &tokio::runtime::Runtime,
 ) -> Result<()> {
     use airk_core::{catalog_management::*, index_catalog::*, service::RequestKey};
-    let direct = |method| runtime.block_on(airk_cli::service_runtime::request(control, method));
+    let direct = |method| runtime.block_on(common::registry::request(control, method));
     let cli = |method: &ControlMethod| -> Result<ControlResponse> {
-        let output = Ctl::new()
-            .args(["service", "rpc", "--runtime-dir"])
-            .arg(control)
-            .arg("--stdin")
-            .input(serde_json::to_vec(method)?)
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "catalog RPC failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(serde_json::from_slice(&output.stdout)?)
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        runtime.block_on(common::registry::settle(
+            method.clone(),
+            until.into(),
+            |method| async move {
+                let mut command = Ctl::new();
+                command
+                    .args(["service", "rpc", "--runtime-dir"])
+                    .arg(control)
+                    .arg("--stdin")
+                    .input(serde_json::to_vec(&method)?);
+                let output = common::read_retry::once_until(&command, until)?;
+                ensure!(
+                    output.status.success(),
+                    "catalog RPC failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                Ok(serde_json::from_slice(&output.stdout)?)
+            },
+        ))
     };
     // The trusted console is retired (split Phase 4); its relay filter is the
     // one `airk service rpc` applies, so the relay comparison runs there.
@@ -646,7 +654,7 @@ fn exercise_native_catalog_transports(
                 key: descriptor.key,
                 expected_catalog_revision: Some(page.revision),
             })?,
-            ControlResponse::Failure { .. }
+            response @ ControlResponse::Failure { .. } if !common::registry::unknown(&response)
         ),
         "host context ignored its expected catalog revision"
     );

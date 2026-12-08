@@ -16,7 +16,7 @@ pub(super) mod deleted_source_recovery;
 
 pub(super) async fn policy_key(f: &Fixture, nonce: u8) -> Result<RequestKey> {
     let response =
-        airk_cli::service_runtime::request(&f.control, ControlMethod::RequestEpoch).await?;
+        crate::common::registry::request(&f.control, ControlMethod::RequestEpoch).await?;
     let ControlResponse::RequestEpoch { namespace, epoch } = response else {
         anyhow::bail!(
             "policy request epoch refused: {}",
@@ -46,18 +46,35 @@ pub(super) async fn policy_rpc_cli(f: &Fixture, method: ControlMethod) -> Result
         .arg(&f.control)
         .arg("--request-file")
         .arg(request.path());
-    let output = tokio::task::spawn_blocking(move || {
-        let output = read_retry::output(&mut command);
-        drop(request);
-        output
-    })
-    .await??;
     ensure!(
-        output.status.success(),
-        "native metadata CLI failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        crate::common::registry::observation(&method),
+        "policy CLI fixture requires an observation"
     );
-    serde_json::from_slice(&output.stdout).context("native metadata CLI omitted complete response")
+    tokio::task::spawn_blocking(move || {
+        let _request = request;
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let output = read_retry::once_until(&command, until)?;
+            ensure!(
+                output.status.success(),
+                "native metadata CLI failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let response: Value = serde_json::from_slice(&output.stdout)
+                .context("native metadata CLI omitted complete response")?;
+            if response["status"] != "failure"
+                || response["code"] != crate::common::registry::UNKNOWN
+            {
+                return Ok(response);
+            }
+            ensure!(
+                Instant::now() + Duration::from_millis(25) < until,
+                "policy CLI observation did not settle"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    })
+    .await?
 }
 
 async fn policy_draft(
@@ -73,7 +90,7 @@ async fn policy_draft(
     };
     let deadline = Instant::now() + Duration::from_secs(90);
     let response = loop {
-        let response = airk_cli::service_runtime::request(
+        let response = crate::common::registry::request(
             &f.control,
             ControlMethod::CatalogSourceMutationDraft {
                 selection: selection.clone(),
@@ -105,7 +122,7 @@ async fn policy_draft(
 async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
     // Mutating IPC is submitted once. Its saved request/preview are retained for
     // exact receipt recovery; transport uncertainty does not allocate another key.
-    let mut response = airk_cli::service_runtime::request(
+    let mut response = crate::common::registry::request(
         &f.control,
         ControlMethod::CatalogApply {
             request: draft.request.clone(),
@@ -156,7 +173,7 @@ async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
         // Observe the same accepted request; never resubmit CatalogApply.
-        response = airk_cli::service_runtime::request(
+        response = crate::common::registry::request(
             &f.control,
             ControlMethod::CatalogReceipt {
                 caller: draft.request.caller,
@@ -223,7 +240,7 @@ async fn open_mcp_parity(
 async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySnapshot> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        let response = airk_cli::service_runtime::request(
+        let response = crate::common::registry::request(
             &f.control,
             ControlMethod::CatalogPolicyStatus {
                 index_id: f.indexes[2],
@@ -242,7 +259,7 @@ async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySna
         };
         snapshot.validate()?;
         let response =
-            airk_cli::service_runtime::request(&f.control, ControlMethod::Job { id: snapshot.job })
+            crate::common::registry::request(&f.control, ControlMethod::Job { id: snapshot.job })
                 .await?;
         let ControlResponse::Job { job } = response else {
             anyhow::bail!(
@@ -360,7 +377,7 @@ async fn retire_policy_index(
     let method = ControlMethod::CatalogPolicyStatus {
         index_id: f.indexes[2],
     };
-    let response = airk_cli::service_runtime::request(&f.control, method.clone()).await?;
+    let response = crate::common::registry::request(&f.control, method.clone()).await?;
     assert_eq!(
         policy_rpc_cli(f, method).await?,
         serde_json::to_value(&response)?,
@@ -404,13 +421,14 @@ async fn retire_policy_index(
             .any(|item| item.binding == registration.binding)
     );
     drop(registry);
-    let response = airk_cli::service_runtime::request(
+    let resume_key = policy_key(f, nonce + 1).await?;
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::CatalogPolicyResume {
             index_id: f.indexes[2],
             operation_id: snapshot.operation_id,
             caller: draft.request.caller,
-            key: policy_key(f, nonce + 1).await?,
+            key: resume_key.clone(),
         },
     )
     .await?;
@@ -419,7 +437,26 @@ async fn retire_policy_index(
         "retired index admitted fresh policy work: {}",
         serde_json::to_string(&response)?
     );
-    let response = airk_cli::service_runtime::request(
+    if crate::common::registry::unknown(&response) {
+        let receipt = crate::common::registry::request(
+            &f.control,
+            ControlMethod::RequestReceipt {
+                caller: draft.request.caller,
+                key: resume_key,
+                project: None,
+            },
+        )
+        .await?;
+        assert!(matches!(
+            receipt,
+            ControlResponse::RequestReceipt {
+                job: None,
+                expired: false,
+                ..
+            }
+        ));
+    }
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::Register {
             project: registration.clone(),
@@ -431,6 +468,27 @@ async fn retire_policy_index(
         "registration bypassed retired policy: {}",
         serde_json::to_string(&response)?
     );
+    if crate::common::registry::unknown(&response) {
+        let roster = crate::common::registry::request(
+            &f.control,
+            ControlMethod::Projects {
+                after: None,
+                revision: None,
+                limit: 32,
+            },
+        )
+        .await?;
+        let ControlResponse::Projects { page } = roster else {
+            anyhow::bail!("retired registration status unavailable");
+        };
+        assert!(
+            page.after.is_none()
+                && page
+                    .projects
+                    .iter()
+                    .all(|row| row.registration.binding != registration.binding)
+        );
+    }
     Ok(())
 }
 
@@ -569,7 +627,7 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     let method = ControlMethod::CatalogPolicyStatus {
         index_id: f.indexes[2],
     };
-    let native_status = airk_cli::service_runtime::request(&f.control, method.clone()).await?;
+    let native_status = crate::common::registry::request(&f.control, method.clone()).await?;
     assert_eq!(
         policy_rpc_cli(&f, method).await?,
         serde_json::to_value(native_status)?,
@@ -666,7 +724,7 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
         },
         usage_client: airk_core::usage::ClientFamily::Unknown,
     };
-    let allowed_pin = airk_cli::service_runtime::request(&f.control, pin_method(&allowed)).await?;
+    let allowed_pin = crate::common::registry::request(&f.control, pin_method(&allowed)).await?;
     let ControlResponse::NativeRead { result } = allowed_pin else {
         anyhow::bail!(
             "allowed native source pin refused: {}",
@@ -683,7 +741,7 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
         );
     }
     // native read: a blocked native management pin must refuse before hashing.
-    let blocked_pin = airk_cli::service_runtime::request(&f.control, pin_method(&blocked)).await?;
+    let blocked_pin = crate::common::registry::request(&f.control, pin_method(&blocked)).await?;
     let blocked_pin = serde_json::to_value(blocked_pin)?;
     assert_eq!(
         blocked_pin["result"]["error"]["code"], "source_policy_unavailable",
@@ -916,7 +974,7 @@ async fn permanent_trim_quota_failure_supports_exact_resume_or_retirement() -> R
         apply_policy(&f, &draft).await?;
         let deadline = Instant::now() + Duration::from_secs(90);
         let failed = loop {
-            let response = airk_cli::service_runtime::request(
+            let response = crate::common::registry::request(
                 &f.control,
                 ControlMethod::CatalogPolicyStatus {
                     index_id: f.indexes[2],
@@ -971,7 +1029,7 @@ async fn permanent_trim_quota_failure_supports_exact_resume_or_retirement() -> R
                 caller: draft.request.caller,
                 key: policy_key(&f, 94).await?,
             };
-            let first = airk_cli::service_runtime::request(&f.control, method.clone()).await?;
+            let first = crate::common::registry::request(&f.control, method.clone()).await?;
             let ControlResponse::CatalogPolicyResumed {
                 accepted_job_id,
                 snapshot,
@@ -985,7 +1043,7 @@ async fn permanent_trim_quota_failure_supports_exact_resume_or_retirement() -> R
             };
             assert_ne!(accepted_job_id, failed.job);
             assert_eq!(snapshot.policy, failed.policy);
-            let repeated = airk_cli::service_runtime::request(&f.control, method.clone()).await?;
+            let repeated = crate::common::registry::request(&f.control, method.clone()).await?;
             let ControlResponse::CatalogPolicyResumed {
                 accepted_job_id: replayed,
                 ..
@@ -1033,7 +1091,7 @@ async fn permanent_trim_quota_failure_supports_exact_resume_or_retirement() -> R
                 key,
             };
             let exact =
-                airk_cli::service_runtime::request(&f.control, receipt_method.clone()).await?;
+                crate::common::registry::request(&f.control, receipt_method.clone()).await?;
             let ControlResponse::CatalogPolicyResumeReceipt {
                 receipt: Some(receipt),
                 expired: false,
@@ -1071,7 +1129,7 @@ async fn permanent_trim_quota_failure_supports_exact_resume_or_retirement() -> R
             let unblocked = wait_policy(&f).await?;
             assert_ne!(unblocked.operation_id, operation_id);
             let historical =
-                airk_cli::service_runtime::request(&f.control, receipt_method.clone()).await?;
+                crate::common::registry::request(&f.control, receipt_method.clone()).await?;
             assert_eq!(
                 serde_json::to_value(&historical)?,
                 serde_json::to_value(&exact)?,
@@ -1130,7 +1188,7 @@ async fn permanent_trim_keeps_allowed_occurrences_of_a_shared_native_vector() ->
         }))?,
     )?;
     let _service = f.start().await?;
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::ConfigureWatch {
             project: registration.binding,

@@ -675,7 +675,7 @@ fn current_native(
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(airk_cli::service_runtime::request(control, method))
+        .block_on(common::registry::request(control, method))
 }
 
 fn current_unix_ms() -> anyhow::Result<u64> {
@@ -1060,12 +1060,14 @@ fn window_search_external_latency_observer() -> anyhow::Result<()> {
             )
             .await?;
             let observed = async {
-                let response = airk_cli::service_runtime::request(
+                let response = common::registry::request_until(
                     &input.control,
+                    None,
                     ControlMethod::CatalogDetail {
                         entity: CatalogEntity::Index { id: repo.index_id },
                         expected_catalog_revision: Some(window.catalog_revision),
                     },
+                    (Instant::now() + std::time::Duration::from_secs(30)).into(),
                 )
                 .await?;
                 let ControlResponse::CatalogDetail { detail, .. } = response else {
@@ -2403,6 +2405,94 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Hold the first scoped catalog observation beyond its reply deadline. The
+/// fixture must obtain a fresh observation of the same index and revision.
+#[tokio::test(start_paused = true)]
+async fn delayed_fixture_catalog_detail_observes_the_retained_registration() -> anyhow::Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogDetail, CatalogEntity, CatalogItem},
+        identity::Incarnation,
+        index_catalog::{CatalogRevision, IndexDefinition, IndexId, SourceImportState},
+        service::{ControlMethod as Method, ControlResponse as Response, ProjectRegistration},
+    };
+    use common::registry;
+    use tokio::time::{Instant, timeout};
+
+    let namespace = Incarnation::from_bytes([0x57; 16]);
+    let id = IndexId::from_identity(Incarnation::from_bytes([0x58; 16]));
+    let revision = CatalogRevision::try_from(9)?;
+    let registration = ProjectRegistration::new(
+        "/fixture/source".into(),
+        "/fixture/data".into(),
+        "catalog-delay".into(),
+    )?;
+    let detail = CatalogDetail {
+        namespace,
+        revision,
+        item: Some(CatalogItem::Index(IndexDefinition {
+            id,
+            name: "Fixture index".into(),
+            backing: registration.clone(),
+            definition_revision: revision,
+            source_revision: revision,
+            policy: None,
+            tombstone: false,
+            source_import: SourceImportState::Complete,
+            description: None,
+        })),
+    };
+    let request = Method::CatalogDetail {
+        entity: CatalogEntity::Index { id },
+        expected_catalog_revision: Some(revision),
+    };
+    let wire = serde_json::to_value(&request)?;
+    let calls = std::cell::Cell::new(0);
+    let saw_unknown = std::cell::Cell::new(false);
+    let response = registry::settle(
+        request,
+        Instant::now() + std::time::Duration::from_secs(10),
+        |method| async {
+            assert_eq!(serde_json::to_value(method)?, wire);
+            calls.set(calls.get() + 1);
+            let (reply, received) = tokio::sync::oneshot::channel();
+            let observed = Response::CatalogDetail {
+                detail: detail.clone(),
+                capabilities: airk_store::service::registry::catalog::capabilities(),
+            };
+            if calls.get() == 1 {
+                let result = timeout(std::time::Duration::from_secs(3), received).await;
+                assert!(result.is_err());
+                assert!(
+                    reply.send(observed).is_err(),
+                    "the expired request received its late reply"
+                );
+                let unknown = Response::Failure {
+                    code: registry::UNKNOWN.into(),
+                };
+                saw_unknown.set(registry::unknown(&unknown));
+                Ok(unknown)
+            } else {
+                assert!(reply.send(observed).is_ok());
+                Ok(received.await?)
+            }
+        },
+    )
+    .await?;
+    assert!(saw_unknown.get());
+    assert_eq!(calls.get(), 2);
+    let Response::CatalogDetail {
+        detail: settled, ..
+    } = response
+    else {
+        anyhow::bail!("the delayed catalog detail did not settle");
+    };
+    assert_eq!(settled, detail);
+    assert!(
+        matches!(settled.item, Some(CatalogItem::Index(index)) if index.backing == registration)
+    );
+    Ok(())
+}
+
 /// M5-M8 on a live service follow the journal rules of contracts §2.4
 /// (split step 3c.3b): duplicate, conflict, expiry, key mismatch and capacity
 /// for M5; listing; key-idempotent submission; forgetting.
@@ -2426,7 +2516,7 @@ fn the_request_journal_follows_its_contract_rules() -> anyhow::Result<()> {
         .build()?;
     let request = |method| {
         runtime
-            .block_on(airk_cli::service_runtime::request(&service.control, method))
+            .block_on(common::registry::request(&service.control, method))
             .unwrap()
     };
     let Response::RequestEpoch { namespace, epoch } = request(Method::RequestEpoch) else {
@@ -2599,13 +2689,26 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
         });
         assert!(old.success, "{}", old.stderr);
         let (code, stdout, stderr) = ctl(&[
+            "--output",
+            "json",
             "--service-runtime-dir",
             &control,
             "--service-project",
             &binding,
             command,
         ]);
-        assert_eq!(code, 0, "{stderr}");
+        let unknown = common::registry_error_line(code.into(), &stderr);
+        let stdout = if let Some(error) = &unknown {
+            let job = common::retry_saved_job(
+                &service,
+                common::saved_nonce(error)?,
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+            )?;
+            serde_json::to_string(&airk_core::service::ControlResponse::Job { job })?
+        } else {
+            assert_eq!(code, 0, "{stderr}");
+            stdout
+        };
         let old_job: Value = serde_json::from_str(&old.stdout)?;
         let new_job: Value = serde_json::from_str(&parity.canonical(&stdout))?;
         assert_eq!(new_job["status"], "job");
@@ -2616,11 +2719,15 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
         );
         // The request nonce is a renamed hex token in canonical space.
         let old_line = old.stderr.lines().last().unwrap_or_default();
-        assert_eq!(
-            parity.canonical(&stderr).lines().last().unwrap_or_default(),
-            old_line,
-            "{command}"
-        );
+        let guidance = parity.canonical(&stderr);
+        let saved_line = if unknown.is_some() {
+            guidance
+                .lines()
+                .find(|line| line.starts_with("Saved CLI request"))
+        } else {
+            guidance.lines().last()
+        };
+        assert_eq!(saved_line.unwrap_or_default(), old_line, "{command}");
     }
     let (code, prepared, stderr) = ctl(&[
         "service",
@@ -2653,6 +2760,8 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
     );
     assert!(new_list.contains(&saved), "{new_list}");
     let (code, retried, stderr) = ctl(&[
+        "--output",
+        "json",
         "service",
         "requests",
         "--runtime-dir",
@@ -2660,11 +2769,21 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
         "retry",
         &saved,
     ]);
-    assert_eq!(code, 0, "{stderr}");
-    assert_eq!(
-        serde_json::from_str::<Value>(&retried)?["job"]["kind"],
-        "inspect"
-    );
+    let retried = if let Some(error) = common::registry_error_line(code.into(), &stderr) {
+        let original = saved.parse()?;
+        assert_eq!(common::saved_nonce(&error)?, original);
+        let job = common::retry_saved_job(
+            &service,
+            original,
+            std::time::Instant::now() + std::time::Duration::from_secs(60),
+        )?;
+        serde_json::to_value(job)?
+    } else {
+        assert_eq!(code, 0, "{stderr}");
+        serde_json::from_str::<Value>(&retried)?["job"].clone()
+    };
+    assert_eq!(retried["project"], binding);
+    assert_eq!(retried["kind"], "inspect");
     let (code, forgotten, _) = ctl(&[
         "service",
         "requests",
@@ -3298,9 +3417,33 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
         if current_arguments.starts_with(&["usage", "set"]) {
             current_arguments[1] = "configure";
         }
+        current_arguments.splice(0..0, ["--output", "json"]);
         let (code, new_stdout, new_stderr) = ctl(&current_arguments, "");
         assert!(succeeded, "{arguments:?}: {old_stderr}");
-        assert_eq!(code, 0, "{arguments:?}: {new_stderr}");
+        let unknown = common::registry_error_line(code.into(), &new_stderr);
+        let new_stdout = if let Some(error) = &unknown {
+            let mut recovery_draft = tempfile::NamedTempFile::new_in(state.path())?;
+            let draft = match case {
+                "configure file" => serde_json::from_str(draft)?,
+                "usage clear" => json!({"operation": "clear_usage"}),
+                "usage set aggregates_only" => {
+                    json!({"operation": "usage", "mode": "aggregates_only"})
+                }
+                _ => anyhow::bail!("unexpected configuration parity case {case}"),
+            };
+            serde_json::to_writer(&mut recovery_draft, &draft)?;
+            recovery_draft.flush()?;
+            let job = common::recover_configuration_cli(
+                &service,
+                recovery_draft.path(),
+                error,
+                std::time::Instant::now() + std::time::Duration::from_secs(90),
+            )?;
+            serde_json::to_string(&airk_core::service::ControlResponse::Job { job })?
+        } else {
+            assert_eq!(code, 0, "{arguments:?}: {new_stderr}");
+            new_stdout
+        };
         let (before, after): (Value, Value) = (
             serde_json::from_str(&stdout)?,
             serde_json::from_str(&parity.canonical(&new_stdout))?,
@@ -3311,11 +3454,15 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
             (&before["job"]["project"], &before["job"]["kind"]),
             "{arguments:?}"
         );
-        assert_eq!(
-            regex_free_configuration_nonce(&parity.canonical(&new_stderr)),
-            regex_free_configuration_nonce(&old_stderr),
-            "{arguments:?}"
-        );
+        let guidance = regex_free_configuration_nonce(&parity.canonical(&new_stderr));
+        // A lost prerequisite inspection precedes the first configuration key.
+        if unknown.is_none() || !guidance.is_empty() {
+            assert_eq!(
+                guidance,
+                regex_free_configuration_nonce(&old_stderr),
+                "{arguments:?}"
+            );
+        }
     }
 
     // A saved configuration request: prepared, listed, forgotten.

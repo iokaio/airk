@@ -151,7 +151,7 @@ async fn counters(f: &Fixture) -> Result<OperationSummary> {
     let mut cursor = None;
     let mut assembled = Value::Null;
     for _ in 0..8 {
-        let response = airk_cli::service_runtime::request(
+        let response = crate::common::registry::request(
             &f.control,
             ControlMethod::NativeRead {
                 project: f.registrations[2].binding,
@@ -281,7 +281,7 @@ async fn actual_helper_retention_migration_rebinds_evidence_without_new_embeddin
     fixture_job(&f, 2, airk_core::service::JobKind::Vectors).await?;
     pause_quiescent_original(&f, 2).await?;
     let helper =
-        airk_cli::service_runtime::request(&f.control, ControlMethod::EmbeddingStatus).await?;
+        crate::common::registry::request(&f.control, ControlMethod::EmbeddingStatus).await?;
     ensure!(
         matches!(
             helper,
@@ -533,7 +533,7 @@ pub(super) async fn pause_quiescent_original(f: &Fixture, index: usize) -> Resul
         // never replay of a job mutation or cancellation of ordinary native work.
         fixture_pause(f, index, false).await?;
         let starting =
-            airk_cli::service_runtime::request(&f.control, ControlMethod::Progress { project })
+            crate::common::registry::request(&f.control, ControlMethod::Progress { project })
                 .await?;
         eprintln!(
             "quiescence attempt {} unpaused: {}",
@@ -562,11 +562,11 @@ pub(super) async fn pause_quiescent_original(f: &Fixture, index: usize) -> Resul
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         let before =
-            airk_cli::service_runtime::request(&f.control, ControlMethod::Progress { project })
+            crate::common::registry::request(&f.control, ControlMethod::Progress { project })
                 .await?;
         fixture_pause(f, index, true).await?;
         let after =
-            airk_cli::service_runtime::request(&f.control, ControlMethod::Progress { project })
+            crate::common::registry::request(&f.control, ControlMethod::Progress { project })
                 .await?;
         let actual = counts()?;
         eprintln!(

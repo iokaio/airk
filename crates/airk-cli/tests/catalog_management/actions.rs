@@ -200,9 +200,13 @@ impl Catalog<'_> {
             json!({"catalog_index_setup_draft":{"selection":selection}}),
         )?;
         let token = review["review"].as_str().context("setup review token")?;
-        let apply = self.http_ok("catalog.index_setup_apply",json!({"review":token,"method":{"catalog_index_setup_apply":{"draft":review["result"]["draft"]}}}))?;
+        let (status, apply) = self.browser("catalog.index_setup_apply",&json!({"review":token,"method":{"catalog_index_setup_apply":{"draft":review["result"]["draft"]}}}))?;
         let accepted = &apply["result"]["receipt"];
-        ensure!(accepted["operation_id"].is_string(), "setup apply: {apply}");
+        let unknown = super::registry_unknown(&apply);
+        ensure!(
+            (status == 200 && accepted["operation_id"].is_string()) || unknown,
+            "setup apply: {apply}"
+        );
         let until = Instant::now() + Duration::from_secs(30);
         loop {
             let receipt = self.http_ok(
@@ -210,11 +214,14 @@ impl Catalog<'_> {
                 json!({"review":token,"method":{"catalog_index_setup_receipt":{}}}),
             )?;
             let current = &receipt["result"]["receipt"];
-            ensure!(
-                current["operation_id"] == accepted["operation_id"]
-                    && current["request_digest"] == accepted["request_digest"],
-                "crossed setup receipt"
-            );
+            if !current.is_null() {
+                ensure!(
+                    current["request"] == review["result"]["draft"]["request"]
+                        && current["request_digest"] == review["result"]["request_digest"]
+                        && (unknown || current["operation_id"] == accepted["operation_id"]),
+                    "crossed setup receipt"
+                );
+            }
             if current["stage"] == "ready" {
                 let id = current["index_id"].as_str().context("created index id")?;
                 let result = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
@@ -237,6 +244,17 @@ impl Catalog<'_> {
         let (status, result) = self.editor.call(op, &input)?;
         if status == 200 && result["ok"] == true {
             return Ok(Some(result));
+        }
+        if op == "catalog.apply" && super::registry_unknown(&result) {
+            let receipt = self.editor_ok(
+                "catalog.receipt",
+                json!({"review":input["review"],"method":{"catalog_receipt":{}}}),
+            )?;
+            ensure!(
+                receipt["result"]["receipt"]["operation_id"].is_string(),
+                "source apply receipt: {receipt}"
+            );
+            return Ok(Some(receipt));
         }
         let native = &result["error"]["native"];
         let busy = &native["busy"];
@@ -322,10 +340,18 @@ impl Catalog<'_> {
                 );
                 let job = &observation["result"]["observation"]["job"];
                 if job["state"] == "succeeded" {
-                    let resolved = self.editor_ok(
+                    let (status, mut resolved) = self.editor.call(
                         "catalog.source_resolve",
-                        json!({"catalog_source_change_resolve":{"begin_operation":begin}}),
+                        &json!({"catalog_source_change_resolve":{"begin_operation":begin}}),
                     )?;
+                    if super::registry_unknown(&resolved) {
+                        resolved = self.http_ok("catalog.source_observation", observe.clone())?;
+                    } else {
+                        ensure!(
+                            status == 200 && resolved["ok"] == true,
+                            "source resolution refused: {resolved}"
+                        );
+                    }
                     ensure!(
                         resolved["result"]["observation"]["completion"].is_object(),
                         "source resolution omitted the saved completion: {resolved}"

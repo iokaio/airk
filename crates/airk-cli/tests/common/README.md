@@ -1,4 +1,13 @@
-# Windows I4 foreground fixture
+# Native fixture support
+
+`registry.rs` settles the registry's typed uncertain reply under the fixture's
+existing deadline. Observation requests retain their original identity,
+revision and scope. Keyed journal operations retain the saved request or
+nonce. Unkeyed setup changes use an operation-specific status read. Reviewed
+catalog writes use their exact receipts. Tests of the wire outcome itself
+use a raw request.
+
+## Windows I4 foreground fixture
 
 Enable `airk-cli/test-i4-fixture` in a Windows debug build. The helper in
 `i4_fixture.rs` accepts the test's approved temporary parent and an explicit

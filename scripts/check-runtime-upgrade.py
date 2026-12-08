@@ -630,6 +630,21 @@ def isolated_git_environment(owner):
     return {"GIT_CONFIG_GLOBAL":str(config.resolve()),"GIT_CONFIG_NOSYSTEM":"1","XDG_CONFIG_HOME":str(home.resolve())}
 
 
+def registry_fixture_client(invoke, executable, control):
+    specification = importlib.util.spec_from_file_location(
+        "upgrade_metadata_fixture", Path(__file__).with_name("check-service-clients.py"))
+    clients = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(clients)
+
+    def rpc(method):
+        return clients.metadata_rpc(
+            lambda exact, until: invoke(executable, "service", "rpc", "--runtime-dir", control,
+                                        "--stdin", input=exact, timeout=clients.remaining(until, 90)),
+            method)
+
+    return rpc
+
+
 def typed_https_read(read, retain, deadline):
     specification = importlib.util.spec_from_file_location("upgrade_typed_read", Path(__file__).with_name("check-service-clients.py"))
     reads = importlib.util.module_from_spec(specification)
@@ -838,8 +853,7 @@ def verify_https_reconnect(invoke, binary, install, control, root, project, sele
         # The old registration is only a source-selection input. Resolve its
         # exact surviving Index using native catalog metadata; issue no grant
         # and never infer an Index identity from its legacy Project binding.
-        def rpc(method):
-            return invoke(binary, "service", "rpc", "--runtime-dir", control, "--stdin", input=json.dumps(method))
+        rpc = registry_fixture_client(invoke, binary, control)
         items, _pages = catalog_page_items(rpc, "indexes")
         matching = [row["value"] for row in items if row.get("kind") == "index"
                     and row["value"].get("tombstone") is False
@@ -1245,7 +1259,7 @@ def run_clean_break(args, new, old):
         if response.get("status") == "failure" and not allow_failure:
             raise RuntimeError("Native clean-break control refused: " + json.dumps(response))
         return response
-    old_rpc = lambda method: rpc(old_binary, old_control, method)
+    old_rpc = registry_fixture_client(invoke, old_binary, old_control)
     try:
         receipt["legacy_path_budget"] = check_fixture_path_budget(root, new, old)
         invoke(old_binary, "runtime", "stage", "--source", old, "--install-dir", install, "--state-dir", old_state,
@@ -1687,11 +1701,7 @@ def main():
                "--verification-basis", "organization-digest")
         invoke(old_binary, "runtime", "activate", "--install-dir", install, "--runtime-sha256", old_identity)
         control = state / "control"
-        def old_rpc(method):
-            response = invoke(old_binary, "service", "rpc", "--runtime-dir", control, "--stdin", input=json.dumps(method))
-            if response.get("status") == "failure":
-                raise RuntimeError("Predecessor reviewed fixture refused: " + json.dumps(response))
-            return response
+        old_rpc = registry_fixture_client(invoke, old_binary, control)
         selected_scope = None
         if args.fixture_setup == "reviewed":
             invoke(old_binary, "runtime", "ensure", "--install-dir", install)
@@ -1700,10 +1710,9 @@ def main():
             project = invoke(old_binary, "--root", source, "--data-dir", data, "--collection", "upgrade",
                              "service", "prepare-registration")
             # Registration contains only the fictional paths created above.
-            result = command(old_binary, "service", "rpc", "--runtime-dir", control, "--stdin",
-                             input=json.dumps({"register": {"project": project}}))
-            if result.returncode or json.loads(result.stdout).get("status") != "registered":
-                raise RuntimeError(f"Old fixture registration failed: {result.stdout[-4096:]} {result.stderr[-4096:]}")
+            response = old_rpc({"register": {"project": project}})
+            if response.get("status") != "registered" or response["project"]["registration"] != project:
+                raise RuntimeError("Old fixture registration differs: " + json.dumps(response))
         semantic_before = None
         owner_scope = ["--service-runtime-dir",str(control),"--service-project",project["binding"],"--root",project["root"],"--data-dir",project["data_root"],"--collection",project["collection"]]
         if args.semantic_old:

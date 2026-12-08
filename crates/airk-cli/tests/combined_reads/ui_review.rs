@@ -197,7 +197,7 @@ async fn native_window_list_files_supplies_workbench_publication_binding() -> Re
         vec![project],
     )
     .await?;
-    let response = airk_cli::service_runtime::request_for_instance(
+    let response = crate::common::registry::request_for_instance(
         &fixture.control,
         ControlMethod::ToolsCall {
             tool: "airk_list_files".into(),
@@ -380,7 +380,7 @@ async fn console_send_after_delayed_post_claim_observation() -> Result<()> {
 }
 
 async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
-    use airk_cli::service_runtime::request;
+    use crate::common::registry::request;
     use airk_core::{
         catalog_management::{CatalogOperation, CatalogRequest},
         service::{JobKind, RequestKey},

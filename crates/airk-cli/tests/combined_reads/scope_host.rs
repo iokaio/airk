@@ -497,7 +497,7 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     let mut changed = original.clone();
     changed.extend_from_slice(b"\nNew member publication for the Send fence.\n");
     let project_binding = f.registrations[2].binding;
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         airk_core::service::ControlMethod::Pause {
             project: project_binding,

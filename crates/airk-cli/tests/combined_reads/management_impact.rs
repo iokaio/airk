@@ -176,7 +176,7 @@ impl<'a> Transports<'a> {
             "tool":tool,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown"
         }}});
         let browser = self.request("search.call", &input).await?;
-        let native = airk_cli::service_runtime::request(
+        let native = crate::common::registry::request(
             self.control,
             ControlMethod::ToolsCall {
                 tool: tool.to_owned(),
@@ -367,7 +367,7 @@ fn comparison(value: &Value, owner: SelectionOwnerKind) -> Result<Value> {
 }
 
 async fn settings(control: &Path, key: &str, value: Value, refusal: Option<&str>) -> Result<()> {
-    let ControlResponse::AgentSettings { document } = airk_cli::service_runtime::request(
+    let ControlResponse::AgentSettings { document } = crate::common::registry::request(
         control,
         ControlMethod::AgentSettings {
             section: String::new(),
@@ -378,7 +378,7 @@ async fn settings(control: &Path, key: &str, value: Value, refusal: Option<&str>
         anyhow::bail!("Impact settings unavailable");
     };
     let revision = document.revision;
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         control,
         ControlMethod::AgentSettingsApplyOwner {
             request: SettingsApply {
@@ -397,7 +397,7 @@ async fn settings(control: &Path, key: &str, value: Value, refusal: Option<&str>
     if let Some(code) = refusal {
         let raw = serde_json::to_value(&response)?;
         assert_eq!(raw["code"], code, "{raw}");
-        let ControlResponse::AgentSettings { document } = airk_cli::service_runtime::request(
+        let ControlResponse::AgentSettings { document } = crate::common::registry::request(
             control,
             ControlMethod::AgentSettings {
                 section: String::new(),

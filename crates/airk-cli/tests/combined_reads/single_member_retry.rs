@@ -88,7 +88,7 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
     piped_arguments.remove("index_ids");
     let piped = tokio::time::timeout(
         Duration::from_secs(20),
-        airk_cli::service_runtime::request(
+        crate::common::registry::request(
             &f.control,
             ControlMethod::ToolsCall {
                 tool: "read_indexed_range".into(),

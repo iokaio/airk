@@ -217,7 +217,7 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
             .to_owned(),
         collection: "default".into(),
     };
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &fixture.control,
         ControlMethod::ResolveProject { target },
     )

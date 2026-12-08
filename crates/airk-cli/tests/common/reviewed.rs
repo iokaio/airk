@@ -283,44 +283,44 @@ impl Rpc {
         method: Value,
         instance: Option<airk_core::identity::Incarnation>,
     ) -> Result<Value> {
-        ensure!(
-            self.count < 128 && Instant::now() < self.end,
-            "reviewed fixture RPC budget expired"
-        );
-        self.count += 1;
         let method: ControlMethod = serde_json::from_value(method)?;
-        let timeout = self
-            .end
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_secs(30));
-        let response = self.runtime.block_on(async {
-            tokio::time::timeout(timeout, async {
-                match instance {
-                    Some(instance) => {
-                        airk_cli::service_runtime::request_for_instance(
-                            &self.control,
-                            method,
-                            instance,
-                        )
-                        .await
-                    }
-                    None => airk_cli::service_runtime::request(&self.control, method).await,
-                }
-            })
-            .await
-        })??;
-        let bytes = serde_json::to_vec(&response)?;
-        self.bytes += bytes.len();
-        ensure!(
-            self.bytes <= 1024 * 1024,
-            "reviewed fixture response budget exceeded"
-        );
-        fs::write(
-            self.evidence
-                .join(format!("rpc-{}-{}.json", nonce()?, self.count)),
-            &bytes,
-        )?;
-        Ok(serde_json::from_slice(&bytes)?)
+        let until = self.end.into();
+        let control = &self.control;
+        let count = std::cell::Cell::new(self.count);
+        let response_bytes = std::cell::Cell::new(self.bytes);
+        let evidence = &self.evidence;
+        let response =
+            self.runtime
+                .block_on(super::registry::settle(method, until, |method| async {
+                    ensure!(count.get() < 128, "reviewed fixture RPC budget exhausted");
+                    count.set(count.get() + 1);
+                    let response = tokio::time::timeout(Duration::from_secs(30), async {
+                        match instance {
+                            Some(instance) => {
+                                airk_cli::service_runtime::request_for_instance(
+                                    control, method, instance,
+                                )
+                                .await
+                            }
+                            None => airk_cli::service_runtime::request(control, method).await,
+                        }
+                    })
+                    .await??;
+                    let bytes = serde_json::to_vec(&response)?;
+                    response_bytes.set(response_bytes.get() + bytes.len());
+                    ensure!(
+                        response_bytes.get() <= 1024 * 1024,
+                        "reviewed fixture response budget exceeded"
+                    );
+                    fs::write(
+                        evidence.join(format!("rpc-{}-{}.json", nonce()?, count.get())),
+                        bytes,
+                    )?;
+                    Ok(response)
+                }));
+        self.count = count.get();
+        self.bytes = response_bytes.get();
+        Ok(serde_json::to_value(response?)?)
     }
     fn key(&mut self) -> Result<Value> {
         let value = self.call(json!("request_epoch"))?;
@@ -729,6 +729,10 @@ fn selection(
         "fixture namespace changed"
     );
     let detail = rpc.call(json!({"catalog_detail":{"entity":{"kind":"index","id":index},"expected_catalog_revision":revision}}))?;
+    ensure!(
+        detail["status"] == "catalog_detail",
+        "fixture catalog detail unavailable: {detail}"
+    );
     ensure!(
         detail["detail"]["item"]["value"]["backing"] == serde_json::to_value(registration)?,
         "fixture backing changed"
@@ -1944,9 +1948,7 @@ fn shutdown_paths(
     Ok(())
 }
 
-/// The settle loops of `apply` and `setup_once` read receipts through the real control channel,
-/// so the unknown outcome cannot be injected into them without a second transport. These tests
-/// pin the classifier to the service's own wire form of the response instead.
+/// Pin receipt recovery to the service's own wire form of the response.
 #[cfg(test)]
 mod registry_unknown_tests {
     use super::*;

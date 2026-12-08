@@ -57,7 +57,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    let worker = airk_cli::service_runtime::request(
+    let worker = crate::common::registry::request(
         &f.control,
         ControlMethod::Worker {
             project: old.binding,
@@ -94,7 +94,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
         additional_roots: vec![],
         setup_watch: false,
     };
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::CatalogIndexSetupDraft { selection },
     )
@@ -112,7 +112,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
             && draft.request.sources.len() == 1,
         "fresh setup reused the retired backing or old source shape"
     );
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::CatalogIndexSetupApply { draft },
     )
@@ -128,7 +128,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
         receipt.stage == SetupStage::Ready && receipt.index_id != f.indexes[2],
         "fresh independent index did not complete native setup"
     );
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::CatalogPage {
             request: CatalogPageRequest {
@@ -317,7 +317,7 @@ async fn missing_storage_reads(f: &Fixture, mcp: &mut McpSession, first_id: u64)
 }
 
 async fn request_deletion_shutdown(f: &Fixture) -> Result<()> {
-    let response = airk_cli::service_runtime::request(&f.control, ControlMethod::Shutdown).await?;
+    let response = crate::common::registry::request(&f.control, ControlMethod::Shutdown).await?;
     ensure!(
         !matches!(response, ControlResponse::Failure { .. }),
         "owned service shutdown refused: {}",
@@ -442,7 +442,7 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
     let evidence_method = ControlMethod::CatalogIndexRetirementEvidence {
         index_id: f.indexes[2],
     };
-    let native = airk_cli::service_runtime::request(&f.control, evidence_method.clone()).await?;
+    let native = crate::common::registry::request(&f.control, evidence_method.clone()).await?;
     ensure!(
         policy_rpc_cli(&f, evidence_method).await? == serde_json::to_value(&native)?,
         "explicit retirement transport omitted native evidence"
@@ -500,7 +500,7 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
         );
     }
     drop(registry);
-    let worker = airk_cli::service_runtime::request(
+    let worker = crate::common::registry::request(
         &f.control,
         ControlMethod::Worker {
             project: registration.binding,
@@ -534,7 +534,7 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
         healthy_deletion_read(&f, &mut healthy, 90).await? == baseline,
         "healthy publication failed after retired-A cold restart"
     );
-    let worker = airk_cli::service_runtime::request(
+    let worker = crate::common::registry::request(
         &f.control,
         ControlMethod::Worker {
             project: registration.binding,
@@ -813,7 +813,7 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
         healthy_deletion_read(&f, &mut healthy, 113).await? == before,
         "healthy B failed after settled A restart"
     );
-    let worker = airk_cli::service_runtime::request(
+    let worker = crate::common::registry::request(
         &f.control,
         ControlMethod::Worker {
             project: registration.binding,
@@ -1033,7 +1033,7 @@ async fn union_apply(
         expected_catalog_revision: policy_revision(f)?,
         operation,
     };
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::CatalogPreview {
             request: request.clone(),
@@ -1054,7 +1054,7 @@ async fn union_apply(
         preview.identity()? == preview_digest,
         "union preview identity differs"
     );
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::CatalogApply {
             request,

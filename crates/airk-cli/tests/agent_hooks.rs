@@ -155,7 +155,7 @@ fn assert_adapted_hook(
             event.validate()?;
 
             let response =
-                airk_cli::service_runtime::request(&service.control, request.method).await?;
+                crate::common::registry::request(&service.control, request.method).await?;
             write_message(&mut stream, &response, wait).await?;
             assert_unbound_hook(reply(response)?);
             Ok::<_, anyhow::Error>(())
@@ -374,7 +374,7 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
     let stale = airk_core::identity::Incarnation::from_bytes([0; 16]);
     assert_ne!(instance, stale);
     let cwd = folder(root.path())?;
-    let refused = common::block_on(airk_cli::service_runtime::request_for_instance(
+    let refused = common::block_on(crate::common::registry::request_for_instance(
         &service.control,
         event(
             &cwd,
@@ -1200,7 +1200,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         event.validate()?;
         let method = ControlMethod::AgentHook { event };
         let response = if fence {
-            common::block_on(airk_cli::service_runtime::request_for_instance(
+            common::block_on(crate::common::registry::request_for_instance(
                 &service.control,
                 method,
                 instance,
@@ -1295,7 +1295,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
     assert!(
         matches!(service.request(wrong_image), ControlResponse::Failure { code } if code == "agent_hook_service_image_changed")
     );
-    let stale = common::block_on(airk_cli::service_runtime::request_for_instance(
+    let stale = common::block_on(crate::common::registry::request_for_instance(
         &service.control,
         paired(service_sha256, "wrong-instance", &cwd),
         Incarnation::from_bytes([0; 16]),

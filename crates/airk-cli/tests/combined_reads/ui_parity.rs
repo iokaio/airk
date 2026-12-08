@@ -446,7 +446,7 @@ fn console_management_window() -> Result<()> {
             && control.join("service-1.4.sqlite3").is_file(),
         "expected disposable I4 under the capture TEMP"
     );
-    let reply = common::block_on(airk_cli::service_runtime::request(
+    let reply = common::block_on(crate::common::registry::request(
         &control,
         ControlMethod::AssistanceWindows {},
     ))?;

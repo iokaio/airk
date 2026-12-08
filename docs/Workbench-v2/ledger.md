@@ -9552,3 +9552,47 @@ Pinned Node 24.15.0 compiled VS Code. Its full serialized suite passed
 assertion passed, and the one audited browser job drained with no fixture
 profile remaining. Exact commands, timings and receipts are in
 `temp/records-help-placeholder-r2/`.
+
+## Recover uncertain registry replies in fixtures (7 December 2026)
+
+`airk-cli::tools::the_request_journal_follows_its_contract_rules` failed in
+the Records r5 batch before it reached its journal assertions. The reviewed
+fixture's thirteenth RPC retained `registry_response_unknown_retry_with_key`.
+Its Catalog Detail check compared an absent detail to the saved backing
+registration. The native log records a 23.048-second failure. The operation
+was an observation pinned to the original Index and catalog revision.
+
+The sweep searched the exact failure code, the registry actor's management
+dispatch, native request and relay callers, and the shared Python metadata
+fixture. It retries the same observation and recovers journal jobs through
+the saved key or nonce. Catalog writes settle through their receipts and
+unkeyed setup changes through scope-specific status. The lock-contention test
+uses the raw reply to verify the actor's bounded failure. The actor deadline
+and production transport behavior are unchanged.
+[Journal contract](../split/contracts.md#24-request-journal-acceptance-and-receipt-recovery-c3)
+and [native outcome contract](../split/contracts.md#10-c8--rust-emitted-cases-for-nativeoutcomets-and-readretrydelay).
+
+A paused-clock Tools test held the initial exact Catalog Detail reply past
+three seconds, observed the typed uncertainty and checked the original
+revision and backing registration on the next observation. The focused Windows
+runs passed the journal case, configuration and job parity, headless CLI,
+catalog Admin parity, catalog upgrade, permanent trim, removal, and the locked
+registry witness. The eight Python modules passed 208 unit controls. Formatting,
+scoped warnings-denied Clippy, repository and whitespace checks passed.
+
+Windows ran as `TYAI\tdotn` with effective and default owner SID
+`S-1-5-21-3678370870-3858642417-826968105-1002` and a matching interactive
+Explorer owner. The private Cargo target was
+`temp/registry-unknown-repro/cargo-target`, with incremental compilation
+and at most four jobs in the focused runs. The source-scratch sibling held
+the fixture state. Receipts and the exact command lines are in
+`temp/registry-fixtures-validation`.
+
+The first full run on the rebased fixture commit stopped after
+`permanent_trim::permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_results`
+overflowed its test-thread stack. The same test alone overflowed on
+`f6345ab9f` after 47.415 seconds and passed on its unchanged base
+`bbaf8c13e` in 73.304 seconds. Keeping the registry recovery future's
+state on the heap resolved the regression. The unchanged test passed
+in 74.049 seconds at the same stack settings. The three isolated
+Nextest logs are preserved with the first full run.

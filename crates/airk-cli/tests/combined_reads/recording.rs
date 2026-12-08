@@ -103,7 +103,7 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     ));
 
     let query = json!({"session":turn.session(),"capture":"outline"});
-    let native = airk_cli::service_runtime::request(
+    let native = crate::common::registry::request(
         &fixture.control,
         ControlMethod::ToolsCall {
             tool: "trail_query".into(),

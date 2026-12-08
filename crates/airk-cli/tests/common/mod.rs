@@ -16,6 +16,7 @@ pub mod i4_fixture;
 pub mod parity;
 pub mod pipe;
 pub mod read_retry;
+pub(crate) mod registry;
 pub(crate) mod reviewed;
 use airk_core::service::{
     ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, JobRecord,
@@ -234,7 +235,7 @@ pub fn rpc(control: &Path, method: Method) -> Response {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(airk_cli::service_runtime::request(control, method))
+        .block_on(registry::request(control, method))
         .unwrap()
 }
 
@@ -812,13 +813,12 @@ impl Service {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(async {
-                tokio::time::timeout_at(until.into(), async {
-                    airk_cli::service_runtime::request(&self.control, method).await
-                })
-                .await
-                .context("fixture metadata deadline exhausted")?
-            })
+            .block_on(registry::request_until(
+                &self.control,
+                None,
+                method,
+                until.into(),
+            ))
     }
     // Fixture setup may outlive one bounded metadata response. Only these
     // read-only operations and receipt-keyed mutations may be repeated, with
@@ -845,7 +845,7 @@ impl Service {
             let response = self
                 .request_until(method.clone(), until)
                 .expect("fixture metadata request failed");
-            if matches!(&response, Response::Failure { code } if matches!(code.as_str(), "registry_busy" | "registry_response_unknown_retry_with_key"))
+            if matches!(&response, Response::Failure { code } if code == "registry_busy")
                 && Instant::now() + Duration::from_millis(25) < until
             {
                 std::thread::sleep(Duration::from_millis(25));
@@ -1764,6 +1764,11 @@ fn call_until(
     let mut invocation_started = false;
     let mut invocation_returned = false;
     let read = evidence_arguments(args);
+    let registry_read = matches!(args, ["index", "status"] | ["index", "watch", "status"]);
+    let registry_change = matches!(
+        args,
+        ["index" | "inspect"] | ["index", "pause" | "resume"] | ["index", "watch", "on" | "off"]
+    );
     let (command, output) = loop {
         if !invocation_started {
             diagnostic("first native CLI invocation started");
@@ -1774,6 +1779,9 @@ fn call_until(
         } else {
             command(root, data, collection)
         };
+        if registry_read || registry_change {
+            native.args(["--output", "json"]);
+        }
         let output = read_retry::once_until(&*native.args(args), deadline)?;
         if !invocation_returned {
             diagnostic("native CLI invocation returned");
@@ -1783,6 +1791,8 @@ fn call_until(
         // arguments (including revision/cursor); never retry an accepted mutation.
         let delay = if read {
             read_retry::from_output(&output, deadline).map(|retry| retry.delay)
+        } else if registry_read && registry_reply_unknown(&output).is_some() {
+            Some(Duration::from_millis(25))
         } else {
             None
         };
@@ -1794,7 +1804,15 @@ fn call_until(
         }
         break (native, output);
     };
-    if !output.status.success() {
+    let recovered = if registry_change && let Some(error) = registry_reply_unknown(&output) {
+        let service = fixture(root, data, collection).context("missing original command scope")?;
+        Some(settle_cli_registry_change(
+            &service, args, &error, deadline,
+        )?)
+    } else {
+        None
+    };
+    if !output.status.success() && recovered.is_none() {
         let scope = (
             root.canonicalize()?,
             data.canonicalize()?,
@@ -1831,13 +1849,17 @@ fn call_until(
             }
         }
     }
-    anyhow::ensure!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let value = command.decode_json(&output)?;
+    let value = if let Some(recovered) = recovered {
+        serde_json::to_value(recovered)?
+    } else {
+        anyhow::ensure!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout)
+        );
+        command.decode_json(&output)?
+    };
     if args == ["index"] {
         let scope = (
             root.canonicalize()?,
@@ -1874,14 +1896,97 @@ fn call_until(
 pub fn registry_reply_unknown(
     output: &std::process::Output,
 ) -> Option<airkctl::contract::ErrorLine> {
-    if output.status.code() != Some(6) {
+    registry_error_line(
+        output.status.code()?,
+        std::str::from_utf8(&output.stderr).ok()?,
+    )
+}
+
+pub(crate) fn registry_error_line(code: i32, stderr: &str) -> Option<airkctl::contract::ErrorLine> {
+    if code != 6 {
         return None;
     }
-    let last = std::str::from_utf8(&output.stderr).ok()?.lines().last()?;
+    let last = stderr.lines().last()?;
     let line: airkctl::contract::ErrorLine = serde_json::from_str(last).ok()?;
     (line.class == airkctl::contract::ExitClass::OutcomeUnknown
         && line.code == "registry_response_unknown_retry_with_key")
         .then_some(line)
+}
+
+pub(crate) fn saved_nonce(
+    error: &airkctl::contract::ErrorLine,
+) -> anyhow::Result<airk_core::identity::Incarnation> {
+    error
+        .message
+        .split_once(" retry ")
+        .and_then(|(_, tail)| tail.split_whitespace().next())
+        .context("uncertain CLI reply omitted its saved nonce")?
+        .parse()
+}
+
+fn settle_cli_registry_change(
+    service: &Service,
+    args: &[&str],
+    error: &airkctl::contract::ErrorLine,
+    deadline: Instant,
+) -> anyhow::Result<Response> {
+    let project = service.project.binding;
+    match args {
+        [command @ ("index" | "inspect")] => {
+            let kind = if *command == "index" {
+                JobKind::Index
+            } else {
+                JobKind::Inspect
+            };
+            let job = retry_saved_job(service, saved_nonce(error)?, deadline)?;
+            anyhow::ensure!(
+                job.project == project && job.kind == kind,
+                "saved CLI job crossed scope or kind"
+            );
+            Ok(Response::Job { job })
+        }
+        ["index", action @ ("pause" | "resume")] => {
+            let paused = *action == "pause";
+            let (mut after, mut revision) = (None, None);
+            loop {
+                let response = service.request_until(
+                    Method::Projects {
+                        after,
+                        revision,
+                        limit: 32,
+                    },
+                    deadline,
+                )?;
+                let Response::Projects { page } = response else {
+                    anyhow::bail!(
+                        "scoped pause status unavailable: {}",
+                        serde_json::to_string(&response)?
+                    );
+                };
+                if let Some(saved) = page
+                    .projects
+                    .into_iter()
+                    .find(|row| row.registration.binding == project)
+                {
+                    anyhow::ensure!(saved.paused == paused, "scoped pause status did not change");
+                    return Ok(Response::Registered { project: saved });
+                }
+                after = page.after;
+                revision = Some(page.revision);
+                anyhow::ensure!(after.is_some(), "scoped pause project absent");
+            }
+        }
+        ["index", "watch", action @ ("on" | "off")] => {
+            let observed = service.request_until(Method::Watch { project }, deadline)?;
+            anyhow::ensure!(
+                matches!(&observed, Response::Watch { project: observed, observation } if *observed == project && observation.enabled == (*action == "on")),
+                "scoped watch status did not change: {}",
+                serde_json::to_string(&observed)?
+            );
+            Ok(observed)
+        }
+        _ => anyhow::bail!("no fixture observation for {args:?}"),
+    }
 }
 
 fn cli_job(output: &std::process::Output) -> anyhow::Result<JobRecord> {
@@ -1896,7 +2001,7 @@ fn cli_job(output: &std::process::Output) -> anyhow::Result<JobRecord> {
     Ok(job)
 }
 
-fn retry_saved_job(
+pub(crate) fn retry_saved_job(
     service: &Service,
     nonce: airk_core::identity::Incarnation,
     deadline: Instant,
@@ -1931,41 +2036,7 @@ pub fn configure_cli(
         .output()?;
     let deadline = Instant::now() + Duration::from_secs(90);
     let job = if let Some(error) = registry_reply_unknown(&output) {
-        let nonce = error
-            .message
-            .split_once(" retry ")
-            .and_then(|(_, tail)| tail.split_whitespace().next())
-            .context("uncertain configuration response omitted its saved nonce")?
-            .parse()?;
-        let job = retry_saved_job(service, nonce, deadline)?;
-        anyhow::ensure!(
-            job.project == service.project.binding,
-            "saved request crossed projects"
-        );
-        if job.kind == JobKind::Inspect {
-            let inspected = service.wait_outcome_until(job.id, deadline);
-            anyhow::ensure!(
-                matches!(inspected.outcome, Some(JobOutcome::Succeeded { .. })),
-                "saved prerequisite inspection failed: {inspected:?}"
-            );
-            // The original configure exited before it saved a configuration.
-            // Prepare it from the recovered inspection and submit its one key.
-            let mut prepare = command(root, data, collection);
-            prepare
-                .args(["service", "requests", "prepare-configuration", "--file"])
-                .arg(file.path());
-            let prepared = read_retry::once_until(&prepare, deadline)?;
-            anyhow::ensure!(
-                prepared.status.success(),
-                "{}",
-                String::from_utf8_lossy(&prepared.stderr)
-            );
-            let prepared = prepare.decode_json(&prepared)?;
-            let nonce = serde_json::from_value(prepared["prepared"].clone())?;
-            retry_saved_job(service, nonce, deadline)?
-        } else {
-            job
-        }
+        recover_configuration_cli(service, file.path(), &error, deadline)?
     } else {
         cli_job(&output)?
     };
@@ -1974,4 +2045,49 @@ pub fn configure_cli(
         "expected a configuration receipt for the original project: {job:?}"
     );
     Ok(service.wait_outcome_until(job.id, deadline))
+}
+
+pub(crate) fn recover_configuration_cli(
+    service: &Service,
+    draft: &Path,
+    error: &airkctl::contract::ErrorLine,
+    deadline: Instant,
+) -> anyhow::Result<JobRecord> {
+    let mut job = retry_saved_job(service, saved_nonce(error)?, deadline)?;
+    anyhow::ensure!(
+        job.project == service.project.binding,
+        "saved request crossed projects"
+    );
+    if job.kind == JobKind::Inspect {
+        let inspected = service.wait_outcome_until(job.id, deadline);
+        anyhow::ensure!(
+            matches!(inspected.outcome, Some(JobOutcome::Succeeded { .. })),
+            "saved prerequisite inspection failed: {inspected:?}"
+        );
+        // This invocation saved only its prerequisite inspection. Prepare the
+        // configuration once and submit that newly saved configuration key.
+        let mut prepare = ctl::Ctl::new();
+        prepare
+            .with_fixture_discovery(service.fixture_discovery())
+            .args(["service", "requests", "--runtime-dir"])
+            .arg(&service.control)
+            .args(["prepare-configuration", "--service-project"])
+            .arg(service.project.binding.to_string())
+            .arg("--file")
+            .arg(draft);
+        let output = read_retry::once_until(&prepare, deadline)?;
+        anyhow::ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let prepared = prepare.decode_json(&output)?;
+        let nonce = serde_json::from_value(prepared["prepared"].clone())?;
+        job = retry_saved_job(service, nonce, deadline)?;
+    }
+    anyhow::ensure!(
+        job.project == service.project.binding && job.kind == JobKind::Configure,
+        "expected a configuration receipt for the original project: {job:?}"
+    );
+    Ok(job)
 }

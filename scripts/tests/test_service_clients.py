@@ -1141,6 +1141,29 @@ class ServiceClientTests(unittest.TestCase):
         self.assertEqual(first.kwargs["input"], json.dumps(method))
         self.assertAlmostEqual(first.kwargs["timeout"], 1.0)
 
+    def test_unknown_fixture_metadata_uses_the_original_scope_or_receipt(self):
+        unknown = {"status": "failure", "code": "registry_response_unknown_retry_with_key"}
+        read = {"catalog_detail": {"entity": {"kind": "index", "id": "idx_fixture"},
+                                    "expected_catalog_revision": 8}}
+        detail = {"status": "catalog_detail", "detail": {"revision": 8}}
+        request = {"caller": "original-caller", "key": {"nonce": "saved-nonce"},
+                   "expected_catalog_revision": 8}
+        apply = {"catalog_apply": {"request": request, "preview_digest": "original-preview"}}
+        receipt = {"caller": request["caller"], "key": request["key"], "catalog_revision": 9,
+                   "authority_fence_required": False}
+        recovery = {"catalog_receipt": {"caller": request["caller"], "key": request["key"]}}
+        with patch.object(CLIENTS.time, "monotonic", return_value=0.0), \
+                patch.object(CLIENTS.time, "sleep"):
+            observe = Mock(side_effect=[unknown, detail])
+            self.assertEqual(CLIENTS.metadata_rpc(observe, read, deadline=10.0), detail)
+            self.assertEqual([(json.loads(call.args[0]), call.args[1]) for call in observe.call_args_list],
+                             [(read, 10.0), (read, 10.0)])
+            mutate = Mock(side_effect=[unknown, {"status": "catalog_receipt", "receipt": receipt}])
+            self.assertEqual(CLIENTS.metadata_rpc(mutate, apply, deadline=10.0),
+                             {"status": "catalog_applied", "receipt": receipt})
+            self.assertEqual([(json.loads(call.args[0]), call.args[1]) for call in mutate.call_args_list],
+                             [(apply, 10.0), (recovery, 10.0)])
+
     def test_metadata_mutations_unknown_failures_and_transport_errors_never_replay(self):
         fixture = self.metadata_fixture()
         busy = {"status": "failure", "code": "registry_busy"}

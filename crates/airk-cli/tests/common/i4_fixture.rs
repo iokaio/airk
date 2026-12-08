@@ -552,15 +552,13 @@ impl I4Service {
     pub fn request(&self, method: ControlMethod) -> Result<ControlResponse> {
         let instance = self.instance.context("I4 fixture instance unavailable")?;
         super::block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(30),
-                airk_cli::service_runtime::request_for_instance(
-                    &self.installation().control,
-                    method,
-                    instance,
-                ),
+            super::registry::request_until(
+                &self.installation().control,
+                Some(instance),
+                method,
+                tokio::time::Instant::now() + Duration::from_secs(30),
             )
-            .await?
+            .await
         })
     }
 

@@ -214,7 +214,7 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         Response::Registered { .. }
     ));
     assert!(
-        matches!(submit(), Response::Failure { .. }),
+        matches!(submit(), response @ Response::Failure { .. } if !common::registry::unknown(&response)),
         "deleted receipts must not replay a removal against a new registration"
     );
     assert_eq!(

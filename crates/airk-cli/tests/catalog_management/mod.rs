@@ -23,6 +23,38 @@ struct Editor {
     worker: Option<std::thread::JoinHandle<u8>>,
 }
 
+fn registry_unknown(envelope: &Value) -> bool {
+    envelope["error"]["code"] == common::registry::UNKNOWN
+}
+
+fn catalog_observation(
+    operation: &str,
+    mut observe: impl FnMut() -> Result<(u16, Value)>,
+) -> Result<(u16, Value)> {
+    let repeatable = matches!(
+        operation,
+        "catalog.page"
+            | "catalog.detail"
+            | "catalog.preview"
+            | "catalog.receipt"
+            | "catalog.index_setup_draft"
+            | "catalog.index_setup_receipt"
+            | "catalog.source_draft"
+            | "catalog.source_observation"
+    );
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let reply = observe()?;
+        if !repeatable
+            || !registry_unknown(&reply.1)
+            || std::time::Instant::now() + Duration::from_millis(25) >= until
+        {
+            return Ok(reply);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 impl Editor {
     fn open(control: &Path, discovery: common::ctl::FixtureDiscovery) -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -66,6 +98,10 @@ impl Editor {
     }
 
     fn call(&mut self, op: &str, input: &Value) -> Result<(u16, Value)> {
+        catalog_observation(op, || self.call_once(op, input))
+    }
+
+    fn call_once(&mut self, op: &str, input: &Value) -> Result<(u16, Value)> {
         let (target, mut response) =
             self.frame(json!({"admin_call":{"operation":op,"body":input,"deadline_ms":20000}}))?;
         let mut assembly = NativeAdminAssembly::default();
@@ -98,26 +134,70 @@ fn cli(
     argv: &[&str],
     input: &Value,
 ) -> Result<(u8, Vec<Value>)> {
-    let output = common::ctl::Ctl::new()
-        .with_fixture_discovery(discovery)
+    let mut command = common::ctl::Ctl::new();
+    command
+        .with_fixture_discovery(discovery.clone())
         .args(["--output", "json", "--service-runtime-dir"])
         .arg(control)
         .args(argv)
-        .input(serde_json::to_vec(input)?)
-        .output()?;
-    let code = u8::try_from(output.status.code().context("CLI exit code")?)?;
-    let records = if output.stdout.is_empty() {
-        Vec::new()
-    } else {
-        vec![serde_json::from_slice(&output.stdout)?]
+        .input(serde_json::to_vec(input)?);
+    let read = argv.starts_with(&["library", "show"])
+        || matches!(argv, ["--service-project", _, "index", "watch", "status"])
+        || (argv == ["service", "rpc", "--stdin"]
+            && serde_json::from_value(input.clone())
+                .is_ok_and(|method| common::registry::observation(&method)));
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let (code, records) = loop {
+        let output = common::read_retry::once_until(&command, until)?;
+        let code = u8::try_from(output.status.code().context("CLI exit code")?)?;
+        let records: Vec<Value> = if output.stdout.is_empty() {
+            Vec::new()
+        } else {
+            vec![serde_json::from_slice(&output.stdout)?]
+        };
+        let unknown = common::registry_reply_unknown(&output).is_some()
+            || records
+                .iter()
+                .any(|row| row["status"] == "failure" && row["code"] == common::registry::UNKNOWN);
+        if read && unknown && std::time::Instant::now() + Duration::from_millis(25) < until {
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+        }
+        if code == 0 {
+            ensure!(
+                output.stderr.is_empty(),
+                "CLI stderr: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        } else if unknown && let ["--service-project", binding, "index", "watch", "off"] = argv {
+            let mut status = common::ctl::Ctl::new();
+            status
+                .with_fixture_discovery(discovery)
+                .args(["--output", "json", "--service-runtime-dir"])
+                .arg(control)
+                .args(["--service-project", binding, "index", "watch", "status"]);
+            loop {
+                let observed = common::read_retry::once_until(&status, until)?;
+                if common::registry_reply_unknown(&observed).is_some() {
+                    continue;
+                }
+                ensure!(
+                    observed.status.success(),
+                    "watch status: {}",
+                    String::from_utf8_lossy(&observed.stderr)
+                );
+                let observed: Value = serde_json::from_slice(&observed.stdout)?;
+                ensure!(
+                    observed["status"] == "watch"
+                        && observed["project"] == *binding
+                        && observed["observation"]["enabled"] == false,
+                    "scoped watch status did not settle: {observed}"
+                );
+                return Ok((0, vec![observed]));
+            }
+        }
+        break (code, records);
     };
-    if code == 0 {
-        ensure!(
-            output.stderr.is_empty(),
-            "CLI stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
     Ok((code, records))
 }
 
@@ -139,6 +219,10 @@ impl Catalog<'_> {
     }
 
     fn browser(&self, operation: &str, body: &Value) -> Result<(u16, Value)> {
+        catalog_observation(operation, || self.browser_once(operation, body))
+    }
+
+    fn browser_once(&self, operation: &str, body: &Value) -> Result<(u16, Value)> {
         let host = format!("127.0.0.1:{}", self.port);
         let reply = exchange(
             self.port,
@@ -186,7 +270,8 @@ impl Catalog<'_> {
         let (status, applied) = self.browser("catalog.apply", &json!({"review":preview["review"],
             "method":{"catalog_apply":{"request":request,"preview_digest":preview["result"]["preview_digest"]}}}))?;
         ensure!(
-            status == 200 && applied["result"]["status"] == "catalog_applied",
+            (status == 200 && applied["result"]["status"] == "catalog_applied")
+                || registry_unknown(&applied),
             "set apply: {applied}"
         );
         let (status, receipt) = self.browser(
@@ -198,7 +283,8 @@ impl Catalog<'_> {
             "original set receipt: {receipt}"
         );
         ensure!(
-            applied["result"]["receipt"] == receipt["result"]["receipt"],
+            registry_unknown(&applied)
+                || applied["result"]["receipt"] == receipt["result"]["receipt"],
             "original receipt changed"
         );
         let (status, detail) = self.both(

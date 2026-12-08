@@ -488,7 +488,7 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
 
     let control = &fixture.control;
     let project = fixture.registrations[0].binding;
-    let watch = airk_cli::service_runtime::request(
+    let watch = crate::common::registry::request(
         control,
         ControlMethod::ConfigureWatch {
             project,
@@ -501,7 +501,7 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
         "fixture watcher control refused: {}",
         serde_json::to_string(&watch)?
     );
-    let activated = airk_cli::service_runtime::request(
+    let activated = crate::common::registry::request(
         control,
         ControlMethod::Pause {
             project,
@@ -518,7 +518,7 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
         publish_job(fixture, 0, JobKind::ModelSetup, [69; 16]).await?;
         publish_job(fixture, 0, JobKind::Vectors, [70; 16]).await?;
     }
-    let paused = airk_cli::service_runtime::request(
+    let paused = crate::common::registry::request(
         control,
         ControlMethod::Pause {
             project,
@@ -690,7 +690,7 @@ async fn compare_pdf_document(f: &Fixture) -> Result<()> {
     let path = Path::new(&f.registrations[2].root).join("policy.pdf");
     fs::write(&path, ORIGINAL)?;
     let project = f.registrations[2].binding;
-    let resumed = airk_cli::service_runtime::request(
+    let resumed = crate::common::registry::request(
         &f.control,
         ControlMethod::Pause {
             project,
@@ -703,7 +703,7 @@ async fn compare_pdf_document(f: &Fixture) -> Result<()> {
         "PDF fixture index did not resume"
     );
     publish_job(f, 2, JobKind::Index, [81; 16]).await?;
-    let paused = airk_cli::service_runtime::request(
+    let paused = crate::common::registry::request(
         &f.control,
         ControlMethod::Pause {
             project,
@@ -760,11 +760,11 @@ pub(super) async fn publish_job(
     let control = &fixture.control;
     let project = fixture.registrations[index].binding;
     let ControlResponse::RequestEpoch { namespace, epoch } =
-        airk_cli::service_runtime::request(control, ControlMethod::RequestEpoch).await?
+        crate::common::registry::request(control, ControlMethod::RequestEpoch).await?
     else {
         anyhow::bail!("fixture did not issue a native request epoch");
     };
-    let ControlResponse::Job { job } = airk_cli::service_runtime::request(
+    let ControlResponse::Job { job } = crate::common::registry::request(
         control,
         ControlMethod::Enqueue {
             project,
@@ -785,7 +785,7 @@ pub(super) async fn publish_job(
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let response =
-            airk_cli::service_runtime::request(control, ControlMethod::Job { id: accepted })
+            crate::common::registry::request(control, ControlMethod::Job { id: accepted })
                 .await
                 .with_context(|| {
                     format!("read status of accepted fixture {kind:?} job {accepted}")

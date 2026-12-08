@@ -566,7 +566,7 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
     // the installation without one.
     let fixture = Fixture::without_gte_payload(false, false)?;
     let _service = fixture.start().await?;
-    let native = airk_cli::service_runtime::request(
+    let native = crate::common::registry::request(
         &fixture.control,
         ControlMethod::WorkbenchScoring {
             request: Request::Status,
@@ -621,7 +621,7 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
     }
     let mut revision = scoring.configuration_revision.clone();
     for key in [SEARCH_KEY, CONTEXT_KEY] {
-        let applied = airk_cli::service_runtime::request(
+        let applied = crate::common::registry::request(
             &fixture.control,
             ControlMethod::AgentSettingsApplyOwner {
                 request: SettingsApply {
@@ -1014,7 +1014,7 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     let ControlResponse::Health { observation } =
-        airk_cli::service_runtime::request(&fixture.control, ControlMethod::Health).await?
+        crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
     else {
         anyhow::bail!("fixture health unavailable")
     };
@@ -1806,14 +1806,13 @@ impl Fixture {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let response =
-                airk_cli::service_runtime::request(&self.control, ControlMethod::RequestEpoch)
-                    .await;
+                crate::common::registry::request(&self.control, ControlMethod::RequestEpoch).await;
             if matches!(response, Ok(ControlResponse::RequestEpoch { .. })) {
                 if self.registrations.len() == 3 {
                     // Cover the startup inference reservation, query working
                     // space, and three resident readers through the native contract.
                     const THREE_READER_MEMORY_BYTES: u64 = 10 << 30;
-                    let response = airk_cli::service_runtime::request(
+                    let response = crate::common::registry::request(
                         &self.control,
                         ControlMethod::ConfigureResources {
                             configuration: airk_core::service_resources::ResourceConfiguration {
@@ -1910,7 +1909,7 @@ impl Fixture {
                     max_bytes: 48 * 1024,
                 };
                 request.validate()?;
-                let response = airk_cli::service_runtime::request(
+                let response = crate::common::registry::request(
                     &self.control,
                     ControlMethod::CatalogPage { request },
                 )
@@ -4676,7 +4675,7 @@ async fn wait_fixture_job(f: &Fixture, id: Sha256Digest) -> Result<airk_core::se
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let response =
-            airk_cli::service_runtime::request(&f.control, ControlMethod::Job { id }).await?;
+            crate::common::registry::request(&f.control, ControlMethod::Job { id }).await?;
         let ControlResponse::Job { job } = response else {
             anyhow::bail!(
                 "native fixture job observation refused: {}",
@@ -4755,7 +4754,7 @@ async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKin
     all(windows, debug_assertions, feature = "test-i4-fixture"),
 ))]
 async fn fixture_pause(f: &Fixture, index: usize, paused: bool) -> Result<()> {
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &f.control,
         ControlMethod::Pause {
             project: f.registrations[index].binding,
@@ -4842,7 +4841,7 @@ async fn actual_helper_outage_keeps_fresh_selected_source_publications_under_fan
     )?;
     let _service = f.start().await?;
     for index in 0..2 {
-        let response = airk_cli::service_runtime::request(
+        let response = crate::common::registry::request(
             &f.control,
             ControlMethod::ConfigureWatch {
                 project: f.registrations[index].binding,
@@ -4889,7 +4888,7 @@ async fn actual_helper_outage_keeps_fresh_selected_source_publications_under_fan
         );
     }
     let helper =
-        airk_cli::service_runtime::request(&f.control, ControlMethod::EmbeddingStatus).await?;
+        crate::common::registry::request(&f.control, ControlMethod::EmbeddingStatus).await?;
     let ControlResponse::EmbeddingStatus {
         available: true,
         worker: Some(worker),
@@ -4901,7 +4900,7 @@ async fn actual_helper_outage_keeps_fresh_selected_source_publications_under_fan
             serde_json::to_string(&helper)?
         );
     };
-    let stopped = airk_cli::service_runtime::request(
+    let stopped = crate::common::registry::request(
         &f.control,
         ControlMethod::StopEmbedding {
             worker,
@@ -4922,7 +4921,7 @@ async fn actual_helper_outage_keeps_fresh_selected_source_publications_under_fan
     loop {
         let observation = tokio::time::timeout_at(
             deadline,
-            airk_cli::service_runtime::request(&f.control, ControlMethod::EmbeddingStatus),
+            crate::common::registry::request(&f.control, ControlMethod::EmbeddingStatus),
         )
         .await??;
         match &observation {
@@ -5811,7 +5810,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
         vec!["info", "api/policy.md"],
     ];
     // Prove the complete CURRENT service catalog before any historical replay.
-    let current_catalog = match airk_cli::service_runtime::request(
+    let current_catalog = match crate::common::registry::request(
         &f.control,
         ControlMethod::ToolsCatalog {
             detail: airk_core::service::ToolsCatalogDetail::List { schemas: true },
@@ -5873,7 +5872,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             } else {
                 window.tool_selection()
             };
-            let response = airk_cli::service_runtime::request(
+            let response = crate::common::registry::request(
                 &f.control,
                 ControlMethod::ToolsCall {
                     tool: tool.into(),
@@ -6035,7 +6034,7 @@ async fn pipe_read(
 ) -> Result<std::result::Result<Value, Value>> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let response = airk_cli::service_runtime::request(
+        let response = crate::common::registry::request(
             &f.control,
             ControlMethod::ToolsCall {
                 tool: tool.into(),
@@ -6783,14 +6782,14 @@ async fn one_index_window_and_open_explicit_source_selectors_use_original_author
     let f = Fixture::with_runtime_topology(true, 3, false, None, false, true, false)?;
     let _service = f.start().await?;
     let ControlResponse::Health { observation } =
-        airk_cli::service_runtime::request(&f.control, ControlMethod::Health).await?
+        crate::common::registry::request(&f.control, ControlMethod::Health).await?
     else {
         anyhow::bail!("health missing");
     };
     let clock = observation.catalog_clock.context("catalog clock")?;
     let ControlResponse::WindowOpened {
         window_id, lease, ..
-    } = airk_cli::service_runtime::request(
+    } = crate::common::registry::request(
         &f.control,
         ControlMethod::WindowOpen {
             label: "one-index alias source navigation".into(),
@@ -6801,7 +6800,7 @@ async fn one_index_window_and_open_explicit_source_selectors_use_original_author
     else {
         anyhow::bail!("window missing");
     };
-    let granted = airk_cli::service_runtime::request(
+    let granted = crate::common::registry::request(
         &f.control,
         ControlMethod::WindowScopeGrant {
             window_id,
@@ -6826,7 +6825,7 @@ async fn one_index_window_and_open_explicit_source_selectors_use_original_author
         tool: &str,
         args: Value,
     ) -> Result<Value> {
-        let response = airk_cli::service_runtime::request(
+        let response = crate::common::registry::request(
             &f.control,
             ControlMethod::ToolsCall {
                 tool: tool.into(),
@@ -7586,7 +7585,7 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
             paths: vec!["api/probe.rs".into()],
         },
     ] {
-        let reply = airk_cli::service_runtime::request(
+        let reply = crate::common::registry::request(
             &fixture.control,
             ControlMethod::AgentHook {
                 event: HookEvent {
@@ -7734,7 +7733,7 @@ async fn one_tree_cli_keeps_reads_and_controls_inside_the_catalog_scope() -> Res
     let listed = body(&serde_json::from_str(&stdout)?)?;
     assert_eq!(listed["schema"], "airk.workbench.read-work-list/2");
     assert_eq!(listed["result"]["records"], json!([]));
-    let response = airk_cli::service_runtime::request(
+    let response = crate::common::registry::request(
         &fixture.control,
         ControlMethod::Projects {
             after: None,
@@ -7786,7 +7785,7 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
     let fixture = Fixture::new(true)?;
     let _service = fixture.start().await?;
     let clock = pipe::clock(&fixture.control).await?;
-    let opened = airk_cli::service_runtime::request(
+    let opened = crate::common::registry::request(
         &fixture.control,
         ControlMethod::WindowOpen {
             label: "Terminal scope parity".into(),
@@ -7810,7 +7809,7 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
             vec![fixture.indexes[0], fixture.indexes[1]],
         ),
     ] {
-        let selected = airk_cli::service_runtime::request(
+        let selected = crate::common::registry::request(
             &fixture.control,
             ControlMethod::WindowScopeGrant {
                 window_id,
@@ -7845,7 +7844,7 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
             "member_availability": "report",
         });
         let read = |tool: &str, arguments: &Value| {
-            airk_cli::service_runtime::request(
+            crate::common::registry::request(
                 &fixture.control,
                 ControlMethod::ToolsCall {
                     tool: tool.into(),
@@ -7909,7 +7908,7 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
         assert_eq!(observations[0], observations[1]);
     }
     assert!(matches!(
-        airk_cli::service_runtime::request(
+        crate::common::registry::request(
             &fixture.control,
             ControlMethod::WindowClose { window_id, lease }
         )
@@ -8005,7 +8004,7 @@ async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() 
     let (ordinary, order) = read_search().await?;
     assert!(order.is_none(), "{order:?}");
     assert_parity("model-absent ordinary Search", &ordinary, &fallback)?;
-    let owner_status = airk_cli::service_runtime::request(
+    let owner_status = crate::common::registry::request(
         &fixture.control,
         ControlMethod::WorkbenchScoring {
             request: Request::Status,
@@ -8044,7 +8043,7 @@ async fn screen_context_scoring_refuses_a_missing_payload_and_honors_opt_out() -
             ],
         },
     };
-    let score = || airk_cli::service_runtime::request(&fixture.control, request());
+    let score = || crate::common::registry::request(&fixture.control, request());
     let expected = if cfg!(feature = "local-inference") {
         ReadRefusal::ModelAbsent
     } else {
@@ -8105,7 +8104,7 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let owner_method = ControlMethod::AgentSettingsApplyOwner { request };
     let refused = session.call(json!({"control":{"method":owner_method}}))?;
     assert_eq!(refused["code"], "session_command_refused", "{refused}");
-    let response = airk_cli::service_runtime::request(&fixture.control, owner_method).await?;
+    let response = crate::common::registry::request(&fixture.control, owner_method).await?;
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
@@ -9186,7 +9185,7 @@ async fn workbench_policy_is_owner_only(
             window.tool_selection(),
             ToolSelection::Admin,
         ] {
-            let reply = airk_cli::service_runtime::request(
+            let reply = crate::common::registry::request(
                 &fixture.control,
                 call(POLICY, &arguments, selection.clone()),
             )
@@ -9725,7 +9724,7 @@ async fn management_workspace_defaults_cross_browser_cookie_native_i2_and_cli() 
         refused.into_body().collect().await?;
     }
     let empty =
-        airk_cli::service_runtime::request(&f.control, ControlMethod::WorkspaceScopeDefaults {})
+        crate::common::registry::request(&f.control, ControlMethod::WorkspaceScopeDefaults {})
             .await?;
     assert_eq!(
         serde_json::to_value(empty)?,
@@ -9775,7 +9774,7 @@ async fn management_workspace_defaults_cross_browser_cookie_native_i2_and_cli() 
         serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
     assert_eq!(response["operation"], "scope.defaults");
     let native =
-        airk_cli::service_runtime::request(&f.control, ControlMethod::WorkspaceScopeDefaults {})
+        crate::common::registry::request(&f.control, ControlMethod::WorkspaceScopeDefaults {})
             .await?;
     assert_eq!(&response["result"], result);
     assert_eq!(serde_json::to_value(native)?, *result);
@@ -10008,7 +10007,7 @@ async fn management_scope_window_owner_exit_releases_native_window() -> Result<(
         Ok(windows)
     };
     let before = windows(
-        airk_cli::service_runtime::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
+        crate::common::registry::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
     )?;
     let id = before
         .iter()
@@ -10027,7 +10026,7 @@ async fn management_scope_window_owner_exit_releases_native_window() -> Result<(
         .map_err(|_| anyhow::anyhow!("owner frame reader failed"))?;
     drop(writer);
     let after = windows(
-        airk_cli::service_runtime::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
+        crate::common::registry::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
     )?;
     assert!(
         after.iter().all(|window| window.window_id != id),
@@ -10556,8 +10555,7 @@ mod surface_closure {
         use airk_core::catalog_management::{CatalogOperation, CatalogRequest};
         use airk_core::service::RequestKey;
         let ControlResponse::RequestEpoch { namespace, epoch } =
-            airk_cli::service_runtime::request(&fixture.control, ControlMethod::RequestEpoch)
-                .await?
+            crate::common::registry::request(&fixture.control, ControlMethod::RequestEpoch).await?
         else {
             anyhow::bail!("fixture request epoch unavailable")
         };
@@ -10575,7 +10573,7 @@ mod surface_closure {
             },
         };
         let ControlResponse::CatalogPreview { preview_digest, .. } =
-            airk_cli::service_runtime::request(
+            crate::common::registry::request(
                 &fixture.control,
                 ControlMethod::CatalogPreview {
                     request: mutation.clone(),
@@ -10586,7 +10584,7 @@ mod surface_closure {
             anyhow::bail!("fixture revision did not preview")
         };
         assert!(matches!(
-            airk_cli::service_runtime::request(
+            crate::common::registry::request(
                 &fixture.control,
                 ControlMethod::CatalogApply {
                     request: mutation,
@@ -11758,7 +11756,7 @@ mod surface_closure {
         let mcp_args = json!({"query":"wb_probe","kind":"definition","response_mode":"full",
             "index_set_ids":[project]});
         let settings_digest = || async {
-            let response = airk_cli::service_runtime::request(
+            let response = crate::common::registry::request(
                 &fixture.control,
                 ControlMethod::AgentSettings {
                     section: String::new(),
