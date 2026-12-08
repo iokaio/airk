@@ -10749,17 +10749,6 @@ mod surface_closure {
             record_session_envelope(&record_session_invoke(&mut i2, &i2_next, 0)?)?
         );
         let fresh = owner(&[&base[..], &["--limit", "4"]].concat(), 0)?;
-        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-        {
-            let terminal = capture_record_console(
-                &fixture,
-                project,
-                &[*first, *second],
-                "/records --limit 4",
-                "record-list-terminal-console.jsonl",
-            )?;
-            assert_eq!(terminal, fresh);
-        }
         let fresh_result = &fresh["structuredContent"]["result"];
         let fresh_rows = fresh_result["records"]
             .as_array()
@@ -10824,6 +10813,25 @@ mod surface_closure {
             })
         };
         assert_eq!(terminal_cli["structuredContent"], terminal("full_text"));
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        {
+            let pages = capture_record_console_pages(
+                &fixture,
+                project,
+                &[*first, *second],
+                "/records --limit 2 --class brief",
+                "record-list-filtered-console.jsonl",
+                true,
+            )?;
+            let [first_page, terminal_page] = pages.as_slice() else {
+                anyhow::bail!("expected both filtered console Records pages");
+            };
+            assert_eq!(
+                with_scoped_record_cursor(first_page)?,
+                with_scoped_record_cursor(&filtered_cli)?
+            );
+            assert_eq!(terminal_page, &terminal_cli);
+        }
         assert_eq!(
             browser_read(
                 &fixture,
@@ -11024,6 +11032,21 @@ mod surface_closure {
         command: &str,
         lane_name: &str,
     ) -> Result<Value> {
+        capture_record_console_pages(fixture, project, indexes, command, lane_name, false)?
+            .into_iter()
+            .next()
+            .context("console Records response missing")
+    }
+
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    fn capture_record_console_pages(
+        fixture: &Fixture,
+        project: QueryProjectId,
+        indexes: &[IndexId],
+        command: &str,
+        lane_name: &str,
+        continue_records: bool,
+    ) -> Result<Vec<Value>> {
         use std::os::windows::process::CommandExt;
         let python =
             std::env::var_os("AIRK_TEST_UI_PYTHON").context("select Python with pywin32")?;
@@ -11032,7 +11055,8 @@ mod surface_closure {
             .as_ref()
             .context("isolated record console fixture")?;
         let lane = installation.root.join(lane_name);
-        let run = fixture_child_command(python)
+        let mut driver = fixture_child_command(python);
+        driver
             .creation_flags(0x0800_0000)
             .args(["-B", "scripts/ui-review/search_parity.py"])
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
@@ -11042,21 +11066,24 @@ mod surface_closure {
             .arg(command)
             .arg(&lane)
             .arg(project.to_string())
-            .args(indexes.iter().map(ToString::to_string))
-            .output()?;
+            .args(indexes.iter().map(ToString::to_string));
+        if continue_records {
+            driver.arg("--continue-records");
+        }
+        let run = driver.output()?;
         ensure!(
             run.status.success(),
             "Console Records driver failed: {}",
             String::from_utf8_lossy(&run.stderr)
         );
-        let envelope = fs::read_to_string(lane)?
-            .lines()
-            .map(serde_json::from_str::<Value>)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .into_iter()
-            .find(|row| row["structuredContent"]["schema"] == "airk.workbench.read-work-list/2")
-            .context("console Records response missing")?;
-        record_envelope(envelope)
+        let mut pages = Vec::new();
+        for line in fs::read_to_string(lane)?.lines() {
+            let reply: Value = serde_json::from_str(line)?;
+            if reply["structuredContent"]["schema"] == "airk.workbench.read-work-list/2" {
+                pages.push(record_envelope(reply)?);
+            }
+        }
+        Ok(pages)
     }
 
     async fn cli_read(

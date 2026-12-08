@@ -39,21 +39,33 @@ async function openRecords(c, fixture) {
   await exact(c.page, 'heading', 'Saved records').waitFor();
 }
 
-export async function readOneRowRecordPages(readPage) {
-  const first = await readPage();
-  assert.equal(first.records.length, 1, 'Records one-row page 1 must contain one review note');
-  assert.ok(first.next_cursor, 'Records one-row page 1 must continue to the second review note');
-  const second = await readPage(first.next_cursor);
-  assert.equal(second.records.length, 1, 'Records one-row page 2 must contain one review note');
+export async function readOneRowRecordPages(readPage, expectedRows) {
+  const maxPages = 8;
+  const cursors = new Set(), keys = new Set(), pages = [];
+  let cursor;
+  for (let number = 1; number <= maxPages; number++) {
+    const label = 'Records one-row page ' + number;
+    const page = await readPage(cursor);
+    assert.ok(page.records.length <= 1, label + ' exceeded its row limit');
+    for (const row of page.records) {
+      const key = JSON.stringify([row.index_id, row.ref?.id]);
+      assert.ok(!keys.has(key), label + ' repeated a record');
+      keys.add(key);
+    }
+    pages.push(page);
 
-  // Reaching the row limit can leave filtered storage rows inside the scan fence.
-  // This small fixture fits the remaining scan on one empty terminal page.
-  const terminal = second.next_cursor ? await readPage(second.next_cursor) : null;
-  if (terminal) {
-    assert.deepEqual(terminal.records, [], 'Records one-row page 3 must contain no additional review notes');
-    assert.equal(terminal.next_cursor, null, 'Records one-row page 3 must exhaust the fixture scan');
+    // A full page can leave filtered storage rows inside the scan fence.
+    cursor = page.next_cursor;
+    if (cursor === null) {
+      assert.deepEqual(pages.flatMap(page => page.records), expectedRows,
+        label + ' ended without exactly the expected records in order');
+      return pages;
+    }
+    assert.ok(typeof cursor === 'string' && cursor.length > 0, label + ' returned an invalid cursor');
+    assert.ok(!cursors.has(cursor), label + ' repeated a cursor');
+    cursors.add(cursor);
   }
-  return { first, second, terminal };
+  assert.fail('Records one-row scan did not reach a null cursor within ' + maxPages + ' pages');
 }
 
 async function browse(c, fixture, notes) {
@@ -86,14 +98,13 @@ async function browse(c, fixture, notes) {
   await panel.getByText('No saved records on this page.', {exact:true}).waitFor();
 
   const args = { view: 'project_list', project_id: fixture.project, classes: [reviewClass], limit: 1 };
-  const { first, second, terminal } = await readOneRowRecordPages(async cursor =>
+  const pages = await readOneRowRecordPages(async cursor =>
     browsePage(await projectRead(c, fixture, fixture.selection, 'read_work',
-      cursor ? { ...args, cursor } : args), fixture.project, 1));
-  assert.deepEqual([...first.records, ...second.records], listing.records);
+      cursor === undefined ? args : { ...args, cursor }), fixture.project, 1), listing.records);
   const narrow = { ...fixture.selection, index_ids: [notes[0].index_id] };
   const omission = browsePage(await projectRead(c, fixture, narrow, 'read_work', args), fixture.project, 1);
   assert.deepEqual(omission.records, [{ status: 'omitted', reason: 'outside_scope' }]);
-  await c.record('records-browse', { initial, listing, decisions, first, second, terminal, omission });
+  await c.record('records-browse', { initial, listing, decisions, pages, omission });
   await c.capture('records-browsing');
 }
 

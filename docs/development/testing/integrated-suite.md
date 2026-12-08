@@ -122,7 +122,7 @@ The web cases use the same private Edge instance, sign-in method and evidence ru
 | 6.7 | `airk workbench clients`. | The installed agent CLIs are listed with their sign-in status. No agent starts. |
 | 6.8 | Service restart while a web search runs. | A typed retryable state appears, and the page recovers after the restart without stale results. |
 | 6.9 | Phone-width layout (390 × 844), and light and dark themes, for the search, note and role views. | No horizontal page scroll and no clipped controls. Text is readable. |
-| 6.10 | Open the Records page for a disposable two-index project in a fresh browser context. Filter by class, then request one-row pages and a narrowed scope through the same Admin route. | The page finds the seeded notes without known IDs. The continuation yields both notes once. A withheld row exposes only the typed omission. |
+| 6.10 | Open the Records page for a disposable two-index project in a fresh browser context. Filter by class, then request one-row pages and a narrowed scope through the same Admin route. | The page finds the seeded notes without known IDs. Following the cursor to null yields both notes once. A withheld row exposes only the typed omission. |
 | 6.11 | Review and download the mixed-index note from Records. Repeat the download through a narrowed Admin grant. | The full download preserves both source snapshots in v3. The narrower download contains the typed omission and withholds the note body and foreign snapshot. |
 
 ### Records browsing regressions (isolated fixtures)
@@ -133,8 +133,10 @@ the browser's titles-only listing and verifies that a cursor returns
 `cursor_expired` after a filter, scope or catalog revision changes. Admitted
 rows retain their storage index, and class and retention filters keep
 withheld rows anonymous. A full one-row page can leave filtered storage
-rows in the scan. Case 6.10 follows that continuation and checks for an
-empty terminal page when those rows remain.
+rows in the scan. Case 6.10 follows continuations to null within eight
+pages and checks the complete ordered sequence against the unpaged
+fixture results. The console verifies an empty terminal page by
+resuming its own filtered cursor in the same session.
 [Records browse contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
 
 The [Admin DOM test](../../../packages/admin/test/workbenchSearch.dom.test.mjs)

@@ -33,27 +33,48 @@ test('Records browsing refuses a leaked omission, a leaked body and an overfull 
   assert.throws(() => records.browsePage(page([{...found,record:{full_text:'secret'}}]),project,1));
   assert.throws(() => records.browsePage(page([found,found]),project,1));
 });
-test('Records one-row scans accept an empty terminal page after the last note', async () => {
-  const first = {records:[{ref:{id:'fixture-first'}}],next_cursor:'cursor-1'};
-  const second = {records:[{ref:{id:'fixture-second'}}],next_cursor:'cursor-2'};
-  const terminal = {records:[],next_cursor:null};
+const reviewNotes = [
+  {index_id:'index-a',ref:{id:'same-id'}},
+  {index_id:'index-b',ref:{id:'same-id'}},
+];
+test('Records one-row scans keep following cursors through empty pages', async () => {
+  const pages = [
+    {records:[reviewNotes[0]],next_cursor:'one'},
+    {records:[reviewNotes[1]],next_cursor:'two'},
+    {records:[],next_cursor:'three'},
+    {records:[],next_cursor:null},
+  ];
   const requested = [];
+  const responses = new Map([[undefined,pages[0]],['one',pages[1]],['two',pages[2]],['three',pages[3]]]);
   const read = async cursor => {
     requested.push(cursor);
-    return new Map([[undefined,first],['cursor-1',second],['cursor-2',terminal]]).get(cursor);
+    return responses.get(cursor);
   };
-  assert.deepEqual(await readOneRowRecordPages(read), {first,second,terminal});
-  assert.deepEqual(requested, [undefined,'cursor-1','cursor-2']);
-  requested.length = 0;
-  second.next_cursor = null;
-  assert.deepEqual(await readOneRowRecordPages(read), {first,second,terminal:null});
-  assert.deepEqual(requested, [undefined,'cursor-1']);
-  second.next_cursor = 'cursor-2';
-  terminal.next_cursor = 'unexpected';
-  await assert.rejects(readOneRowRecordPages(read), /one-row page 3 must exhaust the fixture scan/);
-  terminal.records = [{ref:{id:'unexpected'}}];
-  await assert.rejects(readOneRowRecordPages(read), /one-row page 3 must contain no additional review notes/);
+  assert.deepEqual(await readOneRowRecordPages(read, reviewNotes), pages);
+  assert.deepEqual(requested, [undefined,'one','two','three']);
 });
+
+test('Records one-row scans detect missing rows, duplicate rows and repeated cursors', async () => {
+  await assert.rejects(readOneRowRecordPages(async () => ({
+    records:[reviewNotes[0]],next_cursor:null,
+  }), reviewNotes), /one-row page 1 ended without exactly the expected records/);
+  await assert.rejects(readOneRowRecordPages(async () => ({
+    records:[reviewNotes[0]],next_cursor:'first',
+  }), reviewNotes), /one-row page 2 repeated a record/);
+  await assert.rejects(readOneRowRecordPages(async cursor => ({
+    records:cursor ? [] : [reviewNotes[0]],next_cursor:'first',
+  }), reviewNotes), /one-row page 2 repeated a cursor/);
+});
+
+test('Records one-row scans require null even when every expected row was returned', async () => {
+  let requests = 0;
+  const read = async () => ({
+    records:reviewNotes.slice(requests, requests+1),next_cursor:'cursor-' + ++requests,
+  });
+  await assert.rejects(readOneRowRecordPages(read, reviewNotes), /did not reach a null cursor within 8 pages/);
+  assert.equal(requests, 8);
+});
+
 test('the AIRK process probe excludes Orca seats, unrelated service instances and reused parent PIDs', () => {
   const processes = [
     {pid:100,parent:20,created:4,image:'airksvc.exe'},

@@ -10327,3 +10327,39 @@ check passed. Self-review checked the retained scope, cursor
 authorization and browser test diagnostics against the owning contracts.
 The isolated browser and native runs leave installed qualification to
 the installed gate.
+
+### Records review follow-up
+
+Grok confirmed the harness and layout fixes in `3b2a49cd7`. Case 6.10
+now follows the cursor to null within eight pages. It checks the
+complete ordered result against the seeded fixture's single-page read and
+rejects duplicate record keys or repeated cursors. The Windows console
+regression now resumes its own filtered cursor in the same session and
+compares the empty terminal reply with the CLI and framed I2 replies.
+The review was narrowed to those two changes. The browser layout and
+capture settings remain as committed in `3b2a49cd7`.
+
+With Node 24.15.0, the final browser harness passed 16 tests with one
+optional fixture skipped. Python passed 22 integrated-suite tests and
+14 read-comparison tests. An Admin run started before the scope
+narrowed and passed 291 tests with two skips on the superseded layout
+test draft.
+
+Windows again ran as `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The run reused the
+worktree's verified static ORT and model inputs, warm `target/` and
+isolated console clients with incremental compilation and six Cargo
+build jobs. C: had 574,701,236,224 free bytes at admission for the
+25 GiB proposed peak above the 180 GiB floor. The first Clippy pass
+identified a single-page consumer of the console driver. The shared
+driver now preserves that interface. Formatting and warnings-denied
+Clippy passed. The focused native test passed in 25.773 seconds
+with 117 cases filtered out. The exact commands and input hashes
+are retained under `temp/records-review-native/`.
+
+The full `airk-cli::combined_reads` binary passed all 106 selected
+tests, with 12 skipped. The Nextest `ci` run used all features,
+`airk-retrieval/test-support`, `--ignore-default-filter` and two test
+threads. It ran for 700.707 seconds, with 702.438 seconds elapsed
+including the build. The filtered terminal regression and the
+existing single-page console test both passed in that run.
