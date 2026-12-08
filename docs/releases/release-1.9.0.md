@@ -158,6 +158,13 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 
 `AGENTS.md` is the repository’s standing agent rules file. Claude Code 2.1.277 and later can read it directly. [Workbench decision 87](../Workbench-v2/decisions.md)
 
+## Fixes
+
+- AIRK publishes quota reservations atomically so readers see only complete
+  records. Reinstall can retire an owned index root after a stopped writer
+  leaves an unfinished quota reservation or an empty lease. It reports torn
+  quota records written by older builds and continues retiring the owned root.
+
 ## Upgrade and compatibility
 
 - **From 1.8.213 or earlier.** Uninstall the old version through Windows Settings or its own uninstaller first. If Setup finds verified leftovers, it describes the reset and asks for consent in the wizard, or `/ACKNOWLEDGE-RESET=1` for silent setup. The new installation starts with an empty catalog. Index your source folders again. [1.8.218 notes](release-1.8.218.md)
