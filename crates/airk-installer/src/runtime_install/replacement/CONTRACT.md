@@ -28,6 +28,11 @@ owned location names untouched and retains the pending operation for diagnosis.
 Only interrupted private derived registry bytes may be rolled back. No source
 file is written; no new schema, wire shape or receipt/digest format is added.
 
+When a predecessor stops while publishing quota metadata, Store inventories
+bounded scratch and unmatched empty reservation leases for retirement under
+the same file identity and exclusive-lock checks. Scratch contributes no
+reservation or staging authority. See the [Store quota publication contract](../../../../airk-store/src/store_fs/CONTRACT.md#quota-reservation-publication).
+
 Focused regressions use a real SQLite-produced spilled uncommitted transaction
 image, preserve the native readonly refusal, and exercise initial and resume
 recovery plus live-owner refusal before any rename/purge callback.

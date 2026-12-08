@@ -94,6 +94,28 @@ fn existing_or_new(directory: &SetupDirectory, name: &OsStr) -> Result<File> {
     }
 }
 
+fn validate_pending_record(
+    directory: &SetupDirectory,
+    name: &OsStr,
+    expected: &[u8],
+    allocation: Incarnation,
+) -> Result<Option<File>> {
+    let file = match directory.open_file(name, SetupFileMode::Read) {
+        Ok(file) => file,
+        Err(error) if missing(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.try_clone()?
+        .take(RECORD_MAX + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        expected.starts_with(&bytes),
+        SetupAllocationMismatch(allocation)
+    );
+    Ok(Some(file))
+}
+
 fn reject_retired(root: &SetupDirectory) -> Result<()> {
     for name in [
         ".relocated-to.json",
@@ -163,16 +185,13 @@ fn outstanding(control: &SetupDirectory, reservations: &SetupDirectory) -> Resul
         );
         let name = entry?;
         let text = name.to_str().context("invalid quota record name")?;
-        ensure!(
-            text.starts_with("r-") && text.len() <= 128,
-            "unexpected quota ledger entry"
-        );
+        let kind = ReservationEntry::classify(text)?;
         let file = reservations.open_file(&name, SetupFileMode::Read)?;
-        if Path::new(&name)
-            .extension()
-            .is_some_and(|extension| extension == "lease")
-        {
-            ensure!(file.metadata()?.len() == 0, "invalid quota lease");
+        ensure!(
+            file.metadata()?.len() <= kind.maximum(),
+            "invalid quota reservation entry"
+        );
+        if kind != ReservationEntry::Record {
             continue;
         }
         let bytes = reservations.read_file(&name, RECORD_MAX)?;
@@ -201,7 +220,7 @@ fn outstanding(control: &SetupDirectory, reservations: &SetupDirectory) -> Resul
             let name = entry?;
             let text = name.to_str().context("invalid current quota grant name")?;
             let bytes = current.read_file(&name, RECORD_MAX)?;
-            if text.starts_with("grant-") && text.len() <= 128 {
+            if current::is_scratch(text) {
                 continue;
             }
             records.push(current::decode_inventory_record(&name, &bytes)?);
@@ -365,6 +384,7 @@ impl SetupMetadataAllowance {
         // the ordinary r-* ledger format; this is not a new authority record.
         let record_name = OsString::from(format!("r-{allocation}"));
         let lease_name = OsString::from(format!("r-{allocation}.lease"));
+        let pending_name = OsString::from(format!("r-{allocation}.pending"));
         let lease_directory = reservations.try_clone()?;
         let (lease, created) = match reservations.open_file(&lease_name, SetupFileMode::ReadWrite) {
             Ok(file) => (file, false),
@@ -460,15 +480,35 @@ impl SetupMetadataAllowance {
                 0
             },
         )?)?;
+        if let Some(pending) =
+            validate_pending_record(&reservations, &pending_name, &bytes, allocation)?
+        {
+            reservations.unlink_file_if_identity(&pending_name, &pending)?;
+        }
         let record = if let Some(record) = existing {
             record
         } else {
-            let mut record = reservations.open_file(&record_name, SetupFileMode::CreateNew)?;
-            if let Err(error) = record.write_all(&bytes).and_then(|()| record.sync_all()) {
-                let _ = unlink_owned(&reservations, &record_name, &record);
-                return Err(error.into());
+            // Retain the new inode and publish relative to the pinned directory.
+            let mut pending = reservations.open_file(&pending_name, SetupFileMode::CreateNew)?;
+            let mut publish = || -> Result<()> {
+                pending.write_all(&bytes)?;
+                pending.flush()?;
+                pending.sync_all()?;
+                // Publication can report a directory-sync error after renaming.
+                // In that case the complete record still needs its lease.
+                pending_lease.created = false;
+                reservations.publish_no_replace(
+                    &pending_name,
+                    &pending,
+                    &reservations,
+                    &record_name,
+                )
+            };
+            if let Err(error) = publish() {
+                let _ = unlink_owned(&reservations, &pending_name, &pending);
+                return Err(error);
             }
-            record
+            pending
         };
         let lease = pending_lease
             .file

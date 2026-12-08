@@ -221,6 +221,15 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
             .bindings()?
             .is_empty()
     );
+    // Match the 14-byte interruption from the phase 5 failure, plus a
+    // stopped writer that created only its lease.
+    let reservations = data.join(".quota-1.4/reservations");
+    fs::write(
+        reservations.join("r-interrupted.pending"),
+        b"{\"collection\":",
+    )?;
+    fs::write(reservations.join("r-interrupted.lease"), [])?;
+    fs::write(reservations.join("r-lease-only.lease"), [])?;
     let previous_selection = fs::read(install.join("selected.json"))?;
     let previous_registry = fs::read(control.join("service-1.4.sqlite3"))?;
     let different = if digest == "0".repeat(64) {

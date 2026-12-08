@@ -299,6 +299,47 @@ struct Record {
     collection: String,
     bytes: u64,
 }
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReservationEntry {
+    Record,
+    Lease,
+    Pending,
+}
+
+impl ReservationEntry {
+    fn classify(name: &str) -> Result<Self> {
+        let (stem, kind) = if let Some(stem) = name.strip_suffix(".lease") {
+            (stem, Self::Lease)
+        } else if let Some(stem) = name.strip_suffix(".pending") {
+            (stem, Self::Pending)
+        } else {
+            (name, Self::Record)
+        };
+        ensure!(
+            name.len() <= 128 && scratch_name(stem, "r-"),
+            "unknown quota reservation name"
+        );
+        Ok(kind)
+    }
+
+    fn maximum(self) -> u64 {
+        match self {
+            Self::Lease => 0,
+            Self::Record | Self::Pending => RECORD_MAX,
+        }
+    }
+}
+
+fn scratch_name(name: &str, prefix: &str) -> bool {
+    name.len() <= 128
+        && name.strip_prefix(prefix).is_some_and(|tail| {
+            !tail.is_empty()
+                && tail
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
+
 struct LiveRecord {
     record: Record,
 }
@@ -390,18 +431,18 @@ pub(crate) fn validate_existing_service_claim(root: &Path) -> Result<()> {
             Some("reservations") => {
                 plain_directory(&entry.path())?;
                 for (number, record) in fs::read_dir(entry.path())?.enumerate() {
-                    ensure!(number < 2, "initial setup quota record capacity exceeded");
+                    ensure!(number < 3, "initial setup quota record capacity exceeded");
                     let record = record?;
                     let path = record.path();
                     let name = record.file_name();
                     let name = name.to_str().context("invalid setup quota record name")?;
-                    ensure!(
-                        name.starts_with("r-") && name.len() <= 128,
-                        "unknown setup quota record"
-                    );
+                    let kind = ReservationEntry::classify(name)?;
                     let metadata = plain_file(&path)?;
-                    if path.extension().is_some_and(|value| value == "lease") {
-                        ensure!(metadata.len() == 0, "unknown setup quota lease");
+                    if kind != ReservationEntry::Record {
+                        ensure!(
+                            metadata.len() <= kind.maximum(),
+                            "invalid setup quota scratch or lease"
+                        );
                     } else {
                         let record: Record = json_read(&path, RECORD_MAX)?;
                         ensure!(
@@ -900,26 +941,13 @@ impl Quota {
         // Reserve logical allowance independently of disk size. Only the small
         // ledger record is written here; each charge checks its proposed growth.
         crate::capacity::require_growth(&self.root, RECORD_MAX)?;
-        let mut record_file = tempfile::Builder::new()
-            .prefix("r-")
-            .tempfile_in(self.control_path().join("reservations"))?;
-        let record_path = record_file.path().to_path_buf();
-        let lease_path = record_path.with_extension("lease");
-        let lease = OpenOptions::new()
-            .create_new(true)
-            .read(true)
-            .write(true)
-            .open(&lease_path)?;
-        lease.try_lock()?;
-        serde_json::to_writer(
-            record_file.as_file_mut(),
+        let (record_path, lease_path, lease) = self.publish_reservation(
             &Record {
                 collection: collection.into(),
                 bytes,
             },
+            |file, record| Ok(serde_json::to_writer(file, record)?),
         )?;
-        record_file.as_file().sync_all()?;
-        let (_, record_path) = record_file.keep()?;
         Ok(Reservation(Arc::new(ReservationInner {
             quota: self.clone(),
             collection: collection.into(),
@@ -931,6 +959,34 @@ impl Quota {
             best_effort: deadline.is_some(),
             _lifecycle: _lock.lifecycle.clone(),
         })))
+    }
+    // The caller holds the ledger lock across both names and publication.
+    fn publish_reservation(
+        &self,
+        record: &Record,
+        write_record: impl FnOnce(&mut File, &Record) -> Result<()>,
+    ) -> Result<(PathBuf, PathBuf, File)> {
+        let mut pending = tempfile::Builder::new()
+            .prefix("r-")
+            .suffix(".pending")
+            .tempfile_in(self.control_path().join("reservations"))?;
+        let record_path = pending.path().with_extension("");
+        let lease_path = record_path.with_extension("lease");
+        ensure!(
+            !crate::store_fs::exists(&record_path)?,
+            "quota reservation name already published"
+        );
+        let lease = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&lease_path)?;
+        lease.try_lock()?;
+        lease.sync_all()?;
+        write_record(pending.as_file_mut(), record)?;
+        pending.as_file_mut().flush()?;
+        crate::durability::persist_synced(pending, &record_path)?;
+        Ok((record_path, lease_path, lease))
     }
     fn records_without_recovery(&self, deadline: Option<Instant>) -> Result<Vec<LiveRecord>> {
         let mut records = Vec::new();
@@ -944,11 +1000,15 @@ impl Quota {
             let entry = entry?;
             let path = entry.path();
             unlinked(&path)?;
+            let name = entry.file_name();
+            let kind =
+                ReservationEntry::classify(name.to_str().context("invalid quota record name")?)?;
             ensure!(entry.file_type()?.is_file(), "invalid quota record");
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "lease")
-            {
+            if kind != ReservationEntry::Record {
+                ensure!(
+                    entry.metadata()?.len() <= kind.maximum(),
+                    "invalid quota scratch or lease"
+                );
                 continue;
             }
             let record: Record = json_read(&path, RECORD_MAX)?;
@@ -988,14 +1048,20 @@ impl Quota {
                 .file_name()
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("invalid quota record name"))?;
+            let kind = ReservationEntry::classify(&name)?;
             ensure!(
-                entry.file_type()?.is_file() && name.starts_with("r-") && name.len() <= 128,
+                entry.file_type()?.is_file(),
                 "unexpected quota ledger entry"
             );
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "lease")
-            {
+            if kind != ReservationEntry::Record {
+                ensure!(
+                    entry.metadata()?.len() <= kind.maximum(),
+                    "invalid quota scratch or lease"
+                );
+                if kind == ReservationEntry::Pending {
+                    // The ledger excludes all publishers. Scratch never granted credit.
+                    fs::remove_file(&path)?;
+                }
                 continue;
             }
             let lease_path = path.with_extension("lease");
@@ -2086,3 +2152,5 @@ mod tests {
 
 #[cfg(test)]
 mod namespaces_tests;
+#[cfg(all(test, any(unix, windows)))]
+mod reservation_publication_tests;

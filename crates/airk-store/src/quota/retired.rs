@@ -165,27 +165,16 @@ impl<'a> AbsentCollectionSettlement<'a> {
             );
             let name = entry?;
             let text = name.to_str().context("invalid reservation name")?;
-            ensure!(
-                text.starts_with("r-")
-                    && text.len() <= 128
-                    && text
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'),
-                "unknown reservation inventory entry"
-            );
+            let kind = ReservationEntry::classify(text)?;
             let row = reservations.open_file(&name, SetupFileMode::Read)?;
-            if let Some(stem) = text.strip_suffix(".lease") {
-                ensure!(!stem.contains('.'), "noncanonical reservation lease name");
-                ensure!(
-                    row.metadata()?.len() == 0,
-                    "unknown reservation lease contents"
-                );
+            ensure!(
+                row.metadata()?.len() <= kind.maximum(),
+                "invalid reservation entry"
+            );
+            if kind != ReservationEntry::Record {
+                // Unpublished scratch cannot identify this specific collection.
                 continue;
             }
-            ensure!(
-                !text.contains('.') && row.metadata()?.len() <= RECORD_MAX,
-                "invalid reservation record"
-            );
             let mut bytes = Vec::new();
             row.try_clone()?
                 .take(RECORD_MAX + 1)

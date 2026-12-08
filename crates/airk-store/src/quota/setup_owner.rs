@@ -20,6 +20,8 @@ struct Claim {
     expected: Vec<u8>,
     record_name: OsString,
     lease_name: OsString,
+    pending_name: OsString,
+    pending: Option<File>,
     record: Option<File>,
     lease: Option<PendingLease>,
     settle: bool,
@@ -40,6 +42,8 @@ impl Claim {
             expected,
             record_name: format!("r-{allocation}").into(),
             lease_name: format!("r-{allocation}.lease").into(),
+            pending_name: format!("r-{allocation}.pending").into(),
+            pending: None,
             record: None,
             lease: None,
             settle,
@@ -151,13 +155,15 @@ pub(crate) fn settle_initial_stage_claims(
     // deleting anything. Never claim an arbitrary abandoned root reservation.
     for (number, name) in reservations.entries()?.enumerate() {
         ensure!(
-            number < claims.len() * 2,
+            number < claims.len() * 3,
             "unknown initial owner quota allocations"
         );
         let name = name?;
         let claim = claims
             .iter_mut()
-            .find(|claim| name == claim.record_name || name == claim.lease_name)
+            .find(|claim| {
+                name == claim.record_name || name == claim.lease_name || name == claim.pending_name
+            })
             .context("foreign initial owner quota allocation preserved")?;
         if name == claim.record_name {
             let file = reservations.open_file(&name, SetupFileMode::Read)?;
@@ -167,6 +173,11 @@ pub(crate) fn settle_initial_stage_claims(
                 SetupAllocationMismatch(claim.allocation)
             );
             claim.record = Some(file);
+        } else if name == claim.pending_name {
+            claim.pending = Some(
+                validate_pending_record(&reservations, &name, &claim.expected, claim.allocation)?
+                    .context("initial quota scratch disappeared")?,
+            );
         } else {
             let file = reservations.open_file(&name, SetupFileMode::ReadWrite)?;
             ensure!(
@@ -183,7 +194,7 @@ pub(crate) fn settle_initial_stage_claims(
     }
     if claims
         .iter()
-        .all(|claim| claim.record.is_none() && claim.lease.is_none())
+        .all(|claim| claim.record.is_none() && claim.lease.is_none() && claim.pending.is_none())
     {
         return Ok(());
     }
@@ -245,6 +256,9 @@ pub(crate) fn settle_initial_stage_claims(
         }
     }
     for claim in &mut claims {
+        if let Some(pending) = &claim.pending {
+            reservations.unlink_file_if_identity(&claim.pending_name, pending)?;
+        }
         if !claim.settle {
             continue;
         }

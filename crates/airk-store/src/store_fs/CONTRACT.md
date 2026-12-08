@@ -71,6 +71,22 @@ regressions, which stay in
   pre-S7.5 text.
 - No statics. The only clock use is `Instant` in the bounded lock wait.
 
+### Quota reservation publication
+
+The quota ledger lock covers creation of the reservation lease, writing the
+same-directory `r-*.pending` file and publishing the complete `r-*` record.
+Both ordinary and descriptor-relative setup writers flush and sync the file
+before publication. The record name and JSON bytes retain their existing
+format. A pending file carries no credit or collection authority.
+
+Quota readers account for published records only. Ordinary recovery removes
+bounded pending files under the ledger lock and removes unmatched zero-byte
+leases after acquiring their locks. Setup may retry the same allocation after
+validating its pending bytes against the expected record prefix. When retiring
+a whole data root, clean-break inventory captures pending files as bounded
+opaque bytes and treats every lease as an advisory lock, including leases
+without a record. A published record still requires its companion lease.
+
 ## Dependencies (allowed edges)
 
 - Allowed: `std`, `anyhow`, `libc` (Unix), `windows_sys` (Windows),

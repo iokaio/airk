@@ -70,6 +70,9 @@ pub(crate) fn clean_break_inventory(
                 );
                 result.file(&[".quota-1.4", text], 0, true);
             }
+            pending if scratch_name(pending, "policy-") => {
+                result.file(&[".quota-1.4", pending], POLICY_MAX, false);
+            }
             "policy.json" => {
                 let policy: QuotaPolicy =
                     serde_json::from_slice(&control.read_file(&name, POLICY_MAX)?)?;
@@ -90,7 +93,8 @@ pub(crate) fn clean_break_inventory(
                     "reservation cleanup crosses filesystem"
                 );
                 result.directory(&[".quota-1.4", text]);
-                let mut names = BTreeSet::new();
+                let mut published = Vec::new();
+                let mut leases = BTreeSet::new();
                 for (count, name) in records.entries()?.enumerate() {
                     ensure!(
                         count < MAX_RESERVATIONS * 2 + 2,
@@ -98,24 +102,24 @@ pub(crate) fn clean_break_inventory(
                     );
                     let name = name?;
                     let value = name.to_str().context("invalid reservation name")?;
-                    ensure!(
-                        value.starts_with("r-")
-                            && value.len() <= 128
-                            && value
-                                .bytes()
-                                .all(|byte| byte.is_ascii_alphanumeric()
-                                    || matches!(byte, b'-' | b'.')),
-                        "unknown reservation name"
-                    );
-                    let file = records.open_file(&name, SetupFileMode::Read)?;
-                    if let Some(stem) = value.strip_suffix(".lease") {
+                    let kind = ReservationEntry::classify(value)?;
+                    if kind != ReservationEntry::Record {
+                        // A process may stop before publishing a record, or after
+                        // removing it but before removing its empty lease.
+                        let file = records.open_file(&name, SetupFileMode::Read)?;
                         ensure!(
-                            !stem.contains('.') && file.metadata()?.len() == 0,
-                            "invalid reservation lease"
+                            file.metadata()?.len() <= kind.maximum(),
+                            "invalid reservation scratch or lease"
                         );
-                        result.file(&[".quota-1.4", text, value], 0, true);
+                        if kind == ReservationEntry::Lease {
+                            leases.insert(value.to_owned());
+                        }
+                        result.file(
+                            &[".quota-1.4", text, value],
+                            kind.maximum(),
+                            kind == ReservationEntry::Lease,
+                        );
                     } else {
-                        ensure!(!value.contains('.'), "noncanonical reservation name");
                         let record: Record =
                             serde_json::from_slice(&records.read_file(&name, RECORD_MAX)?)?;
                         ensure!(
@@ -148,19 +152,13 @@ pub(crate) fn clean_break_inventory(
                                 .insert(stage);
                         }
                         result.file(&[".quota-1.4", text, value], RECORD_MAX, false);
+                        published.push(format!("{value}.lease"));
                     }
-                    names.insert(value.to_owned());
                 }
-                for name in &names {
-                    let other = name
-                        .strip_suffix(".lease")
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| format!("{name}.lease"));
-                    ensure!(
-                        names.contains(&other),
-                        "unpaired reservation metadata is preserved"
-                    );
-                }
+                ensure!(
+                    published.iter().all(|lease| leases.contains(lease)),
+                    "published reservation without its lease is preserved"
+                );
             }
             "current-grants" => {
                 let records = control.open_dir(&name)?;
@@ -169,27 +167,30 @@ pub(crate) fn clean_break_inventory(
                     "current grants cross filesystem"
                 );
                 result.directory(&[".quota-1.4", text]);
+                let mut grants = 0;
                 for (count, name) in records.entries()?.enumerate() {
                     ensure!(
-                        count < MAX_RESERVATIONS,
-                        "excessive clean-break current grants"
+                        count < MAX_RESERVATIONS * 2 + 2,
+                        "excessive clean-break current grant entries"
                     );
                     let name = name?;
+                    let grant_name = name.to_str().context("invalid current grant name")?;
+                    if current::is_scratch(grant_name) {
+                        result.file(&[".quota-1.4", text, grant_name], RECORD_MAX, false);
+                        continue;
+                    }
+                    ensure!(
+                        grants < MAX_RESERVATIONS,
+                        "excessive clean-break current grants"
+                    );
+                    grants += 1;
                     let bytes = records.read_file(&name, RECORD_MAX)?;
                     let row = current::decode_inventory_record(&name, &bytes)?;
                     ensure!(
                         known.contains(row.record.collection.as_str()),
                         "foreign clean-break current credit"
                     );
-                    result.file(
-                        &[
-                            ".quota-1.4",
-                            text,
-                            name.to_str().context("invalid current grant name")?,
-                        ],
-                        RECORD_MAX,
-                        false,
-                    );
+                    result.file(&[".quota-1.4", text, grant_name], RECORD_MAX, false);
                 }
             }
             _ => anyhow::bail!("unresolved or unknown quota metadata is preserved: {text}"),

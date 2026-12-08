@@ -397,6 +397,10 @@ pub(super) fn decode_inventory_record(name: &std::ffi::OsStr, bytes: &[u8]) -> R
     })
 }
 
+pub(super) fn is_scratch(name: &str) -> bool {
+    scratch_name(name, "grant-")
+}
+
 fn read_records(
     quota: &Quota,
     cleanup: bool,
@@ -425,7 +429,7 @@ fn read_records(
         );
         let name = entry.file_name();
         let name = name.to_str().context("invalid current quota grant name")?;
-        if name.starts_with("grant-") && name.len() <= 128 {
+        if is_scratch(name) {
             // Atomic-write scratch exists only under this ledger lock. A leftover
             // cannot own a pending transaction: its grant was never published.
             ensure!(
@@ -509,7 +513,7 @@ pub(super) fn retired_inventory(
             file.metadata()?.len() <= RECORD_MAX,
             "oversized current quota grant"
         );
-        if text.starts_with("grant-") && text.len() <= 128 {
+        if is_scratch(text) {
             // Unpublished atomic-write scratch cannot own a transaction.
             // Its collection is not authenticated; preserve it without deletion.
             continue;
