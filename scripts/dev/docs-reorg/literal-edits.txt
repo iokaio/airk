@@ -1,0 +1,7 @@
+# Path spellings the scanners cannot see. Format: path :: old text => new text
+# The path is the file's location after the moves. An edit applies only while the old text is present.
+
+# The generated index of docs/history links the simplification plan with a relative link.
+scripts/dev/d6_archive_docs.py :: (../simplify-plan.md) => (campaigns/simplify/simplify-plan.md)
+# A path built from parts.
+scripts/dev/extract_crate.py :: ROOT / "docs" / "simplify" / "airk-cli-groups.json" => ROOT / "docs" / "history" / "campaigns" / "simplify" / "airk-cli-groups.json"

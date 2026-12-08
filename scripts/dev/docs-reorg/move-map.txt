@@ -1,0 +1,158 @@
+# Move map for the December 2026 documentation reorganization.
+# Format: old => new [flags]. See docs_reorg.py and README.md in this folder.
+# A path ending in "/" is a directory rule. "=" keeps a path where it is.
+#
+# Kept in place on purpose (no rule): docs/releases/, docs/research/,
+# docs/split/, docs/history/ (its existing files), docs/architecture/,
+# docs/images/, docs/cli-reference.md, docs/cli.md, docs/headless-cli.md,
+# docs/inspiration.md, docs/operations.md, docs/performance-improvements-1.8.2.md,
+# docs/indexing/performance-plan.md. README.md in this folder gives the reasons.
+
+# --- The old index becomes a dated record; docs/README.md is written new. ---
+docs/README.md => docs/history/superseded/documentation-index-2026-12-06.md no-retarget
+
+# --- Product: install, connect and manage ---
+docs/service-installation.md => docs/product/setup/service-installation.md
+docs/service-project-setup.md => docs/product/setup/service-project-setup.md
+docs/service-project-retirement.md => docs/product/setup/service-project-retirement.md
+docs/agent-integration.md => docs/product/setup/agent-integration.md
+docs/antigravity-mcp.md => docs/product/setup/antigravity-mcp.md
+docs/vscode-extension.md => docs/product/setup/vscode-extension.md
+docs/admin-pages.md => docs/product/setup/admin-pages.md
+docs/upgrade-rebuild-fallback.md => docs/product/setup/upgrade-rebuild-fallback.md
+docs/release-verification.md => docs/product/setup/release-verification.md
+
+# --- Product: command line, MCP tools and the local API ---
+docs/cli-developer-guide.md => docs/product/interfaces/cli-developer-guide.md
+docs/mcp.md => docs/product/interfaces/mcp.md
+docs/mcp-developer-guide.md => docs/product/interfaces/mcp-developer-guide.md
+docs/mcp-response-modes.md => docs/product/interfaces/mcp-response-modes.md
+docs/unified-mcp.md => docs/product/interfaces/unified-mcp.md
+docs/local-http-api.md => docs/product/interfaces/local-http-api.md
+docs/reply-detail.md => docs/product/interfaces/reply-detail.md
+docs/read-interface-parity.md => docs/product/interfaces/read-interface-parity.md
+docs/combined-reads.md => docs/product/interfaces/combined-reads.md
+docs/recommendations.md => docs/product/interfaces/recommendations.md
+docs/discovery.md => docs/product/interfaces/discovery.md
+docs/search-execution.md => docs/product/interfaces/search-execution.md
+docs/source-verification.md => docs/product/interfaces/source-verification.md
+docs/evidence-guidance.md => docs/product/interfaces/evidence-guidance.md
+docs/changes.md => docs/product/interfaces/changes.md
+
+# --- Product: indexing, formats, models and storage ---
+docs/index-management.md => docs/product/indexing/index-management.md
+docs/index-coverage.md => docs/product/indexing/index-coverage.md
+docs/index-self-healing.md => docs/product/indexing/index-self-healing.md
+docs/index-splitting.md => docs/product/indexing/index-splitting.md
+docs/formats.md => docs/product/indexing/formats.md
+docs/document-indexing.md => docs/product/indexing/document-indexing.md
+docs/code-indexing-options.md => docs/product/indexing/code-indexing-options.md
+docs/code-facts-and-relationships.md => docs/product/indexing/code-facts-and-relationships.md
+docs/collections.md => docs/product/indexing/collections.md
+docs/extraction-policy.md => docs/product/indexing/extraction-policy.md
+docs/ingestion-limits.md => docs/product/indexing/ingestion-limits.md
+docs/source-policy.md => docs/product/indexing/source-policy.md
+docs/source-roots.md => docs/product/indexing/source-roots.md
+docs/profile-family-reporting.md => docs/product/indexing/profile-family-reporting.md
+docs/retention.md => docs/product/indexing/retention.md
+docs/storage-formats.md => docs/product/indexing/storage-formats.md
+docs/storage-quotas.md => docs/product/indexing/storage-quotas.md
+docs/storage-relocation.md => docs/product/indexing/storage-relocation.md
+docs/local-models.md => docs/product/indexing/local-models.md
+docs/onnx-models.md => docs/product/indexing/onnx-models.md
+docs/vector-selection.md => docs/product/indexing/vector-selection.md
+docs/semantic-index-optimization.md => docs/product/indexing/semantic-index-optimization.md
+docs/embedding-cache-packs.md => docs/product/indexing/embedding-cache-packs.md
+
+# --- Product: usage reporting ---
+docs/usage-reporting.md => docs/product/usage/usage-reporting.md
+docs/usage-evaluation.md => docs/product/usage/usage-evaluation.md
+
+# --- Architecture: structure, processes and component contracts ---
+docs/architecture.md => docs/architecture/architecture.md
+docs/process-model.md => docs/architecture/process-model.md
+docs/native-scheduler.md => docs/architecture/native-scheduler.md
+docs/request-execution.md => docs/architecture/request-execution.md
+docs/current-index-runtime.md => docs/architecture/current-index-runtime.md
+docs/ingest-hardening.md => docs/architecture/ingest-hardening.md
+docs/scale-qualification.md => docs/architecture/scale-qualification.md
+docs/decisions/ => docs/architecture/decisions/
+docs/service-change-retention.md => docs/architecture/service/service-change-retention.md
+docs/service-client-adapters.md => docs/architecture/service/service-client-adapters.md
+docs/service-configuration.md => docs/architecture/service/service-configuration.md
+docs/service-console.md => docs/architecture/service/service-console.md
+docs/service-embedding.md => docs/architecture/service/service-embedding.md
+docs/service-events.md => docs/architecture/service/service-events.md
+docs/service-freshness.md => docs/architecture/service/service-freshness.md
+docs/service-inspection.md => docs/architecture/service/service-inspection.md
+docs/service-jobs.md => docs/architecture/service/service-jobs.md
+docs/service-legacy-transition.md => docs/architecture/service/service-legacy-transition.md
+docs/service-logging.md => docs/architecture/service/service-logging.md
+docs/service-maintenance.md => docs/architecture/service/service-maintenance.md
+docs/service-native-management.md => docs/architecture/service/service-native-management.md
+docs/service-processes.md => docs/architecture/service/service-processes.md
+docs/service-progress.md => docs/architecture/service/service-progress.md
+docs/service-protocol.md => docs/architecture/service/service-protocol.md
+docs/service-provider-lifetime.md => docs/architecture/service/service-provider-lifetime.md
+docs/service-publication.md => docs/architecture/service/service-publication.md
+docs/service-resources.md => docs/architecture/service/service-resources.md
+docs/service-retrieval.md => docs/architecture/service/service-retrieval.md
+docs/service-runtime-transitions.md => docs/architecture/service/service-runtime-transitions.md
+docs/service-source-watching.md => docs/architecture/service/service-source-watching.md
+docs/service-storage-ownership.md => docs/architecture/service/service-storage-ownership.md
+docs/service-vector-regeneration.md => docs/architecture/service/service-vector-regeneration.md
+docs/v2-composite-profiles.md => docs/architecture/extraction/v2-composite-profiles.md
+docs/v2-extraction-contract.md => docs/architecture/extraction/v2-extraction-contract.md
+docs/v2-general-languages-a.md => docs/architecture/extraction/v2-general-languages-a.md
+docs/v2-general-languages-b-data.md => docs/architecture/extraction/v2-general-languages-b-data.md
+docs/v2-general-languages-b-first.md => docs/architecture/extraction/v2-general-languages-b-first.md
+docs/v2-general-languages-b-functional.md => docs/architecture/extraction/v2-general-languages-b-functional.md
+docs/v2-location-contract.md => docs/architecture/extraction/v2-location-contract.md
+docs/v2-model-objects.md => docs/architecture/extraction/v2-model-objects.md
+docs/v2-project-profiles.md => docs/architecture/extraction/v2-project-profiles.md
+docs/v2-repository-profiles.md => docs/architecture/extraction/v2-repository-profiles.md
+docs/v2-specialist-business.md => docs/architecture/extraction/v2-specialist-business.md
+docs/v2-specialist-gpu.md => docs/architecture/extraction/v2-specialist-gpu.md
+docs/v2-specialist-hardware.md => docs/architecture/extraction/v2-specialist-hardware.md
+docs/v2-specialist-vendor.md => docs/architecture/extraction/v2-specialist-vendor.md
+
+# --- Development: build, release process and testing ---
+docs/ci-and-builds.md => docs/development/ci-and-builds.md
+docs/windows-local-build.md => docs/development/windows-local-build.md
+docs/macos-build.md => docs/development/macos-build.md
+docs/native-signing.md => docs/development/native-signing.md
+docs/release-workflow.md => docs/development/release-workflow.md
+docs/versioning.md => docs/development/versioning.md
+docs/dependency-advisories.md => docs/development/dependency-advisories.md
+docs/extension-deployment.md => docs/development/extension-deployment.md
+docs/parser-training.md => docs/development/parser-training.md
+docs/testing/ => docs/development/testing/
+
+# --- Active campaign: Workbench v2, and the current agent assignment ---
+docs/Workbench-v2/ => docs/campaigns/workbench-v2/
+docs/agent-current-work.md => docs/campaigns/agent-current-work.md
+
+# --- Closed campaigns ---
+docs/Bearing/ => docs/history/campaigns/bearing/
+docs/arbiter/ => docs/history/campaigns/arbiter/
+docs/analysis/ => docs/history/campaigns/arbiter/distribution-analysis/
+docs/simplify/ => docs/history/campaigns/simplify/
+docs/simplify-plan.md => docs/history/campaigns/simplify/simplify-plan.md
+docs/one-airk.md => docs/history/campaigns/one-airk/one-airk.md
+docs/one-airk-completion-plan.md => docs/history/campaigns/one-airk/one-airk-completion-plan.md
+docs/explorer/ => docs/history/campaigns/explorer/
+docs/workbench/ => docs/history/campaigns/workbench-1.7/
+# The VSIX packager, the downloads page and release notes read these image folders by path.
+docs/explorer/images/ => =
+docs/workbench/images/ => =
+docs/ui/ => docs/history/campaigns/sidebar-1.1/
+
+# --- Dated reviews, analyses and superseded plans ---
+docs/reviews/ => docs/history/reviews/
+docs/grok-analyisis/ => docs/history/reviews/grok-analysis-2026-12-01/
+docs/issue-analysis/ => docs/history/issue-analysis/
+docs/bugs/ => docs/history/superseded/bug-report-button/
+docs/design/ui-review-unification-plan.md => docs/history/superseded/ui-review-unification-plan.md
+docs/roadmap.md => docs/history/superseded/roadmap.md
+docs/alt-installers.md => docs/history/superseded/alt-installers.md
+docs/agent-rules-migration.md => docs/history/superseded/agent-rules-migration.md

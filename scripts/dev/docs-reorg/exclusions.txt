@@ -1,0 +1,41 @@
+# Files the reorganization never edits, and links it does not check.
+#   no-edit <glob>          a reference found here blocks `apply`; pin the path instead
+#   frozen <glob>           dated data, never edited; a path named there is not a live reference
+#   no-link-check <glob>    links in these files are not checked
+#   link-ok <file> <target> one unresolved link target that is accepted
+# Globs use fnmatch: "*" also matches "/".
+
+# Wire fixtures, receipts and golden outputs. Their text is compared or digested by tests.
+no-edit fixtures/*.json
+no-edit fixtures/*.py
+no-edit crates/*/tests/fixtures/*
+no-edit crates/*.json
+no-edit crates/airk-cli/tests/bearing/cases.toml
+# The sealed Admin bundle is built output with a content hash in its name.
+no-edit crates/airk-cli/admin-assets/*
+no-edit packages/ui/generated/*
+# Bundled Help sources and their projection.
+no-edit crates/airk-mcp/src/help/content.json
+no-edit crates/airk-mcp/src/help/docs.md
+# Frozen training and evaluation data that names paths in pinned corpora.
+frozen tools/parser-train/*.json
+frozen tools/retrieval-train/*.json
+# Generated CLI reference.
+no-edit docs/cli-reference.md
+# Captured metrics of an earlier tree.
+frozen docs/history/campaigns/simplify/records/*
+frozen docs/simplify/records/*
+# A test that builds its own small tree with these path names.
+frozen scripts/tests/test_container_inputs.py
+no-edit Cargo.lock
+
+# The preserved console exploration refers to its original, untracked mock images
+# (scripts/check-repo.ps1 skips the same file).
+no-link-check docs/Workbench-v2/design/alt-airk.original.md
+no-link-check docs/campaigns/workbench-v2/design/alt-airk.original.md
+# scripts/build-downloads.py copies these images beside the built page.
+link-ok site/index.html ./images/workbench-1.7.1-results.png
+link-ok site/index.html ./images/explorer-1.7.1.png
+# packages/admin/build.mjs replaces these placeholders with the hashed bundle names.
+link-ok packages/admin/src/index.html {{APP_CSS}}
+link-ok packages/admin/src/index.html {{APP_JS}}
