@@ -1,6 +1,6 @@
 # Working on AIRK
 
-AIRK is an independent Artifact Indexing and Retrieval Kernel. These standing rules apply to Codex, Claude Code and delegated agents. `AGENTS.md` is the single source of agent rules. Claude Code reads it directly. This repository has no root `CLAUDE.md`.
+AIRK is an independent Artifact Indexing and Retrieval Kernel. These standing rules apply to Codex, Claude Code and delegated agents. `AGENTS.md` is the single source of agent rules. Claude Code reads it directly. This repository has no root `CLAUDE.md`. For orientation in the product and its documents, read [docs/ai/README.md](docs/ai/README.md); it summarizes and links, and is not policy.
 
 ## Execution identity
 
