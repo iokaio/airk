@@ -216,12 +216,14 @@ class Layout:
             return path
         if path in self.pending:
             return self.pending[path]
+        # A directory that moves as a whole is retargeted before the existence test:
+        # before apply it still exists at the old path, and git mv can leave it behind empty.
+        if path in self.dirs:
+            return self.dirs[path]
         if exists(path):
             return path
         if path in self.mapping:
             return self.mapping[path]
-        if path in self.dirs:
-            return self.dirs[path]
         return path
 
 
@@ -404,6 +406,11 @@ def apply(root, config, layout, plan):
     for old, new in sorted(layout.pending.items()):
         (root / new).parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "mv", "--", old, new], cwd=root, check=True)
+    for old in sorted(layout.pending, reverse=True):  # folders the moves emptied
+        parent = (root / old).parent
+        while parent != root and parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
     written = []
     for path, data in contents.items():
         final = layout.pending.get(path, path)
@@ -422,6 +429,13 @@ def apply(root, config, layout, plan):
 
 def check_links(root, config, files):
     problems = []
+    # A folder counts only when a tracked file is under it, so an empty folder
+    # left behind by a move does not hide a link to the old location.
+    folders = {posixpath.dirname(path) for path in files}
+    for folder in list(folders):
+        while folder:
+            folder = posixpath.dirname(folder)
+            folders.add(folder)
     for path in sorted(files):
         suffix = posixpath.splitext(path)[1].lower()
         full = root / path
@@ -432,7 +446,10 @@ def check_links(root, config, files):
             parts = split_target(data[start:end])
             if not parts or not parts[0] or "${" in parts[0] or (path, parts[0]) in config.link_ok:
                 continue
-            if not (root / resolve(path, parts[0])).exists():
+            target = resolve(path, parts[0])
+            outside = target == ".." or target.startswith("../")
+            if not ((root / target).is_file() or target in folders or target == "."
+                    or (outside and (root / target).exists())):
                 problems.append(f"broken {kind} link {path}:{line_of(data, start)}: {parts[0]}")
     return problems
 
