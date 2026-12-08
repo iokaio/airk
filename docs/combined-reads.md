@@ -167,3 +167,14 @@ separate. Switching the editor file never supplies approval to change either
 binding.
 [Core evidence contract](../crates/airk-core/src/combined_reads/CONTRACT.md#workbench-agent-code-evidence) ·
 [Kernel composition contract](../crates/airk-kernel/src/combined_reads/CONTRACT.md#workbench-combined-agent-code-reads)
+
+## Native read path
+
+| Caller or operation | Native owner |
+| --- | --- |
+| CLI and MCP reads, Workbench reads, and reads under an Admin selection | The service admits the caller and selects the open or Window/Admin backend. Both use the same combined invocation. [Service admission](../crates/airk-service/src/service_runtime/tools_call.rs) · [Invocation](../crates/airk-frontend/src/combined_frontend/invocation.rs) |
+| Selection discovery, Workbench plans and saved-source verification | The backend resolves the catalog snapshot, serves discovery, and runs each plan step under its captured selection. The verification callback receives that selection and snapshot. [Snapshot builders](../crates/airk-frontend/src/combined_frontend/snapshot.rs) · [Discovery, plans and verification](../crates/airk-frontend/src/combined_frontend.rs) |
+| Member reads and resumed pages | The executor applies the original budgets, runs admitted members, and passes outcomes to the kernel in canonical order. Resume checks the saved cursor against the ordered member list and the current scope identity. [Member execution](../crates/airk-frontend/src/combined_frontend/execution.rs) · [Ordered runner](../crates/airk-frontend/src/combined_frontend/member_runner.rs) · [Cursor](../crates/airk-frontend/src/combined_frontend/cursor.rs) |
+| Find, Related and document reads | The executor dispatches the selected operation with its snapshot and read attempt. The agent and document handlers retain their native result and publication checks. [Agent code](../crates/airk-frontend/src/combined_frontend/agent.rs) · [Document reads](../crates/airk-frontend/src/combined_frontend/document.rs) |
+| Combined result delivery | The backend rechecks scope identity and revision, verifies the native receipt and checks the final encoded budget. [Delivery](../crates/airk-frontend/src/combined_frontend/delivery.rs) |
+| Admin `indexes.status` | `admin_index_status` reads one whole index through its request-local lease. The original Admin grant guards HTTP delivery, including when the index belongs to several sets. [Admin status owner](../crates/airk-service/src/service_runtime/tools_call.rs) |

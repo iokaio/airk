@@ -33,7 +33,32 @@ async fn observed(polls: &AtomicUsize) -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
+async fn cancellation_before_submission_returns_capacity_without_writing_a_frame() -> Result<()> {
+    let capacity = Arc::new(tokio::sync::Semaphore::new(1));
+    let permit = capacity.clone().acquire_owned().await?;
+    let context = airk_mcp::read_attempt::ReadAttemptContext::new(
+        Instant::now() + Duration::from_secs(5),
+        Default::default(),
+    )
+    .with_lifetime_guard(Arc::new(permit));
+    context.cancellation().cancel();
+    let (client, mut peer) = tokio::io::duplex(4096);
+
+    let (result, stream) = submit(client, query(), identity(), None, context).await;
+    assert_eq!(
+        result.err().expect("canceled read").to_string(),
+        "native read canceled before submission"
+    );
+    assert_eq!(capacity.available_permits(), 1);
+    drop(stream.expect("unwritten stream is reusable"));
+    let mut frame = Vec::new();
+    peer.read_to_end(&mut frame).await?;
+    assert!(frame.is_empty());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn complete_write_retains_capacity_after_cancellation_until_actual_reply() -> Result<()> {
     let capacity = Arc::new(tokio::sync::Semaphore::new(1));
     let permit = capacity.clone().acquire_owned().await?;

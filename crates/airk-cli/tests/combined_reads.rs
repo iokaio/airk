@@ -5766,6 +5766,59 @@ fn ctl_outcome(
     Ok(json!({"exit":code,"stdout":stdout,"message":message}))
 }
 
+#[test]
+fn scored_and_busy_search_annotations_remain_distinct_in_cli_parity() -> Result<()> {
+    use airk_core::workbench_scoring::{SEARCH_SCORING_META, SearchScoring};
+
+    let scope = json!({"owner":"window","catalog_revision":2,"scope_identity":"ab".repeat(32)});
+    let verified = json!({
+        "state":"scored","availability":"verified","scope":scope,"profile_sha256":"ef".repeat(32),
+        "ordinary_count":1,"eligible_count":1,"scored":[{"ordinary_rank":1,"score":0.75}]
+    });
+    let busy = json!({"state":"ordinary","reason":"busy","scope":scope});
+    let outcome = |annotation: &Value| -> Result<Value> {
+        let body = json!({"hits":[{"path":"probe.rs"}]});
+        let envelope = json!({
+            "isError":false,"content":[{"type":"text","text":body.to_string()}],
+            "structuredContent":body,"_meta":{(SEARCH_SCORING_META):annotation}
+        });
+        let decoded = SearchScoring::from_tool_result(&envelope).context("typed annotation")?;
+        assert_eq!(serde_json::to_value(decoded)?, *annotation);
+        let actual = ctl_outcome(
+            Some(0),
+            &serde_json::to_vec(&envelope)?,
+            &[],
+            "airk: ",
+            false,
+        )?;
+        assert_eq!(actual["stdout"]["_meta"][SEARCH_SCORING_META], *annotation);
+        Ok(actual)
+    };
+    assert_eq!(
+        first_difference(&outcome(&verified)?, &outcome(&busy)?, "").as_deref(),
+        Some(
+            "/stdout/_meta/airk.workbench.search-scoring~11/availability: field present on only one side"
+        )
+    );
+    Ok(())
+}
+
+async fn search_provider_status(
+    control: &std::path::Path,
+) -> Result<airk_core::workbench_scoring::Status> {
+    let reply = airk_cli::service_runtime::request(
+        control,
+        ControlMethod::WorkbenchScoring {
+            request: airk_core::workbench_scoring::Request::Status,
+        },
+    )
+    .await?;
+    match reply {
+        ControlResponse::WorkbenchScoring { scoring } => Ok(scoring),
+        _ => anyhow::bail!("expected the service scoring status before Search"),
+    }
+}
+
 /// Complete CURRENT CLI results equal the actual service's canonical handlers,
 /// with reads routed through the session's window (the `airk session`
 /// route). The nine command and refusal cases of the combined session
@@ -5840,6 +5893,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             .collect();
         // Explicit independent input rows: shorthand commands must preserve the
         // same arguments and narrowing, not merely return plausible output.
+        let mut native_search = None;
         let expected = if case == 0 {
             json!({"exit":0,"message":"","stdout":airkctl::tools::list_text(&current_catalog)})
         } else if case == 1 {
@@ -5865,6 +5919,13 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 ),
                 _ => unreachable!("independent nine-case input table"),
             };
+            if tool == "airk_search" {
+                native_search = Some((
+                    tool,
+                    arguments.clone(),
+                    search_provider_status(&f.control).await?,
+                ));
+            }
             // airk answers help in process for an unselected call; a
             // session-routed help names no selection.
             let selection = if tool == "help" {
@@ -5946,6 +6007,11 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             .chain(full.iter().copied())
             .map(Into::into)
             .collect();
+        let cli_provider = if native_search.is_some() {
+            Some(search_provider_status(&f.control).await?)
+        } else {
+            None
+        };
         let mut route = window.route();
         let discovery = f.discovery();
         let new = tokio::task::spawn_blocking(move || {
@@ -5994,11 +6060,42 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
         if case == 7 {
             current["error"] = serde_json::from_slice(&new.2)?;
         }
-        assert!(
-            current == expected,
-            "current combined {line:?}: first difference {:?}",
-            first_difference(&current, &expected, "")
-        );
+        if current != expected {
+            anyhow::bail!(
+                "current combined {line:?}: first difference {:?}\nwindow scope {:?}\nnative Search (tool, arguments, provider before call): {native_search:?}\nCLI provider before call: {cli_provider:?}\nnative metadata: {}\nCLI metadata: {}",
+                first_difference(&current, &expected, ""),
+                window.source(),
+                expected["stdout"]["_meta"],
+                current["stdout"]["_meta"],
+            );
+        }
+        if case == 3 {
+            use airk_core::workbench_scoring::SearchScoring;
+
+            // A full human Search for the seeded marker has hits. Matching
+            // envelopes with both annotations stripped would lose that intent.
+            for (name, outcome, provider) in [
+                ("native", &expected, &native_search.as_ref().unwrap().2),
+                ("CLI", &current, cli_provider.as_ref().unwrap()),
+            ] {
+                assert!(
+                    provider.search_enabled,
+                    "{name} fixture disabled Search scoring"
+                );
+                let annotation = SearchScoring::from_tool_result(&outcome["stdout"])
+                    .with_context(|| format!("{name} Search lost its scoring annotation"))?;
+                let scope = match annotation {
+                    SearchScoring::Scored { scope, .. } | SearchScoring::Ordinary { scope, .. } => {
+                        scope
+                    }
+                };
+                assert_eq!(
+                    scope,
+                    window.source(),
+                    "{name} scored a different selection"
+                );
+            }
+        }
         if current["exit"] != json!(0) {
             failures.push(format!("{} {}", line.join(" "), current["message"]));
         }
