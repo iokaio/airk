@@ -1,5 +1,9 @@
 # AIRK: Local Search for Coding Agents
 
+> **AI agents:** read [docs/ai/README.md](docs/ai/README.md) first. It says what AIRK is, how it works, and which documents are current or historical. [llms.txt](llms.txt) lists the same entry points.
+
+**Documentation.** The [documentation hub](docs/README.md) maps every folder under `docs/` and says where to start as a user, reviewer, architect, developer, QA engineer or technical writer. The [project history](docs/HISTORY.md) lists each effort and release in order.
+
 AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You, your coding agents and the AIRK Workbench use it to find definitions, uses, passages and document facts. Each result keeps its source location and indexed revision. Indexing, search and scoring run locally with bundled models, so AIRK needs no cloud service or API key.
 
 **Current source version: 1.8.219, a Workbench v2 candidate.** Version 1.9 is the planned release. It is not released or qualified yet. Features marked as candidates below may change before it ships. [1.8.219 notes](docs/releases/release-1.8.219.md) · [Installer notes](docs/releases/workbench-v2-installer.md) · [Release notes index](docs/releases/README.md)
