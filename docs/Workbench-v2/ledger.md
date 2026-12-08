@@ -9472,3 +9472,59 @@ targets in the model-test and default feature sets, and for `airk-cli`
 with only `test-i4-fixture`. Formatting passed. No full binary was run.
 The checked Windows account and token owner were `TYAI\tdotn`, SID
 `S-1-5-21-3678370870-3858642417-826968105-1002`.
+
+## 7 December 2026 · Decision 88 rebase after Records and scoring
+
+`tylerje/wb-change-witness-r2` replays decision 88 on
+`bbaf8c13e85618eed6f7ccdef4312c360274976a`, which includes Records r5
+and the scorer load and release fixes. The original branch retains
+`dc4496fef`. The Core and supervisor resolution preserves the reviewed
+hasher admission predicate and callback. The scoring runtime matches
+the integration base, including the session reservation and release
+order. The ledger retains the original witness and integration histories.
+
+Rust regenerated the I2, I3 and Workbench read schemas, native Help and
+the Help, CLI and I3 pilot outputs. The CLI step preceded the I3 step
+and the resulting native-read pilot retains all 12 case identities.
+The TypeScript and shared Help generators ran, and the Admin generator
+sealed `app.bc6c20ef.js`. Validation used `6a3082fd43790022a3a0606ab75d226a509a90b6`.
+
+The Windows shell, token owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. Cargo used Rust 1.100.1, `target/`,
+incremental builds, eight jobs and Nextest 0.9.148 with three test threads.
+The sealed static ORT environment matched SHA-256 `FB6C130B…637EA`.
+The four MiniLM inputs and five CPU GTE files matched their retained
+digests. Native tests used checkout-built `airk.exe` and `i4_console.exe`,
+the verified Python 3.13 interpreter and this worktree's checked
+`-source-scratch` sibling. Exact commands, inputs, timing reports and
+logs are in `temp/wb-change-witness/rebase-r5/`.
+
+| Check | Result |
+| --- | --- |
+| Rust format and warnings-denied workspace Clippy, all targets | Passed in 14.742 s and 117.358 s |
+| Full Nextest for airk-core, airk-ingest, airk-supervisor, airk-service, airkctl and airk-cli | 3,233 passed, one failed and 55 skipped across 70 selected binaries. Run `44b1f8e7-75ac-48d7-a90f-0acf55e36176`, 1,523.304 s of tests and 1,793.408 s including build |
+| Native schema, Help and pilot drift | 20 passed and 540 filtered |
+| Admin, shared UI, VS Code, Help | Admin 291 passed and two skipped. Shared UI 257 passed and one skipped. VS Code 1,126 passed, one failed and two skipped. Help 22 passed |
+| Admin assets, repository, TypeScript drift and boundary check | Passed. Repository check covered 5,191 public files and 361 Help mappings with zero errors |
+| Edge teardown | All 37 browser jobs drained with zero profiles remaining |
+
+The Nextest failure was `post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss`.
+The old window returned `window_unknown` before the expected scoped
+refusal, matching the previous timing observation.
+[Windows native known issues](known-issues.md#windows-native-validation).
+The scoring parity case, the warm-up and release regression, and the
+witness admission and `/6` vector cases passed.
+
+The VS Code Help catalog test flagged `<id>` in the Records topic's
+`airk records list --project <id>` example. The complete native topic
+text matches `bbaf8c13e` byte for byte, and the same assertion pattern
+matches both. The run retained both failures for review. No test retries
+or paid calls ran. The checks exercise local Windows fixtures.
+
+The approved peak reservation was 118,111,600,640 bytes. Sampled free
+space on C: stayed above the 161,061,273,600-byte floor, with a minimum
+of 813,282,643,968 bytes. The test writers exited. Tool policy blocked
+the cleanup commands, so the 154,468,777-byte staged CPU payload and
+82,192,384 bytes of companion copies remain in the receipt directory.
+Grok's resolution review is pending.
