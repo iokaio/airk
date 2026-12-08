@@ -160,6 +160,7 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 
 ## Fixes
 
+- A read across several indexes resolves its selection once. Selecting an index set keeps the selected projects’ source scope, even when an index belongs to several sets. An index with work to do starts its execution allowance when it is ready. The overall request deadline still applies. A read in progress keeps its Window alive until it completes or reaches that deadline. Closing the Window or changing its grant still prevents delivery under the old grant. [Combined-read decision](../Workbench-v2/combined-read-rework.md)
 - AIRK publishes quota reservations atomically so readers see only complete
   records. Reinstall can retire an owned index root after a stopped writer
   leaves an unfinished quota reservation or an empty lease. It reports torn
