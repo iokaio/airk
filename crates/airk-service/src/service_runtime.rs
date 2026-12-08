@@ -109,7 +109,7 @@ struct State {
     /// The M19 record this instance accepted; advanced after the drain.
     lifecycle: Mutex<Option<airk_core::service_lifecycle::LifecycleRecord>>,
     /// W1-W8 and M12 (split step 3f.2): this instance's windows, in memory.
-    windows: Mutex<window_plane::WindowPlane>,
+    windows: Arc<Mutex<window_plane::WindowPlane>>,
     /// Sends `RevokeScope` for the selection scopes of dropped window grants
     /// (selection authority §3.3); present with the catalog gate.
     selection_control: Option<airk_supervisor::project_supervisor::CatalogControlHandle>,
@@ -537,6 +537,7 @@ async fn connection(
     } else {
         None
     };
+    let mut window_read = None;
     let admin_delivery = match &request.method {
         ControlMethod::AdminNativeCall {
             session,
@@ -659,6 +660,7 @@ async fn connection(
                     ControlMethod::WindowOpen { label, owner_pid },
                     None,
                     delivery_context.clone(),
+                    &mut window_read,
                 )
                 .await?;
                 if let (
@@ -692,6 +694,7 @@ async fn connection(
                     },
                     None,
                     delivery_context.clone(),
+                    &mut window_read,
                 )
                 .await?
                 .0
@@ -769,9 +772,14 @@ async fn connection(
                     }
                     event.failure_link = None;
                 }
-                let (response, requested_shutdown) =
-                    canonical_control(state.clone(), method, None, delivery_context.clone())
-                        .await?;
+                let (response, requested_shutdown) = canonical_control(
+                    state.clone(),
+                    method,
+                    None,
+                    delivery_context.clone(),
+                    &mut window_read,
+                )
+                .await?;
                 shutdown |= requested_shutdown;
                 response
             }
@@ -803,22 +811,14 @@ async fn connection(
     }
     deliver_control_response(&state.shutdown, shutdown, async {
         if let Some(context) = &delivery_context {
-            tools_call::require_live(context)?;
-            let mut writer = policy_writer::PolicyWriter {
-                inner: &mut stream,
+            policy_writer::write_response(
+                &mut stream,
                 context,
-            };
-            tokio::time::timeout_at(
-                tokio::time::Instant::from_std(context.deadline()),
-                local_ipc::write_message_limited(
-                    &mut writer,
-                    &response,
-                    Duration::from_secs(5),
-                    response_budget,
-                ),
+                window_read.as_deref(),
+                &response,
+                response_budget,
             )
             .await
-            .context("original native delivery deadline exhausted")?
         } else {
             local_ipc::write_message_limited(
                 &mut stream,
@@ -834,14 +834,16 @@ async fn connection(
 
 /// Canonical control behavior shared by the authenticated pipe and native Admin.
 /// Boxed at this boundary so the private facade cannot form an async type cycle.
-type ControlFuture =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(ControlResponse, bool)>> + Send>>;
+type ControlFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<(ControlResponse, bool)>> + Send + 'a>,
+>;
 fn canonical_control(
     state: Arc<State>,
     method: ControlMethod,
     effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
     captured_context: Option<airk_mcp::read_attempt::ReadAttemptContext>,
-) -> ControlFuture {
+    window_read: &mut Option<Arc<window_plane::ReadGrant>>,
+) -> ControlFuture<'_> {
     Box::pin(async move {
         if let Some(check) = &effect_check
             && let Err(code) = check()
@@ -1272,7 +1274,7 @@ fn canonical_control(
                     Ok(context) => context,
                     Err(error) => return Ok((tools_call::failed(&error), false)),
                 };
-                tools_call::window_response(
+                let (response, hold) = tools_call::window_response(
                     &state,
                     (window_id, lease),
                     tool,
@@ -1281,7 +1283,9 @@ fn canonical_control(
                     usage_client,
                     context,
                 )
-                .await
+                .await;
+                *window_read = hold;
+                response
             }
             // U105: an open read (named indexes and sets, or a workspace
             // default), leased through the agent plane.
@@ -1740,7 +1744,7 @@ async fn serve_with_admission(
         native_administrative: Default::default(),
         native_caller: local_ipc::caller_identity()?,
         lifecycle: Mutex::new(None),
-        windows: Mutex::new(plane),
+        windows: Arc::new(Mutex::new(plane)),
         selection_control,
         admin: Arc::new(admin),
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),

@@ -5,6 +5,17 @@ connections and dispatches them to their native owning components. The I1
 request/response formats remain owned by `airk-ipc` and Core; this contract
 records the service lifetime obligations at the connection delivery boundary.
 
+## Window read lifetime
+
+A read admitted under W4 holds its original Window through response delivery.
+The service tracks concurrent requests separately on the Window clock. Each
+hold ends at completion, cancellation or the original deadline. The last
+completion starts the next 30-second idle interval. A worker that settles
+late cannot extend it. The owner checks the original lease and grant generation
+at delivery. Close, release, regrant, restart and source-policy fences can
+refuse the original evidence while the Window is held. Client W2 renewal runs
+independently of outstanding calls. [Window contract](../../../../docs/split/contracts.md#25-window-plane-session-identity-scope-grant-assistance-handoffs-c3)
+
 ## Open Help reads
 
 Loopback Help with no explicit index, index-set or workspace selector reads

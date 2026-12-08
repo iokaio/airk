@@ -128,7 +128,7 @@ pub(super) async fn response(
 /// M3 under a window's W4 grant (selection authority §3.2; U99 Q3, Q5):
 /// sweep and resolve the grant, run the full catalog check with the windows
 /// lock released, then read through the in-process selection connection and
-/// the canonical handlers. A successful read renews the window. Refusals are
+/// the canonical handlers. The original request bounds the idle hold. Refusals are
 /// the existing codes: `window_unknown`, `window_lease_invalid`,
 /// `window_scope_not_granted`, `scoped_read_unavailable`.
 pub(super) async fn window_response(
@@ -139,50 +139,75 @@ pub(super) async fn window_response(
     mode: ToolResponseMode,
     client: airk_core::usage::ClientFamily,
     context: ReadAttemptContext,
-) -> ControlResponse {
+) -> (ControlResponse, Option<Arc<super::window_plane::ReadGrant>>) {
     let (window_id, lease) = window;
     if let Err(error) = require_live(&context) {
-        return failed(&error);
+        return (failed(&error), None);
     }
     let control = state.control_root.clone();
-    let (resolved, dropped) =
-        super::window_plane::read_unlocked(&state.windows, &window_id, &lease, |selection| {
-            super::blocking_scope_check(control, selection, Some(&context))
-        })
-        .await;
+    let (resolved, dropped) = super::window_plane::read_unlocked(
+        &state.windows,
+        &window_id,
+        &lease,
+        context.cancellation(),
+        || {
+            context
+                .deadline()
+                .saturating_duration_since(std::time::Instant::now())
+        },
+        |selection| super::blocking_scope_check(control, selection, Some(&context)),
+    )
+    .await;
     super::revoke_dropped(state, dropped);
     let read = match resolved {
         Ok(read) => read,
-        Err(code) => return ControlResponse::Failure { code },
+        Err(code) => return (ControlResponse::Failure { code }, None),
     };
-    use crate::workbench_records::reads::Caller;
-    let grant = SelectionGrant {
-        selection: read.grant.selection.clone(),
-        scope_identity: read.grant.scope_identity,
-        selection_ref: read.grant.selection_ref,
-    };
-    let caller = if read.one_shot {
-        Caller::Owner
-    } else {
-        Caller::OwnerWindow(grant.selection_ref.grant_nonce)
-    };
-    let result = match selection_read(
-        state, &grant, tool, arguments, mode, client, context, caller,
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(SelectionRead::Refused(code)) => {
-            return ControlResponse::Failure { code: code.into() };
+    let response = async {
+        use crate::workbench_records::reads::Caller;
+        let grant = SelectionGrant {
+            selection: read.grant.selection.clone(),
+            scope_identity: read.grant.scope_identity,
+            selection_ref: read.grant.selection_ref,
+        };
+        let caller = if read.one_shot {
+            Caller::Owner
+        } else {
+            Caller::OwnerWindow(grant.selection_ref.grant_nonce)
+        };
+        let result = match selection_read(
+            state,
+            &grant,
+            tool,
+            arguments,
+            mode,
+            client,
+            context.clone(),
+            caller,
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(SelectionRead::Refused(code)) => {
+                return ControlResponse::Failure { code: code.into() };
+            }
+            Err(SelectionRead::Failed(error)) => return failed(&error),
+        };
+        if let Err(error) = require_live(&context) {
+            return failed(&error);
         }
-        Err(SelectionRead::Failed(error)) => return failed(&error),
-    };
-    if result["isError"].as_bool() != Some(true)
-        && let Ok(mut windows) = state.windows.lock()
-    {
-        windows.renew_after_read(&read);
+        if let Err(code) = read.confirm_delivery() {
+            return ControlResponse::Failure { code };
+        }
+        if super::source_delivery::retain_selection(state, &context, grant.selection_ref).is_err() {
+            return ControlResponse::Failure {
+                code: super::scope_grant::SCOPE_UNAVAILABLE.into(),
+            };
+        }
+        ControlResponse::ToolResult { result }
     }
-    ControlResponse::ToolResult { result }
+    .await;
+    (response, Some(read))
 }
 
 /// An in-memory selection grant (a window's W4 or an admin session's A2) as

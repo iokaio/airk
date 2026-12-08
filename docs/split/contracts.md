@@ -256,6 +256,15 @@ session frame, on stdout or in logs [P].
 | W7 | `AssistanceDrain { window_id, lease, ack_through: Option<u64>, limit ≤ 8 }` | `AssistanceDrained { drafts: [{sequence, draft_id, kind, draft}], next }` | Only the owning lease drains; ack removes |
 | W8 | `HandoffPublish { window_id, lease, handoff: Value, ttl_ms ≤ 600000 }` | `HandoffPublished { handoff_id, expires_at_ms }` | ≤ 32 per window, ≤ 64 KiB each; read by M12 |
 
+A Window holder sends W2 every ten seconds on a timer that can run during an
+outstanding call. When M3 admits a read under a live W4 grant, that request
+holds the Window through delivery. Each hold ends at completion, cancellation
+or its original request deadline, whichever comes first. The 30-second idle
+period starts again when the last hold ends. A late worker reply cannot
+extend it. Close, release, replacement, service restart, scope revocation
+and source-policy fences can still refuse delivery during a hold.
+[Decision 89](../Workbench-v2/combined-read-rework.md)
+
 All W state is in memory, scoped to `service_instance`; a restart loses it,
 `window_unknown` tells agents to list windows again, and sessions re-open and
 emit `resync` (§3.7). `window_plane.json` covers open, renew, expiry under a

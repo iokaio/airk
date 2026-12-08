@@ -20,7 +20,13 @@ use airk_core::{
         WindowScopeSelection,
     },
 };
-use std::{collections::VecDeque, future::Future, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    future::Future,
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
 
 const MAX_WINDOWS: usize = 64;
 const LABEL_BYTES: usize = 128;
@@ -35,7 +41,7 @@ const HANDOFF_TTL_MS: u64 = 600_000;
 
 const WINDOW_CAPACITY: &str = "window_capacity";
 const WINDOW_LABEL_INVALID: &str = "window_label_invalid";
-const WINDOW_UNKNOWN: &str = "window_unknown";
+pub(super) const WINDOW_UNKNOWN: &str = "window_unknown";
 const WINDOW_LEASE_INVALID: &str = "window_lease_invalid";
 const WINDOW_SCOPE_NOT_GRANTED: &str = "window_scope_not_granted";
 const WINDOW_PLANE_UNAVAILABLE: &str = "window_plane_unavailable";
@@ -126,6 +132,10 @@ struct GrantAttempt {
 /// A read's grant, resolved under the lock and re-confirmed after the check
 /// (§3.2). Holds the lease only to locate the window again; never printed.
 pub(super) struct ReadGrant {
+    plane: Weak<Mutex<WindowPlane>>,
+    until: Arc<u64>,
+    finished: CancellationToken,
+    cancellation: CancellationToken,
     window_id: Incarnation,
     lease: WindowLease,
     sequence: u64,
@@ -152,6 +162,7 @@ struct Window {
     label: String,
     lease: WindowLease,
     renewed_at_ms: u64,
+    active_reads: Vec<Arc<u64>>,
     next_sequence: u64,
     drafts: VecDeque<QueuedDraft>,
     draft_bytes: usize,
@@ -165,7 +176,12 @@ struct Window {
 
 impl Window {
     fn alive(&self, now: u64) -> bool {
-        now < self.renewed_at_ms.saturating_add(TTL_MS)
+        let last_activity = self
+            .active_reads
+            .iter()
+            .map(|until| **until)
+            .fold(self.renewed_at_ms, u64::max);
+        now < last_activity.saturating_add(TTL_MS)
     }
     fn full(&self) -> bool {
         self.drafts.len() >= DRAFTS_PER_WINDOW || self.draft_bytes >= QUEUE_BYTES
@@ -398,6 +414,13 @@ impl WindowPlane {
     fn sweep(&mut self, now: u64) -> Dropped {
         let mut dropped = Dropped::default();
         self.windows.retain_mut(|window| {
+            window.active_reads.retain(|until| {
+                if **until <= now {
+                    window.renewed_at_ms = window.renewed_at_ms.max(**until);
+                    return false;
+                }
+                true
+            });
             let alive = window.alive(now);
             if !alive {
                 dropped.push(window.grant.take());
@@ -437,6 +460,7 @@ impl WindowPlane {
             label: label.to_owned(),
             lease: lease.clone(),
             renewed_at_ms: now,
+            active_reads: Vec::new(),
             next_sequence: 1,
             drafts: VecDeque::new(),
             draft_bytes: 0,
@@ -534,6 +558,7 @@ impl WindowPlane {
         let window = &mut self.windows[index];
         window.grant_sequence = window.grant_sequence.wrapping_add(1);
         window.renewed_at_ms = now;
+        window.active_reads.clear();
         dropped.push(window.grant.replace(WindowGrant {
             selection: selection.clone(),
             scope_identity,
@@ -557,6 +582,9 @@ impl WindowPlane {
         let index = locate(&self.windows, id, lease, now)?;
         let window = &mut self.windows[index];
         window.grant_sequence = window.grant_sequence.wrapping_add(1);
+        for until in window.active_reads.drain(..) {
+            window.renewed_at_ms = window.renewed_at_ms.max(now.min(*until));
+        }
         dropped.push(window.grant.take());
         Ok(ControlResponse::WindowScopeReleased {})
     }
@@ -564,44 +592,54 @@ impl WindowPlane {
     /// §3.2 step 1: the window's grant and its generation, copied under the
     /// lock.
     fn read_attempt(
-        &self,
+        &mut self,
+        plane: Weak<Mutex<WindowPlane>>,
         id: &Incarnation,
         lease: &WindowLease,
         now: u64,
-    ) -> Result<ReadGrant, String> {
+        remaining: Duration,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<ReadGrant>, String> {
         let index = locate(&self.windows, id, lease, now)?;
-        let window = &self.windows[index];
+        let window = &mut self.windows[index];
         let grant = window.grant.clone().ok_or(WINDOW_SCOPE_NOT_GRANTED)?;
-        Ok(ReadGrant {
+        if grant.selection.project_ids.is_empty()
+            || remaining.as_millis() == 0
+            || cancellation.is_cancelled()
+        {
+            return Err(SCOPE_UNAVAILABLE.into());
+        }
+        let until =
+            Arc::new(now.saturating_add(u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX)));
+        window.active_reads.push(until.clone());
+        Ok(Arc::new(ReadGrant {
+            plane,
+            until,
+            finished: CancellationToken::new(),
+            cancellation: cancellation.clone(),
             window_id: *id,
             lease: lease.clone(),
             sequence: window.grant_sequence,
             grant,
             one_shot: window.label == airk_core::service::ONE_SHOT_SCOPE_WINDOW_LABEL,
-        })
+        }))
     }
 
     /// After the check: the window is still alive (`window_unknown`) and its
     /// grant was neither replaced nor released (`scoped_read_unavailable`).
     fn read_confirm(&self, read: &ReadGrant, now: u64) -> Result<(), String> {
         let index = locate(&self.windows, &read.window_id, &read.lease, now)?;
-        if self.windows[index].grant_sequence == read.sequence {
+        if !read.cancellation.is_cancelled()
+            && self.windows[index].grant_sequence == read.sequence
+            && now < *read.until
+            && self.windows[index]
+                .active_reads
+                .iter()
+                .any(|until| Arc::ptr_eq(until, &read.until))
+        {
             Ok(())
         } else {
             Err(SCOPE_UNAVAILABLE.into())
-        }
-    }
-
-    /// U99 Q5: a successful read under the grant renews the window, unless
-    /// the window or its grant changed meanwhile.
-    pub(super) fn renew_after_read(&mut self, read: &ReadGrant) -> bool {
-        let now = (self.clock)();
-        match locate(&self.windows, &read.window_id, &read.lease, now) {
-            Ok(index) if self.windows[index].grant_sequence == read.sequence => {
-                self.windows[index].renewed_at_ms = now;
-                true
-            }
-            _ => false,
         }
     }
 
@@ -795,11 +833,13 @@ where
 /// then lock again: a window closed meanwhile is `window_unknown`, a grant
 /// replaced or released meanwhile `scoped_read_unavailable`.
 pub(super) async fn read_unlocked<F, Fut>(
-    plane: &Mutex<WindowPlane>,
+    plane: &Arc<Mutex<WindowPlane>>,
     id: &Incarnation,
     lease: &WindowLease,
+    cancellation: &CancellationToken,
+    remaining: impl FnOnce() -> Duration,
     check: F,
-) -> (Result<ReadGrant, String>, Dropped)
+) -> (Result<Arc<ReadGrant>, String>, Dropped)
 where
     F: FnOnce(WindowScopeSelection) -> Fut,
     Fut: Future<Output = CheckResult>,
@@ -809,17 +849,22 @@ where
         Ok(mut windows) => {
             let now = (windows.clock)();
             dropped.absorb(windows.sweep(now));
-            windows.read_attempt(id, lease, now)
+            windows.read_attempt(
+                Arc::downgrade(plane),
+                id,
+                lease,
+                now,
+                remaining(),
+                cancellation,
+            )
         }
         Err(_) => Err(WINDOW_PLANE_UNAVAILABLE.to_owned()),
     };
     let read = match read {
-        Ok(read) if read.grant.selection.project_ids.is_empty() => {
-            return (Err(SCOPE_UNAVAILABLE.into()), dropped);
-        }
         Ok(read) => read,
         Err(code) => return (Err(code), dropped),
     };
+    read.watch_cancellation();
     match check(read.grant.selection.clone()).await {
         Ok(checked) if checked == (read.grant.scope_identity, read.grant.catalog_revision) => {}
         _ => return (Err(SCOPE_UNAVAILABLE.into()), dropped),
@@ -833,6 +878,69 @@ where
         Err(_) => Err(WINDOW_PLANE_UNAVAILABLE.to_owned()),
     };
     (confirmed.map(|()| read), dropped)
+}
+
+impl ReadGrant {
+    /// Confirm the original lease and grant after the handler finishes.
+    pub(super) fn confirm_delivery(&self) -> Result<(), String> {
+        self.with_live(|| ())
+    }
+
+    /// Hold the Window owner across one nonblocking delivery effect.
+    pub(super) fn with_live<T>(&self, effect: impl FnOnce() -> T) -> Result<T, String> {
+        let plane = self.plane.upgrade().ok_or(WINDOW_UNKNOWN)?;
+        let windows = plane.lock().map_err(|_| WINDOW_PLANE_UNAVAILABLE)?;
+        windows.read_confirm(self, (windows.clock)())?;
+        Ok(effect())
+    }
+
+    fn finish(&self) {
+        self.end_hold();
+        self.finished.cancel();
+    }
+
+    fn end_hold(&self) {
+        let Some(plane) = self.plane.upgrade() else {
+            return;
+        };
+        let Ok(mut windows) = plane.lock() else {
+            return;
+        };
+        let now = (windows.clock)();
+        if let Some(window) = windows
+            .windows
+            .iter_mut()
+            .find(|w| w.id == self.window_id && w.grant_sequence == self.sequence)
+            && let Some(pos) = window
+                .active_reads
+                .iter()
+                .position(|until| Arc::ptr_eq(until, &self.until))
+        {
+            window.active_reads.swap_remove(pos);
+            window.renewed_at_ms = window.renewed_at_ms.max(now.min(*self.until));
+        }
+    }
+
+    /// Cancellation can precede settlement of already-submitted worker I/O.
+    /// The Window stops charging that time to its idle lease immediately.
+    fn watch_cancellation(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let finished = self.finished.clone();
+        let cancel = self.cancellation.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = finished.cancelled() => {}
+                _ = cancel.cancelled() => if let Some(read) = weak.upgrade() { read.finish() },
+            }
+        });
+    }
+}
+
+impl Drop for ReadGrant {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 /// The live window `id` owned by `lease`. Unknown, closed or expired →
@@ -885,7 +993,7 @@ fn compact_len(value: &serde_json::Value) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use airk_core::{service::ControlRequest, usage::ClientFamily};
     use serde_json::{Value, json};
@@ -1679,7 +1787,7 @@ mod tests {
         let clock = Arc::new(AtomicU64::new(0));
         let (_, _, mut plane) = registering_plane(&clock);
         let window = open(&mut plane, "a");
-        let plane = Mutex::new(plane);
+        let plane = Arc::new(Mutex::new(plane));
         let (reply, dropped) = grant_unlocked(
             &plane,
             &window.0,
@@ -1697,10 +1805,17 @@ mod tests {
             json!({"status": "window_scope_granted", "scope_identity": "77".repeat(32),
                 "catalog_revision": 12, "expires_at_ms": TTL_MS})
         );
-        let (read, _) = read_unlocked(&plane, &window.0, &window.1, |selection| {
-            assert!(plane.try_lock().is_ok(), "the read re-check runs unlocked");
-            checked(0x77)(selection)
-        })
+        let (read, _) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            |selection| {
+                assert!(plane.try_lock().is_ok(), "the read re-check runs unlocked");
+                checked(0x77)(selection)
+            },
+        )
         .await;
         assert_eq!(
             read.ok().unwrap().grant.scope_identity,
@@ -1713,7 +1828,7 @@ mod tests {
         let clock = Arc::new(AtomicU64::new(0));
         let (_, _, mut plane) = registering_plane(&clock);
         let window = open(&mut plane, "a");
-        let plane = Mutex::new(plane);
+        let plane = Arc::new(Mutex::new(plane));
         let close = ControlMethod::WindowClose {
             window_id: window.0,
             lease: window.1.clone(),
@@ -1747,17 +1862,24 @@ mod tests {
             window_id: reopened.0,
             lease: reopened.1.clone(),
         };
-        let (read, dropped) = read_unlocked(&plane, &reopened.0, &reopened.1, |selection| {
-            let (_, closed) = plane.lock().unwrap().dispatch(&close).unwrap();
-            assert_eq!(
-                closed.into_nonces(),
-                vec![identity.selection_ref.grant_nonce]
-            );
-            std::future::ready(Ok((
-                identity.scope_identity,
-                selection.expected_catalog_revision,
-            )))
-        })
+        let (read, dropped) = read_unlocked(
+            &plane,
+            &reopened.0,
+            &reopened.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            |selection| {
+                let (_, closed) = plane.lock().unwrap().dispatch(&close).unwrap();
+                assert_eq!(
+                    closed.into_nonces(),
+                    vec![identity.selection_ref.grant_nonce]
+                );
+                std::future::ready(Ok((
+                    identity.scope_identity,
+                    selection.expected_catalog_revision,
+                )))
+            },
+        )
         .await;
         assert_eq!(read.err().unwrap(), WINDOW_UNKNOWN);
         assert!(dropped.into_nonces().is_empty());
@@ -1768,7 +1890,7 @@ mod tests {
         let clock = Arc::new(AtomicU64::new(0));
         let (_, _, mut plane) = registering_plane(&clock);
         let window = open(&mut plane, "a");
-        let plane = Mutex::new(plane);
+        let plane = Arc::new(Mutex::new(plane));
         // W4 racing W4: the one that stored under the lock first wins.
         let (reply, dropped) = grant_unlocked(
             &plane,
@@ -1792,16 +1914,23 @@ mod tests {
         let winner = plane.lock().unwrap().scope(&window.0, &window.1).unwrap();
         assert_eq!(winner.scope_identity, Sha256Digest::from_bytes([0x5c; 32]));
         // A read racing a re-grant.
-        let (read, _) = read_unlocked(&plane, &window.0, &window.1, |selection| {
-            assert_eq!(
-                grant(&mut plane.lock().unwrap(), &window, INDEX)["status"],
-                "window_scope_granted"
-            );
-            std::future::ready(Ok((
-                winner.scope_identity,
-                selection.expected_catalog_revision,
-            )))
-        })
+        let (read, _) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            |selection| {
+                assert_eq!(
+                    grant(&mut plane.lock().unwrap(), &window, INDEX)["status"],
+                    "window_scope_granted"
+                );
+                std::future::ready(Ok((
+                    winner.scope_identity,
+                    selection.expected_catalog_revision,
+                )))
+            },
+        )
         .await;
         assert_eq!(read.err().unwrap(), "scoped_read_unavailable");
     }
@@ -1823,10 +1952,15 @@ mod tests {
             dispatched(&mut plane, method).0["status"],
             "window_scope_granted"
         );
-        let plane = Mutex::new(plane);
-        let (read, _) = read_unlocked(&plane, &window.0, &window.1, |_| -> std::future::Ready<_> {
-            panic!("no check without a project")
-        })
+        let plane = Arc::new(Mutex::new(plane));
+        let (read, _) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            |_| -> std::future::Ready<_> { panic!("no check without a project") },
+        )
         .await;
         assert_eq!(read.err().unwrap(), "scoped_read_unavailable");
         assert_eq!(
@@ -1834,15 +1968,36 @@ mod tests {
             "window_scope_granted"
         );
         // Any other identity or revision (a catalog change) refuses.
-        let (read, _) = read_unlocked(&plane, &window.0, &window.1, checked(0x77)).await;
+        let (read, _) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            checked(0x77),
+        )
+        .await;
         assert_eq!(read.err().unwrap(), "scoped_read_unavailable");
-        let (read, _) = read_unlocked(&plane, &window.0, &window.1, |_| {
-            std::future::ready(Err("scoped_read_unavailable".to_owned()))
-        })
+        let (read, _) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            |_| std::future::ready(Err("scoped_read_unavailable".to_owned())),
+        )
         .await;
         assert_eq!(read.err().unwrap(), "scoped_read_unavailable");
         let other = (window.0, WindowLease::from_bytes([0x33; 32]));
-        let (read, _) = read_unlocked(&plane, &other.0, &other.1, checked(0x5d)).await;
+        let (read, _) = read_unlocked(
+            &plane,
+            &other.0,
+            &other.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            checked(0x5d),
+        )
+        .await;
         assert_eq!(read.err().unwrap(), WINDOW_LEASE_INVALID);
     }
 
@@ -1854,35 +2009,207 @@ mod tests {
         grant(&mut plane, &window, INDEX);
         let held = nonce(&plane, &window);
         clock.store(TTL_MS, Ordering::SeqCst);
-        let plane = Mutex::new(plane);
-        let (read, dropped) = read_unlocked(&plane, &window.0, &window.1, checked(0x5c)).await;
+        let plane = Arc::new(Mutex::new(plane));
+        let (read, dropped) = read_unlocked(
+            &plane,
+            &window.0,
+            &window.1,
+            &CancellationToken::new(),
+            || Duration::from_secs(60),
+            checked(0x5c),
+        )
+        .await;
         assert_eq!(read.err().unwrap(), WINDOW_UNKNOWN);
         assert_eq!(dropped.into_nonces(), vec![held]);
     }
 
-    #[tokio::test]
-    async fn a_successful_read_renews_the_window_unless_its_grant_changed() {
-        let clock = Arc::new(AtomicU64::new(0));
-        let (_, _, mut plane) = registering_plane(&clock);
-        let window = open(&mut plane, "a");
+    pub(in crate::service_runtime) fn granted_window(
+        clock: &Arc<AtomicU64>,
+    ) -> (Arc<Mutex<WindowPlane>>, (Incarnation, WindowLease)) {
+        let (_, _, mut plane) = registering_plane(clock);
+        let window = open(&mut plane, "long read");
         grant(&mut plane, &window, INDEX);
-        let plane = Mutex::new(plane);
-        clock.store(TTL_MS - 1, Ordering::SeqCst);
-        let (read, _) = read_unlocked(&plane, &window.0, &window.1, checked(0x5c)).await;
-        let read = read.ok().unwrap();
-        assert!(plane.lock().unwrap().renew_after_read(&read));
-        clock.store(2 * TTL_MS - 2, Ordering::SeqCst);
-        assert_eq!(
-            renew(&mut plane.lock().unwrap(), window.clone())["status"],
-            "window_renewed",
-            "the read renewed the window (U99 Q5)"
-        );
-        let release = ControlMethod::WindowScopeRelease {
-            window_id: window.0,
-            lease: window.1.clone(),
-        };
-        let _ = plane.lock().unwrap().dispatch(&release);
-        assert!(!plane.lock().unwrap().renew_after_read(&read));
+        (Arc::new(Mutex::new(plane)), window)
+    }
+
+    pub(in crate::service_runtime) async fn admit(
+        plane: &Arc<Mutex<WindowPlane>>,
+        window: &(Incarnation, WindowLease),
+        deadline_in_ms: u64,
+        cancellation: &CancellationToken,
+    ) -> Arc<ReadGrant> {
+        let (read, dropped) = read_unlocked(
+            plane,
+            &window.0,
+            &window.1,
+            cancellation,
+            || Duration::from_millis(deadline_in_ms),
+            checked(0x5c),
+        )
+        .await;
+        assert!(dropped.into_nonces().is_empty());
+        read.unwrap()
+    }
+
+    fn idle_at(
+        plane: &Mutex<WindowPlane>,
+        window: &(Incarnation, WindowLease),
+    ) -> Result<(), String> {
+        let plane = plane.lock().unwrap();
+        locate(&plane.windows, &window.0, &window.1, (plane.clock)()).map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn concurrent_reads_pause_idle_expiry_and_the_last_completion_restarts_the_full_ttl() {
+        let clock = Arc::new(AtomicU64::new(0));
+        let (plane, window) = granted_window(&clock);
+        let token = CancellationToken::new();
+        let first = admit(&plane, &window, 90_000, &token).await;
+        clock.store(25_000, Ordering::SeqCst);
+        let second = admit(&plane, &window, 120_000, &token).await;
+        clock.store(45_000, Ordering::SeqCst);
+        first.confirm_delivery().unwrap();
+        drop(first);
+        clock.store(100_000, Ordering::SeqCst);
+        second.confirm_delivery().unwrap();
+        drop(second);
+        clock.store(129_999, Ordering::SeqCst);
+        idle_at(&plane, &window).unwrap();
+        clock.store(130_000, Ordering::SeqCst);
+        assert_eq!(idle_at(&plane, &window).unwrap_err(), WINDOW_UNKNOWN);
+    }
+
+    #[tokio::test]
+    async fn late_settlement_cannot_extend_a_read_past_its_original_deadline() {
+        let clock = Arc::new(AtomicU64::new(0));
+        let (plane, window) = granted_window(&clock);
+        let read = admit(&plane, &window, 45_000, &CancellationToken::new()).await;
+        clock.store(44_999, Ordering::SeqCst);
+        read.confirm_delivery().unwrap();
+        clock.store(45_000, Ordering::SeqCst);
+        assert_eq!(read.confirm_delivery().unwrap_err(), SCOPE_UNAVAILABLE);
+        clock.store(74_999, Ordering::SeqCst);
+        drop(read);
+        idle_at(&plane, &window).unwrap();
+        clock.store(75_000, Ordering::SeqCst);
+        assert_eq!(idle_at(&plane, &window).unwrap_err(), WINDOW_UNKNOWN);
+    }
+
+    #[tokio::test]
+    async fn cancellation_releases_the_hold_while_worker_settlement_is_outstanding() {
+        let clock = Arc::new(AtomicU64::new(0));
+        let (plane, window) = granted_window(&clock);
+        let token = CancellationToken::new();
+        let read = admit(&plane, &window, 120_000, &token).await;
+        clock.store(35_000, Ordering::SeqCst);
+        token.cancel();
+        assert_eq!(read.confirm_delivery().unwrap_err(), SCOPE_UNAVAILABLE);
+        read.finished.cancelled().await;
+        clock.store(64_999, Ordering::SeqCst);
+        idle_at(&plane, &window).unwrap();
+        clock.store(65_000, Ordering::SeqCst);
+        assert_eq!(idle_at(&plane, &window).unwrap_err(), WINDOW_UNKNOWN);
+        drop(read);
+    }
+
+    #[tokio::test]
+    async fn close_release_and_regrant_refuse_an_in_flight_original_at_delivery() {
+        for action in ["close", "release", "regrant"] {
+            let clock = Arc::new(AtomicU64::new(0));
+            let (plane, window) = granted_window(&clock);
+            let read = admit(&plane, &window, 120_000, &CancellationToken::new()).await;
+            clock.store(60_000, Ordering::SeqCst);
+            read.confirm_delivery().unwrap();
+            let method = match action {
+                "close" => ControlMethod::WindowClose {
+                    window_id: window.0,
+                    lease: window.1.clone(),
+                },
+                "release" => ControlMethod::WindowScopeRelease {
+                    window_id: window.0,
+                    lease: window.1.clone(),
+                },
+                _ => ControlMethod::WindowScopeGrant {
+                    window_id: window.0,
+                    lease: window.1.clone(),
+                    selection: selection(INDEX),
+                },
+            };
+            let (_, dropped) = plane.lock().unwrap().dispatch(&method).unwrap();
+            assert_eq!(
+                dropped.into_nonces(),
+                vec![read.grant.selection_ref.grant_nonce]
+            );
+            assert_eq!(
+                read.with_live(|| panic!("revoked read delivered original evidence"))
+                    .unwrap_err(),
+                if action == "close" {
+                    WINDOW_UNKNOWN
+                } else {
+                    SCOPE_UNAVAILABLE
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn original_window_result_is_replaced_by_a_typed_refusal_before_the_first_byte() {
+        use airk_mcp::read_attempt::ReadAttemptContext;
+        use std::time::Instant;
+        for close in [false, true] {
+            let clock = Arc::new(AtomicU64::new(0));
+            let (plane, window) = granted_window(&clock);
+            let ctx = ReadAttemptContext::new(
+                Instant::now() + Duration::from_secs(60),
+                Default::default(),
+            );
+            let read = admit(&plane, &window, 60_000, ctx.cancellation()).await;
+            let method = if close {
+                ControlMethod::WindowClose {
+                    window_id: window.0,
+                    lease: window.1.clone(),
+                }
+            } else {
+                ControlMethod::WindowScopeRelease {
+                    window_id: window.0,
+                    lease: window.1.clone(),
+                }
+            };
+            clock.store(30_001, Ordering::SeqCst);
+            read.confirm_delivery().unwrap();
+            let (_, revoked) = plane.lock().unwrap().dispatch(&method).unwrap();
+            assert_eq!(
+                revoked.into_nonces(),
+                vec![read.grant.selection_ref.grant_nonce]
+            );
+            let result = ControlResponse::ToolResult {
+                result: json!({"original_evidence": 12345}),
+            };
+            let (mut writer, mut reader) = tokio::io::duplex(1024);
+            super::super::policy_writer::write_response(
+                &mut writer,
+                &ctx,
+                Some(&read),
+                &result,
+                1024,
+            )
+            .await
+            .unwrap();
+            drop(writer);
+            let actual: ControlResponse =
+                airk_ipc::endpoint::read_message(&mut reader, Duration::from_secs(5))
+                    .await
+                    .unwrap()
+                    .expect("one refusal frame");
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                failure(if close {
+                    WINDOW_UNKNOWN
+                } else {
+                    SCOPE_UNAVAILABLE
+                })
+            );
+        }
     }
 
     #[test]

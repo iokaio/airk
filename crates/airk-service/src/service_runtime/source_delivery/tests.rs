@@ -37,6 +37,7 @@ async fn actual_outer_write_checks_live_nonce_even_when_native_generation_did_no
     let writing = tokio::spawn(async move {
         let mut writer = crate::service_runtime::policy_writer::PolicyWriter {
             inner: &mut raw,
+            window: None,
             context: &context,
         };
         airk_ipc::endpoint::write_message(
@@ -99,6 +100,7 @@ async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result
         let writing = tokio::spawn(async move {
             let mut writer = crate::service_runtime::policy_writer::PolicyWriter {
                 inner: &mut raw,
+                window: None,
                 context: &context,
             };
             airk_ipc::endpoint::write_message(&mut writer, &original_result, Duration::from_secs(5))
@@ -147,5 +149,69 @@ async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result
                 .any(|bytes| bytes == b"complete original source evidence")
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn held_window_discloses_source_policy_refusal_before_the_first_byte() -> Result<()> {
+    use crate::service_runtime::window_plane::tests::{admit, granted_window};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let clock = Arc::new(AtomicU64::new(0));
+    let (plane, window) = granted_window(&clock);
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default());
+    let read = admit(&plane, &window, 90_000, context.cancellation()).await;
+    let selection = read.grant.selection_ref;
+    let namespace = read.grant.selection.namespace;
+    let gate = NativeCatalogAdmission::new(
+        selection.service_instance,
+        namespace,
+        selection.catalog_revision,
+        1,
+    )?;
+    gate.register_selection(&selection)?;
+    let issue = gate.begin_issue(namespace, selection.catalog_revision)?;
+    context.retain_source_delivery_guard(Arc::new(SourceDelivery {
+        gate: gate.clone(),
+        issue,
+        selection: Some(selection),
+        identity: selection.scope_identity,
+    }))?;
+    clock.store(40_000, Ordering::SeqCst);
+    read.confirm_delivery().unwrap();
+    let request = airk_core::catalog_management::CatalogRequest {
+        caller: Incarnation::from_bytes([38; 16]),
+        key: airk_core::service::RequestKey {
+            namespace,
+            epoch: 1,
+            nonce: Incarnation::from_bytes([39; 16]),
+        },
+        expected_catalog_revision: selection.catalog_revision,
+        operation: airk_core::catalog_management::CatalogOperation::DeleteProject {
+            id: read.grant.selection.project_ids[0],
+            expected_definition_revision: CatalogRevision::INITIAL,
+            expected_scope_revision: CatalogRevision::INITIAL,
+            expected_defaults_revision: CatalogRevision::INITIAL,
+        },
+    };
+    gate.close_request_admission(&request)?;
+    let (mut writer, mut reader) = tokio::io::duplex(1024);
+    let evidence = ControlResponse::ToolResult {
+        result: serde_json::json!({"secret_source":"original"}),
+    };
+    crate::service_runtime::policy_writer::write_response(
+        &mut writer,
+        &context,
+        Some(&read),
+        &evidence,
+        1024,
+    )
+    .await?;
+    drop(writer);
+    let actual: ControlResponse =
+        airk_ipc::endpoint::read_message(&mut reader, Duration::from_secs(5))
+            .await?
+            .context("missing refusal frame")?;
+    assert!(matches!(actual, ControlResponse::Failure {code} if code == "scoped_read_unavailable"));
     Ok(())
 }

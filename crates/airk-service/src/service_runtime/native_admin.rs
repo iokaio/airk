@@ -71,8 +71,10 @@ fn dispatch(state: Arc<State>) -> airk_https::admin_plane::NativeDispatch {
                 return Ok(failure(code));
             }
             let budget = method.response_frame_budget();
+            let mut window_read = None;
             let (response, shutdown) =
-                canonical_control(state.clone(), method, Some(check), None).await?;
+                canonical_control(state.clone(), method, Some(check), None, &mut window_read)
+                    .await?;
             // As on the pipe, accepted lifecycle effects outlive reply delivery.
             if shutdown {
                 state.shutdown.notify_one();

@@ -335,7 +335,15 @@ For each M3 call:
    - A2: `admin_scope_not_granted`. On the pipe, `ToolSelection::Admin` stays
      `admin_scope_not_granted` (`tools_call.rs:99`).
 
-   Expiry is swept first (§3.3).
+   Expiry is swept first (§3.3). For W4, admission takes a hold on the
+   original Window and grant generation before the unlocked catalog check.
+   Each admitted request pauses the idle clock through delivery, bounded by
+   its original deadline and cancellation. After the last hold ends the
+   Window has a full 30 seconds of idle lifetime. Closing, releasing or
+   replacing the grant still revokes the original read. The service checks
+   that generation and the source-policy fences before returning evidence.
+   Client W2 renewals remain independent of outstanding reads.
+   [Decision 89](../Workbench-v2/combined-read-rework.md)
 2. Run `scope_grant::check(selection)` outside every lock. The result must
    equal the stored `(scope_identity, catalog_revision)` exactly. `decide`
    requires the selection's exact revision, so any of these refuses with
@@ -875,8 +883,9 @@ Tests:
    selection grant (exact-revision rule), so the extension or admin page must
    re-select. Should an automatic re-select on `scoped_read_unavailable` be
    specified for the session (I2), or stay a user action?
-5. **Decided (U99): a W4 read renews the window.** **Lease renewal.** Should a read under a W4 grant renew the window, as a
-   successful W4 does (ledger 3f.2 reading), or should only W2 renew?
+5. **Lease renewal.** U99 established renewal on a successful W4 read.
+   Decision 89 specifies the bounded in-flight hold and the start of the
+   next idle period in §3.2.
 
 ## 7. Unverified items carried forward
 
