@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the catalog definitions and membership predicates for a selected or open scope.
 use super::*;
+use airk_catalog_control::catalog_authority::CatalogReadPlan;
 
 /// Each read project's current non-empty membership of the authority's
 /// index, in the shape the shared resolver reads a reviewed grant's frozen
@@ -36,63 +37,6 @@ fn granted_memberships(authority: &SelectionReadAuthority) -> Result<Vec<Granted
         .collect()
 }
 
-/// The saved definitions of the resolved projects.
-fn project_details(
-    registry: &mut ServiceRegistry,
-    revision: CatalogRevision,
-    resolved: &ResolvedSelection,
-) -> Result<Vec<QueryProject>> {
-    let mut projects = Vec::new();
-    for id in &resolved.project_ids {
-        let Some(CatalogItem::Project(project)) = registry
-            .catalog_detail(&CatalogEntity::Project { id: *id }, Some(revision))?
-            .item
-        else {
-            return Err(ScopeReadRefused.into());
-        };
-        project.validate()?;
-        projects.push(project);
-    }
-    Ok(projects)
-}
-
-/// A member's index definition and the enabled sources its authority names.
-fn member_detail(
-    registry: &mut ServiceRegistry,
-    revision: CatalogRevision,
-    index_id: IndexId,
-    descriptors: &[SourceDescriptor],
-) -> Result<(IndexDefinition, Vec<CatalogSource>)> {
-    let Some(CatalogItem::Index(index)) = registry
-        .catalog_detail(&CatalogEntity::Index { id: index_id }, Some(revision))?
-        .item
-    else {
-        return Err(ScopeReadRefused.into());
-    };
-    let mut sources = Vec::new();
-    for descriptor in descriptors {
-        let Some(CatalogItem::Source(source)) = registry
-            .catalog_detail(
-                &CatalogEntity::Source {
-                    id: descriptor.source_root_id,
-                },
-                Some(revision),
-            )?
-            .item
-        else {
-            return Err(ScopeReadRefused.into());
-        };
-        ensure!(
-            source.index_id == index_id
-                && source.enabled
-                && source.canonical_path == descriptor.original_root,
-            ScopeReadRefused
-        );
-        sources.push(source);
-    }
-    Ok((index, sources))
-}
-
 /// The selection snapshot (§3.6), read at exactly the selection's catalog
 /// revision, never rolled forward. Every selected index is first built over
 /// all selected projects, so an index without a non-empty membership refuses
@@ -106,7 +50,27 @@ pub(super) fn read_selection_snapshot(
     selected: &QuerySelection,
     require_whole_corpus: bool,
 ) -> Result<Snapshot<SelectionReadAuthority, SelectionRequest>> {
-    use airk_catalog_control::catalog_authority;
+    read_selection_snapshot_with(
+        root,
+        selection_ref,
+        window,
+        selected,
+        require_whole_corpus,
+        |plan, request| plan.observe_window_member(request),
+    )
+}
+
+pub(super) fn read_selection_snapshot_with(
+    root: &Path,
+    selection_ref: &SelectionScopeRef,
+    window: &WindowScopeSelection,
+    selected: &QuerySelection,
+    require_whole_corpus: bool,
+    mut observe_member: impl for<'plan> FnMut(
+        &'plan mut CatalogReadPlan<'_>,
+        &SelectionRequest,
+    ) -> Result<&'plan SelectionReadAuthority>,
+) -> Result<Snapshot<SelectionReadAuthority, SelectionRequest>> {
     selected.validate()?;
     let revision = selection_ref.catalog_revision;
     ensure!(
@@ -146,46 +110,23 @@ pub(super) fn read_selection_snapshot(
         },
         index_id,
     };
+    let mut plan = CatalogReadPlan::new(&mut registry, window.namespace, *selection_ref);
     let mut memberships = Vec::new();
     for index_id in &window.index_ids {
-        let authority = catalog_authority::build_selection_read_authority(
-            &mut registry,
-            &request(*index_id, window.project_ids.clone()),
-        )?;
-        memberships.extend(granted_memberships(&authority)?);
+        let parent = request(*index_id, window.project_ids.clone());
+        memberships.extend(granted_memberships(observe_member(&mut plan, &parent)?)?);
     }
-    let mut query = selected.clone();
-    query.project_ids.retain(|id| {
-        memberships
-            .iter()
-            .any(|membership| membership.membership.project_id == *id)
-    });
-    let resolved = query.resolve_selection(
-        &memberships,
-        ScopeSelectionObservation {
-            owner: selection_ref.owner,
-            scope_identity: selection_ref.scope_identity,
-            catalog_revision: revision,
-        },
-    )?;
-    let projects = project_details(&mut registry, state.revision, &resolved)?;
-    let mut members = Vec::new();
+    let resolved =
+        selected.resolve_observed_memberships(&memberships, selection_ref.observation())?;
+    let projects = plan.projects(&resolved.project_ids)?;
+    let mut members = Vec::with_capacity(resolved.members.len());
     for member in &resolved.members {
         let child = request(member.index_id, member.project_ids());
-        let authority = catalog_authority::build_selection_read_authority(&mut registry, &child)?;
+        let narrowed = plan.window_child(member.index_id, &child.window_selection.project_ids)?;
         if require_whole_corpus {
-            catalog_authority::require_whole_corpus(&mut registry, window.namespace, &authority)?;
+            plan.require_whole_corpus(narrowed.authority())?;
         }
-        ensure!(
-            authority.project_ids == member.project_ids(),
-            ScopeReadRefused
-        );
-        let (index, sources) = member_detail(
-            &mut registry,
-            state.revision,
-            member.index_id,
-            &authority.sources,
-        )?;
+        let (index, sources, authority) = narrowed.into_parts();
         members.push(Member {
             index,
             authority,
@@ -260,7 +201,6 @@ pub(super) fn read_open_snapshot(
     selected: &QuerySelection,
     require_whole_corpus: bool,
 ) -> Result<Snapshot<OpenMemberAuthority, OpenMemberRequest>> {
-    use airk_catalog_control::catalog_authority;
     ensure!(
         selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent,
         ScopeReadRefused
@@ -282,6 +222,7 @@ pub(super) fn read_open_snapshot(
             && state.revision == revision,
         ScopeReadRefused
     );
+    let mut plan = CatalogReadPlan::new(&mut registry, namespace, *selection_ref);
     let mut members = Vec::new();
     let mut bases = Vec::new();
     let mut memberships = Vec::new();
@@ -298,13 +239,10 @@ pub(super) fn read_open_snapshot(
                 },
                 index_id: *index_id,
             };
-            let authority =
-                catalog_authority::build_selection_read_authority(&mut registry, &child)?;
+            let (index, sources, authority) = plan.selection_member(&child)?.into_parts();
             if require_whole_corpus {
-                catalog_authority::require_whole_corpus(&mut registry, namespace, &authority)?;
+                plan.require_whole_corpus(&authority)?;
             }
-            let (index, sources) =
-                member_detail(&mut registry, revision, *index_id, &authority.sources)?;
             memberships.extend(granted_memberships(&authority)?);
             members.push(Member {
                 index,
@@ -319,9 +257,7 @@ pub(super) fn read_open_snapshot(
             namespace,
             index_id: *index_id,
         };
-        let authority = catalog_authority::build_open_read_authority(&mut registry, &child)?;
-        let (index, sources) =
-            member_detail(&mut registry, state.revision, *index_id, &authority.sources)?;
+        let (index, sources, authority) = plan.direct_member(&child)?.into_parts();
         bases.push((
             *index_id,
             authority
@@ -337,42 +273,9 @@ pub(super) fn read_open_snapshot(
             selection: OpenMemberRequest::Direct(child),
         });
     }
-    let mut resolved = ResolvedSelection {
-        project_ids: Vec::new(),
-        members: Vec::new(),
-        selection: selection_ref.observation(),
-        member_availability: selected.member_availability,
-    };
-    if !bases.is_empty() {
-        resolved = QuerySelection {
-            project_ids: Vec::new(),
-            index_ids: Some(bases.iter().map(|(id, _)| *id).collect()),
-            member_availability: selected.member_availability,
-        }
-        .resolve_open(&bases, selection_ref.observation())?;
-    }
-    if !memberships.is_empty() {
-        let query = QuerySelection {
-            project_ids: selected
-                .project_ids
-                .iter()
-                .copied()
-                .filter(|id| {
-                    memberships
-                        .iter()
-                        .any(|row| row.membership.project_id == *id)
-                })
-                .collect(),
-            index_ids: None,
-            member_availability: selected.member_availability,
-        };
-        let scoped = query.resolve_selection(&memberships, selection_ref.observation())?;
-        resolved.project_ids = scoped.project_ids;
-        resolved.members.extend(scoped.members);
-        resolved.members.sort_by_key(|member| member.index_id);
-    }
-    resolved.validate()?;
-    let projects = project_details(&mut registry, revision, &resolved)?;
+    let resolved =
+        selected.resolve_open_members(&bases, &memberships, selection_ref.observation())?;
+    let projects = plan.projects(&resolved.project_ids)?;
     members.sort_by_key(|member| member.index.id);
     ensure!(
         registry.catalog_state()?.as_ref() == Some(&state)

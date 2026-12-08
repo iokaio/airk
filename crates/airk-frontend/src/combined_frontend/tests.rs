@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use airk_core::catalog_management::{CatalogEntity, CatalogItem};
 use airk_core::{identity::Incarnation, index_catalog::QueryProjectId};
 
 fn exact_body_bytes(bytes: usize) -> Value {
@@ -1070,8 +1071,22 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         index_ids: None,
         member_availability: MemberAvailability::Report,
     };
-    let windowed =
-        read_selection_snapshot(&control, &window_ref, &window, &project_selection, false)?;
+    let mut observations = Vec::new();
+    let windowed = snapshot::read_selection_snapshot_with(
+        &control,
+        &window_ref,
+        &window,
+        &project_selection,
+        false,
+        |plan, request| {
+            observations.push(request.index_id);
+            plan.observe_window_member(request)
+        },
+    )?;
+    assert_eq!(
+        observations, window.index_ids,
+        "each original index is observed once"
+    );
     assert_eq!(
         windowed
             .members
@@ -1081,6 +1096,57 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         index_ids
     );
     assert_ne!(windowed.identity, open.identity);
+    let alpha = windowed
+        .members
+        .iter()
+        .find(|m| m.index.name == "alpha")
+        .context("fixture alpha")?
+        .index
+        .id;
+    let alpha_project = QueryProjectId::from_identity(Incarnation::from_bytes([60; 16]));
+    let narrowed = QuerySelection {
+        index_ids: Some(vec![alpha]),
+        ..project_selection.clone()
+    };
+    let selected = read_selection_snapshot(&control, &window_ref, &window, &narrowed, false)?;
+    assert_eq!(selected.members.len(), 1);
+    assert_eq!(selected.members[0].authority.project_ids, [alpha_project]);
+    assert_eq!(selected.resolved.project_ids, project_selection.project_ids);
+    let incomplete = WindowScopeSelection {
+        project_ids: vec![alpha_project],
+        ..window.clone()
+    };
+    let alpha_only = QuerySelection {
+        project_ids: vec![alpha_project],
+        ..narrowed.clone()
+    };
+    assert!(
+        read_selection_snapshot(&control, &window_ref, &incomplete, &alpha_only, false)
+            .err()
+            .context("ungranted original beta must refuse even when only alpha is requested")?
+            .is::<ScopeReadRefused>()
+    );
+
+    let admin = |nonce, query: &QuerySelection| {
+        let reference = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            grant_nonce: Incarnation::from_bytes([nonce; 16]),
+            ..window_ref
+        };
+        read_selection_snapshot(&control, &reference, &window, query, false)
+    };
+    let one = admin(91, &narrowed)?;
+    let two = admin(92, &narrowed)?;
+    assert_ne!(one.identity, two.identity);
+    assert_ne!(
+        one.members[0].authority.fingerprint()?,
+        two.members[0].authority.fingerprint()?
+    );
+    assert_eq!(one.cursor_identity, two.cursor_identity);
+    assert_ne!(
+        one.cursor_identity,
+        admin(93, &project_selection)?.cursor_identity
+    );
     // Continuations are bound to the snapshot identity.
     let args = json!({"limit":4}).as_object().unwrap().clone();
     let token = |identity: Sha256Digest| -> Result<String> {

@@ -170,6 +170,8 @@ binding.
 
 ## Native read path
 
+Catalog control resolves membership once per index in each snapshot. Window and Admin children narrow the observed Project rows, while an explicit Open index uses its enabled roots. A separate live check guards worker admission and final delivery. [Request plan and verification](Workbench-v2/combined-read-phase-3.md)
+
 | Caller or operation | Native owner |
 | --- | --- |
 | CLI and MCP reads, Workbench reads, and reads under an Admin selection | The service admits the caller and selects the open or Window/Admin backend. Both use the same combined invocation. [Service admission](../crates/airk-service/src/service_runtime/tools_call.rs) · [Invocation](../crates/airk-frontend/src/combined_frontend/invocation.rs) |

@@ -9,17 +9,14 @@
 //! steps differ; fan-out, budgets, composition, continuations, verification
 //! and failure shapes are shared.
 use airk_core::{
-    catalog_management::{CatalogEntity, CatalogItem, CatalogSource},
+    catalog_management::CatalogSource,
     combined_reads::{MemberAvailability, QuerySelection, ResolvedSelection, SharedBudgets},
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{
         CatalogRevision, GrantedMembership, IndexDefinition, IndexId, Membership, QueryProject,
         QueryProjectId,
     },
-    scoped_reads::{
-        ScopeReadRefused, ScopeSelectionObservation, SelectionOwnerKind, SelectionScopeRef,
-        SourceDescriptor,
-    },
+    scoped_reads::{ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef},
     service::{CombinedDeliveryReceipt, WindowScopeSelection},
 };
 use airk_kernel::scoped_reads::{OpenReadAuthority, SelectionReadAuthority};

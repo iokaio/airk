@@ -185,6 +185,87 @@ impl QuerySelection {
         Ok(resolved)
     }
 
+    /// Resolve the admitted Open roster. Direct indexes have whole-source scope, while
+    /// membership-backed indexes retain the precise Project rows used for attribution.
+    pub fn resolve_open_members(
+        &self,
+        direct: &[(IndexId, Vec<SourceRootId>)],
+        memberships: &[GrantedMembership],
+        selection: crate::scoped_reads::ScopeSelectionObservation,
+    ) -> Result<ResolvedSelection> {
+        use crate::scoped_reads::SelectionOwnerKind;
+        ensure!(
+            selection.owner == SelectionOwnerKind::Agent,
+            "expected an agent selection"
+        );
+        if self.project_ids.is_empty() {
+            ensure!(
+                memberships.is_empty(),
+                "unexpected membership in direct selection"
+            );
+            return self.resolve_open(direct, selection);
+        }
+        self.validate()?;
+        let direct_ids: Vec<_> = direct.iter().map(|(id, _)| *id).collect();
+        let mut members = if direct.is_empty() {
+            Vec::new()
+        } else {
+            Self {
+                project_ids: Vec::new(),
+                index_ids: Some(direct_ids),
+                member_availability: self.member_availability,
+            }
+            .resolve_open(direct, selection)?
+            .members
+        };
+        let mut projects = Vec::new();
+        if !memberships.is_empty() {
+            let query = Self {
+                index_ids: None,
+                ..self.clone()
+            };
+            let scoped = query.resolve_observed_memberships(memberships, selection)?;
+            projects = scoped.project_ids;
+            members.extend(scoped.members);
+        }
+        members.sort_by_key(|member| member.index_id);
+        let resolved = ResolvedSelection {
+            project_ids: projects,
+            members,
+            selection,
+            member_availability: self.member_availability,
+        };
+        resolved.validate()?;
+        if let Some(requested) = &self.index_ids {
+            ensure!(
+                requested.len() == resolved.members.len()
+                    && requested.iter().all(|id| resolved.member(*id).is_some()),
+                "open members differ from the named indexes"
+            );
+        }
+        Ok(resolved)
+    }
+
+    /// A granted Project with no nonempty membership in the observed roster contributes nothing.
+    pub fn resolve_observed_memberships(
+        &self,
+        memberships: &[GrantedMembership],
+        selection: crate::scoped_reads::ScopeSelectionObservation,
+    ) -> Result<ResolvedSelection> {
+        self.validate()?;
+        ensure!(
+            memberships.len() <= MAX_SELECTION * MAX_SELECTION,
+            "selection membership capacity exceeded"
+        );
+        let mut query = self.clone();
+        query.project_ids.retain(|id| {
+            memberships
+                .iter()
+                .any(|row| row.membership.project_id == *id)
+        });
+        query.resolve_selection(memberships, selection)
+    }
+
     pub fn resolve_selection(
         &self,
         memberships: &[GrantedMembership],

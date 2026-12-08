@@ -38,7 +38,10 @@ A direct member has an empty membership list and a whole-source atom for
 each enabled source. A ranked origin from an agent-owned result may carry
 Project attribution when the read uses memberships. Materialization checks
 those Project IDs against the selected roster. A direct origin carries no
-Project IDs. The selection identity includes the effective scope.
+Project IDs. The selection identity includes the effective scope. Core compiles the
+observed direct and membership-backed rows into one roster in Index ID order.
+The same index appearing in both groups refuses. A nested subtree can retain
+several contributing Project IDs even when a single ancestor represents their union.
 
 ## Workbench agent-code evidence
 

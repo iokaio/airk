@@ -295,6 +295,76 @@ fn shared_index_is_executed_once_with_precise_selected_membership_attribution() 
 }
 
 #[test]
+fn open_roster_preserves_nested_set_attribution_and_direct_member_scope() -> Result<()> {
+    let agent = crate::scoped_reads::ScopeSelectionObservation {
+        owner: crate::scoped_reads::SelectionOwnerKind::Agent,
+        ..window()
+    };
+    let rows = [
+        member(3, 1, "src/api/v1"),
+        member(1, 1, "src/api"),
+        member(2, 1, "docs"),
+        member(1, 2, "public"),
+    ];
+    let named = selection(
+        vec![project(3), project(1), project(2)],
+        Some(vec![index(2), index(1)]),
+    );
+    let all = named.resolve_open_members(&[], &rows, agent)?;
+    assert_eq!(all.project_ids, [project(1), project(2), project(3)]);
+    let a = &all.members[0];
+    assert_eq!(a.index_id, index(1));
+    assert_eq!(
+        a.scope,
+        vec![
+            atom("docs", PathScope::Subtree),
+            atom("src/api", PathScope::Subtree)
+        ]
+    );
+    assert_eq!(
+        a.projects_for(root(1), "src/api/v1/file.rs")?,
+        [project(1), project(3)]
+    );
+    assert_eq!(a.projects_for(root(1), "docs/a.md")?, [project(2)]);
+    assert!(a.projects_for(root(1), "private/x")?.is_empty());
+    let b = &all.members[1];
+    assert_eq!((b.index_id, b.project_ids()), (index(2), vec![project(1)]));
+    assert_eq!(b.scope, vec![atom("public", PathScope::Subtree)]);
+
+    let direct = [(index(1), vec![root(1)])];
+    let mixed = named.resolve_open_members(&direct, &rows[3..], agent)?;
+    assert_eq!(mixed.project_ids, [project(1)]);
+    assert_eq!(mixed.members[0].scope, [atom("", PathScope::Subtree)]);
+    assert!(mixed.members[0].memberships.is_empty());
+    assert_eq!(&mixed.members[1], b);
+    let one = selection(vec![project(1)], Some(vec![index(2)]));
+    assert_eq!(
+        one.resolve_open_members(&[], &rows[3..], agent)?.members,
+        std::slice::from_ref(b)
+    );
+    let bare = selection(vec![], Some(vec![index(1)]));
+    assert_eq!(
+        bare.resolve_open_members(&direct, &[], agent)?.members,
+        [mixed.members[0].clone()]
+    );
+    assert!(
+        named.resolve_open_members(&direct, &rows, agent).is_err(),
+        "direct and restricted evidence for the same index"
+    );
+    assert!(
+        named.resolve_open_members(&[], &rows[3..], agent).is_err(),
+        "missing named index"
+    );
+    assert!(
+        named
+            .resolve_open_members(&direct, &rows[3..], window())
+            .is_err(),
+        "foreign owner"
+    );
+    Ok(())
+}
+
+#[test]
 fn explicit_subset_does_not_import_project_defaults_or_unselected_members() -> Result<()> {
     let snapshot = frozen(vec![
         member(1, 1, "one"),

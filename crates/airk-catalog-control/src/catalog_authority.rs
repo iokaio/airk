@@ -7,7 +7,7 @@ use airk_core::{
     identity::Incarnation,
     index_catalog::{
         IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, Membership, PathScope,
-        QueryProject, SourceImportState, unique_bounded,
+        QueryProject, QueryProjectId, SourceImportState, unique_bounded,
     },
     scoped_reads::{ScopeReadRefused, SelectionScopeRef, SourceDescriptor},
     service::WindowScopeSelection,
@@ -15,7 +15,7 @@ use airk_core::{
 use airk_kernel::scoped_reads::{OpenReadAuthority, SelectionReadAuthority};
 use airk_store::service::registry::{ServiceRegistry, catalog};
 use anyhow::{Result, ensure};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One index of an in-memory W4/A2 selection grant, as the owning plane
 /// resolved it (selection authority spec §3.2 step 4). Carried only on the
@@ -52,72 +52,251 @@ pub fn build_selection_read_authority(
     registry: &mut ServiceRegistry,
     request: &SelectionConnectRequest,
 ) -> Result<SelectionReadAuthority> {
-    request.validate()?;
-    let namespace = request.window_selection.namespace;
-    let revision = request.selection_ref.catalog_revision;
-    let state = registry.catalog_state()?.ok_or(ScopeReadRefused)?;
-    let capabilities = catalog::capabilities();
-    ensure!(
-        state.activated
-            && state.namespace == namespace
-            && state.revision == revision
-            && state.authority_contract == 1
-            && state.policy_contract
-                <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
-            && capabilities.supports(state.schema, 1, state.policy_contract),
-        ScopeReadRefused
-    );
-    let detail = |registry: &mut ServiceRegistry, entity| -> Result<Option<CatalogItem>> {
-        let result = registry.catalog_detail(&entity, Some(revision))?;
+    Ok(CatalogReadPlan::new(
+        registry,
+        request.window_selection.namespace,
+        request.selection_ref,
+    )
+    .selection_member(request)?
+    .authority)
+}
+
+/// Catalog data used by one native admission. Worker issue and delivery retain their live gates.
+pub struct CatalogReadPlan<'a> {
+    registry: &'a mut ServiceRegistry,
+    namespace: Incarnation,
+    selection: SelectionScopeRef,
+    projects: BTreeMap<QueryProjectId, QueryProject>,
+    window: BTreeMap<IndexId, ObservedReadMember<SelectionReadAuthority>>,
+}
+
+/// The validated authority and the catalog descriptions of precisely its sources.
+pub struct ObservedReadMember<A> {
+    index: IndexDefinition,
+    sources: Vec<CatalogSource>,
+    authority: A,
+}
+
+impl<A> ObservedReadMember<A> {
+    pub fn authority(&self) -> &A {
+        &self.authority
+    }
+
+    pub fn into_parts(self) -> (IndexDefinition, Vec<CatalogSource>, A) {
+        (self.index, self.sources, self.authority)
+    }
+}
+
+impl<'a> CatalogReadPlan<'a> {
+    pub fn new(
+        registry: &'a mut ServiceRegistry,
+        namespace: Incarnation,
+        selection: SelectionScopeRef,
+    ) -> Self {
+        Self {
+            registry,
+            namespace,
+            selection,
+            projects: BTreeMap::new(),
+            window: BTreeMap::new(),
+        }
+    }
+
+    fn check_catalog(&self) -> Result<()> {
+        let state = self.registry.catalog_state()?.ok_or(ScopeReadRefused)?;
+        let capabilities = catalog::capabilities();
         ensure!(
-            result.namespace == namespace && result.revision == revision,
+            state.activated
+                && state.namespace == self.namespace
+                && state.revision == self.selection.catalog_revision
+                && state.authority_contract == 1
+                && state.policy_contract
+                    <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
+                && capabilities.supports(state.schema, 1, state.policy_contract),
+            ScopeReadRefused
+        );
+        Ok(())
+    }
+
+    fn detail(&mut self, entity: CatalogEntity) -> Result<Option<CatalogItem>> {
+        let result = self
+            .registry
+            .catalog_detail(&entity, Some(self.selection.catalog_revision))?;
+        ensure!(
+            result.namespace == self.namespace
+                && result.revision == self.selection.catalog_revision,
             ScopeReadRefused
         );
         Ok(result.item)
-    };
-    let Some(CatalogItem::Index(index)) = detail(
-        registry,
-        CatalogEntity::Index {
-            id: request.index_id,
-        },
-    )?
-    else {
-        return Err(ScopeReadRefused.into());
-    };
-    require_policy_ready(registry, &index)?;
-    let mut projects = Vec::new();
-    let mut memberships = Vec::new();
-    let mut source_ids = BTreeSet::new();
-    for id in &request.window_selection.project_ids {
-        let Some(CatalogItem::Project(project)) =
-            detail(registry, CatalogEntity::Project { id: *id })?
-        else {
+    }
+
+    fn index(&mut self, id: IndexId) -> Result<IndexDefinition> {
+        self.check_catalog()?;
+        let Some(CatalogItem::Index(index)) = self.detail(CatalogEntity::Index { id })? else {
             return Err(ScopeReadRefused.into());
         };
-        projects.push(project);
-        // A selected project without a membership of this index is not a
-        // read project of it (§3.2 step 3); the subset is checked below.
-        if let Some(CatalogItem::Membership(member)) = detail(
-            registry,
-            CatalogEntity::Membership {
-                project_id: *id,
-                index_id: request.index_id,
-            },
-        )? {
-            source_ids.extend(member.scope.iter().map(|atom| atom.source_root_id));
-            ensure!(source_ids.len() <= MAX_SOURCE_ROOTS, ScopeReadRefused);
-            memberships.push(member);
+        require_policy_ready(self.registry, &index)?;
+        Ok(index)
+    }
+
+    pub fn projects(&self, ids: &[QueryProjectId]) -> Result<Vec<QueryProject>> {
+        ids.iter()
+            .map(|id| {
+                self.projects
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| ScopeReadRefused.into())
+            })
+            .collect()
+    }
+
+    pub fn selection_member(
+        &mut self,
+        request: &SelectionConnectRequest,
+    ) -> Result<ObservedReadMember<SelectionReadAuthority>> {
+        request.validate()?;
+        ensure!(
+            request.selection_ref == self.selection
+                && request.window_selection.namespace == self.namespace,
+            ScopeReadRefused
+        );
+        let index = self.index(request.index_id)?;
+        let mut memberships = Vec::new();
+        let mut source_ids = BTreeSet::new();
+        let selected = &request.window_selection.project_ids;
+        for id in selected {
+            if !self.projects.contains_key(id) {
+                ensure!(self.projects.len() < MAX_SELECTION, ScopeReadRefused);
+                let Some(CatalogItem::Project(project)) =
+                    self.detail(CatalogEntity::Project { id: *id })?
+                else {
+                    return Err(ScopeReadRefused.into());
+                };
+                ensure!(project.id == *id, ScopeReadRefused);
+                self.projects.insert(*id, project);
+            }
+            if let Some(CatalogItem::Membership(member)) =
+                self.detail(CatalogEntity::Membership {
+                    project_id: *id,
+                    index_id: request.index_id,
+                })?
+            {
+                source_ids.extend(member.scope.iter().map(|atom| atom.source_root_id));
+                ensure!(source_ids.len() <= MAX_SOURCE_ROOTS, ScopeReadRefused);
+                memberships.push(member);
+            }
         }
+        let mut sources = Vec::with_capacity(source_ids.len());
+        for id in source_ids {
+            let Some(CatalogItem::Source(source)) = self.detail(CatalogEntity::Source { id })?
+            else {
+                return Err(ScopeReadRefused.into());
+            };
+            ensure!(source.id == id, ScopeReadRefused);
+            sources.push(source);
+        }
+        let projects = self.projects(selected)?;
+        let authority =
+            validate_selection_snapshot(request, &index, &projects, &memberships, &sources)?;
+        Ok(ObservedReadMember {
+            index,
+            sources,
+            authority,
+        })
     }
-    let mut sources = Vec::new();
-    for id in source_ids {
-        let Some(CatalogItem::Source(source)) = detail(registry, CatalogEntity::Source { id })?
+
+    /// Retain each original member before a Window or Admin request narrows the roster.
+    pub fn observe_window_member(
+        &mut self,
+        request: &SelectionConnectRequest,
+    ) -> Result<&SelectionReadAuthority> {
+        ensure!(self.window.len() < MAX_SELECTION, ScopeReadRefused);
+        let member = self.selection_member(request)?;
+        let std::collections::btree_map::Entry::Vacant(slot) = self.window.entry(request.index_id)
         else {
             return Err(ScopeReadRefused.into());
         };
-        sources.push(source);
+        Ok(&slot.insert(member).authority)
     }
-    validate_selection_snapshot(request, index, &projects, &memberships, sources)
+
+    /// Recheck applied policy while projecting the child from this plan's own observation.
+    pub fn window_child(
+        &mut self,
+        index_id: IndexId,
+        projects: &[QueryProjectId],
+    ) -> Result<ObservedReadMember<SelectionReadAuthority>> {
+        let mut member = self.window.remove(&index_id).ok_or(ScopeReadRefused)?;
+        require_policy_ready(self.registry, &member.index)?;
+        member.restrict_projects(projects)?;
+        Ok(member)
+    }
+
+    pub fn require_whole_corpus(&mut self, authority: &SelectionReadAuthority) -> Result<()> {
+        ensure!(authority.selection == self.selection, ScopeReadRefused);
+        require_whole_corpus(self.registry, self.namespace, authority)
+    }
+
+    pub fn direct_member(
+        &mut self,
+        request: &OpenConnectRequest,
+    ) -> Result<ObservedReadMember<OpenReadAuthority>> {
+        request.validate()?;
+        ensure!(
+            request.namespace == self.namespace && request.selection_ref == self.selection,
+            ScopeReadRefused
+        );
+        let index = self.index(request.index_id)?;
+        let mut sources = catalog_sources(
+            self.registry,
+            self.namespace,
+            self.selection.catalog_revision,
+            request.index_id,
+        )?;
+        let authority = validate_open_snapshot(request, &index, &sources)?;
+        sources.retain(|source| source.enabled);
+        sources.sort_by_key(|source| source.id);
+        Ok(ObservedReadMember {
+            index,
+            sources,
+            authority,
+        })
+    }
+}
+
+impl ObservedReadMember<SelectionReadAuthority> {
+    fn restrict_projects(&mut self, projects: &[QueryProjectId]) -> Result<()> {
+        let authority = &mut self.authority;
+        if projects == authority.project_ids {
+            return Ok(());
+        }
+        unique_bounded(projects, MAX_SELECTION)?;
+        ensure!(
+            !projects.is_empty() && projects.iter().all(|id| authority.project_ids.contains(id)),
+            ScopeReadRefused
+        );
+        // Child fingerprints include wire order. Preserve each Project's atom order and
+        // place the Projects and their revisions in the requested child order.
+        let order: BTreeMap<_, _> = projects.iter().copied().zip(0..).collect();
+        authority.atoms.retain(|(id, _)| order.contains_key(id));
+        authority.atoms.sort_by_key(|(id, _)| order[id]);
+        authority
+            .membership_revisions
+            .retain(|(id, _)| order.contains_key(id));
+        authority
+            .membership_revisions
+            .sort_by_key(|(id, _)| order[id]);
+        authority.project_ids = projects.to_vec();
+        let roots: BTreeSet<_> = authority
+            .atoms
+            .iter()
+            .map(|(_, atom)| atom.source_root_id)
+            .collect();
+        authority
+            .sources
+            .retain(|source| roots.contains(&source.source_root_id));
+        self.sources.retain(|source| roots.contains(&source.id));
+        authority.validate()
+    }
 }
 
 /// Pure checks of `build_selection_read_authority` over the observed catalog
@@ -127,10 +306,10 @@ pub fn build_selection_read_authority(
 /// the import is complete and every source is enabled and owned by the index.
 fn validate_selection_snapshot(
     request: &SelectionConnectRequest,
-    index: IndexDefinition,
+    index: &IndexDefinition,
     projects: &[QueryProject],
     memberships: &[Membership],
-    sources: Vec<CatalogSource>,
+    sources: &[CatalogSource],
 ) -> Result<SelectionReadAuthority> {
     request.validate()?;
     index.validate()?;
@@ -187,7 +366,7 @@ fn validate_selection_snapshot(
         if used.contains(&source.id) {
             descriptors.push(SourceDescriptor {
                 source_root_id: source.id,
-                original_root: source.canonical_path,
+                original_root: source.canonical_path.clone(),
             });
         }
     }
@@ -244,37 +423,11 @@ pub fn build_open_read_authority(
     registry: &mut ServiceRegistry,
     request: &OpenConnectRequest,
 ) -> Result<OpenReadAuthority> {
-    request.validate()?;
-    let namespace = request.namespace;
-    let revision = request.selection_ref.catalog_revision;
-    let state = registry.catalog_state()?.ok_or(ScopeReadRefused)?;
-    let capabilities = catalog::capabilities();
-    ensure!(
-        state.activated
-            && state.namespace == namespace
-            && state.revision == revision
-            && state.authority_contract == 1
-            && state.policy_contract
-                <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
-            && capabilities.supports(state.schema, 1, state.policy_contract),
-        ScopeReadRefused
-    );
-    let detail = registry.catalog_detail(
-        &CatalogEntity::Index {
-            id: request.index_id,
-        },
-        Some(revision),
-    )?;
-    ensure!(
-        detail.namespace == namespace && detail.revision == revision,
-        ScopeReadRefused
-    );
-    let Some(CatalogItem::Index(index)) = detail.item else {
-        return Err(ScopeReadRefused.into());
-    };
-    require_policy_ready(registry, &index)?;
-    let sources = catalog_sources(registry, namespace, revision, request.index_id)?;
-    validate_open_snapshot(request, index, sources)
+    Ok(
+        CatalogReadPlan::new(registry, request.namespace, request.selection_ref)
+            .direct_member(request)?
+            .authority,
+    )
 }
 
 /// A valid selection cannot observe corpus totals when any enabled root has
@@ -359,8 +512,8 @@ fn catalog_sources(
 /// least one enabled source remains.
 fn validate_open_snapshot(
     request: &OpenConnectRequest,
-    index: IndexDefinition,
-    sources: Vec<CatalogSource>,
+    index: &IndexDefinition,
+    sources: &[CatalogSource],
 ) -> Result<OpenReadAuthority> {
     request.validate()?;
     index.validate()?;
@@ -377,7 +530,7 @@ fn validate_open_snapshot(
         if source.enabled {
             descriptors.push(SourceDescriptor {
                 source_root_id: source.id,
-                original_root: source.canonical_path,
+                original_root: source.canonical_path.clone(),
             });
         }
     }
@@ -524,13 +677,7 @@ mod tests {
         f: &Fixture,
         request: &SelectionConnectRequest,
     ) -> Result<SelectionReadAuthority> {
-        validate_selection_snapshot(
-            request,
-            f.index.clone(),
-            &f.projects,
-            &f.members,
-            f.sources.clone(),
-        )
+        validate_selection_snapshot(request, &f.index, &f.projects, &f.members, &f.sources)
     }
 
     #[test]
@@ -563,6 +710,80 @@ mod tests {
         assert_eq!(authority.backing, f.index.backing.binding);
         assert_eq!(authority.selection, request.selection_ref);
         assert_eq!((authority.policy_epoch, authority.policy_digest), (0, None));
+        Ok(())
+    }
+
+    #[test]
+    fn window_child_uses_only_its_requested_projects_sources_and_original_grant() -> Result<()> {
+        let mut fixture = Fixture::new()?;
+        let first = fixture.project_ids[0];
+        let second = QueryProjectId::from_identity(Incarnation::from_bytes([2; 16]));
+        let third = QueryProjectId::from_identity(Incarnation::from_bytes([3; 16]));
+        let other = source(&fixture, 2, true);
+        fixture.sources.push(other.clone());
+        for (id, root, path) in [
+            (second, other.id, "docs"),
+            (third, fixture.sources[0].id, "src/v1"),
+        ] {
+            let mut project = fixture.projects[0].clone();
+            project.id = id;
+            fixture.projects.push(project);
+            let mut member = fixture.members[0].clone();
+            member.project_id = id;
+            member.scope[0].source_root_id = root;
+            member.scope[0].path = path.into();
+            fixture.members.push(member);
+        }
+        fixture.members[0].scope[0].path = "src".into();
+        fixture.project_ids = vec![third, second, first];
+        let request = selection_request(&fixture);
+        let observed = || -> Result<_> {
+            Ok(ObservedReadMember {
+                index: fixture.index.clone(),
+                sources: fixture.sources.clone(),
+                authority: build_selection(&fixture, &request)?,
+            })
+        };
+        let mut child = observed()?;
+        child.restrict_projects(&[first, third])?;
+        let root = fixture.sources[0].id;
+        assert_eq!(child.sources, vec![fixture.sources[0].clone()]);
+        assert_eq!(child.authority.project_ids, [first, third]);
+        assert_eq!(
+            child.authority.membership_revisions,
+            [
+                (first, CatalogRevision::INITIAL),
+                (third, CatalogRevision::INITIAL)
+            ]
+        );
+        assert_eq!(
+            child
+                .authority
+                .atoms
+                .iter()
+                .map(|(id, atom)| (*id, atom.source_root_id, atom.path.as_str()))
+                .collect::<Vec<_>>(),
+            [(first, root, "src"), (third, root, "src/v1")]
+        );
+        assert_eq!(child.authority.selection, request.selection_ref);
+
+        // Compare the complete child bytes to the ordinary one-index construction
+        // at the same revision, including descriptor and Project order.
+        let mut narrowed = fixture.clone();
+        narrowed.project_ids = vec![first, third];
+        narrowed.projects.retain(|p| p.id != second);
+        narrowed.members.retain(|m| m.project_id != second);
+        narrowed.sources.retain(|s| s.id != other.id);
+        let expected = build_selection(&narrowed, &selection_request(&narrowed))?;
+        assert_eq!(
+            serde_json::to_vec(&child.authority)?,
+            serde_json::to_vec(&expected)?
+        );
+
+        let foreign = QueryProjectId::from_identity(Incarnation::from_bytes([8; 16]));
+        for ids in [vec![], vec![first, first], vec![first, foreign]] {
+            assert!(observed()?.restrict_projects(&ids).is_err());
+        }
         Ok(())
     }
 
@@ -661,7 +882,7 @@ mod tests {
         let request = open_request(&f);
         let mut sources = vec![source(&f, 9, true), f.sources[0].clone()];
         sources.push(source(&f, 8, false));
-        let authority = validate_open_snapshot(&request, f.index.clone(), sources)?;
+        let authority = validate_open_snapshot(&request, &f.index, &sources)?;
         let mut expected = vec![
             f.sources[0].id,
             SourceRootId::from_identity(Incarnation::from_bytes([9; 16])),
@@ -689,7 +910,7 @@ mod tests {
         let f = Fixture::new()?;
         let request = open_request(&f);
         let build = |index: IndexDefinition, sources: Vec<CatalogSource>| {
-            validate_open_snapshot(&request, index, sources)
+            validate_open_snapshot(&request, &index, &sources)
         };
         let mut foreign = f.sources[0].clone();
         foreign.index_id = IndexId::from_identity(Incarnation::from_bytes([7; 16]));
@@ -715,7 +936,7 @@ mod tests {
             let mut window = open_request(&f);
             window.selection_ref.owner = owner;
             assert!(
-                validate_open_snapshot(&window, f.index.clone(), f.sources.clone()).is_err(),
+                validate_open_snapshot(&window, &f.index, &f.sources).is_err(),
                 "{owner:?}"
             );
         }
