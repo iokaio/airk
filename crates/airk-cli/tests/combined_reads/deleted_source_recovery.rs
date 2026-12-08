@@ -45,6 +45,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     let baseline = healthy_deletion_read(&f, &mut healthy, 2).await?;
 
     let retirement = policy_draft(&f, 232, SourceMutationSelection::RetireIndex).await?;
+    let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -55,7 +56,10 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
             Instant::now() < deadline,
             "explicit retirement cleanup did not settle"
         );
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        changes
+            .changed(deadline)
+            .await
+            .context("waiting for the fresh subset retirement record")?;
     }
     let worker = crate::common::registry::request(
         &f.control,
@@ -438,6 +442,7 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
         "unproven ancestor absence silently retired the index"
     );
     let retirement = policy_draft(&f, 144, SourceMutationSelection::RetireIndex).await?;
+    let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
     let evidence_method = ControlMethod::CatalogIndexRetirementEvidence {
         index_id: f.indexes[2],
@@ -480,7 +485,10 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
             healthy_deletion_read(&f, &mut healthy, 70).await? == baseline,
             "healthy member became unusable during A cleanup"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        changes
+            .changed(deadline)
+            .await
+            .context("waiting for the removed ancestor retirement record")?;
     }
     let registry = ServiceRegistry::open_saved(&f.control)?;
     ensure!(
@@ -637,6 +645,7 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
     );
     f.session = affected_session;
     let retirement = policy_draft(&f, 153, SourceMutationSelection::RetireIndex).await?;
+    let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -654,7 +663,10 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
             healthy_deletion_read(&f, &mut healthy, 105).await? == before,
             "healthy member changed during explicit A retirement"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        changes
+            .changed(deadline)
+            .await
+            .context("waiting for the individual file retirement record")?;
     }
     ensure!(
         fs::read(&preserved)? == preserved_bytes,
@@ -763,6 +775,7 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
         "cold shared-root healthy member changed after A storage loss"
     );
     let retirement = policy_draft(&f, 162, SourceMutationSelection::RetireIndex).await?;
+    let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -786,7 +799,10 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
             healthy_deletion_read(&f, &mut healthy, 112).await? == before,
             "healthy B failed while exact A credit settled"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        changes
+            .changed(deadline)
+            .await
+            .context("waiting for the shared root retirement record")?;
     }
     ensure!(
         inventory(&registration.collection)?.is_empty(),
