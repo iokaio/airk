@@ -513,6 +513,36 @@ fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
     ControlResponse::Failure { code }
 }
 
+/// The native registry operation shared by all management request transports.
+fn registry_request(
+    registry: &mut ServiceRegistry,
+    root: &std::path::Path,
+    method: ControlMethod,
+    catalog: Option<&mut CatalogRuntime>,
+) -> ControlResponse {
+    let routed =
+        airk_catalog_control::catalog_index_setup_control::execute(registry, root, &method)
+            .and_then(|setup| match setup {
+                Some(response) => Ok(Some(response)),
+                None => catalog_request(registry, root, &method, catalog),
+            });
+    match routed {
+        Ok(Some(response)) => response,
+        Ok(None) => execute_request(registry, method),
+        Err(error) => {
+            let error = match &method {
+                ControlMethod::CatalogApply { request, .. } => {
+                    airk_catalog_control::catalog_coordinator::CatalogApplyOutcomeUnknown::capture(
+                        registry, request, error,
+                    )
+                }
+                _ => error,
+            };
+            failure_response(error, request_is_read_only(&method))
+        }
+    }
+}
+
 fn catalog_request(
     registry: &mut ServiceRegistry,
     control: &std::path::Path,
@@ -1376,23 +1406,7 @@ impl Management {
                                         );
                                     },
                                     || {
-                                        let routed = airk_catalog_control::catalog_index_setup_control::execute(
-                                            registry, &root, &method,
-                                        )
-                                        .and_then(|setup| match setup {
-                                            Some(response) => Ok(Some(response)),
-                                            None => {
-                                                catalog_request(registry, &root, &method, catalog.as_mut())
-                                            }
-                                        });
-                                        let response = match routed {
-                                            Ok(Some(response)) => response,
-                                            Ok(None) => execute_request(registry, method),
-                                            Err(error) => {
-                                                let error=match &method {ControlMethod::CatalogApply{request,..}=>airk_catalog_control::catalog_coordinator::CatalogApplyOutcomeUnknown::capture(registry,request,error),_=>error};
-                                                failure_response(error, request_is_read_only(&method))
-                                            },
-                                        };
+                                        let response = registry_request(registry, &root, method, catalog.as_mut());
                                         finalize_catalog_response(response, || match catalog.as_ref() {
                                             Some(native) => native.reconcile(registry),
                                             None => Ok(()),
