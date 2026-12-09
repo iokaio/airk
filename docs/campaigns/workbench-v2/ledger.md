@@ -11058,3 +11058,11 @@ Python passed all 24 tests under `-B -m unittest discover -s
 scripts/integrated-suite -p 'test_*.py' -v`. The protocol traces, test
 logs and repository check receipt are in `temp/browser-58-hang/`.
 Installed qualification remains pending.
+
+### Management opening reads on the combined candidate
+
+The editor Management test on `a275f95ce` expected `service.resources` alone when its shared Service view opened. The exact failure at `packages/ui/test/management.dom.test.mjs:64` shows the observed calls `service.health` and `service.resources`. The original exit-diagnostics landing `646e50adb` added the native Service view's health read to render `observation.previous_exit`. Browser Admin uses the same field from its existing opening Health response. The appearance landing `b8f977743` refreshes status after a lifecycle action. The Jobs notice added by `bc1e32f7a` uses its loaded log record.
+
+The updated editor fixture returns a native Health result and checks the rendered instance, PID and exit status. It asserts the exact two read requests on initial opening, the same requests after toggling Runtime and Models, and one fresh pair when returning to Service. The Admin fixture checks the same initial Service requests and the Jobs request sequence through the browser route. The opening behavior stays in the shared Service view and uses the existing native operation.
+
+Windows validation ran as `TYAI\tdotn` with effective and default owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`, using Node 24.15.0. The focused editor regression passed after reproducing the baseline failure. The full shared UI command `node --test --test-concurrency=1 packages/ui/test/*.test.mjs` passed 257 tests with one skipped. `npm test --prefix packages/admin` passed 293 with two skipped. `npm test --prefix packages/vscode` passed 1,146 with two skipped. The repository check covered 5,245 public files, and the whitespace check passed. Receipts are in `temp/service-exit-validation/` under the `management-open-` prefix.

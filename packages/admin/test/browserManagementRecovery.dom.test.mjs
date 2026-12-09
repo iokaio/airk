@@ -51,8 +51,12 @@ test('browser Admin Service and Jobs and logs show the previous instance exit', 
     return {};
   };
   const notice = "document.querySelector('main')?.textContent.includes('PID 4321')";
-  await withPage(t, 'service', answer, async browser => {
+  await withPage(t, 'service', answer, async (browser, calls) => {
     await browser.observed(notice);
+    await browser.observed("document.querySelector('main').textContent.includes('Last observed')");
+    assert.deepEqual(calls.map(({ operation, body }) => [operation, body]).sort(),
+      [['service.health', 'health'], ['service.resources', 'resources']],
+      'Service reuses its opening health response for the previous-exit notice');
     assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('Exit status 37')"), true);
     assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('" + previousExit.instance + "')"), true);
   });
@@ -63,7 +67,9 @@ test('browser Admin Service and Jobs and logs show the previous instance exit', 
     await browser.observed(notice);
     assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('Exit status 37')"), true);
     assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('PID unavailable')"), true);
-    assert.deepEqual(calls.find(call => call.operation === 'logs.recent')?.body, { logs: { limit: 32 } });
+    assert.deepEqual(calls.map(({ operation, body }) => [operation, body]),
+      [['service.health', 'health'], ['logs.recent', { logs: { limit: 32 } }]],
+      'the Jobs notice uses the loaded log record without another health read');
   });
 });
 

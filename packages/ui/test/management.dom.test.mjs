@@ -14,6 +14,12 @@ const root = fileURLToPath(new URL('../../vscode/', import.meta.url));
 const nativeReads = JSON.parse(await readFile(new URL('../../../fixtures/split/ui_pilot/native_reads.json', import.meta.url), 'utf8'));
 const usage = nativeReads.cases.find(entry => entry.name === 'usage_unknown_fields');
 const usageFailure = nativeReads.cases.find(entry => entry.name === 'usage_native_failure');
+const previousExit = {
+  instance: '11111111111111111111111111111111',
+  process_id: 4321,
+  last_log_unix_ms: 1796772221025,
+  exit_status: 37,
+};
 let browser;
 before(async () => { if (browserAvailable) browser = await browserHarness(); });
 after(async () => { await browser?.close(); });
@@ -30,6 +36,7 @@ test('real shared editor Service uses native port, the scoring handoff and early
       alias: { preact: `${root}/node_modules/preact` }, plugins: [sharedAdminStylePlugin()] });
     await browser.evaluate(`window.requests=[];window.browserAuthTouches=0;window.holdResources=false;
       window.nativeUsage=${JSON.stringify(usage.i3)};window.nativeUsageFailure=${JSON.stringify(usageFailure.i3)};
+      window.nativePreviousExit=${JSON.stringify(previousExit)};
       window.fetch=()=>{throw Error('Native management attempted HTTP');};
       Object.defineProperty(window,'sessionStorage',{get(){window.browserAuthTouches++;throw Error('Native management touched browser credentials');},configurable:true});
       history.replaceState=()=>{throw Error('Native embed attempted browser routing');};
@@ -39,7 +46,11 @@ test('real shared editor Service uses native port, the scoring handoff and early
         if(message.type==='admin.session')return window.hostReply(message,{epoch:message.epoch,serviceInstance:'c'.repeat(32),pending:[]});
         if(message.type==='admin.close'){window.hostReply(message,{epoch:message.epoch,closed:true});queueMicrotask(()=>window.replaceManagementEpoch(message.epoch+1));return;}
         if(message.type==='admin.call'){
-          if(window.holdResources){window.heldMessage=message;return;}
+          if(window.holdResources&&message.operation==='service.resources'){window.heldMessage=message;return;}
+          if(message.operation==='service.health'){
+            const observation={instance:'c'.repeat(32),previous_exit:window.nativePreviousExit};
+            return window.hostReply(message,{epoch:message.epoch,current:true,reply:{httpStatus:200,body:JSON.stringify({schema:'airk-admin/1',ok:true,operation:message.operation,result:{status:'health',observation}})}});
+          }
           if(message.operation==='logs.recent'){
             const page={schema:1,records:[
               {schema:1,instance:'c'.repeat(32),job:'a'.repeat(64),project:'b'.repeat(64),kind:'job_failed',code:'selected_job',observed_unix_ms:1,count:1},
@@ -59,14 +70,26 @@ test('real shared editor Service uses native port, the scoring handoff and early
     await browser.evaluate(`{const style=document.createElement('style');style.textContent=${JSON.stringify(css)};document.head.append(style);}`);
     await browser.evaluate(bundle.outputFiles.find(file => file.path.endsWith('.js')).text);
     await browser.observed(`document.body.textContent.includes('Check current resources')`);
-    await browser.observed(`window.requests.some(message=>message.operation==='service.resources')`);
-    assert.equal(await browser.evaluate(`window.requests.filter(message=>message.type==='admin.session').length`),1);
-    assert.deepEqual(await browser.evaluate(`window.requests.filter(message=>message.type==='admin.call').map(message=>message.operation).sort()`),['service.resources'],'opening the view reads current status without any mutation');
+    const notice = "[...document.querySelectorAll('[role=status]')].find(node=>node.textContent.includes('Previous instance ended without a record'))";
+    await browser.observed('!!' + notice);
+    const text = await browser.evaluate(notice + '.textContent');
+    assert.ok(text.includes(previousExit.instance));
+    assert.ok(text.includes('PID 4321'));
+    assert.ok(text.includes('Exit status 37'));
+    await browser.observed(`document.body.textContent.includes('Last observed')`);
+
+    const readCalls = `window.requests.filter(message=>message.type==='admin.call').map(message=>[message.operation,message.payload.body]).sort()`;
+    const openingCalls = [['service.health', 'health'], ['service.resources', 'resources']];
+    assert.equal(await browser.evaluate(`window.requests.filter(message=>message.type==='admin.session').length`), 1);
+    assert.deepEqual(await browser.evaluate(readCalls), openingCalls,
+      'Service opening reads previous-exit status and resources exactly once');
     assert.equal(await browser.evaluate(`document.querySelector('.airk-shared-management > details').open`),false);
     assert.equal(await browser.evaluate(`document.querySelector('.airk-shared-management > details code').textContent`),'c'.repeat(32));
     assert.equal(await browser.evaluate('document.querySelectorAll("nav").length'), 0, 'native consumer uses the owning Explorer navigation, without a nested browser shell');
     await browser.evaluate(`[...document.querySelectorAll('[aria-label="Runtime and models"] button')].find(button=>button.textContent==='Models').click()`);
     await browser.observed(`document.body.textContent.includes('Open Local scoring status in AIRK Management (v2).')`);
+    assert.deepEqual(await browser.evaluate(readCalls), openingCalls,
+      'switching Runtime and Models does not repeat either opening read');
     assert.equal(await browser.evaluate(`window.requests.some(message=>message.operation?.startsWith('arbiter.')||message.operation==='workbench.scoring_status')`),false);
     assert.equal(await browser.evaluate('window.browserAuthTouches'),0);
     await browser.evaluate(`window.navigateManagement('index-library',{link:{page:'index-library',folder:'/work/selected'},serial:1})`);
@@ -101,8 +124,14 @@ test('real shared editor Service uses native port, the scoring handoff and early
     assert.equal(await browser.evaluate(`[...document.querySelectorAll('td')].some(cell=>cell.textContent==='other_job')`),false);
     assert.equal(await browser.evaluate(`[...document.querySelectorAll('pre')].some(pre=>pre.textContent.includes('other_job'))`),true,'the complete log result retains unmatched records');
 
-    await browser.evaluate(`window.navigateManagement('service')`);
+    await browser.evaluate(`window.serviceReopenOffset=window.requests.length;window.navigateManagement('service')`);
+    await browser.observed(`window.requests.slice(window.serviceReopenOffset).some(message=>message.operation==='service.health')`);
     await browser.evaluate(`[...document.querySelectorAll('[aria-label="Runtime and models"] button')].find(button=>button.textContent==='Runtime').click()`);
+    await browser.observed(`document.body.textContent.includes('Last observed')`);
+    assert.deepEqual(await browser.evaluate(`window.requests.slice(window.serviceReopenOffset)
+      .filter(message=>message.type==='admin.call'&&message.operation.startsWith('service.'))
+      .map(message=>[message.operation,message.payload.body]).sort()`), openingCalls,
+      'returning to Service makes one fresh health read and one fresh resource read');
     await browser.observed(`[...document.querySelectorAll('summary')].find(summary=>summary.textContent==='Start AIRK when I sign in')`);
     await browser.evaluate(`[...document.querySelectorAll('summary')].find(summary=>summary.textContent==='Start AIRK when I sign in').click()`);
     await browser.observed(`[...document.querySelectorAll('h2')].some(heading=>heading.textContent==='Start at sign-in'&&heading.getClientRects().length)`);
