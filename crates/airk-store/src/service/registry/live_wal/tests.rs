@@ -245,3 +245,33 @@ fn wal_admission_preserves_main_file_sharing_failure() -> Result<()> {
     drop(ServiceRegistry::open_for_service(&lease, namespace)?);
     Ok(())
 }
+
+#[test]
+fn stopped_recovery_refuses_orphaned_wal_and_shared_index_without_writing() -> Result<()> {
+    for names in [&[LOG][..], &[SHARED], &[LOG, SHARED]] {
+        let (root, lease, namespace) = fixture()?;
+        drop(ServiceRegistry::open(root.path(), namespace)?);
+        fs::remove_file(root.path().join(DATABASE))?;
+        for &name in names {
+            fs::write(root.path().join(name), name.as_bytes())?;
+        }
+        for result in [
+            ServiceRegistry::has_live_wal(root.path()).map(|_| ()),
+            ServiceRegistry::recover_wal_after_stop(&lease),
+            ServiceRegistry::recover_existing_after_stop(&lease, namespace),
+        ] {
+            let error = result.expect_err("accepted sidecars without their database");
+            assert!(matches!(
+                error.downcast_ref::<RegistryWalRefusal>(),
+                Some(RegistryWalRefusal::RecoveryRequired)
+            ));
+        }
+        assert!(!root.path().join(DATABASE).exists());
+        for &name in names {
+            assert_eq!(fs::read(root.path().join(name))?, name.as_bytes());
+        }
+    }
+    let (root, lease, _) = fixture()?;
+    assert!(!ServiceRegistry::has_live_wal(root.path())?);
+    ServiceRegistry::recover_wal_after_stop(&lease)
+}

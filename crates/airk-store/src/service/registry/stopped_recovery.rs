@@ -101,12 +101,31 @@ fn file_identity(file: &fs::File) -> Result<(u64, u64)> {
 }
 
 impl ServiceRegistry {
-    /// Before any startup reader, settle committed WAL and validate the complete
-    /// state. The ServiceLease excludes an earlier AIRK service throughout.
+    /// Observe the existing journal mode before taking a stopped-owner lease.
+    /// Refuse an incomplete file set even when the database leaf is missing.
+    pub fn has_live_wal(root: &Path) -> Result<bool> {
+        let database = root.join(live_wal::DATABASE);
+        match fs::symlink_metadata(&database) {
+            Ok(_) => Ok(live_wal::mode(&database)? == live_wal::Mode::Wal),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                for name in [live_wal::LOG, live_wal::SHARED] {
+                    match fs::symlink_metadata(root.join(name)) {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.into()),
+                        Ok(_) => anyhow::bail!(live_wal::RegistryWalRefusal::RecoveryRequired),
+                    }
+                }
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Settle an owned WAL before startup, replacement or retirement. The
+    /// caller excludes the earlier service image and retains the native lease.
     pub fn recover_wal_after_stop(lease: &super::super::ServiceLease) -> Result<()> {
         let root = lease.root();
-        let path = root.join(live_wal::DATABASE);
-        if path.try_exists()? && live_wal::mode(&path)? == live_wal::Mode::Wal {
+        if Self::has_live_wal(root)? {
             Self::recover_wal(root, retained_namespace(root)?)?;
         }
         Ok(())
@@ -175,11 +194,12 @@ impl ServiceRegistry {
         expected_namespace: Incarnation,
     ) -> Result<()> {
         let root = lease.root();
+        let wal = Self::has_live_wal(root)?;
         ensure!(
             retained_namespace(root)? == expected_namespace,
             "stopped registry recovery namespace changed"
         );
-        if live_wal::mode(&root.join(live_wal::DATABASE))? == live_wal::Mode::Wal {
+        if wal {
             return Self::recover_wal(root, expected_namespace);
         }
         let journal_path = root.join("service-1.4.sqlite3-journal");
