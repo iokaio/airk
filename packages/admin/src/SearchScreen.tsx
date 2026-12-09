@@ -21,6 +21,7 @@ import { concurrencyNote } from './scopeConcurrency';
 import manifest from '../../ui/generated/help-manifest.json';
 import { helpToolPresentation, renderHelpNode } from '../../ui/src/helpToolPresentation';
 import { h } from 'preact';
+import { hasMembershipReadScope } from '../../vscode/src/indexingCatalog';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import { workerStartRefusal } from '../../ui/src/workbench/search';
 import { combinedRows, locationLabel, orderSearchHits, scoredPassageNote, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
@@ -85,7 +86,7 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
   const selection = () => {
     if (!header || loading || problem || !projects.length || projects.some(id => !items.some(item => item.kind === 'project' && item.value.id === id))) return null;
     const eligible = items.filter(item => item.kind === 'membership' && projects.includes(label(item.value.project_id))
-      && Array.isArray(item.value.scope) && item.value.scope.length > 0).map(item => label(item.value.index_id));
+      && hasMembershipReadScope(item.value.scope)).map(item => label(item.value.index_id));
     if (!eligible.length || indexes.some(id => !eligible.includes(id)) || projects.length > 32 || indexes.length > 32) return null;
     const chosen = indexes.length ? indexes : [...new Set(eligible)];
     if (chosen.length > 32 || chosen.some(id => !items.some(item => item.kind === 'index' && item.value.id === id && item.value.tombstone !== true))) return null;
@@ -161,8 +162,8 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
       // Native read_selection_snapshot prunes projects against ORIGINAL grant
       // indexes before applying a read's narrower index_ids, using this same
       // frozen complete catalog. It never expands an absent membership.
-      const effectiveProjects=nativeIds(requestedProjects,'prj_')?requestedProjects.filter(project=>items.some(item=>item.kind==='membership'&&item.value.project_id===project&&applied!.indexIds.includes(String(item.value.index_id))&&Array.isArray(item.value.scope)&&item.value.scope.length>0)):[];
-      const permitted=Object.hasOwn(args,'project_ids')?applied.indexIds.filter(index=>items.some(item=>item.kind==='membership'&&item.value.index_id===index&&effectiveProjects.includes(String(item.value.project_id))&&Array.isArray(item.value.scope)&&item.value.scope.length>0)):[...applied.indexIds];
+      const effectiveProjects=nativeIds(requestedProjects,'prj_')?requestedProjects.filter(project=>items.some(item=>item.kind==='membership'&&item.value.project_id===project&&applied!.indexIds.includes(String(item.value.index_id))&&hasMembershipReadScope(item.value.scope))):[];
+      const permitted=Object.hasOwn(args,'project_ids')?applied.indexIds.filter(index=>items.some(item=>item.kind==='membership'&&item.value.index_id===index&&effectiveProjects.includes(String(item.value.project_id))&&hasMembershipReadScope(item.value.scope))):[...applied.indexIds];
       const requestedIndexes=Object.hasOwn(args,'index_ids')?args.index_ids:permitted;
       const binding:ReturnedScopeBinding|null=nativeIds(requestedProjects,'prj_')&&nativeIds(baseProjects,'prj_')&&requestedProjects.every(id=>baseProjects.includes(id))
         &&nativeIds(effectiveProjects,'prj_')&&nativeIds(requestedIndexes,'idx_')&&requestedIndexes.every(id=>permitted.includes(id))
@@ -319,7 +320,7 @@ export function Search(props:{guidedRoute?:BrowserEvidenceRoute;onGuidedRoute?:(
   const [extra, setExtra] = useState(''), [tool, setTool] = useState('search'), [custom, setCustom] = useState(false), [response, setResponse] = useState<'terse' | 'full'>('full'), [filter, setFilter] = useState('');
   let advanced: Rec | null = {}; try { const value = extra.trim() ? JSON.parse(extra) : {}; advanced = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { advanced = null; }
   const projects = view.items.filter(item => item.kind === 'project'), indexes = view.items.filter(item => item.kind === 'index');
-  const allowed = view.items.filter(item => item.kind === 'membership' && view.projects.includes(label(item.value.project_id)) && Array.isArray(item.value.scope) && item.value.scope.length > 0).map(item => label(item.value.index_id));
+  const allowed = view.items.filter(item => item.kind === 'membership' && view.projects.includes(label(item.value.project_id)) && hasMembershipReadScope(item.value.scope)).map(item => label(item.value.index_id));
   const scopeNote = concurrencyNote({ indexes: view.indexes.length || new Set(allowed).size, concurrency, subject: 'scope' });
   const selectedTool = custom ? tool : 'airk_search', definition = nativeDefinition(selectedTool);
   return <>

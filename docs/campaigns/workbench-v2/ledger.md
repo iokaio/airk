@@ -11851,3 +11851,47 @@ incremental compilation, at most eight build jobs, and at most four
 Nextest threads. The build had a 60 GiB reservation on C:. The final
 Clippy receipt records 511,687,847,936 free bytes. The fixture roots
 retain small receipts and disposable test traces.
+
+### Scope review follow-up, 9 December 2026
+
+Antigravity reproduced the legacy sidebar's revision pin after a Q4
+reselect. The session keeps the original explicit grant identity across
+its automatic reselect of the same index and set roster. The sidebar
+requires that identity for reads. The live session fixture advances the
+catalog, reads twice with the original identity, and rejects that
+identity after an explicit replacement.
+
+Core set resolution and the CLI roster use the same membership read
+predicate. Admin and editor catalog pickers share its wire projection.
+The three-member fixture retains an empty membership in authenticated
+I3 catalog pages and admits only the two readable members on CLI, MCP
+and I3. CLI catalog walks reject a foreign row or a repeated
+continuation. A changed revision returns catalog_revision_changed.
+
+The legacy sidebar describes the effective scope in its Search in
+popover and labels an out-of-date grant. Workspace path and default
+identity now fence its status. Active-file coverage compares real paths
+with the platform's case rules and retries an inconclusive observation
+when the view next asks for coverage.
+
+Windows used the checked interactive account TYAI\tdotn with effective
+and default-owner SID S-1-5-21-3678370870-3858642417-826968105-1002.
+Self-review followed the grant, catalog and UI paths through their
+existing owners. There was no AIRK connector in the agent tool inventory.
+The MCP and I3 regressions used isolated source-built native fixtures.
+
+The 14 focused native checks passed. All 3,186 selected affected-crate
+tests passed with 41 skipped, including airk-cli 690 with 116
+combined_reads, airk-core 476, airk-https 152, airk-mcp 214, airk-service
+1,179 and airkctl 475. VS Code passed 1,164 with two skipped, Admin
+303 with two skipped, and shared UI 259 with one skipped. The refreshed
+extension seal passed 84 focused checks. The four sealed Admin assets
+matched their build. Strict all-target Clippy, Help drift, check-repo,
+the boundary check, formatting and whitespace passed.
+
+Receipts are in temp/scope-review. The full native test command took
+16 minutes 33 seconds on the warm fix-records-set-read/temp/cargo-target
+with incremental compilation, six build jobs and four test threads.
+Clippy took 49 seconds. The 60 GiB reservation kept C: above the floor.
+The final native receipt records 511,250,038,784 free bytes. The checked
+fixture root retains small traces.

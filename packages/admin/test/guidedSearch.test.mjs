@@ -31,6 +31,15 @@ test('a set-only choice grants its reviewed readable members',async()=>{
  });
  assert.deepEqual(f.owner.view().applied.indexIds,[index,other]);
 });
+test('an empty membership stays in the catalog but grants no Admin Search rows',async()=>{
+ const empty=row('membership',{project_id:project,index_id:other,scope:[]});
+ const f=fixture((operation,request)=>operation==='catalog.page'&&request.catalog_page.request.kind==='memberships'
+  ?ok({page:{namespace:ns,revision:7,continuation:null,items:[...pages.memberships,empty]}}):undefined);
+ await f.owner.reload();
+ assert.ok(f.owner.view().items.some(item=>item.kind==='membership'&&item.value.index_id===other&&item.value.project_id===project&&item.value.scope.length===0));
+ f.owner.choose([project]);await f.owner.apply();
+ assert.deepEqual(f.calls.at(-1).request.admin_scope_grant.selection.index_ids,[index]);
+});
 test('a stale native catalog page gives reload guidance and retains the exact refusal',async()=>{
  const reply=fail('catalog_revision_changed'),f=fixture((op,request)=>op==='catalog.page'&&request.catalog_page.request.kind==='memberships'?reply:undefined);
  await f.owner.reload();

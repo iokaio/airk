@@ -141,6 +141,10 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     }
     private readScope(): WorkbenchState['readScope'] {
         const spec = this.permitted() ? this.readSpec() : undefined;
+        if (spec?.windowScope?.outOfDate) {
+            this.activeFileScope = undefined;
+            return { label: spec.windowScope.label, outOfDate: true };
+        }
         let selection: ReturnType<typeof evidenceSelection> | undefined;
         if (spec) {
             try { selection = evidenceSelection(spec, 'airk-workbench', !!spec.windowScope, this.host.readRoute?.()); }
@@ -170,11 +174,14 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             const current = () => this.activeFileScope === observation && scope.identity() === identity
                 && vscode.window.activeTextEditor?.document.uri.fsPath === file.fsPath && this.permitted();
             void scope.containsFile(file.fsPath, current).then(inside => {
-                if (inside === false && current()) {
+                if (!current()) return;
+                if (inside === undefined) {
+                    this.activeFileScope = undefined;
+                } else if (!inside) {
                     observation.outside = true;
                     this.send();
                 }
-            }, () => { /* The active file's coverage is unconfirmed. */ });
+            }, () => { if (current()) this.activeFileScope = undefined; });
         }
         return this.activeFileScope?.outside;
     }
@@ -184,7 +191,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         if(spec.openSelection)return JSON.stringify([this.host.installationIdentity?.(),spec]);
         const route=this.host.readRoute?.();
         return JSON.stringify({...spec,installId:this.host.installationIdentity?.(),windowAuthority:{identity:this.host.windowScope?.identity()??null,
-            ...(route?{route:{state:route.state,indexId:route.indexId,automatic:route.automatic,code:route.code}}:{})}});
+            ...(route?{route:{state:route.state,indexId:route.indexId,automatic:route.automatic,code:route.code,workspace:route.workspace,workspaceDefault:route.workspaceDefault}}:{})}});
     }
     /** Invalidate synchronously before refresh/list awaits, including hidden views. */
     private invalidateChangedClient():void{

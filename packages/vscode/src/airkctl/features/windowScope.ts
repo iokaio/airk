@@ -21,9 +21,9 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import * as path from 'node:path';
-import { displayPath } from '../../explorerSource';
+import { caseFold, displayPath } from '../../explorerSource';
 import type { SelectedScopeObservation, SessionOutcome, WindowSelection } from '../../generated/i2';
-import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, validateCatalogScope, type CatalogObject } from '../../indexingCatalog';
+import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, hasMembershipReadScope, validateCatalogScope, type CatalogObject } from '../../indexingCatalog';
 import type { LaunchSpec } from '../../model';
 import type { OpenDefaultSelection, ReadRouteView, SearchScopeSummary } from '../../explorerContracts';
 import type { AgentDefaultScope } from '../agents/index';
@@ -432,7 +432,8 @@ export class WindowScope {
         if (!current || !base) { return undefined; }
         const key = windowScopeKey(current.selection);
         return { command: base.command, root: base.root, dataDir: '', collection: 'window-scope', name: `Search scope: ${current.label}`,
-            service: { installDir: base.installDir, project: key }, windowScope: { key, label: current.label, selection: structuredClone(current.selection) } };
+            service: { installDir: base.installDir, project: key }, windowScope: { key, label: current.label,
+                grantAnchor: current.scopeIdentity, outOfDate: this.stale } };
     }
 
     /** Read the choices: both kinds' first pages at one catalog revision, or the next page of one kind. */
@@ -551,7 +552,7 @@ export class WindowScope {
                 for (const row of catalogItems(response)) {
                     if (row.kind !== 'membership') { throw new WindowScopeError('crossed_index_set_membership', 'The service answered another kind of catalog page.'); }
                     const index = catalogId(row.value.index_id, 'idx_'), set = catalogId(row.value.project_id, 'prj_');
-                    if (!Array.isArray(row.value.scope) || !row.value.scope.length) { continue; }
+                    if (!hasMembershipReadScope(row.value.scope)) { continue; }
                     const held = sets[index] ??= [];
                     if (!held.includes(set)) { held.push(set); }
                 }
@@ -783,7 +784,7 @@ export class WindowScope {
                 for (const row of catalogItems(response)) {
                     if (row.kind !== 'membership' || row.value.index_id !== index) { throw new WindowScopeError('crossed_index_set_membership', 'The service answered memberships of another index.'); }
                     const set = catalogId(row.value.project_id, 'prj_');
-                    if (Array.isArray(row.value.scope) && row.value.scope.length && !sets.includes(set)) { sets.push(set); }
+                    if (hasMembershipReadScope(row.value.scope) && !sets.includes(set)) { sets.push(set); }
                 }
                 if (body.continuation === null || body.continuation === undefined) { break; }
                 after = catalogObject(body.continuation);
@@ -876,7 +877,7 @@ export class WindowScope {
         for (const project of projectIds) {
             for await (const member of this.setMemberships(project, revision, namespace, check)) {
                 const id = catalogId(member.index_id, 'idx_');
-                if (Array.isArray(member.scope) && member.scope.length) found.add(id);
+                if (hasMembershipReadScope(member.scope)) found.add(id);
             }
         }
         return [...found];
@@ -913,38 +914,45 @@ export class WindowScope {
         const check = () => {
             if (!current() || this.identity() !== identity || !this.managementSelection()) throw Error('The window scope changed.');
         };
-        const roots = new Map<string, string[]>();
+        const roots = new Map<string, string | null>();
+        let unresolvedRoot = false;
         const { namespace, expected_catalog_revision: revision } = selection;
         try {
-            const canonical = displayPath(await realpath(file));
+            const canonical = caseFold(displayPath(await realpath(file)));
             for (const project of selection.project_ids) {
                 for await (const member of this.setMemberships(project, revision, namespace, check)) {
                     const index = catalogId(member.index_id, 'idx_');
                     if (!selection.index_ids.includes(index)) continue;
                     for (const atom of validateCatalogScope(member.scope)) {
                         check();
-                        let candidates = roots.get(atom.source_root_id);
-                        if (!candidates) {
+                        let root = roots.get(atom.source_root_id);
+                        if (root === undefined) {
                             const source = await this.openCatalogDetail({ kind: 'source', id: atom.source_root_id }, revision, namespace);
                             check();
                             if (source.index_id !== index) return undefined;
-                            candidates = source.enabled === true
-                                ? [source.canonical_path, ...(Array.isArray(source.aliases) ? source.aliases : [])]
-                                    .filter((value): value is string => typeof value === 'string' && path.isAbsolute(displayPath(value)))
-                                    .map(displayPath) : [];
-                            roots.set(atom.source_root_id, candidates);
+                            root = null;
+                            if (source.enabled === true) {
+                                const declared = typeof source.canonical_path === 'string' ? displayPath(source.canonical_path) : '';
+                                if (path.isAbsolute(declared)) {
+                                    try { root = caseFold(displayPath(await realpath(declared))); }
+                                    catch { /* The canonical source root could not be verified. */ }
+                                }
+                                if (!root) unresolvedRoot = true;
+                                check();
+                            }
+                            roots.set(atom.source_root_id, root);
                         }
-                        for (const root of candidates) {
-                            const relative = path.relative(root, canonical);
-                            if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
-                            const local = relative.split(path.sep).join('/');
-                            if (local === atom.path || atom.kind === 'subtree' && (!atom.path || local.startsWith(atom.path + '/'))) return true;
-                        }
+                        if (!root) continue;
+                        const relative = path.relative(root, canonical);
+                        if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
+                        const local = relative.split(path.sep).join('/');
+                        const prefix = caseFold(atom.path);
+                        if (local === prefix || atom.kind === 'subtree' && (!prefix || local.startsWith(prefix + '/'))) return true;
                     }
                 }
             }
             check();
-            return false;
+            return unresolvedRoot ? undefined : false;
         } catch {
             return undefined;
         }

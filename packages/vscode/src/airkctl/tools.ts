@@ -38,12 +38,14 @@ export interface ToolSelection {
     readonly workspace?: string;
     readonly window?: boolean;
     readonly requireWindowScope?: WindowSelection;
+    readonly requireWindowGrant?: string;
     readonly project?: string;
 }
 export function selectionArguments(selection: ToolSelection): string[] {
     if (selection.open) { return [...selection.open.indexes.flatMap(name => ['--index', name]), ...selection.open.sets.flatMap(name => ['--set', name])]; }
     if (selection.workspace) { return ['--workspace', selection.workspace]; }
     if (selection.window) {
+        if (selection.requireWindowGrant) return ['--require-window-grant', selection.requireWindowGrant];
         return selection.requireWindowScope ? ['--require-window-scope', JSON.stringify(selection.requireWindowScope)] : [];
     }
     if (selection.project) { return ['--service-project', selection.project]; }
@@ -59,8 +61,8 @@ export function evidenceSelection(spec: LaunchSpec, client: 'airk-explorer' | 'a
     if (route && ['checking', 'failed', 'not_readable'].includes(route.state)) {
         throw new ToolCallError('unavailable', route.message ?? 'The requested index scope is being checked or could not be resolved.');
     }
-    if (client === 'airk-workbench' && spec.windowScope?.selection) {
-        return { window: true, requireWindowScope: spec.windowScope.selection };
+    if (client === 'airk-workbench' && spec.windowScope?.grantAnchor) {
+        return { window: true, requireWindowGrant: spec.windowScope.grantAnchor };
     }
     if (route?.state === 'workspace' && route.workspace) { return { workspace: route.workspace }; }
     if (spec.windowScope || windowActive) { return { window: true }; }

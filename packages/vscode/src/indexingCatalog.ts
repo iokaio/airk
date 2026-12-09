@@ -16,6 +16,10 @@ export interface SourceResolveIntent { catalog_source_change_resolve:{begin_oper
 /** project is local receipt-routing metadata; only catalog_policy_resume crosses the wire. */
 export interface PolicyResumeIntent { catalog_policy_resume:{index_id:string;operation_id:string;caller:string;key:CatalogKey}; project:string }
 export interface CatalogScopeAtom { source_root_id: string; kind: 'exact' | 'subtree'; path: string }
+/** The native Membership read rule applied to catalog pages. */
+export function hasMembershipReadScope(scope: unknown): boolean {
+    return Array.isArray(scope) && scope.length !== 0;
+}
 export type WindowContextKind = 'folder' | 'workspace' | 'empty' | 'untitled';
 /** Supplied by the trusted host adapter, never inferred from a webview selection. */
 export interface WindowContextDescriptor { host: string; key: string; kind: WindowContextKind; name: string }

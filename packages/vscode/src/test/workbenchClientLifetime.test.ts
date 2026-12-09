@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import Module from 'node:module';
 import { test } from 'node:test';
 import type { LaunchSpec } from '../model';
+import type { ReadRouteView } from '../explorerContracts';
 import type { WindowSelection } from '../generated/i2';
 import { evidenceSelection, selectionArguments } from '../airkctl/tools';
 import { applyWorkbenchUpdate, defaultWorkbenchFormDraft, object, type WorkbenchState, type WorkbenchUpdate, type WorkbenchSession, type Value } from '../workbenchContracts';
@@ -32,6 +33,7 @@ function fixture(attach=false,storageRoot?:string) {
     let specs=[spec(A),spec(B)],trusted=true,native=true,scopeIdentity:string|undefined,scopeGeneration=0;
     const scopeChanged=new Emitter<void>(), editorChanged=new Emitter<void>();
     let activeFile: string | undefined, windowSpec: LaunchSpec | undefined;
+    let readRoute: ReadRouteView | undefined;
     let fileCovered = async (_file: string): Promise<boolean | undefined> => undefined;
     const changed=new Emitter<void>(),configuration=new Emitter<{affectsConfiguration(key:string):boolean}>();
     const created:FakeClient[]=[],messages:unknown[]=[],removed:string[]=[],saved:WorkbenchSession[]=[],exports:Buffer[]=[],opened:Value[]=[];
@@ -76,7 +78,7 @@ function fixture(attach=false,storageRoot?:string) {
     try{delete require.cache[require.resolve('../workbenchView')];({WorkbenchView}=require('../workbenchView'));}finally{loader._load=original;}
     // fd41b5066 binds editor history to the verified I4 installation.
     const host={trusted:()=>trusted,specs:()=>specs,activeProject:()=>undefined,onDidChangeSpecs:changed.event,version:'1.8.0',
-        installationIdentity:()=>INSTALLATION_ID,windowScopeSpec:()=>windowSpec,
+        installationIdentity:()=>INSTALLATION_ID,windowScopeSpec:()=>windowSpec,readRoute:()=>readRoute,
         windowScope:{identity:()=>scopeIdentity,get generation(){return scopeGeneration;},onDidChange:scopeChanged.event,
             searchScopeChoices:()=>undefined, containsFile:(file: string)=>fileCovered(file)}};
     const provider=new WorkbenchView({globalStorageUri:{fsPath:storageRoot??'/unused'},extensionUri:{fsPath:'/fixture/extension'}} as any,host as any);
@@ -93,10 +95,17 @@ function fixture(attach=false,storageRoot?:string) {
         respond:(handler:typeof response)=>{response=handler;},confirm:(handler:typeof confirm)=>{confirm=handler;},
         scope:(identity:string|undefined)=>{scopeIdentity=identity;scopeGeneration++;scopeChanged.fire();},
         grant:(key: string, label: string, selection: WindowSelection) => {
-            windowSpec = { ...spec(key), name: 'Search scope: '+label, windowScope: { key, label, selection } };
-            scopeIdentity = key;
+            windowSpec = { ...spec(key), name: 'Search scope: '+label, windowScope: { key, label, grantAnchor: key } };
+            scopeIdentity = JSON.stringify([key, selection]);
             scopeGeneration++;
             scopeChanged.fire();
+        },
+        changeRoute: (next: ReadRouteView) => { readRoute=next; scopeChanged.fire(); },
+        staleGrant: () => {
+            if (windowSpec?.windowScope) {
+                windowSpec = {...windowSpec, windowScope: {...windowSpec.windowScope, outOfDate:true}};
+                scopeChanged.fire();
+            }
         },
         editor:(file: string, covered: typeof fileCovered)=>{activeFile=file;fileCovered=covered;editorChanged.fire();},
         snapshot:()=> (provider as unknown as {state():WorkbenchState}).state(),
@@ -123,7 +132,7 @@ test('Workbench uses the exact Window grant for the read label and file list of 
         const client = f.created.at(-1)!;
         assert.deepEqual(client.requests.find(request=>request.tool==='airk_parse')?.args, { schema: 'airk.parse.request/1', mode: 'execute', text: '/files' });
         assert.deepEqual(selectionArguments(evidenceSelection(client.spec, 'airk-workbench', true)),
-            ['--require-window-scope', JSON.stringify(reviewedScope)]);
+            ['--require-window-grant', '04'.repeat(32)]);
     } finally { f.provider.dispose(); }
 });
 
@@ -157,7 +166,7 @@ test('Workbench replaces the read scope on grant change and discards the old act
         const client = f.created.at(-1)!;
         assert.deepEqual(client.requests.find(request=>request.tool==='airk_parse')?.args, { schema: 'airk.parse.request/1', mode: 'execute', text: '/files' });
         assert.deepEqual(selectionArguments(evidenceSelection(client.spec, 'airk-workbench', true)),
-            ['--require-window-scope', JSON.stringify(replacement)]);
+            ['--require-window-grant', '06'.repeat(32)]);
     } finally { f.provider.dispose(); }
 });
 
@@ -173,7 +182,55 @@ test('Workbench follows a replaced grant from its transient Window history', asy
         f.grant(second, 'Smoke index set', replacement);
         assert.equal(f.snapshot().project, second);
         assert.equal(f.snapshot().readScope?.label, 'Smoke index set');
-        assert.deepEqual(f.created.at(-1)?.spec.windowScope?.selection, replacement);
+        assert.equal(f.created.at(-1)?.spec.windowScope?.grantAnchor, second);
+    } finally { f.provider.dispose(); }
+});
+
+test('Workbench discloses a stale Window scope after discarding its old file observation', async () => {
+    const f = fixture(true);
+    try {
+        await f.state.select(A);
+        f.grant('04'.repeat(32), 'Munarium', reviewedScope);
+        f.editor('/fixture/outside.ts', async () => false);
+        await tick();
+        assert.equal(f.snapshot().readScope?.activeFileOutside, true);
+        f.staleGrant();
+        assert.deepEqual(f.snapshot().readScope, {label:'Munarium',outOfDate:true});
+    } finally { f.provider.dispose(); }
+});
+
+test('Workbench retries an inconclusive active-file observation for the same file and grant', async () => {
+    const f = fixture(true);
+    try {
+        await f.state.select(A);
+        f.grant('04'.repeat(32), 'Munarium', reviewedScope);
+        let calls = 0;
+        f.editor('/fixture/outside.ts', async () => ++calls === 1 ? undefined : false);
+        await tick();
+        assert.equal(calls, 1);
+        assert.equal(f.snapshot().readScope?.activeFileOutside, undefined);
+        await tick();
+        assert.equal(calls, 2);
+        assert.equal(f.snapshot().readScope?.activeFileOutside, true);
+    } finally { f.provider.dispose(); }
+});
+
+test('changing a workspace route or its default invalidates legacy Workbench status', async () => {
+    const f = fixture(true);
+    try {
+        const base = {state:'workspace' as const, workspace:'/fixture/one',workspaceDefault:'first'};
+        f.changeRoute(base);
+        await f.state.select(A);
+        await tick();
+        assert.ok(f.state.status);
+        const client = f.created.at(-1)!;
+        f.changeRoute({...base,workspace:'/fixture/two'});
+        assert.equal(f.state.status, undefined);
+        assert.equal(client.disposed, 1);
+        await f.state.message({type:'refresh'});
+        assert.ok(f.state.status);
+        f.changeRoute({...base,workspace:'/fixture/two',workspaceDefault:'second'});
+        assert.equal(f.state.status, undefined);
     } finally { f.provider.dispose(); }
 });
 

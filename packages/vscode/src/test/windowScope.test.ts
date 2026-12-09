@@ -170,6 +170,7 @@ test('management refreshes a stale set-only choice before granting its exact mem
 test('active file coverage uses the exact source membership of the held Window scope', async () => {
     const root = path.resolve(__dirname, '../../src/test');
     const scopedFile = 'windowScope.test.ts';
+    const scopeSpelling = process.platform === 'win32' ? scopedFile.toUpperCase() : scopedFile;
     const s = session(() => 7), control = s.fake.control;
     s.fake.control = async (input: any) => {
         if (input.catalog_detail) {
@@ -181,7 +182,7 @@ test('active file coverage uses the exact source membership of the held Window s
             } } };
         }
         if (input.catalog_page.request.kind === 'memberships') {
-            return page(7, [membership(1, 1, [{ ...atom, kind: 'exact', path: scopedFile }])]);
+            return page(7, [membership(1, 1, [{ ...atom, kind: 'exact', path: scopeSpelling }])]);
         }
         return control(input);
     };
@@ -191,6 +192,10 @@ test('active file coverage uses the exact source membership of the held Window s
     assert.equal(await scope.containsFile(path.join(root, scopedFile), () => true), true);
     assert.equal(await scope.containsFile(path.join(root, 'workbenchClientLifetime.test.ts'), () => true), false);
     assert.equal(await scope.containsFile(path.join(root, scopedFile), () => false), undefined);
+    assert.equal(scope.spec()?.windowScope?.grantAnchor, 'cd'.repeat(32));
+    scope.refused('scoped_read_unavailable');
+    assert.equal(scope.spec()?.windowScope?.outOfDate, true);
+    assert.equal(scope.managementSelection(), undefined);
 });
 
 test('a refused grant keeps its code; scoped_read_unavailable marks an active scope out of date', async () => {

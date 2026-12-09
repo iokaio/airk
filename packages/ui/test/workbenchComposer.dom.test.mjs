@@ -57,6 +57,12 @@ test('the legacy composer displays the read scope and the separate active-file n
  await b.observed("document.querySelector('.composer-status strong').textContent==='Munarium'");
  assert.equal(await b.evaluate("document.querySelector('[aria-label=\"History project\"] option:checked').textContent"), 'Synthetic project');
  assert.equal(await b.evaluate("document.querySelector('.composer [role=\"status\"]').textContent"), 'The active file is outside the granted search scope.');
+ await deliver({readScope:{label:'Munarium',outOfDate:true}});
+ await b.observed("document.querySelector('.composer-status').textContent.includes('is out of date. Reselect it in Management.')");
+ assert.ok(!(await b.evaluate("document.querySelector('.composer-status').textContent")).includes('Reading'));
+ await b.evaluate("document.querySelector('[aria-label='+JSON.stringify('Choose what reads search')+']').click()");
+ await b.observed("document.querySelector('#search-selection .note').textContent.includes('ordinary reads use that scope')");
+ assert.match(await b.evaluate("document.querySelector('#search-selection .note').textContent"), /history project selects saved sessions/);
  await deliver({readScope:{label:'Smoke index set'}});
  await b.observed("document.querySelector('.composer-status strong').textContent==='Smoke index set'&&!document.querySelector('.composer [role=\"status\"]')");
 });

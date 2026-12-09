@@ -11,7 +11,8 @@ export interface LaunchSpec { command: string; root: string; dataDir: string; co
      * under the window scope (contracts §3.7). `key` is a stable 64-hex key of
      * the selection (Workbench history); `service.project` carries the same key. */
     windowScope?: { readonly key: string; readonly label: string;
-        readonly selection?: import('./generated/i2').WindowSelection };
+        readonly grantAnchor?: string;
+        readonly outOfDate?: boolean };
     /** (U105) Explicitly named indexes and index sets (ids or names), read through the
      * service's open read path (`tools call --index … --set …`). `key` is a stable 64-hex key
      * of the selection (Workbench history); `service.project` carries the same key and is never sent. */
