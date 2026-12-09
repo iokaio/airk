@@ -137,4 +137,6 @@ separate removal cursor and cadence from the watch registration census. A
 SQLite lock leaves the durable guard pending for another turn and keeps
 the watcher available. The cleanup worker uses the pinned service registry
 for successive turns. Store completes physical cleanup under the project
-lease before its final metadata transaction records the removal.
+lease before its final metadata transaction records the removal. The first
+failure of a removal sequence records the project and bounded cause chain in
+the owner-private raw log. The supervisor emits the existing summary event.

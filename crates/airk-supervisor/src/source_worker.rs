@@ -5,11 +5,12 @@ use crate::{
     worker_scope::Residency,
     worker_transport::{FrameSink, FrameSource, StdinFrames, StdoutFrames},
 };
-use airk_core::service::PROTOCOL_VERSION;
+use airk_core::service::{PROTOCOL_VERSION, ProjectBinding};
 use airk_kernel::source_watch::{Binding, SourceWatcher};
+use airk_store::service::registry::{ServiceRegistry, source_scope_retryable};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -30,8 +31,8 @@ struct Pending {
 }
 
 fn source_policy(
-    registry: &airk_store::service::registry::ServiceRegistry,
-    project: airk_core::service::ProjectBinding,
+    registry: &ServiceRegistry,
+    project: ProjectBinding,
 ) -> Result<Option<airk_core::source_policy::SourcePolicy>> {
     if registry
         .catalog_state()?
@@ -65,6 +66,53 @@ fn install_policy_observation(
         additional_roots: pending.roots,
         source_policy,
     })
+}
+
+fn cleanup_removed_project(
+    init: &protocol::Init,
+    removal_registry: &mut Option<ServiceRegistry>,
+    failed_removals: &mut BTreeSet<ProjectBinding>,
+    project: ProjectBinding,
+) -> Reply {
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let result: Result<bool> = (|| {
+        if removal_registry.is_none() {
+            *removal_registry = Some(
+                ServiceRegistry::open(&init.runtime, init.service)
+                    .context("open project removal registry")?,
+            );
+        }
+        let registry = removal_registry.as_mut().expect("opened removal registry");
+        registry.with_busy_deadline(deadline, |registry| {
+            airk_host::service_logs::with_registry_write_log(&init.runtime, || {
+                registry.purge_removed_project_turn(project)
+            })
+        })
+    })();
+    let (complete, failed) = match result {
+        Ok(complete) => (complete, false),
+        Err(error) if source_scope_retryable(&error) => (false, false),
+        Err(error) => {
+            if failed_removals.insert(project) {
+                let error = error.context(format!("cleanup retired project {project}"));
+                let _ = airk_host::service_logs::record_service_error(
+                    &init.runtime,
+                    "project_removal",
+                    "project_removal_failed",
+                    &error,
+                );
+            }
+            (false, true)
+        }
+    };
+    if !failed {
+        failed_removals.remove(&project);
+    }
+    Reply::RemovalResult {
+        project,
+        complete,
+        failed,
+    }
 }
 
 #[cfg(test)]
@@ -139,6 +187,7 @@ pub(crate) fn serve(
     let mut missing = BTreeMap::new();
     let mut policy_fences = BTreeMap::new();
     let mut removal_registry = None;
+    let mut failed_removals = BTreeSet::new();
     let mut last_pulse = Instant::now();
     while !closing.load(Ordering::Acquire) {
         for _ in 0..32 {
@@ -257,33 +306,12 @@ pub(crate) fn serve(
                     // Full removal never resolves or enumerates the old source.
                     // A busy project lease or filesystem failure retains the durable
                     // guard; the next coordinator sweep resumes the same removal.
-                    let deadline = Instant::now() + Duration::from_millis(100);
-                    let result: Result<bool> = (|| {
-                        use airk_store::service::registry::ServiceRegistry;
-                        if removal_registry.is_none() {
-                            removal_registry =
-                                Some(ServiceRegistry::open(&init.runtime, init.service)?);
-                        }
-                        let registry = removal_registry.as_mut().expect("opened removal registry");
-                        registry.with_busy_deadline(deadline, |registry| {
-                            airk_host::service_logs::with_registry_write_log(&init.runtime, || {
-                                registry.purge_removed_project_turn(project)
-                            })
-                        })
-                    })();
-                    let result = match result {
-                        Err(error)
-                            if airk_store::service::registry::source_scope_retryable(&error) =>
-                        {
-                            Ok(false)
-                        }
-                        result => result,
-                    };
-                    reply(Reply::RemovalResult {
+                    reply(cleanup_removed_project(
+                        &init,
+                        &mut removal_registry,
+                        &mut failed_removals,
                         project,
-                        complete: matches!(result, Ok(true)),
-                        failed: result.is_err(),
-                    })?;
+                    ))?;
                 }
                 Command::CheckSource {
                     registration,

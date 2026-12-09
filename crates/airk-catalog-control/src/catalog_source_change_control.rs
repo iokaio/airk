@@ -56,9 +56,12 @@ fn read_index(
     registry: &mut ServiceRegistry,
     selection: &SourceMutationDraftSelection,
 ) -> Result<IndexReview> {
-    selection.validate()?;
+    selection
+        .validate()
+        .context("validate native source draft selection")?;
     let state = registry
-        .catalog_state()?
+        .catalog_state()
+        .context("read native source draft catalog state")?
         .context("Indexing catalog unavailable")?;
     ensure!(
         state.activated
@@ -67,19 +70,31 @@ fn read_index(
                 <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
             && state.namespace == selection.key.namespace
             && state.revision == selection.expected_catalog_revision,
-        "source review catalog changed"
+        "source review catalog changed (saved revision {}, requested {}, namespace matches {}, active {}, authority {}, policy {})",
+        state.revision.get(),
+        selection.expected_catalog_revision.get(),
+        state.namespace == selection.key.namespace,
+        state.activated,
+        state.authority_contract,
+        state.policy_contract
     );
-    let (namespace, epoch) = registry.saved_request_epoch()?;
+    let (namespace, epoch) = registry
+        .saved_request_epoch()
+        .context("read native source draft request epoch")?;
     ensure!(
         namespace == selection.key.namespace && epoch == selection.key.epoch,
-        "source draft request key expired"
+        "source draft request key expired (saved epoch {epoch}, requested {}, namespace matches {})",
+        selection.key.epoch,
+        namespace == selection.key.namespace
     );
-    let detail = registry.catalog_detail(
-        &CatalogEntity::Index {
-            id: selection.index_id,
-        },
-        Some(selection.expected_catalog_revision),
-    )?;
+    let detail = registry
+        .catalog_detail(
+            &CatalogEntity::Index {
+                id: selection.index_id,
+            },
+            Some(selection.expected_catalog_revision),
+        )
+        .context("read selected native source draft index")?;
     let Some(CatalogItem::Index(index)) = detail.item else {
         anyhow::bail!("selected index unavailable")
     };
@@ -90,7 +105,11 @@ fn read_index(
         "source index is not ready for reviewed mutation"
     );
     ensure!(
-        registry.get(index.backing.binding)?.registration == index.backing,
+        registry
+            .get(index.backing.binding)
+            .context("read active native source draft backing")?
+            .registration
+            == index.backing,
         "source registration binding changed"
     );
     // Retirement is also the exit from a failed or unknown source mutation.
@@ -487,14 +506,12 @@ pub fn draft(
     control: &Path,
     selection: &SourceMutationDraftSelection,
 ) -> Result<SourceMutationDraft> {
-    airk_host::install_layout::validate_control_root(control)?;
-    draft_native(
-        registry,
-        control,
-        selection,
-        crate::local_ipc::caller_identity()?,
-        airk_host::runtime_pair::engine_identity()?,
-    )
+    airk_host::install_layout::validate_control_root(control)
+        .context("native source draft control root")?;
+    let caller = crate::local_ipc::caller_identity().context("native source draft caller")?;
+    let engine =
+        airk_host::runtime_pair::engine_identity().context("native source draft engine")?;
+    draft_native(registry, control, selection, caller, engine)
 }
 fn draft_native(
     registry: &mut ServiceRegistry,

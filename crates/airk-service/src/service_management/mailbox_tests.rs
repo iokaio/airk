@@ -119,6 +119,32 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
         index_id: index.id,
         change: SourceMutationSelection::RetireIndex,
     };
+    let stale = SourceMutationDraftSelection {
+        expected_catalog_revision: revision.next()?,
+        ..selection.clone()
+    };
+    let failure = super::registry_request(
+        &mut registry,
+        &root,
+        ControlMethod::CatalogSourceMutationDraft { selection: stale },
+        None,
+    );
+    assert!(
+        matches!(failure, ControlResponse::Failure { code } if code == "invalid_registry_request")
+    );
+    let raw = airk_host::service_logs::export_raw(&root)?;
+    let diagnostic: serde_json::Value = serde_json::from_slice(&raw)?;
+    assert_eq!(diagnostic["kind"], "service_error");
+    assert_eq!(diagnostic["operation"], "catalog_source_mutation_draft");
+    assert_eq!(diagnostic["failure"]["code"], "invalid_registry_request");
+    assert_eq!(
+        diagnostic["failure"]["detail"]["chain"],
+        format!(
+            "0: native source draft index review\n1: source review catalog changed (saved revision {}, requested {}, namespace matches true, active true, authority 1, policy 0)\n",
+            revision.get(),
+            revision.next()?.get()
+        )
+    );
     // The receiver is in the same state as the actor during an exclusive
     // maintenance turn. No other process can invalidate this saved observation.
     let registry = Ok(registry);
@@ -188,6 +214,67 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
             .catalog_receipt(draft.request.caller, &key)?
             .is_none()
     );
+    Ok(())
+}
+
+#[test]
+fn retirement_preflight_records_each_generic_registry_refusal() -> anyhow::Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogEntity, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
+        identity::Incarnation,
+        index_catalog::QueryProjectId,
+        service::ControlResponse,
+    };
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?.join("control");
+    let namespace = Incarnation::from_bytes([37; 16]);
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &root, namespace,
+    )?);
+    let mut registry = super::ServiceRegistry::open_saved(&root)?;
+    let future_revision = registry.catalog_state()?.unwrap().revision.next()?;
+    for method in [
+        ControlMethod::CatalogDetail {
+            entity: CatalogEntity::Project {
+                id: QueryProjectId::from_identity(namespace),
+            },
+            expected_catalog_revision: Some(future_revision),
+        },
+        ControlMethod::CatalogPage {
+            request: CatalogPageRequest {
+                kind: CatalogKind::Indexes,
+                index_id: None,
+                project_id: None,
+                after: None,
+                expected_catalog_revision: Some(future_revision),
+                limit: 1,
+                max_bytes: MAX_PAGE_BYTES,
+            },
+        },
+        ControlMethod::RequestEpoch,
+    ] {
+        let response = super::registry_request(&mut registry, &root, method, None);
+        assert!(
+            matches!(response, ControlResponse::Failure { code } if code == "invalid_registry_request")
+        );
+    }
+    let raw = airk_host::service_logs::export_raw(&root)?;
+    let lines = std::str::from_utf8(&raw)?
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(lines.len(), 3);
+    for (row, (operation, context)) in lines.iter().zip([
+        ("catalog_detail", "read requested catalog entity"),
+        ("catalog_page", "read requested catalog page"),
+        ("request_epoch", "obtain current request epoch"),
+    ]) {
+        assert_eq!(row["operation"], operation);
+        assert_eq!(row["failure"]["code"], "invalid_registry_request");
+        let cause = row["failure"]["detail"]["chain"].as_str().unwrap();
+        assert!(cause.starts_with(&format!("0: {context}\n1: ")), "{cause}");
+    }
     Ok(())
 }
 

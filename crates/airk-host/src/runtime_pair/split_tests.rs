@@ -157,3 +157,26 @@ fn split_runtime_predecessor_observation_uses_the_explicit_approved_version() ->
     );
     Ok(())
 }
+
+#[test]
+fn failed_engine_identity_verification_can_recover_without_restart() -> Result<()> {
+    let cache = std::sync::Mutex::new(None);
+    let first = super::verified_engine_identity(&cache, || {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into())
+    })
+    .unwrap_err();
+    assert_eq!(
+        first.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let expected = airk_core::identity::Sha256Digest::from_bytes([19; 32]);
+    assert_eq!(
+        super::verified_engine_identity(&cache, || Ok(expected))?,
+        expected
+    );
+    assert_eq!(
+        super::verified_engine_identity(&cache, || panic!("reverified a settled identity"))?,
+        expected
+    );
+    Ok(())
+}

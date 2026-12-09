@@ -2242,16 +2242,36 @@ impl NativeCatalogAdmission {
         namespace: Incarnation,
         revision: CatalogRevision,
     ) -> Result<()> {
-        let mut state = self.0.lock().map_err(|_| ScopeReadRefused)?;
+        let mut state = self.0.lock().map_err(|_| {
+            anyhow::Error::new(ScopeReadRefused).context("live catalog lock is poisoned")
+        })?;
         ensure!(
-            state.namespace == namespace && revision >= state.revision,
-            ScopeReadRefused
+            state.namespace == namespace,
+            anyhow::Error::new(ScopeReadRefused)
+                .context("live and saved catalog namespaces differ")
+        );
+        ensure!(
+            revision >= state.revision,
+            anyhow::Error::new(ScopeReadRefused).context(format!(
+                "saved catalog revision {} precedes live revision {}",
+                revision.get(),
+                state.revision.get()
+            ))
         );
         if revision == state.revision {
             return Ok(());
         }
-        ensure!(state.pending.is_none(), ScopeReadRefused);
-        let generation = state.generation.checked_add(1).ok_or(ScopeReadRefused)?;
+        ensure!(
+            state.pending.is_none(),
+            anyhow::Error::new(ScopeReadRefused).context(format!(
+                "pending catalog fence prevents advancing live revision {} to saved revision {}",
+                state.revision.get(),
+                revision.get()
+            ))
+        );
+        let generation = state.generation.checked_add(1).ok_or_else(|| {
+            anyhow::Error::new(ScopeReadRefused).context("live catalog generation is exhausted")
+        })?;
         state.revision = revision;
         state.generation = generation;
         Ok(())

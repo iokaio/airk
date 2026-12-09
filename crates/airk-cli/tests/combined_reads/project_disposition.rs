@@ -252,6 +252,412 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
     retained_workspace_change(fixture, endpoint, project, &selection, &narrow, &owner).await
 }
 
+#[test]
+fn retires_reviewed_setup_indexes_after_record_transfer_and_removal() -> Result<()> {
+    with_project(|fixture| common::block_on(retire_after_transfer(fixture)))
+}
+
+async fn library(fixture: &Fixture, args: &[&str]) -> Result<Value> {
+    let (code, stdout, stderr) = airkctl_full(fixture, args).await?;
+    ensure!(code == 0, "CLI {args:?} refused: {stdout} / {stderr}");
+    Ok(serde_json::from_str(&stdout)?)
+}
+
+async fn setup_transfer_index(
+    fixture: &Fixture,
+    name: &str,
+) -> Result<airk_core::catalog_setup::IndexSetupReceipt> {
+    let source = fixture.owner.path().join(name);
+    let data = fixture.owner.path().join(format!("{name}-data"));
+    fs::create_dir(&source)?;
+    fs::create_dir(&data)?;
+    fs::write(source.join("policy.md"), "# Isolated retention fixture")?;
+    let response = library(
+        fixture,
+        &[
+            "library",
+            "setup",
+            "--name",
+            name,
+            "--root",
+            source.to_str().context("fixture root")?,
+            "--data-dir",
+            data.to_str().context("fixture data")?,
+            "--index-collection",
+            name,
+            "--apply",
+            "--output",
+            "json",
+        ],
+    )
+    .await?;
+    let receipt: airk_core::catalog_setup::IndexSetupReceipt =
+        serde_json::from_value(response["outcome"]["receipt"].clone())
+            .with_context(|| format!("setup reply: {response}"))?;
+    assert_eq!(receipt.stage, airk_core::catalog_setup::SetupStage::Ready);
+    Ok(receipt)
+}
+
+async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
+    use airk_core::{
+        catalog_fences::FenceObservation,
+        catalog_management::{CatalogEntity, CatalogItem, CatalogPreview},
+        catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
+        service::RequestKey,
+        workbench_records::transfer::Bundle,
+    };
+
+    let names = [
+        "editor-fixture-00112233445566778899aabbccddeeff",
+        "editor-fixture-ffeeddccbbaa99887766554433221100",
+    ];
+    let first = setup_transfer_index(fixture, names[0]).await?;
+    let second = setup_transfer_index(fixture, names[1]).await?;
+    let ids = [first.index_id, second.index_id];
+    let bindings = [
+        first.request.registration.binding,
+        second.request.registration.binding,
+    ];
+    let set_name = "Private transfer set";
+    let created = library(
+        fixture,
+        &[
+            "library",
+            "set-create",
+            "--name",
+            set_name,
+            "--index",
+            &ids[0].to_string(),
+            "--index",
+            &ids[1].to_string(),
+            "--yes",
+            "--output",
+            "json",
+        ],
+    )
+    .await?;
+    let project: QueryProjectId =
+        serde_json::from_value(created["steps"][0]["preview"]["operation"]["id"].clone())?;
+    let clock = pipe::clock(&fixture.control).await?;
+    let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"project_ids":[project],"index_ids":ids});
+    let mut narrow = selection.clone();
+    narrow["index_ids"] = json!([ids[0]]);
+    let session = McpSession::start_scope(fixture, http::Scope::indexes([fixture.indexes[0]]))?;
+    let endpoint = &session.transport.endpoint;
+    let mut evidence = Vec::new();
+    let mut changes = super::fixture_changes::FixtureChanges::watch(&fixture.control)?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    for (position, setup) in [first, second].iter().enumerate() {
+        let path = "policy.md";
+        let read = loop {
+            let response = workbench_cli(
+                fixture,
+                Some(&setup.index_id.to_string()),
+                "airk_file_info",
+                &json!({"path":path}),
+            )
+            .await;
+            if let Ok(response) = &response {
+                let info = response
+                    .get("content")
+                    .filter(|item| item.is_object())
+                    .unwrap_or(response);
+                if info["content_hash"].is_string() {
+                    break info.clone();
+                }
+            }
+            changes
+                .changed(deadline)
+                .await
+                .with_context(|| format!("waiting for setup publication: {response:?}"))?;
+        };
+        let publication = read
+            .pointer("/read/publication/token")
+            .or(read.pointer("/publication/token"))
+            .context("setup file publication")?;
+        evidence.push(json!({"id":Incarnation::from_bytes([105 + position as u8;16]),"locator":{
+            "index_id":setup.index_id,"source_root_id":setup.source_ids[0],"publication":publication,
+            "source_relative_path":path,"content_sha256":read["content_hash"],"lines":null}}));
+    }
+
+    let saved = surface_closure::browser(
+        fixture,
+        endpoint,
+        project,
+        "workbench.record.disposition",
+        json!({"id":Incarnation::from_bytes([101;16]),"index_id":ids[0],"selection":selection,
+               "request":{"action":"save","disposition":"hold_sign_off","author":"Fixture reviewer",
+                          "text":"Review both isolated fixture sources.","evidence":evidence}}),
+    )
+    .await?;
+    assert_eq!(saved["status"], "saved", "{saved}");
+
+    let owner = |request: Value| -> Result<Value> {
+        let response = Ctl::new()
+            .without_installation()
+            .arg("--service-runtime-dir")
+            .arg(&fixture.control)
+            .args(["records", "owner", "--output", "json"])
+            .input(request.to_string())
+            .output()?;
+        ensure!(
+            response.status.success(),
+            "Records owner: {}",
+            String::from_utf8_lossy(&response.stderr)
+        );
+        Ok(serde_json::from_slice(&response.stdout)?)
+    };
+    let transfer = |scope: &Value, request: Value| {
+        owner(
+            json!({"action":"project_transfer","scope":{"project":project,"selection":scope},"request":request}),
+        )
+    };
+    let archive = fixture.owner.path().join("retirement-transfer.json");
+    let exported = transfer(
+        &selection,
+        json!({"operation":"export","classes":["review_note"],"output":archive}),
+    )?;
+    assert_eq!(exported["status"], "exported");
+    let bundle = Bundle::decode(&fs::read(&archive)?)?;
+    let (item, facts) = bundle.items().next().context("transferred review note")?;
+    assert_eq!(facts.locators.len(), 2);
+    let review = transfer(
+        &narrow,
+        json!({"operation":"preview_import","classes":["review_note"],"input":archive}),
+    )?;
+    let applied = transfer(
+        &narrow,
+        json!({"operation":"apply_import","input":archive,"review":review["review"]}),
+    )?;
+    assert_eq!(applied["result"]["items"][0]["outcome"], "imported");
+    assert_eq!(
+        owner(json!({"action":"remove_import","key":item.key()}))?["status"],
+        "removed"
+    );
+    assert_eq!(
+        transfer(
+            &narrow,
+            json!({"operation":"reopen_import","key":item.key()})
+        )?["status"],
+        "missing"
+    );
+    assert_eq!(
+        pipe::clock(&fixture.control).await?.revision,
+        clock.revision
+    );
+
+    library(
+        fixture,
+        &[
+            "library",
+            "set-delete",
+            "--set",
+            &project.to_string(),
+            "--confirm",
+            set_name,
+            "--yes",
+            "--output",
+            "json",
+        ],
+    )
+    .await?;
+    delete_generated_transfer_set(fixture, ids[0], names[0]).await?;
+    let mut reader = ServiceRegistry::open(&fixture.control, clock.namespace)?;
+    let (_, previous_epoch) = reader.saved_request_epoch()?;
+    let before = reader.catalog_detail(&CatalogEntity::Index { id: ids[0] }, None)?;
+    assert!(matches!(before.item, Some(CatalogItem::Index(row)) if !row.tombstone));
+
+    let (exit, stdout, stderr) = airkctl_full(
+        fixture,
+        &[
+            "library",
+            "retire",
+            "--index",
+            &ids[0].to_string(),
+            "--yes",
+            "--confirm",
+            names[0],
+            "--output",
+            "json",
+        ],
+    )
+    .await?;
+    let cli: Value = serde_json::from_str(&stdout)
+        .with_context(|| format!("CLI retirement ({exit}): {stdout} / {stderr}"))?;
+    let reviewed: CatalogPreview = serde_json::from_value(cli["steps"][0]["preview"].clone())
+        .with_context(|| format!("CLI retirement preview ({exit}): {cli} / {stderr}"))?;
+    let outcome: ControlResponse = serde_json::from_value(cli["steps"][1].clone())?;
+    let (caller, key) = match outcome {
+        ControlResponse::CatalogApplied { receipt, .. } if exit == 0 => {
+            (receipt.caller, receipt.key)
+        }
+        ControlResponse::CatalogOutcomeUnknown {
+            caller,
+            key,
+            request_digest,
+            ..
+        } if request_digest == reviewed.request_digest => (caller, key),
+        _ => anyhow::bail!("CLI retirement ({exit}): {cli} / {stderr}"),
+    };
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !reader.project_was_removed(bindings[0])? {
+        changes
+            .changed(deadline)
+            .await
+            .context("waiting for CLI retirement cleanup")?;
+    }
+    let Some(FenceObservation::Applied(fenced)) = reader.catalog_fence_observation(caller, &key)?
+    else {
+        anyhow::bail!("CLI retirement lacked an applied fence for its original request");
+    };
+    fenced.validate()?;
+    assert_eq!(fenced.metadata.request_digest, reviewed.request_digest);
+    assert_eq!(fenced.metadata.catalog_revision, reviewed.next_revision);
+    let after = reader.catalog_detail(&CatalogEntity::Index { id: ids[0] }, None)?;
+    assert!(after.revision > before.revision);
+    assert!(
+        after.item.is_none()
+            || matches!(after.item, Some(CatalogItem::Index(row)) if row.tombstone)
+    );
+
+    delete_generated_transfer_set(fixture, ids[1], names[1]).await?;
+    let revision = pipe::clock(&fixture.control).await?.revision;
+    let (namespace, epoch) = reader.saved_request_epoch()?;
+    assert!(epoch > previous_epoch);
+    let draft = airk_catalog_control::catalog_source_change_control::draft(
+        &mut reader,
+        &fixture.control,
+        &SourceMutationDraftSelection {
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([102; 16]),
+            },
+            expected_catalog_revision: revision,
+            index_id: ids[1],
+            change: SourceMutationSelection::RetireIndex,
+        },
+    )?;
+    draft.validate()?;
+
+    let (status, draft) = surface_closure::browser_exchange(
+        fixture, endpoint, None, "catalog.source_draft",
+        json!({"catalog_source_mutation_draft":{"selection":{
+            "expected_catalog_revision":revision,"index_id":ids[1],"change":{"operation":"retire_index"}}}}),
+    ).await?;
+    ensure!(
+        status == 200 && draft["ok"] == true && draft["review"].is_string(),
+        "I3 retirement review: {draft}"
+    );
+    let reviewed = &draft["result"]["draft"];
+    let request_digest = reviewed["preview"]["request_digest"]
+        .as_str()
+        .context("I3 retirement request digest")?;
+    let next_revision = reviewed["preview"]["next_revision"]
+        .as_u64()
+        .context("I3 retirement next revision")?;
+    let (status, applied) = surface_closure::browser_exchange(
+        fixture,
+        endpoint,
+        None,
+        "catalog.apply",
+        json!({"review":draft["review"],"confirm_text":names[1],"method":{"catalog_apply":{
+            "request":reviewed["request"],"preview_digest":reviewed["preview_digest"]}}}),
+    )
+    .await?;
+    if status == 200 && applied["result"]["status"] == "catalog_applied" {
+        assert_eq!(
+            applied["result"]["receipt"]["request_digest"],
+            request_digest
+        );
+    } else {
+        ensure!(
+            applied["error"]["code"] == "catalog_apply_outcome_unknown"
+                && applied["error"]["native"]["request_digest"] == request_digest,
+            "I3 retirement: {applied}"
+        );
+    }
+    // The worker fence can outlive the Apply reply. Observe its original
+    // I3 review token without submitting another mutation.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let result = loop {
+        let (status, observed) = surface_closure::browser_exchange(
+            fixture,
+            endpoint,
+            None,
+            "catalog.receipt",
+            json!({"review":draft["review"],"method":{"catalog_receipt":{}}}),
+        )
+        .await?;
+        let receipt = &observed["result"];
+        ensure!(
+            status == 200 && receipt["status"] == "catalog_receipt",
+            "I3 retirement receipt: {observed}"
+        );
+        match receipt["fence"]["state"].as_str() {
+            Some("applied") => break receipt.clone(),
+            Some("pending") => changes
+                .changed(deadline)
+                .await
+                .with_context(|| format!("waiting for I3 retirement receipt: {observed}"))?,
+            _ => anyhow::bail!("I3 retirement receipt has no fence: {observed}"),
+        }
+    };
+    assert_eq!(result["receipt"]["request_digest"], request_digest);
+    assert_eq!(result["receipt"]["catalog_revision"], next_revision);
+    for (position, id) in ids.into_iter().enumerate() {
+        let detail = reader.catalog_detail(&CatalogEntity::Index { id }, None)?;
+        if detail.item.is_none() {
+            assert!(reader.project_was_removed(bindings[position])?);
+        } else {
+            assert!(matches!(detail.item, Some(CatalogItem::Index(row)) if row.tombstone));
+        }
+        assert_eq!(
+            fs::read(fixture.owner.path().join(names[position]).join("policy.md"))?,
+            b"# Isolated retention fixture"
+        );
+    }
+    Ok(())
+}
+
+async fn delete_generated_transfer_set(fixture: &Fixture, id: IndexId, name: &str) -> Result<()> {
+    use airk_core::catalog_management::{
+        CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
+    };
+
+    let mut registry =
+        airk_store::service::registry::ServiceRegistry::open_saved(&fixture.control)?;
+    let page = registry.catalog_page(&CatalogPageRequest {
+        kind: CatalogKind::Memberships,
+        index_id: Some(id),
+        project_id: None,
+        after: None,
+        expected_catalog_revision: None,
+        limit: 8,
+        max_bytes: MAX_PAGE_BYTES,
+    })?;
+    drop(registry);
+    let [CatalogItem::Membership(set)] = page.items.as_slice() else {
+        anyhow::bail!("expected the generated set: {:?}", page.items);
+    };
+    library(
+        fixture,
+        &[
+            "library",
+            "set-delete",
+            "--set",
+            &set.project_id.to_string(),
+            "--confirm",
+            name,
+            "--yes",
+            "--output",
+            "json",
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
 async fn retained_workspace_change(
     fixture: &Fixture,
     endpoint: &airk_core::service_http::EndpointDescriptor,

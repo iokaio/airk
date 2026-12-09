@@ -10430,7 +10430,7 @@ mod surface_closure {
         Ok(envelope["result"].clone())
     }
 
-    async fn browser_exchange(
+    pub(super) async fn browser_exchange(
         fixture: &Fixture,
         endpoint: &airk_core::service_http::EndpointDescriptor,
         project: Option<QueryProjectId>,

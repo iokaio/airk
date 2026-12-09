@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Digest-bound executable pair in one immutable, trusted native runtime directory.
 //! The installer owns authenticity verification; this adapter checks installed bytes.
-use airk_core::runtime_metadata::{SPLIT_RUNTIME_SCHEMA, SplitRuntimeMetadata};
+use airk_core::{
+    identity::Sha256Digest,
+    runtime_metadata::{SPLIT_RUNTIME_SCHEMA, SplitRuntimeMetadata},
+};
 use anyhow::{Context, Result, ensure};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
@@ -10,6 +13,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 // Unstripped Linux development executables include DWARF in the image itself.
@@ -40,22 +44,30 @@ pub fn current_executable_sha256() -> Result<String> {
         .map_err(|_| anyhow::anyhow!("running executable identity is unavailable"))
 }
 
-pub fn engine_identity() -> Result<airk_core::identity::Sha256Digest> {
-    static ID: std::sync::OnceLock<std::result::Result<airk_core::identity::Sha256Digest, String>> =
-        std::sync::OnceLock::new();
-    let result = ID.get_or_init(|| {
-        (|| -> Result<_> {
-            let main = std::env::current_exe()?.canonicalize()?;
-            let digest = current_executable_sha256()?;
-            let manifest = payload_root(&main)?.join("airk-runtime.json");
-            engine_identity_from_receipt(&main, &manifest, digest)
-        })()
-        .map_err(|error| error.to_string())
-    });
-    result
-        .as_ref()
-        .copied()
-        .map_err(|_| anyhow::anyhow!("verified runtime identity is unavailable for maintenance"))
+pub fn engine_identity() -> Result<Sha256Digest> {
+    static ID: Mutex<Option<Sha256Digest>> = Mutex::new(None);
+    verified_engine_identity(&ID, || {
+        let main = std::env::current_exe()?.canonicalize()?;
+        let digest = current_executable_sha256()?;
+        let manifest = payload_root(&main)?.join("airk-runtime.json");
+        engine_identity_from_receipt(&main, &manifest, digest)
+    })
+}
+
+fn verified_engine_identity(
+    cache: &Mutex<Option<Sha256Digest>>,
+    verify: impl FnOnce() -> Result<Sha256Digest>,
+) -> Result<Sha256Digest> {
+    // Verification leaves the cache untouched until a digest is available.
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(identity) = *cache {
+        return Ok(identity);
+    }
+    let identity = verify().context("verified runtime identity is unavailable for maintenance")?;
+    *cache = Some(identity);
+    Ok(identity)
 }
 
 /// Installer observation using the same identity as the running candidate.

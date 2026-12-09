@@ -206,6 +206,9 @@ live gate clock. Store discards a result if a concurrent commit changes
 its database view. Requests requiring the owner keep their original
 place and budget. Source mutation drafts and catalog previews use the
 writable owner to validate the change inside a rolled-back transaction.
+A refused native source mutation draft records the bounded cause chain in
+the owner-private raw log. Generic failures in the preceding catalog detail,
+catalog page and request epoch reads record their failing operation there.
 Private busy diagnostics record queue time and dispatch budget.
 
 ## Catalog source resolution

@@ -429,11 +429,14 @@ fn effect_refusal(
         .map(|code| ControlResponse::Failure { code: code.into() })
 }
 
+#[cfg(test)]
 fn execute_request(registry: &mut ServiceRegistry, method: ControlMethod) -> ControlResponse {
     let read_only = method.is_registry_observation();
-    execute(registry, method).unwrap_or_else(|error| failure_response(error, read_only))
+    execute(registry, method).unwrap_or_else(|error| failure_response(&error, read_only))
 }
-fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
+const INVALID_REGISTRY_REQUEST: &str = "invalid_registry_request";
+
+fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     use airk_store::service::registry::{RegistryWalRefusal, catalog::IndexNameConflict};
     if let Some(refusal) = error.downcast_ref::<RegistryWalRefusal>() {
         return ControlResponse::Failure {
@@ -494,7 +497,7 @@ fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
     // Source reviews can meet a short collection writer handoff before preview.
     // Only a known read may acquire this retry contract, never a mutation.
     if read_only
-        && (airk_store::service::registry::source_scope_retryable(&error)
+        && (airk_store::service::registry::source_scope_retryable(error)
             || matches!(
                 error.downcast_ref::<std::fs::TryLockError>(),
                 Some(std::fs::TryLockError::WouldBlock)
@@ -520,8 +523,42 @@ fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
                 || error.is::<airk_store::service::data_scope::UnboundDataRoot>())
             .then(|| "data_root_scope_conflict".into())
         })
-        .unwrap_or_else(|| "invalid_registry_request".into());
+        .unwrap_or_else(|| INVALID_REGISTRY_REQUEST.into());
     ControlResponse::Failure { code }
+}
+
+fn retirement_diagnostic_operation(method: &ControlMethod) -> Option<&'static str> {
+    match method {
+        ControlMethod::CatalogDetail { .. } => Some("catalog_detail"),
+        ControlMethod::CatalogPage { .. } => Some("catalog_page"),
+        ControlMethod::RequestEpoch => Some("request_epoch"),
+        ControlMethod::CatalogSourceMutationDraft { .. } => Some("catalog_source_mutation_draft"),
+        _ => None,
+    }
+}
+
+fn registry_error_response(
+    root: &std::path::Path,
+    operation: Option<&'static str>,
+    error: &anyhow::Error,
+    read_only: bool,
+) -> ControlResponse {
+    let response = failure_response(error, read_only);
+    if let Some(operation) = operation {
+        let diagnostic_code = match &response {
+            ControlResponse::Failure { code } if code == INVALID_REGISTRY_REQUEST => {
+                Some(INVALID_REGISTRY_REQUEST)
+            }
+            _ if operation == "catalog_source_mutation_draft" => {
+                Some("catalog_source_draft_failed")
+            }
+            _ => None,
+        };
+        if let Some(code) = diagnostic_code {
+            let _ = airk_host::service_logs::record_service_error(root, operation, code, error);
+        }
+    }
+    response
 }
 
 /// The native registry operation shared by all management request transports.
@@ -537,21 +574,21 @@ fn registry_request(
                 Some(response) => Ok(Some(response)),
                 None => catalog_request(registry, root, &method, catalog),
             });
-    match routed {
-        Ok(Some(response)) => response,
-        Ok(None) => execute_request(registry, method),
-        Err(error) => {
-            let error = match &method {
-                ControlMethod::CatalogApply { request, .. } => {
-                    airk_catalog_control::catalog_coordinator::CatalogApplyOutcomeUnknown::capture(
-                        registry, request, error,
-                    )
-                }
-                _ => error,
-            };
-            failure_response(error, method.is_registry_observation())
-        }
-    }
+    let read_only = method.is_registry_observation();
+    let operation = retirement_diagnostic_operation(&method);
+    let result = match routed {
+        Ok(Some(response)) => Ok(response),
+        Ok(None) => execute(registry, method),
+        Err(error) => Err(match &method {
+            ControlMethod::CatalogApply { request, .. } => {
+                airk_catalog_control::catalog_coordinator::CatalogApplyOutcomeUnknown::capture(
+                    registry, request, error,
+                )
+            }
+            _ => error,
+        }),
+    };
+    result.unwrap_or_else(|error| registry_error_response(root, operation, &error, read_only))
 }
 
 fn catalog_request(
@@ -814,14 +851,18 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
             code: "workbench_owner_unverified".into(),
         },
         ControlMethod::CatalogPage { request } => ControlResponse::CatalogPage {
-            page: registry.catalog_page(&request)?,
+            page: registry
+                .catalog_page(&request)
+                .context("read requested catalog page")?,
             capabilities: airk_store::service::registry::catalog::capabilities(),
         },
         ControlMethod::CatalogDetail {
             entity,
             expected_catalog_revision,
         } => ControlResponse::CatalogDetail {
-            detail: registry.catalog_detail(&entity, expected_catalog_revision)?,
+            detail: registry
+                .catalog_detail(&entity, expected_catalog_revision)
+                .context("read requested catalog entity")?,
             capabilities: airk_store::service::registry::catalog::capabilities(),
         },
         ControlMethod::CatalogContext {
@@ -1016,7 +1057,9 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
             }
         }
         ControlMethod::RequestEpoch => {
-            let (namespace, epoch) = registry.request_epoch()?;
+            let (namespace, epoch) = registry
+                .request_epoch()
+                .context("obtain current request epoch")?;
             ControlResponse::RequestEpoch { namespace, epoch }
         }
         ControlMethod::RequestReceipt {
@@ -1304,6 +1347,7 @@ impl maintenance::RegistryOwner {
                             if observation {
                                 let reconcile_receipt =
                                     matches!(method, ControlMethod::CatalogReceipt { .. });
+                                let operation = retirement_diagnostic_operation(&method);
                                 return registry
                                     .with_busy_deadline(deadline, |registry| {
                                         let response = registry_request(
@@ -1326,7 +1370,9 @@ impl maintenance::RegistryOwner {
                                                 | ControlResponse::Retry(_)
                                         ) && let Some(native) = catalog.as_ref()
                                         {
-                                            native.reconcile(registry)?;
+                                            native.reconcile(registry).context(
+                                                "reconcile live catalog after registry observation",
+                                            )?;
                                         }
                                         Ok(if Instant::now() >= deadline {
                                             ControlResponse::registry_busy()
@@ -1334,7 +1380,9 @@ impl maintenance::RegistryOwner {
                                             response
                                         })
                                     })
-                                    .unwrap_or_else(|error| failure_response(error, true));
+                                    .unwrap_or_else(|error| {
+                                        registry_error_response(&ctx.root, operation, &error, true)
+                                    });
                             }
                             let response =
                                 registry_request(registry, &ctx.root, method, catalog.as_mut());
@@ -1746,14 +1794,14 @@ mod tests {
         let second = std::fs::File::open(locks.path().join("native-writer"))?;
         let error = second.try_lock().unwrap_err();
         assert!(
-            matches!(failure_response(anyhow::Error::new(error), true), ControlResponse::Retry(retry) if retry.code == "registry_busy" && retry.retry_after_ms.get() == 100)
+            matches!(failure_response(&anyhow::Error::new(error), true), ControlResponse::Retry(retry) if retry.code == "registry_busy" && retry.retry_after_ms.get() == 100)
         );
         let error = second.try_lock().unwrap_err();
         assert!(
-            matches!(failure_response(anyhow::Error::new(error),false),ControlResponse::Failure{code} if code=="invalid_registry_request")
+            matches!(failure_response(&anyhow::Error::new(error),false),ControlResponse::Failure{code} if code=="invalid_registry_request")
         );
         assert!(
-            matches!(failure_response(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into(),true),ControlResponse::Failure{code} if code=="invalid_registry_request")
+            matches!(failure_response(&std::io::Error::from(std::io::ErrorKind::PermissionDenied).into(),true),ControlResponse::Failure{code} if code=="invalid_registry_request")
         );
         let owner = tempfile::tempdir()?;
         let root = owner.path().join("runtime");

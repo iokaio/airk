@@ -11498,3 +11498,93 @@ Shared UI passed 258 tests with one skipped. Check-repo and whitespace
 checks passed. The focused red and green evidence and full receipts are
 under temp/worker-circuit-panel-review/. Windows execution used the
 verified TYAI\tdotn account and default owner recorded above.
+
+#### Installed R8 13.12 retirement refusal, 9 December 2026
+
+The Windows 1.8.227 gate reported two `invalid_registry_request` refusals
+before retirement Apply. A preview-only retry returned the same code.
+The matching service summary window contained no raw error chain. The
+earlier 13.11 removals had applied retirement fences, inactive backing
+registrations and retained cleanup guards at catalog revision 366.
+
+The isolated replay used a SHA-256-verified copy of the gate's SQLite
+backup at catalog revision 366, registry revision 2191 and request epoch
+439. Both target indexes had active backing registrations and neither had
+query-set membership. Both canonical source mutation drafts succeeded on
+the copy in DELETE mode and after conversion to WAL. The WAL replay also
+passed the CLI's one-row catalog lookup and request-epoch lookup. Both
+earlier metadata purge sequences completed in rolled-back SQL replay with
+32 paged child deletions each and no foreign-key violation. The gate later
+restarted the service. The preview succeeded at revision 374, and the
+retirements applied at revisions 375 and 376. The authoritative catalog
+dropped both rows and the source and data directories remained. A private
+trace from a failing live turn is still needed to establish its cause.
+
+The native draft handler and source worker now record bounded cause chains
+in the owner-private raw log. The purge worker records the first failure
+of a sequence so repeated attempts preserve the earlier evidence. The
+isolated retirement regression sets up two real indexes, transfers and
+removes a v3 record, deletes their query sets, and retires through CLI and
+I3. It holds a registry connection across the first retirement and cleanup
+to check the next draft's revision and epoch on that same connection.
+
+The management actor passes one writable registry between requests and
+maintenance and opens a fresh query-only connection for eligible saved
+observations. The latter compares SQLite data version before and after
+each read and checks the active catalog clock. The long-lived worker
+registries hold connections and registration capability flags. Their
+statements and transactions are scoped to individual Store calls. The
+explicit read transaction found in Genesis backs up an excluded registry
+and closes with that function.
+
+Windows work ran as TYAI\tdotn with matching interactive SID and default
+owner ending in 1002. The worktree was based on `d54af98a4` and used its
+warm Cargo target with eight build jobs and incremental compilation. The
+snapshot and receipts stayed in the worker's private scratch and ignored
+`temp/retire-after-transfer/` respectively. The worker self-reviewed the
+changes for coordinator review.
+
+The retirement failure paths on the installed CLI and I1 were traced as
+follows. The 13.12 summary recorded the earlier removal failures at
+17:42:09.332Z and 17:42:09.554Z. It recorded retirement refusals at
+17:42:51.487Z and 17:42:57.208Z. The worker-stop event at 17:42:57.198Z
+preceded the second refusal only.
+
+| Path | Restart dependence and gate evidence |
+| --- | --- |
+| CLI detail, one-row page and request epoch | The CLI forwards native refusals from these steps. A failed epoch lookup exits through the error line before collecting a JSON step. The saved detail, page and epoch all succeeded. The CLI validates its parsed index, returned draft and confirmation with separate codes. |
+| I1 admission and management mailbox | Lease or registry unavailability, draining, queue pressure, timeout and request framing use their own refusals. The generic code comes from the native registry error mapper. |
+| Installed control root and caller | Layout ownership, managed Genesis, relocation and the authenticated user are checked at drafting. Restart reacquires the live lease and reopens owned files. The backup supplied registry data and the installed preview later verified the same index definitions. |
+| Maintenance engine identity | The service cached the first verification result for its entire lifetime, so a transient verification failure could refuse every draft until restart. The error also lost its source chain. The cache now retains verified identities and lets a later request retry failed verification. An injected access failure and subsequent verification exercise the same cache. The original gate logs lack an engine identity cause. |
+| Draft selection, namespace, revision, epoch and backing | These checks use the request and current Store reads. The selection validates the key, index ID and expected revision. The backing must still be active and match its catalog definition. The backup and long-lived WAL tests observed the committed state. The raw diagnostic now identifies the saved and requested clock or epoch on a mismatch. |
+| Store preview and simulated retirement | The writable owner runs the exact mutation inside a rolled-back savepoint. Schema and receipt bounds, lookup and policy checks, backing unregister and cancellation, and catalog references can refuse. Lock contention and recognized fences retain typed replies. The saved indexes had active backing, no current query-set memberships, no running jobs and no pending durable fence. Both saved previews succeeded. |
+| Live gate reconciliation | After a successful draft, the service checks its live admission gate against the saved catalog. A poisoned lock, namespace mismatch, older saved revision, pending in-memory fence during revision catch-up or exhausted generation can refuse. Restart rebuilds this gate. The diagnostics now identify the failing condition. The applied gate receipts and saved snapshot leave the old live gate state unknown. |
+| Source worker and removal bookkeeping | A removal result clears the in-flight slot for its binding. The failure set coalesces logging. The retired backing's durable guard remains for another cleanup turn. The maps serve cleanup scheduling and logging. Draft validation reads the backing from Store, and worker census and drain start at Apply. A test forces physical cleanup to refuse after an actual retirement fence, keeps the failed guard and confirms a second index still drafts. The timing and bindings of the gate's worker-stop and purge failures leave their relation to the two refusals unproven. |
+
+On Windows a process that temporarily denies shared read access to
+`airk-runtime.json` or the paired CLI can interrupt that first
+verification. An inert file opened with deny-sharing returned Windows
+error 32 and read successfully after the handle closed. The cache
+regression independently injects an access error, checks its typed cause,
+then verifies and caches the identity on the next call.
+
+The affected-crate batch selected 1,542 Windows tests. Catalog Control
+passed 72, Host passed 80, Service passed 1,179 and Supervisor passed 99.
+Both combined_reads runs passed the 111 other cases. The new case received
+`catalog_apply_outcome_unknown` with a pending worker fence on I3 in the
+first run and on CLI in the second. The fixture now verifies the applied
+fence for the original CLI key after cleanup and reads the original I3
+review receipt. Both paths require the reviewed digest and next revision.
+The test submits each Apply once. The full-run receipts are
+`retirement-landing-suites.json` and `retirement-combined-reads-final.json`
+with matching JUnit files.
+
+The corrected test passed with the transfer, record-witness and Management
+parity cases in a four-test run. This covers all 112 combined_reads cases
+across the full and corrected runs, in addition to the 1,430 passing
+crate-suite cases. The full affected selection skipped 21 tests. The
+corrected run, all-target and all-feature Clippy with warnings denied,
+check-repo, Rust formatting, whitespace and boundary checks passed.
+Exact commands, elapsed times, Cargo timings and test reports are in the
+private receipts directory. The corrected source inventory records the
+Rust inputs and companion hashes.
