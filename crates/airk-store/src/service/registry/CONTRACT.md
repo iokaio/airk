@@ -45,6 +45,13 @@ digest match. An exact replay of a ready operation returns its saved receipt.
 For an unknown outcome, reconcile with `CatalogIndexSetupReceipt` using the
 original identity. The index list can show whether the index is present.
 
+## Worker recovery accounting
+
+A recovery failure updates one project budget for the current engine and
+reads the resulting count inside the same transaction. The increment
+becomes observable only after commit. A failed transaction leaves the
+previous durable count available for reconciliation.
+
 ## Saved registry reads and stopped-owner recovery
 
 For decision 66, `catalog_index_watch_states` observes only the index IDs admitted

@@ -73,6 +73,7 @@ pub enum ConnectionSetupPending {
         resident_limit: usize,
     },
     RestartBackoff,
+    RestartExhausted,
 }
 impl ConnectionSetupPending {
     pub fn code(self) -> &'static str {
@@ -81,13 +82,17 @@ impl ConnectionSetupPending {
             Self::Draining => "previous_workers_draining",
             Self::ResidentCapacity | Self::ResidentCap { .. } => "project_capacity_busy",
             Self::RestartBackoff => "project_restart_backoff",
+            Self::RestartExhausted => "worker_start_exhausted",
         }
     }
-    /// The Rust-owned user-facing text, only when the cap is the reason.
+    /// User guidance for the setup refusals that need an operator action.
     pub fn message(self) -> Option<String> {
         match self {
             Self::ResidentCap { resident_limit } => Some(
                 airk_core::service_resources::resident_capacity_message(resident_limit),
+            ),
+            Self::RestartExhausted => Some(
+                "Review the project worker startup log, then use Restart project to retry.".into(),
             ),
             _ => None,
         }
@@ -99,6 +104,17 @@ impl std::fmt::Display for ConnectionSetupPending {
     }
 }
 impl std::error::Error for ConnectionSetupPending {}
+
+/// A failed start is terminal for this read. Its private source remains in the
+/// error chain even when it is an I/O error a transport could otherwise retry.
+#[derive(Debug)]
+pub struct WorkerStartFailed;
+impl std::fmt::Display for WorkerStartFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("project worker start failed")
+    }
+}
+impl std::error::Error for WorkerStartFailed {}
 
 struct ChildWorker {
     exiting: bool,
@@ -501,11 +517,15 @@ impl ChildWorker {
             worker,
         };
         let owner_scope = scope.clone();
+        let (failures, startup_failure) = mpsc::sync_channel(1);
+        // Keep the reply stream open until a startup error has been published.
+        // A disconnected Ready channel can then recover the original cause.
+        let keep_replies = replies.retain();
         let handle = std::thread::Builder::new()
             .name("airk-project-owner".into())
             .stack_size(OWNER_STACK_BYTES)
             .spawn(move || {
-                run_in_process(
+                let result = run_in_process(
                     init,
                     Box::new(command_source),
                     Box::new(replies),
@@ -513,6 +533,12 @@ impl ChildWorker {
                     derived,
                     hooks,
                 )
+                .map_err(|error| {
+                    let _ = failures.try_send(error);
+                    anyhow::anyhow!("project owner failed")
+                });
+                drop(keep_replies);
+                result
             })
             .context("start project owner")?;
         let (sender, receiver) = mpsc::sync_channel(1);
@@ -552,7 +578,7 @@ impl ChildWorker {
             // own thread, keeping its lease until then, and the supervisor
             // reaps it after observing that exit; its project stays draining.
             stop_in_process(project, process, Instant::now());
-            return Err(error);
+            return Err(startup_failure.try_recv().unwrap_or(error));
         }
         Ok(process)
     }
@@ -1122,27 +1148,77 @@ impl Drop for Supervisor {
     }
 }
 
+fn reconcile_worker_circuit(
+    backoff: &mut BTreeMap<ProjectBinding, (Instant, u32)>,
+    project: ProjectBinding,
+    saved: airk_store::service::registry::RecoveryBudget,
+    now: Instant,
+    now_ms: u64,
+) {
+    if saved.failures == 0 {
+        backoff.remove(&project);
+    } else {
+        let delay = Duration::from_millis(saved.next_ms.saturating_sub(now_ms).min(60_000));
+        backoff.insert(project, (now + delay, saved.failures));
+    }
+}
+
+fn record_worker_error(
+    root: &Path,
+    operation: &str,
+    fallback: &str,
+    error: &anyhow::Error,
+) -> String {
+    let code = airk_store::diagnostics::failure_code(error).unwrap_or_else(|| fallback.into());
+    let _ = airk_host::service_logs::record_service_error(root, operation, &code, error);
+    code
+}
+
 fn worker_failed(
     root: &Path,
     backoff: &mut BTreeMap<ProjectBinding, (Instant, u32)>,
     project: ProjectBinding,
     now: Instant,
+    log: &airk_host::service_logs::Log,
 ) {
     let saved = (|| -> Result<_> {
+        let now_ms = unix_ms()?;
         let namespace = ServiceRegistry::open_saved(root)?.incarnation()?;
         let mut registry = ServiceRegistry::open(root, namespace)?;
-        registry.recovery_failed(
+        let saved = registry.recovery_failed(
             &project.to_string(),
             airk_host::runtime_pair::engine_identity()?,
-            unix_ms()?,
-        )
+            now_ms,
+        )?;
+        Ok((saved, now_ms))
     })();
-    // Missing durable accounting cannot authorize another automatic attempt.
-    let attempts = saved.map_or(3, |budget| budget.failures);
-    backoff.insert(
-        project,
-        (now + Duration::from_secs(1 << attempts), attempts),
-    );
+    observe_worker_failure(backoff, project, now, saved, |error| {
+        let code = record_worker_error(
+            root,
+            "project_recovery_accounting",
+            "worker_recovery_accounting_failed",
+            error,
+        );
+        log.record_code(
+            airk_core::service_logs::LogKind::MetadataUnavailable,
+            Some(project),
+            None,
+            Some(&code),
+        );
+    });
+}
+
+fn observe_worker_failure(
+    backoff: &mut BTreeMap<ProjectBinding, (Instant, u32)>,
+    project: ProjectBinding,
+    now: Instant,
+    saved: Result<(airk_store::service::registry::RecoveryBudget, u64)>,
+    record_error: impl FnOnce(&anyhow::Error),
+) {
+    match saved {
+        Ok((budget, now_ms)) => reconcile_worker_circuit(backoff, project, budget, now, now_ms),
+        Err(error) => record_error(&error),
+    }
 }
 fn unix_ms() -> Result<u64> {
     Ok(std::time::SystemTime::now()
@@ -1437,7 +1513,7 @@ fn record_stop_events(
                     None,
                     Some(QUARANTINE_RELEASED_CODE),
                 );
-                worker_failed(root, backoff, project, Instant::now());
+                worker_failed(root, backoff, project, Instant::now(), log);
             }
             StopEvent::Reaped {
                 quarantined: None, ..
@@ -1659,21 +1735,7 @@ fn start_worker(
         &project.to_string(),
         airk_host::runtime_pair::engine_identity()?,
     )?;
-    if saved.failures > 0 {
-        backoff.insert(
-            project,
-            (
-                Instant::now()
-                    + Duration::from_millis(saved.next_ms.saturating_sub(unix_ms()?).min(60_000)),
-                saved.failures,
-            ),
-        );
-    } else if !backoff
-        .get(&project)
-        .is_some_and(|(_, attempts)| *attempts >= 3)
-    {
-        backoff.remove(&project);
-    }
+    reconcile_worker_circuit(backoff, project, saved, Instant::now(), unix_ms()?);
     if !resources.may_start_resident() {
         // Only a full cap names the cap; memory refusals stay the bare code.
         return Err(if resources.resident_wait_reason()
@@ -1696,7 +1758,7 @@ fn start_worker(
         settle_failed_start(root, instance, project);
     }
     if let Some((until, attempts)) = backoff.get(&project) {
-        ensure!(*attempts < 3, "project restart circuit exhausted");
+        ensure!(*attempts < 3, ConnectionSetupPending::RestartExhausted);
         ensure!(
             Instant::now() >= *until,
             ConnectionSetupPending::RestartBackoff
@@ -1711,19 +1773,26 @@ fn start_worker(
     let mut worker = match spawn() {
         Ok(worker) => worker,
         Err(error) => {
-            worker_failed(root, backoff, project, Instant::now());
-            log.record(
+            let code =
+                record_worker_error(root, "project_worker_start", "worker_start_failed", &error);
+            log.record_code(
                 airk_core::service_logs::LogKind::WorkerFailed,
                 Some(project),
                 None,
+                Some(&code),
             );
+            if airk_store::service::registry::source_scope_retryable(&error) {
+                return Err(error);
+            }
+            worker_failed(root, backoff, project, Instant::now(), log);
             if backoff
                 .get(&project)
                 .is_some_and(|(_, attempts)| *attempts >= 3)
             {
                 settle_failed_start(root, instance, project);
+                return Err(error.context(ConnectionSetupPending::RestartExhausted));
             }
-            return Err(error);
+            return Err(error.context(WorkerStartFailed));
         }
     };
     let identity = worker.identity.context("missing worker identity")?;
@@ -1797,19 +1866,30 @@ fn start_worker(
         worker.exiting = true;
         workers.insert(project, worker);
         let _ = begin_worker_exit(workers, project, pool, drains);
-        worker_failed(root, backoff, project, Instant::now());
-        log.record(
+        let code = record_worker_error(
+            root,
+            "project_worker_activate",
+            "worker_start_failed",
+            &error,
+        );
+        log.record_code(
             airk_core::service_logs::LogKind::WorkerFailed,
             Some(project),
             None,
+            Some(&code),
         );
+        if airk_store::service::registry::source_scope_retryable(&error) {
+            return Err(error);
+        }
+        worker_failed(root, backoff, project, Instant::now(), log);
         if backoff
             .get(&project)
             .is_some_and(|(_, attempts)| *attempts >= 3)
         {
             settle_failed_start(root, instance, project);
+            return Err(error.context(ConnectionSetupPending::RestartExhausted));
         }
-        return Err(error);
+        return Err(error.context(WorkerStartFailed));
     }
     workers.insert(project, worker);
     if let Some(gate) = catalog_gate {
@@ -2324,7 +2404,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         }) {
                             backoff.remove(&project);
                         } else {
-                            worker_failed(&root, &mut backoff, project, Instant::now());
+                            worker_failed(&root, &mut backoff, project, Instant::now(), &log);
                         }
                         let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
                     }
@@ -2429,7 +2509,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         if clean {
                             backoff.remove(&project);
                         } else {
-                            worker_failed(&root, &mut backoff, project, Instant::now());
+                            worker_failed(&root, &mut backoff, project, Instant::now(), &log);
                         }
                         log.record(
                             if clean {
@@ -3089,7 +3169,7 @@ WorkerAdmission {
                         if clean {
                             backoff.remove(&project);
                         } else {
-                            worker_failed(&root, &mut backoff, project, Instant::now());
+                            worker_failed(&root, &mut backoff, project, Instant::now(), &log);
                         }
                         log.record(
                             if clean {
@@ -3458,6 +3538,84 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_accounting_does_not_charge_or_cross_project_circuits() -> Result<()> {
+        use airk_store::service::registry::RecoveryBudget;
+
+        let now = Instant::now();
+        let a = owner_identity(87).project;
+        let b = owner_identity(88).project;
+        let exhausted = RecoveryBudget {
+            failures: 3,
+            next_ms: 2_000,
+            ..RecoveryBudget::default()
+        };
+        let mut circuits = BTreeMap::new();
+        reconcile_worker_circuit(&mut circuits, a, exhausted.clone(), now, 1_000);
+        let locked = anyhow::Error::new(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        ))
+        .context("save recovery accounting");
+        let mut code = None;
+        observe_worker_failure(&mut circuits, b, now, Err(locked), |error| {
+            assert!(airk_store::service::registry::source_scope_retryable(error));
+            code = airk_store::diagnostics::failure_code(error);
+        });
+        assert_eq!(code.as_deref(), Some("sqlite_error_5"));
+        assert!(!circuits.contains_key(&b));
+        assert_eq!(circuits[&a], (now + Duration::from_secs(1), 3));
+
+        // A later durable zero wins over any stale in-memory exhaustion.
+        reconcile_worker_circuit(&mut circuits, a, RecoveryBudget::default(), now, 1_000);
+        assert!(circuits.is_empty());
+
+        // A new service reads the saved state. A committed circuit survives
+        // restart. An unrecorded failure supplies no durable charge.
+        let mut restarted = BTreeMap::new();
+        reconcile_worker_circuit(&mut restarted, a, exhausted, now, 1_000);
+        reconcile_worker_circuit(&mut restarted, b, RecoveryBudget::default(), now, 1_000);
+        assert_eq!(restarted[&a].1, 3);
+        assert!(!restarted.contains_key(&b));
+        Ok(())
+    }
+
+    #[test]
+    fn blocked_start_retains_the_worker_sqlite_cause() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let identity = owner_identity(89);
+        let registry = ServiceRegistry::open(&root, identity.service)?;
+        let lock = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+        lock.execute_batch("BEGIN EXCLUSIVE")?;
+        let result = ChildWorker::start_in_process(
+            &root,
+            identity.project,
+            identity.service,
+            false,
+            airk_core::identity::Sha256Digest::from_bytes([90; 32]),
+            crate::runtime_metadata::project_worker_hooks(),
+        );
+        let error = match result {
+            Ok(_) => anyhow::bail!("the blocked owner unexpectedly became ready"),
+            Err(error) => error,
+        };
+        lock.execute_batch("ROLLBACK")?;
+        assert_eq!(
+            airk_store::diagnostics::failure_code(&error).as_deref(),
+            Some("sqlite_error_5"),
+            "{error:#}"
+        );
+        assert!(airk_store::service::registry::source_scope_retryable(
+            &error
+        ));
+        let mut drains = WorkerResourceDrains::default();
+        let _ = next_stop_events(&mut drains)?;
+        drop(registry);
+        Ok(())
+    }
+
+    #[test]
     fn wait_samples_replace_jobs_and_bound_metadata_without_renewing_old_samples() {
         use airk_core::{identity::Sha256Digest, service_resources::WaitReason};
         let mut samples = BTreeMap::new();
@@ -3652,9 +3810,9 @@ mod tests {
         release.send(())?;
         let reaped = next_stop_events(&mut drains)?;
         record_stop_events(reaped, &root, &mut backoff, &mut quarantined, &log);
-        // Its later exit returns the project to the failed-exit backoff rules.
+        // The absent fixture registry cannot charge a durable failure.
         assert!(quarantined.is_empty());
-        assert!(backoff.contains_key(&identity.project));
+        assert!(backoff.is_empty());
         drop(log);
         drop(guard);
         let codes = airk_host::service_logs::recent(&root, 8)?
@@ -3673,6 +3831,10 @@ mod tests {
                 (
                     airk_core::service_logs::LogKind::WorkerStopped,
                     Some(QUARANTINE_RELEASED_CODE.to_owned())
+                ),
+                (
+                    airk_core::service_logs::LogKind::MetadataUnavailable,
+                    Some("filesystem_error_2".to_owned())
                 ),
             ]
         );

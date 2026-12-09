@@ -33,6 +33,24 @@ A semantic batch releases its quota reservation before emitting its committed
 progress event. A pause requested through that event ends the turn at the
 batch boundary. A later turn still observes the active pause.
 
+## Project startup and recovery accounting
+
+The supervisor reconciles each project's circuit with the durable recovery
+budget before it starts an owner. A zero count clears any cached circuit. A
+failed accounting write leaves the last confirmed count in force. The
+supervisor records the full error chain privately and never treats a failed
+write as a charge. A registry contention error reported by the new owner
+during startup is a pre-query transient and carries no worker failure charge.
+
+The startup error is communicated on the in-process owner channel before the
+reply stream closes. Public log rows carry a fixed class or a numeric SQLite
+or filesystem code. The existing private failure-detail ring keeps the cause
+chain for startup, activation and accounting errors. A committed exhausted
+circuit returns `worker_start_exhausted`. After inspecting its log, an
+operator can request a project worker restart to clear the saved count. A
+service restart reloads the durable budget and clears a volatile circuit for
+a project whose durable count is zero.
+
 ### Change log
 
 The plain base pass in `3f3baa75a` removed the early semantic preflight.

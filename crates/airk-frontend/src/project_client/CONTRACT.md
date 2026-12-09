@@ -67,10 +67,17 @@ automatic restart budget is unchanged. Test:
 `a_restart_backoff_after_a_failed_start_is_final_like_the_failed_start`;
 integration: `combined_reads` `deleted_source_recovery`.
 
-A terminal scoped connection setup failure writes a `connection_failed` service log
-record. Its `code` identifies the error class and numeric OS error when available.
-Project and job fields are empty. The public refusal retains its existing shape.
-The classification regression is `scoped_setup_log_uses_only_error_classes_and_numeric_os_codes`.
+A terminal scoped connection setup failure writes a `connection_failed` service
+log record. Its code identifies the setup class and includes the numeric OS or
+SQLite code when available. Project and job fields are empty. The original
+startup and recovery-accounting errors are recorded by the supervisor in
+the private ring.
+
+Registry contention during setup uses the existing pre-query retry budget.
+An exhausted read returns `registry_busy` with retry guidance. A durably
+exhausted worker circuit returns `worker_start_exhausted` and directs the user
+to the startup log and project restart. Both use the existing refusal
+envelope and `query_submitted: false`.
 
 The usage, settings and validation document collector (`usage_client.rs`)
 collects a read-only document again from its first page when a newer

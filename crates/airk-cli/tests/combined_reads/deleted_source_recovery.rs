@@ -1628,6 +1628,36 @@ async fn retire_default_union_and_review_same_project(
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+async fn published_sibling_search(f: &Fixture) -> Result<Value> {
+    let index = f.indexes[1].to_string();
+    let (exit, stdout, stderr) = airkctl_full(
+        f,
+        &[
+            "--output=json",
+            "search",
+            "boundaryneedle",
+            "--index",
+            &index,
+            "--mode",
+            "lexical",
+            "--limit",
+            "4",
+        ],
+    )
+    .await?;
+    ensure!(exit == 0, "sibling search refused: {stderr} {stdout}");
+    let observed = body(&serde_json::from_str(&stdout)?)?;
+    ensure!(
+        observed["publication"]["token"].is_string()
+            && observed["hits"]
+                .as_array()
+                .is_some_and(|hits| !hits.is_empty()),
+        "sibling search did not read indexed evidence: {observed}"
+    );
+    Ok(json!({"publication":observed["publication"],"hits":observed["hits"]}))
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[tokio::test]
 async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result<()> {
     use airk_core::catalog_management::{CatalogOperation, CatalogRequest};
@@ -1697,6 +1727,7 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
     };
 
     let service = f.start().await?;
+    let healthy_before = published_sibling_search(&f).await?;
     let base = f.owner.path().canonicalize()?;
     let source = base.join("disposable-source");
     let data = base.join("disposable-data");
@@ -1745,14 +1776,34 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
     let retired = policy_draft(&f, 214, SourceMutationSelection::RetireIndex).await?;
     let mut retirement_changes =
         crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
-    let applied = crate::common::registry::request(
-        &f.control,
-        ControlMethod::CatalogApply {
-            request: retired.request.clone(),
-            preview_digest: retired.preview_digest,
-        },
-    )
-    .await?;
+    let lock = Connection::open(f.control.join("service-1.4.sqlite3"))?;
+    lock.execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;")?;
+    let journal = f.control.join("service-1.4.sqlite3-journal");
+    let mut lock_changes =
+        crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
+    let release = async {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // A native commit is waiting for the shared reader. Release only
+        // after a writer has made a rollback journal in this private fixture.
+        while !journal.try_exists()? {
+            lock_changes.changed(deadline).await?;
+        }
+        lock.execute_batch("ROLLBACK")?;
+        Ok::<(), anyhow::Error>(())
+    };
+    let (applied, released) = tokio::join!(
+        crate::common::registry::request(
+            &f.control,
+            ControlMethod::CatalogApply {
+                request: retired.request.clone(),
+                preview_digest: retired.preview_digest,
+            },
+        ),
+        release
+    );
+    released?;
+    drop(lock);
+    let applied = applied?;
     if !matches!(applied, ControlResponse::CatalogApplied { .. }) {
         let deadline = Instant::now() + Duration::from_secs(90);
         loop {
@@ -1787,6 +1838,7 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
             }
         }
     }
+    assert_eq!(published_sibling_search(&f).await?, healthy_before);
     request_deletion_shutdown(&f).await?;
     stop(service).await??;
 
@@ -1882,6 +1934,15 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
     .await?;
     assert_eq!(exit, 0, "settled project list refused: {stdout} {stderr}");
     assert!(stdout.contains("Registry fixture 249"));
+    let project = f.projects[0].to_string();
+    let records_args = ["--output=json", "records", "list", "--set", &project];
+    let (healthy_after, records) = tokio::join!(
+        published_sibling_search(&f),
+        airkctl_full(&f, &records_args)
+    );
+    assert_eq!(healthy_after?, healthy_before);
+    let (exit, stdout, stderr) = records?;
+    assert_eq!(exit, 0, "sibling Records read refused: {stdout} {stderr}");
     f.assert_sources_unchanged()?;
     request_deletion_shutdown(&f).await?;
     stop(service).await?

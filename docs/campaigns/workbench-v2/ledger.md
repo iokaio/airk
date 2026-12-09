@@ -11066,3 +11066,74 @@ The editor Management test on `a275f95ce` expected `service.resources` alone whe
 The updated editor fixture returns a native Health result and checks the rendered instance, PID and exit status. It asserts the exact two read requests on initial opening, the same requests after toggling Runtime and Models, and one fresh pair when returning to Service. The Admin fixture checks the same initial Service requests and the Jobs request sequence through the browser route. The opening behavior stays in the shared Service view and uses the existing native operation.
 
 Windows validation ran as `TYAI\tdotn` with effective and default owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`, using Node 24.15.0. The focused editor regression passed after reproducing the baseline failure. The full shared UI command `node --test --test-concurrency=1 packages/ui/test/*.test.mjs` passed 257 tests with one skipped. `npm test --prefix packages/admin` passed 293 with two skipped. `npm test --prefix packages/vscode` passed 1,146 with two skipped. The repository check covered 5,245 public files, and the whitespace check passed. Receipts are in `temp/service-exit-validation/` under the `management-open-` prefix.
+
+
+### 9 December 2026 · Worker start circuit after registry contention
+
+The 1.8.226 single-window control had the same revision 316, WindowScope
+digest and membership as the requested selection. The member connection
+failed before it could observe a publication. The explicit CLI index and
+the matching I3 search also refused with `scoped_connection_unavailable`
+before submitting a query. The same instance still accepted a read of
+`airk-smoke`. The earlier Records export had completed in a separate
+window and changed no catalog state.
+
+The upgraded munarium publication had passed R2 and G3. The 6A fixture
+retirement committed at 10:47:41 UTC and its physical removal completed at
+10:47:48. The first refused editor search began at 10:47:56. The service
+recorded a munarium worker failure at 10:51:46.089 and repeated setup
+refusals afterward. The gate's raw export lines 12–25 contain 14 candidate
+registry busy rows, including eight SQLite lock errors. Expired observations
+at 10:51:45.134 and 10:51:46.170 bracket the failed start. The rows have no
+writer or request identity. The gate later restarted the service. A
+read-only check on the new 1.8.226 instance returned two hits at revision 316
+from the same generation 54 publication. The worker seat performed only read probes on
+the installation. Gate receipts are under `wb-gate-1826/temp/gate-1826/`
+and the post-restart probe is in `temp/workbench-scope-mismatch/`.
+
+The supervisor turned any failed recovery-accounting write into three
+in-memory failures. A later durable zero did not clear that count. This
+defect predates the 1.8.226 integrations. The observed per-project failure
+and recovery after restart fit the mechanism. The installed startup cause
+and the accounting result were discarded, so the exact trigger and
+attribution to any of the new changes remain unproven.
+
+The supervisor now keeps only committed charges and clears a cached
+circuit on a durable zero. The original worker error crosses the in-process
+startup handoff. Registry contention is a typed pre-query transient and
+does not charge the circuit. Startup, activation and accounting errors
+retain their private chains. A confirmed exhausted circuit directs the user
+to the worker log and project restart. The Store returns the recovery
+count that it committed in the accounting transaction.
+
+
+Windows validation used `TYAI\tdotn` with effective and owner SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, the worktree's incremental
+target, up to eight Cargo jobs and three test threads. The checked native
+pair and Rust source hashes are in `temp/workbench-scope-mismatch/`.
+
+The first run stopped at ten missing companion-image refusals. The
+provisioned run recorded 117 passes before stopping on the fixture's
+Records subcommand spelling. The next run reused those passes and recorded
+2,162 more before stopping on the old quarantine test expectation. The
+final run selected the 322 remaining cases, including the corrected
+quarantine diagnostic assertion, and passed all 322 in 52.395 seconds
+of test time. The deduplicated pass inventory matches all 2,601 selected
+cases and accounts for 30 ignored or profile-filtered cases. It includes
+109 combined reads, three native integrity restart tests and 14 native
+worker storage tests. The retirement case held a registry reader through a
+rollback-journal writer, compared the sibling publication and hits across
+restart, and completed a concurrent Records list. Nextest used zero automatic retries.
+
+The three provisioned Nextest run IDs are
+`efb722b1-decb-42a4-9e0e-2b31f79ddf40`,
+`ab5a77d4-1954-4a8a-9f0f-bdabd07049e3` and
+`ca2b5a18-2f50-46dd-8214-937ba7a8c9cd`. The last JUnit SHA-256 is
+`b54b8dc9c64b2abb8e0338d1f1d57b711827901391c2d82b058768b3c6068ba0`.
+All-target Clippy with warnings denied, boundary, repository and whitespace
+checks passed. The successful lane's scratch root was empty and 82,609,152
+bytes of disposable companion images were removed. Automatic execution
+review rejected recursive cleanup for the stopped batches and the early npm
+dependencies. The retained 2,935,450,693 fixture bytes and 94,540,675 npm
+bytes are inventoried as private scratch, with no fixture processes remaining.
+C had 294,815,141,888 free bytes after the verified image cleanup.

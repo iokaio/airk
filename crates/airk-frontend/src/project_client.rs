@@ -76,12 +76,23 @@ fn selection_setup_rejection(
             resident_limit,
         );
     }
-    airk_mcp::remote::scoped_scope_setup_failure(
-        &scope,
-        "scoped_connection_unavailable",
-        setup_retryable(error),
-        None,
-    )
+    if let Some(
+        exhausted @ airk_supervisor::project_supervisor::ConnectionSetupPending::RestartExhausted,
+    ) = error.downcast_ref().copied()
+        && let Some(message) = exhausted.message()
+    {
+        return airk_mcp::remote::scoped_scope_setup_failure_with_message(
+            &scope,
+            exhausted.code(),
+            &message,
+        );
+    }
+    let code = if airk_store::service::registry::source_scope_retryable(error) {
+        "registry_busy"
+    } else {
+        "scoped_connection_unavailable"
+    };
+    airk_mcp::remote::scoped_scope_setup_failure(&scope, code, setup_retryable(error), None)
 }
 
 /// Never format the error or its context: either may contain endpoint or grant data.
@@ -91,7 +102,13 @@ fn setup_log_code(error: &anyhow::Error) -> String {
     let io = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<std::io::Error>());
-    let class = if let Some(pending) =
+    let class = if let Some(code) = airk_store::diagnostics::failure_code(error)
+        && code.starts_with("sqlite_error_")
+    {
+        return format!("scoped_connect_{code}_os_none");
+    } else if error.is::<airk_store::service::registry::SavedScopeExpired>() {
+        "registry_observation_expired"
+    } else if let Some(pending) =
         error.downcast_ref::<airk_supervisor::project_supervisor::ConnectionSetupPending>()
     {
         pending.code()
@@ -131,7 +148,18 @@ fn setup_log_code(error: &anyhow::Error) -> String {
 }
 
 fn setup_retryable(error: &anyhow::Error) -> bool {
+    use airk_supervisor::project_supervisor::{ConnectionSetupPending, WorkerStartFailed};
+
+    if error.is::<WorkerStartFailed>()
+        || matches!(
+            error.downcast_ref::<ConnectionSetupPending>(),
+            Some(ConnectionSetupPending::RestartExhausted)
+        )
+    {
+        return false;
+    }
     error.is::<RetrySetup>()
+        || airk_store::service::registry::source_scope_retryable(error)
         // The in-process selection and open admissions return these typed
         // pre-query transients (change-log entry 67); a refusal stays final.
         // A restart backoff exists only after this project's last start
@@ -139,13 +167,8 @@ fn setup_retryable(error: &anyhow::Error) -> bool {
         // was refused as final; a read during the backoff reports the same
         // failed start, so the answer does not depend on which read came first.
         || error
-            .downcast_ref::<airk_supervisor::project_supervisor::ConnectionSetupPending>()
-            .is_some_and(|pending| {
-                !matches!(
-                    pending,
-                    airk_supervisor::project_supervisor::ConnectionSetupPending::RestartBackoff
-                )
-            })
+            .downcast_ref::<ConnectionSetupPending>()
+            .is_some_and(|pending| !matches!(pending, ConnectionSetupPending::RestartBackoff))
         || error.is::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>()
         || error.is::<airk_catalog_control::catalog_coordinator::CatalogClockPending>()
         || error.is::<airk_catalog_control::catalog_admission::CatalogAdmissionPending>()
@@ -1746,6 +1769,10 @@ mod tests {
         let backoff = anyhow::Error::new(ConnectionSetupPending::RestartBackoff)
             .context("selection admission");
         assert!(!setup_retryable(&failed_start));
+        assert!(!setup_retryable(
+            &anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound))
+                .context(airk_supervisor::project_supervisor::WorkerStartFailed)
+        ));
         assert!(!setup_retryable(&backoff));
         assert_eq!(setup_retryable(&failed_start), setup_retryable(&backoff));
         assert!(setup_rejection(&backoff).is_none());
@@ -2073,6 +2100,40 @@ mod selection_session_tests {
         ] {
             assert!(!text.contains(secret), "{secret}: {text}");
         }
+        let exhausted = anyhow::Error::new(
+            airk_supervisor::project_supervisor::ConnectionSetupPending::RestartExhausted,
+        );
+        let refusal = selection_setup_rejection(&session, &exhausted);
+        assert!(!setup_retryable(&exhausted));
+        assert_eq!(
+            refusal["structuredContent"]["error"],
+            json!({
+                "code": "worker_start_exhausted",
+                "message": "Review the project worker startup log, then use Restart project to retry.",
+                "retryable": false,
+                "query_submitted": false,
+            })
+        );
+        assert_eq!(
+            refusal["structuredContent"]["requested_scope"],
+            body["structuredContent"]["requested_scope"]
+        );
+        let expired = anyhow::Error::new(airk_store::service::registry::SavedScopeExpired);
+        let refusal = selection_setup_rejection(&session, &expired);
+        assert!(setup_retryable(&expired));
+        assert_eq!(
+            refusal["structuredContent"]["error"]["code"],
+            "registry_busy"
+        );
+        assert_eq!(refusal["structuredContent"]["error"]["retry_after_ms"], 100);
+        assert_eq!(
+            &*codes.lock().unwrap(),
+            &[
+                "scoped_connect_other_os_none",
+                "scoped_connect_worker_start_exhausted_os_none",
+                "scoped_connect_registry_observation_expired_os_none",
+            ]
+        );
         let expected = json!({
             "error": {"code": "scoped_connection_unavailable", "retryable": false,
                 "query_submitted": false},

@@ -859,8 +859,16 @@ impl ServiceRegistry {
         Ok(true)
     }
     pub fn recovery_budget(&self, scope: &str, engine: Sha256Digest) -> Result<RecoveryBudget> {
+        Self::read_recovery_budget(&self.connection, scope, engine)
+    }
+
+    fn read_recovery_budget(
+        connection: &rusqlite::Connection,
+        scope: &str,
+        engine: Sha256Digest,
+    ) -> Result<RecoveryBudget> {
         scope_valid(scope)?;
-        let row:Option<(String,u32,i64,bool)>=self.connection.query_row(
+        let row:Option<(String,u32,i64,bool)>=connection.query_row(
             "SELECT engine,failures,next_ms,suppressed FROM service_recovery_budget WHERE scope=?1",[scope],
             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
         Ok(match row {
@@ -903,8 +911,11 @@ impl ServiceRegistry {
                 scope
             ],
         )?;
+        // Read the exact charge before commit. After commit a second open
+        // or read can be busy even though the count was already persisted.
+        let saved = Self::read_recovery_budget(&tx, scope, engine)?;
         tx.commit()?;
-        self.recovery_budget(scope, engine)
+        Ok(saved)
     }
     pub fn reset_recovery_budget(&mut self, scope: &str) -> Result<()> {
         scope_valid(scope)?;

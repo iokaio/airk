@@ -211,6 +211,18 @@ pub fn scoped_scope_setup_failure(
     }
     scoped_failure_envelope(body)
 }
+/// Attach fixed operator guidance to a terminal pre-query refusal.
+pub fn scoped_scope_setup_failure_with_message(
+    scope: &ScopedScope,
+    code: &str,
+    message: &str,
+) -> serde_json::Value {
+    scoped_failure_envelope(serde_json::json!({
+        "error":{"code":code,"message":message,"retryable":false,"query_submitted":false},
+        "requested_scope":{"confirmed":false,"selection":scope.requested()}
+    }))
+}
+
 /// A retryable setup failure because the resident-project cap is reached. The
 /// advisory `message` (Core's `resident_capacity_message`) and
 /// `resident_limit` are for people; retry decisions read only the code and

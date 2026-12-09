@@ -69,6 +69,11 @@ impl<T: Send> FrameSource<T> for ChannelSource<T> {
 /// In-process outbound frames. Like a full pipe, a full channel blocks the
 /// writer; a dropped receiver is a broken pipe.
 pub(crate) struct ChannelSink<T>(mpsc::SyncSender<T>);
+impl<T> ChannelSink<T> {
+    pub(crate) fn retain(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
 impl<T: Send> FrameSink<T> for ChannelSink<T> {
     fn send(&mut self, value: T) -> io::Result<()> {
         self.0
