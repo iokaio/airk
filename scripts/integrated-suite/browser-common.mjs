@@ -11,6 +11,30 @@ const execute = promisify(execFile);
 
 export class HarnessFailure extends Error {}
 export class MissingInput extends Error {}
+export class BrowserDeadline extends HarnessFailure {
+  constructor(step, timeout, options) {
+    super(step + ' exceeded its browser deadline (at most ' + timeout + ' ms)', options);
+    this.name = 'BrowserDeadline';
+    this.code = 'browser_step_deadline';
+    this.step = step;
+    this.timeout_ms = timeout;
+  }
+}
+
+export async function browserStep(step, action, timeout = 10_000) {
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new BrowserDeadline(step, timeout)), timeout);
+    });
+    return await Promise.race([action(), deadline]);
+  } catch (cause) {
+    if (cause?.name === 'TimeoutError') throw new BrowserDeadline(step, timeout, {cause});
+    throw cause;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function command(image, args, cwd, timeout = 45000) {
   const started = performance.now();

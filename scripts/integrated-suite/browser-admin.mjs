@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { body, catalogRows, exact, i3, MissingInput, poll, visit, withScoring } from './browser-common.mjs';
+import { body, browserStep, catalogRows, exact, i3, MissingInput, poll, visit, withScoring } from './browser-common.mjs';
 import { searchWorkbench, citeWorkbench, fixtureNotePrefix } from './browser-workbench.mjs';
 import { adminOverview, entryLifetimeMs, navigateEntry } from './browser-signin.mjs';
 
@@ -433,8 +433,10 @@ export const adminCases = {
     }
   },
   '5.8': async c => {
-    await open(c, 'service');
-    const old = (await c.cli(['service', 'health'], {name:'before'})).observation.instance;
+    const step = (name, action, timeout) => browserStep('5.8 ' + name, action, timeout);
+    const cliStep = (name, args, receipt) => step(name, () => c.cli(args, {name:receipt}), 50_000);
+    await step('open the Admin Service page', () => open(c, 'service'));
+    const old = (await cliStep('read original health', ['service', 'health'], 'before')).observation.instance;
     assert.ok(old, 'The original service health omitted its instance');
     let running, stopRequested = false;
     // The replacement can reject the original cookie on its first health poll.
@@ -443,36 +445,37 @@ export const adminCases = {
     try {
       try {
         const actions = c.page.getByText('Restart or stop AIRK', {exact:true});
-        if (await actions.isVisible()) {
-          await actions.click();
-          await c.page.getByLabel(/type.*stop service/i).fill('stop service');
+        if (await step('find the Stop controls', () => actions.isVisible())) {
+          await step('open the Stop controls', () => actions.click());
+          await step('fill the Stop confirmation', () => c.page.getByLabel(/type.*stop service/i).fill('stop service'));
           stopRequested = true;
-          await button(c.page, 'Stop').click();
+          await step('submit Stop', () => button(c.page, 'Stop').click());
         } else {
           stopRequested = true;
-          await c.cli(['service', 'stop'], {name:'stop'});
+          await cliStep('submit Stop through the CLI', ['service', 'stop'], 'stop');
         }
-        await show(c.page, /service (?:is |has )?stopped|session ended|service unavailable/i);
-        await c.capture('stopped', {layouts:false});
+        await step('observe the stopped service', () => show(c.page, /service (?:is |has )?stopped|session ended|service unavailable/i));
+        await step('capture the stopped service', () => c.capture('stopped', {layouts:false}), 20_000);
       } finally {
-        if (stopRequested) await c.restore(() => c.cli(['service', 'start'], {name:'start'}));
+        if (stopRequested) await c.restore(() => cliStep('start the replacement service', ['service', 'start'], 'start'));
       }
-      running = (await c.cli(['service', 'health'], {name:'after'})).observation;
+      running = (await cliStep('read replacement health', ['service', 'health'], 'after')).observation;
       outageEnded();
       assert.ok(running.instance, 'The replacement service health omitted its instance');
       assert.notEqual(running.instance, old);
-      await restartedServiceStatus(c.page).waitFor({state:'visible'});
+      await step('observe that sign-in is required', () => restartedServiceStatus(c.page).waitFor({state:'visible'}));
     } finally {
       endOldSessionRefusal();
     }
-    await c.capture('restart-requires-sign-in');
-    const ticket = await c.mint('admin');
-    await navigateEntry(c.page,ticket.entry,c.origin);
-    await open(c, 'service');
-    const health = successful(await i3(c.page,'service.health','health')).observation;
+    await step('capture the sign-in requirement', () => c.capture('restart-requires-sign-in'), 50_000);
+    const ticket = await step('mint a fresh Admin entry', () => c.mint('admin'), 20_000);
+    await step('redeem the fresh Admin entry', () => navigateEntry(c.page,ticket.entry,c.origin));
+    await step('open Service after sign-in', () => open(c, 'service'));
+    const health = successful(await step('read authenticated replacement health',
+      () => i3(c.page,'service.health','health'), 25_000)).observation;
     assert.equal(health.instance, running.instance, 'Admin did not reconnect to the replacement service');
-    await c.record('recovered-health',health);
-    await c.capture('recovered');
+    await step('record authenticated replacement health', () => c.record('recovered-health',health));
+    await step('capture the recovered Service page', () => c.capture('recovered'), 50_000);
   },
   '5.9': async c => {
     const assertLocked = async (page, name) => {

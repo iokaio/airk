@@ -4,7 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus, restartedServiceStatus } from './browser-admin.mjs';
-import { body, caseIO } from './browser-common.mjs';
+import { BrowserDeadline, body, browserStep, caseIO } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
 import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, readPreviewAttachment, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
@@ -208,21 +208,23 @@ test('the browser runner opens the cited publication and recipe fixture and foll
 test('5.8 signs in again and checks the replacement instance after either lifecycle outcome',
   {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
   async t => {
-    const {openPrivateEdge, privateContext} = await import('./browser-edge.mjs');
-    const {createWindowsProfile} = await import('../../packages/ui/test/browserProfiles.mjs');
-    const profile = await createWindowsProfile();
+    const step = (name, action, timeout) => browserStep('5.8 fixture ' + name, action, timeout);
+    const [{openPrivateEdge, privateContext}, {createWindowsProfile}] = await step('load browser helpers', () =>
+      Promise.all([import('./browser-edge.mjs'), import('../../packages/ui/test/browserProfiles.mjs')]));
+    const profile = await step('create the private profile', createWindowsProfile);
     let edge;
     try {
-      edge = await openPrivateEdge({profile:profile.directory});
+      edge = await step('launch Edge and attach to DevTools', () => openPrivateEdge({profile:profile.directory}), 40_000);
       for (const rejectOldSession of [false,true]) {
-        await t.test(rejectOldSession ? 'replacement rejects the original cookie' : 'health reports a new instance', async () => {
-          const context = await privateContext(edge.browser,origin);
+        const name = rejectOldSession ? 'replacement rejects the original cookie' : 'health reports a new instance';
+        await step(name, () => t.test(name, async () => {
+          const context = await step('create a private context', () => privateContext(edge.browser,origin));
           try {
-            const page = await context.newPage();
+            const page = await step('open a private page', () => context.newPage());
             const watched = watchPage(page,origin);
             const records = new Map(), healthSessions = [];
             let running = false, authenticated = false;
-            await page.route(origin + '/**', async route => {
+            await step('install the synthetic Admin routes', () => page.route(origin + '/**', route => {
               const url = new URL(route.request().url());
               if (url.pathname === '/admin/enter') {
                 assert.equal(url.href,entry);
@@ -241,8 +243,8 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
                 <details><summary>Restart or stop AIRK</summary><label>Type stop service <input></label>
                 <button onclick="document.querySelector('[role=status]').textContent='Stop accepted. Service unavailable.'">Stop</button></details>
                 <section aria-label="Service lifecycle"><p role="status"></p></section>`});
-            });
-            await adminCases['5.8']({
+            }));
+            await step('run the Admin restart case', () => adminCases['5.8']({
               page, origin, action:() => {}, capture:async () => {}, restore:async action => action(),
               expectOutage:watched.expectOutage, expectRefusal:watched.expectRefusal,
               mint:async kind => { assert.equal(kind,'admin'); return {entry}; },
@@ -251,25 +253,33 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
                 if (args[1] === 'health') return {observation:{instance:running ? 'replacement' : 'original'}};
                 assert.deepEqual(args,['service','start']);
                 running = true;
-                await page.evaluate(async () => {
-                  const health = await fetch('/admin/api/v1/call/service.health',{method:'POST'});
+                await step('observe the mocked replacement health', () => page.evaluate(async () => {
+                  const health = await fetch('/admin/api/v1/call/service.health',{
+                    method:'POST',signal:AbortSignal.timeout(10_000),
+                  });
+                  // Admin consumes the body before changing the page. Leaving this
+                  // mocked body unread can strand the DevTools completion event.
+                  await health.text();
                   document.querySelector('[role=status]').textContent = health.status === 401
                     ? 'Stop accepted. Service reachable. Sign-in required.'
                     : 'Stop accepted. Service restarted. Sign in again.';
-                });
+                }));
               },
-            });
-            await watched.settle();
+            }), 65_000);
+            const deadline = await step('settle HTTP response evidence', watched.settle, 12_000);
+            if (deadline) throw deadline;
             assert.deepEqual(healthSessions,[false,true]);
             assert.deepEqual(records.get('recovered-health'),{instance:'replacement'});
             assert.deepEqual(watched.failed.map(event => event.expected),rejectOldSession ? [true] : []);
             assert.equal(watched.console.some(event => event.type === 'error' && !event.expected),false);
-          } finally { await context.close(); }
-        });
+          } finally {
+            await step('close the private context', () => context.close(), 12_000);
+          }
+        }), 90_000);
       }
     } finally {
-      await edge?.close();
-      await profile.remove();
+      await step('drain the Edge job', () => edge?.close(), 25_000);
+      await step('remove the private profile', profile.remove);
     }
   });
 
@@ -382,6 +392,27 @@ test('restart admits one exact POST health refusal from the original session onl
   await watched.settle();
   assert.deepEqual(watched.failed.map(row => row.expected), [false,false,false,false,false,true,false,false]);
   assert.deepEqual(watched.console.map(row => row.expected), [false,false,false,false,true,false,false]);
+});
+
+test('a response without a completion event yields a typed deadline and stays unexpected', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const page = new EventEmitter();
+  const watched = watchPage(page,origin);
+  watched.expectRefusal('service.health',401,'admin_session_invalid');
+  page.emit('response', {
+    status:() => 401,
+    url:() => origin + '/admin/api/v1/call/service.health',
+    request:() => ({method:() => 'POST'}),
+    text:() => new Promise(() => {}),
+  });
+  const settled = watched.settle();
+  t.mock.timers.tick(10_000);
+  const deadline = await settled;
+  assert.ok(deadline instanceof BrowserDeadline);
+  assert.equal(deadline.code,'browser_step_deadline');
+  assert.equal(deadline.step,'Read HTTP 401 POST /admin/api/v1/call/service.health response body');
+  assert.equal(watched.failed[0].expected,false);
+  assert.equal(watched.failed[0].body_error_code,deadline.code);
 });
 
 test('a failing preflight retains the CLI JSON, stderr and exit without replacing named results', async t => {

@@ -2,6 +2,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { publicUrl, withoutEntry } from './browser-signin.mjs';
+import { BrowserDeadline, browserStep } from './browser-common.mjs';
 
 export const viewports = [[1440, 900], [390, 844]];
 const themes = ['light', 'dark'];
@@ -49,7 +50,8 @@ export function watchPage(page, origin, expectedDenials = []) {
     }
     pendingBodies.push((async () => {
       try {
-        const text = await response.text();
+        const text = await browserStep('Read HTTP ' + status + ' ' + method + ' ' + path + ' response body',
+          () => response.text());
         row.body = withoutEntry(text);
         if (candidates.length) {
           const body = JSON.parse(text);
@@ -62,6 +64,10 @@ export function watchPage(page, origin, expectedDenials = []) {
         }
       } catch (error) {
         if (row.body === undefined) row.body_error = withoutEntry(error.message);
+        if (error instanceof BrowserDeadline) {
+          row.body_error_code = error.code;
+          return error;
+        }
       }
     })());
   });
@@ -71,7 +77,7 @@ export function watchPage(page, origin, expectedDenials = []) {
     return () => expectedRefusals.delete(expectation);
   };
   async function settle() {
-    await Promise.all(pendingBodies);
+    const deadline = (await Promise.all(pendingBodies)).find(Boolean);
     // Chromium logs only the URL and HTTP status. Pair its 401 and 409
     // messages with observed responses in order, retaining surplus errors.
     const refusals = failed.filter(row => row.status === 401 || row.status === 409);
@@ -82,6 +88,7 @@ export function watchPage(page, origin, expectedDenials = []) {
       const index = refusals.findIndex(row => row.status === Number(status[1] ?? status[2]) && row.url === event.location);
       if (index !== -1) event.expected = refusals.splice(index, 1)[0].expected;
     }
+    return deadline;
   }
   // Declare the exact paths a deliberate stop may disconnect; the returned
   // function closes the window once the service is running again.
@@ -174,9 +181,10 @@ export function evidence(page, monitor, directory, paths, problems) {
       }
     },
     async finish(name) {
-      await monitor.settle();
+      const deadline = await monitor.settle();
       await put(name + '-console.json', JSON.stringify(monitor.console, null, 2));
       await put(name + '-failed-requests.json', JSON.stringify(monitor.failed, null, 2));
+      if (deadline) throw deadline;
       if (monitor.console.some(event => !event.expected && ['error', 'pageerror'].includes(event.type))) problems.push('Browser console error');
       if (monitor.failed.some(event => !event.expected)) problems.push('Same-origin request failed');
     },

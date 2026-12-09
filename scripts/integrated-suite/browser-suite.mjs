@@ -7,7 +7,7 @@ import { adminCases, withOwnedFixture } from './browser-admin.mjs';
 import { workbenchCases } from './browser-workbench.mjs';
 import { browserRecordCases } from './browser-records.mjs';
 import records from './records-cases.cjs';
-import { command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, visit } from './browser-common.mjs';
+import { BrowserDeadline, browserStep, command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, visit } from './browser-common.mjs';
 import { evidence, watchPage } from './browser-evidence.mjs';
 import { openPrivateEdge, privateContext } from './browser-edge.mjs';
 import { mintBrowserEntry, navigateEntry, withoutEntry } from './browser-signin.mjs';
@@ -57,6 +57,11 @@ const sharedNoteFixture = input.cases.includes('5.3') && input.cases.includes('6
 async function runCase(id, fixture) {
   const started = performance.now();
   const receipt = {id, verdict:'PASS', elapsed_ms:0, commands:[], evidence:[], problems:[]};
+  const retainDeadline = cause => {
+    if (cause instanceof BrowserDeadline) {
+      receipt.deadline ??= {code:cause.code, step:cause.step, timeout_ms:cause.timeout_ms};
+    }
+  };
   const c = {...caseIO(input,receipt), input: {...input, health: { observation: service }}, queries, fixtureName, fixture};
   if (id === '5.3' && sharedNoteFixture) {
     c.runFixtureNote = fixture => runCase('6.4',fixture);
@@ -75,6 +80,7 @@ async function runCase(id, fixture) {
     try { await action(); }
     catch (cause) {
       unsafeCleanup = true;
+      if (cause instanceof BrowserDeadline) throw cause;
       throw new HarnessFailure('Cleanup could not be verified. ' + withoutEntry(cause.message));
     }
   };
@@ -183,21 +189,42 @@ async function runCase(id, fixture) {
     else if (cause instanceof HarnessFailure) receipt.verdict = 'HARNESS_FAIL';
     else if (cause.name === 'TimeoutError') receipt.verdict = 'UNRESOLVED';
     else receipt.verdict = 'FAIL';
+    retainDeadline(cause);
     receipt.detail = withoutEntry(cause.message).slice(0,5000);
     receipt.reason = receipt.detail.split('\nCall log:')[0].slice(0,600);
     if (c.page?.url().startsWith(c.origin + '/') && !c.page.url().includes('/admin/enter?')) {
-      await c.capture('failure-state').catch(error=>receipt.problems.push('Failure-state capture failed. ' + withoutEntry(error.message).slice(0,180)));
+      await browserStep('Capture browser failure state', () => c.capture('failure-state'), 50_000).catch(error => {
+        retainDeadline(error);
+        receipt.problems.push('Failure-state capture failed. ' + withoutEntry(error.message).slice(0,180));
+      });
     }
   } finally {
     for (const [index,page] of pages.entries()) {
-      try { await monitors.get(page).finish('page-' + (index + 1)); }
-      catch { receipt.problems.push('Browser evidence could not be written'); receipt.verdict = 'HARNESS_FAIL'; }
+      try { await browserStep('Write browser evidence', () => monitors.get(page).finish('page-' + (index + 1)), 15_000); }
+      catch (cause) {
+        retainDeadline(cause);
+        receipt.problems.push(cause instanceof BrowserDeadline ? cause.message : 'Browser evidence could not be written');
+        receipt.verdict = 'HARNESS_FAIL';
+      }
     }
     for (const context of contexts.reverse()) {
-      try { await context.close(); }
-      catch { receipt.problems.push('Private browser context did not close'); receipt.verdict = 'HARNESS_FAIL'; }
+      try { await browserStep('Close private browser context', () => context.close(), 12_000); }
+      catch (cause) {
+        retainDeadline(cause);
+        receipt.problems.push('Private browser context did not close');
+        receipt.verdict = 'HARNESS_FAIL';
+        unsafeCleanup = true;
+      }
     }
-    for (const entry of entries.reverse()) await entry.close();
+    for (const entry of entries.reverse()) {
+      try { await browserStep('Close browser entry process', () => entry.close()); }
+      catch (cause) {
+        retainDeadline(cause);
+        receipt.problems.push('Browser entry process did not close');
+        receipt.verdict = 'HARNESS_FAIL';
+        unsafeCleanup = true;
+      }
+    }
     if (receipt.verdict === 'PASS' && receipt.problems.length) receipt.verdict = 'FAIL';
     receipt.elapsed_ms = Math.round(performance.now() - started);
     rows.push(receipt);

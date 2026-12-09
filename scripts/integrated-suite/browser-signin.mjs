@@ -78,7 +78,9 @@ export async function navigateEntry(page, entry, origin, expectedStatus) {
       await page.evaluate(() => history.replaceState(history.state, '', '/admin/enter'));
     }
     return publicUrl(page.url());
-  } catch {
-    throw Error('The private browser could not redeem the AIRK entry');
+  } catch (cause) {
+    const error = Error('The private browser could not redeem the AIRK entry');
+    if (cause?.name === 'TimeoutError') error.name = 'TimeoutError';
+    throw error;
   }
 }

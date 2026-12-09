@@ -11024,3 +11024,37 @@ Node 24.15.0 with the existing shared CSS import warning.
 `actionlint -shellcheck= -pyflakes=` passed with the previously verified
 1.7.12 Windows binary. Repository and whitespace checks passed. There was
 no hosted workflow dispatch or publication.
+
+### 8 December 2026 · Browser case 5.8 completion deadline
+
+The landing candidate `a275f95ce` reproduced the old-cookie stall in
+`scripts/integrated-suite/browser-suite.test.mjs` under Node 24.15.0.
+The fixture fetched a synthetic 401 using Playwright routing, read only
+the headers, and navigated away after rendering the sign-in requirement.
+The trace shows a successful fresh sign-in and authenticated replacement
+health, while `watchPage.settle()` still waited for `response.text()`.
+Request `154768.3` received the 401 and all 77 body bytes but no
+`Network.loadingFinished` or `Network.loadingFailed` before the
+diagnostic run hit its 25-second test deadline. Consuming the fixture
+body before updating the notice reproduced the product's ordering.
+The control received `Network.loadingFinished` for request `127932.3`
+and all 24 browser tests completed. The fixture does not load the Admin
+bundle, and both shipped Admin recovery tests passed on this candidate.
+
+The runner now bounds the restart, sign-in, response capture and
+teardown waits. A stalled HTTP body remains unexpected and the
+`browser_step_deadline` receipt names the step. The fixture regression
+injects a stalled body and verifies that it reaches the typed failure.
+The fix changes harness code only.
+
+Windows ran as `TYAI\tdotn` with matching token, default owner and
+Explorer SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. Pinned Node 24.15.0 passed 25 browser suite
+tests with private Edge enabled and 17 shared browser harness tests.
+`npm test --prefix packages/admin` passed 293 tests with two
+native-capture skips. `npm test --prefix packages/vscode` passed
+1,146 tests with two native-fixture skips. The provisioned console
+Python passed all 24 tests under `-B -m unittest discover -s
+scripts/integrated-suite -p 'test_*.py' -v`. The protocol traces, test
+logs and repository check receipt are in `temp/browser-58-hang/`.
+Installed qualification remains pending.
