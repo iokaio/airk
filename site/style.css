@@ -104,6 +104,10 @@ nav a:hover { text-decoration: underline; }
 .pending-release p { color: var(--muted); margin: 10px 0 18px; max-width: 650px; }
 .install-strip { margin-top: 36px; padding: 24px 0; border-block: 1px solid var(--line); display: grid; grid-template-columns: 150px 1fr 140px; gap: 25px; align-items: start; font-size: .82rem; }
 .step-label { font-weight: 650; }
+.release-block .step-label { margin: 24px 0 12px; }
+.extension-card { max-width: 460px; }
+.download-card .manual-vsix { margin: 16px 0 0; font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
+.product-help { margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line); }
 .install-strip p { color: var(--muted); }
 .install-strip strong { color: var(--ink); }
 .workflow-section { background: var(--tint); border-block: 1px solid var(--line); }

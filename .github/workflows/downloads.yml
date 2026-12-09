@@ -13,6 +13,9 @@ on:
         default: ''
   workflow_call:
     inputs:
+      published_tag:
+        type: string
+        required: true
       candidate_run_id:
         type: string
         default: ''
@@ -34,6 +37,7 @@ on:
       - scripts/standalone-installer-contract.py
       - scripts/split_receipts.py
       - scripts/publication-contract.py
+      - scripts/release-media.py
       - fixtures/split/receipts/publication_2.json
       - scripts/tests/test_downloads_site.py
       - .github/workflows/downloads.yml
@@ -79,10 +83,20 @@ jobs:
       # Split releases (§9.4): Install AIRK Service, then Install VS Code Extension (one universal
       # VSIX); each asset is advertised only when its GitHub digest matches the release's own
       # release.json, which build-downloads.py downloads and checks first.
+      - name: Verify the exact published tag and its tested producer
+        if: inputs.published_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AIRK_PUBLISHED_TAG: ${{ inputs.published_tag }}
+        run: python scripts/ci-candidates.py tag --tag "$AIRK_PUBLISHED_TAG"
       - name: Generate direct downloads from published AIRK releases
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/build-downloads.py
+          AIRK_PUBLISHED_TAG: ${{ inputs.published_tag }}
+        run: |
+          args=()
+          if [ -n "$AIRK_PUBLISHED_TAG" ]; then args+=(--published-tag "$AIRK_PUBLISHED_TAG"); fi
+          python scripts/build-downloads.py "${args[@]}"
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: artifacts/downloads-site

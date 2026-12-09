@@ -34,13 +34,12 @@ authority = module("release_authority", "release-authority.py")
 standalone = module("standalone_contract", "standalone-installer-contract.py")
 inno = module("release_inno_setup", "inno_setup.py")
 publication = module("publication_contract", "publication-contract.py")
+media = module("release_media", "release-media.py")
 # The C7 owner of the split threshold, receipt validators and release catalog names.
 receipts = extension.package.receipts
 SIGNED_TARGETS = {"x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"}
 REPOSITORY = "iokaio/airk"
 SCREENSHOT_SOURCE = ROOT / "site" / "screenshots"
-SCREENSHOT_BYTES = 2_097_152
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 WORKFLOW = REPOSITORY + "/.github/workflows/github-release.yml@refs/heads/main"
 
 
@@ -295,16 +294,28 @@ def stage_signing(directory, target, commit, version, *, tree=None, cuda=None):
 
 def screenshot_file(path):
     """A published product screenshot: a regular, bounded PNG file."""
-    if (path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= SCREENSHOT_BYTES
-            or path.read_bytes()[:8] != PNG_SIGNATURE):
-        raise ValueError("Product screenshot is missing, linked, oversized or not a PNG: " + path.name)
+    if (path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= media.SCREENSHOT_BYTES):
+        raise ValueError("Product screenshot is missing, linked, oversized or not a PNG: " + str(path))
+    try:
+        media.png_size(path.read_bytes())
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
     return path
 
 
 def screenshot_sources(version, source=None):
     """The checked-in screenshots a release of `version` publishes, validated before assembly."""
     source = SCREENSHOT_SOURCE if source is None else source
-    return [screenshot_file(source / name) for name in sorted(publication.screenshot_assets(version))]
+    paths, errors = [], []
+    for name in sorted(publication.screenshot_assets(version)):
+        try:
+            paths.append(screenshot_file(source / name))
+        except ValueError as error:
+            errors.append(str(error))
+    if errors:
+        raise ValueError("Release requires captured PNGs in site/screenshots/ "
+                         "(see scripts/release-screenshots/README.md):\n" + "\n".join(errors))
+    return paths
 
 
 def interface_previews(version, commit, tag=None):
@@ -808,9 +819,31 @@ def stage_marketplace_bundle(directory, output, commit, version, channel, run_id
         expected = {path.name: "sha256:" + digest(path) for path in directory.iterdir()}
         if len(actual) != len(assets) or actual != expected:
             raise ValueError("Published GitHub assets differ from the selected signed producer")
+        verify_marketplace_screenshots(directory / f"airk-{version}.vsix", version, assets)
     if output.exists():
         raise ValueError("Marketplace staging destination must be fresh")
     return stage_universal(directory, output, record, commit, version, channel, run_id, attempt, tree=tree)
+
+
+def verify_marketplace_screenshots(archive, version, assets):
+    """Require the signed VSIX's literal image URLs to serve the release-pinned bytes."""
+    names = publication.screenshot_assets(version)
+    if not names:
+        return
+    tag = identity(version)
+    with zipfile.ZipFile(archive) as package:
+        entry = package.getinfo("extension/readme.md")
+        if not 0 < entry.file_size <= 1_048_576:
+            raise ValueError("Marketplace README is empty or oversized")
+        listing = package.read(entry).decode("utf-8")
+    urls = extension.package.verify_listing_images(listing)
+    if sorted(urls) != sorted(media.screenshot_url(tag, name) for name in names):
+        raise ValueError("Marketplace README must link each matching GitHub release screenshot exactly once")
+    images = [asset for asset in assets if asset["name"] in names]
+    if len(images) != len(names) or {asset["name"] for asset in images} != names:
+        raise ValueError("Published GitHub release screenshot set differs")
+    for asset in images:
+        media.public_screenshot(tag, asset)
 
 
 def stage_universal(directory, output, record, commit, version, channel, run_id, attempt, *, tree=None):
@@ -980,6 +1013,7 @@ def main():
             selected.write_text(json.dumps(signed, indent=2) + "\n", encoding="utf-8")
         else:
             require_unused_tag(tag)
+            screenshot_sources(version)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"version={version}\ntag={tag}\nportable={str(publication.current(version, 'stable')).lower()}\n")
             if args.signed_run_id:

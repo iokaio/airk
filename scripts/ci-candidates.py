@@ -627,10 +627,13 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--run-id")
     parser.add_argument("--version")
+    parser.add_argument("--tag", help="Published tag to verify against the exact checkout SHA")
     parser.add_argument("--channel", choices=("stable", "preview"), default="stable")
     parser.add_argument("--full-bundle", action="store_true", help="Export the exact verified signed assembly for artifact qualification/publication")
     parser.add_argument("--published-only", action="store_true", help="Require exact matching published GitHub assets before Marketplace publication")
     args = parser.parse_args()
+    if args.tag is not None and args.command != "tag":
+        parser.error("--tag applies only to the tag command")
     commit = os.environ["GITHUB_SHA"]
     branch = nominated_branch()
     origin_args = {"branch": branch} if branch != "main" else {}
@@ -667,7 +670,7 @@ def main():
         download_signed_release(record, commit,
                                 args.output, args.version, args.channel, tree=tree, published_only=args.published_only, full_bundle=args.full_bundle)
     elif args.command == "tag":
-        verify_tag(os.environ["GITHUB_REF_NAME"], commit)
+        verify_tag(args.tag if args.tag is not None else os.environ["GITHUB_REF_NAME"], commit)
     elif args.command == "resolve":
         record = resolve(commit, os.environ.get("AIRK_CANDIDATE_RUN_ID"), **catalog, **origin_args)
         args.record.parent.mkdir(parents=True, exist_ok=True)

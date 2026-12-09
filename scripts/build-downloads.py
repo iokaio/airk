@@ -8,8 +8,8 @@ Assets are advertised only after each one's GitHub-computed digest agrees with t
 published build record (release.json), whose bytes are fetched and checked too. Every listed size
 and SHA-256 value comes from that verified release data at build time.
 
-Product screenshots are local page assets under site/screenshots. Until they are captured
-(scripts/release-screenshots), the page shows a placeholder; a verified release refuses one.
+A published page stages the verified release screenshots from GitHub and Help from its VSIX.
+Before the first publication, it shows the checkout screenshots where available.
 """
 import argparse
 import hashlib
@@ -49,9 +49,10 @@ _spec.loader.exec_module(help_site)
 _spec = importlib.util.spec_from_file_location("publication_contract", ROOT / "scripts/publication-contract.py")
 publication = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(publication)
+_spec = importlib.util.spec_from_file_location("release_media", ROOT / "scripts/release-media.py")
+media = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(media)
 RECORD_BYTES = 1 << 20
-SCREENSHOT_BYTES = 2_097_152
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PLACEHOLDER = "screenshot-placeholder.svg"
 # Published name -> (heading, description, alt text). Names are the release-asset names too.
 SCREENSHOTS = {
@@ -226,6 +227,9 @@ def render_split(record):
             payload = f"airk-{version}-{target}.zip"
             others.append(file_link(files[payload], "Developer native payload",
                                     f"Download {channel} AIRK Service and airk ZIP for {system} {architecture}"))
+            others.append(file_link(files[f"airk-{version}-{target}.native-manifest.json"],
+                                    "Native payload build and signing record",
+                                    f"Download {channel} native payload record for {system} {architecture}"))
         listing = f'<ul class="file-list">{"".join(others)}</ul>' if others else ""
         cards.append(f"""<article class="download-card">
             <span class="os-mark" aria-hidden="true">{mark}</span>
@@ -252,14 +256,16 @@ def render_split(record):
         <h4 class="step-label">Step 1 · Install AIRK Service</h4>
         <div class="download-grid">{''.join(cards)}</div>
         <h4 class="step-label">Step 2 · Install VS Code Extension (optional)</h4>
-        <div class="download-grid"><article class="download-card">
-            <h4>VS Code</h4><p>All platforms</p>
-            <p class="installer-signing">One universal VSIX with no native code; it connects to the AIRK Service from step 1.</p>
-            {vsix}
-          </article></div>
+        <article class="download-card extension-card">
+          <h4>VS Code</h4><p>All platforms</p>
+          <p class="installer-signing">One universal VSIX connects to the AIRK Service from step 1.</p>
+          {vsix}
+          <p class="manual-vsix">In VS Code, open <strong>Extensions</strong>, then <strong>…</strong> and <strong>Install from VSIX…</strong>. You can also run <code>code --install-extension {escape(vsix_name)}</code>.</p>
+        </article>
 
         <div class="release-links">
           <a href="{GITHUB}/releases/tag/{tag}">Release notes ↗</a>
+          <a href="{base}/release-notes.md">Release notes file ↓</a>
           <a href="{base}/SHA256SUMS">SHA-256 checksums ↓</a>
           <a href="{base}/release.json">Build record ↓</a>
         </div>
@@ -267,27 +273,22 @@ def render_split(record):
       </section>"""
 
 
-def png_size(data):
-    """Width and height from a PNG header, for layout-stable img attributes."""
-    if data[:8] != PNG_SIGNATURE or data[12:16] != b"IHDR":
-        raise ValueError("Product screenshot is not a PNG")
-    width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
-    if not (0 < width <= 8192 and 0 < height <= 8192):
-        raise ValueError("Product screenshot has invalid dimensions")
-    return width, height
-
-
-def stage_screenshots(output, require):
-    """Copy captured screenshots, or one placeholder while they are pending."""
+def stage_screenshots(output, release=None, fetch=media.public_screenshot):
+    """Use published image bytes when available, and checkout assets for a source preview."""
     (output / "screenshots").mkdir()
+    assets = {asset["name"]: asset for asset in release["assets"]} if release else {}
     figures, pending = [], []
     for name, (heading, description, alt) in SCREENSHOTS.items():
         source = ROOT / "site" / "screenshots" / name
-        if source.exists() or source.is_symlink():
-            if source.is_symlink() or not source.is_file() or not 0 < source.stat().st_size <= SCREENSHOT_BYTES:
+        data = None
+        if release:
+            data = fetch(release["tag_name"], assets[name])
+        elif source.exists() or source.is_symlink():
+            if source.is_symlink() or not source.is_file() or not 0 < source.stat().st_size <= media.SCREENSHOT_BYTES:
                 raise ValueError("Invalid or oversized product screenshot: " + name)
             data = source.read_bytes()
-            width, height = png_size(data)
+        if data is not None:
+            width, height = media.png_size(data)
             (output / "screenshots" / name).write_bytes(data)
             image = f'./screenshots/{name}'
             label = alt
@@ -300,8 +301,6 @@ def stage_screenshots(output, require):
                        f'alt="{escape(label, quote=True)}" loading="lazy"></a>'
                        f'<figcaption><strong>{escape(heading)}</strong><p>{escape(description)}</p></figcaption></figure>')
     if pending:
-        if require:
-            raise ValueError("A published release requires captured product screenshots: " + ", ".join(pending))
         shutil.copyfile(ROOT / "site" / PLACEHOLDER, output / "screenshots" / PLACEHOLDER)
     return "\n        ".join(figures)
 
@@ -378,16 +377,24 @@ def build_help(records, catalog, output, fetch_help):
     (help_root / 'html.index/index.html').write_text(page, encoding='utf-8')
 
 
-def build(catalog, output, fetch_record=None, fetch_help=None):
+def build(catalog, output, fetch_record=None, fetch_help=None, *,
+          fetch_screenshot=media.public_screenshot, published_tag=None):
     # Deliberate allowlist: never upload the checkout, release archives or local state.
-    records = [record for record in select_releases(catalog, fetch_record) if page_release(record)]
+    selected = select_releases(catalog, fetch_record)
+    if published_tag is not None and not any(record["verified"] and record["tag"] == published_tag for record in selected):
+        raise ValueError(f"{published_tag}: the published release is missing from the verified downloads")
+    records = [record for record in selected if page_release(record)]
+    # Stable comes first, as it does for published Help.
+    featured = next((record["tag"] for record in records if record["verified"]), None)
+    release = next((item for item in catalog if item.get("draft") is False and item.get("tag_name") == featured),
+                   None)
     rendered = render_downloads(records)
     template = (ROOT / "site/index.html").read_text(encoding="utf-8")
     markers = ("<!-- RELEASE_DOWNLOADS -->", "<!-- PRODUCT_SCREENSHOTS -->")
     if any(template.count(marker) != 1 for marker in markers):
         raise ValueError("Expected exactly one download and one screenshot section marker")
     output.mkdir(parents=True, exist_ok=False)
-    figures = stage_screenshots(output, any(record["verified"] for record in records))
+    figures = stage_screenshots(output, release, fetch_screenshot)
     page = template.replace(markers[0], rendered).replace(markers[1], figures)
     (output / "index.html").write_text(page, encoding="utf-8")
     for name in ("style.css", "favicon.svg"):
@@ -399,6 +406,7 @@ def build(catalog, output, fetch_record=None, fetch_help=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path, help="Local GitHub API release array for preview/testing")
+    parser.add_argument("--published-tag", help="Require this just-published tag to appear in the verified page")
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/downloads-site")
     args = parser.parse_args()
     if args.catalog:
@@ -409,7 +417,8 @@ def main():
             check=True, text=True, capture_output=True, encoding="utf-8")
         catalog = [release for page in json.loads(result.stdout) for release in page]
     # A local catalog has no downloadable release.json: its split assets stay unverified.
-    build(catalog, args.output, None if args.catalog else published_record, None if args.catalog else published_help)
+    build(catalog, args.output, None if args.catalog else published_record, None if args.catalog else published_help,
+          published_tag=args.published_tag)
     print(f"Built downloads page: {args.output}")
 
 

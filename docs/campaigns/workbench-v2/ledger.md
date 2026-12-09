@@ -10911,3 +10911,86 @@ The final startup ordering passed the unchanged 82-test selection in Nextest `83
 The final native commands and Cargo timing paths are in `review-final-match-82.log` and `review-final-affected-native.log`. The corresponding JUnit SHA-256 digests are `d13439f5f5709319652de05f7b79a52bf1080baebaa5137704cd0c6e8b9c2f11` and `58f4a38a88c4ee4f701a1d426551d856a59789ce50dba637da7812c5d9685395`. Warnings-denied Clippy passed in 16.038 s. The repository check covered 5,235 public files. Changed Rust formatting, whitespace, and the boundary check passed.
 
 The final audit found no remaining validation writers and verified 65,495 target entries, 1,785 private validation entries, 332 parity artifact entries, and seven disposable source-scratch entries against the same human SID. C: had 349,745,295,360 free bytes after validation. The execution policy rejected removal of the checked `exit-validation/.tmpeptGfm` fixture directory before PowerShell ran. It remains in source scratch with two zero-byte files.
+
+### 8 December 2026 · AIRK 1.9.0 hosted release and Marketplace audit
+
+The release tooling branch `fix/release-ci-1-9` starts at
+`f95927ae0204c1a4c9de1f981f4e64c80dc53cb0`. The planned stable tag is `v1.9.0`.
+The checked-out native, Admin, extension and lockfile versions agree at 1.8.219.
+This branch prepares the pipeline. Final version promotion remains part of
+release integration.
+
+| Deliverable | Producing job and step | Evidence and change |
+| --- | --- | --- |
+| Windows x64 installer EXE | GitHub release `sign`, **Prepare the standalone Windows uninstaller**, **Sign the standalone Windows installer with the existing Azure profile**, **Verify the standalone Windows installer and uninstaller** | Uses Inno Setup 6.7.1 and the existing Azure OIDC profile, with trust, publisher, EKU and timestamp checks. Stable assembly requires the EXE and its record. |
+| macOS Apple silicon installer DMG | GitHub release `sign` on `macos-15`, **Sign and notarize Mac helper in an isolated keychain** | The stable invocation of `ci-macos-sign.py --pair` also builds the DMG and checks Developer ID signing, notarization and stapling. |
+| macOS Intel x64 installer DMG | GitHub release `sign` on `macos-15-intel`, same signing and notarization step | The Intel target has a pinned static CPU ORT build path. Main promotion builds that pair on the hosted Intel runner, and full main and manual CI build all four pairs. The download card and release notes keep the Intel qualification limit. |
+| Linux x64 installer tar.gz | GitHub release `package-linux`, **Package the offline standalone Linux CLI installer** | Assembly verifies the exact Linux CI pair and installer inventory, then attests the installer bytes. Linux has no OS signature. |
+| Four copy-only portable archives and manuals | GitHub release `sign` and `package-linux`, **Package the verified signed runtime as a portable service archive** and **Package the verified Linux runtime as a portable service archive** | `portable` is true at 1.9.0. The same-run inputs are three ZIPs and the Linux tar.gz. Each includes `README.txt`, `manual.html`, the selected universal VSIX and a verified portable record. The portable tests passed. |
+| Four developer native ZIPs | CI `native`, **Package and verify allowlisted native payload**, then GitHub release `sign`, **Package the signed native pair using tested CI metadata**, and `package-linux`, **Promote unchanged Linux CI packages** | The producer authenticates the four build jobs and artifacts. The release repackages the signed Windows and both Mac payloads and preserves the tested Linux archive. |
+| Native, installer, portable and extension build/signing records | GitHub release `assemble`, **Verify complete signed platform set and stage public downloads** | Assembles each package record and retains the attestation bundles separately. The platform cards now include the previously missing developer native record link. |
+| Universal VSIX on GitHub | CI `extension`, **Package and verify the universal UI-only VSIX**, then GitHub release `package-linux`, `assemble` and `publish` | A clean editor compile failed because it lacked the shared Admin views' npm dependencies. CI now provisions both lockfiles for the editor job and the native job's opt-in extension suite. The real VSCE package and update-loader checks passed with both lockfiles. |
+| Universal VSIX on Marketplace | Extension release `publish`, **Authenticate the published assembly and verify its public Marketplace screenshots**, **Publish verified VSIX packages using Microsoft Entra** | The protected Entra flow stages the exact published GitHub VSIX after validating source, tag and every asset digest. It now checks all four public image URLs and bytes before publisher login. A wrong URL, unavailable image or byte drift is refused. |
+| Marketplace README, description, icon and banner | CI `extension`, **Verify compiled extension staging and listing contracts** and **Package and verify the universal UI-only VSIX** | The README covers the four role flows, five clients, shared appearance, Management, scoped Records, CPU scoring and manual VSIX installation. Links use literal HTTPS, and VSCE has rewriting disabled. Tag-based documentation links point to tracked paths. The packaged icon is a 256 × 256 PNG and the banner uses `#112e3c` with the dark theme. |
+| `SHA256SUMS`, `release.json` and release notes | GitHub release `assemble`, **Verify complete signed platform set and stage public downloads**, then `publish`, **Resume matching draft, verify server digests, then publish** | The assembly checks every package and record and includes the four separately checksummed PNGs. Publication verifies all server digests before making the draft public. |
+| Pages platform cards, VSIX and Product Help | GitHub release `downloads` calls Downloads page `build`, **Verify the exact published tag and its tested producer** and **Generate direct downloads from published AIRK releases**, then `deploy`, **Publish AIRK's downloads page** | The reusable call supplies the exact tag and requires it in the verified catalog. It runs the tag verifier directly for releases created by the workflow token. All four platform cards include the record links. Step 2 includes the VS Code menu and CLI instructions, the step headings have spacing, and Product Help has its own link outside the release block. Help comes from the verified VSIX. |
+| Four product screenshots on GitHub, Pages and Marketplace | GitHub release `preflight` and `assemble` validate and publish the PNGs, Downloads page `build` stages them, and Extension release `publish` verifies them | This base has no `site/screenshots` PNGs. Preflight enumerates each missing or invalid file before signing. Pages and Marketplace consume the public release bytes. The capture tool currently covers browser Admin and Workbench on three clients. A separate Management image would need a new capture and review, so the listing uses the four existing surfaces. |
+
+The GitHub variable `AIRK_MODEL_BUILD_INPUT_ASSET_ID` returned `847347420` and
+the read-only asset API returned `airk-model-build-inputs.zip`, uploaded,
+45,947,927 bytes with SHA-256
+`5a26b93f7b5aa1ccc5d4ed527075f9a1bca605786b9eee14705f91661af07379`.
+CI, hosted macOS signing and extended qualification already consume that
+variable. The release build uses static CPU ORT and the INT8 gte graph.
+The FP16 dependency named in the static ORT lock is an upstream build
+dependency. The package path stages the approved five-file INT8 payload.
+Previously the all-feature tests ran before that payload was available. CI
+now passes the staged directory to those tests and optional container
+qualification receives the same five pinned files from its cache. Intel
+keeps the existing hosted package checks without a separate scoring
+qualification run.
+
+On this host the interactive session, shell, Orca app and new outputs matched
+`TYAI\tdotn`, SID and default owner
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The worktree audit covered
+6,074 initial paths. AIRK MCP was unavailable. Local checks used the isolated
+worktree and temporary paths on C:, with 350,621,790,208 free bytes before
+the Node and Python jobs. No Cargo, container, signing, publication or
+deployment ran in this dispatch.
+
+Each Python suite ran as `python -B -m unittest discover -s scripts/tests -p <file>`.
+The final scopes total 196 passing tests. The counts were
+`test_downloads_site.py` 14, `test_help_site.py` 13, `test_published_help.py` 3,
+`test_ci_plan.py` 21, `test_ci_candidates.py` 25, `test_package_portable.py` 10,
+`test_github_release.py` 36, `test_package_extension.py` 38,
+`test_extension_release.py` 2, `test_campaign_release.py` 10,
+`test_retained_publication.py` 6, `test_publication_contract.py` 2 and
+`test_release_version.py` 16. With digest-verified Node 24.15.0, the Help
+suite passed both browser observer cases. Installing both npm locks with
+`npm ci --ignore-scripts --no-audit --no-fund --prefix <package>` allowed
+`npm run compile --prefix packages/vscode` to pass in 17.68 s. It emitted
+an existing shared CSS `@import` warning. The pinned Node run of
+`node --test packages/vscode/out/test/readmeService.test.js` passed 3 tests.
+The Windows actionlint 1.7.12 archive matched SHA-256
+`6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f6e9`.
+`actionlint -shellcheck= -pyflakes=`, `pwsh -NoProfile -File scripts/check-repo.ps1`
+and `git diff --check` passed. These receipts establish local script and
+packaged-listing behavior.
+
+GitHub Pages is configured for Actions and HTTPS at `airk.ioka.io`. The
+Pages, release, Apple signing and Marketplace environments admit `main`.
+Windows signing admits `main` and the existing `staging` lane. The public
+page still served 1.8.7 and the Help route returned HTTP 404 at inspection.
+The live Marketplace listing returned HTTP 200 and the GitHub
+`v1.9.0` release API returned HTTP 404. The final integrated source still
+needs the reviewed Windows capture committed to `site/screenshots/`,
+the shared appearance feature from `feat/appearance-switch`, the
+authorized 1.9.0 version promotion and a successful hosted producer.
+The local preflight reproduced the four absent PNGs and reported
+`portable=True` and four installer targets for 1.9.0 stable. The shell's
+automatic policy rejected recursive cleanup of the six audited, ignored
+Node and test directories. They remain in this worktree outside the commit.
+The platform signing and publisher identities must authenticate in their
+protected jobs. After approval, dispatch **GitHub release** on that exact
+`main` SHA with stable publication. Use its successful signed run ID
+for a separately authorized **Extension release**.

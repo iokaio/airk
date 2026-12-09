@@ -405,19 +405,29 @@ def stage_jsonc_parser(source, destination):
 
 
 def verify_listing_images(listing):
-    """The gallery serves README separately; bundled relative images cannot render."""
-    sources = [a or b for a, b in re.findall(r'!\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))', listing)]
+    """Check literal Markdown and HTML URLs before VSCE can transform the README."""
+    pattern = r'(!?)\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))'
+    images, links = [], []
+    for image, bracketed, bare in re.findall(pattern, listing):
+        (images if image else links).append(bracketed or bare)
 
-    class Images(HTMLParser):
+    class Listing(HTMLParser):
         def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
             if tag == "img":
-                sources.append(dict(attrs).get("src", ""))
+                images.append(attributes.get("src", ""))
+            if tag == "a":
+                links.append(attributes.get("href", ""))
 
-    Images().feed(listing)
-    for source in sources:
-        parsed = urlsplit(source)
-        if parsed.scheme != "https" or not parsed.netloc:
-            raise ValueError("Marketplace README images require absolute HTTPS URLs: " + source)
+    Listing().feed(listing)
+    if re.search(r"(?m)^\s{0,3}\[[^\]\n]+\]:|!?\[[^\]\n]+\]\s*\[[^\]\n]*\]", listing):
+        raise ValueError("Marketplace README links and images require literal absolute HTTPS URLs")
+    for kind, sources in (("images", images), ("links", links)):
+        for source in sources:
+            parsed = urlsplit(source)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError(f"Marketplace README {kind} require absolute HTTPS URLs: {source}")
+    return images
 
 
 def native_content(name, data, mode):

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import importlib.util
 import copy
+import hashlib
 import io
 import json
 import os
@@ -478,7 +479,8 @@ SCREENSHOT_NAMES = ("airk-admin-web.png", "airk-workbench-console.png", "airk-wo
 
 
 def screenshot_png(marker):
-    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + bytes(17) + marker.encode()
+    return (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR"
+            + (128).to_bytes(4, "big") * 2 + bytes(9) + marker.encode())
 
 
 def write_screenshots(directory, names=SCREENSHOT_NAMES):
@@ -900,6 +902,41 @@ class GithubReleaseContracts(MainReleaseFixture):
             (source / "airk-workbench-web.png").unlink()
             with self.assertRaisesRegex(ValueError, "missing"):
                 release.screenshot_sources("1.9.0", source)
+
+    def test_marketplace_requires_the_signed_listings_public_screenshot_bytes(self):
+        version, tag = "1.9.0", "v1.9.0"
+        url = "https://github.com/iokaio/airk/releases/download/v1.9.0/"
+        images = {name: screenshot_png(name) for name in SCREENSHOT_NAMES}
+        assets = [{"name": name, "state": "uploaded", "browser_download_url": url + name,
+                   "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+                  for name, data in images.items()]
+
+        def public_read(address, *, timeout):
+            self.assertEqual(timeout, 15)
+            return io.BytesIO(images[address.removeprefix(url)])
+
+        listing = "\n".join(f"![{name}]({url}{name})" for name in SCREENSHOT_NAMES)
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "airk-1.9.0.vsix"
+
+            def write_listing(data):
+                with zipfile.ZipFile(archive, "w") as package:
+                    package.writestr("extension/readme.md", data)
+
+            write_listing(listing)
+            with patch.object(release.media, "build_opener") as opener:
+                opener.return_value.open.side_effect = public_read
+                release.verify_marketplace_screenshots(archive, version, assets)
+                self.assertEqual(opener.return_value.open.call_count, 4)
+                images[SCREENSHOT_NAMES[0]] = b"X" * assets[0]["size"]
+                with self.assertRaisesRegex(ValueError, "public screenshot size or SHA-256 differs"):
+                    release.verify_marketplace_screenshots(archive, version, assets)
+                opener.return_value.open.side_effect = OSError("404")
+                with self.assertRaisesRegex(ValueError, "cannot download the public screenshot"):
+                    release.verify_marketplace_screenshots(archive, version, assets)
+            write_listing(listing.replace(f"download/{tag}", "download/v1.9.1", 1))
+            with self.assertRaisesRegex(ValueError, "matching GitHub release screenshot"):
+                release.verify_marketplace_screenshots(archive, version, assets)
 
     def test_190_release_notes_link_the_screenshot_release_assets(self):
         notes = release.interface_previews("1.9.0", COMMIT, "v1.9.0")

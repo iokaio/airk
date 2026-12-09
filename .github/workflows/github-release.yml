@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - .github/workflows/github-release.yml
+      - site/screenshots/**
+      - scripts/release-media.py
       - scripts/github-release.py
       - scripts/ci-*-sign.py
       - scripts/sign-native.py
@@ -647,7 +649,7 @@ jobs:
 
   downloads:
     if: ${{ always() && (needs.publish.result == 'success' || needs.publish_qualified.result == 'success') }}
-    needs: [publish, publish_qualified]
+    needs: [preflight, publish, publish_qualified]
     permissions:
       contents: read
       actions: read
@@ -657,3 +659,4 @@ jobs:
     with:
       qualified_sha: ${{ inputs.qualified_sha }}
       candidate_run_id: ${{ inputs.candidate_run_id }}
+      published_tag: ${{ needs.preflight.outputs.tag }}

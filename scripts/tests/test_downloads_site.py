@@ -7,6 +7,7 @@ from the builder or the publication contract it reads.
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import shutil
@@ -91,6 +92,8 @@ class ReleaseFiles(unittest.TestCase):
         self.assertIn('<data value="1500000000">1.5 GB</data>', html)
         self.assertIn('<data value="1234">1.2 KB</data>', html)
         self.assertIn(f'href="{GITHUB}/releases/download/v1.9.0/SHA256SUMS"', html)
+        self.assertIn("code --install-extension airk-1.9.0.vsix", html)
+        self.assertEqual(html.count("Native payload build and signing record</a>"), 4)
         self.assertNotIn("not verified", html)
         self.assertNotIn("win32-x64.vsix", html)
 
@@ -157,17 +160,29 @@ class BuiltPage(unittest.TestCase):
     def captured(self):
         return {name: png(1440 + number, 900 + number) for number, name in enumerate(SCREENSHOTS)}
 
-    def test_output_holds_only_page_assets_and_the_captured_screenshots(self):
+    def test_output_holds_only_page_assets_and_the_published_screenshots(self):
         item, record = release()
-        with PageRoot(self.captured()) as root, tempfile.TemporaryDirectory() as temporary:
+        captured = self.captured()
+        for asset in item["assets"]:
+            if asset["name"] in captured:
+                data = captured[asset["name"]]
+                asset["size"] = len(data)
+                asset["digest"] = "sha256:" + hashlib.sha256(data).hexdigest()
+
+        def fetch(tag, asset):
+            self.assertEqual(tag, "v1.9.0")
+            return site.media.public_screenshot(tag, asset, open_url=lambda url, **_: io.BytesIO(
+                captured[url.rsplit("/", 1)[-1]]))
+
+        with PageRoot(), tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "site"
-            site.build([item], output, lambda _: record)
+            site.build([item], output, lambda _: record, fetch_screenshot=fetch, published_tag="v1.9.0")
             self.assertEqual({path.name for path in output.iterdir()},
                              {"index.html", "style.css", "favicon.svg", "screenshots", "help"})
             self.assertEqual({path.name for path in (output / "screenshots").iterdir()}, set(SCREENSHOTS))
             html = (output / "index.html").read_text(encoding="utf-8")
             for number, name in enumerate(SCREENSHOTS):
-                self.assertEqual((output / "screenshots" / name).read_bytes(), (root / "site/screenshots" / name).read_bytes())
+                self.assertEqual((output / "screenshots" / name).read_bytes(), captured[name])
                 self.assertIn(f'<img src="./screenshots/{name}" width="{1440 + number}" height="{900 + number}" alt="', html)
             for heading in ("Admin in the browser", "Workbench in the browser", "Workbench in VS Code", "Workbench console"):
                 self.assertIn(f"<strong>{heading}</strong>", html)
@@ -187,7 +202,8 @@ class BuiltPage(unittest.TestCase):
         self.assertEqual([row["tag"] for row in selected], ["v1.9.0", "v1.8.24"])
         with PageRoot(self.captured()), tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "site"
-            site.build([current, older], output, lambda item: records[item["tag_name"]])
+            site.build([current, older], output, lambda item: records[item["tag_name"]],
+                       fetch_screenshot=lambda tag, asset: self.captured()[asset["name"]])
             html = (output / "index.html").read_text(encoding="utf-8")
         self.assertIn(f"{GITHUB}/releases/download/v1.9.0/", html)
         self.assertNotIn("1.8.", html)
@@ -205,14 +221,20 @@ class BuiltPage(unittest.TestCase):
         self.assertEqual(html.count('src="./screenshots/screenshot-placeholder.svg"'), 4)
         self.assertIn('alt="Placeholder for the Workbench console screenshot"', html)
 
-    def test_verified_release_refuses_missing_or_invalid_screenshots(self):
-        item, record = release()
-        for screenshots, reason in ((None, "requires captured product screenshots"),
-                                    ({**self.captured(), "airk-admin-web.png": b"GIF89a fictional"}, "not a PNG"),
-                                    ({**self.captured(), "airk-workbench-web.png": png(10, 10, b"\0" * 2_097_152)}, "oversized")):
+    def test_source_preview_rejects_invalid_checkout_screenshots(self):
+        for screenshots, reason in (({"airk-admin-web.png": b"GIF89a fictional"}, "not a PNG"),
+                                    ({"airk-workbench-web.png": png(10, 10, b"\0" * 2_097_152)}, "oversized")):
             with self.subTest(reason=reason), PageRoot(screenshots), tempfile.TemporaryDirectory() as temporary:
                 with self.assertRaisesRegex(ValueError, reason):
-                    site.build([item], Path(temporary) / "site", lambda _: record)
+                    site.build([], Path(temporary) / "site")
+
+    def test_post_publication_does_not_deploy_a_page_without_the_exact_release(self):
+        item, _ = release()
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "site"
+            with self.assertRaisesRegex(ValueError, "v1.9.0:.*missing from the verified downloads"):
+                site.build([{**item, "draft": True}], output, published_tag="v1.9.0")
+            self.assertFalse(output.exists())
 
     def test_unverified_local_preview_still_builds_with_placeholders(self):
         item, _ = release()

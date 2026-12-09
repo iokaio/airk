@@ -480,6 +480,21 @@ class VsixContracts(unittest.TestCase):
             self.assertTrue(source.is_file())
             self.assertLessEqual(source.stat().st_size, 2_097_152)
 
+    def test_listing_rejects_nonliteral_or_relative_links_before_packaging(self):
+        for listing in ("[Docs](../docs/README.md)", "[Docs](http://example.com/)",
+                        "[Docs][manual]\n\n[manual]: https://example.com/",
+                        '<a href="./docs">Docs</a>'):
+            with self.subTest(listing=listing), self.assertRaisesRegex(ValueError, "absolute HTTPS"):
+                package.verify_listing_images(listing)
+
+    def test_listing_branding_uses_a_bundled_png_and_dark_banner(self):
+        manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["icon"], "images/icon.png")
+        self.assertEqual(manifest["galleryBanner"], {"color": "#112e3c", "theme": "dark"})
+        icon = (package.EXTENSION / manifest["icon"]).read_bytes()
+        self.assertEqual(icon[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual([int.from_bytes(icon[offset:offset + 4], "big") for offset in (16, 20)], [256, 256])
+
     def test_listing_shows_the_four_190_release_asset_screenshots(self):
         listing = (package.EXTENSION / "README.md").read_text(encoding="utf-8")
         package.verify_listing_images(listing)

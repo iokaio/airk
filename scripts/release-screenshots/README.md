@@ -21,7 +21,7 @@ The capture runs on Windows against an installed AIRK. It needs:
 - `npm ci --prefix scripts/integrated-suite --ignore-scripts` (gate runbook step P2);
 - a new run folder **outside your user profile**, such as `D:\airk-screenshots\run-1`.
 
-The run folder holds the fixture source, its index data, private receipts, `summary.json` and the staged images. It is never published. On success the four PNGs are copied to `site/screenshots/`, replacing nothing unless you pass `--replace`. Commit them with the release: the downloads builder publishes them on the page, and the GitHub release workflow uploads them as release assets under the same names.
+The run folder holds the fixture source, its index data, private receipts, `summary.json` and the staged images. It is never published. On success the four PNGs are copied to `site/screenshots/`, replacing nothing unless you pass `--replace`. Commit all four PNGs to the exact source tree being promoted. The GitHub release checks them before signing and publishes them under the same names, with digests in `SHA256SUMS`. Pages and the Marketplace publication check fetch the published PNGs.
 
 ## Content and privacy
 
@@ -40,4 +40,4 @@ python -B scripts/release-screenshots/capture.py --what-if --airk $airk --sign-i
 
 Run it after the gate passes on the final installed build. It sends no agent turn and makes no paid call. Review the four images before committing them, and record the run in the Workbench ledger.
 
-Until the images exist, `scripts/build-downloads.py` shows a placeholder for each one. A build for a verified published release refuses placeholders, and release assembly from 1.9.0 refuses a missing or invalid screenshot.
+A source preview shows placeholders for pending captures. From 1.9.0, the hosted release preflight names every missing or invalid screenshot and assembly verifies the images again. Capturing the PNGs is a release input preparation step with an installed Windows candidate. The hosted release consumes those reviewed files directly from its checkout.

@@ -27,6 +27,14 @@ def artifacts_fixture():
 
 
 class CandidateTests(unittest.TestCase):
+    def test_called_downloads_verifies_the_published_tag_against_the_checkout_sha(self):
+        with patch.dict("os.environ", {"GITHUB_REF_NAME": "main", "GITHUB_SHA": COMMIT}, clear=True), \
+                patch("sys.argv", ["ci-candidates.py", "tag", "--tag", "v1.9.0"]), \
+                patch.object(candidates, "checkout_version", return_value="1.9.0"), \
+                patch.object(candidates, "verify_tag") as verify:
+            candidates.main()
+        verify.assert_called_once_with("v1.9.0", COMMIT)
+
     def signed_release_fixture(self):
         run = {**run_fixture(), "event": "workflow_dispatch", "path": ".github/workflows/github-release.yml"}
         job = dict(name="assemble", conclusion="success", started_at="2026-11-03T01:00:00Z",

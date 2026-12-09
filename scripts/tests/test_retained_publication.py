@@ -123,6 +123,8 @@ class RetainedPublication(unittest.TestCase):
         self.assertIn('--signed-producer artifacts/signed-producer.json',qualified)
         self.assertNotIn('package-native.py',qualified);self.assertNotIn('sign-native.py',qualified)
         self.assertNotIn('--directory',qualified)
-        self.assertIn('needs: [publish, publish_qualified]',source)
+        downloads=source.split('\n  downloads:\n',1)[1]
+        self.assertIn('needs: [preflight, publish, publish_qualified]',downloads)
+        self.assertIn('published_tag: ${{ needs.preflight.outputs.tag }}',downloads)
 
 if __name__=='__main__':unittest.main()

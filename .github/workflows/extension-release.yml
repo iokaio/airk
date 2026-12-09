@@ -194,7 +194,7 @@ jobs:
         with:
           name: airk-signed-producer-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts
-      - name: Reauthenticate the same signed assembly before granting bytes to the publisher
+      - name: Authenticate the published assembly and verify its public Marketplace screenshots
         env:
           GH_TOKEN: ${{ github.token }}
           AIRK_VERSION: ${{ inputs.version }}

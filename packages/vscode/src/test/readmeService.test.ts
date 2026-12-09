@@ -23,6 +23,18 @@ test('the README opens with the Requires AIRK Service section', () => {
     assert.match(section, /never installs, updates, repairs or\s+removes AIRK Service/);
 });
 
+test('the 1.9 listing explains manual VSIX installation and the shared editor views', () => {
+    assert.match(README, /Extensions\*\*, then \*\*…\*\* and \*\*Install from VSIX…\*\*/);
+    assert.ok(README.includes('code --install-extension airk-1.9.0.vsix'));
+    assert.match(README, /applies across Workbench, Management and Help/);
+    assert.match(README, /indexes in a selected index set/);
+    for (const client of ['Claude Code', 'Codex', 'GitHub Copilot', 'Grok', 'Antigravity']) {
+        assert.ok(README.includes(client), client);
+    }
+    assert.match(README, /INT8 model on the CPU/);
+    assert.doesNotMatch(README, /\b(?:gpu|cuda)\b/i);
+});
+
 test('the Download action and the not-installed state use the reviewed links', () => {
     assert.equal(DOWNLOAD_URL, REVIEWED.download);
     assert.equal(RELEASES_URL, REVIEWED.releases);

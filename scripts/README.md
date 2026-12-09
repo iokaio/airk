@@ -24,6 +24,10 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
   produces a Windows or macOS ZIP or a Linux tar.gz with the selected
   channel's VSIX. Its manifest binds the same native bytes used by the
   corresponding installer. See the [portable plan](../docs/history/superseded/alt-installers.md).
+- [Release media](release-media.py) validates the public screenshot URLs and
+  bytes from published GitHub release asset metadata. The Marketplace publisher
+  checks them against the signed assembly, and the downloads page stages those
+  same PNGs. See the [release workflow](../docs/development/release-workflow.md).
 - [Bearing study tools](bearing-study/README.md): retained actor and replay tools,
   opportunity counting, pilot checks and route fixtures.
 

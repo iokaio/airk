@@ -199,7 +199,7 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 - **Portable installations.** An earlier flat portable install record is refused with `install_file_malformed`. Set up from the new archive (decision 75).
 - **VS Code extension.** The extension needs AIRK Service installed separately and VS Code 1.140 or later. It checks compatibility by contract range rather than by equal versions (decision 13).
 - **Agent entries and hooks.** Regenerate an agent's MCP entry if the service port changes. Existing hook entries only record activity now.
-- **macOS.** Packages are for Apple silicon. The minimum is macOS 13.3.
+- **macOS.** The release builds Apple silicon and Intel x64 packages with macOS 13.3 as the minimum. Intel Macs have not been qualified.
 
 ## Platforms and packages
 
@@ -211,6 +211,7 @@ The downloads page at https://airk.ioka.io/ lists every installer, portable arch
 | --- | --- | --- | --- |
 | Windows x64 | TBD | TBD | TBD |
 | macOS (Apple silicon) | TBD | TBD | TBD |
+| macOS (Intel x64) | TBD | TBD | TBD |
 | Linux x64 | TBD | TBD | TBD |
 | VS Code (universal VSIX) | TBD | TBD | TBD |
 

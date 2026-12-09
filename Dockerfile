@@ -452,6 +452,7 @@ ARG AIRK_QUALIFICATION=false
 RUN rustup show active-toolchain \
     && useradd --create-home --uid 10001 airkbuild \
     && chown -R airkbuild:airkbuild /build /usr/local/cargo /usr/local/rustup
+RUN sh scripts/container-build-user.sh python3 scripts/package-workbench-model.py
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \
@@ -459,7 +460,9 @@ RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,u
     cargo fetch --locked \
     && mkdir -p /build/ci-report \
     && case "$AIRK_QUALIFICATION" in \
-      true) python3 scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --all-features --locked --offline --no-run \
+      true) export AIRK_TEST_GTE_PAYLOAD=/build/temp/gte-embedded \
+        && cp scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md "$AIRK_TEST_GTE_PAYLOAD/" \
+        && python3 scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --all-features --locked --offline --no-run \
         && python3 scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --all-features --locked --offline --ignore-default-filter \
         && python3 scripts/ci-metrics.py run --name doctests -- cargo test --doc --workspace --locked --offline \
         && python3 scripts/ci-metrics.py summary \
@@ -471,7 +474,6 @@ USER 10001:10001
 
 FROM test AS build
 USER 0:0
-RUN sh scripts/container-build-user.sh python3 scripts/package-workbench-model.py
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \

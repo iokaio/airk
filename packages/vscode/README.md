@@ -6,13 +6,17 @@ This extension is the VS Code front end of **AIRK Service**, a separately instal
 
 When the service is absent, **Install AIRK Service** offers **Download and install automatically**, **Install manually** and **Not now**. Automatic installation shows the version, platform and default locations for your review before anything downloads. It uses the official compatible GitHub release, verifies its digest, its GitHub build provenance and the platform publisher signature where one applies, and runs the installer without prompts. **Install manually** and **Not now** never download anything. A stopped, damaged or incompatible installation shows **Start** or **Check again** instead.
 
-To install manually, download AIRK Service from **https://airk.ioka.io/index.html** or the versioned [GitHub Releases](https://github.com/iokaio/airk/releases):
+To install the service yourself, get your platform's AIRK Service installer from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases).
 
 - **Windows:** run the installer (`.exe`). No administrator rights are needed.
 - **macOS:** open the disk image and follow its steps.
 - **Linux:** extract the archive and run its `install.sh`.
 
 Each platform also has a portable archive that runs without an installer. Confirm the service with `airk service status`. The extension finds the service only through the installer's per-user install record, verifies the installed `airk` before running it, and reaches the service only through `airk`.
+
+## Install the VS Code extension from a VSIX
+
+Download [airk-1.9.0.vsix](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-1.9.0.vsix). In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the downloaded file. You can also run `code --install-extension airk-1.9.0.vsix` from the download folder. The same VSIX works on every supported platform.
 
 ## What AIRK does
 
@@ -64,11 +68,13 @@ Workbench never signs in for you. A CLI that is not signed in shows as unavailab
 
 Agents can also call AIRK directly. Run **AIRK: Connect Coding Agent** to write the entry for Claude Code, Codex or VS Code / GitHub Copilot, then reconnect that client. Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. Because there is no token, any local program that can reach that address can read the indexes this installation serves. An agent reads the scope in its entry or the saved workspace default; it cannot widen its own scope.
 
-The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/main/docs/product/setup/agent-integration.md)
+The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. Other MCP clients can use the same endpoint with manual configuration. [Agent setup](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/setup/agent-integration.md)
 
 ## Manage AIRK from VS Code
 
-The **AIRK Management (v2)** view and its commands cover indexes and sources, jobs and logs, the service, agent connections, record settings and local scoring. **Open AIRK Admin** opens the same management pages in your browser.
+The redesigned **AIRK Management (v2)** view brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. The **AIRK: Appearance** setting applies across Workbench, Management and Help. Choose AIRK style or follow the active VS Code theme. **Open AIRK Admin** opens browser management.
+
+Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
 
 Use **Themed** in the upper-right header to switch between the default AIRK style and your VS Code theme. The setting (`airk.appearance`) applies immediately across open AIRK webviews. VS Code saves it for the workspace or in your user settings when no workspace is open. High-contrast themes always use VS Code colors.
 
@@ -82,7 +88,7 @@ Scoring runs the built-in INT8 model on the CPU. Nothing else needs to be instal
 
 ## Code and documents in one index
 
-AIRK combines lexical and local semantic search with bounded reads. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations keep original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. [Formats and limits](https://github.com/iokaio/airk/blob/main/docs/product/indexing/document-indexing.md)
+AIRK combines lexical and local semantic search with bounded reads. Supported formats include source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Document citations keep original locations such as pages, slides, paragraphs and worksheet cells where extraction supports them. [Formats and limits](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/indexing/document-indexing.md)
 
 Results identify the indexed revision and source hash. Unsaved edits, pending indexing, skipped extraction and parser limits can affect what is available. Code references are candidates, not complete language understanding or impact analysis.
 
@@ -90,9 +96,9 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 
 - An MCP agent needs a saved scope or folder default (`airk scope default`); otherwise its reads return `scope_required`.
 - Grok and Antigravity run only in Full access. Workbench-managed sub-agent limits are unavailable for both.
-- macOS packages are for Apple silicon. Intel Macs have not been qualified.
+- macOS packages are available for Apple silicon and Intel x64. Intel Macs have not been qualified.
 
-The complete list is in the [known issues](https://github.com/iokaio/airk/blob/main/docs/campaigns/workbench-v2/known-issues.md).
+The complete list is in the [known issues](https://github.com/iokaio/airk/blob/v1.9.0/docs/campaigns/workbench-v2/known-issues.md).
 
 ## Privacy
 
@@ -100,4 +106,4 @@ AIRK does not use a remote inference service. When you send evidence to a coding
 
 AIRK stands for **Artifact Indexing and Retrieval Kernel**. It is an independent local indexing and retrieval engine, licensed under Apache-2.0.
 
-[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/main/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.9.0.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/main/docs/product/setup/service-installation.md)
+[Source and issues](https://github.com/iokaio/airk) · [Documentation](https://github.com/iokaio/airk/blob/v1.9.0/docs/README.md) · [Release notes](https://github.com/iokaio/airk/blob/v1.9.0/docs/releases/release-1.9.0.md) · [Installation and troubleshooting](https://github.com/iokaio/airk/blob/v1.9.0/docs/product/setup/service-installation.md)
