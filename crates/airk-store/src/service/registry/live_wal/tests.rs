@@ -275,3 +275,27 @@ fn stopped_recovery_refuses_orphaned_wal_and_shared_index_without_writing() -> R
     assert!(!ServiceRegistry::has_live_wal(root.path())?);
     ServiceRegistry::recover_wal_after_stop(&lease)
 }
+
+#[test]
+fn pressure_checks_refuse_an_aliased_wal_even_below_the_limit() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let wal = directory.path().join(LOG);
+    let alias = directory.path().join("alias");
+    fs::write(&wal, b"fixture WAL")?;
+    fs::hard_link(&wal, &alias)?;
+    let db = Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE proof (value INTEGER);")?;
+    enforce_growth(&db, wal.clone(), WRITE_LIMIT)?;
+    assert!(db.execute("INSERT INTO proof VALUES (1)", []).is_err());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM proof", [], |row| row.get::<_, i64>(0))?,
+        0
+    );
+    assert!(relieve_pressure(&db, directory.path()).is_err());
+    assert_eq!(fs::read(&wal)?, b"fixture WAL");
+
+    fs::remove_file(alias)?;
+    db.execute("INSERT INTO proof VALUES (2)", [])?;
+    relieve_pressure(&db, directory.path())?;
+    Ok(())
+}

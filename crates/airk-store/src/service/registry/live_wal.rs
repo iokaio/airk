@@ -135,7 +135,7 @@ fn require_local_volume(#[cfg(windows)] file: &fs::File, #[cfg(unix)] file: &Pat
     Ok(())
 }
 
-fn owned_metadata(path: &Path, write: bool) -> Result<fs::Metadata> {
+pub(super) fn owned_metadata(path: &Path, write: bool) -> Result<fs::Metadata> {
     #[cfg(windows)]
     return Ok(crate::managed_collection::open_owned_unaliased(path, write)
         .map_err(sharing)?
@@ -253,7 +253,7 @@ fn enforce_growth(connection: &Connection, path: PathBuf, limit: u64) -> Result<
     // SQLite invokes this under writer exclusion before commit. Spilling is
     // disabled so each dirty page contributes at most one frame to this commit.
     connection.commit_hook(Some(move || {
-        fs::metadata(&path).map_or(true, |metadata| metadata.len() > limit)
+        owned_metadata(&path, false).map_or(true, |metadata| metadata.len() > limit)
     }))?;
     Ok(())
 }
@@ -305,7 +305,7 @@ pub(super) fn relieve_pressure(connection: &Connection, root: &Path) -> Result<(
 }
 
 fn relieve_pressure_at(connection: &Connection, root: &Path, bytes: u64) -> Result<()> {
-    if fs::metadata(root.join(LOG))?.len() < bytes {
+    if owned_metadata(&root.join(LOG), false)?.len() < bytes {
         return Ok(());
     }
     let _busy = scope::busy_scope(Some(std::time::Instant::now()), None);

@@ -64,7 +64,7 @@ pub fn validate_stopped_registry_files(database: &Path) -> Result<()> {
             "stopped DELETE registry has unexpected WAL files"
         ),
         live_wal::Mode::Wal => ensure!(
-            fs::metadata(wal)?.len() == 0,
+            live_wal::owned_metadata(&wal, false)?.len() == 0,
             "stopped registry WAL has not been checkpointed"
         ),
     }
