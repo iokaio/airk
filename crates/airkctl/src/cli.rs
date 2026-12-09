@@ -74,6 +74,8 @@ pub struct WindowRoute {
     pub instance: airk_core::identity::Incarnation,
     /// The exact catalog selection present when this route was captured.
     pub selection: Option<airk_core::service::WindowScopeSelection>,
+    /// The original W4 identity kept only across an automatic Q4 reselect.
+    pub grant_anchor: Option<airk_core::identity::Sha256Digest>,
     /// The routed call's refusal code (`ControlResponse::Failure`), set by
     /// the call so the session can react to `scoped_read_unavailable`.
     pub refused: Option<String>,
@@ -903,6 +905,8 @@ enum ToolsCommand {
         workspace: Option<String>,
         #[arg(long, hide = true, conflicts_with_all = ["indexes", "sets", "workspace"])]
         require_window_scope: Option<String>,
+        #[arg(long, hide = true, conflicts_with_all = ["indexes", "sets", "workspace", "require_window_scope"])]
+        require_window_grant: Option<airk_core::identity::Sha256Digest>,
     },
     /// Open a connection-bound interactive console with help and examples.
     Shell,
@@ -3955,10 +3959,14 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     sets,
                     workspace,
                     require_window_scope,
+                    require_window_grant,
                 },
         } => match crate::tools::read_arguments(args.as_deref(), args_file.as_deref()) {
             Ok(arguments) if let Some(expected) = require_window_scope.as_deref() => {
                 workbench::required_window_read(cx, &selection, tool, arguments, expected)
+            }
+            Ok(arguments) if let Some(expected) = require_window_grant => {
+                workbench::required_window_grant(cx, &selection, tool, arguments, expected)
             }
             // `list_scopes` reads no project: it always takes the open path.
             Ok(arguments)

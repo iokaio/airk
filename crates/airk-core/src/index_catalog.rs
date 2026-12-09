@@ -318,6 +318,11 @@ pub struct Membership {
     pub scope: Vec<ScopeAtom>,
 }
 impl Membership {
+    /// Empty memberships are catalog records with no read authority.
+    pub fn has_read_scope(&self) -> bool {
+        !self.scope.is_empty()
+    }
+
     pub fn validate(&self) -> Result<()> {
         atoms(&self.scope)
     }

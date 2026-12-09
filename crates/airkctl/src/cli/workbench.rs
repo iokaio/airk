@@ -741,6 +741,30 @@ pub(super) fn required_window_read(
     call(cx, selection, tool, arguments, ReadProjection::Workbench)
 }
 
+pub(super) fn required_window_grant(
+    cx: &mut Context,
+    selection: &Selection,
+    tool: String,
+    arguments: Map<String, Value>,
+    expected: airk_core::identity::Sha256Digest,
+) -> u8 {
+    if selection.project.is_some()
+        || selection.catalog_project.is_some()
+        || cx.io.window.as_ref().and_then(|route| route.grant_anchor) != Some(expected)
+    {
+        return fail(
+            cx,
+            &ErrorLine::new(
+                ExitClass::Refused,
+                "window_scope_not_granted",
+                false,
+                "Apply the window's search scope before reading in Workbench.",
+            ),
+        );
+    }
+    call(cx, selection, tool, arguments, ReadProjection::Workbench)
+}
+
 pub(super) fn scoped_read(
     cx: &mut Context,
     selection: Selection,

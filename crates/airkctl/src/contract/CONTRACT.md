@@ -765,11 +765,16 @@ clean bookmark redirect follow the
 - Ordinary Workbench project reads use the active W4 window authority before
   the project fallback. Explicit named and reviewed session selections retain
   precedence. The legacy sidebar displays the effective read scope beside the
-  composer and binds each Window read to that exact grant. The history project
-  selects saved sessions. The sidebar reports an active file outside the grant
-  when its revision-bound source memberships establish that result. Client,
-  status and late-result identity include the effective authority and admission
-  state.
+  composer. Legacy reads send the original W4 identity via the private
+  --require-window-grant argument. A Q4 reselect preserves that identity
+  for the same indexes and sets. An explicit replacement, release or new
+  window ends the old binding. Reviewed operations can still require an
+  exact selector and revision through --require-window-scope. The history
+  project selects saved sessions. The sidebar labels an out-of-date grant
+  and checks active-file coverage against the canonical source roots and
+  membership paths at the grant's observed revision. An inconclusive
+  file check stays eligible for a later observation. Client and status
+  identity include the workspace path and its default's identity.
 - Contract values change only with a reviewed fixture change. Expectations in
   the fixtures are written independently of this code.
 - Window-plane frames (`scope_select`, `scope_release`, `assistance_ack`,

@@ -12,7 +12,10 @@ namespace and catalog revision. Set-only pickers gather the readable
 members from revision-bound catalog pages before submitting the grant.
 A page or detail for a stale revision returns `catalog_revision_changed`
 so the caller can refresh the library and reselect. The client keeps the
-reviewed revision through grant admission. Public MCP and Open CLI reads
+reviewed revision through grant admission. A membership with no scope
+atoms remains visible in catalog pages and contributes no index to a
+set-only read. A paginated scope walk retains its namespace and
+revision and advances its continuation. Public MCP and Open CLI reads
 resolve named sets at native read admission under Decision 89.
 
 ## Window read lifetime

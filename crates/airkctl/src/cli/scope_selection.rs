@@ -93,12 +93,7 @@ fn expand_selected_sets(
     if catalog.namespace != selection.namespace
         || catalog.revision != selection.expected_catalog_revision
     {
-        return Err(ErrorLine::new(
-            ExitClass::Refused,
-            CatalogRevisionChanged::CODE,
-            false,
-            CatalogRevisionChanged::REFRESH_MESSAGE,
-        ));
+        return Err(catalog_revision_changed());
     }
     unique_bounded(&selection.project_ids, MAX_SELECTION).map_err(|_| {
         let mut error = catalog_scope_error();
@@ -171,6 +166,7 @@ fn run_selected(
                     lease: lease.clone(),
                     instance,
                     selection: Some(selection),
+                    grant_anchor: None,
                     refused: None,
                 };
                 let mut io = super::Io {
@@ -233,6 +229,79 @@ pub(super) struct CatalogScope {
     pub(super) instance: Incarnation,
 }
 
+fn catalog_revision_changed() -> ErrorLine {
+    ErrorLine::new(
+        ExitClass::Refused,
+        CatalogRevisionChanged::CODE,
+        false,
+        CatalogRevisionChanged::REFRESH_MESSAGE,
+    )
+}
+
+fn catalog_pages(
+    namespace: Incarnation,
+    revision: CatalogRevision,
+    kind: CatalogKind,
+    index_id: Option<IndexId>,
+    project_id: Option<QueryProjectId>,
+    mut fetch: impl FnMut(
+        CatalogPageRequest,
+    ) -> Result<airk_core::catalog_management::CatalogPage, ErrorLine>,
+) -> Result<Vec<CatalogItem>, ErrorLine> {
+    let mut request = CatalogPageRequest {
+        kind,
+        index_id,
+        project_id,
+        after: None,
+        expected_catalog_revision: Some(revision),
+        limit: MAX_SELECTION,
+        max_bytes: MAX_PAGE_BYTES,
+    };
+    let mut items = Vec::new();
+    let mut seen = BTreeSet::new();
+    loop {
+        let page = fetch(request.clone())?;
+        if page.namespace != namespace || page.revision != revision {
+            return Err(catalog_revision_changed());
+        }
+        items.extend(page.items);
+        let Some(cursor) = page.continuation else {
+            return Ok(items);
+        };
+        if cursor.namespace != namespace || cursor.revision != revision {
+            return Err(catalog_revision_changed());
+        }
+        if cursor.kind != kind
+            || cursor.index_id != index_id
+            || cursor.project_id != project_id
+            || !seen.insert(cursor.after.clone())
+        {
+            let mut error = catalog_scope_error();
+            error.message = "The index library returned an invalid or repeated page cursor. Reload the library and select the scope again.".into();
+            return Err(error);
+        }
+        request.after = Some(cursor);
+    }
+}
+
+fn readable_project_members(
+    project: QueryProjectId,
+    items: Vec<CatalogItem>,
+) -> Result<Vec<IndexId>, ErrorLine> {
+    let mut indexes = Vec::new();
+    for item in items {
+        match item {
+            CatalogItem::Membership(member) if member.project_id == project => {
+                if member.has_read_scope() {
+                    indexes.push(member.index_id);
+                }
+            }
+            _ => return Err(catalog_scope_error()),
+        }
+    }
+    Ok(indexes)
+}
+
 struct Catalog<'a> {
     control: &'a Path,
     instance: Incarnation,
@@ -269,32 +338,17 @@ impl Catalog<'_> {
         index_id: Option<IndexId>,
         project_id: Option<QueryProjectId>,
     ) -> Result<Vec<CatalogItem>, ErrorLine> {
-        let mut request = CatalogPageRequest {
+        catalog_pages(
+            self.namespace,
+            self.revision,
             kind,
             index_id,
             project_id,
-            after: None,
-            expected_catalog_revision: Some(self.revision),
-            limit: MAX_SELECTION,
-            max_bytes: MAX_PAGE_BYTES,
-        };
-        let mut items = Vec::new();
-        loop {
-            let response = self.request(ControlMethod::CatalogPage {
-                request: request.clone(),
-            })?;
-            let ControlResponse::CatalogPage { page, .. } = response else {
-                return Err(crate::service::refusal(&response));
-            };
-            if page.namespace != self.namespace || page.revision != self.revision {
-                return Err(catalog_scope_error());
-            }
-            items.extend(page.items);
-            let Some(cursor) = page.continuation else {
-                return Ok(items);
-            };
-            request.after = Some(cursor);
-        }
+            |request| match self.request(ControlMethod::CatalogPage { request })? {
+                ControlResponse::CatalogPage { page, .. } => Ok(page),
+                other => Err(crate::service::refusal(&other)),
+            },
+        )
     }
 
     fn project(&self, selector: &str) -> Result<QueryProjectId, ErrorLine> {
@@ -321,18 +375,10 @@ impl Catalog<'_> {
     }
 
     fn readable_members(&self, project_id: QueryProjectId) -> Result<Vec<IndexId>, ErrorLine> {
-        Ok(self
-            .list_filtered(CatalogKind::Memberships, None, Some(project_id))?
-            .into_iter()
-            .filter_map(|item| match item {
-                CatalogItem::Membership(member)
-                    if member.project_id == project_id && !member.scope.is_empty() =>
-                {
-                    Some(member.index_id)
-                }
-                _ => None,
-            })
-            .collect())
+        readable_project_members(
+            project_id,
+            self.list_filtered(CatalogKind::Memberships, None, Some(project_id))?,
+        )
     }
 
     fn covering_indexes(
@@ -769,7 +815,7 @@ fn catalog_at(
                 index_id: index.id,
             };
             if !matches!(catalog.detail(entity)?, CatalogItem::Membership(member)
-                if member.project_id == project_id && member.index_id == index.id && !member.scope.is_empty())
+                if member.project_id == project_id && member.index_id == index.id && member.has_read_scope())
             {
                 return Err(catalog_scope_error());
             }
@@ -1001,4 +1047,104 @@ fn check_argument_subset<T: serde::Serialize + serde::de::DeserializeOwned + Par
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airk_core::{
+        catalog_management::{CatalogCursor, CatalogPage, CatalogSource},
+        index_catalog::Membership,
+    };
+
+    #[test]
+    fn catalog_walk_rejects_repeated_cursors_and_reports_a_midpage_revision_move() {
+        let namespace = Incarnation::from_bytes([11; 16]);
+        let revision = CatalogRevision::try_from(7).unwrap();
+        let project = QueryProjectId::from_identity(Incarnation::from_bytes([12; 16]));
+        let cursor = CatalogCursor {
+            kind: CatalogKind::Memberships,
+            namespace,
+            revision,
+            after: "first-membership".into(),
+            index_id: None,
+            project_id: Some(project),
+        };
+        for drift in [false, true] {
+            let mut requests = 0;
+            let error = catalog_pages(
+                namespace,
+                revision,
+                CatalogKind::Memberships,
+                None,
+                Some(project),
+                |request| {
+                    requests += 1;
+                    assert!(requests <= 2, "walk dispatched after a repeated cursor");
+                    assert_eq!(request.expected_catalog_revision, Some(revision));
+                    if requests == 2 {
+                        assert_eq!(request.after.as_ref(), Some(&cursor));
+                    }
+                    Ok(CatalogPage {
+                        namespace,
+                        revision: if requests == 2 && drift {
+                            revision.next().unwrap()
+                        } else {
+                            revision
+                        },
+                        items: Vec::new(),
+                        continuation: Some(cursor.clone()),
+                    })
+                },
+            )
+            .unwrap_err();
+            assert_eq!(requests, 2);
+            if drift {
+                assert_eq!(error.code, "catalog_revision_changed");
+            } else {
+                assert_eq!(error.code, "scoped_read_unavailable");
+                assert!(error.message.contains("repeated page cursor"));
+            }
+        }
+    }
+
+    #[test]
+    fn project_members_refuse_foreign_or_wrong_kind_rows() {
+        let project = QueryProjectId::from_identity(Incarnation::from_bytes([21; 16]));
+        let index = IndexId::from_identity(Incarnation::from_bytes([22; 16]));
+        let source = SourceRootId::from_identity(Incarnation::from_bytes([23; 16]));
+        let member = Membership {
+            project_id: project,
+            index_id: index,
+            revision: CatalogRevision::try_from(1).unwrap(),
+            scope: Vec::new(),
+        };
+        assert!(
+            readable_project_members(project, vec![CatalogItem::Membership(member.clone())])
+                .unwrap()
+                .is_empty()
+        );
+        let foreign = Membership {
+            project_id: QueryProjectId::from_identity(Incarnation::from_bytes([24; 16])),
+            ..member
+        };
+        for unexpected in [
+            CatalogItem::Membership(foreign),
+            CatalogItem::Source(CatalogSource {
+                id: source,
+                index_id: index,
+                canonical_path: "/fixture".into(),
+                owner: true,
+                enabled: true,
+                aliases: Vec::new(),
+            }),
+        ] {
+            assert_eq!(
+                readable_project_members(project, vec![unexpected])
+                    .unwrap_err()
+                    .code,
+                "scoped_read_unavailable"
+            );
+        }
+    }
 }

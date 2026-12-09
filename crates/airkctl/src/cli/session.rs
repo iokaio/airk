@@ -36,7 +36,7 @@ use crate::contract::{
     SessionResponse, WindowSelection,
 };
 use airk_core::{
-    identity::Incarnation,
+    identity::{Incarnation, Sha256Digest},
     index_catalog::CatalogRevision,
     service::{AssistanceDraft, ControlMethod, ControlResponse, WindowLease, WindowScopeSelection},
     service_events::{EventCursor, EventKind, EventPage, ServiceEvent},
@@ -744,6 +744,7 @@ fn window_route(snapshot: &Snapshot) -> Option<crate::cli::WindowRoute> {
         lease: window.lease.clone(),
         instance,
         selection: Some(selection.clone()),
+        grant_anchor: snapshot.grant_anchor,
         refused: None,
     })
 }
@@ -773,6 +774,7 @@ struct Snapshot {
     acked: Option<u64>,
     /// The held W4 grant's selection.
     scope: Option<WindowScopeSelection>,
+    grant_anchor: Option<Sha256Digest>,
     scope_generation: u64,
 }
 
@@ -1096,6 +1098,7 @@ struct Shared {
 struct ScopeState {
     generation: u64,
     held: Option<WindowScopeSelection>,
+    grant_anchor: Option<Sha256Digest>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     identity: Option<airk_core::identity::Sha256Digest>,
     closing: bool,
@@ -1124,7 +1127,8 @@ impl Shared {
         &self,
         epoch: u64,
         held: Option<WindowScopeSelection>,
-        _identity: Option<airk_core::identity::Sha256Digest>,
+        identity: Option<Sha256Digest>,
+        grant_anchor: Option<Sha256Digest>,
     ) -> Option<u64> {
         let mut scope = self.scope();
         if scope.closing || self.epoch.load(Ordering::SeqCst) != epoch {
@@ -1132,9 +1136,10 @@ impl Shared {
         }
         scope.generation = scope.generation.wrapping_add(1);
         scope.held = held;
+        scope.grant_anchor = grant_anchor.or(identity);
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
-            scope.identity = _identity;
+            scope.identity = identity;
         }
         Some(scope.generation)
     }
@@ -1224,7 +1229,12 @@ impl Worker {
                     }) => {
                         if self
                             .shared
-                            .commit_scope(snapshot.epoch, Some(selection), Some(scope_identity))
+                            .commit_scope(
+                                snapshot.epoch,
+                                Some(selection),
+                                Some(scope_identity),
+                                None,
+                            )
                             .is_some()
                         {
                             SessionOutcome::Scope {
@@ -1251,7 +1261,7 @@ impl Worker {
                     // Nothing is granted without a window; release is idempotent.
                     if self
                         .shared
-                        .commit_scope(snapshot.epoch, None, None)
+                        .commit_scope(snapshot.epoch, None, None, None)
                         .is_some()
                     {
                         SessionOutcome::ScopeReleased
@@ -1268,7 +1278,7 @@ impl Worker {
                         Ok(ControlResponse::WindowScopeReleased {}) => {
                             if self
                                 .shared
-                                .commit_scope(snapshot.epoch, None, None)
+                                .commit_scope(snapshot.epoch, None, None, None)
                                 .is_some()
                             {
                                 SessionOutcome::ScopeReleased
@@ -1643,9 +1653,14 @@ impl Worker {
                 selection: current.clone(),
             }
         }) {
-            Ok(ControlResponse::WindowScopeGranted { scope_identity, .. }) => self
-                .shared
-                .commit_scope(snapshot.epoch, Some(current), Some(scope_identity)),
+            Ok(ControlResponse::WindowScopeGranted { scope_identity, .. }) => {
+                self.shared.commit_scope(
+                    snapshot.epoch,
+                    Some(current),
+                    Some(scope_identity),
+                    snapshot.grant_anchor,
+                )
+            }
             _ => None,
         }
     }
@@ -1998,6 +2013,7 @@ impl Session {
             window: self.window.clone(),
             acked: self.acked,
             scope: scope.held.clone(),
+            grant_anchor: scope.grant_anchor,
             scope_generation: scope.generation,
         }
     }
@@ -2039,6 +2055,7 @@ impl Session {
             self.shared.epoch.fetch_add(1, Ordering::SeqCst);
             scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
+            scope.grant_anchor = None;
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             {
                 scope.identity = None;
@@ -2223,6 +2240,7 @@ impl Session {
             let mut scope = self.shared.scope();
             scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
+            scope.grant_anchor = None;
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             {
                 scope.identity = None;

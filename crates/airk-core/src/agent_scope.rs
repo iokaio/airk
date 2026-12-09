@@ -146,12 +146,12 @@ pub fn names_index_only(listing: &CatalogListing, name: &str) -> bool {
         && index_by_name(listing, name).is_ok()
 }
 
-/// The live member indexes of a set, in id order.
+/// The live member indexes of a set that grant sources, in id order.
 fn members(listing: &CatalogListing, set: &QueryProjectId) -> BTreeSet<IndexId> {
     listing
         .memberships
         .iter()
-        .filter(|membership| membership.project_id == *set)
+        .filter(|membership| membership.project_id == *set && membership.has_read_scope())
         .filter(|membership| live_index(listing, &membership.index_id).is_some())
         .map(|membership| membership.index_id)
         .collect()

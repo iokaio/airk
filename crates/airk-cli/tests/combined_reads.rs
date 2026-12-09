@@ -55,7 +55,7 @@ mod combined_reads {
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},
-    index_catalog::{IndexId, QueryProjectId, SourceRootId},
+    index_catalog::{CatalogRevision, IndexId, QueryProjectId, SourceRootId},
     service::{ControlMethod, ControlResponse, ProjectRegistration},
 };
 use airk_store::service::{ProjectLease, registry::ServiceRegistry};
@@ -10500,6 +10500,16 @@ mod surface_closure {
             )?,
             2
         );
+        assert_eq!(
+            db.execute(
+                "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
+                [
+                    fixture.projects[0].to_string(),
+                    fixture.indexes[2].to_string()
+                ],
+            )?,
+            1
+        );
         Ok(fixture)
     }
 
@@ -10571,6 +10581,132 @@ mod surface_closure {
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::sets([fixture.projects[0]]))?;
         let response = mcp.call_mcp(2, "find_code", json!({"query":"boundaryneedle","limit":2}))?;
         assert_set_scope_members(&fixture, &body(&response["result"])?);
+        let (code, stdout, stderr) = airkctl_full(
+            &fixture,
+            &[
+                "tools",
+                "call",
+                "airk_status",
+                "--set",
+                &fixture.projects[0].to_string(),
+                "--output=json",
+            ],
+        )
+        .await?;
+        assert_eq!(code, 0, "{stdout} {stderr}");
+        assert_set_scope_members(&fixture, &body(&serde_json::from_str(&stdout)?)?);
+        fixture.assert_sources_unchanged()
+    }
+
+    fn page_request(revision: CatalogRevision, project: QueryProjectId) -> ControlMethod {
+        ControlMethod::CatalogPage {
+            request: airk_core::catalog_management::CatalogPageRequest {
+                kind: airk_core::catalog_management::CatalogKind::Memberships,
+                index_id: None,
+                project_id: Some(project),
+                after: None,
+                expected_catalog_revision: Some(revision),
+                limit: 16,
+                max_bytes: 49152,
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_window_grant_identity_survives_a_live_q4_reselect() -> Result<()> {
+        use crate::common::registry::request;
+        use airk_core::catalog_management::{CatalogOperation, CatalogRequest};
+        use airk_core::service::RequestKey;
+
+        let fixture = set_scope_fixture(false)?;
+        let _service = fixture.start().await?;
+        let clock = pipe::clock(&fixture.control).await?;
+        let mut editor = AgentParitySession::start(&fixture)?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":fixture.indexes[..2],"project_ids":[fixture.projects[0]]});
+        let granted = editor.call(json!({"scope_select":{"selection":selection}}))?;
+        ensure!(granted["status"] == "scope", "initial scope: {granted}");
+        let identity = granted["scope_identity"]
+            .as_str()
+            .context("missing initial W4 identity")?;
+        let invocation = json!({"invoke":{"argv":["tools","call","airk_status","--require-window-grant",
+            identity,"--output","json"],"deadline_ms":15000}});
+        let read = |session: &mut AgentParitySession| -> Result<Value> {
+            let invoked = session.call(invocation.clone())?;
+            ensure!(
+                invoked["exit_code"] == 0,
+                "original grant identity refused: {invoked}"
+            );
+            body(&serde_json::from_str(
+                invoked["stdout"].as_str().context("missing scope result")?,
+            )?)
+        };
+        let first = read(&mut editor)?;
+        assert_set_scope_members(&fixture, &first);
+        assert_eq!(
+            first["selection"]["selection"]["catalog_revision"],
+            json!(clock.revision)
+        );
+
+        let ControlResponse::RequestEpoch { namespace, epoch } =
+            request(&fixture.control, ControlMethod::RequestEpoch).await?
+        else {
+            anyhow::bail!("fixture request epoch unavailable");
+        };
+        let mutation = CatalogRequest {
+            caller: Incarnation::from_bytes([101; 16]),
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([102; 16]),
+            },
+            expected_catalog_revision: clock.revision,
+            operation: CatalogOperation::CreateProject {
+                id: QueryProjectId::from_identity(Incarnation::from_bytes([103; 16])),
+                name: "Q4 fixture revision".into(),
+            },
+        };
+        let ControlResponse::CatalogPreview { preview_digest, .. } = request(
+            &fixture.control,
+            ControlMethod::CatalogPreview {
+                request: mutation.clone(),
+            },
+        )
+        .await?
+        else {
+            anyhow::bail!("fixture revision did not preview");
+        };
+        assert!(matches!(
+            request(
+                &fixture.control,
+                ControlMethod::CatalogApply {
+                    request: mutation,
+                    preview_digest
+                }
+            )
+            .await?,
+            ControlResponse::CatalogApplied { .. }
+        ));
+        let fresh = pipe::clock(&fixture.control).await?.revision;
+        assert!(fresh > clock.revision);
+        for _ in 0..2 {
+            let result = read(&mut editor)?;
+            assert_set_scope_members(&fixture, &result);
+            assert_eq!(
+                result["selection"]["selection"]["catalog_revision"],
+                json!(fresh)
+            );
+        }
+
+        let other = editor.call(json!({"scope_select":{"selection":{
+            "namespace":clock.namespace,"expected_catalog_revision":fresh,
+            "index_ids":[fixture.indexes[2]],"project_ids":[fixture.projects[2]],
+        }}}))?;
+        ensure!(other["status"] == "scope", "replacement scope: {other}");
+        assert_ne!(other["scope_identity"], granted["scope_identity"]);
+        let refused = editor.call(invocation)?;
+        assert_eq!(refused["error"]["code"], "window_scope_not_granted");
+        assert_eq!(refused["stdout"], "");
         fixture.assert_sources_unchanged()
     }
 
@@ -10581,17 +10717,7 @@ mod surface_closure {
         let project = fixture.projects[0];
         let _service = fixture.start().await?;
         let clock = pipe::clock(&fixture.control).await?;
-        let page = |revision| ControlMethod::CatalogPage {
-            request: airk_core::catalog_management::CatalogPageRequest {
-                kind: airk_core::catalog_management::CatalogKind::Memberships,
-                index_id: None,
-                project_id: Some(project),
-                after: None,
-                expected_catalog_revision: Some(revision),
-                limit: 16,
-                max_bytes: 49152,
-            },
-        };
+        let page = |revision| page_request(revision, project);
         let stale = (clock.revision.get() - 1).try_into()?;
         let refusal = crate::common::registry::request(&fixture.control, page(stale)).await?;
         assert_eq!(
@@ -10606,16 +10732,23 @@ mod surface_closure {
         let ControlResponse::CatalogPage { page, .. } = fresh else {
             anyhow::bail!("current index-set membership page was refused");
         };
-        let ids = page
-            .items
-            .iter()
-            .map(|item| match item {
-                airk_core::catalog_management::CatalogItem::Membership(member) => member.index_id,
-                _ => panic!("membership page contained another item kind"),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(ids, fixture.indexes[..2]);
+        assert_eq!(page.items.len(), 3);
         let transport = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let catalog = browser_call(
+            &fixture,
+            &transport.transport.endpoint,
+            None,
+            "catalog.page",
+            serde_json::to_value(page_request(clock.revision, project))?,
+        )
+        .await?;
+        assert_eq!(catalog["page"], serde_json::to_value(&page)?);
+        assert_eq!(
+            catalog["page"]["items"][2]["value"]["index_id"],
+            json!(fixture.indexes[2])
+        );
+        assert_eq!(catalog["page"]["items"][2]["value"]["scope"], json!([]));
+        let ids = &fixture.indexes[..2];
         let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
             "index_ids":ids,"project_ids":[project]});
         let result = browser_read(

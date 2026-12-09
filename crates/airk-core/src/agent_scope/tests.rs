@@ -51,7 +51,13 @@ fn member(set: u8, index: u8) -> Membership {
         project_id: set_id(set),
         index_id: index_id(index),
         revision: revision(1),
-        scope: Vec::<ScopeAtom>::new(),
+        scope: vec![ScopeAtom {
+            source_root_id: crate::index_catalog::SourceRootId::from_identity(
+                Incarnation::from_bytes([index; 16]),
+            ),
+            kind: crate::index_catalog::PathScope::Subtree,
+            path: String::new(),
+        }],
     }
 }
 fn source(byte: u8, index: u8, enabled: bool) -> CatalogSource {

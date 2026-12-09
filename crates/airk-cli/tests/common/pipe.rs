@@ -67,6 +67,7 @@ impl Window {
             lease: self.lease.clone(),
             instance: self.service_instance,
             selection: Some(self.selection.clone()),
+            grant_anchor: Some(self.scope_identity),
             refused: None,
         }
     }
