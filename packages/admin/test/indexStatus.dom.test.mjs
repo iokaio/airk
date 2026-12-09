@@ -4,7 +4,7 @@
 // in Chromium against a disposable loopback fixture; every expected value is
 // written out below.
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -79,26 +79,9 @@ async function until(browser, expression, label) {
   }
 }
 
-test('browser Admin Indexes shows readiness, file count and semantic status from each status reply', edge, async t => {
+async function withStatusPage(t, answer, exercise) {
   const calls = [];
-  let inFlight = 0, widest = 0, warm = false, refuse = true;
-  const answer = (operation, body) => {
-    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
-    if (operation === 'catalog.page') {
-      return { page: { namespace, revision: 7, continuation: null, items: body.catalog_page.request.kind === 'indexes' ? rows : [] } };
-    }
-    if (operation !== 'indexes.status') return {};
-    switch (body.index_id) {
-      case READY: return tool(ready);
-      case INDEXING: return tool(indexing);
-      case FAILED: return tool(failed);
-      case STARTING: return tool(warm ? warmed : starting);
-      case REFUSED: return refuse
-        ? { refusal: { status: 409, error: { class: 'refused', code: 'scoped_read_unavailable', retryable: false } } }
-        : tool(ready);
-      default: throw Error('unexpected status read for ' + body.index_id);
-    }
-  };
+  let inFlight = 0, widest = 0;
   const server = createServer(async (request, response) => {
     if (request.url === route) {
       response.writeHead(200, { 'Content-Type': 'text/html',
@@ -123,13 +106,13 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
       // Hold the reply for a turn of the event loop so overlapping reads would be seen.
       await new Promise(resolve => setImmediate(resolve));
     }
-    const result = answer(operation, body);
+    const { review, ...result } = await answer(operation, body);
     if (status) inFlight--;
     const refusal = result.refusal;
     response.writeHead(refusal ? refusal.status : 200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify(refusal
       ? { schema: 'airk-admin/1', ok: false, operation, error: refusal.error }
-      : { schema: 'airk-admin/1', ok: true, operation, result }));
+      : { schema: 'airk-admin/1', ok: true, operation, result, ...(review && { review }) }));
   });
   let browser;
   try {
@@ -139,6 +122,37 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     await browser.call('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + route });
     await browser.observed("!!document.querySelector('#app')");
     await browser.evaluate("document.head.append(Object.assign(document.createElement('script'), { src: '/admin-fixture.js' })); true");
+    await exercise(browser, calls, () => widest);
+  } finally {
+    try { await browser?.close(); } finally {
+      const closed = once(server, 'close');
+      server.close();
+      await closed;
+      t.diagnostic(JSON.stringify({ browser_ownership: browser?.observation }));
+    }
+  }
+}
+
+test('browser Admin Indexes shows readiness, file count and semantic status from each status reply', edge, async t => {
+  let warm = false, refuse = true;
+  const answer = (operation, body) => {
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    if (operation === 'catalog.page') {
+      return { page: { namespace, revision: 7, continuation: null, items: body.catalog_page.request.kind === 'indexes' ? rows : [] } };
+    }
+    if (operation !== 'indexes.status') return {};
+    switch (body.index_id) {
+      case READY: return tool(ready);
+      case INDEXING: return tool(indexing);
+      case FAILED: return tool(failed);
+      case STARTING: return tool(warm ? warmed : starting);
+      case REFUSED: return refuse
+        ? { refusal: { status: 409, error: { class: 'refused', code: 'scoped_read_unavailable', retryable: false } } }
+        : tool(ready);
+      default: throw Error('unexpected status read for ' + body.index_id);
+    }
+  };
+  await withStatusPage(t, answer, async (browser, calls, widest) => {
     const settled = index => `(${shown(index)})?.state !== 'pending' && (${shown(index)}) !== null`;
     for (const index of [READY, INDEXING, FAILED, STARTING, REFUSED]) await until(browser, settled(index), 'status of ' + index);
 
@@ -169,7 +183,7 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     assert.equal(await browser.evaluate(`[...document.querySelectorAll('.catalog-list li.item')].some(item => item.textContent.includes('${RETIRED}'))`), true);
     assert.equal(await browser.evaluate(shown(RETIRED)), null);
     assert.deepEqual(calls.slice(0, 5), [READY, INDEXING, FAILED, STARTING, REFUSED].map(index => ({ index_id: index })));
-    assert.equal(widest, 1, 'status reads overlapped');
+    assert.equal(widest(), 1, 'status reads overlapped');
 
     // The starting row is read again on its own and then shows the observed index.
     warm = true;
@@ -182,7 +196,7 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     // Check status reads that one index again and replaces the refusal.
     refuse = false;
     const before = calls.length;
-    await browser.evaluate(`[...document.querySelectorAll('.index-status[data-index-id="${REFUSED}"] button')].find(button => button.textContent.trim() === 'Check status').click(); true`);
+    await browser.evaluate(`[...document.querySelectorAll('.index-status[data-index-id="${REFUSED}"] button')].find(button => !button.closest('[hidden]') && button.textContent.trim() === 'Check status').click(); true`);
     await until(browser, `(${shown(REFUSED)})?.state === 'ready'`, 'the refreshed status');
     assert.deepEqual(calls.slice(before), [{ index_id: REFUSED }]);
     assert.deepEqual((await browser.evaluate(shown(REFUSED))).files, { text: 'Files: 1,441', value: '1441' });
@@ -190,13 +204,107 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     // The complete native result stays available beside the summary.
     await browser.evaluate(`(() => { const details = document.querySelector('.index-status[data-index-id="${INDEXING}"] details'); details.open = true; details.dispatchEvent(new Event('toggle')); return true; })()`);
     await until(browser, `document.querySelector('.index-status[data-index-id="${INDEXING}"] details pre')?.textContent.includes('"indexed_vectors": 1900')`, 'the complete status result');
-    assert.equal(widest, 1, 'status reads overlapped');
-  } finally {
-    try { await browser?.close(); } finally {
-      const closed = once(server, 'close');
-      server.close();
-      await closed;
-      t.diagnostic(JSON.stringify({ browser_ownership: browser?.observation }));
+    assert.equal(widest(), 1, 'status reads overlapped');
+  });
+});
+
+const clickButton = (browser, label, selector = 'button') => browser.evaluate(`(() => {
+  const button = [...document.querySelectorAll(${JSON.stringify(selector)})]
+    .find(button => !button.closest('[hidden]') && button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled);
+  if (!button) throw Error('Button not ready: ' + ${JSON.stringify(label)});
+  button.click();
+  return true;
+})()`);
+
+test('retiring an open index does not send status reads for the selected tombstone', edge, async t => {
+  let retired = false;
+  const readsAfterRetirement = [];
+  const answer = (operation, body) => {
+    const revision = retired ? 8 : 7;
+    const selected = row(READY, 'ready-index', '1441', retired);
+    switch (operation) {
+      case 'catalog.page': return { page: { namespace, revision, continuation: null,
+        items: body.catalog_page.request.kind === 'indexes' ? [selected, rows[1]] : [] } };
+      case 'catalog.detail': return { detail: { namespace, revision, item: selected } };
+      case 'catalog.retirement_evidence': return {};
+      case 'catalog.source_draft': return { review: '07'.repeat(16),
+        draft: { request: { operation: { operation: 'retire_index', index_id: READY } }, preview_digest: '08'.repeat(32) } };
+      case 'catalog.apply':
+        retired = true;
+        return { status: 'catalog_applied' };
+      case 'indexes.status':
+        if (retired) readsAfterRetirement.push(body);
+        if (retired && body.index_id === READY) return {
+          refusal: { status: 409, error: { class: 'refused', code: 'scoped_read_unavailable', retryable: false } },
+        };
+        return tool(body.index_id === READY ? ready : indexing);
+      default: return {};
     }
-  }
+  };
+  await withStatusPage(t, answer, async (browser, calls) => {
+    await until(browser, `(${shown(INDEXING)})?.state === 'indexing'`, 'initial index statuses');
+    assert.deepEqual(calls, [{ index_id: READY }, { index_id: INDEXING }]);
+
+    await clickButton(browser, 'Open', '.catalog-list li.item:first-child button');
+    await until(browser, "[...document.querySelectorAll('button')].some(button => button.textContent === 'Maintenance')", 'index details');
+    await clickButton(browser, 'Maintenance');
+    await clickButton(browser, 'Read retirement evidence');
+    await until(browser, "[...document.querySelectorAll('button')].some(button => button.textContent === 'Review retirement' && !button.disabled)", 'retirement evidence');
+    await clickButton(browser, 'Review retirement');
+    await until(browser, "!!document.querySelector('form.confirm input')", 'reviewed retirement');
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('form.confirm input');
+      input.value = 'ready-index';
+      input.dispatchEvent(new Event('input'));
+      return true;
+    })()`);
+    await clickButton(browser, 'Retire index', 'form.confirm button');
+    await until(browser, "document.querySelector('main').textContent.includes('This index is retired')", 'retirement details');
+    await until(browser, `(${shown(INDEXING)})?.state === 'indexing'`, 'refreshed live status');
+    assert.equal(await browser.evaluate(shown(READY)), null);
+    assert.deepEqual(readsAfterRetirement, [{ index_id: INDEXING }]);
+  });
+});
+
+test('opening a member outside the loaded page waits for live index details before status', edge, async t => {
+  const { promise: releaseDetail, resolve: sendDetail } = Promise.withResolvers();
+  const requests = new EventEmitter();
+  const setId = 'prj_' + 'de'.repeat(16);
+  const project = { kind: 'project', value: { id: setId, name: 'Fixture set' } };
+  const membership = { kind: 'membership', value: { project_id: setId, index_id: INDEXING, revision: 1 } };
+  const answer = async (operation, body) => {
+    if (operation === 'catalog.page') {
+      const kind = body.catalog_page.request.kind;
+      const items = { indexes: [rows[0]], projects: [project], memberships: [membership] };
+      return { page: { namespace, revision: 7,
+        continuation: kind === 'indexes' ? { namespace, revision: 7 } : null, items: items[kind] ?? [] } };
+    }
+    if (operation === 'catalog.detail') {
+      const entity = body.catalog_detail.entity;
+      if (entity.kind === 'project') return { detail: { namespace, revision: 7, item: project } };
+      requests.emit('index', entity);
+      await releaseDetail;
+      return { detail: { namespace, revision: 7, item: rows[1] } };
+    }
+    if (operation === 'indexes.status') return tool(body.index_id === READY ? ready : indexing);
+    return {};
+  };
+  await withStatusPage(t, answer, async (browser, calls) => {
+    try {
+      await until(browser, `(${shown(READY)})?.state === 'ready'`, 'status of the listed index');
+      await clickButton(browser, 'Index sets');
+      await until(browser, "[...document.querySelectorAll('.catalog-list li.item')].some(row => !row.closest('[hidden]') && row.textContent.includes('Fixture set'))",
+        'the index set');
+      await clickButton(browser, 'Open', '.catalog-list li.item button');
+      await until(browser, "[...document.querySelectorAll('button')].some(button => !button.closest('[hidden]') && button.textContent === 'Open index')",
+        'the off-page member');
+      const requested = once(requests, 'index', { signal: AbortSignal.timeout(10_000) });
+      await clickButton(browser, 'Open index');
+      assert.deepEqual(await requested, [{ kind: 'index', id: INDEXING }]);
+      assert.deepEqual(calls, [{ index_id: READY }]);
+    } finally { sendDetail(); }
+    await until(browser, `document.querySelector('.index-status[data-index-id="${INDEXING}"]')?.dataset.indexStatus === 'indexing'`,
+      'status of the live index outside the loaded page');
+    assert.deepEqual(calls, [{ index_id: READY }, { index_id: INDEXING }]);
+  });
 });

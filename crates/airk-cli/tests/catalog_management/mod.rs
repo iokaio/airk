@@ -42,6 +42,7 @@ fn catalog_observation(
             | "catalog.source_draft"
             | "catalog.source_observation"
             | "indexes.progress"
+            | "indexes.status"
     );
     let until = std::time::Instant::now() + Duration::from_secs(30);
     loop {
@@ -385,6 +386,195 @@ impl Catalog<'_> {
         );
         Ok(())
     }
+}
+
+#[test]
+fn authenticated_admin_reads_new_index_status_without_reopening_the_session() -> Result<()> {
+    use airk_core::{catalog_management::CatalogEntity, index_catalog::IndexId};
+
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let new = tempfile::tempdir()?;
+    let new_root = new.path().join("source");
+    let new_data = new.path().join("data");
+    std::fs::create_dir(&new_root)?;
+    std::fs::write(
+        new_root.join("new.md"),
+        "Evidence for the newly created index.\n",
+    )?;
+    let service = common::Service::reviewed(source.path(), data.path(), "status-existing");
+    let result = (|| -> Result<()> {
+        let (code, url, stderr) = admin_url(&service.control);
+        ensure!(code == 0, "Admin URL: {stderr}");
+        let port = bookmark_port(&url);
+        let host = format!("127.0.0.1:{port}");
+        let origin = format!("http://{host}");
+        let entry = airkctl::admin::browser_entry_for_fixture(
+            &service.control,
+            env!("CARGO_PKG_VERSION"),
+            "/admin/spaces/service/manage/index-library",
+        )
+        .map_err(|error| anyhow::anyhow!("Admin launch refused: {}", error.code))?;
+        let path = entry
+            .strip_prefix(&origin)
+            .context("Admin listener changed")?;
+        let admitted = exchange(
+            port,
+            http_request(
+                "GET",
+                path,
+                &[("Host", &host), ("Sec-Fetch-Site", "none")],
+                "",
+            ),
+        )?;
+        ensure!(admitted.status == 303, "Admin sign-in: {}", admitted.json());
+        let cookie = admitted
+            .header("set-cookie")
+            .and_then(|header| header.split_once(';'))
+            .context("Admin sign-in did not issue a cookie")?
+            .0;
+        let browser = |operation: &str, body: Value| -> Result<(u16, Value)> {
+            catalog_observation(operation, || {
+                let reply = exchange(
+                    port,
+                    http_request(
+                        "POST",
+                        &format!("/admin/api/v1/call/{operation}"),
+                        &[
+                            ("Host", &host),
+                            ("Origin", &origin),
+                            ("Cookie", cookie),
+                            ("Sec-Fetch-Site", "same-origin"),
+                            ("X-AIRK-Request", "1"),
+                            ("Content-Type", "application/json"),
+                        ],
+                        &body.to_string(),
+                    ),
+                )?;
+                Ok((reply.status, serde_json::from_slice(&reply.body)?))
+            })
+        };
+        let (status, before) = browser(
+            "catalog.page",
+            json!({"catalog_page":{"request":{
+                "kind":"indexes","index_id":null,"project_id":null,"after":null,
+                "expected_catalog_revision":null,"limit":32,"max_bytes":49152
+            }}}),
+        )?;
+        ensure!(status == 200, "catalog before setup: {before}");
+        let (status, review) = browser(
+            "catalog.index_setup_draft",
+            json!({"catalog_index_setup_draft":{
+                "selection":{"expected_catalog_revision":before["result"]["page"]["revision"],
+                    "name":"New status fixture","primary_root":new_root,"data_root":new_data,
+                    "collection":"status-new","additional_roots":[],"setup_watch":true}
+            }}),
+        )?;
+        ensure!(
+            status == 200 && review["review"].is_string(),
+            "setup review: {review}"
+        );
+        let (status, created) = browser(
+            "catalog.index_setup_apply",
+            json!({
+                "review":review["review"],"method":{"catalog_index_setup_apply":{"draft":review["result"]["draft"]}}
+            }),
+        )?;
+        ensure!(
+            status == 200 && created["result"]["receipt"]["stage"] == "ready",
+            "setup: {created}"
+        );
+        let receipt = &created["result"]["receipt"];
+        let index: IndexId = serde_json::from_value(receipt["index_id"].clone())?;
+
+        let (status, first) = browser("indexes.status", json!({"index_id":index}))?;
+        ensure!(status == 200, "status immediately after setup: {first}");
+        let first = scope_status(&first, index)?;
+        let binding = &receipt["request"]["registration"]["binding"];
+        let mut editor = Editor::open(&service.control, service.fixture_discovery())?;
+        let entity = serde_json::to_value(CatalogEntity::Index { id: index })?;
+        let (status, detail) = editor.call(
+            "catalog.detail",
+            &json!({"catalog_detail":{
+                "entity":entity,"expected_catalog_revision":null
+            }}),
+        )?;
+        ensure!(
+            status == 200
+                && detail["result"]["detail"]["item"]["value"]["id"] == json!(index)
+                && detail["result"]["detail"]["item"]["value"]["tombstone"] == false,
+            "Management detail after setup: {detail}"
+        );
+        let (status, progress) =
+            editor.call("indexes.progress", &json!({"progress":{"project":binding}}))?;
+        ensure!(
+            status == 200 && progress["result"]["project"] == *binding,
+            "Management progress: {progress}"
+        );
+
+        let (code, cli) = cli(
+            &service.control,
+            service.fixture_discovery(),
+            &["index", "status", "--index", &index.to_string()],
+            &Value::Null,
+        )?;
+        ensure!(code == 0 && cli.len() == 1, "CLI status: {cli:?}");
+        let cli = cli[0].get("structuredContent").unwrap_or(&cli[0]);
+        let selection = &cli["scope_observation"]["members"];
+        assert_eq!(
+            selection, &first["scope_observation"]["members"],
+            "whole-index scope differs"
+        );
+        assert!(
+            cli["index_state"].is_string(),
+            "CLI did not observe readiness: {cli}"
+        );
+
+        // Status is retained on management and CLI. MCP advertises evidence tools.
+        let mut mcp = common::http::HttpMcpSession::start(
+            &service.control,
+            common::http::Scope::indexes([index]),
+        )?;
+        let initialized = mcp.request(
+            1,
+            "initialize",
+            json!({"protocolVersion":"2024-11-05","capabilities":{},
+            "clientInfo":{"name":"admin-status-fixture","version":"1"}}),
+        )?;
+        ensure!(
+            initialized["result"]["protocolVersion"].is_string(),
+            "MCP initialize: {initialized}"
+        );
+        mcp.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        let unsupported = mcp.request(
+            2,
+            "tools/call",
+            json!({"name":"index_status","arguments":{}}),
+        )?;
+        assert_eq!(
+            unsupported["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+            "{unsupported}"
+        );
+        Ok(())
+    })();
+    service.shutdown_reviewed()?;
+    result
+}
+
+fn scope_status(packet: &Value, index: airk_core::index_catalog::IndexId) -> Result<&Value> {
+    let tool = &packet["result"]["result"];
+    let body = &tool["structuredContent"];
+    ensure!(
+        packet["result"]["status"] == "tool_result"
+            && tool["isError"] == false
+            && matches!(
+                body["index_state"].as_str(),
+                Some("available" | "unavailable")
+            )
+            && body["scope_observation"]["members"][0]["index_id"] == json!(index),
+        "new index did not return a native readiness observation: {packet}"
+    );
+    Ok(body)
 }
 
 #[test]

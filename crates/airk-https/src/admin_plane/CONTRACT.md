@@ -423,7 +423,11 @@ runtime contract.
     or a `ControlMethod` is 400 `admin_malformed_request`, before any read.
   - The row is admin-only, `admin_local_read`, read, with no request key.
     The browser page reads one index at a time, so a page of 32 indexes
-    holds one of the 16 admin request slots.
+    holds one of the 16 admin request slots. A current live catalog row
+    supplies each status target. An index opened outside the loaded page
+    can use its current catalog detail. Setup and retirement reload the
+    catalog before queuing status again. Tombstones remain visible in the
+    catalog and detail views without issuing a status request.
 - The service Agents page reads `workbench.client_inventory` through the
   authenticated local management plane. The shared Workbench executable
   resolver supplies the roster, including installed adapters unavailable

@@ -10579,6 +10579,33 @@ mod surface_closure {
     }
 
     #[tokio::test]
+    async fn admin_status_observes_a_live_index_without_a_first_publication() -> Result<()> {
+        let fixture = Fixture::without_gte_payload(false, false)?;
+        let _service = fixture.start().await?;
+        let index = fixture.indexes[1];
+        let endpoint = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let reply = browser_call(
+            &fixture,
+            &endpoint.transport.endpoint,
+            None,
+            "indexes.status",
+            json!({"index_id": index}),
+        )
+        .await?;
+        let status = body(&reply["result"])?;
+        assert_eq!(reply["status"], "tool_result", "{reply}");
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        assert_eq!(status["index_state"], "unavailable", "{status}");
+        assert!(status["publication"].is_null(), "{status}");
+        assert_eq!(
+            status["scope_observation"]["members"][0]["index_id"],
+            json!(index),
+            "{status}"
+        );
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
     async fn scoped_review_notes_page_across_both_ready_members() -> Result<()> {
         scoped_review_notes(true).await
     }

@@ -11274,3 +11274,87 @@ scratch retains 6,586,981 bytes and the two companion copies retain
 82,609,152 bytes. All retained entries were audited for the human owner.
 No lane writer remained. C had 565,173,035,008 free bytes at disposition.
 AIRK MCP navigation was unavailable in this session.
+
+### Admin status during fixture retirement, 9 December 2026
+
+Gate 1.8.226 browser case 5.3 recorded a completed setup at catalog revision
+258 and a successful search at publication generation 4. The two expected
+setup-review refusals followed that search. The remaining HTTP 409 was an
+`indexes.status` call for the same index that cleanup retired. The browser
+retirement regression reproduced the extra call against an isolated loopback
+fixture. The Index Library kept the open index ID across the catalog reload.
+It could send status for the old active row immediately and add the ID back
+after the new list excluded the tombstone. A deep link also qualified before
+its catalog detail arrived. The native handler takes a fresh request-local
+grant, and the documented refusal for a retired index still applies. The
+1.8.224 case also shows ready setup and a successful generation-4 search
+before the failed requests recorded during the rest of the case.
+
+The browser now derives status targets from the current catalog list and
+validated detail. After a reload it waits for the new observation and
+rechecks queued IDs before sending. Retired rows and details remain
+inspectable. The two browser regressions exercise the reviewed retirement
+flow and an off-page set member with its detail reply held. The native
+regressions cover cookie admission before index setup, status immediately after
+apply, CLI scope and framed Management detail/progress, and status of a live
+index with no first publication. MCP still returns its documented unknown
+tool reply for index status. No session scope, native admission or operation
+contract changed.
+
+Self-review and validation used `fix/admin-status-new-index` from `f91716220`.
+Windows verified `TYAI\tdotn` as the effective account, token default owner
+and logged-in Explorer owner, all with SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP navigation was
+unavailable. The isolated run left the installed service, munarium and the
+user's VS Code untouched. The warmed target under
+`fix-records-set-read/temp/cargo-target` used eight build jobs, offline locked
+inputs, incremental compilation, and disabled debug info. C: had
+319,245,225,984 free bytes before the companion build. The suite budget was
+32 GiB for this seat above the 150 GiB floor and 100 GiB concurrent allowance.
+Private receipts are in `wb-records-set/temp/admin-status/`.
+
+- Admin passed 295 with two skipped and VS Code passed 1,146 with two
+  skipped. The retirement regression failed on the prior source by recording
+  a request for the retired index. The rebuilt Admin asset set reproduced
+  all four files.
+- The isolated companion build took 172.932 seconds, timing
+  `cargo-timing-20261209T104529827Z-1ad58ec8e5dd4be9.html`. The authenticated
+  post-setup regression passed, with 20 other tests filtered or ignored, in
+  15.183 seconds of test execution. Nextest run
+  `d5c982f1-29d3-46c1-bf70-3ab59b00b4fb`.
+- The first broad native run used Windows Temp. The private source fixture
+  rejected its inherited access policy, so the run stopped. The checked
+  rerun used the `wb-records-set-source-scratch` sibling, with 302,602,592,256
+  free bytes and a 16 GiB incremental reservation above the same floor and
+  concurrent allowance. The Windows Temp fixture copies remain because the
+  shell rejected the duplicate-removal command. The stopped browser profile
+  was swept by the browser harness, reclaiming 450,281,268 logical bytes.
+- The live unpublished-index regression passed in 8.052 seconds with 116
+  other cases filtered or ignored in Nextest
+  `a725cede-9676-49db-946d-8b55b605711e`. Warnings-denied Clippy passed for
+  all `airk-cli` and `airk-https` targets in 116.480 seconds, timing
+  `cargo-timing-20261209T105706914Z-1ad58ec8e5dd4be9.html`.
+- The full `combined_reads` binary ran 105 tests in 183.116 seconds and
+  skipped 12 in Nextest `1141417e-5c5c-48d4-8686-cd153b4a15a8`. Of these,
+  103 passed and two failed in existing cases. Management evidence got
+  `scoped_read_unavailable` from CLI `airk_search`. The permanent-trim
+  parity test compared an available open status with four chunks to a
+  retryable `service_starting` status without counts. Both cases have prior
+  batch failures in this ledger. The raw trim comparison is in
+  `artifacts/testing/combined-reads/3c790859c14e3bc2adc01960de5399ea.json`.
+- The remaining `airk-cli` and `airk-https` suites ran 706 cases in
+  591.168 seconds in Nextest `4e8aab68-c588-43f7-842f-dc29c0958e63`, with
+  six cases skipped and `combined_reads` selected separately above.
+  `airk-https` passed all 151 cases. The remaining `airk-cli` binaries
+  passed 506, failed 48 and timed out one PDF worker test. Most failures
+  occurred during reviewed Index fixture settlement or runtime replacement
+  self-tests. The authenticated post-create regression passed again.
+  The doctest command completed for both crates with zero doctests.
+- Rust formatting, repository checks for 5,245 public files, the module
+  boundary check and whitespace checks passed. The installed browser gate
+  still needs a run with the rebuilt Admin bundle.
+- The final checked native batch audited 1,297 updated target entries,
+  with 299,009,740,800 free bytes on C:. A separate audit verified 58
+  executable and timing artifacts and the retained comparison directory.
+  Both failed native receipts and their isolated diagnostic fixtures are
+  retained.

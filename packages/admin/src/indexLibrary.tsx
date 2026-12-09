@@ -239,7 +239,9 @@ const STARTING_RECHECK_MS = 5_000;
 
 function useIndexStatuses(ids: readonly string[], session: unknown, reload: number): IndexStatuses {
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusEntry>>(() => new Map());
-  const owner = useRef({ epoch: 0, queued: [] as string[], busy: false, requested: new Set<string>() });
+  const owner = useRef({
+    epoch: 0, queued: [] as string[], busy: false, requested: new Set<string>(), eligible: new Set<string>(),
+  });
   const pageVisible = useContext(PageVisible);
   const pump = async (): Promise<void> => {
     const state = owner.current;
@@ -250,6 +252,10 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
       while (epoch === state.epoch) {
         const id = state.queued.shift();
         if (id === undefined) break;
+        if (!state.eligible.has(id)) {
+          state.requested.delete(id);
+          continue;
+        }
         const result = await observeBrowserIndexStatus(id);
         if (epoch !== state.epoch) break;
         setEntries((previous) => new Map(previous).set(id, { phase: 'done', result, at: Date.now() }));
@@ -261,11 +267,12 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
   };
   const enqueue = (id: string): void => {
     const state = owner.current;
+    if (!state.eligible.has(id)) return;
     if (!state.queued.includes(id)) state.queued.push(id);
     void pump();
   };
   // Another session, or a reload of the library, discards every earlier reply.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const state = owner.current;
     state.epoch += 1;
     state.queued = [];
@@ -277,6 +284,9 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
     };
   }, [session, reload]);
   const key = ids.join(',');
+  useLayoutEffect(() => {
+    owner.current.eligible = new Set(ids);
+  }, [key]);
   useEffect(() => {
     const state = owner.current;
     for (const id of ids) {
@@ -297,6 +307,7 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
     return () => window.clearTimeout(timer);
   }, [entries, pageVisible, key]);
   const check = (id: string): void => {
+    if (!owner.current.eligible.has(id)) return;
     setEntries((previous) => new Map(previous).set(id, { phase: 'pending' }));
     enqueue(id);
   };
@@ -1984,6 +1995,8 @@ function PolicyPanel(props: { indexId: string }): JSX.Element {
   );
 }
 
+type IndexStatusTarget = { id: string; namespace: string; revision: number; live: boolean };
+
 function IndexDetail(props: {
   id: string;
   namespace?: string | null;
@@ -1992,6 +2005,7 @@ function IndexDetail(props: {
   onChanged: () => void;
   startAtProgress?: boolean;
   onUseScope?(id: string): void;
+  onStatusTarget(target: IndexStatusTarget, reload: number): void;
   statuses: IndexStatuses;
 }): JSX.Element {
   const [detail, runDetail] = useCall();
@@ -1999,8 +2013,12 @@ function IndexDetail(props: {
   const pageVisible = useContext(PageVisible);
   const [section, setSection] = useState<'overview' | 'sources' | 'access' | 'settings' | 'progress' | 'maintenance'>(props.startAtProgress ? 'progress' : 'overview');
   const [memberCount, setMemberCount] = useState<number | null>(null);
-  const load = (): void => void runDetail(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: props.id }, null));
-  useEffect(load, [props.id, props.reload]);
+  const requestedReload = useRef(props.reload);
+  const load = (): void => {
+    requestedReload.current = props.reload;
+    void runDetail(OPS.catalogDetail, body.catalogDetail({ kind: 'index', id: props.id }, null));
+  };
+  useLayoutEffect(load, [props.id, props.reload]);
   useEffect(() => setMemberCount(null), [props.id]);
   // While a reload of the same index is pending, the last loaded details stay
   // shown, so the panels below (progress, running reviews) keep their state.
@@ -2013,6 +2031,14 @@ function IndexDetail(props: {
   useEffect(() => {
     if (revision !== null) props.onRevision(revision, str(d?.namespace) ?? undefined);
   }, [revision, d?.namespace]);
+  const statusReload = requestedReload.current;
+  useEffect(() => {
+    // Retained details can stay visible during a reload. They do not authorize status reads.
+    const namespace = str(d?.namespace);
+    if (d !== null && d === loaded && namespace !== null && revision !== null) {
+      props.onStatusTarget({ id: props.id, namespace, revision, live: index !== null && index.tombstone !== true }, statusReload);
+    }
+  }, [d, loaded, statusReload]);
   const name = index !== null ? text(index.name) : null;
   return (
     <Panel title={`Index ${name ?? props.id}`}>
@@ -2129,23 +2155,33 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
   const accepted = observation?.session === session ? observation : null;
   const revision = accepted?.revision ?? null, namespace = accepted?.namespace ?? null;
   const [reload, setReload] = useState(0);
-  const [indexRows, setIndexRows] = useState<{ session: unknown; namespace: string | null; items: Item[] } | null>(null);
-  const indexItems = indexRows?.session === session && indexRows.namespace === namespace ? indexRows.items : [];
+  const [indexRows, setIndexRows] = useState<{ session: unknown; reload: number; header: CatalogHeader; items: Item[]; complete: boolean } | null>(null);
+  const currentRows = indexRows?.session === session && indexRows.reload === reload && indexRows.header.namespace === namespace ? indexRows : null;
+  const indexItems = currentRows?.items ?? [];
   const [openIndex, setOpenIndex] = useState<string | null>(null);
+  const [detailTarget, setDetailTarget] = useState<{ session: unknown; reload: number; target: IndexStatusTarget } | null>(null);
+  useLayoutEffect(() => setDetailTarget(null), [openIndex, session, reload]);
   const [progressIndex, setProgressIndex] = useState<string | null>(null);
   const [openSet, setOpenSet] = useState<string | null>(null);
   const [view, setView] = useState<'indexes' | 'create' | 'sets'>(() => props.params.has('root') ? 'create' : props.params.has('set') ? 'sets' : 'indexes');
   const concurrency = useQueryConcurrency();
   const pageVisible = useContext(PageVisible);
-  // Status is read for the active indexes the list shows, and for an index
-  // opened from a link before its list row has loaded.
+  // Only a current catalog page or detail may supply a status target.
   const statusIds = useMemo(() => {
     if (!pageVisible || view !== 'indexes') return [];
-    const listed = indexItems
+    const detail = detailTarget?.session === session && detailTarget.reload === reload &&
+      detailTarget.target.id === openIndex && detailTarget.target.namespace === namespace ? detailTarget.target : null;
+    const listed = new Set(indexItems
       .filter((item) => item.kind === 'index' && item.value.tombstone !== true)
-      .map((item) => text(item.value.id));
-    return openIndex !== null && !listed.includes(openIndex) ? [...listed, openIndex] : listed;
-  }, [indexItems, openIndex, pageVisible, view]);
+      .map((item) => text(item.value.id)));
+    const listKnowsDetail = detail !== null && currentRows !== null &&
+      (currentRows.complete || currentRows.items.some(item => item.kind === 'index' && item.value.id === detail.id));
+    if (detail !== null && (!listKnowsDetail || detail.revision >= currentRows.header.revision)) {
+      if (detail.live) listed.add(detail.id);
+      else listed.delete(detail.id);
+    }
+    return [...listed];
+  }, [indexItems, currentRows, detailTarget, session, reload, openIndex, namespace, pageVisible, view]);
   const statuses = useIndexStatuses(statusIds, session, reload);
 
   useEffect(() => {
@@ -2189,7 +2225,9 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
           kind="indexes"
           reload={reload}
           onRevision={onRevision}
-          onItems={(items, _complete, header) => setIndexRows({ session, namespace: header?.namespace ?? null, items })}
+          onItems={(items, complete, header) => {
+            if (header !== undefined) setIndexRows({ session, reload, header, items, complete });
+          }}
           empty="No indexes yet. Set one up below."
           status={(item) => item.kind === 'index' && item.value.tombstone !== true
             ? <IndexStatusFacts id={text(item.value.id)} statuses={statuses} /> : null}
@@ -2209,6 +2247,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
           </div>
           <IndexDetail key={`${sessionScope.current.generation}:${openIndex}`} id={openIndex} namespace={namespace}
             startAtProgress={openIndex === progressIndex} onUseScope={props.onUseScope} reload={reload} onRevision={onRevision} onChanged={refresh}
+            onStatusTarget={(target, observedReload) => setDetailTarget({ session, reload: observedReload, target })}
             statuses={statuses} />
         </>
       ) : null}
