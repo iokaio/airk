@@ -8,6 +8,9 @@ import { captureWebScreenshots } from './capture-web.mjs';
 import { BrowserDeadline, browserStep, HarnessFailure } from '../integrated-suite/browser-common.mjs';
 import { navigateEntry } from '../integrated-suite/browser-signin.mjs';
 import { describe, indexes, project } from '../../packages/ui/test/fixtures/workbenchSearch.mjs';
+import { browserAvailable, browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import visibleText from './visibleText.cjs';
+import { assertCleanFrame, editorFrame } from './capture-vscode.cjs';
 
 const origin = 'http://127.0.0.1:18081';
 const fixture = {origin,project,projectName:'payout-demo-012abc',index:indexes[0].id,query:'negative amounts',forbidden:[]};
@@ -18,6 +21,8 @@ const api = '/admin/api/v1/spaces/' + project + '/call/';
 const proof = 'a'.repeat(64);
 const entry = origin + '/admin/enter?l=' + proof;
 const assets = new URL('../../crates/airk-cli/admin-assets/',import.meta.url);
+
+const fixtureRoot = 'D:\\fixture\\payout';
 
 function observeCoverageWait(page) {
   const started = Promise.withResolvers();
@@ -76,8 +81,10 @@ test('release web capture waits for the delivered project region before capturin
       return goto(url, options);
     };
     const screenshot = page.screenshot.bind(page);
-    page.screenshot = options => {
+    page.screenshot = async options => {
       assert.ok(coverageSeen, 'A screenshot was requested before the fixture project rendered');
+      assert.equal(await page.locator('.wk-project-tree details[open]').count(), 0, 'The project tree is collapsed');
+      assert.equal(await page.locator('.wk-project-tree code').textContent(), fixtureRoot, 'The product still owns the real fixture root');
       screenshots++;
       return screenshot(options);
     };
@@ -102,6 +109,7 @@ test('release web capture waits for the delivered project region before capturin
       }
       if (url.pathname === search) {
         return route.fulfill({contentType:'text/html',body:`<link rel="stylesheet" href="/admin/assets/${css}">
+          <aside class="wk-project-tree"><details open><summary>Project actions</summary><code>${fixtureRoot}</code></details></aside>
           <main class="wk-theme"><form><label for="wb-query">Search project indexes</label><input id="wb-query" type="search">
           <label for="wb-search-index">Index</label><select id="wb-search-index"><option value="${fixture.index}">Payout</option></select>
           </form><section id="wb-results" hidden></section></main>
@@ -165,6 +173,65 @@ test('release web capture waits for the delivered project region before capturin
       await profile.remove();
       await rm(run,{recursive:true,force:true});
     }
+  }
+});
+
+test('the capture guard checks text and displayed controls inside the screenshot viewport', {
+  skip: !browserAvailable && 'Edge is unavailable',
+}, async () => {
+  const privatePath = 'D:\\Users\\owner\\private';
+  const fixturePath = 'C:\\Users\\demo\\payout';
+  const browser = await browserHarness();
+  try {
+    await browser.call('Emulation.setDeviceMetricsOverride', {width:640,height:360,deviceScaleFactor:1,mobile:false});
+    const {frameTree} = await browser.call('Page.getFrameTree');
+    await browser.call('Page.setDocumentContent', {frameId:frameTree.frame.id,html:`
+      <!doctype html><body>
+        <p title="${privatePath}" data-source="${privatePath}">Project search</p>
+        <details id="details"><summary>Project actions</summary>
+          <p>${privatePath}</p><input value="${privatePath}">
+        </details>
+        <select id="folder">
+          <option value="${privatePath}">Selected folder</option><option label="${privatePath}">Hidden option</option>
+        </select>
+        <input id="query" value="payout" aria-label="${privatePath}">
+        <input type="checkbox" value="${privatePath}"><input hidden value="${privatePath}">
+        <p style="visibility:hidden">${privatePath}</p>
+        <p style="opacity:0">${privatePath}</p>
+        <pre style="height:20px;line-height:20px;overflow:hidden">Visible line\n${privatePath}</pre>
+        <p id="shown">${fixturePath}</p>
+        <div class="notifications-toasts"><div class="notification-toast" hidden>Runtime arguments error</div></div>
+        <p style="position:absolute;top:700px">${privatePath}</p>
+      </body>`});
+    const read = () => browser.evaluate('(' + visibleText.captureText.toString() + ')()');
+    const initial = await read();
+    for (const shown of ['Project actions', 'Selected folder', 'payout', 'Visible line', fixturePath]) {
+      assert.ok(initial.includes(shown), shown);
+    }
+    assert.ok(!initial.includes(privatePath), JSON.stringify(initial));
+    assert.ok(!initial.includes('Hidden option'));
+    assert.doesNotThrow(() => visibleText.assertPublicText(initial, [], 'Fixture'));
+
+    for (const [change, restore] of [
+      ['document.querySelector("#details").open = true', 'document.querySelector("#details").open = false'],
+      ['document.querySelector("#folder").selectedIndex = 1', 'document.querySelector("#folder").selectedIndex = 0'],
+      ['document.querySelector("#query").value = ' + JSON.stringify(privatePath), 'document.querySelector("#query").value = "payout"'],
+      ['scrollTo(0, 700)', 'scrollTo(0, 0)'],
+    ]) {
+      await browser.evaluate(change);
+      const captured = await read();
+      assert.throws(() => visibleText.assertPublicText(captured, [], 'Fixture'), /Capture refused/, change);
+      await browser.evaluate(restore);
+    }
+    const frame = () => browser.evaluate('(' + editorFrame.toString() + ')()');
+    assert.doesNotThrow(() => assertCleanFrame({title:'Fixture',toasts:0}, initial));
+    assert.equal((await frame()).toasts, 0);
+    await browser.evaluate('document.querySelector(".notification-toast").hidden = false');
+    const withToast = await frame();
+    assert.equal(withToast.toasts, 1);
+    assert.throws(() => assertCleanFrame(withToast, initial), /notification toast/);
+  } finally {
+    await browser.close();
   }
 });
 

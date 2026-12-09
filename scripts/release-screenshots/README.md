@@ -7,7 +7,7 @@ These scripts capture the four product screenshots that the downloads page, the 
 | --- | --- | --- |
 | `airk-admin-web.png` | Admin in the browser, fixture project overview | Sealed Admin bundle and the isolated Chromium harness, served with fictional project data |
 | `airk-workbench-web.png` | Browser Workbench search on the indexed fixture | Private Edge over CDP and the integrated suite's Workbench search helper |
-| `airk-workbench-vscode.png` | Workbench in VS Code with the candidate VSIX in the default AIRK style | `EditorCase` from `scripts/integrated-suite/extension-window.cjs` |
+| `airk-workbench-vscode.png` | Workbench in VS Code with the candidate VSIX in the default AIRK style | Installed VSIX in a private VS Code window driven through the `EditorCase` profile and CDP |
 | `airk-workbench-console.png` | `airk workbench` console search, 120 columns, dark | The ConPTY, pyte and Pillow driver in `scripts/ui-review` |
 
 ## Inputs and outputs
@@ -25,13 +25,15 @@ The run folder holds the fixture source, its index data, private receipts, `summ
 
 ## Content and privacy
 
-The scripts index only the fictional payout fixture from `scripts/integrated-suite/agent_turn_suite.py` (`FIXTURE`), under a new index named `payout-demo-<random>`. They never read munarium or any other indexed folder. Every installed view is scoped to the fixture project. Each capture rejects visible local paths, including Windows drive paths, network share paths and home directories, before writing its PNG. The installed views also reject the catalog names and paths that the coordinator reads as forbidden text. The browser Admin overview uses a fictional project root, `C:\\Users\\demo\\payout`, with the sealed frontend served over loopback. The fixture index and its index set are retired at the end of every run, including failed runs.
+The scripts index only the fictional payout fixture from `scripts/integrated-suite/agent_turn_suite.py` (`FIXTURE`), under a new index named `payout-demo-<random>`. They never read munarium or any other indexed folder. Every installed view is scoped to the fixture project. Each capture rejects visible local paths, including Windows drive paths, network share paths and home directories, before writing its PNG. Browser and editor checks use viewport text, displayed control values and selected option labels. The browser closes the project tree disclosures before capturing Search. The installed views also reject the catalog names and paths that the coordinator reads as forbidden text. The browser Admin overview uses a fictional project root, `C:\\Users\\demo\\payout`, with the sealed frontend served over loopback. The fixture index and its index set are retired at the end of every run, including failed runs.
 
 ## Capture Admin or compare project pages
 
 Run `node scripts/release-screenshots/capture-project-pages.mjs <existing-output-directory>` to capture each browser project page against fictional data. The script loads the sealed assets from the current checkout. Pass `--assets-dir <sealed-assets>` to compare an earlier bundle against the same fixture. Add `--overview-only` to write `airk-admin-web.png` from the styled project overview. The capture opens an isolated browser profile and requires no native service.
 
 ## Run
+
+The private VS Code home starts with valid runtime arguments. The capture opens AIRK through the normal command palette, clears any startup notifications and refuses a window with a visible toast or an Extension Development Host title.
 
 Preview the plan first, then run it as the verified human account:
 

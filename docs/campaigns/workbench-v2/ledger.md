@@ -11895,3 +11895,47 @@ with incremental compilation, six build jobs and four test threads.
 Clippy took 49 seconds. The 60 GiB reservation kept C: above the floor.
 The final native receipt records 511,250,038,784 free bytes. The checked
 fixture root retains small traces.
+
+#### Release screenshots with viewport privacy and a normal VS Code window, 9 December 2026
+
+The installed 1.8.228 failure receipt showed zero drive paths in the visible
+body text. The diagnostic HTML contained paths in the project tree and the
+folder control. The guard now checks text laid out in the captured viewport,
+including displayed form values and selected option labels. The browser closes
+the real project tree disclosures before capture. Edge checks cover paths in
+closed disclosures, attributes, offscreen and clipped text, and closed dropdown
+options. Visible real paths are refused, including displayed control values.
+The visible fictional root remains allowed.
+
+The VS Code capture installs the integrity-checked VSIX into its private
+extension directory, seeds valid runtime arguments in the private editor
+home and opens the Workbench from the command palette in a normal window.
+It clears startup notifications when present and refuses a visible toast or
+a development-host title. Tests exercised the private argument file and
+the toast guard in the renderer.
+
+The full second capture against installed AIRK 1.8.228 succeeded and retired
+its disposable fixture. The two reviewed Workbench release images are
+`site/screenshots/airk-workbench-web.png` (SHA-256
+`08a0774b7ce47f20d0ce62e61c9acab3a7dfafa76806eb48fabfcd0948f383e6`) and
+`site/screenshots/airk-workbench-vscode.png` (SHA-256
+`a6da373f786188a06e9924a2c41cceb47c41964c84a51bb2b8cae1405fd4f49f`).
+Both show the fictional payout index on the scored search. The web tree
+shows no absolute path. The editor title is `payout` and no notification is
+visible. The first capture retired its fixture after Edge encountered a
+DevTools port-file sharing lock and the private arguments folder check failed.
+The corrected capture used a fresh profile and fixture.
+
+Six release-screenshot JavaScript tests, one Python screenshot test, 42
+browser harness tests and 41 editor UI tests passed. Check-repo and whitespace
+checks ran before commit. The images and receipts remain under
+`temp/browser-shell/release-visible-1828/` and
+`temp/browser-shell/release-visible-receipts/`.
+
+The shell verified the interactive user and default owner before creating the
+branch. The checked preflight did not load for that command, so the branch
+and worktree Git metadata were audited immediately after it, before further
+mutations. Both private capture roots were audited and their writers exited.
+The shell policy blocked forced recursive removal of
+`temp/release-screenshots-visible-1828` and
+`temp/release-screenshots-visible-1828-2` under the approved D: scratch root.

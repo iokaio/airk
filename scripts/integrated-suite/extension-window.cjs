@@ -148,27 +148,30 @@ class EditorCase {
         return path.join(this.extensions, entry.name);
     }
 
-    async open(workspace, installed, { fixtureHome, extraPath, persistent = false } = {}) {
+    async open(workspace, installed, { fixtureHome, extraPath, persistent = false, installedOnly = false } = {}) {
+        this.installedOnly = installedOnly;
         const port = await availablePort();
         const args = [...(workspace ? [workspace] : []), ...this.profileArgs, '--new-window',
             '--disable-extension', 'vscode.git', '--disable-telemetry', '--disable-gpu',
+            ...(installedOnly ? ['--disable-workspace-trust'] : []),
             '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port];
         const development = fixtureHome ? [driver, installed] : [driver];
         const launch = { editor: this.input.editor, args, development, persistent };
         const index = ++this.windows;
-        this.commands.push({ command: persistent ? 'VS Code private ordinary window' : '@vscode/test-electron runTests', ...launch });
+        this.commands.push({ command: installedOnly ? 'VS Code private installed extension' :
+            persistent ? 'VS Code private ordinary window' : '@vscode/test-electron runTests', ...launch });
         const file = path.join(this.directory, 'window-' + index + '.log');
         const log = openSync(file, 'wx');
         try {
-            this.child = fork(__filename, [JSON.stringify(launch)], {
-                env: editorEnvironment(this.directory, {
-                    ...(fixtureHome ? { AIRK_TEST_INSTALL_HOME: fixtureHome } : {}),
-                    ...(persistent ? { AIRK_INTEGRATED_PERSISTENT_WINDOW: '1' } : {}),
-                    ...(this.id === '12.4' ? { AIRK_INTEGRATED_EMPTY_BOOTSTRAP: '1' } : {}),
-                    ...(extraPath ? { PATH: extraPath + path.delimiter + process.env.PATH } : {}),
-                }),
-                stdio: ['ignore', log, log, 'ipc'],
+            const env = editorEnvironment(this.directory, {
+                ...(fixtureHome ? { AIRK_TEST_INSTALL_HOME: fixtureHome } : {}),
+                ...(persistent ? { AIRK_INTEGRATED_PERSISTENT_WINDOW: '1' } : {}),
+                ...(this.id === '12.4' ? { AIRK_INTEGRATED_EMPTY_BOOTSTRAP: '1' } : {}),
+                ...(extraPath ? { PATH: extraPath + path.delimiter + process.env.PATH } : {}),
             });
+            this.child = installedOnly
+                ? spawn(launch.editor, args, { env, stdio: ['ignore', log, log], windowsHide: true })
+                : fork(__filename, [JSON.stringify(launch)], { env, stdio: ['ignore', log, log, 'ipc'] });
         } finally {
             closeSync(log);
         }
@@ -177,6 +180,7 @@ class EditorCase {
             this.child.once('error', error => resolve({ error: String(error) }));
         });
         this.ui = await editorUi(port, Date.now() + 180_000);
+        if (installedOnly) return;
         const ready = await this.waitReady(this.driverPid);
         this.driverPid = ready.pid;
         const value = await this.request('extension');
@@ -238,7 +242,13 @@ class EditorCase {
         const child = this.child;
         let result;
         try {
-            await this.request('quit');
+            if (this.installedOnly) {
+                const renderer = await this.ui?.workbench('document.title');
+                // Shutdown can disconnect CDP before acknowledging the request.
+                await renderer?.client.call('Browser.close').catch(() => {});
+            } else {
+                await this.request('quit');
+            }
             let timer;
             try {
                 result = await Promise.race([this.exited, new Promise(resolve => { timer = setTimeout(resolve, 8000); })]);

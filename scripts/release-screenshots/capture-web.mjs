@@ -58,6 +58,8 @@ export async function captureWebScreenshots(page, input, signIn) {
     await browserStep('Search the fixture in Workbench', () => searchWorkbench(c,
       {id:'fixture',query},{member:index,compare:false}),30_000);
     await browserStep('Wait for the fixture payout source', () => page.getByText('payout_export.py').first().waitFor({state:'visible'}));
+    await browserStep('Collapse the fixture project tree', () => page.locator('.wk-project-tree details[open]')
+      .evaluateAll(branches => { for (const branch of branches) branch.open = false; }));
     await shoot(page,input,'Workbench web','airk-workbench-web.png');
   } catch (cause) {
     try { await retainFailure(page,dirname(staging)); }
