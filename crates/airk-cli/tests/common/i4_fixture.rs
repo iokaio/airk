@@ -576,6 +576,10 @@ impl I4Service {
             ),
             "I4 fixture did not acknowledge the exact shutdown"
         );
+        self.wait_for_clean_exit()
+    }
+
+    pub(crate) fn wait_for_clean_exit(&mut self) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(90);
         let status = loop {
             if let Some(status) = self.child.try_wait()? {
@@ -599,6 +603,38 @@ impl I4Service {
         self.stopped = true;
         self.instance = None;
         Ok(())
+    }
+
+    /// Kill only the contained fixture and keep the old native handle until the
+    /// replacement has read its exit status. No extra process stays resident.
+    pub(crate) fn force_exit_and_restart(&mut self) -> Result<u32> {
+        ensure!(
+            !self.stopped && self.child.assigned_to(&self.job)?,
+            "I4 fixture child is outside its job"
+        );
+        self.child.kill()?;
+        let status = self
+            .child
+            .wait_until(Instant::now() + Duration::from_secs(10))?;
+        self.job.terminate_and_wait(Duration::from_secs(10))?;
+        ensure!(
+            self.job.member_pids()?.is_empty(),
+            "I4 fixture job retained descendants"
+        );
+        drop(airk_store::service::ServiceLease::acquire(
+            &self.installation().control,
+        )?);
+        self.instance = None;
+        self.stopped = true;
+        let (job, child) = self.installation().spawn()?;
+        let predecessor = std::mem::replace(&mut self.child, child);
+        self.job = job;
+        self.stopped = false;
+        self.wait_ready()?;
+        drop(predecessor);
+        Ok(status
+            .code()
+            .context("Windows fixture exit code unavailable")? as u32)
     }
 
     pub(super) fn restart_retained_installation(&mut self) -> Result<()> {

@@ -44,6 +44,9 @@ async fn scoped_log_and_management_retry_semantic_cases() -> anyhow::Result<()> 
         job,
         count: 1,
         code,
+        process: None,
+        message: None,
+        previous_exit: None,
     };
     let first = record(1, Some(project), None, None);
     let job = Sha256Digest::from_bytes([0x42; 32]);

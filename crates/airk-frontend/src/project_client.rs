@@ -2427,6 +2427,7 @@ mod source_brokerage_ipc_tests {
             storage_formats: None,
             build: None,
             build_error: None,
+            previous_exit: None,
             logs: airk_core::service_logs::LogTelemetry {
                 available: false,
                 dropped_records: 0,

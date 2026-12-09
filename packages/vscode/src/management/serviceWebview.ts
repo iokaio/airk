@@ -119,6 +119,7 @@ function addJobsControls(root) {
             + (logPage.tail_truncated ? ' The service returned a bounded tail.' : '')), text('pre', JSON.stringify(matches, null, 2)));
     };
     logs.append(button('Filter loaded log records', showLogs, true), filtered);
+    showLogs();
     root.append(logs);
 
     const usage = text('section', '', 'card');
@@ -133,6 +134,15 @@ function addJobsControls(root) {
     root.append(usage);
 }
 function addServiceRecoveryControls(root) {
+    const previous = adminValue(latestRead('service.health'))?.observation?.previous_exit;
+    if (previous) {
+        const previousStatus = text('p', 'Previous instance ended without a record. Instance '
+            + previous.instance + ', PID ' + previous.process_id + '. Last log '
+            + new Date(previous.last_log_unix_ms).toLocaleString() + '. Exit status '
+            + (previous.exit_status ?? 'unavailable') + '.');
+        previousStatus.setAttribute('role', 'status');
+        root.append(previousStatus);
+    }
     const recovery = text('section', '', 'card');
     const planRead = latestRead('recovery.plan');
     const createdPlan = adminValue(latestRead('recovery.plan_create'))?.plan;

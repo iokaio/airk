@@ -22,6 +22,46 @@ const bundle = await build({
 const edge = { skip: browserAvailable ? false : 'Chromium unavailable.' };
 const prefix = '/admin/api/v1/call/';
 
+const previousExit = {
+  instance: '11111111111111111111111111111111',
+  process_id: 4321,
+  last_log_unix_ms: 1796772221025,
+  exit_status: 37,
+};
+
+test('browser Admin Service and Jobs and logs show the previous instance exit', edge, async t => {
+  const answer = operation => {
+    if (operation === 'service.health') {
+      return { status: 'health', observation: {
+        instance: '22222222222222222222222222222222',
+        previous_exit: previousExit,
+      } };
+    }
+    if (operation === 'logs.recent') {
+      return { status: 'logs', page: { records: [{
+        kind: 'previous_instance_ended_without_record',
+        observed_unix_ms: previousExit.last_log_unix_ms + 1000,
+        previous_exit: previousExit,
+      }] } };
+    }
+    return {};
+  };
+  const notice = "document.querySelector('main')?.textContent.includes('PID 4321')";
+  await withPage(t, 'service', answer, async browser => {
+    await browser.observed(notice);
+    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('Exit status 37')"), true);
+    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('" + previousExit.instance + "')"), true);
+  });
+  await withPage(t, 'logs', answer, async (browser, calls) => {
+    const load = "[...document.querySelectorAll('button')].find(button => button.textContent === 'Load recent logs')";
+    await browser.observed('!!' + load);
+    await browser.evaluate(load + '.click()');
+    await browser.observed(notice);
+    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('Exit status 37')"), true);
+    assert.deepEqual(calls.find(call => call.operation === 'logs.recent')?.body, { logs: { limit: 32 } });
+  });
+});
+
 class Refusal {
   constructor(status, code, kind = 'unauthenticated') {
     this.status = status;

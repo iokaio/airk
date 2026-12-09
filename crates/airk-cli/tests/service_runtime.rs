@@ -4936,115 +4936,101 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
     Ok(())
 }
 
-/// `airk service logs` prints what `airk service logs` printed, from the
-/// running service (recent pages over IPC) and from the files after it stopped;
-/// `--output-file` is the U79 name of `--output` (split U86/U88/U89, 3b.1f-2).
+/// Compare the live and stopped log commands with the complete on-disk rows
+/// visible at each read. The running writer can append between observations.
 #[test]
 fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
+    use airk_core::service_logs::{LOG_DIRECTORY, render};
+    use serde_json::json;
+
     let owner = tempfile::tempdir()?;
     let root = common::runtime_control(owner.path(), "runtime")?;
     let mut children = Children(vec![start(&root)?]);
     let health = wait_ready(&root)?;
-    let dir = root.to_str().context("runtime path")?.to_owned();
-    let mut parity = Parity::new("airkctl_service_logs_print_what_airk_printed");
-    parity.substitute_path(owner.path(), "<OWNER>");
-    parity.substitute_identifiers(&health, "HEALTH");
-    parity.mask_json_fields(CLOCK_FIELDS);
-    parity.mask_text("log text times", mask_log_text_times);
-    let compare = |parity: &mut Parity, phase: &str| -> Result<()> {
-        for case in [
-            &[][..],
-            &["--format", "text"],
-            &["--limit", "3"],
-            &["--all"],
-            &["--raw"],
-        ] {
-            let options = if case.is_empty() {
-                "(defaults)".to_owned()
-            } else {
-                case.join(" ")
-            };
-            let old = parity.old(&format!("{phase} logs {options}"), || {
-                command()
-                    .args(["service", "logs", "--runtime-dir", &dir])
-                    .args(case)
-                    .output()
-                    .unwrap()
-            });
-            ensure!(old.success, "airk {case:?}: {}", old.stderr);
-            let line: Vec<&str> = ["service", "logs", "--runtime-dir", &dir]
-                .into_iter()
-                .chain(case.iter().copied())
-                .collect();
-            let (code, stdout, stderr) = airkctl(&line);
-            ensure!(code == 0, "airk {case:?}: {stderr}");
-            let stdout = parity.canonical(&stdout);
+    let process_id = children.0[0].id();
+    let ring = airkctl::logs::locate(&root, None)?
+        .join(LOG_DIRECTORY)
+        .join("current.jsonl");
+    let dir = root.to_str().context("runtime path")?;
+    let logs = |flags: &[&str]| -> Result<String> {
+        let mut args = vec!["service", "logs", "--runtime-dir", dir];
+        args.extend_from_slice(flags);
+        let (code, stdout, stderr) = airkctl(&args);
+        ensure!(code == 0, "{flags:?}: {stderr}");
+        Ok(stdout)
+    };
+    let expected = |stored: usize, limit: usize, stopped: bool| -> Result<Value> {
+        let retained = fs::read_to_string(&ring)?;
+        ensure!(!stopped || stored == retained.len());
+        let snapshot = retained.get(..stored).context("retained ring prefix")?;
+        ensure!(snapshot.ends_with('\n'), "partial diagnostic row");
+        let records = snapshot
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        ensure!(records.first().context("startup marker")?["kind"] == "service_started");
+        for record in &records {
+            ensure!(record["instance"] == health["observation"]["instance"]);
+            ensure!(record["process"]["process_id"] == process_id);
+        }
+        if stopped {
+            ensure!(records.last().context("clean marker")?["kind"] == "service_stopped");
             ensure!(
-                stdout == old.stdout,
-                "{phase} {case:?} differs:\n{}\n---\n{stdout}",
-                old.stdout
+                records
+                    .iter()
+                    .any(|record| record["kind"] == "shutdown_requested")
             );
         }
-        let old_file = owner.path().join(format!("{phase}-airk.json"));
-        let new_file = owner.path().join(format!("{phase}-airkctl.json"));
-        let old = parity.old(&format!("{phase} logs output"), || {
-            command()
-                .args([
-                    "service",
-                    "logs",
-                    "--runtime-dir",
-                    &dir,
-                    "--all",
-                    "--output",
-                ])
-                .arg(&old_file)
-                .output()
-                .unwrap()
-        });
-        ensure!(old.success, "{}", old.stderr);
-        let old_bytes = parity.old_file(&format!("{phase} logs output file"), &old_file);
-        let new_path = new_file.to_str().context("capture path")?;
-        let (code, stdout, stderr) = airkctl(&[
-            "service",
-            "logs",
-            "--runtime-dir",
-            &dir,
-            "--all",
-            "--output-file",
-            new_path,
-        ]);
-        ensure!(code == 0, "{stderr}");
+        let skip = records.len().saturating_sub(limit);
+        Ok(json!({
+            "schema": 1,
+            "records": &records[skip..],
+            "stored_bytes": stored,
+            "malformed_records": 0,
+            "tail_truncated": records.len() >= limit,
+        }))
+    };
+    let check_page = |text: &str, limit: usize, stopped: bool| -> Result<()> {
+        let page: Value = serde_json::from_str(text)?;
+        let stored = serde_json::from_value(page["stored_bytes"].clone())?;
         ensure!(
-            parity.canonical(&stdout) == old.stdout,
-            "{phase} capture line"
-        );
-        ensure!(
-            old_bytes.success
-                && parity.canonical(&fs::read_to_string(&new_file)?) == old_bytes.stdout,
-            "{phase} capture bytes"
+            page == expected(stored, limit, stopped)?,
+            "log page differs"
         );
         Ok(())
     };
-    compare(&mut parity, "running")?;
+    let compare = |phase: &str, stopped: bool| -> Result<()> {
+        check_page(&logs(&[])?, 32, stopped)?;
+        check_page(&logs(&["--limit", "3"])?, 3, stopped)?;
+        check_page(&logs(&["--all"])?, usize::MAX, stopped)?;
+        ensure!(logs(&["--raw"])?.is_empty(), "unexpected raw job failures");
+
+        let text = logs(&["--format", "text"])?;
+        let stored = text
+            .lines()
+            .nth(1)
+            .and_then(|line| line.strip_prefix("Stored bytes: "))
+            .and_then(|line| line.split_once(';'))
+            .context("text byte count")?
+            .0
+            .parse()?;
+        let page = serde_json::from_value(expected(stored, 32, stopped)?)?;
+        ensure!(text == format!("{}\n", render(&page)?), "{phase} text logs");
+
+        let exported = owner.path().join(format!("{phase}-airkctl.json"));
+        let path = exported.to_str().context("capture path")?;
+        let receipt: Value = serde_json::from_str(&logs(&["--all", "--output-file", path])?)?;
+        let bytes = fs::read_to_string(&exported)?;
+        ensure!(
+            receipt == json!({"written_bytes": bytes.len()}),
+            "{phase} capture size"
+        );
+        check_page(&bytes, usize::MAX, stopped)
+    };
+    compare("running", false)?;
     control(&root, "shutdown")?;
     ensure!(wait_exit(&mut children.0[0])?, "service exits cleanly");
-    compare(&mut parity, "stopped")?;
-    parity.finish();
-    Ok(())
-}
-
-/// The text log page's leading record times (`<unix ms> <instance> …`).
-fn mask_log_text_times(text: &str) -> String {
-    text.split_inclusive('\n')
-        .map(|line| {
-            let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-            if digits > 0 && line[digits..].starts_with(' ') {
-                format!("<MASKED>{}", &line[digits..])
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect()
+    compare("stopped", true)
 }
 
 /// `airk service status` reports a running service with its health, saved

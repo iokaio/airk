@@ -3503,10 +3503,25 @@ fn status_service(cx: &mut Context, selection: Selection, runtime_dir: Option<Pa
                     }
                 ),
             };
+            let previous = match &status.service {
+                ServiceState::Running { health, .. } => {
+                    serde_json::from_value::<airk_core::service_logs::PreviousServiceExit>(
+                        health["previous_exit"].clone(),
+                    )
+                    .ok()
+                }
+                _ => None,
+            };
             writeln!(
                 cx.io.stdout,
                 "installation: {installation}\nservice: {service}"
             )
+            .and_then(|()| {
+                if let Some(previous) = previous {
+                    writeln!(cx.io.stdout, "{previous}")?;
+                }
+                Ok(())
+            })
         }
     };
     written(cx, result)

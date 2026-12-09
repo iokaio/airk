@@ -12,6 +12,8 @@ pub enum LogKind {
     IdleExit,
     SignalExit,
     ServiceStopped,
+    ServiceFailed,
+    PreviousInstanceEndedWithoutRecord,
     ControlFailed,
     ControlCapacity,
     PeerRejected,
@@ -31,6 +33,35 @@ pub enum LogKind {
     MetadataUnavailable,
     RecordsDropped,
 }
+/// An earlier instance disappeared without recording a terminal outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreviousServiceExit {
+    #[schemars(with = "String")]
+    pub instance: Incarnation,
+    pub process_id: u32,
+    pub last_log_unix_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_status: Option<u32>,
+}
+
+/// The process identity attached by the resident service's log writer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentProcess {
+    pub process_id: u32,
+    /// Windows creation FILETIME, high word first, kept exact in JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_created: Option<WindowsCreationTime>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsCreationTime {
+    pub high: u32,
+    pub low: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LogRecord {
@@ -46,6 +77,12 @@ pub struct LogRecord {
     pub count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<ResidentProcess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_exit: Option<PreviousServiceExit>,
 }
 impl LogRecord {
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -64,6 +101,36 @@ impl LogRecord {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')),
             "invalid diagnostic failure code"
         );
+        ensure!(
+            self.process.is_none_or(|process| process.process_id != 0)
+                && self.message.as_ref().is_none_or(|message| {
+                    !message.is_empty()
+                        && message.len() <= 160
+                        && !message.chars().any(char::is_control)
+                }),
+            "invalid diagnostic process or message"
+        );
+        match self.kind {
+            LogKind::ServiceFailed => ensure!(
+                self.process.is_some()
+                    && self.code.is_some()
+                    && self.message.is_some()
+                    && self.previous_exit.is_none()
+                    && self.project.is_none(),
+                "invalid terminal failure log record"
+            ),
+            LogKind::PreviousInstanceEndedWithoutRecord => ensure!(
+                self.previous_exit.is_some_and(|exit| exit.process_id != 0)
+                    && self.process.is_none()
+                    && self.project.is_none()
+                    && self.message.is_none(),
+                "invalid previous service exit log record"
+            ),
+            _ => ensure!(
+                self.previous_exit.is_none() && self.message.is_none(),
+                "unexpected exit detail"
+            ),
+        }
         Ok(())
     }
 }
@@ -149,8 +216,11 @@ pub fn read_tail_for(
             continue;
         }
         match serde_json::from_slice::<LogRecord>(line) {
-            Ok(record) if record.validate().is_ok() => {
+            Ok(mut record) if record.validate().is_ok() => {
                 if project.is_none() || record.project == project {
+                    if project.is_some() {
+                        record.process = None;
+                    }
                     page.records.push(record);
                 }
             }
@@ -200,10 +270,33 @@ pub fn render(page: &LogPage) -> Result<String> {
         if let Some(code) = &record.code {
             text.push_str(&format!(" code={code}"));
         }
+        if let Some(process) = record.process {
+            text.push_str(&format!(" pid={}", process.process_id));
+        }
+        if let Some(message) = &record.message {
+            text.push_str(&format!(" message={message}"));
+        }
+        if let Some(exit) = record.previous_exit {
+            text.push_str(&format!(" {exit}"));
+        }
         text.push('\n');
     }
     ensure!(text.len() <= 48 << 10, "diagnostic summary exceeds bound");
     Ok(text)
+}
+
+impl std::fmt::Display for PreviousServiceExit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Previous instance ended without a record (instance {}, PID {}, last log {} ms since Unix epoch, exit status ",
+            self.instance, self.process_id, self.last_log_unix_ms
+        )?;
+        match self.exit_status {
+            Some(status) => write!(formatter, "{status})"),
+            None => formatter.write_str("unavailable)"),
+        }
+    }
 }
 
 /// The summary ring's folder and its ownership record, beside the control

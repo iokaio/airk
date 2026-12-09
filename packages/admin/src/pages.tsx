@@ -30,6 +30,7 @@ import { currentSession } from './session';
 import { useContext } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
 import type { CallResult } from './api';
+import type { LogRecord, PreviousServiceExit } from '../../contracts-gen/i3';
 
 /** U103: live progress of one registered index, chosen from the catalog names. */
 function OverviewProgress(): JSX.Element {
@@ -315,8 +316,15 @@ type LifecycleProps = {
   editor?: boolean;
 };
 
+function PreviousServiceExitNotice({ exit }: { exit: PreviousServiceExit }): JSX.Element {
+  return <p role="status">Previous instance ended without a record. Instance <code>{exit.instance}</code>,
+    PID {exit.process_id}. Last log {new Date(exit.last_log_unix_ms).toLocaleString()}.
+    Exit status {exit.exit_status ?? 'unavailable'}.</p>;
+}
+
 export function Service(props: LifecycleProps): JSX.Element {
   const visible = useContext(PageVisible);
+  const [health, runHealth] = useCall();
   const [resources, runResources] = useCall();
   const refreshResources = async () => {
     await runResources(OPS.resources, body.resources());
@@ -324,7 +332,14 @@ export function Service(props: LifecycleProps): JSX.Element {
   const [lifecycle, runLifecycle] = useCall();
   const [, changed] = useState(0);
   const session = currentSession();
-  useEffect(() => { if (visible && session !== null) void refreshResources(); }, [visible, session]);
+  const previous = session?.kind === 'browser' ? session.previousExit
+    : (resultOf(health) as { observation?: { previous_exit?: PreviousServiceExit } } | undefined)?.observation?.previous_exit;
+  useEffect(() => {
+    if (visible && session !== null) {
+      void refreshResources();
+      if (session.kind === 'native') void runHealth(OPS.health, body.health());
+    }
+  }, [visible, session]);
   const lifetime = useRef<{ session: unknown; owner: ReturnType<typeof generatedAction> | null } | null>(null);
   if (lifetime.current?.session !== session) {
     lifetime.current?.owner?.dispose();
@@ -355,6 +370,7 @@ export function Service(props: LifecycleProps): JSX.Element {
   return (
     <>
       <p>Check current resources, inspect local scoring availability, or choose a service task below.</p>
+      {previous && <PreviousServiceExitNotice exit={previous} />}
       <Panel title="Resources">
         <button type="button" onClick={() => void refreshResources()}>
           {resources.phase === 'pending' ? 'Reading resources...' : 'Refresh resources'}
@@ -452,7 +468,7 @@ export function Logs(props: { target?: LogTarget; space?: string } = {}): JSX.El
   const showingRequest = requestedProject === filter?.project;
   const result = resultOf(logs) as { page?: { project?: string; records?: unknown; tail_truncated?: boolean; malformed_records?: number } } | null;
   const page = showingRequest && result?.page?.project === requestedProject ? result?.page : undefined;
-  const records = Array.isArray(page?.records) ? page.records.filter((entry): entry is Record<string, unknown> =>
+  const records = Array.isArray(page?.records) ? page.records.filter((entry): entry is LogRecord =>
     entry !== null && typeof entry === 'object' && !Array.isArray(entry)) : [];
   const matches = records.filter(entry => (!filter?.job || entry.job === filter.job) && (!filter?.project || entry.project === filter.project));
   return (
@@ -478,11 +494,14 @@ export function Logs(props: { target?: LogTarget; space?: string } = {}): JSX.El
           {page.tail_truncated ? ' This is a bounded log tail.' : ''}
           {page.malformed_records ? ` ${page.malformed_records} malformed records were skipped by the service.` : ''}</p>
         {matches.length > 0 ? <div class="table-wrap"><table class="data">
-          <thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Code</th></tr></thead>
+          <thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Code</th><th scope="col">Details</th></tr></thead>
           <tbody>{matches.map((entry, index) => <tr key={index}>
             <td><Text value={typeof entry.observed_unix_ms === 'number' ? new Date(entry.observed_unix_ms).toLocaleString() : 'Unavailable'} /></td>
             <td><Text value={typeof entry.kind === 'string' ? entry.kind.replaceAll('_', ' ') : 'Unknown event'} /></td>
             <td><Text value={typeof entry.code === 'string' ? entry.code : '—'} /></td>
+            <td>{entry.previous_exit && <PreviousServiceExitNotice exit={entry.previous_exit} />}
+              {entry.message && <Text value={entry.message} />}
+              {entry.process && <span>PID {entry.process.process_id}</span>}</td>
           </tr>)}</tbody>
         </table></div> : <p class="muted">No loaded log records match.</p>}
       </>}

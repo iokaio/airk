@@ -198,7 +198,7 @@ impl Owner {
 }
 
 #[cfg(windows)]
-fn windows_created(process: windows_sys::Win32::Foundation::HANDLE) -> Result<u64> {
+pub(crate) fn windows_created(process: windows_sys::Win32::Foundation::HANDLE) -> Result<u64> {
     use windows_sys::Win32::System::Threading::GetProcessTimes;
     let mut birth = unsafe { std::mem::zeroed() };
     let mut exit = unsafe { std::mem::zeroed() };

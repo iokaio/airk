@@ -2071,6 +2071,8 @@
         "idle_exit",
         "signal_exit",
         "service_stopped",
+        "service_failed",
+        "previous_instance_ended_without_record",
         "control_failed",
         "control_capacity",
         "peer_rejected",
@@ -2118,10 +2120,36 @@
         "kind": {
           "$ref": "#/$defs/LogKind"
         },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "observed_unix_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "previous_exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PreviousServiceExit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResidentProcess"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "project": {
           "type": [
@@ -2583,6 +2611,39 @@
       },
       "required": [
         "prepared"
+      ],
+      "type": "object"
+    },
+    "PreviousServiceExit": {
+      "additionalProperties": false,
+      "description": "An earlier instance disappeared without recording a terminal outcome.",
+      "properties": {
+        "exit_status": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "instance": {
+          "type": "string"
+        },
+        "last_log_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "process_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "instance",
+        "process_id",
+        "last_log_unix_ms"
       ],
       "type": "object"
     },
@@ -3410,6 +3471,32 @@
       "required": [
         "level",
         "source"
+      ],
+      "type": "object"
+    },
+    "ResidentProcess": {
+      "additionalProperties": false,
+      "description": "The process identity attached by the resident service's log writer.",
+      "properties": {
+        "process_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windows_created": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WindowsCreationTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Windows creation FILETIME, high word first, kept exact in JSON."
+        }
+      },
+      "required": [
+        "process_id"
       ],
       "type": "object"
     },
@@ -4733,6 +4820,26 @@
         "expected_catalog_revision",
         "index_ids",
         "project_ids"
+      ],
+      "type": "object"
+    },
+    "WindowsCreationTime": {
+      "additionalProperties": false,
+      "properties": {
+        "high": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "low": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "high",
+        "low"
       ],
       "type": "object"
     },

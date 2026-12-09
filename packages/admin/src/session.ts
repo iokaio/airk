@@ -2,7 +2,14 @@
 // The browser's current project view and the private native host lifetime are separate.
 import { isNativeUiSession, nativeLifetimeOf, type NativeSessionLifetime, type NativeUiSession } from '../../ui/src/nativeSessionLifetime';
 
-export type BrowserSession = Readonly<{ kind: 'browser'; space: string; serviceInstance: string | null }>;
+import type { PreviousServiceExit } from '../../contracts-gen/i3';
+
+export type BrowserSession = Readonly<{
+  kind: 'browser';
+  space: string;
+  serviceInstance: string | null;
+  previousExit?: PreviousServiceExit;
+}>;
 export type Session = BrowserSession | NativeUiSession;
 
 let current: Session | null = null;
@@ -23,10 +30,10 @@ function publish(session: Session | null): void {
   for (const listener of listeners) listener(session);
 }
 
-export function adoptBrowserSpace(space: string, serviceInstance: string | null): void {
+export function adoptBrowserSpace(space: string, serviceInstance: string | null, previousExit?: PreviousServiceExit): void {
   stopNativeObservation?.();
   stopNativeObservation = null;
-  publish(Object.freeze({ kind: 'browser', space, serviceInstance }));
+  publish(Object.freeze({ kind: 'browser', space, serviceInstance, ...(previousExit && { previousExit }) }));
 }
 
 export function adoptNativeSession(lifetime: NativeSessionLifetime): NativeUiSession | null {

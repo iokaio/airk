@@ -973,6 +973,121 @@ fn recovery_parity(
 }
 
 #[test]
+fn isolated_resident_records_control_bind_and_http_start_failures_before_exit() -> Result<()> {
+    for (reserve_control, expected) in [
+        (true, "service_control_bind"),
+        (false, "service_http_start"),
+    ] {
+        let parent = tempfile::tempdir()?;
+        let fixture = I4Fixture::prepare(parent.path(), &std::env::current_exe()?)?;
+        seed_catalog(&fixture)?;
+        common::block_on(async {
+            let _control = if reserve_control {
+                let address = airk_ipc::endpoint::endpoint(&fixture.control, "control")?;
+                Some(airk_ipc::endpoint::Listener::bind(&address)?)
+            } else {
+                write_new(
+                    &fixture.control.join("http-1"),
+                    b"test refuses HTTP directory",
+                )?;
+                None
+            };
+            let (job, child) = fixture.spawn()?;
+            let status = child.wait_until(Instant::now() + DEADLINE)?;
+            job.terminate_and_wait(Duration::from_secs(10))?;
+            ensure!(
+                job.member_pids()?.is_empty(),
+                "fatal fixture retained descendants"
+            );
+            assert!(!status.success());
+            let page = airkctl::logs::recent(&fixture.control, &fixture.root.join("logs"), 32)?;
+            let started = page.records.first().context("startup marker absent")?;
+            let terminal = page.records.last().context("terminal marker absent")?;
+            assert_eq!(
+                started.kind,
+                airk_core::service_logs::LogKind::ServiceStarted
+            );
+            assert_eq!(
+                terminal.kind,
+                airk_core::service_logs::LogKind::ServiceFailed
+            );
+            assert_eq!(terminal.code.as_deref(), Some(expected));
+            assert_eq!(terminal.instance, started.instance);
+            assert_eq!(
+                terminal.process.context("terminal PID missing")?.process_id,
+                child.id()
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn forced_resident_exit_is_reported_by_cli_i3_and_admin_and_stop_records_a_clean_exit() -> Result<()>
+{
+    let parent = tempfile::tempdir()?;
+    let fixture = I4Fixture::prepare(parent.path(), &std::env::current_exe()?)?;
+    seed_catalog(&fixture)?;
+    let mut service = fixture.start()?;
+    let control = service.installation().control.clone();
+    let Response::Health { observation: prior } = service.request(Method::Health)? else {
+        anyhow::bail!("initial health missing");
+    };
+    assert_eq!(prior.previous_exit, None);
+    let exit_code = service.force_exit_and_restart()?;
+    assert_ne!(exit_code, 0);
+    let browser = Browser::open(&service)?;
+    let mut editor = Editor::open(&control)?;
+    ready_health(&service, &browser, &mut editor)?;
+    let (code, status, error) = cli(&control, &["service", "status"], &Value::Null)?;
+    assert_eq!((code, error), (0, None));
+    let page = observe(
+        &service,
+        &browser,
+        &mut editor,
+        "logs.recent",
+        &json!({"logs":{"limit":32}}),
+    )?;
+    let records = page["page"]["records"]
+        .as_array()
+        .context("live log records absent")?;
+    let diagnostic = records
+        .iter()
+        .find(|row| row["kind"] == "previous_instance_ended_without_record")
+        .context("forced exit missing from Jobs and logs")?;
+    let last = records
+        .iter()
+        .rev()
+        .find(|row| row["instance"] == json!(prior.instance))
+        .context("last retained log of previous instance absent")?;
+    let expected = json!({
+        "instance": prior.instance,
+        "process_id": prior.process_id,
+        "last_log_unix_ms": last["observed_unix_ms"],
+        "exit_status": exit_code,
+    });
+    assert_eq!(diagnostic["previous_exit"], expected);
+    assert_eq!(status["service"]["health"]["previous_exit"], expected);
+
+    let current = status["service"]["health"]["instance"].clone();
+    let (code, stopped, error) = cli(&control, &["service", "stop"], &Value::Null)?;
+    assert_eq!((code, error), (0, None));
+    assert_eq!(stopped["record"]["request"]["action"], "stop");
+    service.wait_for_clean_exit()?;
+    let records =
+        airkctl::logs::recent(&control, &service.installation().root.join("logs"), 32)?.records;
+    let last = records.last().context("clean terminal record missing")?;
+    assert_eq!(last.kind, airk_core::service_logs::LogKind::ServiceStopped);
+    assert_eq!(json!(last.instance), current);
+    assert_eq!(
+        last.process.context("clean record PID missing")?.process_id,
+        service.process_id()
+    );
+    service.shutdown()
+}
+
+#[test]
 fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let source = parent.path().join("source");

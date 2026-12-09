@@ -135,6 +135,51 @@ pub fn spawn_detached(
     })
 }
 
+/// The kernel creation time is kept with a service PID to exclude PID reuse.
+#[cfg(windows)]
+pub fn current_creation_time() -> Option<u64> {
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: this pseudo-handle always refers to this process and is not closed.
+    crate::client_owner::windows_created(unsafe { GetCurrentProcess() }).ok()
+}
+
+/// Observe an exited process only while Windows still holds its process object.
+#[cfg(windows)]
+pub fn observed_exit_code(pid: u32, created: u64) -> Option<u32> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::WAIT_OBJECT_0,
+        System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        },
+    };
+
+    // SAFETY: the scalar PID acquires query and wait rights only.
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: OpenProcess returned a fresh owned handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let handle = process.as_raw_handle();
+    if crate::client_owner::windows_created(handle).ok()? != created
+        // SAFETY: the retained handle keeps this exact process object alive.
+        || unsafe { WaitForSingleObject(handle, 0) } != WAIT_OBJECT_0
+    {
+        return None;
+    }
+    let mut code = 0;
+    // SAFETY: this handle names the verified, exited process and code is writable.
+    (unsafe { GetExitCodeProcess(handle, &mut code) } != 0).then_some(code)
+}
+
 /// A disposable Windows service keeps its stderr in the fixture directory.
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub fn spawn_detached_fixture(

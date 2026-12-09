@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native foreground service control loop, independent of project stores and queries.
 use crate::local_ipc::{self, Listener, Stream};
+use airk_core::identity::Incarnation;
 use airk_core::service::{
     ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION, ServiceHealth,
 };
@@ -45,6 +46,9 @@ mod scoped_logs;
 mod source_delivery;
 mod stop_budget;
 mod storage;
+mod terminal;
+#[cfg(test)]
+mod terminal_tests;
 mod tools_call;
 mod usage;
 mod window_plane;
@@ -934,6 +938,7 @@ fn canonical_control(
                         build: airk_supervisor::runtime_metadata::process().build,
                         build_error: airk_supervisor::runtime_metadata::process().metadata_error,
                         logs: state.log.telemetry(),
+                        previous_exit: state.log.previous_exit(),
                         version: env!("CARGO_PKG_VERSION").into(),
                         protocol: PROTOCOL_VERSION,
                         instance: policy.service,
@@ -1569,12 +1574,36 @@ async fn serve_with_admission(
             Err(_) => {}
         }
     }
-    let _ownership = Arc::new(lease);
-    _ownership.prepare_control_endpoint()?;
-    local_ipc::prepare_control_endpoint(_ownership.root())?;
+    let ownership = Arc::new(lease);
     let instance = new_instance_id()?;
-    let (log, log_guard) = airk_host::service_logs::Log::start(root.canonicalize()?, instance);
-    log.record(airk_core::service_logs::LogKind::ServiceStarted, None, None);
+    let (log, log_guard) =
+        airk_host::service_logs::Log::start_resident(ownership.root().to_path_buf(), instance);
+    let result = run_resident(
+        root,
+        idle_grace,
+        &ownership,
+        setup_start_guard,
+        instance,
+        &log,
+    )
+    .await;
+    drop(log_guard);
+    terminal::record(&log, result)
+}
+
+async fn run_resident(
+    root: &Path,
+    idle_grace: Option<Duration>,
+    ownership: &Arc<airk_store::service::ServiceLease>,
+    setup_start_guard: Option<airk_ipc::private_record::PrivateLock>,
+    instance: Incarnation,
+    log: &airk_host::service_logs::Log,
+) -> Result<()> {
+    ownership
+        .prepare_control_endpoint()
+        .context(terminal::Failure::ControlBind)?;
+    local_ipc::prepare_control_endpoint(ownership.root())
+        .context(terminal::Failure::ControlBind)?;
     let mut legacy_connections = false;
     // Authenticate and record the catalog owner before supervisors can start
     // opening the registry. The metadata actor inherits this same connection.
@@ -1611,9 +1640,9 @@ async fn serve_with_admission(
                             catalog.activated && catalog.policy_contract <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT,
                             "catalog_authority_not_ready"
                         );
-                            registry.record_service_instance(&_ownership, instance)?;
+                            registry.record_service_instance(ownership, instance)?;
                             airk_host::install_layout::record_registry_root(
-                                &_ownership,
+                                ownership,
                                 catalog.namespace,
                             )?;
                             let gate = airk_catalog_control::catalog_admission::NativeCatalogAdmission::new(
@@ -1645,7 +1674,7 @@ async fn serve_with_admission(
         sources.process_id.clone(),
         sources.telemetry_complete.clone(),
         log.clone(),
-        _ownership.clone(),
+        ownership.clone(),
         airk_supervisor::runtime_metadata::project_worker_hooks(),
     )?;
     // The listener still waits for exact predecessor recovery through Attach
@@ -1667,7 +1696,7 @@ async fn serve_with_admission(
         instance,
         sources.wake_handle(),
         log.clone(),
-        _ownership.clone(),
+        ownership.clone(),
         catalog_binding,
         #[cfg(test)]
         None,
@@ -1676,7 +1705,7 @@ async fn serve_with_admission(
     // by the accepted metadata owner and its strict Ready handshake completed.
     sources.set_missing_reporter(management.missing_reporter())?;
     let address = local_ipc::endpoint(root, "control")?;
-    let mut listener = Listener::bind(&address)?;
+    let mut listener = Listener::bind(&address).context(terminal::Failure::ControlBind)?;
     let plane = windows(instance, root.canonicalize()?, catalog_gate.clone());
     let catalog_gate_for_agents = catalog_gate.clone();
     // The A2 read runs in process; `State` is bound once it exists.
@@ -1766,7 +1795,8 @@ async fn serve_with_admission(
     #[cfg(feature = "local-inference")]
     workbench_scoring::runtime::prewarm(&state, state.scoring_runtime.ticket());
     let _ = reader_state.set(Arc::downgrade(&state));
-    let mut http_task = if let Some((owner, task)) = http::Owner::start(&state, _ownership.clone())?
+    let mut http_task = if let Some((owner, task)) =
+        http::Owner::start(&state, ownership.clone()).context(terminal::Failure::HttpStart)?
     {
         state
             .http
@@ -1800,12 +1830,12 @@ async fn serve_with_admission(
             _ = http_maintenance.tick(), if http_task.is_some() => {
                 if let Some(owner) = state.http.get() {
                     let owner = owner.clone();
-                    tokio::task::spawn_blocking(move || owner.refresh()).await??;
+                    terminal::Failure::HttpMaintenance.join(tokio::task::spawn_blocking(move || owner.refresh()).await)?;
                 }
             },
             outcome = async { http_task.as_mut().expect("guarded HTTP task").await }, if http_task.is_some() => {
-                outcome??;
-                anyhow::bail!("HTTP owner exited before service shutdown");
+                terminal::Failure::HttpOwner.join(outcome)?;
+                return Err(terminal::Failure::HttpOwner.into());
             },
             stream = async {
                 #[cfg(windows)]
@@ -1818,7 +1848,7 @@ async fn serve_with_admission(
                     Err(error) if error.downcast_ref::<local_ipc::PeerRejected>().is_some() => {
                         log.record(airk_core::service_logs::LogKind::PeerRejected,None,None);continue;
                     },
-                    Err(error) => return Err(error),
+                    Err(error) => return Err(error.context(terminal::Failure::ControlAccept)),
                 };
                 #[cfg(windows)]
                 let (stream, peer) = stream;
@@ -1850,7 +1880,7 @@ async fn serve_with_admission(
                     break;
                 }
             },
-            signal = tokio::signal::ctrl_c() => { signal?; log.record(airk_core::service_logs::LogKind::SignalExit,None,None);break; },
+            signal = tokio::signal::ctrl_c() => { signal.context(terminal::Failure::Signal)?; log.record(airk_core::service_logs::LogKind::SignalExit,None,None);break; },
             _ = connections.join_next(), if !connections.is_empty() => {},
         }
     }
@@ -1863,10 +1893,10 @@ async fn serve_with_admission(
     }
     state.browser_workbench.close();
     if let Some(owner) = state.http.get() {
-        owner.stop()?;
+        owner.stop().context(terminal::Failure::Drain)?;
     }
     if let Some(task) = http_task {
-        task.await??;
+        terminal::Failure::Drain.join(task.await)?;
     }
     // All handlers have finite read/write deadlines and hold no project publication state.
     let _ = tokio::time::timeout(stop_budget::CONNECTION_DRAIN, async {
@@ -1904,15 +1934,14 @@ async fn serve_with_admission(
     let accepted = state
         .lifecycle
         .lock()
-        .map_err(|_| anyhow::anyhow!("lifecycle state unavailable"))?
+        .map_err(|_| anyhow::anyhow!("lifecycle state unavailable"))
+        .context(terminal::Failure::Drain)?
         .take();
     drop(state);
     // Supervisors and workers have drained: the accepted record advances.
     if let Some(record) = accepted {
-        lifecycle::finish_drain(root, &record)?;
+        lifecycle::finish_drain(root, &record).context(terminal::Failure::Drain)?;
     }
-    log.record(airk_core::service_logs::LogKind::ServiceStopped, None, None);
-    drop(log_guard);
     Ok(())
 }
 

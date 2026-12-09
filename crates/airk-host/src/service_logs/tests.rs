@@ -20,6 +20,15 @@ fn private_root() -> Result<PrivateRoot> {
     })
 }
 
+#[test]
+fn retained_legacy_log_row_round_trips_without_new_fields() -> Result<()> {
+    let legacy = r#"{"schema":1,"instance":"01010101010101010101010101010101","observed_unix_ms":42,"kind":"service_started","project":null,"job":null,"count":1}"#;
+    let row: LogRecord = serde_json::from_str(legacy)?;
+    row.validate()?;
+    assert_eq!(serde_json::to_string(&row)?, legacy);
+    Ok(())
+}
+
 fn record(time: u64) -> LogRecord {
     let mut record = make_record(
         Incarnation::from_bytes([1; 16]),
@@ -207,6 +216,8 @@ fn finite_queue_accounts_loss_and_flush_finishes_even_with_live_publisher_clones
         sender: Some(sender),
         counters: counters.clone(),
         instance: Incarnation::from_bytes([1; 16]),
+        process: None,
+        previous_exit: None,
         root: PathBuf::new(),
     };
     let start = std::time::Instant::now();

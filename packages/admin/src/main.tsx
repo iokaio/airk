@@ -5,6 +5,7 @@ import { BrowserProjectPage } from './BrowserProjectPage';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER } from './browserRoutes';
 import { observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace } from './session';
+import type { PreviousServiceExit } from '../../contracts-gen/i3';
 
 async function start(): Promise<void> {
   const root = document.getElementById('app');
@@ -24,8 +25,12 @@ async function start(): Promise<void> {
   root.replaceChildren();
   document.title = route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Admin';
   if (route.space === 'service' && route.area === 'manage') {
-    const instance = route.view === 'help' ? null : observedInstance(await observeBrowserHealth());
-    adoptBrowserSpace(route.space, instance);
+    const health = route.view === 'help' ? null : await observeBrowserHealth();
+    const instance = health ? observedInstance(health) : null;
+    const previous = health?.kind === 'ok'
+      ? (health.envelope.result as { observation?: { previous_exit?: PreviousServiceExit } } | undefined)?.observation?.previous_exit
+      : undefined;
+    adoptBrowserSpace(route.space, instance, previous);
     render(<App initialGate={{ kind: 'none' }} browserView={route.view} />, root);
   } else {
     adoptBrowserSpace(route.space, null);

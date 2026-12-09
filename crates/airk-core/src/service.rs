@@ -1089,6 +1089,8 @@ pub struct ServiceHealth {
     #[serde(default)]
     pub build_error: Option<String>,
     pub logs: crate::service_logs::LogTelemetry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_exit: Option<crate::service_logs::PreviousServiceExit>,
     pub version: String,
     pub protocol: u32,
     pub instance: Incarnation,

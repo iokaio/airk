@@ -77,6 +77,10 @@ The same-user local transport between `airk` and its clients:
   control, query and session protocols.
 - `control`: one framed I1 control request per connection with bounded
   deadlines, the `registry_busy` retry window and the Health identity check.
+
+Health can include the Core `previous_exit` diagnostic for the current owner's
+previous service instance after startup. It is optional and carries the same
+observation as the owner-wide log entry.
   EOF before the control response carries `UnexpectedEof` so callers can
   distinguish a disconnected service from an invalid response or identity.
   The request is written and the response read under the method's own

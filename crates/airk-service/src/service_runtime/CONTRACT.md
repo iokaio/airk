@@ -96,6 +96,12 @@ to the launch. These checks compile only for Windows debug builds with
 
 [Fixture usage](../../../airk-cli/tests/common/README.md)
 
+## Resident exit diagnostics
+
+After admission, the service holds the single-instance lease while it records the start, runs, and writes its terminal outcome. The startup and terminal rows use the existing owner-wide diagnostic ring's synchronous, flushed append. A normal drain, including a matching Stop, Restart, or upgrade Shutdown, ends with `service_stopped` after cleanup and lifecycle settlement. Failed initialization, listener, HTTP, signal, or drain operations write `service_failed` with the service instance, PID, time, stable code, and bounded path-free message. The returned error retains the original cause if logging also fails. Refused launches before runtime admission do not claim a resident instance.
+
+The next admitted start reads the preceding instance's latest process-bearing row. If it has no terminal record, it appends `previous_instance_ended_without_record` and returns that same diagnostic as `Health.observation.previous_exit` for the lifetime of the new instance. The diagnostic carries the preceding instance, PID and last retained log time. On Windows it carries an exit status only when the exited process object is still available and its creation time matches. Logs written before process identity was recorded remain readable. Project-scoped reads omit the owner-wide diagnostic and process identity.
+
 ## Accepted stop and restart
 
 - A matching `Lifecycle` request is durably accepted through the existing

@@ -17,6 +17,8 @@ The Windows integration client built with both debug assertions and
 `test-support` accepts `--test-browser-entry` before `open --page overview` or
 `workbench --web`, with stdout attached to a pipe. A Workbench fixture may
 pass `--project <id>` followed by `--service-runtime-dir <absolute-state-path>`.
+
+Service status carries the native Health observation unchanged. When Health includes `previous_exit`, text status also reports the previous instance, PID, last retained log time and any verified exit status. The owner-wide service logs carry the same diagnostic.
 The explicit directory selects the target through the normal native control
 path when the test client runs outside the installed pair. The helper retains
 its normal registration and lifetime. Consumers keep the one-time launch URL

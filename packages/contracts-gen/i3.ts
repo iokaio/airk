@@ -499,7 +499,7 @@ export type LineRange = {
     start: number;
 };
 
-export type LogKind = "service_started" | "shutdown_requested" | "idle_exit" | "signal_exit" | "service_stopped" | "control_failed" | "control_capacity" | "peer_rejected" | "connection_failed" | "worker_failed" | "job_failed" | "worker_stopped" | "model_failed" | "model_recovery" | "model_stopped" | "source_worker_failed" | "source_traversal_unavailable" | "source_traversal_recovered" | "source_project_removed" | "project_removal_completed" | "project_removal_failed" | "metadata_unavailable" | "records_dropped";
+export type LogKind = "service_started" | "shutdown_requested" | "idle_exit" | "signal_exit" | "service_stopped" | "service_failed" | "previous_instance_ended_without_record" | "control_failed" | "control_capacity" | "peer_rejected" | "connection_failed" | "worker_failed" | "job_failed" | "worker_stopped" | "model_failed" | "model_recovery" | "model_stopped" | "source_worker_failed" | "source_traversal_unavailable" | "source_traversal_recovered" | "source_project_removed" | "project_removal_completed" | "project_removal_failed" | "metadata_unavailable" | "records_dropped";
 
 export type LogRecord = {
     code?: string | null;
@@ -507,7 +507,10 @@ export type LogRecord = {
     instance: string;
     job?: string | null;
     kind: LogKind;
+    message?: string | null;
     observed_unix_ms: number;
+    previous_exit?: PreviousServiceExit | null;
+    process?: ResidentProcess | null;
     project?: string | null;
     schema: number;
 };
@@ -639,6 +642,16 @@ export type Plane = "management" | "evidence";
  */
 export type PreparedMutationCall = {
     prepared: string;
+};
+
+/**
+ * An earlier instance disappeared without recording a terminal outcome.
+ */
+export type PreviousServiceExit = {
+    exit_status?: number | null;
+    instance: string;
+    last_log_unix_ms: number;
+    process_id: number;
 };
 
 export type ProjectDispositionOutcome = {
@@ -827,6 +840,17 @@ export type RequestState = "submitted" | "accepted" | "completed" | "refused" | 
 export type RequestedPermission = {
     level: PermissionLevel;
     source: PermissionSource;
+};
+
+/**
+ * The process identity attached by the resident service's log writer.
+ */
+export type ResidentProcess = {
+    process_id: number;
+    /**
+     * Windows creation FILETIME, high word first, kept exact in JSON.
+     */
+    windows_created?: WindowsCreationTime | null;
 };
 
 export type ResourceConfiguration = {
@@ -1248,6 +1272,11 @@ export type WindowScopeSelection = {
     index_ids: Array<IndexId>;
     namespace: Incarnation;
     project_ids: Array<string>;
+};
+
+export type WindowsCreationTime = {
+    high: number;
+    low: number;
 };
 
 export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity" | "saved_query" | "reusable_read_plan";

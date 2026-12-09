@@ -2,7 +2,9 @@
 //! Finite summary ring; explicit local error details use a separate private ring.
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
-    service_logs::{LogKind, LogPage, LogRecord, LogTelemetry},
+    service_logs::{
+        LogKind, LogPage, LogRecord, LogTelemetry, PreviousServiceExit, ResidentProcess,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,7 @@ const READ_BYTES: usize = airk_core::service_logs::RECENT_READ_BYTES;
 
 mod closed;
 mod raw;
+mod resident;
 pub const OWNER_RECORDS: [&str; 2] = [OWNER, raw::OWNER];
 pub use raw::export as export_raw;
 pub use raw::export_to as export_raw_to;
@@ -316,6 +319,9 @@ fn make_record(
         job,
         count,
         code: None,
+        process: None,
+        message: None,
+        previous_exit: None,
         observed_unix_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_millis().min(u64::MAX as u128) as u64),
@@ -333,6 +339,8 @@ pub struct Log {
     sender: Option<SyncSender<Message>>,
     counters: Arc<Counters>,
     instance: Incarnation,
+    process: Option<ResidentProcess>,
+    previous_exit: Option<PreviousServiceExit>,
     /// The control root the writer was started for (its log folder is
     /// `service_locations::log_parent(root)`).
     root: PathBuf,
@@ -353,7 +361,30 @@ impl Drop for Guard {
 }
 impl Log {
     pub fn start(root: PathBuf, instance: Incarnation) -> (Self, Guard) {
+        Self::start_writer(root, instance, None, Ok(None))
+    }
+
+    /// The resident caller holds the service lease through this call and finish.
+    pub fn start_resident(root: PathBuf, instance: Incarnation) -> (Self, Guard) {
+        let process = resident::current_process();
+        let previous = resident::begin(&root, instance, process);
+        Self::start_writer(root, instance, Some(process), previous)
+    }
+
+    fn start_writer(
+        root: PathBuf,
+        instance: Incarnation,
+        process: Option<ResidentProcess>,
+        previous: Result<Option<PreviousServiceExit>>,
+    ) -> (Self, Guard) {
         let counters = Arc::new(Counters::default());
+        let previous_exit = match previous {
+            Ok(previous) => previous,
+            Err(_) => {
+                counters.failures.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+        };
         let observed = counters.clone();
         let (sender, receiver) = sync_channel(64);
         let log_root = root.clone();
@@ -371,13 +402,16 @@ impl Log {
                     if pending > 0
                         && let Some(active) = sink.as_mut()
                         && active
-                            .append(&make_record(
-                                instance,
-                                LogKind::RecordsDropped,
-                                None,
-                                None,
-                                pending,
-                            ))
+                            .append(&LogRecord {
+                                process,
+                                ..make_record(
+                                    instance,
+                                    LogKind::RecordsDropped,
+                                    None,
+                                    None,
+                                    pending,
+                                )
+                            })
                             .is_err()
                     {
                         observed.failures.fetch_add(1, Ordering::Relaxed);
@@ -422,6 +456,8 @@ impl Log {
                 sender: enabled.then(|| sender.clone()),
                 counters,
                 instance,
+                process,
+                previous_exit,
                 root: log_root,
             },
             Guard {
@@ -430,6 +466,28 @@ impl Log {
             },
         )
     }
+    pub fn previous_exit(&self) -> Option<PreviousServiceExit> {
+        self.previous_exit
+    }
+
+    /// Called after draining the asynchronous writer, with the service lease held.
+    pub fn finish_resident(&self, failure: Option<(&str, &str)>) -> Result<()> {
+        let (kind, code, message) = match failure {
+            Some((code, message)) => (
+                LogKind::ServiceFailed,
+                Some(code.to_owned()),
+                Some(message.to_owned()),
+            ),
+            None => (LogKind::ServiceStopped, None, None),
+        };
+        Sink::open(&self.root)?.append(&LogRecord {
+            process: self.process,
+            code,
+            message,
+            ..make_record(self.instance, kind, None, None, 1)
+        })
+    }
+
     pub fn record(&self, kind: LogKind, project: Option<Sha256Digest>, job: Option<Sha256Digest>) {
         self.record_code(kind, project, job, None);
     }
@@ -442,6 +500,7 @@ impl Log {
     ) {
         let mut record = make_record(self.instance, kind, project, job, 1);
         record.code = code.map(str::to_owned);
+        record.process = self.process;
         if record.validate().is_err() {
             record.code = Some("failure_code_unavailable".into());
         }
@@ -508,6 +567,7 @@ impl Log {
             1,
         );
         record.code = Some(failure.code.clone());
+        record.process = self.process;
         if record.validate().is_err() || failure.validate().is_err() {
             self.counters.lose();
             return;

@@ -234,6 +234,10 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
   `OtherUser`; either way the API answers `admin_peer_refused`.
 - `refusal(code)`: an envelope refusal for the gateway.
 
+## Owner-wide exit diagnostics
+
+The authenticated `service.health` operation returns the native Health observation with its optional `previous_exit` diagnostic unchanged. `logs.recent` and Jobs and logs use the same native diagnostic ring as the CLI. The previous-exit entry is owner-wide and cannot be returned from a project-scoped log request.
+
 ## Project diagnostics
 
 `logs.project_recent` takes the Rust-owned ScopedLogs body. The Admin plane

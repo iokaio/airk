@@ -242,6 +242,8 @@ mod tests {
             sender: Some(sender),
             counters: Arc::new(Counters::default()),
             instance: Incarnation::from_bytes([1; 16]),
+            process: None,
+            previous_exit: None,
             root: root.root.clone(),
         };
         let error = log.closed_log_files().unwrap_err();

@@ -141,6 +141,9 @@ async fn scoped_log_writers_refuse_an_original_page_after_selection_revocation()
                                 job: None,
                                 count: 1,
                                 code: Some("private_fixture_log".into()),
+                                process: None,
+                                message: None,
+                                previous_exit: None,
                             }],
                         },
                     }

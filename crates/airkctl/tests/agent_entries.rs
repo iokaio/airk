@@ -737,6 +737,7 @@ async fn registered_hook_commands_ignore_legacy_context_and_version_mismatch() -
                     storage_formats: None,
                     build: None,
                     build_error: None,
+                    previous_exit: None,
                     logs: LogTelemetry {
                         available: false,
                         dropped_records: 0,

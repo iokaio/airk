@@ -9,6 +9,10 @@ the browser adapter (split plan §7; [contracts](../../../../docs/split/contract
 C5: types, pure decisions and fixtures only. Its one consumer is the Phase 5
 handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
+## Service exit diagnostics
+
+The existing owner-wide `service.health` result may carry the Core `PreviousServiceExit` in its native observation. `logs.recent` carries the resident log record unchanged. The Core type defines the instance, PID, last retained log time, and optional verified Windows exit status. Existing inputs and admission rules apply.
+
 ## Service management bookmarks
 
 Decision 67 adds `/admin/spaces/service/manage/records` and `/admin/spaces/service/manage/scoring` to the shell allowlist. Both use the existing shell admission and credential rules. The Records page lists catalog projects and links to the selected project's records screen. The Local scoring page reads the existing installation status and links to the project’s Local scoring details. The corresponding project path uses `/workbench/records` or `/workbench/search`. [Decision 67](../../../../docs/campaigns/workbench-v2/decisions.md)
