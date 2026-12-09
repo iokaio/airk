@@ -212,3 +212,36 @@ fn backup_keeps_committed_wal_pages_in_one_portable_delete_file() -> Result<()> 
     }
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn wal_admission_preserves_main_file_sharing_failure() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (root, lease, namespace) = fixture()?;
+    drop(ServiceRegistry::open(root.path(), namespace)?);
+    let main = root.path().join(DATABASE);
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&main)?;
+    let error = ServiceRegistry::open_for_service(&lease, namespace)
+        .err()
+        .context("admitted a registry whose main file is held")?;
+    assert!(matches!(
+        error.downcast_ref::<RegistryWalRefusal>(),
+        Some(RegistryWalRefusal::SharingViolation)
+    ));
+    assert!(
+        error
+            .chain()
+            .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .any(|cause| cause.raw_os_error() == Some(32))
+    );
+    drop(held);
+    assert!(mode(&main)? == Mode::Delete);
+    assert!(!root.path().join(LOG).exists());
+    assert!(!root.path().join(SHARED).exists());
+    drop(ServiceRegistry::open_for_service(&lease, namespace)?);
+    Ok(())
+}

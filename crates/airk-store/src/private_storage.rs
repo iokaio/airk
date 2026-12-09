@@ -185,9 +185,12 @@ pub(crate) fn same_volume(left: &File, right: &File) -> bool {
 }
 
 /// Durable registry WAL uses native local shared-memory and file locking.
-pub(crate) fn local_registry_volume(path: &std::path::Path) -> Result<bool> {
+pub(crate) fn local_registry_volume(
+    #[cfg(windows)] file: &File,
+    #[cfg(not(windows))] path: &std::path::Path,
+) -> Result<bool> {
     #[cfg(windows)]
-    return Ok(windows::local_volume(&File::open(path)?).is_some());
+    return Ok(windows::local_volume(file).is_some());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::unix::ffi::OsStrExt;

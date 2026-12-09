@@ -70,6 +70,11 @@ pub(super) fn sharing(error: anyhow::Error) -> anyhow::Error {
 }
 
 pub(super) fn mode(path: &Path) -> Result<Mode> {
+    #[cfg(windows)]
+    let file = crate::managed_collection::open_owned_unaliased(path, false).map_err(sharing)?;
+    #[cfg(windows)]
+    let metadata = file.metadata()?;
+    #[cfg(unix)]
     let metadata = owned_metadata(path, false)?;
     let mut header = [0; 20];
     if metadata.len() < header.len() as u64 {
@@ -82,6 +87,9 @@ pub(super) fn mode(path: &Path) -> Result<Mode> {
     read_header(&connection, &mut header)?;
     let mode = if &header[..16] == b"SQLite format 3\0" && header[18..20].contains(&2) {
         ensure!(header[18..20] == [2, 2], "invalid registry journal format");
+        #[cfg(windows)]
+        require_local_volume(&file)?;
+        #[cfg(unix)]
         require_local_volume(path)?;
         Mode::Wal
     } else {
@@ -119,9 +127,9 @@ fn read_header(connection: &Connection, header: &mut [u8; 20]) -> Result<()> {
     Ok(())
 }
 
-fn require_local_volume(path: &Path) -> Result<()> {
+fn require_local_volume(#[cfg(windows)] file: &fs::File, #[cfg(unix)] file: &Path) -> Result<()> {
     ensure!(
-        crate::private_storage::local_registry_volume(path)?,
+        crate::private_storage::local_registry_volume(file)?,
         RegistryWalRefusal::LocalVolumeRequired
     );
     Ok(())
@@ -255,7 +263,11 @@ fn enforce_growth(connection: &Connection, path: PathBuf, limit: u64) -> Result<
 /// distinguishable from a missing authoritative file on a previously used root.
 pub(super) fn start(connection: &Connection, root: &Path, mode: Mode) -> Result<()> {
     if mode == Mode::Delete {
-        require_local_volume(&root.join(DATABASE))?;
+        let database = root.join(DATABASE);
+        #[cfg(windows)]
+        let database =
+            crate::managed_collection::open_owned_unaliased(&database, false).map_err(sharing)?;
+        require_local_volume(&database)?;
         for name in [LOG, SHARED] {
             if sidecar(root, name, MAX_SHARED_BYTES, true)?.is_none() {
                 let mut options = fs::OpenOptions::new();
