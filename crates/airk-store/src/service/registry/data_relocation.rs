@@ -335,28 +335,38 @@ fn relocate_at(
             && data_scope::canonical_location(destination)? == destination,
         "index migration root is redirected"
     );
-    // Select only the refusal path from the raw header. Do not open a writable
-    // registry first: even a no-op legacy open may update SQLite's header. The
-    // saved reader then validates the full application/owner/schema before any
-    // result is trusted. Legacy rollback-journal recovery keeps its existing path.
+    // A WAL commit may advance schema metadata before the main file changes.
+    // Select the refusal from the committed snapshot in that mode. Keep the
+    // existing raw-header routing for legacy hot rollback journals.
     let database = control.join("service-1.4.sqlite3");
-    let metadata = fs::symlink_metadata(&database)?;
-    crate::managed_collection::reject_file_aliases(&database, &metadata)?;
-    ensure!(
-        metadata.len() >= 100 && metadata.len() <= super::MAX_DATABASE_BYTES,
-        "invalid relocation registry size"
-    );
-    let mut header = [0; 100];
-    fs::File::open(&database)?.read_exact(&mut header)?;
-    if matches!(
-        u32::from_be_bytes(header[60..64].try_into()?),
-        12 | super::runtime_contract::IN_PROCESS_SCHEMA
-    ) {
-        let saved = ServiceRegistry::open_saved(control)?;
+    let wal = ServiceRegistry::has_live_wal(control)?;
+    let published_catalog = if wal {
+        ServiceRegistry::open_saved(control)?
+            .catalog_state()?
+            .is_some()
+    } else {
+        let metadata = fs::symlink_metadata(&database)?;
+        crate::managed_collection::reject_file_aliases(&database, &metadata)?;
         ensure!(
-            saved.catalog_state()?.is_some(),
-            "catalog relocation format changed"
+            metadata.len() >= 100 && metadata.len() <= super::MAX_DATABASE_BYTES,
+            "invalid relocation registry size"
         );
+        let mut header = [0; 100];
+        crate::managed_collection::open_owned_unaliased(&database, false)?
+            .read_exact(&mut header)?;
+        matches!(
+            u32::from_be_bytes(header[60..64].try_into()?),
+            12 | super::runtime_contract::IN_PROCESS_SCHEMA
+        )
+    };
+    if published_catalog {
+        if !wal {
+            let saved = ServiceRegistry::open_saved(control)?;
+            ensure!(
+                saved.catalog_state()?.is_some(),
+                "catalog relocation format changed"
+            );
+        }
         if !exists(&control.join(INTENT))? && selected(control, source, destination)? {
             return Ok(());
         }
@@ -626,15 +636,20 @@ mod tests {
 
     #[test]
     fn catalog_state_refuses_legacy_rewriting_before_intent_or_directory_move() -> Result<()> {
-        catalog_refuses_legacy_rewriting(false)
+        catalog_refuses_legacy_rewriting(false, false)
     }
 
     #[test]
     fn schema13_catalog_refuses_legacy_rewriting_without_registry_side_effects() -> Result<()> {
-        catalog_refuses_legacy_rewriting(true)
+        catalog_refuses_legacy_rewriting(true, false)
     }
 
-    fn catalog_refuses_legacy_rewriting(promote: bool) -> Result<()> {
+    #[test]
+    fn wal_catalog_refuses_legacy_rewriting_and_retains_the_committed_log() -> Result<()> {
+        catalog_refuses_legacy_rewriting(true, true)
+    }
+
+    fn catalog_refuses_legacy_rewriting(promote: bool, wal: bool) -> Result<()> {
         let owner = tempfile::tempdir()?;
         let base = owner.path().canonicalize()?;
         let control = base.join("control");
@@ -655,6 +670,14 @@ mod tests {
             super::super::runtime_contract::arm_in_transaction(&tx)?;
             tx.commit()?;
         }
+        let lease = ServiceLease::acquire(&control)?;
+        if wal {
+            let registry =
+                ServiceRegistry::open_for_service(&lease, Incarnation::from_bytes([81; 16]))?;
+            registry
+                .connection
+                .execute("UPDATE index_catalog_meta SET revision=revision+1", [])?;
+        }
         let before = fs::read(control.join("service-1.4.sqlite3"))?;
         let registry_sidecars = [
             "service-1.4.sqlite3-wal",
@@ -662,7 +685,13 @@ mod tests {
             "service-1.4.sqlite3-journal",
         ];
         let before_sidecars = registry_sidecars.map(|name| fs::read(control.join(name)).ok());
-        let lease = ServiceLease::acquire(&control)?;
+        if wal {
+            assert!(
+                before_sidecars[0]
+                    .as_ref()
+                    .is_some_and(|bytes| !bytes.is_empty())
+            );
+        }
         let error = relocate(&lease, &source, &destination).unwrap_err();
         assert!(
             error
@@ -676,10 +705,14 @@ mod tests {
         );
         assert!(!destination.exists());
         assert!(!control.join(INTENT).exists());
-        assert_eq!(
-            registry_sidecars.map(|name| fs::read(control.join(name)).ok()),
-            before_sidecars
-        );
+        let after_sidecars = registry_sidecars.map(|name| fs::read(control.join(name)).ok());
+        assert_eq!(after_sidecars[0], before_sidecars[0]);
+        assert_eq!(after_sidecars[2], before_sidecars[2]);
+        if wal {
+            assert!(after_sidecars[1].is_some());
+        } else {
+            assert_eq!(after_sidecars[1], before_sidecars[1]);
+        }
         assert!(require_settled(&control).is_ok());
         assert_eq!(
             framed_digest(
@@ -742,6 +775,52 @@ mod tests {
             assert!(selected(&control, &source, &destination)?);
             assert!(fs::read(control.join("service-1.4.sqlite3"))? == before);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn wal_relocation_keeps_committed_registration_and_original_source() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let base = owner.path().canonicalize()?;
+        let source = base.join("service-1.4");
+        let destination = base.join("index-v1");
+        let control = base.join("control");
+        let workspace = base.join("workspace");
+        for path in [&source, &control, &workspace] {
+            fs::create_dir(path)?;
+        }
+        fs::write(workspace.join("source.txt"), b"original source")?;
+        let namespace = Incarnation::from_bytes([84; 16]);
+        let lease = ServiceLease::acquire(&control)?;
+        let mut registry = ServiceRegistry::open_for_service(&lease, namespace)?;
+        let registration = ProjectRegistration::new(
+            workspace.to_string_lossy().into_owned(),
+            source.to_string_lossy().into_owned(),
+            "fixture".into(),
+        )?;
+        registry.register_with_setup(&registration, Some(true))?;
+        data_scope::bind(&source, &control, namespace)?;
+        collection::Collection::initialize(
+            &source,
+            &registration.root,
+            &registration.collection,
+            Incarnation::from_bytes([85; 16]),
+        )?;
+        drop(registry);
+        let database = control.join(super::super::live_wal::DATABASE);
+        let before = fs::read(&database)?;
+        assert!(fs::metadata(control.join(super::super::live_wal::LOG))?.len() > 0);
+        relocate(&lease, &source, &destination)?;
+        assert_eq!(fs::read(database)?, before);
+        assert!(!source.exists());
+        assert!(selected(&control, &source, &destination)?);
+        assert_eq!(fs::read(workspace.join("source.txt"))?, b"original source");
+        let saved = ServiceRegistry::open_saved(&control)?;
+        let entries = registrations(&saved)?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(Path::new(&entries[0].data_root), destination);
+        assert_eq!(Path::new(&entries[0].root), workspace);
+        assert_eq!(saved.incarnation()?, namespace);
         Ok(())
     }
 

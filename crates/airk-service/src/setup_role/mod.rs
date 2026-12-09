@@ -1311,6 +1311,12 @@ impl Setup {
         // installed image must have exited by itself (§9.6.2).
         if self.mode == Mode::Prepare || plan::removes(self.operation.kind) {
             details.push(effects::await_sessions(&paths)?);
+            // The admitted setup operation fences compliant starts until the
+            // replacement or removal has settled. Certify the stopped registry
+            // before any directory or program file can be moved or removed.
+            for control in &controls {
+                effects::checkpoint_stopped_registry(control)?;
+            }
         }
         if self.mode == Mode::Prepare && in_place::is_replacement(&self.operation) {
             in_place::verify_state(&self.state())?;

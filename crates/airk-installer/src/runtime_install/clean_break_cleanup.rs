@@ -564,6 +564,11 @@ pub(super) fn cleanup(
                 "clean_break_runtime_retirement_incomplete: {receipt}"
             );
         }
+        // Before retiring any derived storage, prove that the complete
+        // registry survived the old service and image exit.
+        require_retired_executables(root, &plan)?;
+        let service = ServiceLease::acquire(&plan.old_control)?;
+        ServiceRegistry::recover_wal_after_stop(&service)?;
         plan.phase = Phase::Collections;
         save(root, &plan)?;
     }

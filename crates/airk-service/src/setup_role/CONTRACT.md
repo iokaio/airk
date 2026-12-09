@@ -202,8 +202,15 @@ nonempty directories. Directory opens refuse reparse points.
 
 Native setup checks the recorded `airk-state/1`, saved registry and catalog
 capabilities, and retained index formats using the store's read-only
-publication readers. It repeats the state check after the drain, before
-allowing file placement. Failures name the incompatible or unverifiable state.
+publication readers. After the drain and verified image exit, setup uses
+the native service lease to recover and checkpoint a WAL registry before
+replacement or removal. An incomplete file set or an unproven checkpoint
+refuses the operation with the retained files available for diagnosis.
+Setup repeats the state check before allowing replacement placement.
+Keep-data uninstall retains the owned database, empty WAL and bounded
+shared index in the same state root. Purge retires the file set with the
+admitted state root's contents. Failures name the incompatible or
+unverifiable state.
 Once admitted, the transaction binds the exact original pair and all five
 root identities. Upgrade and repair publish the new pair under the original
 install ID and keep the data, state, cache, logs, catalog, indexes, Workbench

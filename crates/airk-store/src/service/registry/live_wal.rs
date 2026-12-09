@@ -317,4 +317,6 @@ fn relieve_pressure_at(connection: &Connection, root: &Path, bytes: u64) -> Resu
 }
 
 #[cfg(test)]
+mod crash;
+#[cfg(test)]
 mod tests;

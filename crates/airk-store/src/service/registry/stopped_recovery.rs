@@ -182,8 +182,7 @@ impl ServiceRegistry {
                 .connection
                 .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         ensure!(busy == 0, live_wal::RegistryWalRefusal::RecoveryRequired);
-        live_wal::inspect(root, mode, false, false)?;
-        Ok(())
+        validate_stopped_registry_files(&database.path)
     }
 
     /// The caller retains process/image exclusion and this exact native lease.

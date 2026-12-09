@@ -303,6 +303,65 @@ fn cleanup_scope_fixture(root: &Path, old_control: PathBuf) -> Result<Plan> {
 }
 
 #[test]
+fn clean_break_control_disposal_checkpoints_then_retires_the_owned_wal_set() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().join("install");
+    let old = owner.path().join("predecessor/control");
+    let successor = owner.path().join("successor");
+    local_ipc::prepare_root(&root)?;
+    local_ipc::prepare_root(&old)?;
+    layout::initialize(&root, Some(&successor), RuntimeChannel::Stable)?;
+    let old = old.canonicalize()?;
+    let mut plan = cleanup_scope_fixture(&root, old.clone())?;
+    plan.phase = Phase::Executables;
+    plan.launchers = Some(serde_json::json!({"processes": {"image_roster": []}}));
+    fs::write(
+        root.join("selected.json"),
+        serde_json::to_vec(&Selection {
+            schema: 1,
+            active: "a".repeat(64),
+            previous: None,
+        })?,
+    )?;
+    plan.runtimes = Some(serde_json::json!({
+        "complete": true, "selected_service_restarted": false, "retired_runtimes": []
+    }));
+    let service = ServiceLease::acquire(&old)?;
+    let mut registry = ServiceRegistry::open_for_service(&service, plan.namespace)?;
+    registry.record_service_instance(&service, Incarnation::from_bytes([92; 16]))?;
+    drop(registry);
+    drop(service);
+    let database = old.join("service-1.4.sqlite3");
+    let wal = old.join("service-1.4.sqlite3-wal");
+    let committed = fs::read(&wal)?;
+    let mut damaged = committed.clone();
+    damaged[32 + 24] ^= 1;
+    fs::write(&wal, &damaged)?;
+    for number in 0..80 {
+        fs::write(old.join(format!("owned-fixture-{number}")), b"derived")?;
+    }
+    save(&root, &plan)?;
+    let source = owner.path().join("source.txt");
+    fs::write(&source, b"original")?;
+    let before = fs::read(&database)?;
+    let error = cleanup(&root, &old, &[]).expect_err("clean-break accepted damaged WAL");
+    assert!(format!("{error:#}").contains("WAL frame checksum mismatch"));
+    assert_eq!(fs::read(&database)?, before);
+    assert_eq!(fs::read(&wal)?, damaged);
+    assert_eq!(fs::read(old.join("owned-fixture-0"))?, b"derived");
+
+    fs::write(&wal, committed)?;
+    assert_eq!(cleanup(&root, &old, &[])?["complete"], false);
+    airk_store::service::registry::validate_stopped_registry_files(&database)?;
+    let complete = cleanup(&root, &old, &[])?;
+    assert_eq!(complete["complete"], true);
+    assert!(!old.try_exists()?);
+    assert_eq!(fs::read(source)?, b"original");
+    assert!(root.join("runtime-layout.json").is_file());
+    Ok(())
+}
+
+#[test]
 fn clean_break_cleanup_ordinary_root_cannot_hide_a_runtime_target() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().join("install");

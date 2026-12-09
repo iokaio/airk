@@ -31,6 +31,15 @@ const SESSIONS: Duration = Duration::from_secs(15);
 /// roster, `user_paths`), both channels, both layout families, plus the
 /// pre-split Inno `standalone` folder and the fixed pointer folder.
 pub(crate) fn reserved_roots() -> Result<Vec<PathBuf>> {
+    #[cfg(all(test, windows))]
+    if let Some(pointer) = super::in_place_journey::pointer() {
+        return Ok(vec![
+            pointer
+                .parent()
+                .context("fixture pointer folder")?
+                .to_path_buf(),
+        ]);
+    }
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
         return Ok(vec![
@@ -100,11 +109,21 @@ pub(crate) struct Predecessor {
     pub plan: Result<(bool, Value), String>,
 }
 
+fn isolated_i4() -> bool {
+    #[cfg(all(test, windows))]
+    if super::in_place_journey::pointer().is_some() {
+        return true;
+    }
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    return airk_ipc::portable_fixture::selected().is_some();
+    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+    false
+}
+
 /// The pre-split installation roots that exist (both channels, both layout
 /// families), each with its read-only replacement plan.
 pub(crate) fn predecessors(candidate: &str, operation: &str) -> Result<Vec<Predecessor>> {
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    if airk_ipc::portable_fixture::selected().is_some() {
+    if isolated_i4() {
         return Ok(Vec::new());
     }
     let roots = airk_installer::runtime_install::predecessor_install_roots()?;
@@ -127,8 +146,7 @@ pub(crate) fn predecessors(candidate: &str, operation: &str) -> Result<Vec<Prede
 /// Items of the §9.3 roster this build finds but does not retire: reported,
 /// never removed (U14).
 pub(crate) fn unretired_items() -> Result<Vec<airk_core::install_record::Leftover>> {
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    if airk_ipc::portable_fixture::selected().is_some() {
+    if isolated_i4() {
         return Ok(Vec::new());
     }
     super::predecessor_roster::unretired_items()
@@ -136,10 +154,9 @@ pub(crate) fn unretired_items() -> Result<Vec<airk_core::install_record::Leftove
 
 /// Retire one predecessor through the existing receipts-only replacement.
 pub(crate) fn retire(install: &Path, candidate: &str, operation: &str) -> Result<Value> {
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     ensure!(
-        airk_ipc::portable_fixture::selected().is_none(),
-        "portable I4 fixture refuses registry and predecessor retirement"
+        !isolated_i4(),
+        "isolated I4 fixture refuses predecessor retirement"
     );
     airk_installer::runtime_install::replace_installation(install, candidate, Some(operation), None)
 }
@@ -149,8 +166,7 @@ pub(crate) fn retire(install: &Path, candidate: &str, operation: &str) -> Result
 /// again after setup retires it, so setup waits until it is updated or its
 /// editor is closed. An incomplete observation is reported, not ignored.
 pub(crate) fn old_extension_blocker(version: &str) -> Option<String> {
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    if airk_ipc::portable_fixture::selected().is_some() {
+    if isolated_i4() {
         return None;
     }
     let audit = airk_installer::legacy_processes::audit_where(
@@ -310,6 +326,19 @@ pub(crate) async fn drain_service(
             observation.instance, observation.version, observation.process_id
         ),
     ))
+}
+
+/// Run after exact process exclusion and while setup fences new starts.
+pub(super) fn checkpoint_stopped_registry(control: &Path) -> Result<()> {
+    use airk_store::service::{ServiceLease, registry::ServiceRegistry};
+
+    if ServiceRegistry::has_live_wal(control)? {
+        let lease = ServiceLease::acquire(control)
+            .context("registry_checkpoint_unproven: AIRK Service still owns the registry")?;
+        ServiceRegistry::recover_wal_after_stop(&lease)
+            .context("registry_checkpoint_unproven: keep the registry file set and retry setup")?;
+    }
+    Ok(())
 }
 
 /// Wait for every process running exactly one of `images` (except this

@@ -18,6 +18,17 @@ spec.loader.exec_module(package)
 
 
 class ArchiveContracts(unittest.TestCase):
+    def test_native_packages_refuse_the_live_registry_file_roster(self):
+        for name in ("service-1.4.sqlite3", "service-1.4.sqlite3-wal", "service-1.4.sqlite3-shm"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "state").mkdir()
+                (root / "state" / name).write_bytes(b"private fixture state")
+                # A native inventory must exclude private live state even if
+                # a staging path would otherwise enumerate regular files.
+                with self.assertRaisesRegex(ValueError, "Live registry files are not payload"):
+                    package.inventory(root)
+
     def test_single_image_inventory_rejects_helpers_libraries_and_legacy_metadata(self):
         builder = package.runtime_builder()
         for os_name, target, main in (("linux", "x86_64-unknown-linux-gnu", "airk"),

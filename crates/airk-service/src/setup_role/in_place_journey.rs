@@ -661,6 +661,125 @@ impl ReinstallJourney {
     }
 }
 
+fn write_fixture_wal(control: &Path, instance: Incarnation) -> Result<Incarnation> {
+    use airk_store::service::{ServiceLease, registry::ServiceRegistry};
+
+    let lease = ServiceLease::acquire(control)?;
+    let mut registry = ServiceRegistry::open_for_service(&lease, instance)?;
+    registry.record_service_instance(&lease, instance)?;
+    let namespace = registry.incarnation()?;
+    assert!(fs::metadata(control.join("service-1.4.sqlite3-wal"))?.len() > 0);
+    Ok(namespace)
+}
+
+#[tokio::test]
+async fn upgrade_prepare_checkpoints_committed_wal_before_placement() -> Result<()> {
+    use airk_store::service::registry::{ServiceRegistry, validate_stopped_registry_files};
+
+    let journey = Journey::new("1.8.218", OperationKind::Upgrade, &[], &[])?;
+    let control = Path::new(&journey.operation.locations.state);
+    let database = control.join("service-1.4.sqlite3");
+    let instance = Incarnation::from_bytes([70; 16]);
+    let namespace = write_fixture_wal(control, instance)?;
+    let before = fs::read(&database)?;
+    journey.prepare("upgrade").await?;
+    validate_stopped_registry_files(&database)?;
+    assert_ne!(fs::read(&database)?, before);
+    let saved = ServiceRegistry::open_saved(control)?;
+    assert_eq!(saved.incarnation()?, namespace);
+    assert_eq!(saved.recorded_service_instance()?, Some(instance));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_keep_uninstall_checkpoints_and_preserves_the_wal_registry() -> Result<()> {
+    uninstall_registry_wal(false).await
+}
+
+#[tokio::test]
+async fn inno_purge_uninstall_retires_the_wal_registry_and_keeps_sources() -> Result<()> {
+    uninstall_registry_wal(true).await
+}
+
+async fn uninstall_registry_wal(purge: bool) -> Result<()> {
+    use airk_store::service::registry::{ServiceRegistry, validate_stopped_registry_files};
+
+    let journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(71, OperationKind::Install))
+        .await?;
+    use airk_core::service::ProjectRegistration;
+    use airk_store::service::{ProjectLease, ServiceLease};
+
+    let state = Path::new(&installed.record.locations.state);
+    let instance = Incarnation::from_bytes([72; 16]);
+    let source = state
+        .parent()
+        .and_then(Path::parent)
+        .context("fixture source parent")?
+        .join("source");
+    airk_ipc::endpoint::prepare_root(&source).context("prepare the isolated source fixture")?;
+    let source_canary = source.join("source-canary.txt");
+    write(&source_canary, b"original source").context("write the isolated source canary")?;
+    write(&state.join("retained-workbench"), b"Workbench record")?;
+    let project = ProjectRegistration::new(
+        source.canonicalize()?.to_string_lossy().into_owned(),
+        Path::new(&installed.record.locations.data)
+            .canonicalize()?
+            .to_string_lossy()
+            .into_owned(),
+        "wal-fixture".into(),
+    )?;
+    let namespace = {
+        let lease = ServiceLease::acquire(state)?;
+        let mut registry = ServiceRegistry::open_for_service(&lease, instance)?;
+        registry.register_with_setup(&project, Some(false))?;
+        let mut project_lease = ProjectLease::acquire(state, project.binding)?;
+        registry.admit_worker(&mut project_lease)?;
+        registry.record_watch_roots(&project_lease, &[])?;
+        registry.record_service_instance(&lease, instance)?;
+        registry.incarnation()?
+    };
+    assert!(fs::metadata(state.join("service-1.4.sqlite3-wal"))?.len() > 0);
+
+    let remove = if purge {
+        journey.purge(73).await?
+    } else {
+        let mut remove = journey.operation(73, OperationKind::Uninstall);
+        remove.options.start = false;
+        journey.run(&remove, SetupMode::Complete).await?;
+        remove
+    };
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    let receipt =
+        files::read_receipt(state, &remove.operation_id)?.context("removal receipt missing")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert_eq!(receipt.reached(SetupPhase::DataPurged), purge);
+    assert_eq!(fs::read(&source_canary)?, b"original source");
+    for name in [
+        "service-1.4.sqlite3",
+        "service-1.4.sqlite3-wal",
+        "service-1.4.sqlite3-shm",
+    ] {
+        assert_eq!(state.join(name).try_exists()?, !purge, "{name}");
+    }
+    if !purge {
+        validate_stopped_registry_files(&state.join("service-1.4.sqlite3"))?;
+        let registry = ServiceRegistry::open_saved(state)?;
+        assert_eq!(registry.incarnation()?, namespace);
+        assert_eq!(registry.recorded_service_instance()?, Some(instance));
+        assert_eq!(
+            registry.retained_project(project.binding)?.registration,
+            project
+        );
+        assert_eq!(
+            fs::read(state.join("retained-workbench"))?,
+            b"Workbench record"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn inno_purge_reinstall_clears_settled_leftovers_and_refuses_unverified_files() -> Result<()>
 {

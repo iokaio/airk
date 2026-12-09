@@ -74,6 +74,11 @@ def inventory(stage):
                 if entries > 4096:
                     raise ValueError("Runtime topology exceeds installer budget")
                 path = Path(entry.path)
+                if entry.name.casefold() in {
+                    "service-1.4.sqlite3", "service-1.4.sqlite3-wal", "service-1.4.sqlite3-shm",
+                    "service-1.4.sqlite3-journal",
+                }:
+                    raise ValueError("Live registry files are not payload: " + entry.name)
                 # Windows DirEntry's cached find-data may report st_nlink=0;
                 # obtain actual file metadata before checking aliases.
                 metadata = path.lstat()

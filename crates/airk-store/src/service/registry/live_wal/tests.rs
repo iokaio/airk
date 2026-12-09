@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-fn fixture() -> Result<(
+pub(super) fn fixture() -> Result<(
     tempfile::TempDir,
     super::super::super::ServiceLease,
     Incarnation,
@@ -44,18 +44,28 @@ fn reader_observes_committed_snapshot_while_writer_is_inside_commit() -> Result<
 }
 
 #[test]
-fn upgrade_and_ordinary_opens_preserve_wal_mode_and_saved_rows() -> Result<()> {
+fn upgrade_from_1_8_delete_switches_once_and_retains_saved_rows() -> Result<()> {
     let (root, lease, namespace) = fixture()?;
     let legacy = ServiceRegistry::open(root.path(), namespace)?;
     legacy
         .connection
         .execute("UPDATE service_meta SET revision=41 WHERE id=1", [])?;
     drop(legacy);
-    assert!(mode(&root.path().join(DATABASE))? == Mode::Delete);
+    let database = root.path().join(DATABASE);
+    let delete_bytes = fs::read(&database)?;
+    assert!(mode(&database)? == Mode::Delete);
+    assert!(!root.path().join(LOG).exists());
+    assert!(!root.path().join(SHARED).exists());
+    let mut saved = ServiceRegistry::open_saved(root.path())?;
+    assert_eq!(saved.list(None, None, 16)?.revision, 41);
+    drop(saved);
+    assert_eq!(fs::read(&database)?, delete_bytes);
+
     let mut first = ServiceRegistry::open_for_service(&lease, namespace)?;
     assert_eq!(first.list(None, None, 16)?.revision, 41);
     drop(first);
-    let before = fs::read(root.path().join(DATABASE))?;
+    let before = fs::read(&database)?;
+    assert_ne!(before, delete_bytes);
     for mut registry in [
         ServiceRegistry::open_for_service(&lease, namespace)?,
         ServiceRegistry::open(root.path(), namespace)?,
@@ -210,6 +220,22 @@ fn backup_keeps_committed_wal_pages_in_one_portable_delete_file() -> Result<()> 
                 .exists()
         );
     }
+    // Restore the portable database into a separate already owned fixture
+    // through the same snapshot API. The exported file stays immutable.
+    let import_root = root.path().join("import-control");
+    fs::create_dir(&import_root)?;
+    drop(ServiceRegistry::open(&import_root, namespace)?);
+    let import_file = import_root.join(DATABASE);
+    let portable_before = fs::read(&portable)?;
+    let mut imported = Connection::open(&import_file)?;
+    catalog::backup::copy_snapshot(&destination, &mut imported)?;
+    drop(imported);
+    validate_stopped_registry_files(&import_file)?;
+    assert_eq!(fs::read(portable)?, portable_before);
+    let mut restored = ServiceRegistry::open_saved(&import_root)?;
+    assert_eq!(restored.incarnation()?, namespace);
+    assert_eq!(restored.list(None, None, 16)?.revision, 42);
+
     Ok(())
 }
 

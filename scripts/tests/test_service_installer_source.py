@@ -44,6 +44,16 @@ def code_comment_problems(text):
 
 
 class ServiceInstallerSource(unittest.TestCase):
+    def test_registry_roster_is_owned_by_native_setup_on_both_uninstall_choices(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        removal = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", removal)
+        self.assertLess(removal.index("WriteOperation('uninstall'"), removal.index("RunSetup(Image, Operation, '')"))
+        self.assertIn("RunSetup(Image, Backup, '--finish-inno-removal')", removal)
+        for name in ("service-1.4.sqlite3", "service-1.4.sqlite3-wal", "service-1.4.sqlite3-shm"):
+            self.assertNotIn(name, text)
+        self.assertNotIn("DelTree(", removal)
+
     def test_alias_selection_is_native_owned_and_recovery_does_not_reselect(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("--probe-cli-alias ", text)
