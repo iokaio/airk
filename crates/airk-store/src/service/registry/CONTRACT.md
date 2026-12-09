@@ -144,8 +144,9 @@ ordinary control request opens the registry once, rereads the small state
 marker after that wait and requires identical bytes, and runs on the blocking
 pool under the request's single absolute deadline
 (`airk_ipc::control::request_deadline`), which the request itself also uses; a
-dropped or expired request sets the flag. No wire shape, digest input,
-persisted format or journal mode changes. Regressions:
+dropped or expired request sets the flag. These saved reads preserve the wire
+shape, digest inputs, persisted format and current journal mode. Service
+startup follows the live journal policy above. Regressions:
 `scope::tests::{a_saved_open_waits_for_a_writer_until_its_deadline,
 a_saved_open_stops_waiting_at_its_deadline, a_cancelled_saved_open_stops_waiting,
 busy_decisions_follow_the_absolute_deadline}`, the held-writer tests in
