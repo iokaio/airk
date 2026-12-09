@@ -11213,3 +11213,64 @@ shared resources), legacy relocation, project retirement admission and
 runtime contract promotion. Registry bootstrap and writes outside the
 management actor also lack actor-ring coverage. Treat a missing timing row
 as inconclusive when attributing lock contention.
+
+### 9 December 2026 · Registry WAL, Windows cycle 2
+
+The review fixes authenticate the main file before checking its volume,
+refuse orphaned WAL and SHM as `registry_wal_recovery_required`, authenticate
+WAL size checks, and read the saved Stop without opening a writer. Setup
+checkpoints the owned file set after verified image exit. Keep-data uninstall
+keeps the checkpointed file set. Purge and clean-break retire it inside
+their admitted roots and preserve original source files. The packaging
+inventory refuses live registry files.
+
+Isolated regressions exercised interruption at a physical commit write and
+checkpoint write, damaged-frame and missing-database evidence retention,
+SQLite Backup API export and import, one forward conversion from a
+representative 1.8.x DELETE registry, and relocation of a committed
+registration. The relocation tests also checked refusal to rewrite activated
+catalog bindings. Setup and clean-break tests exercised the native owners
+with disposable Windows fixtures.
+
+The first focused run passed 23 of 25 cases with 3,219 skipped. It exposed
+namespace validation before the orphan check and a purge fixture without a
+complete retained source observation. The setup harness also read ambient
+predecessor metadata from the Windows profile. Later runs fenced that
+discovery inside the fixture. The corrected selection passed 29 of 31 cases
+with 3,214 skipped. The two uninstall fixtures still needed their source
+directory created explicitly. A focused run after that correction passed both
+uninstall cases and all four crash-fixture cases, six passes with 3,239
+skipped. Across the corrected selections, 31 distinct focused cases passed.
+
+Self-review preceded the workspace runs on commit `3249858ae`, tree
+`d847949853ed869feb3ebc4eb7a4b4f5fcc63257`. The effective account, active
+desktop and default owner matched TYAI\tdotn, SID
+S-1-5-21-3678370870-3858642417-826968105-1002. The Windows worktree used
+Rust 1.100.1, Nextest 0.9.148, the warm worktree target, incremental
+compilation, 16 build jobs and three test threads. Both runs used the
+verified static ORT, MiniLM and gte inputs and source-matched companion
+images. A line-ending mismatch in the second run's receipt comparison
+stopped preflight before test execution. The parsed receipt matched every
+frozen identity before the second run started.
+
+| Windows workspace Nextest ID | Passed | Failed | Skipped | Test time |
+| --- | ---: | ---: | ---: | ---: |
+| `e2471822-160b-4182-8348-318d72b93734` | 6,132 | 0 | 97 | 1,514.640 s |
+| `c7f36bce-598d-4e1e-a9e6-dd4cec9a9eb2` | 6,132 | 0 | 97 | 1,532.022 s |
+
+Both runs used zero retries and passed the three Cycle 1 failure cases.
+The earlier short MCP body remains unexplained. Workspace all-target
+Clippy passed with warnings denied in 38.994 seconds including Cargo
+invocation overhead. Format, repository, whitespace and boundary checks
+passed. The two Python packaging modules passed 46 of 47 tests. The
+compiled Pascal notice test was skipped because it requires the pinned
+Windows fixture compiler. The scoped Windows results leave Linux, macOS
+and signed installer qualification pending.
+
+Private receipts in `temp/registry-wal/cycle-two/` retain commands,
+timings, frozen digests, JUnit and custody checks. The automatic execution
+review rejected the cleanup command as blocked by policy. The disposable
+scratch retains 6,586,981 bytes and the two companion copies retain
+82,609,152 bytes. All retained entries were audited for the human owner.
+No lane writer remained. C had 565,173,035,008 free bytes at disposition.
+AIRK MCP navigation was unavailable in this session.
