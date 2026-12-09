@@ -42,6 +42,15 @@ coverage and any positive native retry delay. If the original selection
 changes while the request is pending, the view discards the old result
 before displaying any records.
 
+In Service and recovery, choose **Review Stop** or **Review Stop for restart**.
+Review the exact operation, request, and service instance. Choose **Apply
+reviewed action** and confirm the modal to submit the original preparation.
+The page displays acceptance when that submission returns its lifecycle
+receipt, then refreshes service status. If the applied outcome is unclear,
+**Read original lifecycle receipt** checks the same preparation. After Stop
+for restart, use **Start AIRK Service** to launch the replacement once the
+original instance stops.
+
 Retry and verification-plan actions retain the initial preparation and send it
 only on explicit confirmation. A receipt check uses the original preparation.
 The storage form displays the complete plan and requires the exact path before

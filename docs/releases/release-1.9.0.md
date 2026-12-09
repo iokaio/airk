@@ -42,7 +42,7 @@ How a turn works:
 
 ### Shared appearance in VS Code
 
-Workbench, Management and Workbench Help share a **Themed** switch in the upper-right header. AIRK style is the default. Turn **Themed** off to use your VS Code theme across open AIRK webviews. High-contrast themes always use VS Code colors. In Management, **Copy or save…** contains the complete and selected JSON and Markdown exports. Service controls show when an action is running, refresh the service status when it settles, and display the outcome or refusal. Browser Admin refreshes after Stop or Stop for restart.
+Workbench, Management and Workbench Help share a **Themed** switch in the upper-right header. AIRK style is the default. Turn **Themed** off to use your VS Code theme across open AIRK webviews. High-contrast themes always use VS Code colors. In Management, **Copy or save…** contains the complete and selected JSON and Markdown exports. Service controls show when an action is running, refresh the service status when it settles, and display the outcome or refusal. Browser Admin refreshes after Stop or Stop for restart. In VS Code, review and confirm Stop or Stop for restart before Management submits the prepared request. The page reports acceptance from the service receipt.
 
 ### Per-turn AIRK tools for Workbench agents
 

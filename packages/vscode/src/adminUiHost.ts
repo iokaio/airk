@@ -14,6 +14,13 @@ export class AdminUiHost {
         const held = this.captured; this.captured = undefined;
         return held ? this.session.adminClose(held.identity) : Promise.resolve();
     }
+    /** A reviewed operation can only be submitted by the current owner of its preparation. */
+    preparationIdentity(operation: Operation, handle: string): AdminIdentity | undefined {
+        const held = this.captured;
+        if (held && this.session.adminCurrent(held.identity) && held.pending.get(handle)?.operation === operation) return held.identity;
+        return undefined;
+    }
+
     async request(input: unknown, context: () => AdminUiContext, onStatus?: (status: number) => void): Promise<unknown> {
         const request = parseAdminUiRequest(input);
         if (!request) throw Error('admin_ui_invalid_request');

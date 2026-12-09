@@ -6,10 +6,11 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { errorOf, type Airkctl } from '../airkctl/index';
 import { SERVICE_LIFECYCLE, type ServiceLifecycleAction } from '../serviceLifecycle';
+import type { AdminIdentity } from '../airkctl/session';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
     MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement,
-    parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementExportFormat,
+    lifecycleReply, parseManagementMessage, reviewedScoringStatus, type ReviewedLifecycleAction, type ScoringChange, type ManagementExportFormat,
     type ManagementMessage, type IndexFocus, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
 import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
@@ -19,6 +20,13 @@ import { manageWorkbenchRecipes } from '../workbenchRecipes';
 import { managementHtml } from './webview';
 
 type Surface = vscode.WebviewView | vscode.WebviewPanel;
+type LifecycleReview = {
+    readonly action: ReviewedLifecycleAction;
+    readonly handle: string;
+    readonly identity: AdminIdentity;
+    readonly input: unknown;
+    submitted: boolean;
+};
 
 export class ManagementController implements vscode.WebviewViewProvider, vscode.Disposable {
     private readonly native: ManagementNative;
@@ -31,6 +39,9 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     private focusExpired=false;
     private disposed = false;
     private generation = 0;
+    private lifecycleBusy = false;
+    private lifecycleReview?: LifecycleReview;
+    private lifecycleStatus?: vscode.Disposable;
     private scoringChangeInProgress = false;
     private recipesInProgress = false;
     private state: ManagementState = {
@@ -130,9 +141,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'save') { await this.save(message.selected, message.format); return; }
         if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
         if (message.type === 'service-command') {
-            if (this.state.screen === 'service') await this.lifecycle('start', async () => {
-                await vscode.commands.executeCommand('airk.serviceStart');
-            });
+            if (this.state.screen === 'service') await this.startService();
             return;
         }
         if (message.type === 'feedback') { await this.openFeedback(); return; }
@@ -145,21 +154,17 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(message.operation)) {
                 void vscode.window.showErrorMessage(`AIRK Management (v2): ${message.operation} is not available on this screen.`); return;
             }
+            const { operation, body } = message;
+            if (operation === 'service.stop' || operation === 'service.restart') {
+                await this.changeLifecycle(operation === 'service.stop' ? 'stop' : 'restart', operation, body);
+                return;
+            }
             if (MUTATING_OPERATIONS.has(message.operation)) {
                 const answer = await vscode.window.showWarningMessage(`Run ${message.operation} with the exact displayed JSON request? Its original outcome will be retained; uncertain mutations are never replayed automatically.`, { modal: true }, 'Run exact request');
                 if (answer !== 'Run exact request' || this.disposed || screen !== this.state.screen) {
                     this.sendAll();
                     return;
                 }
-            }
-            const { operation, body } = message;
-            if (operation === 'service.stop' || operation === 'service.restart') {
-                await this.lifecycle(operation === 'service.stop' ? 'stop' : 'restart', async () => {
-                    const observation = await this.native.call(screen, operation, body);
-                    this.recordObservation(observation);
-                    return observation;
-                });
-                return;
             }
             if (operation === 'agents.settings_apply' && screen !== 'agents') return;
             await this.append(this.native.call(screen, operation, body)); return;
@@ -262,32 +267,138 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         }
     }
 
-    private async lifecycle(action: ServiceLifecycleAction, run: () => Promise<NativeObservation | void>): Promise<void> {
-        if (this.state.lifecycle?.phase === 'pending') return;
+    private async changeLifecycle(action: ReviewedLifecycleAction, operation: `service.${ReviewedLifecycleAction}`, body: unknown): Promise<void> {
+        if (this.lifecycleBusy) { this.sendAll(); return; }
+        this.lifecycleBusy = true;
+        try {
+            const input = body && typeof body === 'object' ? body as Record<string, unknown> : {};
+            if (Object.hasOwn(input, 'acknowledged')) await this.append(this.native.call('service', operation, body));
+            else if (Object.hasOwn(input, 'prepared') || Object.hasOwn(input, 'recover')) await this.submitLifecycle(action, operation, input);
+            else await this.prepareLifecycle(action, operation, body);
+        } finally {
+            this.lifecycleBusy = false;
+        }
+    }
+
+    private async prepareLifecycle(action: ReviewedLifecycleAction, operation: `service.${ReviewedLifecycleAction}`, body: unknown): Promise<void> {
+        const retained = this.lifecycleReview;
+        if (retained && this.native.preparationIdentity(`service.${retained.action}`, retained.handle) === retained.identity) {
+            if (retained.submitted) { this.sendAll(); return; }
+            if (retained.action === action && isDeepStrictEqual(retained.input, body)) {
+                this.showLifecycleReview(retained);
+                return;
+            }
+        }
+        this.state = { ...this.state, lifecycle: { phase: 'preparing', action } };
+        this.sendAll();
+        const observation = await this.native.call('service', operation, body);
+        if (this.disposed) return;
+        this.recordObservation(observation);
+        const result = lifecycleReply(observation, action);
+        const identity = result.kind === 'prepared' ? this.native.preparationIdentity(operation, result.handle) : undefined;
+        if (result.kind === 'prepared' && identity) {
+            this.lifecycleReview = { action, handle: result.handle, identity, input: observation.input, submitted: false };
+            this.showLifecycleReview(this.lifecycleReview);
+        } else this.lifecycleNotice(action, observation.error ?? 'The service did not return a current lifecycle preparation.', true);
+    }
+
+    private async submitLifecycle(action: ReviewedLifecycleAction, operation: `service.${ReviewedLifecycleAction}`, body: Record<string, unknown>): Promise<void> {
+        const recovering = Object.hasOwn(body, 'recover');
+        const review = this.lifecycleReview;
+        if (!review || review.action !== action || body[recovering ? 'recover' : 'prepared'] !== review.handle
+            || Object.keys(body).length !== 1 || review.submitted !== recovering
+            || this.native.preparationIdentity(operation, review.handle) !== review.identity) {
+            void vscode.window.showErrorMessage('The original lifecycle preparation is unavailable for this action.');
+            this.sendAll();
+            return;
+        }
+        if (!recovering) {
+            const generation = this.generation;
+            const answer = await vscode.window.showWarningMessage(
+                `Apply the reviewed ${SERVICE_LIFECYCLE[action].label} request?`, {
+                    modal: true,
+                    detail: JSON.stringify({ service_instance: review.identity.serviceInstance, operation,
+                        request: review.input, submit: { prepared: review.handle } }, null, 2),
+                }, 'Apply reviewed action');
+            if (answer !== 'Apply reviewed action' || this.disposed || this.state.screen !== 'service'
+                || generation !== this.generation || this.native.preparationIdentity(operation, review.handle) !== review.identity) {
+                this.sendAll();
+                return;
+            }
+        }
+        review.submitted = true;
         this.state = { ...this.state, lifecycle: { phase: 'pending', action } };
         this.sendAll();
-
-        let outcome: string;
-        let failed = false;
-        const title = SERVICE_LIFECYCLE[action].label;
-        try {
-            const result = await run();
-            failed = result?.ok === false;
-            outcome = failed ? `${title}: ${result?.error ?? 'outcome unavailable'}` : `${title} accepted.`;
-        } catch (error) {
-            const detail = errorOf(error);
-            failed = true;
-            outcome = `${title}: ${detail.code} · ${detail.message}`;
-        }
+        const observation = await this.native.call('service', operation, body);
         if (this.disposed) return;
-        if (action !== 'start') {
-            try { await this.airkctl.check(); }
-            catch (error) { outcome += ` Service status check: ${errorOf(error).message}`; }
+        this.recordObservation(observation);
+        const result = lifecycleReply(observation, action, review.identity.serviceInstance);
+        if (recovering && result.kind === 'prepared' && result.handle === review.handle) {
+            review.submitted = false;
+            this.showLifecycleReview(review);
+            return;
         }
+        if (result.kind === 'accepted' || result.kind === 'refused') this.lifecycleReview = undefined;
+        const label = SERVICE_LIFECYCLE[action].label;
+        let outcome = result.kind === 'accepted' ? `${label} accepted.` :
+            result.kind === 'refused' ? `${label}: ${observation.error ?? 'Request refused.'}` :
+                `${label} outcome unconfirmed. ${observation.error ?? 'An applied receipt was unavailable.'}`;
+        try { await this.airkctl.check(); }
+        catch (error) { outcome += ` Service status check: ${errorOf(error).message}`; }
         if (this.disposed) return;
-        this.state = { ...this.state, lifecycle: { phase: 'done', action, failed, outcome }, ready: this.native.readiness() };
+        this.lifecycleNotice(action, outcome, result.kind !== 'accepted', this.lifecycleReview?.submitted ? review.handle : undefined);
         if (this.state.screen === 'service') await this.read();
-        else this.sendAll();
+        if (result.kind === 'accepted') this.followLifecycleStatus(review.identity.serviceInstance);
+    }
+
+    private showLifecycleReview(review: LifecycleReview): void {
+        this.state = { ...this.state, lifecycle: { phase: 'review', action: review.action,
+            preparation: review.handle, instance: review.identity.serviceInstance, input: review.input } };
+        this.sendAll();
+    }
+
+    private lifecycleNotice(action: ServiceLifecycleAction, outcome: string, failed: boolean, recover?: string): void {
+        this.state = { ...this.state, lifecycle: { phase: 'done', action, failed, outcome, recover }, ready: this.native.readiness() };
+        this.sendAll();
+    }
+
+    private followLifecycleStatus(instance: string): void {
+        this.lifecycleStatus?.dispose();
+        this.lifecycleStatus = undefined;
+        if (this.disposed || this.airkctl.state.kind !== 'ready') return;
+        // Match the verified CLI's existing 90-second exit observation window.
+        const deadline = Date.now() + 90_000;
+        const observe = (state: Airkctl['state']) => {
+            const health = state.kind === 'ready' ? state.health as { observation?: { instance?: string } } | undefined : undefined;
+            if (state.kind === 'ready' && (health?.observation?.instance ?? instance) === instance && Date.now() < deadline) {
+                this.airkctl.noteReadInterruption();
+                return;
+            }
+            this.lifecycleStatus?.dispose();
+            this.lifecycleStatus = undefined;
+            if (!this.disposed && this.state.screen === 'service') void this.read();
+        };
+        this.lifecycleStatus = this.airkctl.onDidChangeState(observe);
+        observe(this.airkctl.state);
+    }
+
+    private async startService(): Promise<void> {
+        if (this.lifecycleBusy) { this.sendAll(); return; }
+        this.lifecycleBusy = true;
+        this.state = { ...this.state, lifecycle: { phase: 'pending', action: 'start' } };
+        this.sendAll();
+        try {
+            try {
+                await vscode.commands.executeCommand('airk.serviceStart');
+                if (!this.disposed) this.lifecycleNotice('start', 'Start AIRK Service accepted.', false);
+            } catch (error) {
+                const detail = errorOf(error);
+                if (!this.disposed) this.lifecycleNotice('start', `Start AIRK Service: ${detail.code} · ${detail.message}`, true);
+            }
+            if (!this.disposed && this.state.screen === 'service') await this.read();
+        } finally {
+            this.lifecycleBusy = false;
+        }
     }
 
     private async select(screen: ManagementScreen): Promise<void> {
@@ -395,6 +506,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true; this.generation++; for (const surface of this.surfaces.values()) surface.dispose();
+        this.lifecycleStatus?.dispose(); this.lifecycleStatus = undefined;
         this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.workspaceSubscription.dispose(); this.native.dispose();
     }
 }

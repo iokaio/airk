@@ -86,10 +86,37 @@ export interface ReviewedWorkspace { readonly namespace: string; readonly revisi
 export interface IndexFocus {
     readonly index: string; readonly project: string; readonly identity: string; readonly revision: number;
 }
+export type ReviewedLifecycleAction = Exclude<ServiceLifecycleAction, 'start'>;
+
 export type LifecycleState = { readonly action: ServiceLifecycleAction } & (
-    | { readonly phase: 'pending' }
-    | { readonly phase: 'done'; readonly outcome: string; readonly failed: boolean }
+    | { readonly phase: 'preparing' | 'pending' }
+    | { readonly phase: 'review'; readonly preparation: string; readonly instance: string; readonly input: unknown }
+    | { readonly phase: 'done'; readonly outcome: string; readonly failed: boolean; readonly recover?: string }
 );
+
+export function lifecycleReply(observation: NativeObservation, action: ReviewedLifecycleAction, instance?: string):
+    { kind: 'prepared'; handle: string } | { kind: 'accepted' } | { kind: 'refused' } | { kind: 'unknown' } {
+    const envelope = rec(observation.output);
+    if (envelope?.schema !== 'airk-admin/1') return { kind: 'unknown' };
+    if (envelope.ok === false) {
+        const error = rec(envelope.error);
+        return typeof error?.code === 'string' && typeof error.class === 'string' && error.class !== 'unavailable'
+            ? { kind: 'refused' } : { kind: 'unknown' };
+    }
+    if (!observation.ok || envelope.ok !== true || envelope.operation !== 'service.' + action) return { kind: 'unknown' };
+    const result = rec(envelope.result);
+    if (typeof result?.preparation === 'string' && /^[0-9a-f]{32}$/.test(result.preparation)
+        && result.receipt_operation === null && envelope.request === undefined) {
+        return { kind: 'prepared', handle: result.preparation };
+    }
+    const record = rec(result?.record);
+    const request = rec(record?.request);
+    if (instance && result?.status === 'lifecycle_accepted' && result.service_instance === instance
+        && request?.action === action && request.expected_instance === instance
+        && typeof record?.id === 'string' && /^[0-9a-f]{64}$/.test(record.id)
+        && rec(envelope.request)?.state === 'accepted') return { kind: 'accepted' };
+    return { kind: 'unknown' };
+}
 
 export interface ManagementState {
     readonly lifecycle?: LifecycleState;

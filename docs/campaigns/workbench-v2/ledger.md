@@ -11358,3 +11358,49 @@ Private receipts are in `wb-records-set/temp/admin-status/`.
   executable and timing artifacts and the retained comparison directory.
   Both failed native receipts and their isolated diagnostic fixtures are
   retained.
+
+### 9 December 2026 · Management lifecycle preparation and Apply
+
+The 1.8.226 installed gate found an unchanged service instance after the
+Management editor reported Stop and Restart accepted. The editor sent the
+initial I3 lifecycle body and treated its HTTP success as the final outcome.
+That body returns an inert preparation with `receipt_operation: null`. The
+Service page had no lifecycle control to confirm and submit that handle.
+
+The Service page now shows the exact operation, input and original service
+instance before Apply. The VS Code host confirms that same review and
+submits the original handle through its native Admin owner. Acceptance
+requires the matching native `lifecycle_accepted` record and Admin request
+state. The page keeps original observations and can read the original
+handle after an uncertain submission. It refreshes through verified service
+status and follows the original instance while it drains. Stop for restart
+keeps the browser Admin contract. Start supplies the replacement.
+
+The branch `fix/management-lifecycle` starts at
+`f917162202af99638a1243b4b5521b810e014a6b`. The shell, default owner and
+active Explorer used `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable
+in the worker session. Logs are under `temp/management-lifecycle/`.
+
+- `npm test --prefix packages/vscode` passed 1,149 tests with two
+  fixture-dependent skips. The new DOM fixtures exercise exact Stop,
+  reviewed Stop for restart, canceled confirmation, cross-operation handle
+  refusal, accepted receipt and instance exit, explicit replacement Start,
+  and a preparation-shaped apply reply that can only be recovered.
+- `node --test --test-concurrency=2 packages/ui/test/*.test.mjs` passed 256
+  tests, skipped one live Help fixture, and found one failure in the
+  unchanged outer Explorer navigation case. It counted six folder browse
+  calls where five were expected. The isolated
+  `node --test packages/ui/test/outerManagement.dom.test.mjs` run passed.
+  The fixture and assertion remain as they were.
+- `node --test --test-concurrency=2 packages/admin/test/*.test.mjs` passed
+  293 tests with two skips for private I3 captures.
+  `npm run check --prefix packages/admin` matched the four sealed assets.
+- `node --test scripts/integrated-suite/browser-suite.test.mjs` passed 25
+  tests with `AIRK_TEST_BROWSER_FIXTURES=1` in a private Edge profile.
+- `pwsh -NoProfile -File scripts/check-repo.ps1` and
+  `git diff --check` passed.
+
+These runs use the actual extension controller and renderer with fixture
+service replies. Installed reproduction on the next candidate remains a
+release gate. The worker self-reviewed the patch for coordinator review.

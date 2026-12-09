@@ -145,6 +145,37 @@ function previousExitNotice(previous) {
     notice.setAttribute('role', 'status');
     return notice;
 }
+function addLifecycleControls(root) {
+    const card = text('section', '', 'card');
+    card.setAttribute('aria-label', 'Service lifecycle');
+    card.append(text('h2', 'Stop or prepare to restart'),
+        text('p', 'Both actions end the current service instance. Stop for restart records a restart request. Start AIRK Service launches the replacement after the original instance stops.', 'muted'));
+    const progress = state.lifecycle;
+    const pending = progress?.phase === 'preparing' || progress?.phase === 'pending';
+    const recover = progress?.phase === 'done' && progress.recover;
+    const actions = text('div', '', 'actions');
+    for (const action of ['stop', 'restart']) {
+        const busy = pending && progress.action === action;
+        const label = !busy ? 'Review ' + lifecycle[action].label :
+            progress.phase === 'preparing' ? 'Preparing ' + lifecycle[action].label + '…' : lifecycle[action].pending;
+        const control = nativeButton(label, 'service.' + action, () => ({ lifecycle: { action } }), !pending && !recover);
+        if (busy) control.setAttribute('aria-busy', 'true');
+        actions.append(control);
+    }
+    card.append(actions);
+    if (progress?.phase === 'review') {
+        const operation = 'service.' + progress.action;
+        card.append(text('p', 'Prepared for review. The service action has not run.'),
+            text('pre', JSON.stringify({
+                service_instance: progress.instance, operation, request: progress.input, submit: { prepared: progress.preparation },
+            }, null, 2)),
+            nativeButton('Apply reviewed action', operation, () => ({ prepared: progress.preparation })));
+    }
+    if (recover) {
+        card.append(nativeButton('Read original lifecycle receipt', 'service.' + progress.action, () => ({ recover })));
+    }
+    root.append(card);
+}
 function addServiceRecoveryControls(root) {
     const previous = adminValue(latestRead('service.health'))?.observation?.previous_exit;
     if (previous) root.append(previousExitNotice(previous));

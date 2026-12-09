@@ -53,6 +53,10 @@ export class ManagementNative implements vscode.Disposable {
         };
     }
 
+    preparationIdentity(operation: Operation, handle: string) {
+        return this.admin.preparationIdentity(operation, handle);
+    }
+
     private context(): { epoch: number; ready: boolean; trusted: boolean; nativeEnabled: boolean; management: true } {
         const ready = this.readiness();
         return { epoch: this.epoch, ready: ready.service === 'ready', trusted: ready.trusted, nativeEnabled: ready.nativeEnabled, management: true };

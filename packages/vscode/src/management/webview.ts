@@ -67,7 +67,6 @@ const $ = id => document.getElementById(id);
 const text = (tag, value, className) => { const node = document.createElement(tag); node.textContent = value; if (className) node.className = className === 'card' ? 'card wk-card' : className; return node; };
 const button = (label, run, secondary = false) => { const node = text('button', label, secondary ? 'secondary' : 'wk-primary'); node.type = 'button'; node.addEventListener('click', run); return node; };
 const field = (label, control) => { const node = text('label', label); node.append(control); return node; };
-let nativeLifecycleDraft;
 const selectedIds = () => [...document.querySelectorAll('input[data-observation]:checked')].map(node => node.dataset.observation);
 function navigate(screen) { vscode.postMessage({ type: 'screen', screen }); }
 function renderNavigation() {
@@ -111,20 +110,10 @@ function addNativeControls(root) {
     const run = button(state.screen === 'indexes' || state.screen === 'service' ? 'Review and run native request' : 'Run native request', () => {
         try {
             const value = JSON.parse(body.value);
-            if (select.value === 'service.stop' || select.value === 'service.restart') nativeLifecycleDraft = body.value;
             vscode.postMessage({ type: 'native', operation: select.value, body: value });
         }
         catch { body.setCustomValidity('Enter valid JSON.'); body.reportValidity(); setTimeout(() => body.setCustomValidity(''), 2000); }
     });
-    const pending = state.lifecycle?.phase === 'pending' ? state.lifecycle.action : undefined;
-    if (state.screen === 'service' && pending && pending !== 'start') {
-        run.textContent = lifecycle[pending].pending;
-        run.disabled = true;
-        run.setAttribute('aria-busy', 'true');
-        select.value = 'service.' + pending;
-        body.value = nativeLifecycleDraft ?? '{}';
-        details.open = true;
-    }
     const actions = text('div', '', 'actions'); actions.append(field('Operation', select), run);
     details.append(summary, text('p', 'The exact JSON body is sent unchanged through the verified owner session. Mutations require review. Unknown outcomes are retained and are never automatically replayed.', 'muted'), actions, field('Request body (JSON)', body));
     root.append(details);
@@ -202,13 +191,14 @@ function addScreenControls(root) {
     root.append(actions);
     if (state.screen === 'jobs') addJobsControls(root);
     if (state.screen === 'service') {
-        const pending = state.lifecycle?.phase === 'pending';
+        const pending = state.lifecycle?.phase === 'pending' || state.lifecycle?.phase === 'preparing';
         const starting = pending && state.lifecycle.action === 'start';
         const start = button(starting ? lifecycle.start.pending : lifecycle.start.label,
             () => vscode.postMessage({ type: 'service-command' }), true);
         start.disabled = pending;
         if (starting) start.setAttribute('aria-busy', 'true');
         root.append(start);
+        addLifecycleControls(root);
         addServiceRecoveryControls(root);
     }
     if (state.screen === 'indexes') addCatalogControls(root);

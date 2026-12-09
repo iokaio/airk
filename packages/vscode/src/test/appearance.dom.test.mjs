@@ -9,7 +9,7 @@ const require = createRequire(new URL('../../package.json', import.meta.url));
 const original = Module._load;
 const commands = {};
 const eventSubscription = () => ({ dispose() {} });
-const vscode = { Uri: { joinPath: (_, ...parts) => parts.at(-1) }, commands,
+const vscode = { Uri: { joinPath: (_, ...parts) => parts.at(-1) }, commands, window: {},
     workspace: { isTrusted: true, workspaceFolders: [], onDidChangeConfiguration: eventSubscription, getConfiguration: () => ({ inspect: () => undefined }) },
     Disposable: { from: (...items) => ({ dispose: () => items.forEach(item => item.dispose()) }) } };
 Module._load = function (name, ...args) {
@@ -188,4 +188,183 @@ test('Management Start displays busy, then the canonical status and the result w
         assert.equal(await browser.evaluate('document.querySelector("#lifecycle-outcome").getAttribute("role")'), 'alert');
         assert.match(await browser.evaluate('document.querySelector("#lifecycle-outcome").textContent'), /lifecycle_request_in_progress/);
     } finally { controller.dispose(); }
+});
+
+
+async function lifecycleFixture(t, action, { preparationOnly = false } = {}) {
+    await load(management);
+    const original = '11'.repeat(16), replacement = '22'.repeat(16), handle = '33'.repeat(16), id = '44'.repeat(32);
+    const operation = 'service.' + action;
+    const requests = [], statusReads = [], reviews = [];
+    const signals = new EventTarget();
+    const stateListeners = new Set();
+    let receive, latest, identity = { serviceInstance: original }, service = 'ready', checkCount = 0, polls = 0, applied = false;
+    let approve = true;
+    const reply = (op, result, request) => ({ httpStatus: 200,
+        body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation: op, result, ...(request ? { request } : {}) }) });
+    const preparation = { preparation: handle, receipt_operation: null };
+    const receipt = { status: 'lifecycle_accepted', service_instance: original, process_id: 4242,
+        record: { id, request: { action, expected_instance: original, runtime: '55'.repeat(32), manager: false }, phase: 'draining' } };
+    const health = () => ({ observation: { instance: identity.serviceInstance } });
+    const canonicalState = () => ({ kind: service, ...(service === 'ready' ? { health: health() } : {}) });
+    vscode.window.showWarningMessage = async (question, options, choice) => {
+        reviews.push({ question, review: JSON.parse(options.detail), modal: options.modal });
+        return approve ? choice : undefined;
+    };
+    const errors = [];
+    vscode.window.showErrorMessage = message => errors.push(message);
+    commands.executeCommand = async command => {
+        assert.equal(command, 'airk.serviceStart');
+        assert.equal(service, 'stopped');
+        identity = { serviceInstance: replacement };
+        service = 'ready';
+    };
+    const controller = new ManagementController({ subscriptions: [] }, { windowScope: { onDidChange: eventSubscription } }, {
+        get state() { return canonicalState(); },
+        check: async () => { checkCount++; return canonicalState(); },
+        onDidChangeState: listen => { stateListeners.add(listen); return { dispose: () => stateListeners.delete(listen) }; },
+        noteReadInterruption: () => { polls++; signals.dispatchEvent(new Event('observed')); },
+        session: {
+            hello: true,
+            captureAdmin: () => identity,
+            adminCurrent: candidate => candidate === identity && service === 'ready',
+            adminClose: async () => {},
+            adminCall: async (owner, op, body) => {
+                assert.equal(owner, identity);
+                if (op === 'service.health') return reply(op, health());
+                if (op !== 'service.stop' && op !== 'service.restart') return reply(op, {});
+                requests.push({ operation: op, body });
+                assert.equal(op, operation);
+                if (body.lifecycle) {
+                    assert.deepEqual(body, { lifecycle: { action } });
+                    return reply(op, preparation);
+                }
+                if (body.recover) {
+                    assert.deepEqual(body, { recover: handle });
+                    return reply(op, preparation);
+                }
+                assert.deepEqual(body, { prepared: handle });
+                assert.ok(approve && reviews.length > 0);
+                if (preparationOnly) return reply(op, preparation);
+                assert.equal(applied, false);
+                applied = true;
+                return reply(op, receipt, { nonce: '66'.repeat(16), state: 'accepted' });
+            },
+        },
+        oneShotJson: async argv => {
+            assert.deepEqual(argv, ['service', 'status']);
+            const status = service === 'ready' ? { state: 'running', health: health() } : { state: 'not_running' };
+            statusReads.push(status);
+            return { schema: 'airkctl-service-status/1', service: status };
+        },
+    }, async () => {});
+    t.after(() => controller.dispose());
+    controller.resolveWebviewView({ visible: true, onDidChangeVisibility: eventSubscription, onDidDispose: eventSubscription,
+        webview: { onDidReceiveMessage: callback => { receive = callback; return eventSubscription(); },
+            postMessage: async message => {
+                if (message.type === 'state') { latest = message.state; signals.dispatchEvent(new Event('state')); }
+                return true;
+            } } });
+    const settle = (condition, dispatch) => new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => { cleanup(); reject(Error('Lifecycle fixture observation deadline')); }, 3000);
+        function cleanup() { clearTimeout(timeout); signals.removeEventListener('state', observe); signals.removeEventListener('observed', observe); }
+        function observe() { if (condition(latest)) { cleanup(); resolve(latest); } }
+        signals.addEventListener('state', observe);
+        signals.addEventListener('observed', observe);
+        if (dispatch) dispatch();
+        else observe();
+    });
+    const render = state => emit({ type: 'state', state });
+    const renderAfter = async (message, condition) => render(await settle(condition, () => receive(message)));
+    const getButton = label => '[...document.querySelectorAll("#controls button")].find(node=>node.textContent===' + JSON.stringify(label) + ')';
+    const click = label => browser.evaluate(getButton(label) + '.click(); posts.at(-1)');
+    const outcome = () => browser.evaluate('document.querySelector("#lifecycle-outcome").textContent');
+    await renderAfter({ type: 'screen', screen: 'service' }, state => !state.busy && state.observations.some(row => row.operation === 'service.health'));
+    return { original, replacement, identity: () => identity.serviceInstance, handle, operation, requests, statusReads, reviews, errors,
+        applied: () => applied, checkCount: () => checkCount, approve: value => { approve = value; },
+        render, settle, renderAfter, click, outcome, receipt, polls: () => polls,
+        drain() {
+            assert.ok(applied && polls > 0);
+            service = 'stopped';
+            for (const listener of [...stateListeners]) listener(canonicalState());
+        },
+    };
+}
+
+for (const [action, label] of [['stop', 'Stop'], ['restart', 'Stop for restart']]) {
+    test('editor ' + label + ' applies only the reviewed preparation and observes the original instance exit', { skip: !browserAvailable }, async t => {
+        const f = await lifecycleFixture(t, action);
+        let prepare;
+        if (action === 'stop') {
+            // Reproduce the installed failure through its exact native request form.
+            prepare = await browser.evaluate(`{
+                const select=document.querySelector('[aria-label="Native management operation"]');
+                select.value='service.stop';
+                document.querySelector('[aria-label="Complete native request body"]').value='{"lifecycle":{"action":"stop"}}';
+                select.closest('details').open=true;
+                select.closest('details').querySelector('button').click();
+                posts.at(-1);
+            }`);
+        } else prepare = await f.click('Review ' + label);
+        const initialRequest = { lifecycle: { action } };
+        assert.deepEqual(prepare, { type: 'native', operation: f.operation, body: initialRequest });
+        await f.renderAfter(prepare, state => state.lifecycle?.phase === 'review');
+        assert.equal(f.identity(), f.original);
+        assert.equal(f.applied(), false);
+        assert.equal(f.checkCount(), 0);
+        assert.equal(f.reviews.length, 0);
+        assert.equal(await f.outcome(), '');
+        assert.match(await browser.evaluate('document.querySelector("[aria-label=\\"Service lifecycle\\"]").textContent'), /Prepared for review/);
+        const expectedReview = { service_instance: f.original, operation: f.operation,
+            request: initialRequest, submit: { prepared: f.handle } };
+        assert.deepEqual(JSON.parse(await browser.evaluate('document.querySelector("[aria-label=\\"Service lifecycle\\"] pre").textContent')), expectedReview);
+
+        await f.renderAfter({ type: 'native', operation: action === 'stop' ? 'service.restart' : 'service.stop',
+            body: { prepared: f.handle } }, state => state.lifecycle?.phase === 'review' && f.errors.length === 1);
+        assert.equal(f.requests.length, 1);
+        assert.equal(f.reviews.length, 0);
+        const apply = await f.click('Apply reviewed action');
+        assert.deepEqual(apply, { type: 'native', operation: f.operation, body: { prepared: f.handle } });
+        f.approve(false);
+        await f.renderAfter(apply, state => state.lifecycle?.phase === 'review' && f.reviews.length === 1);
+        assert.equal(f.applied(), false);
+        assert.equal(f.requests.length, 1);
+        f.approve(true);
+        await f.renderAfter(await f.click('Apply reviewed action'), state => state.lifecycle?.phase === 'done'
+            && state.observations.some(row => row.output?.result?.status === 'lifecycle_accepted'));
+        assert.deepEqual(f.reviews.at(-1), { question: 'Apply the reviewed ' + label + ' request?', review: expectedReview, modal: true });
+        assert.equal(await f.outcome(), label + ' accepted.');
+        assert.equal(f.applied(), true);
+        assert.deepEqual(f.requests.map(entry => entry.body), [initialRequest, { prepared: f.handle }]);
+
+        await f.settle(() => f.polls() > 0);
+        await f.render(await f.settle(state => !state.busy && state.ready.service === 'stopped'
+            && state.observations.some(row => row.output?.service?.state === 'not_running'), () => f.drain()));
+        assert.match(await browser.evaluate('document.querySelector("#readiness").textContent'), /Service: stopped/);
+        const drain = f.statusReads.at(-1);
+        assert.deepEqual(drain, { state: 'not_running' });
+        if (action === 'restart') {
+            // As in browser Admin, an explicit Start completes Stop for restart.
+            await f.renderAfter(await f.click('Start AIRK Service'), state => !state.busy
+                && state.observations.some(row => row.output?.service?.health?.observation?.instance === f.replacement));
+            assert.equal(f.identity(), f.replacement);
+        }
+    });
+}
+
+test('a preparation-shaped apply reply yields an unconfirmed result and recovers the original handle read-only', { skip: !browserAvailable }, async t => {
+    const f = await lifecycleFixture(t, 'stop', { preparationOnly: true });
+    await f.renderAfter(await f.click('Review Stop'), state => state.lifecycle?.phase === 'review');
+    await f.renderAfter(await f.click('Apply reviewed action'), state => state.lifecycle?.phase === 'done');
+    assert.match(await f.outcome(), /outcome unconfirmed/);
+    assert.equal(f.applied(), false);
+    assert.equal(f.identity(), f.original);
+    const submit = f.requests[1];
+    assert.deepEqual(submit.body, { prepared: f.handle });
+    const recover = await f.click('Read original lifecycle receipt');
+    assert.deepEqual(recover, { type: 'native', operation: f.operation, body: { recover: f.handle } });
+    await f.renderAfter(recover, state => state.lifecycle?.phase === 'review');
+    assert.deepEqual(f.requests.map(entry => entry.body), [{ lifecycle: { action: 'stop' } }, { prepared: f.handle }, { recover: f.handle }]);
+    assert.equal(await f.outcome(), '');
+    assert.equal(f.applied(), false);
 });
