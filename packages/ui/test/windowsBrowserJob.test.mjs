@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { on, once } from 'node:events';
 import { lstat, mkdir, mkdtemp, readFile, rm, rmdir, symlink, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createWindowsProfile } from './browserProfiles.mjs';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
 
@@ -99,6 +101,67 @@ test('terminating the Windows browser job closes an uncooperative descendant',
       try { if (job) await (drain ?? job.drain(true)); }
       finally { await new Promise(resolve => server.close(resolve)); }
     }
+  });
+
+test('the Edge profile wait follows new holders and reports only live processes for that profile',
+  { skip: process.platform !== 'win32', timeout: 15000 }, async () => {
+    const script = String.raw`
+$ErrorActionPreference = 'Stop'
+. $env:AIRK_TEST_EDGE_JOB_SOURCE -Inspect '00000000-0000-0000-0000-000000000000'
+$profile = 'C:\Fixtures\Private Profile'
+$browser = [BrowserProfileJob+ProfileProcess]::new(501, 'msedge.exe', 'msedge.exe "--user-data-dir=C:\Fixtures\Private Profile"', 0)
+$utility = [BrowserProfileJob+ProfileProcess]::new(502, 'msedge.exe', 'msedge.exe --type=utility --user-data-dir "c:/fixtures/private profile"', 0)
+$crashpad = [BrowserProfileJob+ProfileProcess]::new(503, 'msedge.exe', 'msedge.exe --type=crashpad-handler "--database=C:\Fixtures\Private Profile\Crashpad"', 0)
+$sibling = [BrowserProfileJob+ProfileProcess]::new(504, 'msedge_crashpad_handler.exe', 'handler.exe "--database=C:\Fixtures\Private Profile-old\Crashpad"', 0)
+$other = [BrowserProfileJob+ProfileProcess]::new(505, 'helper.exe', 'helper.exe "--user-data-dir=C:\Fixtures\Private Profile"', 0)
+$mention = [BrowserProfileJob+ProfileProcess]::new(506, 'msedge.exe', 'msedge.exe "file:///C:/Fixtures/Private Profile/notice.txt"', 0)
+$script:scans = 0
+$script:budget = 100
+$reader = [Func[int,BrowserProfileJob+ProfileProcess[]]] {
+  param($budget)
+  $script:scans++
+  [Console]::WriteLine("scan $budget")
+  if ($script:scans -eq 1) {
+    return ,([BrowserProfileJob+ProfileProcess[]]@($sibling, $other, $mention, $browser))
+  }
+  return ,([BrowserProfileJob+ProfileProcess[]]@($sibling, $other, $mention, $utility, $crashpad))
+}
+$wait = [Func[BrowserProfileJob+ProfileProcess,int,bool]] {
+  param($owner, $budget)
+  [Console]::WriteLine("wait $($owner.Pid) $budget")
+  if ($owner.Pid -eq 501) {
+    $script:budget = 60
+    return $true
+  }
+  if ($budget -gt 0) { $script:budget = 0 }
+  return $false
+}
+$remaining = [Func[int]] { $script:budget }
+try {
+  [BrowserProfileJob]::WaitForEdgeProfileExit($profile, $reader, $wait, $remaining)
+  throw 'The profile wait returned with live Edge processes'
+} catch {
+  if ($_.Exception.InnerException -isnot [TimeoutException]) { throw }
+}
+$script:budget = 100
+$reader = [Func[int,BrowserProfileJob+ProfileProcess[]]] {
+  param($budget)
+  return ,([BrowserProfileJob+ProfileProcess[]]@($sibling, $other, $mention))
+}
+[BrowserProfileJob]::WaitForEdgeProfileExit($profile, $reader, $wait, $remaining)
+`;
+    const { stdout } = await promisify(execFile)(
+      join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+      { windowsHide: true, timeout: 12000, env: {
+        ...process.env, AIRK_TEST_EDGE_JOB_SOURCE: fileURLToPath(new URL('./windowsBrowserJob.ps1', import.meta.url)),
+      } },
+    );
+    assert.deepEqual(stdout.trim().split(/\r?\n/).filter(line => /^(scan |wait |edge-profile-)/.test(line)), [
+      'scan 100', 'wait 501 100', 'scan 60', 'wait 502 60', 'edge-profile-timeout',
+      'wait 502 0', 'edge-profile-holder 502 msedge.exe utility',
+      'wait 503 0', 'edge-profile-holder 503 msedge.exe crashpad-handler',
+    ]);
   });
 
 const holdPendingDelete = `

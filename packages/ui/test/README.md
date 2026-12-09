@@ -30,8 +30,17 @@ handles on root files and a nested database across job drain, verify that handle
 sharing delete access allow unlink, release an entry that Windows has marked for
 deletion, and keep a locked bystander intact behind a nested junction.
 
-Each profile has a sibling ownership marker bound to its UUID and the
-canonical test temp root. A per-worker named pipe identifies a live owner
+The integrated browser suite supplies its private Edge profile path to the job
+owner. After the job reaches zero active processes, the owner checks Edge
+command lines for that exact profile and Crashpad directories beneath it. It
+waits for those processes to signal exit and checks again before probing delete
+access. The process and file checks share the original job deadline. A process
+timeout records each remaining holder's PID, executable and role. Process
+termination stays scoped to the private job. The integrated suite
+records a failed browser verdict if shared Edge cleanup fails.
+
+Each DOM harness profile has a sibling ownership marker bound to its UUID and
+the canonical test temp root. A per-worker named pipe identifies a live owner
 even if Windows reuses a PID. On startup, a worker claims stale markers,
 checks each named job in the kernel, then removes its profile. The launcher
 holds the marker against rename until its job closes. The sweep skips live

@@ -4,15 +4,18 @@ param(
     [Parameter(Mandatory,ParameterSetName='Launch')][string]$EncodedArguments,
     [Parameter(ParameterSetName='Launch')][guid]$Id,
     [Parameter(ParameterSetName='Launch')][string]$Marker,
+    [Parameter(ParameterSetName='Launch')][string]$EdgeProfile,
     [Parameter(Mandatory,ParameterSetName='Inspect')][string]$Inspect,
     [Parameter(ParameterSetName='Inspect')][switch]$WaitForDrain
 )
 $ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies 'System.Management.dll' -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -239,6 +242,162 @@ public static class BrowserProfileJob
         }
     }
 
+
+    public sealed class ProfileProcess
+    {
+        public readonly int Pid;
+        public readonly string Image, CommandLine;
+        public readonly long Created;
+        public string Role { get; private set; }
+
+        public ProfileProcess(int pid, string image, string commandLine, long created)
+        {
+            Pid = pid;
+            Image = image;
+            CommandLine = commandLine;
+            Created = created;
+            Role = image.Equals("msedge.exe", StringComparison.OrdinalIgnoreCase) ? "browser" : "crashpad-handler";
+        }
+
+        public void SetRole(string role)
+        {
+            if (Regex.IsMatch(role, "^[a-z0-9-]+$")) Role = role;
+        }
+    }
+
+    private static readonly string[] EdgeImages = { "msedge.exe", "msedge_crashpad_handler.exe", "crashpad_handler.exe" };
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
+
+    private static string[] ProcessArguments(string commandLine)
+    {
+        int count;
+        var memory = CommandLineToArgvW(commandLine, out count);
+        Check(memory != IntPtr.Zero);
+        try
+        {
+            var arguments = new string[count];
+            for (var index = 0; index < count; index++)
+                arguments[index] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory, index * IntPtr.Size));
+            return arguments;
+        }
+        finally { LocalFree(memory); }
+    }
+
+    private static bool UnderProfile(string argument, string root, bool descendants)
+    {
+        var path = argument.Replace('/', '\\');
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path.Substring(4);
+        if (!Regex.IsMatch(path, @"^[A-Za-z]:\\")) return false;
+        try { path = Path.GetFullPath(path).TrimEnd('\\'); }
+        catch (ArgumentException) { return false; }
+        catch (NotSupportedException) { return false; }
+        return path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+            (descendants && path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool UsesEdgeProfile(ProfileProcess process, string root)
+    {
+        if (!Array.Exists(EdgeImages, name => name.Equals(process.Image, StringComparison.OrdinalIgnoreCase)) ||
+            String.IsNullOrEmpty(process.CommandLine)) return false;
+        var arguments = ProcessArguments(process.CommandLine);
+        var matched = false;
+        for (var index = 1; index < arguments.Length; index++)
+        {
+            var argument = arguments[index];
+            var equals = argument.IndexOf('=');
+            var name = equals < 0 ? argument : argument.Substring(0, equals);
+            if (name != "--user-data-dir" && name != "--database" && name != "--metrics-dir" &&
+                name != "--crash-dumps-dir" && name != "--type") continue;
+            var value = equals < 0 ? (index + 1 < arguments.Length ? arguments[++index] : "") : argument.Substring(equals + 1);
+            if (name == "--type") process.SetRole(value);
+            else if (UnderProfile(value, root, name != "--user-data-dir")) matched = true;
+        }
+        return matched;
+    }
+
+    private static ProfileProcess[] ReadEdgeProcesses(int budget)
+    {
+        var query = "SELECT ProcessId, Name, CommandLine, CreationDate FROM Win32_Process WHERE " +
+            String.Join(" OR ", Array.ConvertAll(EdgeImages, name => "Name = '" + name + "'"));
+        var options = new EnumerationOptions { Timeout = TimeSpan.FromMilliseconds(budget), Rewindable = false, BlockSize = 256 };
+        var processes = new List<ProfileProcess>();
+        using (var finder = new ManagementObjectSearcher(@"root\cimv2", query, options))
+        using (var rows = finder.Get())
+        {
+            foreach (ManagementObject row in rows)
+            using (row)
+            {
+                var commandLine = row["CommandLine"] as string;
+                var created = row["CreationDate"] as string;
+                if (commandLine != null && created != null)
+                    processes.Add(new ProfileProcess(Convert.ToInt32(row["ProcessId"]), (string)row["Name"], commandLine,
+                        ManagementDateTimeConverter.ToDateTime(created).ToUniversalTime().ToFileTimeUtc()));
+            }
+        }
+        return processes.ToArray();
+    }
+
+    private static bool WaitForProcessExit(ProfileProcess owner, int budget)
+    {
+        var handle = OpenProcess(0x00101000 /* SYNCHRONIZE | QUERY_LIMITED_INFORMATION */, false, owner.Pid);
+        if (handle == IntPtr.Zero)
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error == 87) return true; // The PID vanished after the inventory.
+            throw new Win32Exception(error, "Cannot wait for Edge profile process " + owner.Pid);
+        }
+        try
+        {
+            long created, exited, kernel, user;
+            Check(GetProcessTimes(handle, out created, out exited, out kernel, out user));
+            // WMI truncates creation time to microseconds. Refuse a recycled PID.
+            if (created / 10 != owner.Created / 10) return true;
+            var result = WaitForSingleObject(handle, (uint)budget);
+            Check(result != 0xffffffff);
+            return result == 0;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    public static void WaitForEdgeProfileExit(string profile, Func<int, ProfileProcess[]> read,
+        Func<ProfileProcess, int, bool> wait, Func<int> remaining)
+    {
+        var root = Path.GetFullPath(profile).TrimEnd('\\');
+        var processes = new ProfileProcess[0];
+        var budget = remaining();
+        while (budget > 0)
+        {
+            try { processes = Array.FindAll(read(budget), owner => UsesEdgeProfile(owner, root)); }
+            catch (ManagementException error)
+            {
+                if (error.ErrorCode != ManagementStatus.Timedout) throw;
+                break;
+            }
+            if (processes.Length == 0) return;
+            budget = remaining();
+            // A process handle wakes immediately at exit. Rescan after each wake
+            // so a holder created by a departing helper still spends this deadline.
+            if (budget <= 0 || !wait(processes[0], budget)) break;
+            budget = remaining();
+        }
+        Console.WriteLine("edge-profile-timeout");
+        foreach (var owner in processes)
+            if (!wait(owner, 0)) Console.WriteLine("edge-profile-holder " + owner.Pid + " " +
+                owner.Image.ToLowerInvariant() + " " + owner.Role);
+        throw new TimeoutException("Edge profile process exit was not confirmed before the browser teardown deadline");
+    }
+
     private static string JobName(Guid id)
     {
         return @"Local\AIRK-DOM-test-" + id.ToString("D");
@@ -267,7 +426,7 @@ public static class BrowserProfileJob
         finally { CloseHandle(job); }
     }
 
-    public static void Run(string[] arguments, Guid id, string profile)
+    public static void Run(string[] arguments, Guid id, string profile, bool edgeProfile)
     {
         var job = CreateJobObjectW(IntPtr.Zero, id == Guid.Empty ? null : JobName(id));
         var existing = Marshal.GetLastWin32Error() == 183;
@@ -295,7 +454,9 @@ public static class BrowserProfileJob
             }
             else if (request != "drain") throw new InvalidOperationException("No browser shutdown request");
             WaitUntilEmpty(job, port, time);
-            if (profile != null) WaitForProfileRelease(profile, ".", time);
+            if (edgeProfile) WaitForEdgeProfileExit(profile, ReadEdgeProcesses, WaitForProcessExit,
+                () => (int)(DrainDeadlineMilliseconds - time.ElapsedMilliseconds));
+            if (!String.IsNullOrEmpty(profile)) WaitForProfileRelease(profile, ".", time);
         }
         finally
         {
@@ -310,7 +471,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Inspect') {
     return
 }
 $arguments = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EncodedArguments)))
-if (!$Marker) { [BrowserProfileJob]::Run([string[]]$arguments, [guid]::Empty, $null); return }
+if (!$Marker) {
+    [BrowserProfileJob]::Run([string[]]$arguments, [guid]::Empty, $EdgeProfile, [bool]$EdgeProfile)
+    return
+}
 # A stale sweep first renames this marker. A late launcher cannot open it, and
 # a running launcher's handle excludes rename until its entire job has closed.
 $lease = [IO.File]::Open($Marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
@@ -319,5 +483,5 @@ try {
     # Keep their scratch files under the same lease and removal boundary.
     $env:TEMP = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Marker), ('airk-shared-ui-dom-' + $Id.ToString('D')))
     $env:TMP = $env:TEMP
-    [BrowserProfileJob]::Run([string[]]$arguments, $Id, $env:TEMP)
+    [BrowserProfileJob]::Run([string[]]$arguments, $Id, $env:TEMP, $false)
 } finally { $lease.Dispose() }

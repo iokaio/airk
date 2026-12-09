@@ -19,14 +19,30 @@ export async function verifyEmptyWindowsJobs(ids, {waitForDrain = false} = {}) {
     { windowsHide: true, timeout: 12000 });
 }
 
-export function launchWindowsBrowserJob(executable, args, observation, profile) {
+export class BrowserProfileProcessTimeout extends Error {
+  constructor(holders) {
+    const labels = holders.map(({ pid, image, role }) => `${image} PID ${pid} (${role})`);
+    super('Edge profile process exit was not confirmed before the browser teardown deadline' +
+      (labels.length ? ': ' + labels.join(', ') : ''));
+    this.name = 'BrowserProfileProcessTimeout';
+    this.code = 'browser_profile_process_timeout';
+    this.holders = holders;
+  }
+}
+
+export function launchWindowsBrowserJob(executable, args, observation, profile, { edgeProfile } = {}) {
   const payload = Buffer.from(JSON.stringify([resolve(executable), ...args])).toString('base64');
   const profileArgs = profile ? ['-Id', profile.id, '-Marker', profile.marker] : [];
+  if (edgeProfile) profileArgs.push('-EdgeProfile', edgeProfile);
   const browser = spawn(processPath, [...launchArgs, '-EncodedArguments', payload, ...profileArgs],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const messages = createInterface({ input: browser.stdout });
-  let empty = false;
+  let empty = false, profileTimedOut = false;
+  const holders = [];
   messages.on('line', line => {
+    if (line === 'edge-profile-timeout') profileTimedOut = true;
+    const holder = /^edge-profile-holder (\d+) ([a-z0-9_.-]+) ([a-z0-9-]+)$/.exec(line);
+    if (holder) holders.push({ pid: Number(holder[1]), image: holder[2], role: holder[3] });
     const started = /^started (\d+)$/.exec(line);
     if (started) observation.pid = Number(started[1]);
     const active = /^active (\d+)$/.exec(line);
@@ -45,6 +61,7 @@ export function launchWindowsBrowserJob(executable, args, observation, profile) 
 
   async function waitForExit() {
     const { code, signal } = await closed;
+    if (profileTimedOut) throw new BrowserProfileProcessTimeout(holders);
     if (code !== 0) throw new Error(error?.message || stderr.trim() || 'Browser job owner exited with ' + (code ?? signal));
   }
 

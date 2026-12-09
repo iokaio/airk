@@ -7,10 +7,11 @@ import { adminCases, withOwnedFixture } from './browser-admin.mjs';
 import { workbenchCases } from './browser-workbench.mjs';
 import { browserRecordCases } from './browser-records.mjs';
 import records from './records-cases.cjs';
-import { BrowserDeadline, browserStep, command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, visit } from './browser-common.mjs';
+import { BrowserDeadline, browserStep, command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, recordBrowserCleanupFailure, visit } from './browser-common.mjs';
 import { evidence, watchPage } from './browser-evidence.mjs';
 import { openPrivateEdge, privateContext } from './browser-edge.mjs';
 import { mintBrowserEntry, navigateEntry, withoutEntry } from './browser-signin.mjs';
+import { BrowserProfileProcessTimeout } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
 const journeys = {...adminCases,...workbenchCases,...browserRecordCases};
 const input = JSON.parse(await readFile(process.argv[2], 'utf8'));
@@ -19,7 +20,8 @@ const queries = ['identifier','config','markdown'].map(id => controls.search.fin
 const fixtureName = 'browser-suite-' + randomUUID().slice(0, 18);
 const cliOnly = new Set(['6.1','6.7']);
 const rows = [];
-let edge, preflight, edgeFailure, unsafeCleanup;
+const browserRows = [];
+let edge, preflight, edgeFailure, edgeCleanup, unsafeCleanup;
 let service;
 
 async function json(args) {
@@ -48,6 +50,10 @@ async function prepareBrowser() {
     edge = await openPrivateEdge({profile:input.profile,edge:input.edge,verifyListener:edgeListener});
   } catch (cause) {
     edgeFailure = new HarnessFailure('Private Edge startup failed. ' + withoutEntry(cause.message));
+    if (cause instanceof BrowserProfileProcessTimeout) {
+      unsafeCleanup = true;
+      edgeCleanup = recordBrowserCleanupFailure([], cause);
+    }
     throw edgeFailure;
   }
 }
@@ -128,6 +134,7 @@ async function runCase(id, fixture) {
       }
       c.origin = url.origin;
       await prepareBrowser();
+      browserRows.push(receipt);
       c.page = await c.newPage();
       if (id !== '5.9') {
         if (!input.signInAirk) throw new MissingInput('Supply -SignInAirk for authenticated browser coverage');
@@ -228,8 +235,6 @@ async function runCase(id, fixture) {
     if (receipt.verdict === 'PASS' && receipt.problems.length) receipt.verdict = 'FAIL';
     receipt.elapsed_ms = Math.round(performance.now() - started);
     rows.push(receipt);
-    await writeFile(join(c.directory,'receipt.json'),JSON.stringify(receipt,null,2),{flag:'wx'});
-    console.log(id + ' ' + receipt.verdict + ' ' + receipt.elapsed_ms + 'ms ' + (receipt.reason ?? receipt.problems.join('; ')));
   }
 }
 
@@ -252,13 +257,19 @@ try {
 } finally {
   try {
     if (edge) await edge.close();
-  } catch {
+  } catch (cause) {
     unsafeCleanup = true;
+    edgeCleanup = recordBrowserCleanupFailure(browserRows, cause);
+  }
+  for (const receipt of rows) {
+    await writeFile(join(input.run,receipt.id,'receipt.json'),JSON.stringify(receipt,null,2),{flag:'wx'});
+    console.log(receipt.id + ' ' + receipt.verdict + ' ' + receipt.elapsed_ms + 'ms ' +
+      (receipt.reason ?? receipt.problems.join('; ')));
   }
   const summary = {source:input.source, version:input.version, installation:service?.instance,
     installed_cli_sha256:input.installedSha256, sign_in_client_sha256:input.signInSha256,
     start_free_bytes:input.startFreeBytes, identity:input.identity, edge:edge?.observation,
-    cleanup_verified:!unsafeCleanup, results:rows};
+    cleanup_verified:!unsafeCleanup, edge_cleanup:edgeCleanup, results:rows};
   const escape = value => String(value ?? '').replaceAll('|','\\|').replaceAll('\n',' ');
   const md = ['# Admin and Workbench browser suite','',
     '| Case | Verdict | Time (ms) | Detail |','| --- | --- | ---: | --- |',

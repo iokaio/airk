@@ -4,7 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus, restartedServiceStatus } from './browser-admin.mjs';
-import { BrowserDeadline, body, browserStep, caseIO } from './browser-common.mjs';
+import { BrowserDeadline, body, browserStep, caseIO, recordBrowserCleanupFailure } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
 import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, readPreviewAttachment, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
@@ -13,10 +13,25 @@ import records from './records-cases.cjs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { BrowserProfileProcessTimeout } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
 const origin = 'http://127.0.0.1:18080';
 const proof = 'a'.repeat(64);
 const entry = origin + '/admin/enter?l=' + proof;
+
+test('a failed Edge teardown invalidates a browser case that passed its assertions', () => {
+  const receipt = { verdict: 'PASS', problems: [] };
+  const failed = { verdict: 'FAIL', problems: ['The cited publication did not open'] };
+  const holders = [{ pid: 501, image: 'msedge.exe', role: 'crashpad-handler' }];
+  const failure = recordBrowserCleanupFailure([receipt, failed], new BrowserProfileProcessTimeout(holders));
+  assert.equal(receipt.verdict, 'HARNESS_FAIL');
+  assert.equal(failed.verdict, 'FAIL');
+  assert.deepEqual(failed.problems, ['The cited publication did not open', failure.detail]);
+  assert.match(receipt.problems[0], /msedge\.exe PID 501 \(crashpad-handler\)/);
+  assert.deepEqual(failure, {
+    code: 'browser_profile_process_timeout', holders, detail: receipt.problems[0],
+  });
+});
 
 test('selector IDs exactly cover the two release-gate sections', () => {
   assert.deepEqual(Object.keys(adminCases), Array.from({length:10},(_,index)=>'5.'+(index+1)));

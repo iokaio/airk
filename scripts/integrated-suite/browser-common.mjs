@@ -11,6 +11,20 @@ const execute = promisify(execFile);
 
 export class HarnessFailure extends Error {}
 export class MissingInput extends Error {}
+
+export function recordBrowserCleanupFailure(receipts, cause) {
+  const failure = {
+    code: cause.code ?? 'browser_cleanup_failed',
+    holders: cause.holders ?? [],
+    detail: withoutEntry(cause.message),
+  };
+  for (const receipt of receipts) {
+    if (receipt.verdict === 'PASS') receipt.verdict = 'HARNESS_FAIL';
+    receipt.problems.push(failure.detail);
+  }
+  return failure;
+}
+
 export class BrowserDeadline extends HarnessFailure {
   constructor(step, timeout, options) {
     super(step + ' exceeded its browser deadline (at most ' + timeout + ' ms)', options);

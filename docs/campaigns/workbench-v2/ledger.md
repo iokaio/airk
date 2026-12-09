@@ -11939,3 +11939,27 @@ mutations. Both private capture roots were audited and their writers exited.
 The shell policy blocked forced recursive removal of
 `temp/release-screenshots-visible-1828` and
 `temp/release-screenshots-visible-1828-2` under the approved D: scratch root.
+
+### 9 December 2026 — Private Edge teardown in the browser harness
+
+The 1.8.229 landing receipt for `66effeddb` records a passing citation
+and recipe journey followed by `EBUSY` unlinking `CrashpadMetrics-active.pma`.
+The integrated runner now supplies the private profile path to the Windows
+job owner. After the job drains, the owner matches Edge command-line
+arguments to the profile, including Crashpad directories, waits on Windows
+process-exit handles and refreshes the process list. The checks and the
+delete-access probe use the original job deadline. A process timeout retains
+the PIDs, executables and roles of the outstanding holders. A shared Edge
+cleanup failure prevents the affected browser cases from receiving a passing
+verdict.
+
+The Windows shell verified the interactive `TYAI\tdotn` account and the
+default owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The
+changes were self-reviewed. The CDP, worker diagnostics, Windows job and
+profile lifecycle tests passed 18/18 in 21.3 s. The integrated browser
+harness passed 26/26 in 12.8 s with `AIRK_TEST_BROWSER_FIXTURES=1`, including
+the cited publication and recipe journey. The six release screenshot
+JavaScript tests passed in 9.8 s with the same fixture setting. These runs
+used `node --test --test-reporter=tap --test-concurrency=1`. The receipts
+are `edge-unit-final.tap`, `edge-integrated-final.tap` and
+`edge-release-fixtures.tap` under `temp/browser-shell/scratch/`.

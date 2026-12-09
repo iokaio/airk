@@ -36,7 +36,7 @@ export async function openPrivateEdge({ profile, edge = browserPath, verifyListe
     '--disable-background-networking', '--disable-extensions',
     '--disable-component-extensions-with-background-pages', '--remote-debugging-port=0',
     '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile, 'about:blank',
-  ], observation);
+  ], observation, undefined, {edgeProfile:profile});
   let socket, call, browser, closing;
   const close = () => closing ??= (async () => {
     try {
