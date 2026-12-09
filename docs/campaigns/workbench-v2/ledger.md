@@ -11755,3 +11755,24 @@ The verified same-user shell removed the idle
 `temp/browser-shell/cargo-target/` after checking that its writers had exited.
 Free space on C: increased from 540,327,206,912 to 545,139,777,536 bytes.
 The native timing and test receipts remain in the worktree.
+
+
+#### Release web capture region wait on the combined shell, 9 December 2026
+
+The release Workbench capture waits for the visible Project coverage region
+that contains the exact fixture title. A repeated index label is covered by
+the Edge fixture. The test holds the project response until the region wait
+starts and observes zero screenshot requests and an empty staging directory.
+The navigation check requires the rendered project before opening Workbench,
+and the screenshot check requires that navigation witness.
+
+At combined candidate `6ef0054ad`, the previous test failed because the shell
+rendered one heading while the response was held. A heading-only wait was
+then rejected at Workbench navigation. A separate trial that requested the
+PNG before coverage rendered was rejected at the screenshot call. The final
+source restored the region wait. All four release-screenshot JavaScript tests,
+one Python screenshot test and 42 browser harness tests passed. The selected
+tests ran in the checked same-user Windows worktree, with the browser fixtures
+enabled and isolated temporary profiles. Check-repo and whitespace checks ran
+before commit. Logs are under `temp/browser-shell/` with the
+`screenshots-shell-` prefix.

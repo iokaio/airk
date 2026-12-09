@@ -19,6 +19,29 @@ const proof = 'a'.repeat(64);
 const entry = origin + '/admin/enter?l=' + proof;
 const assets = new URL('../../crates/airk-cli/admin-assets/',import.meta.url);
 
+function observeCoverageWait(page) {
+  const started = Promise.withResolvers();
+  const getByRole = page.getByRole.bind(page);
+  page.getByRole = (role, options) => {
+    const region = getByRole(role, options);
+    if (role === 'region' && options?.name === 'Project coverage') {
+      const filter = region.filter.bind(region);
+      region.filter = options => {
+        const coverage = filter(options);
+        const waitFor = coverage.waitFor.bind(coverage);
+        coverage.waitFor = options => {
+          const pending = waitFor(options);
+          started.resolve();
+          return pending;
+        };
+        return coverage;
+      };
+    }
+    return region;
+  };
+  return started.promise;
+}
+
 test('release web capture waits for the delivered project region before capturing Workbench', {
   skip: process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root',
   timeout: 75_000,
@@ -39,6 +62,25 @@ test('release web capture waits for the delivered project region before capturin
     edge = await openPrivateEdge({profile:profile.directory});
     context = await privateContext(edge.browser,origin,{denyTurn:true});
     const page = await context.newPage();
+    const deliveredCoverage = page.locator('section[aria-label="Project coverage"] > h2')
+      .filter({hasText:fixture.projectName});
+    const coverageWait = observeCoverageWait(page);
+    let deliveryStarted = false, coverageSeen = false, screenshots = 0;
+    const goto = page.goto.bind(page);
+    page.goto = async (url, options) => {
+      if (url === origin + search) {
+        assert.ok(deliveryStarted && await deliveredCoverage.isVisible(),
+          'Workbench opened before the fixture project rendered');
+        coverageSeen = true;
+      }
+      return goto(url, options);
+    };
+    const screenshot = page.screenshot.bind(page);
+    page.screenshot = options => {
+      assert.ok(coverageSeen, 'A screenshot was requested before the fixture project rendered');
+      screenshots++;
+      return screenshot(options);
+    };
     await page.route(origin + '/**', async route => {
       const url = new URL(route.request().url());
       if (url.pathname === '/admin/enter' && url.href === entry) {
@@ -54,8 +96,9 @@ test('release web capture waits for the delivered project region before capturin
       if (url.pathname === api + 'project.describe') {
         described.resolve();
         await release.promise;
+        deliveryStarted = true;
         return route.fulfill({json:{schema:'airk-admin/1',operation:'project.describe',ok:true,
-          result:describe([indexes[0]],{name:fixture.projectName})}});
+          result:describe([{...indexes[0],name:fixture.projectName}],{name:fixture.projectName})}});
       }
       if (url.pathname === search) {
         return route.fulfill({contentType:'text/html',body:`<link rel="stylesheet" href="/admin/assets/${css}">
@@ -88,13 +131,17 @@ test('release web capture waits for the delivered project region before capturin
     const capture = captureWebScreenshots(page,{...fixture,staging},signIn);
     void capture.catch(() => {});
     try {
-      await browserStep('Observe the pending fixture project read', () => described.promise);
-      await page.getByRole('status').filter({hasText:'Loading project…'}).waitFor({state:'visible'});
-      assert.equal(await page.getByRole('heading',{level:1}).count(),0);
+      await browserStep('Observe the project read and region wait while the response is held', () => Promise.race([
+        Promise.all([described.promise, coverageWait]),
+        capture.then(() => assert.fail('Capture completed before waiting for the fixture project')),
+      ]));
+      assert.equal(await deliveredCoverage.count(),0);
+      assert.equal(screenshots,0);
       assert.deepEqual(await readdir(staging),[]);
     } finally { release.resolve(); }
     await capture;
 
+    assert.equal(screenshots,1);
     assert.deepEqual((await readdir(staging)).sort(),['airk-workbench-web.png']);
     for (const file of await readdir(staging)) {
       const png = await readFile(join(staging,file));
@@ -130,7 +177,7 @@ test('missing fixture coverage reports the typed deadline and retains both views
     emulateMedia:async () => {},
     goto:async () => ({ok:() => true}),
     url:() => origin + overview,
-    getByRole:() => ({getByRole:() => ({waitFor:async () => {
+    getByRole:() => ({filter:() => ({waitFor:async () => {
       const error = Error('Fixture coverage never arrived');
       error.name = 'TimeoutError';
       throw error;
