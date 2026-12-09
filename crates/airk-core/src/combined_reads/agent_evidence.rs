@@ -4,6 +4,7 @@ use crate::{
     agent_assist::tools::{FindRequest, LineRange, RelatedRequest},
     index_catalog::{IndexId, ScopeAtom, SourceRootId, relative_path},
     scoped_reads::ScopedSourceProjection,
+    service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,14 @@ pub const AGENT_EVIDENCE_SCHEMA: &str = "airk.combined.agent-evidence/1";
 
 /// The public form of a member error with no source detail.
 pub fn agent_member_error(code: &str) -> serde_json::Value {
+    if code == WORKER_START_EXHAUSTED {
+        return serde_json::json!({"error": {
+            "code": WORKER_START_EXHAUSTED,
+            "message": WORKER_START_EXHAUSTED_MESSAGE,
+            "query_submitted": false,
+            "retryable": false
+        }});
+    }
     let (code, message) = match code {
         "index_unavailable" => ("index_unavailable", "No current publication."),
         "scope_refused" => (

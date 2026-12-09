@@ -14,7 +14,7 @@ import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBind
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
   absoluteRoot, array, browseChild, citedText, directFolderPath, fields, passageTitle, projectCode, projectDocuments, projectPassages,
-  relativePath, rootContains, rootKey, string,
+  relativePath, rootContains, rootKey, string, workerStartRefusal,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
 
@@ -36,7 +36,10 @@ function fileMatchesBranch(file: TreeFile, project: string, index: string, root:
 
 function failure(result: CallResult): string {
   switch (result.kind) {
-    case 'failed': return result.envelope.error.code;
+    case 'failed': {
+      const error = result.envelope.error, native = fields(error.native);
+      return workerStartRefusal(native.error ?? native) ?? workerStartRefusal(error) ?? error.code;
+    }
     case 'transport': return result.message;
     case 'no_session': return 'The project view has changed.';
     case 'ok': return 'The service returned an unexpected response.';
@@ -265,7 +268,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     const raw = searchBody(original), observation = fields(fields(raw.selection).selection);
     if (fields(original.result).isError === true && !Array.isArray(raw.members)) {
       retain({ operation: tool, request, response: reply });
-      throw Error(string(fields(raw.error).code) || 'The native evidence request was refused.');
+      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The native evidence request was refused.'));
     }
     const binding: ReturnedScopeBinding = {
       scopeIdentity: string(observation.scope_identity), catalogRevision: selection.expected_catalog_revision,
@@ -284,7 +287,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       return raw;
     }
     if (!returnedSearchScopeMatches(original, binding)) {
-      throw Error(string(fields(raw.error).code) || 'The result did not match the bookmarked project scope.');
+      throw Error(workerStartRefusal(raw.error) ?? (string(fields(raw.error).code) || 'The result did not match the bookmarked project scope.'));
     }
     metadata ??= createBrowserNativeMetadataCodec();
     const verified = await metadata.materializeNativeMetadata(searchBody(original), check);

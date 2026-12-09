@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
@@ -12,7 +13,7 @@ import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenc
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { projectEditorPassages } from './searchProjection';
+import { projectEditorPassages, turnActivityPage, workerStartRefusal } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -23,7 +24,7 @@ import {
     receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';
-import { turnActivityPage } from './searchProjection';
+
 import { evidencePayload } from './evidenceReads';
 import { ScopedReviewOperations } from './reviewOperations';
 import { freshNonce, workbenchHtml } from './webview';
@@ -220,6 +221,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (generation !== this.generation || this.disposed) return;
             if (scope !== JSON.stringify(this.deps.host.windowScope.retryScope())) throw new Error('The workspace scope changed during the read.');
             const payload = toolBody(observed.observation.response);
+            const refusal = workerStartRefusal(payload.error);
+            if (refusal) throw Error(refusal);
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const verified = materializeNativeMetadata(payload);
             const { scoring, scoringWithheld, resultStale } = open
@@ -308,6 +311,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (generation!==this.generation || binding!==JSON.stringify(owner.retryScope())) return;
             if (handle) this.tree.selection(handle);
             const payload=toolBody(observed.observation.response), selected=record(payload.selection);
+            const refusal = workerStartRefusal(payload.error);
+            if (refusal) throw Error(refusal);
             const indexes=selected.index_ids;
             const stamp = record(selected.selection);
             if (!Array.isArray(indexes) || !indexes.length || !indexes.every(i=>typeof i==='string' && (open || summary?.indexes.includes(i)))

@@ -409,7 +409,9 @@ runtime contract.
   - The answer is the native `tool_result` envelope with the complete
     `airk_status` body in `structuredContent`. A "service starting" status
     (decision 84) arrives as that same success, with unknown readiness and
-    null counts. A refusal keeps its native code.
+    null counts. A refusal keeps its native code. Admin Indexes and Search
+    show the operator message when an exhausted worker circuit refuses a
+    read, including the native project restart instruction.
   - The selection passes the shared W4/A2 catalog check. It is registered
     under a fresh nonce for this request only and revoked when the response
     body is dropped, as for a project `search.call`. It never reads,

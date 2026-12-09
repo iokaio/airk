@@ -74,6 +74,10 @@ The resident agent MCP endpoint admits exactly the names returned by
 `tools/list`: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work`
 and `read_document`. Other spellings and operator-only calls return
 `UNKNOWN_TOOL` before backend dispatch.
+A terminal pre-query worker startup refusal retains its native code,
+operator message, `retryable: false` and `query_submitted: false` in
+structured content and text. When a selector was requested the same
+receipt carries that unconfirmed selector.
 Read context retains the original deadline and cancellation state through
 stream and socket writes. Native service liveness and source-delivery
 authority are checked at each applicable write.

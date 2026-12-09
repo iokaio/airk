@@ -76,8 +76,10 @@ the private ring.
 Registry contention during setup uses the existing pre-query retry budget.
 An exhausted read returns `registry_busy` with retry guidance. A durably
 exhausted worker circuit returns `worker_start_exhausted` and directs the user
-to the startup log and project restart. Both use the existing refusal
-envelope and `query_submitted: false`.
+to the startup log and project restart. Brokered Connect restores that
+terminal refusal to the same typed frontend error. Its direct read includes
+the native message, `retryable: false` and `query_submitted: false`.
+Scoped reads also retain their unconfirmed selector.
 
 The usage, settings and validation document collector (`usage_client.rs`)
 collects a read-only document again from its first page when a newer

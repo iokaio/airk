@@ -46,8 +46,9 @@ The startup error is communicated on the in-process owner channel before the
 reply stream closes. Public log rows carry a fixed class or a numeric SQLite
 or filesystem code. The existing private failure-detail ring keeps the cause
 chain for startup, activation and accounting errors. A committed exhausted
-circuit returns `worker_start_exhausted`. After inspecting its log, an
-operator can request a project worker restart to clear the saved count. A
+circuit returns `worker_start_exhausted` through both brokered Connect and
+selection admission. After inspecting its log, an operator can request a
+project worker restart to clear the saved count. A
 service restart reloads the durable budget and clears a volatile circuit for
 a project whose durable count is zero.
 

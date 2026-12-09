@@ -212,15 +212,19 @@ pub fn scoped_scope_setup_failure(
     scoped_failure_envelope(body)
 }
 /// Attach fixed operator guidance to a terminal pre-query refusal.
-pub fn scoped_scope_setup_failure_with_message(
-    scope: &ScopedScope,
+pub fn setup_failure_with_message(
+    scope: Option<&ScopedScope>,
     code: &str,
     message: &str,
 ) -> serde_json::Value {
-    scoped_failure_envelope(serde_json::json!({
-        "error":{"code":code,"message":message,"retryable":false,"query_submitted":false},
-        "requested_scope":{"confirmed":false,"selection":scope.requested()}
-    }))
+    let mut body = serde_json::json!({
+        "error":{"code":code,"message":message,"retryable":false,"query_submitted":false}
+    });
+    if let Some(scope) = scope {
+        body["requested_scope"] =
+            serde_json::json!({"confirmed":false,"selection":scope.requested()});
+    }
+    scoped_failure_envelope(body)
 }
 
 /// A retryable setup failure because the resident-project cap is reached. The

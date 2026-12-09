@@ -13,6 +13,28 @@ export const fields = (value: unknown): Fields =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
 export const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 export const string = (value: unknown): string => typeof value === 'string' ? value : '';
+const WORKER_START_EXHAUSTED = 'worker_start_exhausted';
+
+export function workerStartRefusal(error: unknown): string | undefined {
+  const {code, message} = fields(error);
+  if (code !== WORKER_START_EXHAUSTED) return undefined;
+  return typeof message === 'string' && message ? `${code} — ${message}` : code;
+}
+
+export function searchCoverageReason(reason: string): string {
+  return reason === WORKER_START_EXHAUSTED || reason.startsWith(WORKER_START_EXHAUSTED + ' — ')
+    ? reason : reason.replaceAll('_', ' ');
+}
+
+function memberSearchError(member: Fields): Fields {
+  return fields(fields(fields(member.result).structuredContent ?? member.result).error);
+}
+
+export function codeCoverageReasons(member: unknown, reasons: readonly string[]): readonly string[] {
+  const refusal = workerStartRefusal(memberSearchError(fields(member)));
+  return refusal ? [refusal, ...reasons.filter(reason => reason !== WORKER_START_EXHAUSTED)] : reasons;
+}
+
 const utf8 = (value: string): number => new TextEncoder().encode(value).length;
 const control = /[\u0000-\u001f\u007f]/;
 const drive = /^[A-Za-z]:\\/;
@@ -285,7 +307,7 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
     const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);
     const state = notice && member.coverage === 'complete' ? 'unavailable' : invalid && member.coverage === 'complete' ? 'partial' : member.coverage;
     coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state,
-      reasons: [...(notice ? [notice] : []), ...member.reasons.filter(reason => typeof reason === 'string'), ...(invalid ? ['unverified citation'] : [])] });
+      reasons: [...(notice ? [notice] : []), ...codeCoverageReasons(nativeMember, member.reasons.filter(reason => typeof reason === 'string')), ...(invalid ? ['unverified citation'] : [])] });
     partial ||= invalid || state !== 'complete';
   }
   return { citations, coverage, partial };
@@ -328,7 +350,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         outlineName, title: title || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
         sourceState: 'document', hash, text: array(fields(fields(fact.document).table).cells).map(cell=>string(fields(cell).value)).filter(Boolean).join(' · ') || string(fact.name) }));
     }
-    const error = string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
+    const error = workerStartRefusal(nativeBody.error) ?? string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
     const more = typeof nativeBody.cursor === 'string';
     const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);
     const incomplete = invalid || nativeBody.truncated === true || more
@@ -352,7 +374,8 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
   const coverage = members.map(member => {
     const id = string(member.index_id), index = indexes.find(index => index.id === id);
     if (!index) throw Error('The passage result named a different index.');
-    const error = string(fields(fields(fields(member.result).structuredContent ?? member.result).error).code);
+    const nativeError = memberSearchError(member);
+    const error = workerStartRefusal(nativeError) ?? string(nativeError.code);
     const observed = array(fields(body.publication_vector).members).map(fields).find(row => row.index_id === id);
     const notice = publicationNotice(observed ?? {});
     const state: AgentCoverage = member.outcome === 'unqueried' ? 'unqueried'

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { snapshotNotice } from './disposition';
 import type { ContextItem } from './composeDraft';
-import { fields, string, type SearchCitation, type SearchCoverage } from './search';
+import { fields, searchCoverageReason, string, type SearchCitation, type SearchCoverage } from './search';
 import { evidenceText } from './composeDraft';
 
 export const CLAIM_ROLES = [
@@ -33,7 +33,7 @@ export function selectionCoverage(query: string, coverage: readonly Pick<SearchC
     const hit = current?.indexId === row.indexId && hits.includes(current) ? current : hits.find(item => item.indexId === row.indexId);
     const searched = row.state === 'complete' || row.state === 'partial';
     const detail = hit ? hit.kind + ' · ' + hit.relative + ' · ' + hit.label
-      : row.reasons.map(reason => reason.replaceAll('_',' ')).join(', ') || (searched ? 'No matching passage' : 'Index was not searched');
+      : row.reasons.map(searchCoverageReason).join(', ') || (searched ? 'No matching passage' : 'Index was not searched');
     return {id:row.indexId, name:row.name, detail, hit:hit?.key, searched, state:row.state};
   });
   members.sort((a,b)=>Number(b.searched)-Number(a.searched));

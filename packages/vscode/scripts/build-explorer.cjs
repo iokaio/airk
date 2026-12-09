@@ -25,6 +25,8 @@ const SHARED_MANAGEMENT_INPUTS = [
         'management.ts', 'nativeMetadataCodec.ts', 'nativeSessionLifetime.ts', 'navigation.ts', 'pilotContract.ts', 'pilotPresentation.ts', 'pilotProjection.ts', 'usagePresentation.ts',
         'evidenceCore.ts', 'review.ts', 'strategies.ts']
         .map(file => `../ui/src/${file}`), '../ui/generated/help-manifest.json', '../ui/src/workbench/disposition.ts',
+    // Management and Workbench share the formatter for the native worker-start refusal.
+    '../ui/src/workbench/search.ts',
     // Shared Search reuses the existing pure UI budget/validation owner, never a host/session controller.
     'src/workbenchContracts.ts', 'src/sourceVerification.ts', 'src/serviceLifecycle.ts',
     // Credential-free evidence algorithms and inert Plan imports reused by browser adapters.

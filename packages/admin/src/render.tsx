@@ -2,6 +2,7 @@
 // Shared display pieces. Review M3: every value, including indexed evidence, is
 // rendered as text nodes; no HTML sink is used anywhere in this package. Bidi and
 // C0/C1 control characters are shown as visible escapes.
+import { fields, workerStartRefusal } from '../../ui/src/workbench/search';
 import type { ComponentChildren, JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import { call, isUnknownOutcome, preparationAdmissionRefused, preparationOf, reviewOf, type CallResult } from './api';
@@ -139,6 +140,8 @@ export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean
       );
     case 'failed': {
       const e = r.envelope.error;
+      const native = fields(e.native);
+      const refusal = workerStartRefusal(native.error ?? native);
       return (
         <div class="outcome failed">
           <p class="error">
@@ -146,6 +149,7 @@ export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean
             {e.retryable ? ' — retryable' : ''}
             {typeof e.retry_after_ms === 'number' ? ` after ${e.retry_after_ms} ms` : ''}
           </p>
+          {refusal && <p class="error"><Text value={refusal} /></p>}
           {isUnknownOutcome(r) ? <p class="error">Outcome unknown. Read the matching receipt before starting another operation; status alone does not acknowledge this request.</p> : null}
           {props.receiptOnly && e.code === 'admin_review_unknown'
             ? <p class="error">The receipt handle expired. Read status or Activity for evidence; do not regenerate the unresolved operation.</p>

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { searchCoverageReason } from './searchProjection';
 import { publicationNotice } from './searchProjection';
 import { randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
@@ -224,7 +225,7 @@ export class WindowProjectTree {
         const nodes=(rows:TreeNode[]):TreeNode[]=>rows.map(node=>{
             const branch=this.entries.get(node.id);
             const row=branch?.index && state.scope?.project_ids.includes(branch.project) ? members.get(branch.index) : undefined;
-            const reasons=row?.reasons.map(reason=>reason==='index_unavailable'?'No current index publication':reason.replaceAll('_',' ')).join(', ');
+            const reasons=row?.reasons.map(reason=>reason==='index_unavailable'?'No current index publication':searchCoverageReason(reason)).join(', ');
             const coverage=row && 'Search coverage · '+row.coverage+(reasons?' · '+reasons:'');
             const search=row && (node.kind==='index' || node.kind==='root') ? {state:row.coverage,reasons:row.reasons} : undefined;
             return {...node,search,coverage:branch?.path && missing.has(branch.path) ? 'Missing index' : coverage,

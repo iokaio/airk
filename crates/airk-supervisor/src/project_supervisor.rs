@@ -82,7 +82,7 @@ impl ConnectionSetupPending {
             Self::Draining => "previous_workers_draining",
             Self::ResidentCapacity | Self::ResidentCap { .. } => "project_capacity_busy",
             Self::RestartBackoff => "project_restart_backoff",
-            Self::RestartExhausted => "worker_start_exhausted",
+            Self::RestartExhausted => airk_core::service_resources::WORKER_START_EXHAUSTED,
         }
     }
     /// User guidance for the setup refusals that need an operator action.
@@ -91,9 +91,9 @@ impl ConnectionSetupPending {
             Self::ResidentCap { resident_limit } => Some(
                 airk_core::service_resources::resident_capacity_message(resident_limit),
             ),
-            Self::RestartExhausted => Some(
-                "Review the project worker startup log, then use Restart project to retry.".into(),
-            ),
+            Self::RestartExhausted => {
+                Some(airk_core::service_resources::WORKER_START_EXHAUSTED_MESSAGE.into())
+            }
             _ => None,
         }
     }
@@ -2649,8 +2649,10 @@ WorkerAdmission {
                                     .context("project worker missing")?
                                     .grant()
                             })()
-                            .unwrap_or(ControlResponse::Failure {
-                                code: if unregistered {
+                            .unwrap_or_else(|error: anyhow::Error| ControlResponse::Failure {
+                                code: if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::RestartExhausted)) {
+                                    ConnectionSetupPending::RestartExhausted.code()
+                                } else if unregistered {
                                     "project_unregistered"
                                 } else if may_allocate {
                                     "project_unavailable_or_busy"

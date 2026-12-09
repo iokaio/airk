@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { nativeContextSelection } from '../scoringPresentation';
-import { nativeCodeLocation, publicationNotice } from './searchProjection';
+import { codeCoverageReasons, nativeCodeLocation, publicationNotice, workerStartRefusal } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
@@ -148,15 +148,16 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
     const scope = scopeValue.selection && scopeValue.identity && Array.isArray(scopeValue.index_ids) && Array.isArray(scopeValue.project_ids)
         ? scopeValue as unknown as SelectedScopeObservation : undefined;
     if (!evidence) {
-        return { generation, query: prior?.query ?? '', busy: false, initialized: true, error: 'AIRK returned no versioned combined agent evidence.', results: [], coverage: [], partial: true, missing, roots: indexes, context: prior?.context ?? [], pinned: prior?.pinned ?? [], composer: prior?.composer ?? initialComposer(), feedback: prior?.feedback ?? initialFeedback(), ...(scope ? { scope } : {}) };
+        return { generation, query: prior?.query ?? '', busy: false, initialized: true, error: workerStartRefusal(payload.error) ?? 'AIRK returned no versioned combined agent evidence.', results: [], coverage: [], partial: true, missing, roots: indexes, context: prior?.context ?? [], pinned: prior?.pinned ?? [], composer: prior?.composer ?? initialComposer(), feedback: prior?.feedback ?? initialFeedback(), ...(scope ? { scope } : {}) };
     }
     const vectorMembers = publicationMembers(payload);
     const coverage = evidence.members.map((member, i) => {
         const head = vectorMembers[i];
         const notice = publicationNotice(head?.index_id === member.index_id ? head : {});
+        const reasons = codeCoverageReasons(Array.isArray(payload.members) ? payload.members[i] : undefined, member.reasons);
         return {indexId:member.index_id, name:byId.get(member.index_id)?.name ?? member.index_id,
             coverage:notice && member.coverage === 'complete' ? 'unavailable' as const : member.coverage,
-            reasons:notice ? [notice,...member.reasons] : member.reasons};
+            reasons:notice ? [notice,...reasons] : reasons};
     });
     const results: SearchLocation[] = [];
     for (const [memberIndex, member] of evidence.members.entries()) {

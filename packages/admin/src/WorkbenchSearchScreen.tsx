@@ -3,7 +3,7 @@ import type { JSX } from 'preact';
 import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
+import { searchCoverageReason, searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
 import { searchCounts } from '../../ui/src/searchCounts';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
@@ -412,7 +412,7 @@ export function WorkbenchSearchScreen(props: {
         {result.coverage.length ? <details open={!props.graphical && result.partial || undefined}>
           <summary>Coverage by index</summary>
           <ul>{result.coverage.map(row => <li key={row.kind + row.indexId}>
-            {row.name} · {row.kind} · {row.state}{row.reasons.length ? ' — ' + row.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ') : ''}
+            {row.name} · {row.kind} · {row.state}{row.reasons.length ? ' — ' + row.reasons.map(searchCoverageReason).join(', ') : ''}
           </li>)}</ul>
         </details> : null}
       </div> : null;

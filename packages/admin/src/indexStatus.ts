@@ -7,6 +7,7 @@
 // remembered or guessed here: a reply that reports no index yields no
 // numbers, only its state and the reason given.
 import type { CallResult } from './api';
+import { workerStartRefusal } from '../../ui/src/workbench/search';
 import { semanticExplanation, statusSummary } from '../../vscode/src/explorerStatus';
 
 export type IndexReadiness = 'ready' | 'indexing' | 'attention' | 'failed' | 'starting' | 'unavailable';
@@ -61,6 +62,9 @@ function refusalReason(reply: CallResult): IndexStatusView {
         : `The status reply could not be read (HTTP ${reply.status}).`, true);
     case 'failed': {
       const error = reply.envelope.error;
+      const native = rec(error.native);
+      const refusal = workerStartRefusal(native?.error ?? native);
+      if (refusal) return unavailable(refusal, error.retryable);
       return unavailable(`The status read was refused: ${error.code}${error.retryable ? ' (retryable)' : ''}.`, error.retryable);
     }
     case 'ok': {
@@ -68,6 +72,8 @@ function refusalReason(reply: CallResult): IndexStatusView {
       const tool = native?.status === 'tool_result' ? rec(native.result) : null;
       if (tool === null) return unavailable(`The service answered ${str(native?.status) ?? 'an unrecognized result'} instead of a status.`, false);
       const error = rec(rec(tool.structuredContent)?.error);
+      const refusal = workerStartRefusal(error);
+      if (refusal) return unavailable(refusal, error?.retryable === true);
       const code = str(error?.code) ?? str(rec(tool.structuredContent)?.code);
       return unavailable(code !== null
         ? `The status read was refused: ${code}${error?.retryable === true ? ' (retryable)' : ''}.`

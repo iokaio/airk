@@ -36,6 +36,22 @@ test('a scoped singleton uses the combined owner and keeps its complete I3 evide
   assert.deepEqual(result.native.map(packet => packet.response), reads.map(read => read.reply));
 });
 
+test('Workbench retains an I3 worker refusal and presents the original restart guidance', async () => {
+  const error = { code: 'worker_start_exhausted',
+    message: 'Review the project worker startup log, then use Restart project to retry.',
+    retryable: false, query_submitted: false };
+  const response = ok('search.call', { status: 'tool_result',
+    result: { isError: true, structuredContent: { error }, content: [{ type: 'text', text: JSON.stringify({ error }) }] } });
+  const port = browserWorkbenchSearch(projectObservation(describe([indexes[0]]), project),
+    async (operation, request) => ok(operation, respond(operation, request)), async () => response);
+  const result = await port.search(query, undefined, unchanged);
+  assert.equal(result.partial, true);
+  assert.deepEqual(result.citations, []);
+  assert.deepEqual(result.native.map(packet => packet.response), [response]);
+  assert.deepEqual(result.coverage[0].reasons,
+    ['worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.']);
+});
+
 test('Code search binds scores to their native locations and discloses ordinary fallback', async () => {
   const scope = { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision };
   const metadata = { state: 'scored', scope, availability: 'verified', profile_sha256: '09'.repeat(32),

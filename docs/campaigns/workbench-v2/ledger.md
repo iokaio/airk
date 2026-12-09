@@ -11404,3 +11404,72 @@ in the worker session. Logs are under `temp/management-lifecycle/`.
 These runs use the actual extension controller and renderer with fixture
 service replies. Installed reproduction on the next candidate remains a
 release gate. The worker self-reviewed the patch for coordinator review.
+
+### Worker startup refusal across broker and Workbench, 9 December 2026
+
+Grok's review of `6d7b6ab25` found that the broker mapped an exhausted
+worker circuit to the generic connection-busy code, and graphical search
+discarded the native operator message. Brokered Connect now returns
+`worker_start_exhausted`. Direct and scoped query clients use that terminal
+code, preserve the native startup-log and Restart project guidance, and
+record that no query was submitted. The scoped reply still includes the
+unconfirmed selector. Combined agent-code reads keep this terminal refusal
+as the affected member's result. Core supplies the same public guidance.
+Admin and both Workbench hosts show the exact code
+and native text in search, member coverage and index status where applicable.
+
+The integration case seeds three committed charges for one isolated index
+through the registry owner before service startup. It checks CLI, framed
+Workbench I2, authenticated Admin I3 and the public MCP tool against the
+same refusal. The legacy broker journey exercises three real startup
+failures, checks IPC and direct query refusal, and verifies explicit restart.
+Renderer tests cover complete native reply custody and the displayed guidance.
+Explorer behavior was outside this change.
+
+Windows validation used `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002` for the effective account,
+default owner and interactive Explorer. The branch switch ran under the
+verified token but its path-preflight wrapper did not load. I audited the
+19 affected checkout paths and Git metadata before further edits. Native work
+reused this seat's `fix-records-set-read/temp/cargo-target` and a distinct
+`wb-records-set-source-scratch/worker-circuit-parity` fixture directory.
+Cargo used six build jobs, offline locked inputs, incremental compilation
+and disabled debug information. The large-write admission had
+293,201,104,896 bytes free on C: with 20 GiB reserved above a 150 GiB floor
+and 100 GiB for concurrent work. The authenticated inference inputs came
+from the quiet baseline's checked MiniLM, GTE, static ONNX and SDK receipt.
+Admin passed 295 tests with two skipped, shared UI passed 258 with one
+skipped, and VS Code passed 1,147 with two skipped. The checked Admin
+bundle, Help mappings, repository, boundaries, Rust formatting and
+whitespace checks passed. The first real cross-surface probe saw
+the exact refusal through CLI, Workbench I2 and MCP. It found that Admin I3's
+combined agent-code path decoded the setup refusal as a worker observation
+and surfaced a generic combined failure. The corrected focused batch
+passed both tests, covering the full refusal in the composed I3 member,
+brokered Connect, direct query projection, and explicit restart. A
+diagnostic fixture run had encountered registry_busy while observing a
+previously accepted job, before Connect was exercised.
+
+Core's standalone Nextest run passed 476 tests and its all-target Clippy
+check passed. I initially checked for build outputs under debug/deps
+and inferred that the warm target had been cleared. Cargo 1.100.1
+retained the outputs in debug/build/<crate>/<hash>/out. After the
+coordinator reclaimed other settled targets, the warm validation started
+with 588,500,213,760 free bytes on C: and a 60 GiB ceiling for these
+native batches. The separate Core target retains 2,370,424,130 compiled
+bytes and its timing receipts. Automatic execution review blocked the
+recursive build-output cleanup. The Core job exited before the larger
+batch started.
+
+The final-source Nextest run passed all 1,780 selected cases with 27
+skipped. The crate counts were CLI 683, Core 476, Frontend 157, HTTPS 152,
+MCP 214, and Supervisor 98. The CLI count includes 110 combined_reads
+tests and both new native refusal paths. The elapsed time including
+compilation was 28 minutes 25 seconds. The warm target and source
+fixture stayed on C: within the recorded budget. Clippy passed across
+all targets in the same six crates with warnings denied in 2 minutes
+7 seconds. C: had 566,466,281,472 free bytes when the batch exited.
+The source-fixture scratch retained two small directories totaling
+284,804 bytes.
+
+Logs are under temp/worker-circuit-parity/.

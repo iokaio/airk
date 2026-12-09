@@ -36,6 +36,19 @@ function combinedPayload() {
     };
 }
 
+test('Workbench code search preserves both member and whole-request startup refusal guidance', () => {
+    const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
+    const error = { code: 'worker_start_exhausted',
+        message: 'Review the project worker startup log, then use Restart project to retry.',
+        retryable: false, query_submitted: false };
+    const expected = 'worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.';
+    const raw = combinedPayload();
+    raw.members[0].result = { structuredContent: { error }, isError: true };
+    Object.assign(raw.agent_evidence.members[0], { coverage: 'unavailable', reasons: [error.code], locations: [] });
+    assert.deepEqual(projectSearch(raw, roots, []).coverage[0].reasons, [expected]);
+    assert.equal(projectSearch({ error }, roots, []).error, expected);
+});
+
 test('source discovery binds the nested native WindowScope and caches only its catalog revision', async () => {
     const { WindowProjectTree } = require('../workbench/evidencePanel') as typeof import('../workbench/evidencePanel');
     const index = indexIds[0], project = originProject;

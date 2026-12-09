@@ -6,6 +6,7 @@ use crate::{
     project_protocol::{self as protocol, Accepted, Query},
 };
 use airk_core::service::{ControlMethod, ControlResponse, PROTOCOL_VERSION, ProjectBinding};
+use airk_supervisor::project_supervisor::ConnectionSetupPending;
 use anyhow::{Context, Result, ensure};
 use std::{
     future::Future,
@@ -76,16 +77,8 @@ fn selection_setup_rejection(
             resident_limit,
         );
     }
-    if let Some(
-        exhausted @ airk_supervisor::project_supervisor::ConnectionSetupPending::RestartExhausted,
-    ) = error.downcast_ref().copied()
-        && let Some(message) = exhausted.message()
-    {
-        return airk_mcp::remote::scoped_scope_setup_failure_with_message(
-            &scope,
-            exhausted.code(),
-            &message,
-        );
+    if let Some(rejection) = restart_exhausted_rejection(error, Some(&scope)) {
+        return rejection;
     }
     let code = if airk_store::service::registry::source_scope_retryable(error) {
         "registry_busy"
@@ -217,7 +210,26 @@ where
     .map_err(|_| anyhow::Error::new(RetrySetup::Deadline))?
 }
 
+fn restart_exhausted_rejection(
+    error: &anyhow::Error,
+    scope: Option<&airk_mcp::remote::ScopedScope>,
+) -> Option<serde_json::Value> {
+    let exhausted @ ConnectionSetupPending::RestartExhausted =
+        *error.downcast_ref::<ConnectionSetupPending>()?
+    else {
+        return None;
+    };
+    Some(airk_mcp::remote::setup_failure_with_message(
+        scope,
+        exhausted.code(),
+        &exhausted.message()?,
+    ))
+}
+
 fn setup_rejection(error: &anyhow::Error) -> Option<serde_json::Value> {
+    if let Some(rejection) = restart_exhausted_rejection(error, None) {
+        return Some(rejection);
+    }
     if error.is::<airk_core::scoped_reads::ScopeReadRefused>() {
         return serde_json::to_value(airk_mcp::response::error_result(error)).ok();
     }
@@ -326,6 +338,11 @@ impl Connection {
             ControlResponse::Connection { role, grant } => (role, grant),
             ControlResponse::Failure { code } if code == "scoped_read_unavailable" => {
                 return Err(airk_core::scoped_reads::ScopeReadRefused.into());
+            }
+            ControlResponse::Failure { code }
+                if code == ConnectionSetupPending::RestartExhausted.code() =>
+            {
+                return Err(ConnectionSetupPending::RestartExhausted.into());
             }
             ControlResponse::Failure { code } if code == "project_unregistered" => {
                 anyhow::bail!(

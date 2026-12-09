@@ -79,6 +79,27 @@ test('coverage distinguishes a failed observation from a confirmed absence on al
   }
 });
 
+test('code, document and passage coverage preserve the native worker startup refusal', () => {
+  const error = { code: 'worker_start_exhausted',
+    message: 'Review the project worker startup log, then use Restart project to retry.',
+    retryable: false, query_submitted: false };
+  const expected = 'worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.';
+  for (const [tool, projectRead] of [['find_code', owner.projectCode],
+    ['document_facts', owner.projectDocuments], ['search', owner.projectPassages]]) {
+    const raw = packet(tool, [indexes[0]]);
+    raw.members[0] = { ...raw.members[0], outcome: 'failed', is_error: true, result: { structuredContent: { error }, isError: true } };
+    raw.ranking = [];
+    if (raw.agent_evidence) {
+      Object.assign(raw.agent_evidence.members[0], { coverage: 'unavailable', reasons: [error.code], locations: [] });
+    }
+    const { coverage, citations, partial } = projectRead(raw, roots.slice(0, 1), query);
+    assert.deepEqual(citations, []);
+    assert.equal(partial, true);
+    assert.equal(coverage[0].state, 'unavailable');
+    assert.deepEqual(coverage[0].reasons.map(owner.searchCoverageReason), [expected]);
+  }
+});
+
 test('rail badges follow the current publication and preserve independent write access', () => {
   const mode = {folder:'',enforced:false,readOnly:false};
   const node = {id:'payments',kind:'index',label:'Payments spec',path:'/spec'};

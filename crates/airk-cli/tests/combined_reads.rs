@@ -10606,6 +10606,93 @@ mod surface_closure {
     }
 
     #[tokio::test]
+    async fn exhausted_worker_refusal_matches_cli_editor_i3_and_mcp() -> Result<()> {
+        let fixture = Fixture::without_gte_payload(true, false)?;
+        let index = fixture.indexes[2];
+        let project = fixture.projects[2];
+        let binding = fixture.registrations[2].binding;
+        let engine = airk_cli::runtime_pair::engine_identity_at(&fixture.candidate)?;
+        {
+            // Seed the production durable budget before starting the fixture.
+            // Three settled charges exercise admission without waiting for backoff.
+            let namespace = ServiceRegistry::open_saved(&fixture.control)?.incarnation()?;
+            let mut registry = ServiceRegistry::open(&fixture.control, namespace)?;
+            for attempt in 1..=3 {
+                let budget = registry.recovery_failed(&binding.to_string(), engine, attempt)?;
+                assert_eq!(budget.failures, attempt as u32);
+            }
+        }
+        let _service = fixture.start().await?;
+        let expected = json!({
+            "code":"worker_start_exhausted",
+            "message":"Review the project worker startup log, then use Restart project to retry.",
+            "retryable":false,
+            "query_submitted":false
+        });
+        let check = |surface: &str, envelope: &Value| -> Result<()> {
+            let result = body(envelope)?;
+            let error = result
+                .pointer("/members/0/result/error")
+                .or_else(|| result.get("error"));
+            assert_eq!(error, Some(&expected), "{surface}: {result}");
+            Ok(())
+        };
+        let query = json!({"query":"boundaryneedle","limit":1});
+        let index_text = index.to_string();
+        let args = query.to_string();
+        let argv = [
+            "tools",
+            "call",
+            "airk_find_code",
+            "--index",
+            &index_text,
+            "--args",
+            &args,
+        ];
+        let (_exit, stdout, stderr) = airkctl_full(&fixture, &argv).await?;
+        check(
+            "CLI",
+            &serde_json::from_str(&stdout).with_context(|| format!("CLI: {stderr}"))?,
+        )?;
+
+        let mut workbench = AgentParitySession::start(&fixture)?;
+        let reply = workbench.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+        let stdout = reply["stdout"]
+            .as_str()
+            .context("Workbench session stdout missing")?;
+        check(
+            "Workbench session",
+            &serde_json::from_str(stdout).with_context(|| format!("Workbench: {reply}"))?,
+        )?;
+
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
+        let reply = mcp.call_mcp(2, "find_code", query.clone())?;
+        check("MCP", &reply["result"])?;
+
+        let clock = pipe::clock(&fixture.control).await?;
+        let mut scope_arguments = query;
+        scope_arguments["index_ids"] = json!([index]);
+        scope_arguments["project_ids"] = json!([project]);
+        scope_arguments["member_availability"] = json!("report");
+        let response = browser(
+            &fixture,
+            &mcp.transport.endpoint,
+            project,
+            "search.call",
+            json!({
+                "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+                    "index_ids":[index],"project_ids":[project]},
+                "method":{"tools_call":{"tool":"airk_find_code","arguments":scope_arguments,
+                    "selection":"admin","response_mode":"full","usage_client":"unknown"}}
+            }),
+        )
+        .await?;
+        assert_eq!(response["status"], "tool_result", "{response}");
+        check("Admin I3", &response["result"])?;
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
     async fn scoped_review_notes_page_across_both_ready_members() -> Result<()> {
         scoped_review_notes(true).await
     }

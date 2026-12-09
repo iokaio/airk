@@ -4383,11 +4383,34 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
                             project: project.binding
                         })
                         .await?,
-                        Response::Failure { .. }
+                        Response::Failure { code } if code == "worker_start_exhausted"
                     ),
-                    "ordinary connection reset start circuit"
+                    "brokered Connect lost the exhausted start circuit"
                 );
             }
+            let direct = airk_frontend::project_client::tools(runtime.clone(), project.binding);
+            let reply = direct
+                .call(
+                    "airk_search".into(),
+                    serde_json::Map::from_iter([
+                        ("query".into(), serde_json::json!("Circuit fixture")),
+                        ("mode".into(), serde_json::json!("lexical")),
+                    ]),
+                )
+                .await?;
+            let refusal = serde_json::json!({"error":{
+                "code":"worker_start_exhausted",
+                "message":"Review the project worker startup log, then use Restart project to retry.",
+                "retryable":false,
+                "query_submitted":false
+            }});
+            assert_eq!(reply["isError"], true, "{reply}");
+            assert_eq!(reply["structuredContent"], refusal, "{reply}");
+            let displayed: serde_json::Value = serde_json::from_str(
+                reply["content"][0]["text"].as_str().context("brokered refusal text missing")?,
+            )?;
+            assert_eq!(displayed, refusal);
+
             ensure!(
                 fs::read(&foreign)? == b"Preserve unclaimed fixture data.",
                 "failed startup changed unknown data"

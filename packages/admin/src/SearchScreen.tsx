@@ -22,6 +22,7 @@ import manifest from '../../ui/generated/help-manifest.json';
 import { helpToolPresentation, renderHelpNode } from '../../ui/src/helpToolPresentation';
 import { h } from 'preact';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
+import { workerStartRefusal } from '../../ui/src/workbench/search';
 import { combinedRows, locationLabel, orderSearchHits, scoredPassageNote, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 
 type Rec = Record<string, unknown>;
@@ -247,7 +248,7 @@ function Results({ state, request, binding, verifiedScope, logicalBody, metadata
     {!verifiedScope && <p role="alert">The response did not establish the requested source scope. The previous selection is no longer applied here. Reapply the intended sources before another read. No automatic retry occurred; the complete actual response is retained below.</p>}
     {request && <><p>{verifiedScope ? 'Results for ' : 'Original request for '} <Text value={label(request.arguments.query) || request.tool} /> · scope: <Text value={request.scope} /></p><details><summary>Complete original request</summary><pre><Text value={JSON.stringify(request, null, 2)} /></pre></details></>}
     <p>Saved-source verification, freshness and retrieval coverage are separate observations.</p>
-    {['warnings', 'completeness', 'partial', 'truncated', 'error', 'context'].filter(key => root[key] !== undefined).map(key => key === 'context' ? <details><summary>Whole-selection context accounting</summary><pre><Text value={JSON.stringify(root[key], null, 2)} /></pre></details> : <p class={key === 'error' ? 'error' : 'muted'}><strong>{key}: </strong><Text value={JSON.stringify(root[key])} /></p>)}
+    {['warnings', 'completeness', 'partial', 'truncated', 'error', 'context'].filter(key => root[key] !== undefined).map(key => key === 'context' ? <details><summary>Whole-selection context accounting</summary><pre><Text value={JSON.stringify(root[key], null, 2)} /></pre></details> : <p class={key === 'error' ? 'error' : 'muted'}><strong>{key}: </strong><Text value={(key === 'error' && workerStartRefusal(root[key])) || JSON.stringify(root[key])} /></p>)}
     {verifiedScope && cursor && more && <button type="button" onClick={() => more(cursor)}>Load next native page in the original scope</button>}
     {metadataError && <p role="alert"><Text value={metadataError} /></p>}
     {scoringError && <p role="alert"><Text value={scoringError} /></p>}
@@ -289,7 +290,7 @@ function Results({ state, request, binding, verifiedScope, logicalBody, metadata
         }))}
         {['publication', 'warnings', 'completeness', 'truncated', 'coverage', 'freshness', 'source_verification', 'error', 'stop', 'assessment'].map(key => {
           const value = packet[key] ?? member[key];
-          return value === undefined ? null : <p key={key}><strong>{key}: </strong><Text value={JSON.stringify(value)} /></p>;
+          return value === undefined ? null : <p key={key}><strong>{key}: </strong><Text value={(key === 'error' && workerStartRefusal(value)) || JSON.stringify(value)} /></p>;
         })}
         {rated.length > 0 && <details><summary>Original member result</summary><JsonBlock value={packet} name="airk-search-member.json" /></details>}
         {!reads.some(read => Array.isArray(read.hits) && read.hits.length) && <p>No hit rows were returned. Inspect the complete response for readiness, refusal, empty results or other tool-specific output.</p>}

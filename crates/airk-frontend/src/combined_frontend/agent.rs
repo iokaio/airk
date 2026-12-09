@@ -12,6 +12,7 @@ use airk_core::{
     },
     identity::RevisionToken,
     native_reads::NativeRead,
+    service_resources::WORKER_START_EXHAUSTED,
     verification::{DEFAULT_BYTES, DEFAULT_DEADLINE_MS, DEFAULT_SOURCES},
 };
 use airk_kernel::combined_reads::{AgentMemberInput, CompositionRequest, compose_agent};
@@ -256,27 +257,29 @@ pub(super) async fn receive_member(
     run_query: bool,
     result: impl Future<Output = Result<Value>>,
 ) -> Result<AgentCodeMemberRead> {
-    match tokio::time::timeout_at(deadline, result).await {
-        Ok(Ok(value)) => Ok(serde_json::from_value(canonical_body(&value))?),
-        Ok(Err(error)) if error.is::<ScopeReadRefused>() => Err(error),
-        outcome => {
-            let code = if outcome.is_err() {
-                "member_deadline_exhausted"
-            } else {
-                "member_observation_unavailable"
-            };
-            Ok(AgentCodeMemberRead {
-                result: if run_query {
-                    agent_member_error(code)
-                } else {
-                    Value::Null
-                },
-                projection: None,
-                indexed_ranges: Vec::new(),
-                source_check_limited: false,
-            })
+    let code = match tokio::time::timeout_at(deadline, result).await {
+        Ok(Ok(value)) => {
+            let body = canonical_body(&value);
+            if body["error"]["code"] != WORKER_START_EXHAUSTED {
+                return Ok(serde_json::from_value(body)?);
+            }
+            // The setup refusal arrived before a worker observation could exist.
+            WORKER_START_EXHAUSTED
         }
-    }
+        Ok(Err(error)) if error.is::<ScopeReadRefused>() => return Err(error),
+        Ok(Err(_)) => "member_observation_unavailable",
+        Err(_) => "member_deadline_exhausted",
+    };
+    Ok(AgentCodeMemberRead {
+        result: if run_query {
+            agent_member_error(code)
+        } else {
+            Value::Null
+        },
+        projection: None,
+        indexed_ranges: Vec::new(),
+        source_check_limited: false,
+    })
 }
 
 fn optional_arg<T: serde::de::DeserializeOwned>(

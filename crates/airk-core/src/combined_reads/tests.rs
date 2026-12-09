@@ -7,6 +7,25 @@ use crate::{
 use serde_json::json;
 
 #[test]
+fn exhausted_worker_refusal_has_only_public_restart_guidance() {
+    let private = json!({
+        "code": "worker_start_exhausted",
+        "message": "Private worker message",
+        "retryable": true,
+        "query_submitted": true
+    });
+    assert_eq!(
+        super::agent_evidence::sanitize_agent_member_error(&private, &[]),
+        json!({"error": {
+            "code": "worker_start_exhausted",
+            "message": "Review the project worker startup log, then use Restart project to retry.",
+            "retryable": false,
+            "query_submitted": false
+        }})
+    );
+}
+
+#[test]
 fn member_error_detail_requires_a_canonical_path_in_the_admitted_source_scope() {
     use super::agent_evidence::sanitize_agent_member_error;
 

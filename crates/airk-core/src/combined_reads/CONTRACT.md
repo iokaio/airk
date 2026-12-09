@@ -82,7 +82,10 @@ them in a typed `member_unavailable` failure when a member is unavailable
 or unqueried. A successfully evaluated member with truncated evidence is
 described by its partial coverage and cutoff. Coverage does not grant a
 retry. An index absent from the authorized catalog remains a selector
-refusal and never gets an admitted member row.
+refusal and never gets an admitted member row. An admitted member with an
+exhausted worker start budget keeps the public worker_start_exhausted code,
+native restart guidance, and false values for retryable and query_submitted.
+No publication is implied by the refusal.
 
 `reasons` is an ordered array without duplicates. Its order and vocabulary
 are `count_limit`, `byte_limit`, `deadline`, `source_check_limit`,

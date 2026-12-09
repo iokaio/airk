@@ -35,6 +35,18 @@ test('the six states have the labels the page shows', () => {
   });
 });
 
+test('Admin reports the native worker startup refusal without offering an automatic retry', () => {
+  const error = { code: 'worker_start_exhausted',
+    message: 'Review the project worker startup log, then use Restart project to retry.',
+    retryable: false, query_submitted: false };
+  const reply = ok({ error });
+  reply.envelope.result.result.isError = true;
+  assert.deepEqual(indexStatusView(reply), {
+    readiness: 'unavailable', reason: 'worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.',
+    files: null, semanticState: null, semantic: null, retryable: false,
+  });
+});
+
 test('a published, idle index with complete semantic coverage is ready', () => {
   assert.deepEqual(indexStatusView(ok(published)), {
     readiness: 'ready', reason: null, files: 1441, semanticState: 'ready',
