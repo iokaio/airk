@@ -161,7 +161,7 @@ fn split_runtime_predecessor_observation_uses_the_explicit_approved_version() ->
 #[test]
 fn failed_engine_identity_verification_can_recover_without_restart() -> Result<()> {
     let cache = std::sync::Mutex::new(None);
-    let first = super::verified_engine_identity(&cache, || {
+    let first = cached_digest(&cache, || {
         Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into())
     })
     .unwrap_err();
@@ -170,13 +170,63 @@ fn failed_engine_identity_verification_can_recover_without_restart() -> Result<(
         std::io::ErrorKind::PermissionDenied
     );
     let expected = airk_core::identity::Sha256Digest::from_bytes([19; 32]);
+    assert_eq!(cached_digest(&cache, || Ok(expected))?, expected);
     assert_eq!(
-        super::verified_engine_identity(&cache, || Ok(expected))?,
+        cached_digest(&cache, || panic!("reverified a settled identity"))?,
         expected
     );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn running_image_hash_recovers_after_a_sharing_denial() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (_owner, main, _cli, receipt) = split_fixture()?;
+    let expected = serde_json::from_str::<RuntimePair>(&receipt)?.airk_sha256;
+    let cache = Mutex::new(None);
+    let deny_read_sharing = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&main)?;
+    let denied = running_image_sha256(&cache, || Ok(main.clone())).unwrap_err();
     assert_eq!(
-        super::verified_engine_identity(&cache, || panic!("reverified a settled identity"))?,
+        denied.to_string(),
+        "running executable identity is unavailable"
+    );
+    assert_eq!(
+        denied
+            .downcast_ref::<std::io::Error>()
+            .unwrap()
+            .raw_os_error(),
+        Some(32)
+    );
+    drop(deny_read_sharing);
+
+    assert_eq!(running_image_sha256(&cache, || Ok(main))?, expected);
+    assert_eq!(
+        running_image_sha256(&cache, || panic!("rehashed a settled running image"))?,
         expected
     );
+    Ok(())
+}
+
+#[test]
+fn mismatched_running_image_leaves_the_engine_identity_unverified() -> Result<()> {
+    let (_owner, main, _cli, _receipt) = split_fixture()?;
+    let manifest = payload_root(&main)?.join("airk-runtime.json");
+    fs::write(&main, b"mismatched inert service image")?;
+    let running_image = Mutex::new(None);
+    let engine = Mutex::new(None);
+    for _ in 0..2 {
+        let failure = cached_digest(&engine, || {
+            let digest = running_image_sha256(&running_image, || Ok(main.clone()))?;
+            engine_identity_from_receipt(&main, &manifest, digest)
+        })
+        .unwrap_err();
+        assert_eq!(failure.to_string(), "engine pair identity mismatch");
+        assert!(engine.lock().unwrap().is_none());
+    }
     Ok(())
 }

@@ -11588,3 +11588,26 @@ check-repo, Rust formatting, whitespace and boundary checks passed.
 Exact commands, elapsed times, Cargo timings and test reports are in the
 private receipts directory. The corrected source inventory records the
 Rust inputs and companion hashes.
+
+#### Running-image hash review follow-up, 9 December 2026
+
+The retirement review found that the running-image hash still cached the
+first I/O error and discarded its typed cause. The image hash and maintenance
+identity now share a cache that stores successful digests. A temporary
+failure retains its cause and permits a new attempt on the next call.
+The installed-pair comparison continues to refuse a mismatched digest.
+
+An inert Windows image opened without sharing produced error 32 through
+the hash helper. After the handle closed, the same cache hashed the image
+and reused its digest. A second test held the running-image hash constant
+across two verification attempts and confirmed that a crossed image never
+entered the verified engine cache.
+
+The scoped Windows run passed 2,104 tests with 155 skipped. It included
+Host, Catalog Control, Installer, Service, Supervisor, Inference, Frontend,
+CLI unit tests and the Records transfer and retirement journey. All-target,
+all-feature Clippy passed and Cargo reported an unused `ring` dependency
+in the unchanged Inference manifest. Check-repo, formatting and whitespace
+passed. The verified TYAI\tdotn account and default owner ending in 1002 used
+the warm target, eight Cargo jobs and isolated fixtures. Exact commands,
+timings, source hashes and JUnit evidence are under `temp/running-image-hash/`.

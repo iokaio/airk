@@ -36,9 +36,10 @@ kind only; it is not artifact authentication or byte qualification.
 schema 3 additionally verifies the actual CLI at the Core-owned payload path.
 `engine_identity_at_version` retains its explicitly approved predecessor
 version behavior and binds the actual service hash; for schema 3 it also
-verifies the actual CLI. The running service caches its verified maintenance
-identity and retries failed verification on a later request. The failure
-retains the underlying cause. Maintenance identity retains domain
+verifies the actual CLI. The running service caches the first successful
+running-image hash and the verified maintenance identity. A later request
+retries failed hashing or verification. Each failure retains its underlying
+cause. Maintenance identity retains domain
 `airk-maintenance-engine/1.4` and frames canonical complete metadata. Changing
 schema-3 CLI, declared I1/I2 or Admin inventory changes that identity; schema
 1/2 identities keep their original exact encoding. The metadata's Admin digest

@@ -26,48 +26,46 @@ mod predecessor_tests;
 #[cfg(test)]
 mod split_tests;
 
-/// Bind a maintenance preview to executable behavior and the paired helper's
-/// expected identity. Missing/broken inference remains a separate availability
-/// observation; this function never loads a model or starts a helper.
-/// Hash this running image once. Health and brokerage use the same startup
-/// identity, so a cold broker does not rehash a large executable on its thread.
+/// Health and brokerage share the first successful hash of the running image.
 pub fn current_executable_sha256() -> Result<String> {
-    static DIGEST: std::sync::OnceLock<std::result::Result<String, String>> =
-        std::sync::OnceLock::new();
-    DIGEST
-        .get_or_init(|| {
-            digest_file(&std::env::current_exe().map_err(|error| error.to_string())?)
-                .map_err(|error| error.to_string())
-        })
-        .as_ref()
-        .cloned()
-        .map_err(|_| anyhow::anyhow!("running executable identity is unavailable"))
+    static DIGEST: Mutex<Option<String>> = Mutex::new(None);
+    running_image_sha256(&DIGEST, std::env::current_exe)
 }
 
+fn running_image_sha256(
+    cache: &Mutex<Option<String>>,
+    executable: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> Result<String> {
+    cached_digest(cache, || digest_file(&executable()?))
+        .context("running executable identity is unavailable")
+}
+
+/// Bind a maintenance preview to the executable and its declared runtime pair.
 pub fn engine_identity() -> Result<Sha256Digest> {
     static ID: Mutex<Option<Sha256Digest>> = Mutex::new(None);
-    verified_engine_identity(&ID, || {
+    cached_digest(&ID, || {
         let main = std::env::current_exe()?.canonicalize()?;
         let digest = current_executable_sha256()?;
         let manifest = payload_root(&main)?.join("airk-runtime.json");
         engine_identity_from_receipt(&main, &manifest, digest)
     })
+    .context("verified runtime identity is unavailable for maintenance")
 }
 
-fn verified_engine_identity(
-    cache: &Mutex<Option<Sha256Digest>>,
-    verify: impl FnOnce() -> Result<Sha256Digest>,
-) -> Result<Sha256Digest> {
+fn cached_digest<T: Clone>(
+    cache: &Mutex<Option<T>>,
+    verify: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     // Verification leaves the cache untouched until a digest is available.
     let mut cache = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(identity) = *cache {
-        return Ok(identity);
+    if let Some(digest) = cache.as_ref() {
+        return Ok(digest.clone());
     }
-    let identity = verify().context("verified runtime identity is unavailable for maintenance")?;
-    *cache = Some(identity);
-    Ok(identity)
+    let digest = verify()?;
+    *cache = Some(digest.clone());
+    Ok(digest)
 }
 
 /// Installer observation using the same identity as the running candidate.
