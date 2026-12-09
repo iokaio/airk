@@ -387,8 +387,10 @@ Decision 70 permits a terminal to report a closed connection class on W2. The wi
 
 [Decision 91](../../../../docs/campaigns/workbench-v2/decisions.md) puts the
 live service registry in WAL mode on a fixed local volume. The native lease
-owner settles an existing WAL before lifecycle and catalog admission. A new
-or DELETE-mode registry switches after any first-start Genesis and before
+owner settles an existing WAL before lifecycle and catalog admission.
+Startup reads the saved explicit Stop through the read-only registry after
+recovery and any lifecycle admission. A new or DELETE-mode registry switches
+after any first-start Genesis and before
 catalog supervision or worker admission. Startup surfaces typed filesystem
 refusals and records the error chain in owner-private diagnostics. Read
 deadlines and request retry rules continue to apply to recovery contention.

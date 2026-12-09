@@ -20,7 +20,7 @@ use airk_core::{
     service_lifecycle::{LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest},
 };
 use airk_store::service::registry::ServiceRegistry;
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use std::path::Path;
 
 const REGISTRY: &str = "service-1.4.sqlite3";
@@ -99,6 +99,25 @@ pub(super) fn admit_start(root: &Path, mode: StartMode) -> Result<()> {
         }
         Ok(())
     })
+}
+
+/// Honor the saved Stop after startup recovery and lifecycle admission.
+pub(super) fn require_saved_start(root: &Path) -> Result<()> {
+    if root.join(REGISTRY).try_exists()? {
+        match ServiceRegistry::open_saved(root)
+            .and_then(|registry| registry.service_explicitly_stopped())
+        {
+            Ok(stopped) => ensure!(!stopped, "service_explicitly_stopped"),
+            Err(error)
+                if error.is::<airk_store::service::registry::catalog::AdmissionPending>() =>
+            {
+                return Err(error);
+            }
+            // Other damaged or unavailable registries retain the diagnostic path.
+            Err(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// M20 (U80): abandon a stuck record. A terminal record answers unchanged,

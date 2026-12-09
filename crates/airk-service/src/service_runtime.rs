@@ -1577,22 +1577,7 @@ async fn serve_with_admission(
     if let Some(mode) = admission {
         lifecycle::admit_start(root, mode)?;
     }
-    if root.join("service-1.4.sqlite3").try_exists()? {
-        match airk_store::service::registry::ServiceRegistry::open(root, new_instance_id()?) {
-            Ok(registry) => ensure!(
-                !registry.service_explicitly_stopped()?,
-                "service_explicitly_stopped"
-            ),
-            Err(error)
-                if error.is::<airk_store::service::registry::catalog::AdmissionPending>() =>
-            {
-                return Err(error);
-            }
-            // Preserve the existing diagnostic control path for other damaged or
-            // unavailable registries. Pending upgrades must start no supervisors.
-            Err(_) => {}
-        }
-    }
+    lifecycle::require_saved_start(root)?;
     let ownership = Arc::new(lease);
     let (log, log_guard) = startup.start();
     let result = run_resident(

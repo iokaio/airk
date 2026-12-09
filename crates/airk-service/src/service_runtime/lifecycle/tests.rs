@@ -114,3 +114,37 @@ fn abandon_marks_a_stuck_record_and_refuses_this_instances_drain() -> Result<()>
     assert_eq!(failure_code(&unknown), "lifecycle_request_unknown");
     Ok(())
 }
+
+#[test]
+fn startup_honors_saved_stop_without_taking_the_registry_initialization_lock() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let lease = airk_store::service::ServiceLease::acquire(root)?;
+    let namespace = Incarnation::from_bytes([19; 16]);
+    drop(ServiceRegistry::open_for_service(&lease, namespace)?);
+    let db = root.join(REGISTRY);
+    let wal = root.join("service-1.4.sqlite3-wal");
+    let initialization = root.join("service-1.4.initialize.lock");
+    std::fs::remove_file(&initialization)?;
+
+    require_saved_start(root)?;
+    assert!(!initialization.try_exists()?);
+
+    let writer = rusqlite::Connection::open(&db)?;
+    writer.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )?;
+    writer.execute(
+        "UPDATE service_lifecycle_state SET stopped=1 WHERE id=1",
+        [],
+    )?;
+    drop(writer);
+    ServiceRegistry::recover_wal_after_stop(&lease)?;
+    let before = (std::fs::read(&db)?, std::fs::read(&wal)?);
+    let error = require_saved_start(root).expect_err("startup ignored a saved Stop");
+    assert_eq!(error.to_string(), "service_explicitly_stopped");
+    assert!(!initialization.try_exists()?);
+    assert_eq!((std::fs::read(&db)?, std::fs::read(&wal)?), before);
+    Ok(())
+}
