@@ -10878,3 +10878,20 @@ The original `airk-cli::combined_reads` case `actual_helper_outage_keeps_fresh_s
 The original `airk-cli::combined_reads` case `combined_reads::management_evidence::management_evidence_reads_the_same_owned_i4_publication` reported `Error: airk_status editor I2 differs at /chunks: field present on only one side`. Neither parent batch nor the candidate comparison reproduced that exact difference. The passing parent and candidate captures show two scoped refusals and one complete whole-index reply across all four transports. The parent run still demonstrates a separate failure in the same parity case. The source-ancestor-loss receipt confirms the Window refusal followed the restart the test deliberately performs. The SQLite lock remained a failure. These results leave handoff blocked.
 
 The retained logs and JUnit files are in `temp/service-exit-validation/` with stems `base-f95927ae0-recovery`, `base-f95927ae0-repeat` and `head-5e6ede35c-comparison`. The three JUnit SHA-256 digests are `79d969e5952ee248ff27c01ebecec7a5cd17db04b6199e42ece6589a7c32cf9`, `757e672c0b649be0f4c2ddfc63192b75568c97c189a67d372435ba6ec7c8c3b7` and `572236fbe9303a42eca67db2daec9dc6110dc3e362c9a3175510292b4f3567ec`.
+
+### Exit records after the registry contention fix
+
+The clean and fatal terminal markers and the startup recovery entry all use the existing `logs-1.4` JSONL ring. The writer appends and syncs records under the ring's own `writer.lock`. Its log-location and owner checks read filesystem metadata and JSON receipts. Startup recovery reads the preceding ring tail and finishes before the runtime registry open, source and project supervisor startup, and HTTP maintenance. The startup admission and clean drain lifecycle calls release their SQLite handles before the log appends. The retained single-instance lease is the separate `instance-1.4.lock` file. Exit diagnostics add no registry or lifecycle SQLite statements or lock hold time.
+
+The exit-record commits were rebased onto registry fix `215743fafc993d398156fe00b5c84887e0dfec7b`, which passed 6,099 native cases with 97 skipped. The conflict resolution preserves the registry fix's ordering. The runtime authenticates and records the catalog owner before starting supervisors and hands that same connection to the metadata actor after supervisor setup. The diagnostic ring finishes its startup work before that connection opens. The tested rebased head is `ce4ec55b3ad6ccb655e2b8f1d4f5ec753efda930`.
+
+Both comparison batches reused the original 82-test selector and command in the same target, with the `ci` profile, eight build jobs, four test threads, zero retries, offline CPU inference, isolated I4 fixtures, and the frozen fixture client and console. Each batch used fresh fixture state. The warmed validation reserved 32 GiB on C: in addition to the 150 GiB floor and 120 GiB allowance for concurrent work.
+
+| Run | Nextest ID | Result | Registry lock failures |
+| --- | --- | --- | --- |
+| 1 | `6e84abe3-40df-4b3b-85e0-6378357e8a0d` | 81 passed, 1 failed, 119 filtered in 509.154 s including build | 0 |
+| 2 | `4024bf1a-3fc6-4c98-96ab-736109d30274` | 82 passed, 119 filtered in 311.235 s including build | 0 |
+
+The helper outage, helper retention, and source-ancestor-loss cases passed in both batches. The only Run 1 failure was `all_native_read_families_keep_complete_results_through_cli_and_mcp`. Its retained native response returned `combined_status_timeout` during observation, while the CLI returned member results. The same case passed in Run 2. The two JUnit receipts are stored as `registry-rebased-match-1-junit.xml` and `registry-rebased-match-2-junit.xml` under `temp/service-exit-validation/`. Their SHA-256 digests are `bd8a20b9064566863977f36fcb3d42404666972ff81a12d17baddbac6ee8504b` and `8a2bef0ccf96405860c15a5853b1fa84474779fb29f3a73a0ccb80473a9d7424`.
+
+The six focused exit regressions also passed on the rebased source, including actual IPC and HTTP failures and forced-exit status parity followed by a clean Stop. Nextest `e290fd94-14a4-40d2-b892-a11a4388dea3` finished in 11.321 s for tests and 45.138 s including build and test discovery.
