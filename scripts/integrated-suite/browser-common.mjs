@@ -53,6 +53,7 @@ export async function poll(check, label, timeout = 30000) {
 export function caseIO(input, receipt) {
   const directory = join(input.run, receipt.id);
   const paths = receipt.evidence;
+  let cliFailures = 0;
   const action = suiteAction => receipt.commands.push(suiteAction);
   const record = async (name, value) => {
     const file = join(directory, name + '.json');
@@ -67,15 +68,17 @@ export function caseIO(input, receipt) {
     return result;
   }
   async function cli(args, { name, negative = false, ...options } = {}) {
-    const result = await run(input.airk, [...args, '--output', 'json'], options);
-    let payload;
+    const cliArgs = [...args, '--output', 'json'];
+    const result = await run(input.airk, cliArgs, options);
+    let payload, parseError;
     try { payload = JSON.parse(result.stdout || result.stderr); }
-    catch {
-      if (name) await record(name, result);
-      throw Error('Installed CLI did not return the expected JSON for ' + args.slice(0, 2).join(' '));
+    catch { parseError = Error('Installed CLI did not return the expected JSON for ' + args.slice(0, 2).join(' ')); }
+    if (name) await record(name, parseError ? result : payload);
+    if (parseError || (!negative && result.code !== 0)) {
+      await record('cli-failure-' + ++cliFailures, {args:cliArgs,...result,payload});
+      if (parseError) throw parseError;
+      assert.equal(result.code, 0, 'Installed CLI refused ' + args.slice(0, 2).join(' ') + ' (' + (payload?.code ?? result.code) + ')');
     }
-    if (name) await record(name, payload);
-    if (!negative || result.code === 0) assert.equal(result.code, 0, 'Installed CLI refused ' + args.slice(0, 2).join(' ') + ' (' + (payload.code ?? result.code) + ')');
     return payload;
   }
   const compare = async (mode, ...files) => {

@@ -4,13 +4,13 @@ import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus, restartedServiceStatus } from './browser-admin.mjs';
-import { body } from './browser-common.mjs';
+import { body, caseIO } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
 import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, readPreviewAttachment, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
 import { browserRecordCases, readOneRowRecordPages } from './browser-records.mjs';
 import records from './records-cases.cjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -174,11 +174,26 @@ test('the browser runner opens the cited publication and recipe fixture and foll
           <pre aria-label="Attachment text">{"items":[{"origin":{"index_id":"${index}"}}]}</pre>
         </details>`);
         const status = restartedServiceStatus(page);
-        await status.waitFor({state:'visible'});
-        await status.evaluate(node => { node.textContent = 'Stop outcome unknown. Check service status. Service restarted. Sign in again.'; });
-        assert.equal(await status.isVisible(), true);
-        await status.evaluate(node => { node.textContent = 'Service restarted. Sign in again.'; });
-        assert.equal(await status.count(), 0);
+        const rendered = page.getByRole('region',{name:'Service lifecycle',exact:true}).getByRole('status');
+        for (const outcome of [
+          'Stop accepted. Service restarted. Sign in again.',
+          'Stop accepted. Service reachable. Sign-in required.',
+          'Stop outcome unknown. Check service status. Service restarted. Sign in again.',
+          'Stop outcome unknown. Check service status. Service reachable. Sign-in required.',
+        ]) {
+          await rendered.evaluate((node,text) => { node.textContent = text; }, outcome);
+          assert.equal(await status.isVisible(), true, outcome);
+        }
+        for (const other of [
+          'Service restarted. Sign in again.',
+          'Stop accepted. The original service still answers.',
+          'Stop accepted. Service unavailable at this address. Start it with airk service start.',
+          'Stop for restart accepted. Service reachable. Sign-in required.',
+          'Stop accepted. Service reachable. Sign-in required. Extra text.',
+        ]) {
+          await rendered.evaluate((node,text) => { node.textContent = text; }, other);
+          assert.equal(await status.count(), 0, other);
+        }
         assert.equal(await page.getByLabel('Attachment text').isVisible(), false);
         const attachment = {items:[{origin:{index_id:index}}]};
         assert.deepEqual(await readPreviewAttachment(page), attachment);
@@ -187,6 +202,74 @@ test('the browser runner opens the cited publication and recipe fixture and foll
     } finally {
       await edge?.close();
       await rm(profile,{recursive:true,force:true});
+    }
+  });
+
+test('5.8 signs in again and checks the replacement instance after either lifecycle outcome',
+  {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
+  async t => {
+    const {openPrivateEdge, privateContext} = await import('./browser-edge.mjs');
+    const {createWindowsProfile} = await import('../../packages/ui/test/browserProfiles.mjs');
+    const profile = await createWindowsProfile();
+    let edge;
+    try {
+      edge = await openPrivateEdge({profile:profile.directory});
+      for (const rejectOldSession of [false,true]) {
+        await t.test(rejectOldSession ? 'replacement rejects the original cookie' : 'health reports a new instance', async () => {
+          const context = await privateContext(edge.browser,origin);
+          try {
+            const page = await context.newPage();
+            const watched = watchPage(page,origin);
+            const records = new Map(), healthSessions = [];
+            let running = false, authenticated = false;
+            await page.route(origin + '/**', async route => {
+              const url = new URL(route.request().url());
+              if (url.pathname === '/admin/enter') {
+                assert.equal(url.href,entry);
+                authenticated = true;
+                return route.fulfill({contentType:'text/html',body:'<h1>Signed in</h1>'});
+              }
+              if (url.pathname === '/admin/api/v1/call/service.health') {
+                healthSessions.push(authenticated);
+                const refused = rejectOldSession && !authenticated;
+                return route.fulfill({status:refused ? 401 : 200, json:refused
+                  ? {schema:'airk-admin/1',ok:false,error:{code:'admin_session_invalid'}}
+                  : {schema:'airk-admin/1',ok:true,result:{observation:{instance:'replacement'}}}});
+              }
+              assert.equal(url.pathname,'/admin/spaces/service/manage/service');
+              return route.fulfill({contentType:'text/html',body:`<h1>Service</h1>
+                <details><summary>Restart or stop AIRK</summary><label>Type stop service <input></label>
+                <button onclick="document.querySelector('[role=status]').textContent='Stop accepted. Service unavailable.'">Stop</button></details>
+                <section aria-label="Service lifecycle"><p role="status"></p></section>`});
+            });
+            await adminCases['5.8']({
+              page, origin, action:() => {}, capture:async () => {}, restore:async action => action(),
+              expectOutage:watched.expectOutage, expectRefusal:watched.expectRefusal,
+              mint:async kind => { assert.equal(kind,'admin'); return {entry}; },
+              record:async (name,value) => records.set(name,value),
+              cli:async args => {
+                if (args[1] === 'health') return {observation:{instance:running ? 'replacement' : 'original'}};
+                assert.deepEqual(args,['service','start']);
+                running = true;
+                await page.evaluate(async () => {
+                  const health = await fetch('/admin/api/v1/call/service.health',{method:'POST'});
+                  document.querySelector('[role=status]').textContent = health.status === 401
+                    ? 'Stop accepted. Service reachable. Sign-in required.'
+                    : 'Stop accepted. Service restarted. Sign in again.';
+                });
+              },
+            });
+            await watched.settle();
+            assert.deepEqual(healthSessions,[false,true]);
+            assert.deepEqual(records.get('recovered-health'),{instance:'replacement'});
+            assert.deepEqual(watched.failed.map(event => event.expected),rejectOldSession ? [true] : []);
+            assert.equal(watched.console.some(event => event.type === 'error' && !event.expected),false);
+          } finally { await context.close(); }
+        });
+      }
+    } finally {
+      await edge?.close();
+      await profile.remove();
     }
   });
 
@@ -235,8 +318,8 @@ test('each exact typed setup conflict explains one response and one console erro
     page.emit('response', {url:()=>origin + path, status:()=>code, text,
       request:()=>({method:()=>method, postDataJSON:()=>({index_id:'idx_fixture'})})});
   }
-  const endDuplicate = data.expectConflict('catalog.index_setup_draft', 'index_name_conflict');
-  const endOccupied = data.expectConflict('catalog.index_setup_draft', 'index_setup_storage_occupied');
+  const endDuplicate = data.expectRefusal('catalog.index_setup_draft', 409, 'index_name_conflict');
+  const endOccupied = data.expectRefusal('catalog.index_setup_draft', 409, 'index_setup_storage_occupied');
   respond(draft, async () => envelope('index_name_conflict_other'));
   let completeDuplicate;
   respond(draft, () => new Promise(resolve => { completeDuplicate = resolve; }));
@@ -262,7 +345,7 @@ test('each exact typed setup conflict explains one response and one console erro
 test('only one matching response can use a declared conflict', async () => {
   const page = new EventEmitter();
   const data = watchPage(page, origin);
-  data.expectConflict('catalog.index_setup_draft', 'index_name_conflict');
+  data.expectRefusal('catalog.index_setup_draft', 409, 'index_name_conflict');
   for (const body of [
     {schema:'other',ok:false,error:{code:'index_name_conflict'}},
     {schema:'airk-admin/1',ok:true,error:{code:'index_name_conflict'}},
@@ -273,6 +356,56 @@ test('only one matching response can use a declared conflict', async () => {
   }
   await data.settle();
   assert.deepEqual(data.failed.map(row => row.expected), [false,false,true,false]);
+});
+
+test('restart admits one exact POST health refusal from the original session only during recovery', async () => {
+  const page = new EventEmitter();
+  const watched = watchPage(page, origin);
+  const health = '/admin/api/v1/call/service.health';
+  function respond({path = health, code = 'admin_session_invalid', method = 'POST', status = 401} = {}) {
+    const url = () => origin + path;
+    if (status === 401) page.emit('console', {type:()=> 'error',location:()=>({url:url()}),
+      text:()=> 'Failed to load resource: the server responded with a status of 401 (Unauthorized)'});
+    page.emit('response', {url, status:()=>status, request:()=>({method:()=>method,isNavigationRequest:()=>false}),
+      text:async()=>JSON.stringify({schema:'airk-admin/1',ok:false,error:{code}})});
+  }
+  respond();
+  const end = watched.expectRefusal('service.health', 401, 'admin_session_invalid');
+  respond({code:'admin_session_required'});
+  respond({path:'/admin/api/v1/call/service.resources'});
+  respond({method:'GET'});
+  respond({status:403});
+  respond();
+  respond();
+  end();
+  respond();
+  await watched.settle();
+  assert.deepEqual(watched.failed.map(row => row.expected), [false,false,false,false,false,true,false,false]);
+  assert.deepEqual(watched.console.map(row => row.expected), [false,false,false,false,true,false,false]);
+});
+
+test('a failing preflight retains the CLI JSON, stderr and exit without replacing named results', async t => {
+  const run = await mkdtemp(join(tmpdir(),'airk-browser-cli-'));
+  t.after(() => rm(run,{recursive:true,force:true}));
+  const receipt = {id:'6.5',evidence:[],commands:[]};
+  const c = caseIO({run, munarium:run, airk:process.execPath}, receipt);
+  await mkdir(c.directory);
+  const payload = {status:'outcome_unknown',code:'registry_response_unknown_retry_with_key'};
+  const program = 'process.stdout.write(' + JSON.stringify(JSON.stringify(payload) + '\n') + ');' +
+    'process.stderr.write("native registry diagnostic\\n");process.exitCode=6';
+  const args = ['-e',program,'--'];
+  await assert.rejects(c.cli(args), /registry_response_unknown_retry_with_key/);
+  await assert.rejects(c.cli(args,{name:'workbench-project-catalog'}), /registry_response_unknown_retry_with_key/);
+  assert.deepEqual(receipt.evidence, ['cli-failure-1.json','workbench-project-catalog.json','cli-failure-2.json']);
+  for (const name of ['cli-failure-1.json','cli-failure-2.json']) {
+    const diagnostic = JSON.parse(await readFile(join(c.directory,name),'utf8'));
+    assert.deepEqual(diagnostic.payload,payload);
+    assert.equal(diagnostic.stdout, JSON.stringify(payload) + '\n');
+    assert.equal(diagnostic.stderr,'native registry diagnostic\n');
+    assert.equal(diagnostic.code,6);
+    assert.deepEqual(diagnostic.args.slice(-2),['--output','json']);
+  }
+  assert.deepEqual(JSON.parse(await readFile(join(c.directory,'workbench-project-catalog.json'),'utf8')),payload);
 });
 
 test('only declared unauthorized navigations are recorded as expected', () => {

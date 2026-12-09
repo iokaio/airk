@@ -13,7 +13,7 @@ const outageErrors = ['net::ERR_CONNECTION_REFUSED', 'net::ERR_CONNECTION_RESET'
 
 export function watchPage(page, origin, expectedDenials = []) {
   const console = [], failed = [], pendingBodies = [];
-  const expectedConflicts = new Set();
+  const expectedRefusals = new Set();
   // Same-origin POST paths a case expects to lose while it deliberately stops
   // the service; empty outside that window.
   let outage = [];
@@ -41,8 +41,8 @@ export function watchPage(page, origin, expectedDenials = []) {
       expected: method === 'GET' && status === 401 && request.isNavigationRequest() && denied(url) };
     failed.push(row);
     const path = URL.parse(url).pathname;
-    const candidates = method === 'POST' && status === 409
-      ? [...expectedConflicts].filter(expected => url === origin + expected.path) : [];
+    const candidates = method === 'POST'
+      ? [...expectedRefusals].filter(expected => status === expected.status && url === origin + expected.path) : [];
     // This request has one public catalog selector. Never save arbitrary POST bodies.
     if (method === 'POST' && path === '/admin/api/v1/call/indexes.status') {
       try { row.index_id = request.postDataJSON()?.index_id; } catch { /* No JSON selector available. */ }
@@ -65,20 +65,22 @@ export function watchPage(page, origin, expectedDenials = []) {
       }
     })());
   });
-  const expectConflict = (operation, code) => {
-    const expectation = { path: '/admin/api/v1/call/' + operation, code, used: false };
-    expectedConflicts.add(expectation);
-    return () => expectedConflicts.delete(expectation);
+  const expectRefusal = (operation, status, code) => {
+    const expectation = { path: '/admin/api/v1/call/' + operation, status, code, used: false };
+    expectedRefusals.add(expectation);
+    return () => expectedRefusals.delete(expectation);
   };
   async function settle() {
     await Promise.all(pendingBodies);
-    // Chromium logs only the URL and HTTP status. Match its 409 messages
-    // to the observed responses for that URL in order, retaining surplus errors.
-    const conflicts = failed.filter(row => row.status === 409);
+    // Chromium logs only the URL and HTTP status. Pair its 401 and 409
+    // messages with observed responses in order, retaining surplus errors.
+    const refusals = failed.filter(row => row.status === 401 || row.status === 409);
     for (const event of console) {
-      if (event.type !== 'error' || event.text !== 'Failed to load resource: the server responded with a status of 409 (Conflict)') continue;
-      const index = conflicts.findIndex(row => row.url === event.location);
-      if (index !== -1) event.expected = conflicts.splice(index, 1)[0].expected;
+      if (event.type !== 'error') continue;
+      const status = /^Failed to load resource: the server responded with a status of (?:(401) \(Unauthorized\)|(409) \(Conflict\))$/.exec(event.text);
+      if (!status) continue;
+      const index = refusals.findIndex(row => row.status === Number(status[1] ?? status[2]) && row.url === event.location);
+      if (index !== -1) event.expected = refusals.splice(index, 1)[0].expected;
     }
   }
   // Declare the exact paths a deliberate stop may disconnect; the returned
@@ -87,7 +89,7 @@ export function watchPage(page, origin, expectedDenials = []) {
     outage = [...paths];
     return () => { outage = []; };
   };
-  return { console, failed, expectOutage, expectConflict, settle };
+  return { console, failed, expectOutage, expectRefusal, settle };
 }
 
 // Run in the document. Measure foreground against the composited background

@@ -107,7 +107,7 @@ async function review(c, name, root, dataRoot, receipt, refusalCode) {
     assert.equal(await storage.inputValue(),dataRoot,'The setup form changed the explicit fixture storage path');
   }
   const operation = 'catalog.index_setup_draft';
-  const stopExpecting = refusalCode ? c.expectConflict(operation, refusalCode) : () => {};
+  const stopExpecting = refusalCode ? c.expectRefusal(operation, 409, refusalCode) : () => {};
   let response, packet;
   try {
     [response] = await Promise.all([
@@ -265,7 +265,7 @@ export async function withOwnedFixture(c, exercise) {
 
 export function restartedServiceStatus(page) {
   return page.getByRole('region', {name: 'Service lifecycle', exact: true}).getByRole('status')
-    .filter({hasText: /^Stop (?:accepted\.|outcome unknown\. Check service status\.) Service restarted\. Sign in again\.$/});
+    .filter({hasText: /^Stop (?:accepted\.|outcome unknown\. Check service status\.) (?:Service restarted\. Sign in again\.|Service reachable\. Sign-in required\.)$/});
 }
 
 export const adminCases = {
@@ -435,30 +435,36 @@ export const adminCases = {
   '5.8': async c => {
     await open(c, 'service');
     const old = (await c.cli(['service', 'health'], {name:'before'})).observation.instance;
-    let stopRequested = false;
-    // Stopping drops the Stop reply and the page's health polls until the
-    // replacement instance listens; nothing else may fail.
+    assert.ok(old, 'The original service health omitted its instance');
+    let running, stopRequested = false;
+    // The replacement can reject the original cookie on its first health poll.
     const outageEnded = c.expectOutage(['/admin/api/v1/call/service.stop', '/admin/api/v1/call/service.health']);
+    const endOldSessionRefusal = c.expectRefusal('service.health', 401, 'admin_session_invalid');
     try {
-      const actions = c.page.getByText('Restart or stop AIRK', {exact:true});
-      if (await actions.isVisible()) {
-        await actions.click();
-        await c.page.getByLabel(/type.*stop service/i).fill('stop service');
-        stopRequested = true;
-        await button(c.page, 'Stop').click();
-      } else {
-        stopRequested = true;
-        await c.cli(['service', 'stop'], {name:'stop'});
+      try {
+        const actions = c.page.getByText('Restart or stop AIRK', {exact:true});
+        if (await actions.isVisible()) {
+          await actions.click();
+          await c.page.getByLabel(/type.*stop service/i).fill('stop service');
+          stopRequested = true;
+          await button(c.page, 'Stop').click();
+        } else {
+          stopRequested = true;
+          await c.cli(['service', 'stop'], {name:'stop'});
+        }
+        await show(c.page, /service (?:is |has )?stopped|session ended|service unavailable/i);
+        await c.capture('stopped', {layouts:false});
+      } finally {
+        if (stopRequested) await c.restore(() => c.cli(['service', 'start'], {name:'start'}));
       }
-      await show(c.page, /service (?:is |has )?stopped|session ended|service unavailable/i);
-      await c.capture('stopped', {layouts:false});
+      running = (await c.cli(['service', 'health'], {name:'after'})).observation;
+      outageEnded();
+      assert.ok(running.instance, 'The replacement service health omitted its instance');
+      assert.notEqual(running.instance, old);
+      await restartedServiceStatus(c.page).waitFor({state:'visible'});
     } finally {
-      if (stopRequested) await c.restore(() => c.cli(['service', 'start'], {name:'start'}));
+      endOldSessionRefusal();
     }
-    const running = (await c.cli(['service', 'health'], {name:'after'})).observation;
-    outageEnded();
-    assert.notEqual(running.instance, old);
-    await restartedServiceStatus(c.page).waitFor({state:'visible'});
     await c.capture('restart-requires-sign-in');
     const ticket = await c.mint('admin');
     await navigateEntry(c.page,ticket.entry,c.origin);

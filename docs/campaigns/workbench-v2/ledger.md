@@ -10825,3 +10825,8 @@ and editor qualification remain separate.
 
 The command and timing receipts are in the worktree's
 `temp/receipts/records-followup-*.log` and `temp/cargo-target/cargo-timings`.
+### 8 December 2026 · Installed gate runner corrections for 1.8.225
+
+Case 5.8 now accepts the two Admin lifecycle states that require sign-in, `restarted` and `sign_in`. During recovery the monitor accepts one HTTP 401 `admin_session_invalid` reply to POST `service.health` under the old session. The case redeems a fresh entry and verifies authenticated health against the replacement instance. Case 6.5 lost the CLI diagnostic when the project catalog command exited 6. Unexpected browser runner CLI failures now keep parsed JSON when available, stdout, stderr and exit status in the case receipt folder.
+
+The branch `fix/gate-runner-1825` starts at `f95927ae0204c1a4c9de1f981f4e64c80dc53cb0`. The verified Windows account `TYAI\tdotn` matched token, default owner and interactive Explorer SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. With `AIRK_TEST_BROWSER_FIXTURES=1`, `node --test scripts/integrated-suite/browser-suite.test.mjs` passed 24 tests, including fresh sign-in and authenticated health for both recovery paths. The provisioned console Python passed 24 tests under `-B -m unittest discover -s scripts/integrated-suite -p 'test_*.py' -v`. The private validation receipts are under `temp/gate-runner-1825-validation/`. Installed qualification remains pending.

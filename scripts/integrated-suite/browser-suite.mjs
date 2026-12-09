@@ -90,7 +90,7 @@ async function runCase(id, fixture) {
   };
   c.captureOn = (page,name,options) => monitors.get(page).capture(name,options);
   c.expectOutage = paths => watchers.get(c.page).expectOutage(paths);
-  c.expectConflict = (operation,code) => watchers.get(c.page).expectConflict(operation,code);
+  c.expectRefusal = (operation,status,code) => watchers.get(c.page).expectRefusal(operation,status,code);
   c.capture = (name,options) => c.captureOn(c.page,name,options);
   c.mint = async (kind, project) => {
     let runtimeDir;
@@ -129,7 +129,7 @@ async function runCase(id, fixture) {
         const needsHelper = id === '6.5' || id === '6.8';
         let project;
         if (projectRead) {
-          const projects = await c.cli(['library','list','--kind','projects','--all']);
+          const projects = await c.cli(['library','list','--kind','projects','--all'], {name:'workbench-project-catalog'});
           project = catalogRows(projects,'project').find(row => row.name === 'munarium')?.id;
           if (!project) throw new MissingInput('The installed catalog has no munarium index set');
         }
