@@ -11644,3 +11644,34 @@ Receipts are under `temp/management-reconnect/`.
 | `npm run check --prefix packages/admin` | 4 embedded assets match, 4.68 s |
 | `python scripts/dev/check-workbench-help.py --check` | 362 mappings, 4 existing pending areas, 0 errors |
 | `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check` | Passed |
+### 9 December 2026 · Browser release screenshots on 1.8.227
+
+The screenshot runner used the shared `visit` helper on the fixture
+project overview. That helper waits for an `h1`, while the project
+overview renders the fixture name as an `h2` inside the **Project
+coverage** region. The screenshot runner now opens the exact expected
+routes and waits for the loaded region and exact fixture title. The
+runner uses the browser's AIRK appearance in light mode and retains
+private page text and DOM on a failed capture.
+
+The same installed 1.8.227 instance, `9faf8eff873ff1fd86d130c45958796f`,
+captured both web views and the two other surfaces through the normal
+screenshot runner. The two 1440 × 900 web images passed the release PNG
+size and copy digest checks. Admin was 25,969 bytes with SHA-256
+`5ee9ddee2d7aa8a8d8cf762bdf6d9928e9446f62b98e3ca233b38bc6c615e73a`.
+Workbench was 168,486 bytes with SHA-256
+`cf078ff68634921c9ced892f2acb3cb7b763e8babf0a13326b00ba7ea530fd6f`.
+The fixture `idx_6843483b3d148c906ac411a8e96dc944` retired. The private
+output is `temp/release-screenshots-web/installed-output/` in this
+worktree. The native receipt is in the fresh run directory
+`D:/code/Github/airk/temp/release-screenshots-web-1827-worker/`.
+
+The worktree started at `d54af98a43a9f48f68e6dac20227593961ac1f28`
+on `fix/release-screenshots-web`. Windows ran as `TYAI\tdotn` with
+matching token, default owner and interactive Explorer SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was
+unavailable. Node 24.15.0 passed 27 browser tests with private Edge,
+including the bundled Admin overview and the typed failure with
+retained evidence. The release and downloads Python suites passed 62
+tests. Repository and whitespace checks passed. Validation receipts are
+under `temp/release-screenshots-web/`.

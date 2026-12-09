@@ -120,7 +120,8 @@ def main():
         common = {"airk": str(args.airk.resolve()), "fixtureRoot": str(fixture.fixture), "index": index,
                   "project": project, "query": QUERY, "forbidden": str(forbidden), "staging": str(staging)}
         web = directory / "web-input.json"
-        web.write_text(json.dumps({**common, "signInAirk": str(args.sign_in_airk.resolve(strict=True)),
+        web.write_text(json.dumps({**common, "projectName": fixture.fixture_name,
+                                   "signInAirk": str(args.sign_in_airk.resolve(strict=True)),
                                    "profile": str(directory / "edge-profile")}), encoding="utf-8")
         (directory / "edge-profile").mkdir()
         steps = [
