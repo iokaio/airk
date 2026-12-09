@@ -242,6 +242,7 @@ COPY packages/ui/src/pilotPresentation.ts ./packages/ui/src/pilotPresentation.ts
 COPY packages/ui/src/pilotProjection.ts ./packages/ui/src/pilotProjection.ts
 COPY packages/vscode/src/generated/i2.ts ./packages/vscode/src/generated/i2.ts
 COPY packages/vscode/src/uiPilotContract.ts ./packages/vscode/src/uiPilotContract.ts
+COPY packages/vscode/src/serviceLifecycle.ts ./packages/vscode/src/serviceLifecycle.ts
 COPY packages/contracts-gen/i3.schema.json ./packages/contracts-gen/i3.schema.json
 COPY packages/vscode/src/generated/i2.schema.json ./packages/vscode/src/generated/i2.schema.json
 COPY scripts/check-container.py ./scripts/check-container.py

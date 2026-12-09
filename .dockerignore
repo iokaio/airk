@@ -270,6 +270,7 @@ packages/vscode/src/test/fixtures/**
 !packages/vscode/src/generated/i2.ts
 !packages/vscode/src/test/fixtures/httpAuthorityDigest.json
 !packages/vscode/src/uiPilotContract.ts
+!packages/vscode/src/serviceLifecycle.ts
 !rust-toolchain.toml
 !scripts/build-admin-assets.py
 !scripts/build-service-container.py
