@@ -185,7 +185,7 @@ pub(super) fn validate(
     Ok(path)
 }
 
-pub(super) fn integrity(connection: &Connection) -> Result<()> {
+pub(in crate::service::registry) fn integrity(connection: &Connection) -> Result<()> {
     let check: String = connection.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
     ensure!(check == "ok", "registry integrity check failed");
     let foreign: bool = connection.query_row(
@@ -302,6 +302,38 @@ pub(super) fn legacy_data_digest(connection: &Connection) -> Result<Sha256Digest
 
 /// Returns false only for an existing unclaimed slot; preserve it, reserve another
 /// bounded slot and record the abandoned attempt instead of deleting unknown data.
+/// Copy one pinned committed image, including pages that are still in WAL.
+pub(in crate::service::registry) fn copy_snapshot(
+    source: &Connection,
+    destination: &mut Connection,
+) -> Result<()> {
+    let _snapshot = source
+        .is_autocommit()
+        .then(|| source.unchecked_transaction())
+        .transpose()?;
+    source.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    {
+        let backup = Backup::new(source, destination)?;
+        loop {
+            ensure!(
+                Instant::now() < deadline,
+                "catalog backup deadline exceeded; owned destination preserved"
+            );
+            match backup.step(64)? {
+                StepResult::Done => break,
+                StepResult::More => {}
+                StepResult::Busy | StepResult::Locked => {
+                    anyhow::bail!("catalog backup is busy; resume the owned operation")
+                }
+                _ => anyhow::bail!("unsupported SQLite backup outcome"),
+            }
+        }
+    }
+    destination.execute_batch("PRAGMA journal_mode=DELETE;")?;
+    Ok(())
+}
+
 pub(super) fn capture(
     root: &Path,
     upgrade: Incarnation,
@@ -373,25 +405,7 @@ pub(super) fn capture(
     let mut destination = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     destination.busy_timeout(Duration::from_millis(100))?;
     destination.execute_batch("PRAGMA page_size=4096; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA max_page_count=8192;")?;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    {
-        let backup = Backup::new(source, &mut destination)?;
-        loop {
-            ensure!(
-                Instant::now() < deadline,
-                "catalog backup deadline exceeded; owned destination preserved"
-            );
-            match backup.step(64)? {
-                StepResult::Done => break,
-                StepResult::More => {}
-                StepResult::Busy | StepResult::Locked => {
-                    anyhow::bail!("catalog backup is busy; resume the owned operation")
-                }
-                _ => anyhow::bail!("unsupported SQLite backup outcome"),
-            }
-        }
-    }
-    destination.execute_batch("PRAGMA journal_mode=DELETE;")?;
+    copy_snapshot(source, &mut destination)?;
     super::validate_shape(&destination, 11)?;
     integrity(&destination)?;
     ensure!(

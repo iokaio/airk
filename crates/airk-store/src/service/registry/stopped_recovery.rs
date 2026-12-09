@@ -23,7 +23,10 @@ impl CapturedFile {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NOFOLLOW);
         }
-        let file = options.open(&path)?;
+        let file = options
+            .open(&path)
+            .map_err(|error| live_wal::sharing(error.into()))?;
+        crate::private_storage::require_file_owner(&file)?;
         let metadata = file.metadata()?;
         ensure!(
             metadata.is_file() && metadata.len() <= limit,
@@ -98,6 +101,72 @@ fn file_identity(file: &fs::File) -> Result<(u64, u64)> {
 }
 
 impl ServiceRegistry {
+    /// Before any startup reader, settle committed WAL and validate the complete
+    /// state. The ServiceLease excludes an earlier AIRK service throughout.
+    pub fn recover_wal_after_stop(lease: &super::super::ServiceLease) -> Result<()> {
+        let root = lease.root();
+        let path = root.join(live_wal::DATABASE);
+        if path.try_exists()? && live_wal::mode(&path)? == live_wal::Mode::Wal {
+            Self::recover_wal(root, retained_namespace(root)?)?;
+        }
+        Ok(())
+    }
+
+    fn recover_wal(root: &Path, namespace: Incarnation) -> Result<()> {
+        let mode = live_wal::Mode::Wal;
+        live_wal::inspect(root, mode, true, true)?;
+        let mut database = CapturedFile::open(root.join(live_wal::DATABASE), MAX_DATABASE_BYTES)?;
+        let mut log = CapturedFile::open(root.join(live_wal::LOG), live_wal::MAX_LOG_BYTES)?;
+        catalog::wal::validate_stopped_log(&log.bytes)?;
+        let preview = tempfile::Builder::new()
+            .prefix(".registry-wal-preview-")
+            .tempdir_in(root)?;
+        let probe = preview.path().join(live_wal::DATABASE);
+        fs::write(&probe, &database.bytes)?;
+        fs::write(preview.path().join(live_wal::LOG), &log.bytes)?;
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
+        let write = Some(ExistingWrite::StoppedRecovery(namespace));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let _busy = scope::busy_scope(Some(deadline), None);
+        let connection = live_wal::open(&probe, flags, mode)?;
+        let registry = Self::validate_existing_connection(
+            root.to_path_buf(),
+            connection,
+            namespace,
+            write,
+            Some(deadline),
+        )?;
+        registry
+            .connection
+            .progress_handler(1024, Some(move || std::time::Instant::now() >= deadline))?;
+        catalog::backup::integrity(&registry.connection)?;
+        drop(registry);
+        database.unchanged()?;
+        log.unchanged()?;
+        ensure!(
+            retained_namespace(root)? == namespace,
+            "stopped registry owner changed during WAL preview"
+        );
+        let connection = live_wal::open(&database.path, flags, mode)?;
+        let registry = Self::validate_existing_connection(
+            root.to_path_buf(),
+            connection,
+            namespace,
+            write,
+            Some(deadline),
+        )?;
+        registry
+            .connection
+            .execute_batch("PRAGMA synchronous=FULL;")?;
+        let busy: i64 =
+            registry
+                .connection
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        ensure!(busy == 0, live_wal::RegistryWalRefusal::RecoveryRequired);
+        live_wal::inspect(root, mode, false, false)?;
+        Ok(())
+    }
+
     /// The caller retains process/image exclusion and this exact native lease.
     /// SQLite rollback is previewed on private copies before touching the original.
     /// No write handle, initialization, migration or lifecycle authority escapes.
@@ -110,6 +179,9 @@ impl ServiceRegistry {
             retained_namespace(root)? == expected_namespace,
             "stopped registry recovery namespace changed"
         );
+        if live_wal::mode(&root.join(live_wal::DATABASE))? == live_wal::Mode::Wal {
+            return Self::recover_wal(root, expected_namespace);
+        }
         let journal_path = root.join("service-1.4.sqlite3-journal");
         match fs::symlink_metadata(&journal_path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

@@ -7,7 +7,7 @@ use airk_core::{
     service_console::RecoveryObservation,
 };
 use anyhow::{Result, ensure};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS service_recovery_budget(
@@ -840,9 +840,10 @@ impl ServiceRegistry {
                     .all(|b| b.is_ascii_hexdigit() || b == b':'),
             "invalid semantic setup identity"
         );
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "reconcile_semantic_setup",
+        )?;
         super::jobs::worker_epoch(&tx, &self.root, lease)?;
         let project = lease.identity().0;
         if Self::has_canceled_job(&tx, project)? {
@@ -895,9 +896,10 @@ impl ServiceRegistry {
         now: u64,
     ) -> Result<RecoveryBudget> {
         scope_valid(scope)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "recovery_failed",
+        )?;
         tx.execute("INSERT INTO service_recovery_budget VALUES(?1,?2,1,?3,?4,0) ON CONFLICT(scope) DO UPDATE SET failures=CASE WHEN engine=excluded.engine THEN min(failures+1,3) ELSE 1 END,started_ms=CASE WHEN scope='helper' AND engine<>excluded.engine THEN excluded.started_ms ELSE started_ms END,engine=excluded.engine,next_ms=excluded.next_ms WHERE scope<>'helper' OR suppressed=0",params![scope,engine.to_string(),i64::try_from(now.saturating_add(9000))?,i64::try_from(now)?])?;
         let attempts: u32 = tx.query_row(
             "SELECT failures FROM service_recovery_budget WHERE scope=?1",
@@ -957,9 +959,10 @@ impl ServiceRegistry {
         if !recognized {
             return Ok(false);
         }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "defer_job_failure",
+        )?;
         let epoch = super::jobs::worker_epoch(&tx, &self.root, lease)?;
         let job = super::jobs::record(&tx, id)?;
         ensure!(

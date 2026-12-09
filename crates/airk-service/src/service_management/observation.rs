@@ -109,6 +109,18 @@ impl SavedObservations {
                     );
                     ControlResponse::registry_busy()
                 }
+                Err(error) if error.is::<airk_store::service::registry::RegistryWalRefusal>() => {
+                    let refusal = error
+                        .downcast_ref::<airk_store::service::registry::RegistryWalRefusal>()
+                        .expect("typed WAL refusal");
+                    let _ = airk_host::service_logs::record_service_error(
+                        root,
+                        "registry_observation",
+                        refusal.code(),
+                        &error,
+                    );
+                    failed(refusal.code())
+                }
                 Err(_) => return Some(queued),
             }
         };

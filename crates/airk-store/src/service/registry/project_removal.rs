@@ -222,9 +222,10 @@ impl ServiceRegistry {
                 return Ok(false);
             }
         }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "purge_removed_project_turn",
+        )?;
         ensure!(
             tx.query_row(
                 "SELECT registered=0 AND cleanup_guard=?1 FROM projects WHERE binding=?2",
@@ -242,10 +243,40 @@ impl ServiceRegistry {
         if let Some(uninitialized) = &uninitialized_data {
             uninitialized.revalidate()?;
         }
-        // Child metadata is removed before its FK parents. Other projects/plans remain.
+
+        const DELETE_PAGE: usize = 64;
+        let binding = project.to_string();
+        let mut remaining = DELETE_PAGE;
+        // Use primary keys on both rowid and WITHOUT ROWID tables. Finish each
+        // FK child before its parent. An unfinished page keeps the cleanup guard.
+        for sql in [
+            "DELETE FROM service_plan_jobs WHERE project=?1 AND (plan,step) IN
+                (SELECT plan,step FROM service_plan_jobs WHERE project=?1 ORDER BY plan,step LIMIT ?2)",
+            "DELETE FROM service_plan_items WHERE project=?1 AND plan IN
+                (SELECT plan FROM service_plan_items WHERE project=?1 ORDER BY plan LIMIT ?2)",
+            "DELETE FROM service_events WHERE project=?1 AND seq IN
+                (SELECT seq FROM service_events WHERE project=?1 ORDER BY seq LIMIT ?2)",
+            "DELETE FROM service_jobs WHERE project=?1 AND seq IN
+                (SELECT seq FROM service_jobs WHERE project=?1 AND (?3 IS NULL OR id<>?3)
+                 ORDER BY seq LIMIT ?2)",
+        ] {
+            let deleted = if sql.contains("?3") {
+                tx.execute(
+                    sql,
+                    params![binding, remaining as i64, policy.as_ref().map(|row| row.job.to_string())],
+                )?
+            } else {
+                tx.execute(sql, params![binding, remaining as i64])?
+            };
+            remaining -= deleted;
+            if remaining == 0 {
+                tx.commit()?;
+                return Ok(false);
+            }
+        }
+
+        // Singleton children have at most one row for this exact project.
         for table in [
-            "service_plan_jobs",
-            "service_plan_items",
             "service_progress",
             "service_watch_traversal",
             "service_source_outcomes",
@@ -263,17 +294,6 @@ impl ServiceRegistry {
                 [project.to_string()],
             )?;
         }
-        tx.execute(
-            "DELETE FROM service_jobs WHERE project=?1 AND (?2 IS NULL OR id<>?2)",
-            params![
-                project.to_string(),
-                policy.as_ref().map(|snapshot| snapshot.job.to_string())
-            ],
-        )?;
-        tx.execute(
-            "DELETE FROM service_events WHERE project=?1",
-            [project.to_string()],
-        )?;
         tx.execute(
             "DELETE FROM service_recovery_budget WHERE scope=?1 OR scope=?2 OR scope=?3 OR scope=?4 OR scope=?5",
             params![format!("source:{project}"), format!("work:{project}"), format!("integrity:{project}"), format!("integrity_damage:{project}"), format!("owner_session:{project}")],
@@ -472,6 +492,68 @@ impl RetiredDataAbsence {
 #[cfg(test)]
 mod missing_data_tests {
     use super::*;
+
+    #[test]
+    fn metadata_purge_pages_events_and_publishes_only_after_last_page() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let base = directory.path().canonicalize()?;
+        let root = base.join("control");
+        std::fs::create_dir(&root)?;
+        let namespace = airk_core::identity::Incarnation::from_bytes([73; 16]);
+        let lease = super::super::super::ServiceLease::acquire(&root)?;
+        let mut registry = ServiceRegistry::open_for_service(&lease, namespace)?;
+        let make = |name: &str| -> Result<ProjectRegistration> {
+            ProjectRegistration::new(
+                base.join(format!("{name}-source")).to_str().unwrap().into(),
+                base.join(format!("{name}-data")).to_str().unwrap().into(),
+                name.into(),
+            )
+        };
+        let retired = make("retired")?;
+        let sibling = make("sibling")?;
+        registry.register(&retired)?;
+        registry.register(&sibling)?;
+        let generation = registry.get(retired.binding)?.fencing_generation;
+        assert!(registry.retire_missing_source(retired.binding, generation, 0)?);
+        for _ in 0..70 {
+            registry.connection.execute(
+                "INSERT INTO service_events(observed_ms,project,kind) VALUES(0,?1,'watch_enabled')",
+                [retired.binding.to_string()],
+            )?;
+        }
+        registry.connection.execute(
+            "INSERT INTO service_events(observed_ms,project,kind) VALUES(0,?1,'watch_enabled')",
+            [sibling.binding.to_string()],
+        )?;
+        let count = |registry: &ServiceRegistry, binding: ProjectBinding| -> Result<i64> {
+            Ok(registry.connection.query_row(
+                "SELECT count(*) FROM service_events WHERE project=?1",
+                [binding.to_string()],
+                |row| row.get(0),
+            )?)
+        };
+        let before = count(&registry, retired.binding)?;
+        let sibling_events = |registry: &ServiceRegistry| -> Result<serde_json::Value> {
+            Ok(serde_json::to_value(
+                registry.events(Some(sibling.binding), None, 32)?.events,
+            )?)
+        };
+        let sibling_before = sibling_events(&registry)?;
+        assert!(!registry.purge_removed_project_turn(retired.binding)?);
+        let mut saved = ServiceRegistry::open_saved(&root)?;
+        assert_eq!(count(&saved, retired.binding)?, before - 64);
+        assert!(!saved.project_was_removed(retired.binding)?);
+        let intermediate = saved.list(None, None, 16)?.revision;
+        assert!(registry.purge_removed_project_turn(retired.binding)?);
+        assert!(saved.project_was_removed(retired.binding)?);
+        assert_eq!(saved.list(None, None, 16)?.revision, intermediate + 1);
+        assert_eq!(count(&saved, retired.binding)?, 0);
+        assert_eq!(sibling_events(&saved)?, sibling_before);
+        assert!(registry.purge_removed_project_turn(retired.binding)?);
+        assert_eq!(saved.list(None, None, 16)?.revision, intermediate + 1);
+        Ok(())
+    }
+
     #[test]
     fn missing_data_proof_preserves_reappeared_tree() -> Result<()> {
         let owner = tempfile::tempdir()?;

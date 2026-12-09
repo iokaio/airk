@@ -8,7 +8,7 @@ use airk_core::{
     service::{ProjectRegistration, RequestKey},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 mod fences;
 pub use fences::{
@@ -691,9 +691,10 @@ impl ServiceRegistry {
         Ok(result)
     }
     pub fn catalog_preview(&mut self, request: &CatalogRequest) -> Result<CatalogPreview> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "catalog_preview",
+        )?;
         preview(&tx, request, &self.root)
     }
     /// A retry returns its durable metadata receipt before stale-key/review checks.
@@ -704,9 +705,8 @@ impl ServiceRegistry {
         expected_preview_digest: Sha256Digest,
     ) -> Result<CatalogReceipt> {
         request.validate()?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            crate::service::registry::RegistryWrite::begin(&mut self.connection, "catalog_apply")?;
         ready(&tx)?;
         if let Some(receipt) = saved(&tx, request.caller, &request.key)? {
             ensure!(

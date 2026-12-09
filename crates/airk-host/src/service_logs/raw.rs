@@ -246,6 +246,35 @@ pub fn export_to(root: &Path, output: &mut impl Write) -> Result<u64> {
     Ok(total)
 }
 
+/// Record static site and phase timings after the writer has released SQLite.
+pub fn record_registry_write(
+    root: &Path,
+    timing: airk_store::service::registry::RegistryWriteTiming,
+) -> Result<()> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .min(u64::MAX as u128) as u64;
+    let record = serde_json::to_vec(&serde_json::json!({
+        "schema": 1, "kind": "registry_write", "observed_unix_ms": now,
+        "native_version": env!("CARGO_PKG_VERSION"), "site": timing.site,
+        "acquire_us": timing.acquire.as_micros(), "hold_us": timing.hold.as_micros(),
+        "commit_us": timing.commit.as_micros(), "outcome": timing.outcome,
+    }))?;
+    Sink::named(root, DIRECTORY, OWNER, RECORD_BYTES)?.append_bytes(record)
+}
+
+/// Bind the private timing sink to this synchronous owner turn.
+pub fn with_registry_write_log<T>(root: &Path, action: impl FnOnce() -> T) -> T {
+    let root = root.to_path_buf();
+    airk_store::service::registry::with_registry_write_log(
+        move |timing| {
+            let _ = record_registry_write(&root, timing);
+        },
+        action,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1777,33 +1777,33 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
     let mut retirement_changes =
         crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     let lock = Connection::open(f.control.join("service-1.4.sqlite3"))?;
-    lock.execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;")?;
-    let journal = f.control.join("service-1.4.sqlite3-journal");
-    let mut lock_changes =
-        crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
-    let release = async {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        // A native commit is waiting for the shared reader. Release only
-        // after a writer has made a rollback journal in this private fixture.
-        while !journal.try_exists()? {
-            lock_changes.changed(deadline).await?;
-        }
-        lock.execute_batch("ROLLBACK")?;
-        Ok::<(), anyhow::Error>(())
-    };
-    let (applied, released) = tokio::join!(
-        crate::common::registry::request(
-            &f.control,
-            ControlMethod::CatalogApply {
-                request: retired.request.clone(),
-                preview_digest: retired.preview_digest,
-            },
-        ),
-        release
-    );
-    released?;
+    let mode: String = lock.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    assert_eq!(mode, "wal");
+    lock.execute_batch("BEGIN")?;
+    let before: i64 = lock.query_row(
+        "SELECT revision FROM index_catalog_meta WHERE id=1",
+        [],
+        |row| row.get(0),
+    )?;
+    // The disposable retirement must finish its registry commit while a
+    // different reader pins the already published sibling's catalog snapshot.
+    let applied = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogApply {
+            request: retired.request.clone(),
+            preview_digest: retired.preview_digest,
+        },
+    )
+    .await?;
+    let pinned: i64 = lock.query_row(
+        "SELECT revision FROM index_catalog_meta WHERE id=1",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(pinned, before);
+    lock.execute_batch("ROLLBACK")?;
     drop(lock);
-    let applied = applied?;
+
     if !matches!(applied, ControlResponse::CatalogApplied { .. }) {
         let deadline = Instant::now() + Duration::from_secs(90);
         loop {

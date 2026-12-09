@@ -56,22 +56,44 @@ pub(super) fn observe(path: &Path) -> Result<Option<WalObservation>> {
         metadata.len() <= MAX_WAL_BYTES,
         "registry WAL exceeds upgrade bound"
     );
+    let mut file = fs::File::open(path)?;
+    let observation = inspect(&mut file, metadata.len(), false)?;
+    ensure!(
+        file.metadata()?.len() == metadata.len(),
+        "registry WAL changed during owned validation"
+    );
+    Ok(Some(observation))
+}
+
+/// Stopped live recovery also recognizes a partial final frame left by a
+/// killed writer. Complete current-epoch frames must still verify.
+pub(in crate::service::registry) fn validate_stopped_log(bytes: &[u8]) -> Result<()> {
+    inspect(bytes, bytes.len() as u64, true)?;
+    Ok(())
+}
+
+fn inspect(
+    mut file: impl Read,
+    file_bytes: u64,
+    allow_partial_tail: bool,
+) -> Result<WalObservation> {
     let mut result = WalObservation {
-        file_bytes: metadata.len(),
+        file_bytes,
         valid_frames: 0,
         last_commit_frame: 0,
         committed_pages: 0,
         uncommitted_frames: 0,
         stale_epoch_tail_bytes: 0,
     };
-    if metadata.len() == 0 {
-        return Ok(Some(result));
+    if file_bytes == 0 {
+        return Ok(result);
     }
     ensure!(
-        metadata.len() >= 32 && (metadata.len() - 32).is_multiple_of(FRAME_BYTES as u64),
+        file_bytes >= 32
+            && (allow_partial_tail || (file_bytes - 32).is_multiple_of(FRAME_BYTES as u64)),
         "registry WAL has an incomplete frame; preserve it for explicit recovery"
     );
-    let mut file = fs::File::open(path)?;
+
     let mut header = [0u8; 32];
     file.read_exact(&mut header)?;
     let magic = word(&header[..4]);
@@ -87,7 +109,7 @@ pub(super) fn observe(path: &Path) -> Result<Option<WalObservation>> {
         state == [word(&header[24..28]), word(&header[28..32])],
         "registry WAL header checksum mismatch"
     );
-    let frame_count = (metadata.len() - 32) / FRAME_BYTES as u64;
+    let frame_count = (file_bytes - 32) / FRAME_BYTES as u64;
     let mut frame = [0u8; FRAME_BYTES];
     let mut stale_tail = false;
     for number in 1..=frame_count {
@@ -134,9 +156,5 @@ pub(super) fn observe(path: &Path) -> Result<Option<WalObservation>> {
         }
     }
     result.uncommitted_frames = result.valid_frames - result.last_commit_frame;
-    ensure!(
-        file.metadata()?.len() == metadata.len(),
-        "registry WAL changed during owned validation"
-    );
-    Ok(Some(result))
+    Ok(result)
 }

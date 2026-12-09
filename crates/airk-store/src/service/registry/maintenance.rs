@@ -10,7 +10,7 @@ use airk_core::{
     },
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 const MAX_PLANS: i64 = 4;
 const MAX_MEMBERS: i64 = 1024;
@@ -868,9 +868,10 @@ impl ServiceRegistry {
                 let member = item(&self.connection, id, project)?;
                 if inspection_expired && member.phase == ItemPhase::Unobserved {
                     budget -= 1;
-                    let tx = self
-                        .connection
-                        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    let tx = crate::service::registry::RegistryWrite::begin(
+                        &mut self.connection,
+                        "advance_maintenance_plans",
+                    )?;
                     let mut member = item(&tx, id, project)?;
                     member.phase = ItemPhase::Skipped;
                     member.code = Some("inspection_admission_timeout".into());
@@ -929,9 +930,10 @@ impl ServiceRegistry {
                     }
                 }
             }
-            let tx = self
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let tx = crate::service::registry::RegistryWrite::begin(
+                &mut self.connection,
+                "advance_maintenance_plans",
+            )?;
             finalize_preview(&tx, id, now_ms)?;
             finalize_execution(&tx, id, now_ms)?;
             tx.commit()?;
@@ -946,9 +948,10 @@ impl ServiceRegistry {
         allow_fallback: bool,
         now_ms: u64,
     ) -> Result<MaintenancePlan> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "approve_maintenance_plan",
+        )?;
         let current = plan(&tx, id)?;
         ensure!(current.preview_digest == Some(preview), PlanError::Stale);
         if matches!(current.phase, PlanPhase::Running | PlanPhase::Finished) {
@@ -977,9 +980,10 @@ impl ServiceRegistry {
         paused: bool,
         now_ms: u64,
     ) -> Result<MaintenancePlan> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "pause_maintenance_plan",
+        )?;
         let current = plan(&tx, id)?;
         ensure!(
             !matches!(current.phase, PlanPhase::Canceling | PlanPhase::Finished),
@@ -1045,9 +1049,10 @@ impl ServiceRegistry {
         id: Sha256Digest,
         now_ms: u64,
     ) -> Result<MaintenancePlan> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "cancel_maintenance_plan",
+        )?;
         let current = plan(&tx, id)?;
         if current.phase == PlanPhase::Finished {
             return Ok(current);
@@ -1080,9 +1085,10 @@ impl ServiceRegistry {
     ) -> Result<MaintenancePlan> {
         let request = request.canonical()?;
         let bytes = serde_json::to_vec(&request)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "create_maintenance_plan",
+        )?;
         let accepted:Option<String>=tx.query_row("SELECT plan FROM service_plan_requests WHERE namespace=?1 AND epoch=?2 AND nonce=?3 AND caller=?4",
             params![key.namespace.to_string(),i64::try_from(key.epoch).map_err(|_|PlanError::KeyExpired)?,key.nonce.to_string(),caller.to_string()],|row|row.get(0)).optional()?;
         if let Some(id) = accepted {

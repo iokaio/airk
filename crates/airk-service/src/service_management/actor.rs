@@ -47,7 +47,9 @@ impl Actor {
                             if let Some(entered) = before_first_maintenance.take() {
                                 entered();
                             }
-                            state.maintain(context);
+                            airk_host::service_logs::with_registry_write_log(&context.root, || {
+                                state.maintain(context);
+                            });
                             state
                         }));
                         match turn {
@@ -62,7 +64,9 @@ impl Actor {
             ready(worker.is_ok());
             if worker.is_ok() {
                 self.context.source.changed();
-                self.serve(state, jobs);
+                airk_host::service_logs::with_registry_write_log(&self.context.root, || {
+                    self.serve(state, jobs);
+                });
             }
         });
     }

@@ -67,6 +67,11 @@ impl std::error::Error for Failure {}
 
 pub(super) fn record(log: &airk_host::service_logs::Log, result: Result<()>) -> Result<()> {
     let detail = result.as_ref().err().map(|error| {
+        if let Some(refusal) =
+            error.downcast_ref::<airk_store::service::registry::RegistryWalRefusal>()
+        {
+            return (refusal.code(), refusal.to_string());
+        }
         let (code, message) = error
             .downcast_ref::<Failure>()
             .copied()

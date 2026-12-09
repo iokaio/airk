@@ -620,6 +620,10 @@ pub(super) fn cleanup(
         let _service = ServiceLease::acquire(&plan.old_control)?;
         let _source = SourceWatchLease::acquire(&plan.old_control)?;
         let _embedding = EmbeddingLease::acquire(&plan.old_control)?;
+        airk_store::service::registry::ServiceRegistry::recover_existing_after_stop(
+            &_service,
+            plan.namespace,
+        )?;
         if !plan.endpoints_retired {
             if !crate::local_ipc::retire_endpoint_namespace(_service.root())? {
                 return Ok(observation(&plan));

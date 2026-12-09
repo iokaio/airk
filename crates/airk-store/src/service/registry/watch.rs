@@ -8,7 +8,7 @@ use airk_core::{
     service_watch::{WatchBackend, WatchFailure, WatchObservation, WatchTraversal},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) const TRAVERSAL_SCHEMA: &str = "
     CREATE TABLE service_watch_traversal(
@@ -418,9 +418,10 @@ impl ServiceRegistry {
     /// requirement before any background queue admission takes place.
     pub fn configure_watch(&mut self, project: ProjectBinding, enabled: bool) -> Result<()> {
         self.get(project)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "configure_watch",
+        )?;
         super::catalog::source_change::require_ready_registration(&tx, project)?;
         let registered: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=1)",
@@ -463,9 +464,10 @@ impl ServiceRegistry {
             b"airk-service-watch-roots/1",
             &[lease.binding.as_bytes(), &bytes],
         );
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "record_watch_roots",
+        )?;
         super::jobs::worker_epoch(&tx, &self.root, lease)?;
         let payload: Vec<u8> = tx.query_row(
             "SELECT substr(payload,1,20481) FROM projects WHERE binding=?1",
@@ -514,9 +516,8 @@ impl ServiceRegistry {
         ensure!(sequence > 0, "invalid source event sequence");
         let sequence = i64::try_from(sequence)?;
         let epoch = i64::try_from(configuration_epoch)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            crate::service::registry::RegistryWrite::begin(&mut self.connection, "source_event")?;
         let eligible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM service_watch WHERE project=?1 AND enabled=1 AND configuration_epoch=?2)",params![project.to_string(),epoch],|row|row.get(0))?;
         if !eligible {
             return Ok(false);
@@ -550,9 +551,10 @@ impl ServiceRegistry {
     /// Retain the last known roots for diagnosis without calling them current.
     /// Repeated identical failures do not create an endless reconciliation loop.
     pub fn invalidate_watch_roots(&mut self, lease: &ProjectLease) -> Result<()> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "invalidate_watch_roots",
+        )?;
         super::jobs::worker_epoch(&tx, &self.root, lease)?;
         ensure_row(&tx, lease.binding)?;
         let changed=tx.execute("UPDATE service_watch SET roots_observed=0,native_roots=0,

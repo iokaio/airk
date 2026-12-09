@@ -689,7 +689,7 @@ fn project_log_parity(
     );
     assert_eq!(
         browser.call_in_project(scope.project_id, operation, &read(project))?,
-        (200, Some(expected))
+        (200, Some(expected.clone()))
     );
 
     let (status, outside) = editor.call(operation, &read(other))?;
@@ -701,33 +701,24 @@ fn project_log_parity(
         (status, Some(outside))
     );
 
-    // A held write transaction on this private fixture's rollback journal
-    // forces a real busy read without changing the registration or grant.
+    // A real registry writer owns the WAL write lock throughout these calls.
+    // All four readers must deliver the same previously committed log page.
     let writer = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
-    writer.execute_batch("BEGIN EXCLUSIVE")?;
-    let native = json!({"status":"retry","code":"registry_busy","retry_after_ms":100});
-    assert_eq!(serde_json::to_value(service.request(method()?)?)?, native);
-    let error = json!({
-        "schema":"airk-admin/1","ok":false,"error":{
-            "code":"registry_busy","class":"refused","retryable":true,"retry_after_ms":100,"native":native
-        }
-    });
+    let mode: String = writer.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    assert_eq!(mode, "wal");
+    writer
+        .execute_batch("BEGIN IMMEDIATE; UPDATE service_meta SET revision=revision+1 WHERE id=1")?;
+    assert_eq!(
+        serde_json::to_value(service.request(method()?)?)?,
+        expected_result
+    );
     assert_eq!(
         browser.call_in_project(scope.project_id, operation, &read(project))?,
-        (409, Some(error.clone()))
+        (200, Some(expected.clone()))
     );
-    assert_eq!(editor.call(operation, &read(project))?, (409, error));
-    let (exit, result, error) = cli(control, &command, &Value::Null)?;
-    assert_ne!(exit, 0);
-    assert!(result.is_null());
-    let error = error.context("CLI did not return the native retry envelope")?;
-    assert_eq!(
-        error,
-        json!({
-            "airkctl_error": 1, "class": "refused", "code": "registry_busy",
-            "retryable": true, "retry_after_ms": 100, "message": "registry_busy", "native": native
-        })
-    );
+    assert_eq!(editor.call(operation, &read(project))?, (200, expected));
+    assert_eq!(command_result(control, &command)?, expected_page);
+
     writer.execute_batch("ROLLBACK")?;
     Ok(())
 }

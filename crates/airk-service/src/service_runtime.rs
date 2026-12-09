@@ -1548,6 +1548,21 @@ async fn serve_with_admission(
     let startup =
         airk_host::service_logs::ResidentStart::prepare(lease.root().to_path_buf(), instance);
     airk_host::install_layout::record_control_root(&lease)?;
+    if let Err(error) =
+        airk_store::service::registry::ServiceRegistry::recover_wal_after_stop(&lease)
+    {
+        let code = error
+            .downcast_ref::<airk_store::service::registry::RegistryWalRefusal>()
+            .map_or("registry_wal_recovery_failed", |refusal| refusal.code());
+        let _ = airk_host::service_logs::record_service_error(
+            root,
+            "registry_wal_startup",
+            code,
+            &error,
+        );
+        let (log, _guard) = startup.start();
+        return terminal::record(&log, Err(error));
+    }
     // An installed (admitted) start gives a control root without a catalog its
     // fresh Genesis first: before the lifecycle and stop checks open the
     // registry (Genesis fences ordinary admission until it settles, so an
@@ -1609,8 +1624,8 @@ async fn run_resident(
     let mut legacy_connections = false;
     // Authenticate and record the catalog owner before supervisors can start
     // opening the registry. The metadata actor inherits this same connection.
-    let catalog_at_start = match airk_store::service::registry::ServiceRegistry::open(
-        root, instance,
+    let catalog_at_start = match airk_store::service::registry::ServiceRegistry::open_for_service(
+        ownership, instance,
     ) {
         Ok(mut registry) => {
             match registry.catalog_state()? {
@@ -1658,6 +1673,9 @@ async fn run_resident(
             }
         }
         Err(error) if error.is::<airk_store::service::registry::catalog::AdmissionPending>() => {
+            return Err(error);
+        }
+        Err(error) if error.is::<airk_store::service::registry::RegistryWalRefusal>() => {
             return Err(error);
         }
         Err(_) => None,

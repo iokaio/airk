@@ -688,8 +688,8 @@ impl Drop for BusyScope {
     }
 }
 
-/// SQLite's busy callback for saved registry reads. The registry uses a rollback journal, so a
-/// writer's commit blocks readers. Each callback decides from the absolute deadline and the
+/// SQLite's busy callback covers writer contention and the locks needed during
+/// recovery and journal transition. It decides from the absolute deadline and the
 /// cancellation flag, so a wait never outlives its caller and a later statement never inherits
 /// an earlier statement's duration. Without a deadline a wait lasts at most two seconds.
 pub(super) fn busy(count: i32) -> bool {

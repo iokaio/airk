@@ -382,3 +382,13 @@ same index therefore have separate lease identities and continuations.
 ### Authenticated window renewal diagnostics
 
 Decision 70 permits a terminal to report a closed connection class on W2. The window plane validates the existing window and lease first. The service writer records `ConnectionFailed` with only the enum's wire name. The three classes have independent service-wide rate limits of one report per window TTL. The advisory field has no effect on opening, renewal, grants, authorization or deadlines. The ordinary renewal omits it. The generated schema and wire examples live in [the I1 fixture](../../../../fixtures/split/i1/window_connection.json). Regenerate with the `window_renew_contract` Rust test and `AIRK_WINDOW_RENEW_VECTOR_OUTPUT` pointing to that fixture.
+
+## Registry journal and startup
+
+[Decision 91](../../../../docs/campaigns/workbench-v2/decisions.md) puts the
+live service registry in WAL mode on a fixed local volume. The native lease
+owner settles an existing WAL before lifecycle and catalog admission. A new
+or DELETE-mode registry switches after any first-start Genesis and before
+catalog supervision or worker admission. Startup surfaces typed filesystem
+refusals and records the error chain in owner-private diagnostics. Read
+deadlines and request retry rules continue to apply to recovery contention.

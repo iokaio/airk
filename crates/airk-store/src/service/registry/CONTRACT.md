@@ -52,6 +52,46 @@ reads the resulting count inside the same transaction. The increment
 becomes observable only after commit. A failed transaction leaves the
 previous durable count available for reconciliation.
 
+## Live registry journal
+
+[Decision 91](../../../../../docs/campaigns/workbench-v2/decisions.md) selects WAL
+for 1.9. The service that holds the native control lease prepares owned,
+regular sidecars on a fixed local volume and converts the authenticated
+registry once before starting other writers. A ready WAL registry has its
+database, WAL and shared index in the same private directory. Every normal
+open preserves the mode. Older AIRK cannot read this file set.
+
+Saved opens require the existing owned WAL and shared index. They can pin
+committed pages while another connection holds the write lock or commits.
+They do not create sidecars, change journal mode or checkpoint on close.
+Windows file sharing failures report the underlying OS code privately and
+return registry_wal_sharing_violation with guidance to release the file.
+Recovery and transition may still need locks.
+
+A WAL writer uses FULL synchronization and attempts a passive checkpoint at
+256 frames. The database remains bounded to 8,192 pages of 4 KiB. Spilling is
+disabled, and write admission leaves room for one full database of dirty pages
+within the 64 MiB WAL cap. A maintenance turn attempts a no-wait truncating
+checkpoint under pressure. A reader may hold its snapshot until its ordinary
+deadline. On write pressure the SQLite commit rolls back before publishing a
+receipt. The shared index is bounded to 1 MiB.
+
+The logical checkpoint reads one committed SQLite snapshot. A portable backup
+pins its source through the SQLite Backup API and finishes as one DELETE-mode
+file. Stopped WAL recovery authenticates both retained byte images and checks
+current-epoch frames without relying on the saved shared index. It validates
+the complete recovered schema, ownership, integrity and foreign keys on a
+private copy before SQLite may checkpoint the originals. A partial physical
+last frame can be an interrupted write. A complete damaged frame preserves
+the originals and refuses recovery. The SQLite WAL inspector used for legacy
+predecessor adoption still requires complete frames.
+
+Project purge deletes at most 64 long-table rows per metadata turn after
+physical cleanup. The durable cleanup guard remains held across pages. The
+final turn publishes one removal revision and clears the guard. The private
+owner ring records slow and failed writer acquisitions, lock holds and commits
+in microseconds with the static writer site.
+
 ## Saved registry reads and stopped-owner recovery
 
 For decision 66, `catalog_index_watch_states` observes only the index IDs admitted
@@ -79,10 +119,7 @@ it never initializes, migrates, prunes receipts, mutates lifecycle state, or
 opens source/index content. An absent journal validates through `open_saved`
 without changing database bytes. Missing/foreign inputs refuse.
 
-Busy waits (recorded 30 November 2026, user-approved fix; revised after
-review). The registry keeps its rollback journal (`journal_mode=DELETE`,
-`synchronous=FULL`), so a writer's commit blocks `open_saved` readers. Saved
-reads install one busy handler (`scope::busy`) that decides at every busy
+Saved reads install one busy handler (`scope::busy`) that decides at every busy
 callback from the read's absolute deadline and an optional cancellation flag,
 held per thread by `scope::busy_scope`; a nested scope keeps the earlier
 deadline and the outer flag. The callback rechecks both after its bounded
@@ -275,8 +312,8 @@ read-only operations under one deadline. Store compares SQLite's
 `PRAGMA data_version` on the same query-only connection before and after
 those operations. A concurrent commit makes the result unavailable for
 independent delivery. The service can then use its original serialized
-registry owner. Existing per-operation transactions, rollback journals,
-durable receipt keys and persisted formats retain their contracts.
+registry owner. Per-operation transactions and durable receipt keys retain
+their contracts under the live journal policy.
 
 Opening a current, initialized registry validates the compiled recovery,
 removal and audit tables without rewriting the schema version. The
@@ -291,7 +328,7 @@ write reservation and recheck membership when settling it.
 Integrity observation reads and compares the retained index witness before
 reserving the registry writer. An identical intent skips the write. A changed
 intent is saved only while the exact lease, prior intent and blocked witness
-still match. The rollback journal continues to protect atomic commits. The
-service bounds SQLite busy waits for each management or maintenance turn
+still match. SQLite protects that commit atomically. The service bounds
+SQLite busy waits for each management or maintenance turn
 and inherits the earlier deadline through nested saved opens. Outside a
 bounded turn, the registry uses the two-second per-wait cap.

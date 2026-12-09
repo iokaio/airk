@@ -257,9 +257,10 @@ impl ServiceRegistry {
     ) -> Result<FencePreparation> {
         request.validate()?;
         plan.validate()?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "catalog_prepare_fence",
+        )?;
         ready(&tx)?;
         if let Some(saved) = observation(&tx, request.caller, &request.key)? {
             return match saved {
@@ -462,9 +463,10 @@ impl ServiceRegistry {
         prepared_digest: Sha256Digest,
         confirmations: &[FenceConfirmation],
     ) -> Result<FenceIntent> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "catalog_record_fence_confirmations",
+        )?;
         ready(&tx)?;
         let before = match observation(&tx, caller, key)? {
             Some(FenceObservation::Pending(intent)) => intent,
@@ -511,9 +513,10 @@ impl ServiceRegistry {
         prepared_digest: Sha256Digest,
         confirmations: &[WorkerFenceConfirmation],
     ) -> Result<FenceIntent> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "catalog_record_worker_fence_confirmations",
+        )?;
         ready(&tx)?;
         let before = match observation(&tx, caller, key)? {
             Some(FenceObservation::Pending(intent)) => intent,
@@ -558,9 +561,10 @@ impl ServiceRegistry {
         prepared_digest: Sha256Digest,
     ) -> Result<FencedReceipt> {
         request.validate()?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "catalog_apply_fenced",
+        )?;
         ready(&tx)?;
         let intent = match observation(&tx, request.caller, &request.key)? {
             Some(FenceObservation::Applied(receipt)) => {

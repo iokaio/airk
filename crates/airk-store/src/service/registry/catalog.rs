@@ -192,7 +192,7 @@ pub(super) mod record_pruning;
 
 pub(crate) mod wal;
 
-mod backup;
+pub(super) mod backup;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

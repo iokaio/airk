@@ -488,10 +488,11 @@ fn manifest(
 
 /// The caller holds every canonical Quiescence lease and has stopped the saved
 /// manager. This is a legacy committed-store adapter, not a live graceful drain.
-pub(super) fn capture(root: &Path, intent: &Intent, _guard: &Quiescence) -> Result<()> {
+pub(super) fn capture(root: &Path, intent: &Intent, guard: &Quiescence) -> Result<()> {
     let Some(operation) = &intent.checkpoint else {
         return Ok(());
     };
+    airk_store::service::registry::ServiceRegistry::recover_wal_after_stop(&guard._service)?;
     let mut envelope = read(root)?.context("upgrade journal missing")?;
     binding(&envelope.journal, root, intent)?;
     let path = root.join(name(operation)?);

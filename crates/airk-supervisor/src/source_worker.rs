@@ -266,7 +266,9 @@ pub(crate) fn serve(
                         }
                         let registry = removal_registry.as_mut().expect("opened removal registry");
                         registry.with_busy_deadline(deadline, |registry| {
-                            registry.purge_removed_project_turn(project)
+                            airk_host::service_logs::with_registry_write_log(&init.runtime, || {
+                                registry.purge_removed_project_turn(project)
+                            })
                         })
                     })();
                     let result = match result {

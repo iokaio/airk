@@ -2429,8 +2429,12 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         ensure!(job.id == again.id, "duplicate request repeated work");
         // Lock only the metadata ledger; health must still answer without waiting for SQLite.
         let lock = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
-        lock.execute_batch("BEGIN EXCLUSIVE")?;
-        // Keep the writer held until the list delivers its typed refusal.
+        let mode: String = lock.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        ensure!(mode == "wal", "resident fixture did not enable WAL");
+        lock.execute_batch(
+            "BEGIN IMMEDIATE; UPDATE service_meta SET revision=revision+1 WHERE id=1",
+        )?;
+        // The list must finish while the WAL writer still owns its transaction.
         let blocked = airk_cli::service_runtime::request(
             root,
             Method::Projects {
@@ -2453,10 +2457,9 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         };
         let (blocked, health) = tokio::join!(biased; blocked, health);
         health?;
-        let blocked = serde_json::to_value(blocked?)?;
         ensure!(
-            blocked == serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":100}),
-            "locked ledger did not return typed retry guidance: {blocked}"
+            matches!(blocked?, Response::Projects { .. }),
+            "WAL writer prevented a committed project list"
         );
         lock.execute_batch("ROLLBACK")?;
         ensure!(
@@ -3391,20 +3394,20 @@ fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_an
 #[test]
 fn reviewed_activation_stops_its_private_runtime_on_early_return() -> Result<()> {
     let error = exercise_reviewed_activation_replay(true)
-        .expect_err("RequestEpoch completed under an exclusive registry writer");
-    assert!(reviewed_epoch_wait_expired(&error), "{error:#}");
+        .expect_err("RequestEpoch accepted a stale fixture instance");
+    assert!(reviewed_epoch_instance_refused(&error), "{error:#}");
     Ok(())
 }
 
-fn reviewed_epoch_wait_expired(error: &anyhow::Error) -> bool {
-    error.to_string() == "after Projects readiness: RequestEpoch transport failed"
-        && (error
-            .chain()
-            .any(|cause| cause.to_string() == "baseline check deadline exceeded")
-            || airk_store::service::registry::source_scope_retryable(error))
+fn reviewed_epoch_instance_refused(error: &anyhow::Error) -> bool {
+    error.to_string()
+        == concat!(
+            "after reviewed candidate Projects readiness: unexpected RequestEpoch reply: ",
+            r#"{"status":"failure","code":"service_instance_changed"}"#,
+        )
 }
 
-fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
+fn exercise_reviewed_activation_replay(inject_stale_instance: bool) -> Result<()> {
     use airk_cli::runtime_install::{InstallManifest, Selection, VerificationBasis};
     use airk_core::{
         identity::Incarnation,
@@ -3613,18 +3616,13 @@ fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
                 "after Projects readiness: health identity changed: {}",
                 serde_json::to_string(&confirmed)?
             );
-            let held_registry = if contend_registry {
-                let connection = rusqlite::Connection::open_with_flags(
-                    root.join("service-1.4.sqlite3"),
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-                )?;
-                // Keep the existing request deadline while the baseline
-                // reader contends with the private fixture's actual registry.
-                connection.execute_batch("BEGIN EXCLUSIVE")?;
-                Some(connection)
-            } else {
-                None
-            };
+            // Exercise a refused epoch request after proving the real process started.
+            // A WAL reader can pass a held writer, so inject a stale instance at I1.
+            let mut expected = *observation.instance.as_bytes();
+            if inject_stale_instance {
+                expected[0] ^= 1;
+            }
+            let expected = Incarnation::from_bytes(expected);
             // Use the canonical epoch transport after observing the exact metadata
             // owner ready. Add no retry around an unknown outcome or other refusal.
             let (namespace, epoch) = require_request_epoch(
@@ -3632,13 +3630,12 @@ fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
                     &root,
                     ControlMethod::RequestEpoch,
                     env!("CARGO_PKG_VERSION"),
-                    observation.instance,
+                    expected,
                 )
                 .await
                 .context("after Projects readiness: RequestEpoch transport failed")?,
                 "after reviewed candidate Projects readiness",
             )?;
-            drop(held_registry);
             Ok::<_, anyhow::Error>((observation, namespace, epoch))
         })?;
         stop(&health, namespace, epoch)?;
@@ -3753,11 +3750,11 @@ fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
         Ok(outcome) => {
             teardown.with_context(|| format!("fixture teardown after {outcome:#?}"))?;
             if outcome.is_ok()
-                || (contend_registry
+                || (inject_stale_instance
                     && outcome
                         .as_ref()
                         .err()
-                        .is_some_and(reviewed_epoch_wait_expired))
+                        .is_some_and(reviewed_epoch_instance_refused))
             {
                 owner.disable_cleanup(false);
             }

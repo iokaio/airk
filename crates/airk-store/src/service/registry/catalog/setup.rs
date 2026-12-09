@@ -16,7 +16,7 @@ use airk_core::{
     service::{ProjectBinding, ProjectRegistration, RequestKey},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
 const KIND: &str = "catalog_index_setup";
@@ -369,9 +369,10 @@ impl ServiceRegistry {
         legacy_adoption: Option<Sha256Digest>,
     ) -> Result<IndexSetupReceipt> {
         request.validate()?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "reserve_setup_inner",
+        )?;
         let state = catalog(&tx)?;
         ensure!(
             state.namespace == request.key.namespace,
@@ -563,9 +564,10 @@ impl ServiceRegistry {
         request_digest: Sha256Digest,
         native: &NativeIndexPreparation,
     ) -> Result<IndexSetupReceipt> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "record_index_preparation",
+        )?;
         let state = catalog(&tx)?;
         ensure!(
             state.namespace == key.namespace,
@@ -652,9 +654,10 @@ impl ServiceRegistry {
         completion: &SetupCompletion,
         index_set: bool,
     ) -> Result<IndexSetupReceipt> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "complete_setup_inner",
+        )?;
         let state = catalog(&tx)?;
         ensure!(
             state.namespace == key.namespace,

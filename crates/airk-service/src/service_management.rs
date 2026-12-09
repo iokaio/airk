@@ -434,7 +434,12 @@ fn execute_request(registry: &mut ServiceRegistry, method: ControlMethod) -> Con
     execute(registry, method).unwrap_or_else(|error| failure_response(error, read_only))
 }
 fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
-    use airk_store::service::registry::catalog::IndexNameConflict;
+    use airk_store::service::registry::{RegistryWalRefusal, catalog::IndexNameConflict};
+    if let Some(refusal) = error.downcast_ref::<RegistryWalRefusal>() {
+        return ControlResponse::Failure {
+            code: refusal.code().into(),
+        };
+    }
     if let Some(conflict) = error.downcast_ref::<IndexNameConflict>() {
         return ControlResponse::CatalogIndexNameConflict {
             code: IndexNameConflict::CODE.into(),

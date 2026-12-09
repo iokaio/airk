@@ -11137,3 +11137,60 @@ review rejected recursive cleanup for the stopped batches and the early npm
 dependencies. The retained 2,935,450,693 fixture bytes and 94,540,675 npm
 bytes are inventoried as private scratch, with no fixture processes remaining.
 C had 294,815,141,888 free bytes after the verified image cleanup.
+
+### 9 December 2026 · Registry WAL, Windows cycle 1
+
+Decision 91 gives the admitted service owner one forward journal switch on
+fixed local storage. The owned file set is the registry, WAL and shared
+index. Portable backup copies one committed snapshot through SQLite and
+closes as a single DELETE file. The registry worker attempts pressure
+checkpoints without waiting on pinned readers. Stopped recovery verifies
+the exact retained frames and the complete recovered database before
+checkpointing the original. Project cleanup retains its guard through
+64-row metadata pages and publishes removal once. Owner-private
+`registry_write` records identify the measured writer site and report
+acquisition, hold and commit durations.
+
+Windows ran as TYAI\tdotn with the verified effective and owner SID
+S-1-5-21-3678370870-3858642417-826968105-1002. The worktree target used
+incremental Rust 1.100.1, at most 16 build jobs and three test threads.
+The runner checked static ORT and the retained MiniLM and gte inputs.
+The companion CLI and console were built locally and frozen for use by the
+isolated native fixtures. Receipts are in `temp/registry-wal/`.
+
+The initial focused Store run passed all five selected cases. The first
+full landing run, 5647f1ec-fdca-4155-9668-87a644df1033, passed 6,115 of
+6,118 tests with 97 skipped and zero retries. All six WAL cases and the
+native retirement-and-restart case passed. The new paging test correctly
+refused its fixture's overlapping source and control paths. The reviewed
+activation fixture's exclusive writer let the WAL baseline read through,
+then its RequestEpoch writer hit contention while pruning receipts. The
+fixtures now use disjoint roots and a real stale-instance I1 refusal,
+respectively. The separate Workbench settings parity case received an
+unexpected EOF during the chunk size line for disabled Related Code,
+JSON-RPC request 27. Its cause is unproven.
+
+The second full landing run, bbb7423d-2b46-4ab4-ba69-e10028864f6d,
+passed 6,117 of 6,118 tests with 97 skipped and zero retries. It passed
+all 109 combined reads, including the earlier MCP case, and the corrected
+activation teardown. The only failure was in the new paging fixture,
+which had also assumed that its manually inserted sibling event was
+the only event. Registration records a sibling event of its own. The
+fixture now compares the entire retained sibling event list across
+purge through the Store's event reader. The production inputs stayed
+the same across the two full runs and the final fixture correction.
+
+The corrected Store registry selection e118bffc-cf76-4942-856d-4cddb0ca4371
+passed 375 tests with 444 filtered out and zero retries, including all six
+WAL cases and the paging regression. Workspace and final Store Clippy
+passed with warnings denied. Check-repo, whitespace and boundary checks
+passed. The receipts retain the exact commands, timings, test inventory,
+JUnit and the changed native input digests. The execution review blocked
+recursive removal of the 1,375,805,301-byte failed activation fixture.
+The fixture and its small copied receipts remain private.
+
+Cycle 2 covers native process interruption during commit and checkpoint,
+portable export and import, relocation, clean-break, and keep-data and
+purge uninstall. The split setup owner still needs stopped-checkpoint
+verification before keeping or purging the file set, with native and
+installer roster coverage. Linux and macOS need their own CI evidence.

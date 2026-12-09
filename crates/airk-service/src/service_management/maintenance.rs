@@ -99,6 +99,16 @@ impl RegistryOwner {
                 Step::CleanBreak
             }
             Step::CleanBreak => {
+                if let Ok(registry) = &self.registry
+                    && let Err(error) = registry.checkpoint_wal_pressure()
+                {
+                    let _ = airk_host::service_logs::record_service_error(
+                        &ctx.root,
+                        "registry_wal_checkpoint",
+                        "registry_wal_checkpoint_failed",
+                        &error,
+                    );
+                }
                 self.clean_break(ctx, now);
                 self.next_tick = Instant::now()
                     + Duration::from_millis(if self.running_plans.is_some() {

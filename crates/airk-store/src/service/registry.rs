@@ -30,12 +30,50 @@ pub mod runtime_contract;
 mod source_relationships;
 pub use source_relationships::source_relation;
 
+mod live_wal;
+pub use live_wal::RegistryWalRefusal;
 mod scope;
+mod write_diagnostics;
+use write_diagnostics::RegistryWrite;
+pub use write_diagnostics::{RegistryWriteTiming, with_registry_write_log};
 mod stopped_recovery;
 pub use scope::{
     SavedReadCancel, SavedScopeExpired, SavedScopeObservation, SavedScopeResolution,
     SavedScopeStamp, source_scope_retryable,
 };
+
+/// Verify the physical file set after stopped recovery. The caller owns the
+/// stopped directory. The shared index is derived, so only its name, owner,
+/// link count and size are evidence. The authoritative WAL must be empty.
+pub fn validate_stopped_registry_files(database: &Path) -> Result<()> {
+    let root = database
+        .parent()
+        .context("stopped registry parent missing")?;
+    ensure!(
+        database
+            .file_name()
+            .is_some_and(|name| name == live_wal::DATABASE),
+        "unexpected stopped registry filename"
+    );
+    let mode = live_wal::mode(database)?;
+    live_wal::inspect(root, mode, false, false)?;
+    let wal = root.join(live_wal::LOG);
+    match mode {
+        live_wal::Mode::Delete => ensure!(
+            !wal.try_exists()? && !root.join(live_wal::SHARED).try_exists()?,
+            "stopped DELETE registry has unexpected WAL files"
+        ),
+        live_wal::Mode::Wal => ensure!(
+            fs::metadata(wal)?.len() == 0,
+            "stopped registry WAL has not been checkpointed"
+        ),
+    }
+    ensure!(
+        !root.join("service-1.4.sqlite3-journal").try_exists()?,
+        "stopped registry has an unsettled rollback journal"
+    );
+    Ok(())
+}
 
 /// Only callers that have established a read-only operation may retry this failure.
 /// Corruption, I/O, validation and missing records remain ordinary failures.
@@ -551,15 +589,9 @@ impl ServiceRegistry {
                 "maintenance registry namespace changed"
             );
         }
-        let path = root.join("service-1.4.sqlite3");
-        for suffix in ["-wal", "-shm"] {
-            ensure!(
-                !path
-                    .with_file_name(format!("service-1.4.sqlite3{suffix}"))
-                    .try_exists()?,
-                "unexpected service registry overlay"
-            );
-        }
+        let path = root.join(live_wal::DATABASE);
+        let mode = live_wal::mode(&path)?;
+        live_wal::inspect(&root, mode, writable.is_some(), false)?;
         #[cfg(test)]
         scope::record_saved_open();
         let flags = if writable.is_some() {
@@ -567,7 +599,13 @@ impl ServiceRegistry {
         } else {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         };
-        let connection = Connection::open_with_flags(&path, flags)?;
+        let _busy = scope::busy_scope(deadline, None);
+        scope::scope_remaining(deadline)?;
+        let connection = live_wal::open(&path, flags, mode)?;
+        connection.busy_handler(Some(scope::busy))?;
+        if mode == live_wal::Mode::Wal && writable.is_some() {
+            live_wal::configure_writer(&connection, &root)?;
+        }
         let registry =
             Self::validate_existing_connection(root, connection, namespace, writable, deadline)?;
         #[cfg(test)]
@@ -649,6 +687,23 @@ impl ServiceRegistry {
     /// Native adapter establishes owner-only directory permissions before opening this ledger.
     /// Incarnation is allocated by the kernel; existing ledgers preserve their saved identity.
     pub fn open(root: &Path, incarnation: Incarnation) -> Result<Self> {
+        Self::open_inner(root, incarnation, false)
+    }
+
+    /// The process owner converts the authenticated registry before workers start.
+    pub fn open_for_service(lease: &super::ServiceLease, incarnation: Incarnation) -> Result<Self> {
+        Self::open_inner(lease.root(), incarnation, true)
+    }
+
+    /// Release accumulated WAL storage off the request path.
+    pub fn checkpoint_wal_pressure(&self) -> Result<()> {
+        if live_wal::mode(&self.root.join(live_wal::DATABASE))? == live_wal::Mode::Wal {
+            live_wal::relieve_pressure(&self.connection, &self.root)?;
+        }
+        Ok(())
+    }
+
+    fn open_inner(root: &Path, incarnation: Incarnation, startup: bool) -> Result<Self> {
         let root = root.canonicalize()?;
         let _initialization =
             super::acquire_file_for(&root, "service-1.4.initialize.lock", Duration::from_secs(2))?;
@@ -670,14 +725,12 @@ impl ServiceRegistry {
                 );
             }
         }
-        for suffix in ["-wal", "-shm"] {
-            ensure!(
-                !path
-                    .with_file_name(format!("service-1.4.sqlite3{suffix}"))
-                    .try_exists()?,
-                "unexpected service registry overlay"
-            );
-        }
+        let mode = if existed {
+            live_wal::mode(&path)?
+        } else {
+            live_wal::Mode::Delete
+        };
+        live_wal::inspect(&root, mode, true, startup && existed)?;
         let owner = owner(&root, existed, incarnation)?;
         // A format-one receipt cannot prove that an empty database is a crashed
         // first initialization. Never reuse its namespace after metadata loss.
@@ -686,8 +739,15 @@ impl ServiceRegistry {
             !must_exist || existed,
             "initialized service registry is missing"
         );
-        let mut connection = Connection::open(&path)?;
+        let mut flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
+        if !existed {
+            flags |= rusqlite::OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        let mut connection = live_wal::open(&path, flags, mode)?;
         connection.busy_handler(Some(scope::busy))?;
+        if mode == live_wal::Mode::Wal {
+            live_wal::configure_writer(&connection, &root)?;
+        }
         let mut initialize = !existed;
         let mut schema_version = 0;
         if existed {
@@ -809,7 +869,7 @@ impl ServiceRegistry {
         }
         connection
             .execute_batch(
-                "PRAGMA page_size=4096; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
+                "PRAGMA page_size=4096; PRAGMA synchronous=FULL;
             PRAGMA max_page_count=8192; PRAGMA cache_size=-8192; PRAGMA foreign_keys=ON;",
             )
             .context("configure service registry SQLite connection")?;
@@ -1012,6 +1072,15 @@ impl ServiceRegistry {
         }
         if !owner.ready {
             owner.complete(&registry.root)?;
+        }
+        if startup {
+            live_wal::start(&registry.connection, &registry.root, mode).map_err(|error| {
+                if error.is::<RegistryWalRefusal>() {
+                    error
+                } else {
+                    error.context(RegistryWalRefusal::TransitionFailed)
+                }
+            })?;
         }
         Ok(registry)
     }

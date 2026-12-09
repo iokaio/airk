@@ -469,6 +469,7 @@ impl Operation {
             for relative in ["control/service-1.4.sqlite3", "service-1.4.sqlite3"] {
                 let path = location.join(relative);
                 if path.try_exists()? {
+                    airk_store::service::registry::validate_stopped_registry_files(&path)?;
                     safe_file(&path)?;
                     saved.seals.push((
                         location.clone(),
@@ -626,24 +627,14 @@ impl Receipt {
                         if !original_exists && !path.try_exists()? {
                             continue;
                         }
-                        if relative
-                            .extension()
-                            .is_some_and(|extension| extension == "sqlite3")
+                        if original_exists
+                            && relative
+                                .file_name()
+                                .is_some_and(|name| name == "service-1.4.sqlite3")
                         {
-                            for suffix in ["-wal", "-shm", "-journal"] {
-                                let overlay = path.with_file_name(format!(
-                                    "{}{suffix}",
-                                    path.file_name()
-                                        .context("registry file name missing")?
-                                        .to_string_lossy()
-                                ));
-                                ensure!(
-                                    !overlay.try_exists()?,
-                                    "replacement_resume_registry_overlay_unproven: {}",
-                                    overlay.display()
-                                );
-                            }
+                            airk_store::service::registry::validate_stopped_registry_files(&path)?;
                         }
+
                         safe_file(&path)?;
                         ensure!(
                             runtime_pair::digest_file(&path)? == *hash,
