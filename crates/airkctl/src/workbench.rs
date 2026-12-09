@@ -386,7 +386,8 @@ pub(crate) enum RecordsCommand {
     Owner,
     /// List one page of saved records for a catalog Project.
     ///
-    /// A one-shot command needs --index, --set or --workspace resolving to one index.
+    /// Pass --set with a set ID or name, or --project with a Project ID.
+    /// Pass --index to narrow an explicitly selected set to those members.
     /// An I2 session can reuse its admitted window scope.
     List(RecordListInput),
     /// Show one saved record and its citations.

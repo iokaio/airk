@@ -252,6 +252,16 @@ installed-process startup journey; that qualification uses the matched pair.
   the complete native tool envelope. The invocation closes its window
   after success or refusal and retains no default. A framed session
   remains the entry point for successive reads under a held window.
+- **Records list:** `airk records list --set <id|name>` resolves one set and
+  its current members at the same catalog revision. The equivalent
+  `--project <id>` can accompany `--set` when both name the same project.
+  Explicit `--index` values can narrow that project's membership. The
+  one-shot command uses the canonical project Records list and its cursor
+  can continue under an equal scope. I2 uses the live Window grant. The editor
+  sends the saved `read_work` argument object unchanged and uses the native
+  response mode set by the session. A refusal displays its code and recovery
+  guidance as soon as the response arrives. The command completes while the
+  notification remains open.
 - **Workspace defaults (U110):** `scope default --workspace <absolute folder>…
   [--index <id|name>]… [--set <id|name>]…` stores the default scope of each
   folder in the service (no selector clears it); `scope defaults` lists them.

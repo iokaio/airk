@@ -6,13 +6,26 @@ import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
 import { chooseWorkbenchExport } from './export';
-import { AirkctlToolSession } from '../airkctl/tools';
-import { normalizeSelection } from './evidenceReads';
+import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
+import { evidencePayload, normalizeSelection } from './evidenceReads';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     open(query?: string): Promise<void>;
     openFeedback(): Promise<void>;
     addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void>;
+}
+
+function reportRecordsRefusal(code: string, message: unknown, retryable: unknown, retryAfterMs?: unknown): void {
+    let guidance = 'Review the request before running it again.';
+    if (retryable === true) {
+        guidance = typeof retryAfterMs === 'number'
+            ? `Retry after ${retryAfterMs} ms.`
+            : 'Retry the Records request.';
+    } else if (['scoped_read_unavailable', 'window_scope_not_granted', 'catalog_revision_changed'].includes(code)) {
+        guidance = 'Review or reselect the Records scope in Search scope, then run the request again.';
+    }
+    const detail = typeof message === 'string' && message ? ` ${message}` : '';
+    void vscode.window.showErrorMessage(`Records request refused (${code}).${detail} ${guidance}`);
 }
 
 export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel,
@@ -81,17 +94,43 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             const selection = host.windowScope.identity();
             const current = () => !!selection && host.trusted() && host.windowScope.identity() === selection;
             if (!current()) throw Error('The Workbench record scope is unavailable.');
+            let scopeRefusal: string | undefined;
             const transport = new AirkctlToolSession(airkctl.session, { window: true }, {
                 windowReadScope: () => host.windowScope.retryScope(),
-                windowReadFailed: code => host.windowScope.refused(code),
+                windowReadFailed: code => { scopeRefusal = code; },
             });
-            const request = { name: 'read_work', arguments: { ...args, response_mode: 'full' } };
+            const request = { name: 'read_work', arguments: args as Record<string, unknown> };
             try {
                 const response = await transport.request('tools/call', request, 90_000);
-                if (current()) await chooseWorkbenchExport(airkctl, 'records', [{ request, response }], current);
-            } finally { transport.close(); }
+                if (!current()) return;
+                const body = evidencePayload(response);
+                const failure = evidencePayload(body?.error);
+                if (typeof failure?.code === 'string') {
+                    reportRecordsRefusal(failure.code, failure.message, failure.retryable, failure.retry_after_ms);
+                    return;
+                }
+                const result = evidencePayload(body?.result);
+                if (result?.reason === 'cursor_expired') {
+                    reportRecordsRefusal(result.reason, 'Start again from the first page with the current scope and filters.', false);
+                    return;
+                }
+                if (result?.reason === 'byte_limit') {
+                    const required = typeof result.required_bytes === 'number' ? ` to at least ${result.required_bytes} bytes` : '';
+                    reportRecordsRefusal(result.reason, `Increase max_bytes${required} before retrying.`, false);
+                    return;
+                }
+                await chooseWorkbenchExport(airkctl, 'records', [{ request, response }], current);
+            } catch (error) {
+                if (!current()) return;
+                const native = error instanceof ToolCallError ? error.result?.error : undefined;
+                if (!native) throw error;
+                reportRecordsRefusal(native.code, native.message, native.retryable, native.retry_after_ms);
+            } finally {
+                transport.close();
+                if (scopeRefusal && current()) host.windowScope.refused(scopeRefusal);
+            }
         } catch (error) {
-            await vscode.window.showErrorMessage(error instanceof Error ? error.message : 'The Workbench record export failed.');
+            void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'The Workbench record export failed.');
         }
     };
     const disposable = vscode.Disposable.from(panel,

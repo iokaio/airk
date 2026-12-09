@@ -1205,6 +1205,81 @@ test('a late context read cannot attach an excerpt to a newer search result', as
     panel.dispose();
 });
 
+test('Records reports a framed scope refusal without waiting for notification dismissal', async () => {
+    const f = vscodeFixture();
+    const messages: string[] = [], refusals: string[] = [];
+    const request = { view: 'project_list', project_id: originProject, classes: ['review_note'] };
+    const error = { airkctl_error: 1, class: 'refused', code: 'scoped_read_unavailable', retryable: false,
+        message: 'The selected project, index or service registration could not be admitted together.' };
+    let scope: string | undefined = 'reviewed-set';
+    let dismiss!: () => void;
+    const notification = new Promise<void>(resolve => { dismiss = resolve; });
+    f.stub.window.activeTextEditor.document.getText = () => JSON.stringify(request);
+    Object.assign(f.stub.window, {
+        showErrorMessage: (message: string) => { messages.push(message); return notification; },
+        showQuickPick: () => { assert.fail('a refusal must reach Records before the export picker'); },
+    });
+    Object.assign(f.host, { trusted: () => true });
+    Object.assign(f.host.windowScope, {
+        identity: () => scope,
+        refused: (code: string) => { refusals.push(code); scope = undefined; },
+    });
+    const schema = JSON.parse(fs.readFileSync(path.resolve(__dirname,
+        '../../../contracts-gen/workbench_reads.schema.json'), 'utf8'));
+    const allowed = schema.$defs.ProjectWorkList;
+    Object.assign(f.session, { invoke: async (argv: string[]) => {
+        assert.deepEqual(argv, ['tools', 'call', 'read_work', '--args',
+            JSON.stringify(request), '--output', 'json']);
+        const sent = JSON.parse(argv[4]);
+        assert.ok(Object.keys(sent).every(key => Object.hasOwn(allowed.properties, key)));
+        assert.ok(allowed.required.every((key: string) => Object.hasOwn(sent, key)));
+        return { exitCode: 1, class: 'refused', error, stdout: '', stderr: '' };
+    } });
+    const { api } = loadWithVscode(f.stub);
+    const owner = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
+    try {
+        let settled = false;
+        const pending = f.commands.get('airk.workbench2.exportRecords')!().then(() => { settled = true; });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(settled, true, 'the command waited for notification dismissal');
+        await pending;
+        assert.deepEqual(refusals, [error.code]);
+        assert.equal(messages.length, 1);
+        assert.match(messages[0], /scoped_read_unavailable/);
+        assert.ok(messages[0].includes(error.message));
+        assert.match(messages[0], /reselect.*scope/i);
+    } finally {
+        dismiss();
+        owner.dispose();
+    }
+});
+
+test('Records displays an in-band cursor refusal before entering export', async () => {
+    const f = vscodeFixture();
+    const messages: string[] = [];
+    const request = { view: 'project_list', project_id: originProject, cursor: 'expired', classes: ['review_note'] };
+    f.stub.window.activeTextEditor.document.getText = () => JSON.stringify(request);
+    Object.assign(f.stub.window, {
+        showErrorMessage: (message: string) => { messages.push(message); },
+        showQuickPick: () => { assert.fail('a cursor refusal cannot enter export'); },
+    });
+    Object.assign(f.host, { trusted: () => true });
+    Object.assign(f.host.windowScope, { identity: () => 'reviewed-set' });
+    const body = { schema: 'airk.workbench.read-work-list/2', result: { reason: 'cursor_expired' } };
+    Object.assign(f.session, { invoke: async () => ({ exitCode: 1, class: 'refused', stderr: '',
+        stdout: JSON.stringify({ isError: false, content: [{ type: 'text', text: JSON.stringify(body) }],
+            structuredContent: body }) }) });
+    const { api } = loadWithVscode(f.stub);
+    const owner = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
+    try {
+        await f.commands.get('airk.workbench2.exportRecords')!();
+        assert.equal(messages.length, 1);
+        assert.match(messages[0], /cursor_expired.*first page/i);
+    } finally {
+        owner.dispose();
+    }
+});
+
 test('Workbench Help opens the frozen guide with an empty editor workspace', async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const guide = JSON.parse(fs.readFileSync(path.resolve(__dirname,

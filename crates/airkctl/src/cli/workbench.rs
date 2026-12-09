@@ -646,10 +646,11 @@ fn read_record(
 
 fn list_records(cx: &mut Context, selection: Selection, input: RecordListInput) -> u8 {
     let resolved = if cx.io.window.is_none() {
-        let resolved = match super::scope_selection::catalog(cx, &selection, &input.scope) {
-            Ok(resolved) => resolved,
-            Err(error) => return fail(cx, &error),
-        };
+        let resolved =
+            match super::scope_selection::catalog_for_record_list(cx, &selection, &input.scope) {
+                Ok(resolved) => resolved,
+                Err(error) => return fail(cx, &error),
+            };
         Some(resolved)
     } else {
         None

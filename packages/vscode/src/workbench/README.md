@@ -17,6 +17,11 @@ dirty-buffer state separately. Opening a saved review citation displays the
 bytes verified by the native snapshot command in a read-only editor at the
 cited line.
 
+**Export Workbench Records** runs the active editor's native `read_work`
+request through the current Window session. The export picker opens after a
+successful read. A refusal displays the native code and recovery guidance
+without holding the command open while the notification is visible.
+
 Composer evidence edits are presentation drafts. First Preview lazily opens one private framed `airk workbench owner-stdio` owner for that panel. Preparation sends only generated I2 owner requests and retains the exact native `TurnRequest`, receipt, admission binding, and selected-scope observation; TypeScript never builds or serializes attachment packet bytes. Explicit Send claims that one preview once, rechecks the current native scope and draft binding, and asks the owner to launch the selected agent. Stop and panel close remain owner operations, and panel disposal closes the owner.
 
 Feedback and issue reporting opens the same panel owner form from Workbench,

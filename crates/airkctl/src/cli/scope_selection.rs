@@ -434,6 +434,18 @@ pub(super) fn catalog_with_root(
     catalog_at(control, selection, scope, require_root)?.ok_or_else(catalog_scope_error)
 }
 
+pub(super) fn catalog_for_record_list(
+    cx: &Context,
+    selection: &Selection,
+    scope: &ReadScope,
+) -> Result<CatalogScope, ErrorLine> {
+    if cx.io.window.is_some() || scope.sets.len() > 1 || scope.workspace.is_some() {
+        return Err(catalog_scope_error());
+    }
+    let control = super::window_control_path(selection)?;
+    catalog_at(control, selection, scope, false)?.ok_or_else(catalog_scope_error)
+}
+
 fn canonical_folder(selection: &Selection) -> Result<PathBuf, ErrorLine> {
     selection
         .root
@@ -650,7 +662,16 @@ fn catalog_at(
     let Some(catalog) = catalog_clock(&control)? else {
         return Ok(None);
     };
-    let project_id = match selection.catalog_project {
+    let selected_project = if let Some(set) = scope.sets.first() {
+        let project = catalog.project(set)?;
+        if selection.catalog_project.is_some_and(|id| id != project) {
+            return Err(catalog_scope_error());
+        }
+        Some(project)
+    } else {
+        selection.catalog_project
+    };
+    let project_id = match selected_project {
         selected if require_root => {
             let inferred = catalog.infer_project(selection)?;
             if selected.is_some_and(|id| id != inferred) {

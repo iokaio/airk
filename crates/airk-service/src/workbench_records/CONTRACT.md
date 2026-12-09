@@ -21,7 +21,12 @@ exercise real private directory admission and the Store API together.
 Decision 82 authorizes the [project record browse wire contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing).
 The canonical `read_work` list scans one Store snapshot and applies the
 intersection of the live Project membership and the caller's grant per
-candidate. The service fences delivery against the live selection. A
+candidate. Each retained record is read from its owning index. For a
+multi-index turn, decision 63 assigns that owner using the turn's write folder
+or the recorded read-only fallback. A Records list reads saved metadata and
+recorded locators, so an admitted member can contribute retained records
+while its search publication is pending. The service fences delivery against
+the live selection. A
 withheld row contributes an anonymous typed omission. The continuation
 encrypts potentially withheld storage keys. The caller's live grant
 authorizes each page. I2 and console cursors additionally authenticate

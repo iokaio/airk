@@ -10421,6 +10421,22 @@ mod surface_closure {
         operation: &str,
         input: Value,
     ) -> Result<Value> {
+        let (status, envelope) =
+            browser_exchange(fixture, endpoint, project, operation, input).await?;
+        ensure!(
+            status == 200 && envelope["ok"] == true && envelope["operation"] == operation,
+            "browser {operation} refused: {envelope}"
+        );
+        Ok(envelope["result"].clone())
+    }
+
+    async fn browser_exchange(
+        fixture: &Fixture,
+        endpoint: &airk_core::service_http::EndpointDescriptor,
+        project: Option<QueryProjectId>,
+        operation: &str,
+        input: Value,
+    ) -> Result<(hyper::StatusCode, Value)> {
         let token = airk_ipc::http_access::load(&fixture.control, endpoint)?;
         let port = endpoint.url.port();
         let address = (std::net::Ipv4Addr::LOCALHOST, port);
@@ -10445,11 +10461,7 @@ mod surface_closure {
             serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
         drop(client);
         connection.await??;
-        ensure!(
-            status == 200 && envelope["ok"] == true && envelope["operation"] == operation,
-            "browser {operation} refused: {envelope}"
-        );
-        Ok(envelope["result"].clone())
+        Ok((status, envelope))
     }
 
     pub(super) async fn browser_read(
@@ -10563,6 +10575,248 @@ mod surface_closure {
             }
             assert_parity("whole-index status through CLI and Admin", &cli, &admin)?;
         }
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
+    async fn scoped_review_notes_page_across_both_ready_members() -> Result<()> {
+        scoped_review_notes(true).await
+    }
+
+    #[tokio::test]
+    async fn scoped_review_notes_do_not_depend_on_member_publication() -> Result<()> {
+        scoped_review_notes(false).await
+    }
+
+    async fn scoped_review_notes(second_published: bool) -> Result<()> {
+        use airk_core::workbench_records::{
+            Disposition,
+            reads::{
+                ProjectWorkList, ProjectWorkListView, READ_WORK_TOOL, WorkList, WorkReadClass,
+            },
+        };
+
+        let fixture = Fixture::without_gte_payload(second_published, false)?;
+        let [first, second, _] = fixture.indexes.as_slice() else {
+            anyhow::bail!("expected two selected members and a foreign index")
+        };
+        let project = fixture.projects[0];
+        {
+            let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+            assert_eq!(
+                db.execute(
+                    "UPDATE project_index_scopes SET path='' WHERE project_id=?1",
+                    [project.to_string()],
+                )?,
+                2
+            );
+        }
+        let _service = fixture.start().await?;
+        let repo = bind(&fixture.control)?;
+        let notes = [*first, *second].map(|index| {
+            let slot = if index == *first { 0 } else { 1 };
+            let root = SourceRootId::from_identity(Incarnation::from_bytes([50 + slot; 16]));
+            let id = WorkbenchId::try_from(Incarnation::from_bytes([70 + slot; 16]))?;
+            let text = format!("Review note from member {slot}");
+            let body = RecordBody::ReviewNote {
+                text: text.clone(),
+                author: "Fixture reviewer".into(),
+                disposition: Some(Disposition::HoldSignOff),
+                references: Vec::new(),
+            };
+            let result = repo.save_record(
+                &RecordScope::new(index, [root]),
+                RecordDraft {
+                    id,
+                    index_id: index,
+                    body,
+                },
+            )?;
+            assert!(matches!(result, WriteResult::Accepted(_)));
+            Ok::<_, anyhow::Error>((index, id, text))
+        });
+        let [first_note, second_note] = notes;
+        let clock = pipe::clock(&fixture.control).await?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "project_ids":[project],"index_ids":[first,second]});
+        let mut window = AgentParitySession::start(&fixture)?;
+        let selected = window.call(json!({"scope_select":{"selection":selection}}))?;
+        assert_eq!(selected["status"], "scope", "{selected}");
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([*second]))?;
+        let endpoint = mcp.transport.endpoint.clone();
+        let request = ProjectWorkList {
+            view: ProjectWorkListView::ProjectList,
+            project_id: project,
+            classes: Some(vec![WorkReadClass::ReviewNote]),
+            retention: None,
+            limit: Some(1),
+            max_bytes: None,
+            cursor: None,
+        };
+        let mut empty_roster = selection.clone();
+        empty_roster["index_ids"] = json!([]);
+        let (status, refusal) = browser_exchange(
+            &fixture,
+            &endpoint,
+            Some(project),
+            "search.call",
+            json!({"selection":empty_roster, "method":{"tools_call":{
+                "tool":READ_WORK_TOOL,"arguments":request,"selection":"admin",
+                "response_mode":"full","usage_client":"unknown"
+            }}}),
+        )
+        .await?;
+        assert_eq!(status, 409);
+        assert_eq!(
+            refusal["error"],
+            json!({
+                "code":"scoped_read_unavailable","class":"refused","retryable":false,
+                "native":{"status":"failure","code":"scoped_read_unavailable"}
+            })
+        );
+
+        let project_text = project.to_string();
+        let run_cli = |args: &[&str]| {
+            Ctl::new()
+                .arg("--service-runtime-dir")
+                .arg(&fixture.control)
+                .args(args)
+                .output()
+        };
+        let conflicting_project = fixture.projects[1].to_string();
+        let rejected = run_cli(&[
+            "records",
+            "list",
+            "--set",
+            &project_text,
+            "--project",
+            &conflicting_project,
+            "--output=json",
+        ])?;
+        assert_eq!(rejected.status.code(), Some(1));
+        let refusal: Value = serde_json::from_slice(&rejected.stderr)?;
+        assert_eq!(refusal["code"], "scoped_read_unavailable");
+        assert_eq!(refusal["retryable"], false);
+        assert!(rejected.stdout.is_empty());
+
+        let status = record_cli_envelope(
+            run_cli(&["index", "status", "--set", &project_text, "--output=json"])?,
+            0,
+        )?;
+        let status_members = status["structuredContent"]["publication_vector"]["members"]
+            .as_array()
+            .context("Records fixture publication roster")?;
+        for (index, published) in [(*first, true), (*second, second_published)] {
+            let member = status_members
+                .iter()
+                .find(|row| row["index_id"] == json!(index))
+                .context("Records fixture publication member")?;
+            assert_eq!(member["state"] == "published", published, "{member}");
+        }
+
+        let window_args = ["tools", "call", READ_WORK_TOOL, "--args"];
+        let mut cli_cursor: Option<String> = None;
+        let mut window_cursor = None;
+        let mut browser_cursor = None;
+        for (position, (index, id, note_text)) in
+            [first_note?, second_note?].into_iter().enumerate()
+        {
+            let mut cli_args = vec!["records", "list", "--set"];
+            if let Some(cursor) = cli_cursor.as_deref() {
+                // Reopen the same set by its name alone on the next invocation.
+                cli_args.extend(["Fictional Project 0", "--cursor", cursor]);
+            } else {
+                cli_args.extend([&project_text, "--project", &project_text]);
+            }
+            cli_args.extend(["--class", "review-note", "--limit", "1", "--output=json"]);
+            let cli = record_cli_envelope(run_cli(&cli_args)?, 0)?;
+            let window_request = serde_json::to_string(&ProjectWorkList {
+                cursor: window_cursor.take(),
+                ..request.clone()
+            })?;
+            let owner_window = record_session_envelope(&record_session_invoke(
+                &mut window,
+                &[
+                    &window_args[..],
+                    &[window_request.as_str(), "--output=json"],
+                ]
+                .concat(),
+                0,
+            )?)?;
+            if position == 0 {
+                assert_eq!(
+                    with_scoped_record_cursor(&cli)?,
+                    with_scoped_record_cursor(&owner_window)?
+                );
+            } else {
+                assert_eq!(cli, owner_window);
+            }
+            let browser_request = serde_json::to_value(ProjectWorkList {
+                cursor: browser_cursor.take(),
+                ..request.clone()
+            })?;
+            let browser = browser_read(
+                &fixture,
+                &endpoint,
+                project,
+                &selection,
+                READ_WORK_TOOL,
+                &browser_request,
+            )
+            .await?;
+            let cli_page = &cli["structuredContent"]["result"];
+            let browser_page = &browser["result"];
+            for (page, disclosure) in [(cli_page, "full_text"), (browser_page, "titles_only")] {
+                assert_eq!(page["project_id"], json!(project));
+                assert_eq!(page["disclosure"], disclosure);
+                let rows = page["records"].as_array().context("Records page")?;
+                assert_eq!(rows.len(), 1);
+                let row = &rows[0];
+                assert_eq!(row["index_id"], json!(index));
+                assert_eq!(row["ref"], json!({"class":"review_note","id":id}));
+                assert_eq!(row["record"]["title"], "Review note");
+                assert_eq!(row["status"], "found");
+                assert_eq!(page["next_cursor"].is_string(), position == 0);
+            }
+            let mut owner_row = cli_page["records"][0].clone();
+            assert_eq!(owner_row["record"]["full_text"]["body"]["text"], note_text);
+            owner_row["record"]["full_text"] = Value::Null;
+            assert_eq!(browser_page["records"][0], owner_row);
+            let cursor = |page: &Value| page["next_cursor"].as_str().map(str::to_owned);
+            cli_cursor = cursor(cli_page);
+            window_cursor = cursor(&owner_window["structuredContent"]["result"]);
+            browser_cursor = cursor(browser_page);
+        }
+        // The loopback transport intentionally exposes only the single-index
+        // Records view, even when the caller requests a set or a native view.
+        let refused = mcp.request(
+            2,
+            "tools/call",
+            json!({"name":READ_WORK_TOOL,"arguments":request}),
+        )?;
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_eq!(
+            refused["result"]["structuredContent"]["error"]["code"], "scoped_read_unavailable",
+            "{refused}"
+        );
+        let member_request = serde_json::to_value(WorkList::from(request))?;
+        let member = record_mcp_envelope(&mut mcp, 3, &member_request)?;
+        let page = &member["structuredContent"]["result"];
+        assert_eq!(page["project_id"], json!(project));
+        assert_eq!(page["index_id"], json!(second));
+        assert_eq!(page["disclosure"], "titles_only");
+        let records = page["records"]
+            .as_array()
+            .context("MCP member Records page")?;
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            records[0]["ref"],
+            json!({
+                "class":"review_note",
+                "id":WorkbenchId::try_from(Incarnation::from_bytes([71;16]))?,
+            })
+        );
+        assert_eq!(records[0]["record"]["full_text"], Value::Null);
         fixture.assert_sources_unchanged()
     }
 

@@ -10726,3 +10726,71 @@ checkout, with 478,051,000,320 free bytes observed after the audit.
 
 The worker self-reviewed the source and visual captures. Independent
 coordinator review and installed release qualification remain pending.
+### 8 December 2026 · Restore set-scoped Records lists in the CLI and editor
+
+The installed 1.8.225 receipts for case 13.11 show two live whole-root
+memberships and two saved review notes. The set's native Status at catalog
+revision 251 returned both members as ready and published. The follow-up CLI
+diagnostic used `records list --set … --project … --class review-note`.
+The client rejected any `--set` before catalog lookup. The same command
+returned `scoped_read_unavailable` in an isolated two-ready-member fixture.
+The authenticated I3 diagnostic sent `index_ids: []` and hit the documented
+grant refusal before dispatch. Browser case 6.10 passed the explicit member
+roster. Editor case 13.12 exercised portable transfer through the record
+owner command.
+
+The 13.11 renderer receipt retained `operation_failed` for the extra
+`response_mode` field. The read had passed the catalog revision and live grant
+checks before the native argument parser rejected the field. The renderer
+recorded the notification while the harness waited for an export picker.
+Retained registry contention observations had no matching request in this
+case. The three reproduced input and delivery paths account for the recorded
+errors.
+
+The CLI resolves one set name or ID at the same catalog revision as its
+members and runs the existing project Records snapshot. A simultaneous
+`--project` must identify that set. VS Code sends the native argument object
+unchanged and reports a typed refusal before opening an export picker. The
+notification remains visible after the command settles. The read continues
+to associate each retained record with its owning index and can list admitted
+records while search publication is pending. Public MCP keeps its
+single-index listing and its configured disclosure. [CLI and I2 contract](../../../crates/airkctl/src/contract/CONTRACT.md#interface) ·
+[Records snapshot contract](../../../crates/airk-service/src/workbench_records/CONTRACT.md#read-admission) ·
+[I3 grant check](../../../crates/airk-service/src/service_runtime/scope_grant.rs)
+
+Execution used Windows `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, with matching token default
+owner and active Explorer, in `fix-records-set-read` from `f95927ae02`. AIRK
+MCP navigation was unavailable. Cargo used pinned Rust 1.100.1 and Nextest
+0.9.148, at most eight jobs, incremental mode on and debug symbols off, in
+`temp/cargo-target`. Slot 3 reserved 111 GiB above a 75 GiB floor on C:.
+The initial reservation observed 460,163,375,104 free bytes. Build receipts
+and timings are in the worktree's `temp/receipts` and
+`temp/cargo-target/cargo-timings`. The native and editor fixtures were
+disposable. Installed qualification of the patched candidate remains pending.
+
+The final validation used the disposable Windows I4 fixture. The new cases
+compared the complete owner pages through CLI and framed I2, checked I3's
+titles-only projection and exact empty-roster refusal, and exercised both
+the public MCP refusal for project-wide listing and the admitted single-index
+list. With one unpublished member, retained notes still appeared at their
+owning indexes. The VS Code test checked the production command against the
+Rust-generated argument schema and left the notification unresolved to
+verify that the command still finished.
+
+| Check | Scope and result |
+| --- | --- |
+| `cargo fmt --all -- --check` and `cargo clippy -p airkctl -p airk-cli --all-targets --no-default-features --features airkctl/test-i4-fixture,airk-cli/test-i4-fixture --offline --locked --timings -- -D warnings` | Passed. Clippy took 2m 11s. |
+| `cargo nextest run --profile ci -p airkctl --all-features --ignore-default-filter --offline --locked --timings` | 473 passed and 22 skipped in 44.207 s after regenerating the embedded CLI Help. The separate `cargo test -p airkctl --doc --all-features --offline --locked --timings` found no doctests. |
+| `cargo nextest run --profile ci -p airk-mcp --no-default-features --ignore-default-filter --offline --locked --timings` | 214 passed in 27.110 s after regenerating the native Help content. |
+| `cargo nextest run --profile ci -p airk-cli --test combined_reads --no-default-features --features test-i4-fixture --ignore-default-filter --offline --locked --timings` | 103 passed and 12 skipped in 342.769 s. The affected Help and Records selection ran on the rebuilt Admin bundle and passed 7 with 108 skipped in 32.470 s. Its filter was `test(management_help) \| test(workbench_projection_preserves_refusals_and_help_continuations) \| test(scoped_review_notes) \| test(project_record_browsing_preserves_pages_across_native_transports)`. |
+| `npm test --prefix packages/vscode` and `npm run check --prefix packages/admin` | 1,132 extension tests passed and 2 skipped. All four sealed Admin assets matched the rebuild. |
+| `pwsh -NoProfile -File scripts/check-repo.ps1`, `python -B scripts/dev/boundary_check.py` and `git diff --check` | Passed. |
+
+The Records Help text was regenerated through the parser, native Help content,
+shared Help manifest and Admin bundle. The final isolated
+`airksvc.exe` SHA-256 was
+`2F4CDA27956C49A49DE468E70222C23DD7FF47E50DCBBE57896D7789FFCFCD0B`.
+The fixture scratch was empty and no worktree native writers remained.
+C: had 410,977,161,216 free bytes at settlement. The warm Cargo target and
+small receipts were retained.
