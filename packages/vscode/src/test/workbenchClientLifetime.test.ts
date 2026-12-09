@@ -3,6 +3,8 @@ import { strict as assert } from 'node:assert';
 import Module from 'node:module';
 import { test } from 'node:test';
 import type { LaunchSpec } from '../model';
+import type { WindowSelection } from '../generated/i2';
+import { evidenceSelection, selectionArguments } from '../airkctl/tools';
 import { applyWorkbenchUpdate, defaultWorkbenchFormDraft, object, type WorkbenchState, type WorkbenchUpdate, type WorkbenchSession, type Value } from '../workbenchContracts';
 import { newSession, SessionStore } from '../workbenchSessions';
 import * as fs from 'node:fs/promises';
@@ -28,7 +30,9 @@ const historyRoot=(storageRoot:string)=>path.join(storageRoot,'workbench','insta
 const spec=(project:string):LaunchSpec=>({command:'/fixture/airk',root:`/fixture/${project}`,dataDir:`/fixture/data-${project}`,collection:'fixture',name:project===A?'A':'B',service:{installDir:'/fixture/runtime',project}});
 function fixture(attach=false,storageRoot?:string) {
     let specs=[spec(A),spec(B)],trusted=true,native=true,scopeIdentity:string|undefined,scopeGeneration=0;
-    const scopeChanged=new Emitter<void>();
+    const scopeChanged=new Emitter<void>(), editorChanged=new Emitter<void>();
+    let activeFile: string | undefined, windowSpec: LaunchSpec | undefined;
+    let fileCovered = async (_file: string): Promise<boolean | undefined> => undefined;
     const changed=new Emitter<void>(),configuration=new Emitter<{affectsConfiguration(key:string):boolean}>();
     const created:FakeClient[]=[],messages:unknown[]=[],removed:string[]=[],saved:WorkbenchSession[]=[],exports:Buffer[]=[],opened:Value[]=[];
     const commands: unknown[][] = [];
@@ -50,7 +54,10 @@ function fixture(attach=false,storageRoot?:string) {
     const stub={env:{clipboard:{writeText:async(value:string)=>{exports.push(Buffer.from(value));}}},EventEmitter:Emitter,ViewColumn:{Active:1},workspace:{
         getConfiguration:()=>({get:(_key:string,fallback:unknown)=>fallback,inspect:()=>({globalValue:native})}),
         onDidChangeConfiguration:configuration.event,fs:{writeFile:async(_uri:unknown,bytes:Uint8Array)=>{exports.push(Buffer.from(bytes));}},
-    },window:{showWarningMessage:()=>confirm(),showSaveDialog:async()=>({fsPath:'/fixture/export.json'})},commands:{executeCommand:async(...args:unknown[])=>{commands.push(args);}},
+    },window:{
+        onDidChangeActiveTextEditor:editorChanged.event,
+        get activeTextEditor() { return activeFile ? { document: { uri: { scheme:'file', fsPath:activeFile } } } : undefined; },
+        showWarningMessage:()=>confirm(),showSaveDialog:async()=>({fsPath:'/fixture/export.json'})},commands:{executeCommand:async(...args:unknown[])=>{commands.push(args);}},
         Uri:{file:(fsPath:string)=>({fsPath}),joinPath:(base:{fsPath:string},...parts:string[])=>({fsPath:[base.fsPath,...parts].join('/')} )}};
     const loader=Module as unknown as {_load:(name:string,...args:any[])=>any},original=loader._load;
     loader._load=function(name:string,...args:any[]){
@@ -69,7 +76,9 @@ function fixture(attach=false,storageRoot?:string) {
     try{delete require.cache[require.resolve('../workbenchView')];({WorkbenchView}=require('../workbenchView'));}finally{loader._load=original;}
     // fd41b5066 binds editor history to the verified I4 installation.
     const host={trusted:()=>trusted,specs:()=>specs,activeProject:()=>undefined,onDidChangeSpecs:changed.event,version:'1.8.0',
-        installationIdentity:()=>INSTALLATION_ID,windowScope:{identity:()=>scopeIdentity,get generation(){return scopeGeneration;},onDidChange:scopeChanged.event,searchScopeChoices:()=>undefined}};
+        installationIdentity:()=>INSTALLATION_ID,windowScopeSpec:()=>windowSpec,
+        windowScope:{identity:()=>scopeIdentity,get generation(){return scopeGeneration;},onDidChange:scopeChanged.event,
+            searchScopeChoices:()=>undefined, containsFile:(file: string)=>fileCovered(file)}};
     const provider=new WorkbenchView({globalStorageUri:{fsPath:storageRoot??'/unused'},extensionUri:{fsPath:'/fixture/extension'}} as any,host as any);
     type Internal={session?:WorkbenchSession;status?:Value;notice?:string;recent:unknown[];saveQueue:Promise<void>;
         select(id:string):Promise<void>;run(input:string):Promise<void>;save(session:WorkbenchSession):void;message(value:unknown):Promise<void>};
@@ -83,12 +92,90 @@ function fixture(attach=false,storageRoot?:string) {
     return {provider,state,store,created,messages,removed,saved,exports,opened,commands,
         respond:(handler:typeof response)=>{response=handler;},confirm:(handler:typeof confirm)=>{confirm=handler;},
         scope:(identity:string|undefined)=>{scopeIdentity=identity;scopeGeneration++;scopeChanged.fire();},
+        grant:(key: string, label: string, selection: WindowSelection) => {
+            windowSpec = { ...spec(key), name: 'Search scope: '+label, windowScope: { key, label, selection } };
+            scopeIdentity = key;
+            scopeGeneration++;
+            scopeChanged.fire();
+        },
+        editor:(file: string, covered: typeof fileCovered)=>{activeFile=file;fileCovered=covered;editorChanged.fire();},
+        snapshot:()=> (provider as unknown as {state():WorkbenchState}).state(),
         specs:()=>specs,replace:(next:LaunchSpec[])=>{specs=next;changed.fire();},
         trust:(value:boolean)=>{trusted=value;changed.fire();},native:(value:boolean)=>{native=value;configuration.fire({affectsConfiguration:key=>key==='airk.runtime.nativeExecution'});},
         disposeView:()=>release.fire(),
         visible:(value:boolean)=>{view.visible=value;visibility.fire();},
     };
 }
+
+const reviewedScope: WindowSelection = {
+    namespace: '01'.repeat(16), expected_catalog_revision: 412,
+    index_ids: ['idx_' + '02'.repeat(16)], project_ids: ['prj_' + '03'.repeat(16)],
+};
+
+test('Workbench uses the exact Window grant for the read label and file list of a different history project', async () => {
+    const f = fixture(true);
+    try {
+        await f.state.select(A);
+        f.grant('04'.repeat(32), 'Munarium', reviewedScope);
+        await f.state.run('/files');
+        assert.equal(f.snapshot().project, A);
+        assert.equal(f.snapshot().readScope?.label, 'Munarium');
+        const client = f.created.at(-1)!;
+        assert.deepEqual(client.requests.find(request=>request.tool==='airk_parse')?.args, { schema: 'airk.parse.request/1', mode: 'execute', text: '/files' });
+        assert.deepEqual(selectionArguments(evidenceSelection(client.spec, 'airk-workbench', true)),
+            ['--require-window-scope', JSON.stringify(reviewedScope)]);
+    } finally { f.provider.dispose(); }
+});
+
+test('Workbench marks an active file outside the Window grant without relabeling the read', async () => {
+    const f = fixture(true);
+    try {
+        await f.state.select(A);
+        f.grant('04'.repeat(32), 'Munarium', reviewedScope);
+        const activeFile = '/fixture/airk-smoke/smoke.md';
+        f.editor(activeFile, async file => { assert.equal(file, activeFile); return false; });
+        await tick();
+        assert.deepEqual(f.snapshot().readScope, { label: 'Munarium', activeFileOutside: true });
+    } finally { f.provider.dispose(); }
+});
+
+test('Workbench replaces the read scope on grant change and discards the old active-file observation', async () => {
+    const f = fixture(true);
+    try {
+        await f.state.select(A);
+        f.grant('04'.repeat(32), 'Munarium', reviewedScope);
+        const oldCoverage = deferred<boolean>();
+        f.editor('/fixture/airk-smoke/smoke.md', () => oldCoverage.promise);
+        assert.equal(f.snapshot().readScope?.label, 'Munarium');
+        const replacement = { ...reviewedScope, index_ids: ['idx_'+'05'.repeat(16)], expected_catalog_revision: 413 };
+        f.editor('/fixture/airk-smoke/smoke.md', async () => true);
+        f.grant('06'.repeat(32), 'Smoke index set', replacement);
+        oldCoverage.resolve(false);
+        await f.state.run('/files');
+        assert.equal(f.snapshot().readScope?.label, 'Smoke index set');
+        assert.equal(f.snapshot().readScope?.activeFileOutside, undefined);
+        const client = f.created.at(-1)!;
+        assert.deepEqual(client.requests.find(request=>request.tool==='airk_parse')?.args, { schema: 'airk.parse.request/1', mode: 'execute', text: '/files' });
+        assert.deepEqual(selectionArguments(evidenceSelection(client.spec, 'airk-workbench', true)),
+            ['--require-window-scope', JSON.stringify(replacement)]);
+    } finally { f.provider.dispose(); }
+});
+
+test('Workbench follows a replaced grant from its transient Window history', async () => {
+    const f = fixture(true);
+    try {
+        const first = '04'.repeat(32), second = '06'.repeat(32);
+        f.grant(first, 'Munarium', reviewedScope);
+        await f.state.select(first);
+        assert.equal(f.snapshot().project, first);
+        assert.equal(f.snapshot().readScope?.label, 'Munarium');
+        const replacement = { ...reviewedScope, index_ids: ['idx_'+'05'.repeat(16)], expected_catalog_revision: 413 };
+        f.grant(second, 'Smoke index set', replacement);
+        assert.equal(f.snapshot().project, second);
+        assert.equal(f.snapshot().readScope?.label, 'Smoke index set');
+        assert.deepEqual(f.created.at(-1)?.spec.windowScope?.selection, replacement);
+    } finally { f.provider.dispose(); }
+});
 
 test('Workbench scope review opens Management while index setup keeps its Explorer entry', async () => {
     const f = fixture();

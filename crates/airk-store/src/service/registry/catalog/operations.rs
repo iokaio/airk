@@ -767,7 +767,7 @@ impl ServiceRegistry {
         let current = ready(&tx)?;
         ensure!(
             expected_catalog_revision.is_none_or(|r| r == current.revision),
-            "catalog detail revision changed"
+            CatalogRevisionChanged
         );
         let target = match entity {
             CatalogEntity::Project { id } => Some((CatalogKind::Projects, id.to_string())),
@@ -813,7 +813,7 @@ impl ServiceRegistry {
             request
                 .expected_catalog_revision
                 .is_none_or(|r| r == current.revision),
-            "catalog page revision changed"
+            CatalogRevisionChanged
         );
         if let Some(c) = &request.after {
             ensure!(
@@ -1748,7 +1748,12 @@ mod tests {
             },
         )?;
         apply(&mut registry, &r)?;
-        assert!(registry.catalog_page(&next).is_err());
+        assert!(
+            registry
+                .catalog_page(&next)
+                .unwrap_err()
+                .is::<CatalogRevisionChanged>()
+        );
         Ok(())
     }
 }

@@ -9,6 +9,7 @@ mod observation;
 
 use airk_catalog_control::registry_console::{console_page, console_page_role};
 use airk_core::{
+    catalog_management::CatalogRevisionChanged,
     identity::Incarnation,
     service::{ControlMethod, ControlResponse, JobError, ProjectBinding},
 };
@@ -505,6 +506,11 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     {
         return ControlResponse::registry_busy();
     }
+    if error.is::<CatalogRevisionChanged>() {
+        return ControlResponse::Failure {
+            code: CatalogRevisionChanged::CODE.into(),
+        };
+    }
     let code = error
         .downcast_ref::<JobError>()
         .map(|code| format!("{code:?}"))
@@ -546,8 +552,13 @@ fn registry_error_response(
     let response = failure_response(error, read_only);
     if let Some(operation) = operation {
         let diagnostic_code = match &response {
-            ControlResponse::Failure { code } if code == INVALID_REGISTRY_REQUEST => {
-                Some(INVALID_REGISTRY_REQUEST)
+            ControlResponse::Failure { code }
+                if matches!(
+                    code.as_str(),
+                    INVALID_REGISTRY_REQUEST | CatalogRevisionChanged::CODE
+                ) =>
+            {
+                Some(code.as_str())
             }
             _ if operation == "catalog_source_mutation_draft" => {
                 Some("catalog_source_draft_failed")

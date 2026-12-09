@@ -10,11 +10,13 @@ use crate::{
 use airk_core::{
     agent_workspace::{WorkspaceDefault, WorkspaceDefaults},
     catalog_management::{
-        CatalogEntity, CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
+        CatalogEntity, CatalogItem, CatalogKind, CatalogPageRequest, CatalogRevisionChanged,
+        MAX_PAGE_BYTES,
     },
     identity::Incarnation,
     index_catalog::{
         CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, QueryProjectId, SourceRootId,
+        unique_bounded,
     },
     service::{ControlMethod, ControlResponse, ToolSelection, WindowScopeSelection},
 };
@@ -32,8 +34,8 @@ pub(super) struct SelectionArgs {
     /// Exact catalog revision the indexes and sets were selected from.
     #[arg(long)]
     revision: u64,
-    /// Selected index ID (repeatable, in the order selected).
-    #[arg(long = "index", required = true)]
+    /// Narrow the chosen sets to these index IDs (repeatable).
+    #[arg(long = "index")]
     indexes: Vec<IndexId>,
     /// Selected index set ID (repeatable, in the order selected).
     #[arg(long = "set", required = true)]
@@ -58,11 +60,19 @@ pub(super) fn run(cx: &mut Context, control: PathBuf, request: SelectionArgs) ->
             Ok(arguments) => arguments,
             Err(error) => return usage(cx, &format!("{error:#}")),
         };
-    let selection = WindowScopeSelection {
+    let mut selection = WindowScopeSelection {
         namespace: request.namespace,
         expected_catalog_revision: revision,
         index_ids: request.indexes,
         project_ids: request.sets,
+    };
+    let instance = if selection.index_ids.is_empty() {
+        match expand_selected_sets(&control, &mut selection) {
+            Ok(instance) => Some(instance),
+            Err(error) => return fail(cx, &error),
+        }
+    } else {
+        None
     };
     run_selected(
         cx,
@@ -70,9 +80,49 @@ pub(super) fn run(cx: &mut Context, control: PathBuf, request: SelectionArgs) ->
         selection,
         request.tool,
         arguments,
-        None,
+        instance,
         ReadProjection::Workbench,
     )
+}
+
+fn expand_selected_sets(
+    control: &Path,
+    selection: &mut WindowScopeSelection,
+) -> Result<Incarnation, ErrorLine> {
+    let catalog = catalog_clock(control)?.ok_or_else(catalog_scope_error)?;
+    if catalog.namespace != selection.namespace
+        || catalog.revision != selection.expected_catalog_revision
+    {
+        return Err(ErrorLine::new(
+            ExitClass::Refused,
+            CatalogRevisionChanged::CODE,
+            false,
+            CatalogRevisionChanged::REFRESH_MESSAGE,
+        ));
+    }
+    unique_bounded(&selection.project_ids, MAX_SELECTION).map_err(|_| {
+        let mut error = catalog_scope_error();
+        error.message = format!("Choose at most {MAX_SELECTION} distinct index sets.");
+        error
+    })?;
+    let mut indexes = BTreeSet::new();
+    for project in &selection.project_ids {
+        catalog.project(&project.to_string())?;
+        indexes.extend(catalog.readable_members(*project)?);
+        if indexes.len() > MAX_SELECTION {
+            let mut error = catalog_scope_error();
+            error.message =
+                format!("Narrow the scope to at most {MAX_SELECTION} indexes with --index.");
+            return Err(error);
+        }
+    }
+    if indexes.is_empty() {
+        let mut error = catalog_scope_error();
+        error.message = "Choose an index set with readable members, or add indexes to the selected sets in the Index library.".into();
+        return Err(error);
+    }
+    selection.index_ids = indexes.into_iter().collect();
+    Ok(catalog.instance)
 }
 
 fn run_selected(
@@ -268,6 +318,21 @@ impl Catalog<'_> {
             return Err(catalog_scope_error());
         }
         Ok(project)
+    }
+
+    fn readable_members(&self, project_id: QueryProjectId) -> Result<Vec<IndexId>, ErrorLine> {
+        Ok(self
+            .list_filtered(CatalogKind::Memberships, None, Some(project_id))?
+            .into_iter()
+            .filter_map(|item| match item {
+                CatalogItem::Membership(member)
+                    if member.project_id == project_id && !member.scope.is_empty() =>
+                {
+                    Some(member.index_id)
+                }
+                _ => None,
+            })
+            .collect())
     }
 
     fn covering_indexes(
@@ -688,16 +753,9 @@ fn catalog_at(
     let selectors = if scope.indexes.is_empty() {
         let id = project_id.ok_or_else(catalog_scope_error)?;
         catalog
-            .list_filtered(CatalogKind::Memberships, None, Some(id))?
+            .readable_members(id)?
             .into_iter()
-            .filter_map(|item| match item {
-                CatalogItem::Membership(member)
-                    if member.project_id == id && !member.scope.is_empty() =>
-                {
-                    Some(member.index_id.to_string())
-                }
-                _ => None,
-            })
+            .map(|id| id.to_string())
             .collect()
     } else {
         scope.indexes.clone()

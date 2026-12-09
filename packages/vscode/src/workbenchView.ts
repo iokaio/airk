@@ -12,6 +12,7 @@ import type { ExplorerHost } from './explorerController';
 import type { LaunchSpec } from './model';
 import type { SearchDraft } from './explorerDrafts';
 import { EvidenceClient, EvidenceFailure } from './explorerEvidence';
+import { evidenceSelection } from './airkctl/tools';
 import { nativeSavedSourceState, readResultBody, verificationLabel } from './sourceVerification';
 import { SharedCapabilityDisplayCache } from './sharedCapabilityFields';
 import { explorerError } from './explorerErrors';
@@ -54,9 +55,11 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     }
     private client?:EvidenceClient;
     private clientIdentity?:string;
+    private activeFileScope?: { key: string; outside?: boolean };
     private generation=0;
     private sessionEpoch=0;
     private session?:WorkbenchSession;
+    private usingWindowHistory=false;
     private history?: { installId: string; store: SessionStore };
     private observedInstallId?: string;
     private get store(): SessionStore | undefined {
@@ -102,6 +105,8 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     private pendingForm=false;
     constructor(private readonly context:vscode.ExtensionContext, private readonly host:ExplorerHost){
         if(host.windowScope)this.subscriptions.push(host.windowScope.onDidChange(()=>{this.invalidateChangedClient();if(this.view){void this.refresh().catch(error=>this.fail(error));}}));
+        const editorChanges = vscode.window.onDidChangeActiveTextEditor?.(() => this.send());
+        if (editorChanges) this.subscriptions.push(editorChanges);
         this.subscriptions.push(host.onDidChangeSpecs(()=>{this.invalidateChangedClient();if(this.view){void this.refresh().catch(error=>this.fail(error));}}),vscode.workspace.onDidChangeConfiguration(event=>{
             if(event.affectsConfiguration('airk.runtime.nativeExecution')){this.invalidateChangedClient();if(this.view){void this.refresh().catch(error=>this.fail(error));}}
             if(event.affectsConfiguration('airk.workbench')){void this.privacyChanged().catch(error=>this.fail(error));}
@@ -130,6 +135,49 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         const label=parts.join(' · ');return label.length>120?`${label.slice(0,119)}…`:label;
     }
     private selectedSpec():LaunchSpec|undefined{return this.specs().find(spec=>workbenchProjectKey(spec)===this.session?.project);}
+    /** Explicit named reads own their selection. Ordinary sessions use the live Window grant when held. */
+    private readSpec(spec = this.selectedSpec()): LaunchSpec | undefined {
+        return spec && !spec.openSelection ? this.host.windowScopeSpec?.() ?? spec : spec;
+    }
+    private readScope(): WorkbenchState['readScope'] {
+        const spec = this.permitted() ? this.readSpec() : undefined;
+        let selection: ReturnType<typeof evidenceSelection> | undefined;
+        if (spec) {
+            try { selection = evidenceSelection(spec, 'airk-workbench', !!spec.windowScope, this.host.readRoute?.()); }
+            catch { /* A refused route has no live scope label. */ }
+        }
+        if (!spec || !selection) {
+            this.activeFileScope = undefined;
+            return;
+        }
+        if (selection.window && spec.windowScope) {
+            return { label: spec.windowScope.label, activeFileOutside: this.fileOutsideWindowScope() };
+        }
+        this.activeFileScope = undefined;
+        return { label: selection.workspace ? `Workspace default (${selection.workspace})` : spec.openSelection?.label ?? spec.name };
+    }
+    private fileOutsideWindowScope(): boolean | undefined {
+        const file = vscode.window.activeTextEditor?.document.uri;
+        const scope = this.host.windowScope, identity = scope?.identity();
+        if (file?.scheme !== 'file' || !identity || !scope?.containsFile) {
+            this.activeFileScope = undefined;
+            return;
+        }
+        const key = JSON.stringify([identity, file.fsPath]);
+        if (this.activeFileScope?.key !== key) {
+            const observation: NonNullable<WorkbenchView['activeFileScope']> = { key };
+            this.activeFileScope = observation;
+            const current = () => this.activeFileScope === observation && scope.identity() === identity
+                && vscode.window.activeTextEditor?.document.uri.fsPath === file.fsPath && this.permitted();
+            void scope.containsFile(file.fsPath, current).then(inside => {
+                if (inside === false && current()) {
+                    observation.outside = true;
+                    this.send();
+                }
+            }, () => { /* The active file's coverage is unconfirmed. */ });
+        }
+        return this.activeFileScope?.outside;
+    }
     /** Includes the implicit W4 authority of ordinary project entries without changing saved session keys. */
     private evidenceIdentity(spec:LaunchSpec|undefined=this.selectedSpec()):string{
         if(!spec)return 'null';
@@ -145,6 +193,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             this.observedInstallId = installId;
             this.sessionEpoch++;
             this.session = undefined;
+            this.usingWindowHistory = false;
             this.openSpecs = [];
             this.recent = [];
             this.status = undefined;
@@ -181,7 +230,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         void this.refresh().catch(error=>this.fail(error));
     }
     private state():WorkbenchState{
-        return {projects:this.specs().flatMap(s=>{const id=workbenchProjectKey(s);return id?[{id,name:s.name}]:[];}),project:this.session?.project,session:this.session,sessionEpoch:this.sessionEpoch,recent:this.recent,
+        return {projects:this.specs().flatMap(s=>{const id=workbenchProjectKey(s);return id?[{id,name:s.name}]:[];}),project:this.session?.project,session:this.session,sessionEpoch:this.sessionEpoch,recent:this.recent,readScope:this.readScope(),
             ...this.display.project(this.session?.turns??[],turn=>this.metadata.view(turn.envelope??{}).payload??{}),metadataViews:Object.fromEntries((this.session?.turns??[]).filter(turn=>turn.envelope).map(turn=>[turn.id,this.metadata.view(turn.envelope!).payload??{}])),metadataIssues:Object.fromEntries((this.session?.turns??[]).filter(turn=>turn.envelope&&this.metadata.view(turn.envelope).error).map(turn=>[turn.id,this.metadata.view(turn.envelope!).error!])),
             ...(this.combinedControls?{combinedControls:this.combinedControls}:{}),scopeChoices:this.scopeChoices(),
             ...(this.selectedSpec()?.openSelection?{openSelection:{indexes:[...this.selectedSpec()!.openSelection!.indexes],sets:[...this.selectedSpec()!.openSelection!.sets]}}:{}),capabilityDetails:this.capabilityDisplay.project(this.session?.turns??[]),busy:this.busy,notice:this.notice,sourceOpen:this.sourceOpen?.generation===this.generation&&this.sourceOpen.project===this.session?.project?{id:this.sourceOpen.id,observation:this.sourceOpen.observation}:undefined,save:this.saving,status:this.status,publicationRelations:this.publicationRelations(),persistence:this.persistence(),operations:this.operations};
@@ -197,9 +246,18 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     async refresh():Promise<void>{
         this.invalidateChangedClient();
         if(!this.permitted()){this.send();return;}
-        const specs=this.specs();
-        if(!this.session){const active=this.host.activeProject(),legacy=specs.find(spec=>spec.service?.project===active);const id=legacy?workbenchProjectKey(legacy):specs.length===1?workbenchProjectKey(specs[0]):undefined;if(id){await this.select(id);return;}}
-        if(this.session&&!specs.some(s=>workbenchProjectKey(s)===this.session!.project)){this.stop();this.releaseClient();this.session=undefined;this.status=undefined;}
+        const specs=this.specs(), window=this.host.windowScopeSpec?.();
+        if (!this.session) {
+            const active = this.host.activeProject();
+            const initial = window ?? specs.find(spec => spec.service?.project === active) ?? (specs.length === 1 ? specs[0] : undefined);
+            const id = initial && workbenchProjectKey(initial);
+            if (id) { await this.select(id); return; }
+        }
+        if(this.session&&!specs.some(s=>workbenchProjectKey(s)===this.session!.project)){
+            const replacement=this.usingWindowHistory&&window?workbenchProjectKey(window):undefined;
+            if(replacement){await this.select(replacement);return;}
+            this.stop();this.releaseClient();this.session=undefined;this.status=undefined;this.usingWindowHistory=false;
+        }
         this.send();
     }
     private async select(id:string):Promise<void>{
@@ -207,7 +265,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         const identity=this.evidenceIdentity(spec);
         this.stop();
         if(this.client&&this.clientIdentity!==identity){this.releaseClient();}
-        this.sessionEpoch++;this.status=undefined;this.session=newSession(id);this.recent=[];this.notice=undefined;
+        this.sessionEpoch++;this.status=undefined;this.session=newSession(id);this.usingWindowHistory=!!spec.windowScope;this.recent=[];this.notice=undefined;
         const generation=this.generation,session=this.session;
         const current=()=>generation===this.generation&&session===this.session&&this.localAllowed()&&this.evidenceIdentity()===identity;
         this.send();
@@ -224,9 +282,9 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         this.recent=recent;this.send();
     }
     private evidence():EvidenceClient{
-        this.authorized();if(!this.nativeAllowed()){throw new Error('Native execution is disabled.');}const spec=this.selectedSpec();
+        this.authorized();if(!this.nativeAllowed()){throw new Error('Native execution is disabled.');}const spec=this.readSpec();
         if(!spec){throw new Error('Choose a registered project.');}
-        const identity=this.evidenceIdentity(spec);
+        const identity=this.evidenceIdentity();
         if(this.client&&this.clientIdentity!==identity){this.stop();this.releaseClient();this.status=undefined;this.operations=undefined;this.combinedControls=undefined;}
         if(!this.client){this.client=new EvidenceClient(spec,this.host.version,{workbench:true,clientName:'airk-workbench',timeout:READ_TRANSPORT_DEADLINE_MS,resolveConnection:this.host.prepareEvidenceConnection?.bind(this.host)});this.clientIdentity=identity;}
         return this.client;
@@ -533,7 +591,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     async prefillWindowSearch(search:SearchDraft):Promise<void>{
         this.authorized();const spec=this.host.windowScopeSpec?.(),key=spec?workbenchProjectKey(spec):undefined;
         if(!spec||!key)throw new Error('The window search scope is not granted; choose it in Indexing › Search scope.');
-        if(!this.session||this.session.project!==key){this.stop();this.releaseClient();this.sessionEpoch++;this.session=newSession(key);this.recent=[];this.status=undefined;this.operations=undefined;this.combinedControls=undefined;}
+        if(!this.session||this.session.project!==key){this.stop();this.releaseClient();this.sessionEpoch++;this.session=newSession(key);this.usingWindowHistory=true;this.recent=[];this.status=undefined;this.operations=undefined;this.combinedControls=undefined;}
         const session=this.session,prior=normalizeWorkbenchFormDraft(session.formDraft)??defaultWorkbenchFormDraft();
         const values:Record<string,string>={...(search.query?{query:search.query}:{}),limit:String(search.limit),max_bytes:String(search.maxBytes),full_chunks:String(search.fullChunks),
             ...(search.mode!=='policy'?{mode:search.mode}:{}),...(search.pathPrefix?{path_prefix:search.pathPrefix}:{})};

@@ -89,7 +89,7 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
     if (!eligible.length || indexes.some(id => !eligible.includes(id)) || projects.length > 32 || indexes.length > 32) return null;
     const chosen = indexes.length ? indexes : [...new Set(eligible)];
     if (chosen.length > 32 || chosen.some(id => !items.some(item => item.kind === 'index' && item.value.id === id && item.value.tombstone !== true))) return null;
-    return { request: body.searchSelectScope(header.namespace, header.revision, [...indexes], [...projects]), chosen };
+    return { request: body.searchSelectScope(header.namespace, header.revision, [...chosen], [...projects]), chosen };
   };
   return {
     view: () => { synchronize(); return ({ loading, applying, header, items, projects, indexes, problem, catalog, scope, result, originalRequest, requestBinding, verifiedScope, logicalBody, metadataError,
@@ -106,6 +106,9 @@ export function createSearchWorkspace(deps: { run(operation: Operation, request:
             const reply = await run(OPS.catalogPage, body.catalogPage(kind, {}, after, pinned?.revision ?? null));
             if (!live(generation, session)) return;
             catalog = { phase: 'done', operation: OPS.catalogPage, result: reply, at: Date.now() };
+            if (reply.kind === 'failed' && reply.envelope.error.code === 'catalog_revision_changed') {
+              throw new Error('The index library changed while loading. Reload sources before applying a scope.');
+            }
             const value = ok(reply), page = rec(value?.page);
             if (!value || !isIncarnation(label(page.namespace)) || !Number.isSafeInteger(page.revision) || !Array.isArray(page.items)) throw new Error('The catalog could not be read completely. Inspect the native result and reload.');
             if (pinned && (pinned.namespace !== page.namespace || pinned.revision !== page.revision)) throw new Error('Catalog changed while listing. Reload before selecting sources.');

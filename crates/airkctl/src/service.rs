@@ -125,6 +125,7 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             "Unexpected private native response was refused.",
         );
     }
+    use airk_core::catalog_management::CatalogRevisionChanged;
     let mut line = match response {
         ControlResponse::Retry(airk_core::service::ManagementRetry {
             code,
@@ -146,6 +147,14 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             false,
             "The registry did not confirm the request outcome.",
         ),
+        ControlResponse::Failure { code } if code == CatalogRevisionChanged::CODE => {
+            ErrorLine::new(
+                ExitClass::Refused,
+                code,
+                false,
+                CatalogRevisionChanged::REFRESH_MESSAGE,
+            )
+        }
         ControlResponse::Failure { code } if code == "not_yet_served" => ErrorLine::new(
             ExitClass::UnsupportedCapability,
             code,

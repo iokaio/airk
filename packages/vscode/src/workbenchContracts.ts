@@ -83,6 +83,8 @@ export type {CapabilityFieldDisplay} from './nativeMetadataCodec';
 export interface WorkbenchState {
     projects: { id: string; name: string }[]; project?: string; session?: WorkbenchSession;
     recent: WorkbenchSessionSummary[];
+    /** Presentation of the effective native read scope for the current session. */
+    readScope?: { label: string; activeFileOutside?: boolean };
     cards: Record<string, EvidenceCard[]>; busy: boolean; notice?: string; save: string;
     sourceOpen?:{id:string;observation:Value};
     continuations?:Record<string,Continuation[]>;

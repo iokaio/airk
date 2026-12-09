@@ -5,6 +5,16 @@ connections and dispatches them to their native owning components. The I1
 request/response formats remain owned by `airk-ipc` and Core; this contract
 records the service lifetime obligations at the connection delivery boundary.
 
+## Exact set selection
+
+W4 and A2 validate a nonempty roster of exact index IDs at the requested
+namespace and catalog revision. Set-only pickers gather the readable
+members from revision-bound catalog pages before submitting the grant.
+A page or detail for a stale revision returns `catalog_revision_changed`
+so the caller can refresh the library and reselect. The client keeps the
+reviewed revision through grant admission. Public MCP and Open CLI reads
+resolve named sets at native read admission under Decision 89.
+
 ## Window read lifetime
 
 A read admitted under W4 holds its original Window through response delivery.

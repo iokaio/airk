@@ -152,6 +152,8 @@ export interface WindowScopeHost {
     identity(): string | undefined;
     searchScopeChoices(): CatalogView['searchScope'] | undefined;
     searchScopeSummary(): SearchScopeSummary;
+    /** Whether a local file is within the live Window grant, when its source paths can be verified. */
+    containsFile?(file: string, current: () => boolean): Promise<boolean | undefined>;
     readSearchScope(kind?: 'indexes' | 'projects', next?: boolean): Promise<unknown>;
     /** Which index sets hold each index (U103: Apply checks an index-only pick before sending it). */
     readIndexSets?(): Promise<void>;

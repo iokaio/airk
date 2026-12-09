@@ -59,6 +59,9 @@ export function evidenceSelection(spec: LaunchSpec, client: 'airk-explorer' | 'a
     if (route && ['checking', 'failed', 'not_readable'].includes(route.state)) {
         throw new ToolCallError('unavailable', route.message ?? 'The requested index scope is being checked or could not be resolved.');
     }
+    if (client === 'airk-workbench' && spec.windowScope?.selection) {
+        return { window: true, requireWindowScope: spec.windowScope.selection };
+    }
     if (route?.state === 'workspace' && route.workspace) { return { workspace: route.workspace }; }
     if (spec.windowScope || windowActive) { return { window: true }; }
     return spec.service?.project ? { project: spec.service.project } : {};

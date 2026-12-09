@@ -22,6 +22,10 @@ case-only edit can succeed. Retired names are available again. Existing
 definitions remain readable. If a prior version saved multiple owners for a
 name, the first conflicting index in ID order is reported.
 
+Catalog pages and details tied to a reviewed revision return the typed
+`catalog_revision_changed` refusal when the catalog advances. Callers
+discard partial pages and request a fresh review before applying that scope.
+
 The native response `catalog_index_name_conflict` carries code
 `index_name_conflict` and `index_id` for the existing owner. Admin and the CLI
 keep it in their existing refusal envelopes. Other Apply refusals keep the

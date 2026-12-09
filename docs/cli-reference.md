@@ -5361,7 +5361,7 @@ Options:
 ```text
 Apply an exact catalog selection for this invocation, optionally running one scoped read
 
-Usage: airk scope select [OPTIONS] --namespace <NAMESPACE> --revision <REVISION> --index <INDEXES> --set <SETS>
+Usage: airk scope select [OPTIONS] --namespace <NAMESPACE> --revision <REVISION> --set <SETS>
 
 Options:
       --output <OUTPUT>
@@ -5386,7 +5386,7 @@ Options:
           A registered project binding
 
       --index <INDEXES>
-          Selected index ID (repeatable, in the order selected)
+          Narrow the chosen sets to these index IDs (repeatable)
 
       --project <PROJECT>
           Catalog project ID, including its prj_ prefix

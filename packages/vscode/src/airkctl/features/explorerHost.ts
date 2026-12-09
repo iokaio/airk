@@ -195,7 +195,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     }
     /** The Workbench registers its prefill target once it exists. */
     bindWorkbench(workbench: WindowScopeWorkbench | undefined): void { this.workbench = workbench; }
-    /** Workbench entry for the granted window scope (read with no selection). */
+    /** Workbench entry for the exact granted Window scope. */
     windowScopeSpec(): LaunchSpec | undefined { return this.windowScope.spec(); }
     /** (U105) Workbench entry reading explicitly named indexes and index sets through the session
      * (`tools call --index … --set …`); undefined until the AIRK Service is ready in this window. */

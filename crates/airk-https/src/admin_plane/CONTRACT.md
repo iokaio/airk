@@ -203,7 +203,10 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
 - `with_scope_check(ScopeCheck)`: the A2 catalog check, injected by
   `service_runtime` (`service_runtime::scope_grant::check`, the same check
   W4 uses, run on a blocking thread). Without it `search.select_scope`
-  answers `not_yet_served`.
+  answers `not_yet_served`. A2 takes the exact, nonempty index roster.
+  Browser Search expands a set-only choice from the readable memberships in
+  its revision-bound catalog pages and submits that roster. A stale page
+  returns `catalog_revision_changed` and asks the user to reload sources.
 - `with_selection_authority(SelectionAuthority)`: the scoped-read
   admission gate's side of an A2 grant (selection authority spec §3.1,
   §3.3), injected by `service_runtime` when the catalog gate exists:

@@ -11776,3 +11776,78 @@ tests ran in the checked same-user Windows worktree, with the browser fixtures
 enabled and isolated temporary profiles. Check-repo and whitespace checks ran
 before commit. Logs are under `temp/browser-shell/` with the
 `screenshots-shell-` prefix.
+
+### Set-only reviewed scope, 9 December 2026
+
+The installed 1.8.228 G8 receipt records a set-only picker input at
+catalog revision 408. The raw service receipt, three milliseconds before
+the editor captured the refusal, identifies a catalog_page read whose
+catalog revision changed. The editor's reviewed apply path expands the
+set from membership pages before W4. The stale page failed before any
+grant and was flattened to invalid_registry_request.
+
+Catalog pages and details now retain the typed catalog_revision_changed
+refusal. The editor tells the user to refresh workspace choices and apply
+again. It keeps the reviewed revision throughout set expansion. Browser
+Search submits the resolved readable roster it already computed. The CLI
+one-shot scope command resolves sets at the supplied revision when the
+caller omits index IDs. W4 and A2 continue checking the exact roster.
+Public MCP Open admission resolves the named set once at read admission.
+
+Windows work used TYAI\tdotn and verified the effective, default-owner
+and interactive SID S-1-5-21-3678370870-3858642417-826968105-1002.
+
+The G8 history receipt also shows the sidebar naming airk-smoke while
+the file list reported the munarium Window grant at revision 412.
+The sidebar selected its history entry from the active editor's registered
+folder, and the evidence transport used the Window grant. The sidebar now
+uses the effective read specification for its read label and its transport.
+Ordinary sessions bind requests to the current grant's exact selector.
+The history project remains a separate selection. The active-file notice
+uses the grant's revision-bound source memberships, and editor and grant
+changes invalidate the pending coverage observation.
+
+The isolated native fixture verified all three focused combined_reads cases.
+The CLI granted a set-only selection and read each of the two members. A
+request pinned to the older revision gave the expected refresh refusal.
+Authenticated I3
+selected and read the exact members at the fresh revision. Public MCP
+read both members of the named set in a single scoped request. The
+focused receipts are under temp/scope-set-only in this worktree.
+
+On this Windows worktree, VS Code passed 1,161 tests with two skipped.
+Admin passed 302 with two skipped. Shared UI passed 259 with one skipped.
+The real browser DOM checked the scoped label beside a separate history
+project and the outside-file notice after changing grants. The Admin
+embedded asset freshness check matched all four files. The generated CLI
+reference test passed. Check-repo, the boundary check, Rust formatting
+and whitespace checks passed.
+
+The full Windows batch selected 3,953 tests across the seven affected
+crates. It passed 3,950, including all 115 selected combined_reads
+tests. The three failures identified stale preflight expectations, an
+unrelated source-page budget assertion that needed its original reason,
+and the embedded CLI Help entry. The correction preserved native
+preflight error diagnostics, restored the budget assertion, and
+regenerated the CLI and native Help projections and shared manifest.
+The 1,411-test follow-up passed the corrected Service and Store tests
+and the CLI drift check. Its only failure was the downstream native Help
+projection, which was then regenerated and resealed.
+
+The sealed Windows fixtures passed all 239 selected checks, including
+214 MCP tests, the 20-test Admin plane, the three new combined reads,
+the Service diagnostics case and CLI Help drift. Strict all-target
+Clippy passed for the eight affected crates. Final browser, editor,
+and shared tests retained the counts above with the regenerated
+assets. The static Help renderer passed 11 tests with two skipped.
+The final repository check covered 362 Help mappings with zero
+errors. The local checks used isolated source-built fixtures.
+
+Self-review followed the exact reviewed revision from each set picker
+through the grant or Open admission. The native receipts in
+temp/scope-set-only retain build commands, timings and test identities.
+Windows used the warm fix-records-set-read/temp/cargo-target with
+incremental compilation, at most eight build jobs, and at most four
+Nextest threads. The build had a 60 GiB reservation on C:. The final
+Clippy receipt records 511,687,847,936 free bytes. The fixture roots
+retain small receipts and disposable test traces.

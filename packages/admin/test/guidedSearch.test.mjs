@@ -20,7 +20,25 @@ function fixture(override,restore){const calls=[];let session={owner:'A'};const 
 async function applied(f){await f.owner.reload();f.owner.choose([project],[index]);await f.owner.apply();assert.ok(f.owner.view().applied);}
 
 test('named catalog paging pins actual namespace/revision and selection needs no copied identifiers',async()=>{const f=fixture();await applied(f);assert.deepEqual(f.calls.slice(0,3).map(call=>call.request.catalog_page.request.expected_catalog_revision),[null,7,7]);assert.deepEqual(f.calls[3],{operation:'search.select_scope',request:{admin_scope_grant:{selection:{namespace:ns,expected_catalog_revision:7,index_ids:[index],project_ids:[project]}}}});assert.match(f.owner.view().applied.title,/Application sources.*日本語 library/);});
-test('all indexes in a named set use native set membership without inventing default IDs',async()=>{const f=fixture();await f.owner.reload();f.owner.choose([project]);await f.owner.apply();assert.deepEqual(f.calls.at(-1).request.admin_scope_grant.selection.index_ids,[]);assert.deepEqual(f.calls.at(-1).request.admin_scope_grant.selection.project_ids,[project]);});
+test('a set-only choice grants its reviewed readable members',async()=>{
+ const f=fixture((op,request)=>op==='catalog.page'&&request.catalog_page.request.kind==='memberships'
+  ?ok({status:'catalog_page',page:{namespace:ns,revision:7,continuation:null,items:[
+    ...pages.memberships,row('membership',{project_id:project,index_id:other,scope:[{source_root_id:'src_'+'46'.repeat(16)}]}),
+  ]}}):undefined);
+ await f.owner.reload();f.owner.choose([project]);await f.owner.apply();
+ assert.deepEqual(f.calls.at(-1).request.admin_scope_grant.selection,{
+   namespace:ns,expected_catalog_revision:7,index_ids:[index,other],project_ids:[project],
+ });
+ assert.deepEqual(f.owner.view().applied.indexIds,[index,other]);
+});
+test('a stale native catalog page gives reload guidance and retains the exact refusal',async()=>{
+ const reply=fail('catalog_revision_changed'),f=fixture((op,request)=>op==='catalog.page'&&request.catalog_page.request.kind==='memberships'?reply:undefined);
+ await f.owner.reload();
+ assert.deepEqual(f.owner.view().catalog.result,reply);
+ assert.equal(f.owner.view().problem,'The index library changed while loading. Reload sources before applying a scope.');
+ f.owner.choose([project]);await f.owner.apply();
+ assert.equal(f.calls.filter(call=>call.operation==='search.select_scope').length,0);
+});
 test('missing catalog, empty selection and outside-set index never grant or read',async()=>{const f=fixture();f.owner.choose([project],[index]);await f.owner.apply();await f.owner.execute('search',{query:'q'},'full');assert.equal(f.calls.length,0);await f.owner.reload();for(const [sets,ids] of [[[],[]],[[project],[other]],[[second],[index]]]){f.owner.choose(sets,ids);await f.owner.apply();}assert.equal(f.calls.length,3);});
 test('catalog revision or namespace move refuses the whole partial picker',async()=>{for(const changed of [{revision:8},{namespace:'99'.repeat(16)}]){const f=fixture((op,request,count)=>op==='catalog.page'&&count===2?ok({page:{namespace:ns,revision:7,...changed,items:[],continuation:null}}):undefined);await f.owner.reload();assert.match(f.owner.view().problem,/Catalog changed/);assert.equal(f.owner.view().items.length,0);f.owner.choose([project]);await f.owner.apply();assert.equal(f.calls.length,2);}});
 test('native continuations retain clock and repeated cursor cannot silently select a subset',async()=>{const f=fixture((op,request)=>op==='catalog.page'?ok({page:{namespace:ns,revision:7,items:request.catalog_page.request.after?[]:pages.indexes,continuation:{same:'cursor'}}}):undefined);await f.owner.reload();assert.equal(f.calls.length,2);assert.equal(f.calls[1].request.catalog_page.request.expected_catalog_revision,7);assert.match(f.owner.view().problem,/continuation repeated/);assert.equal(f.owner.view().canApply,false);});

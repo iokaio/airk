@@ -218,7 +218,7 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
 }
 
 #[test]
-fn retirement_preflight_records_each_generic_registry_refusal() -> anyhow::Result<()> {
+fn retirement_preflight_records_typed_and_generic_registry_refusals() -> anyhow::Result<()> {
     use airk_core::{
         catalog_management::{CatalogEntity, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
         identity::Incarnation,
@@ -234,29 +234,46 @@ fn retirement_preflight_records_each_generic_registry_refusal() -> anyhow::Resul
     )?);
     let mut registry = super::ServiceRegistry::open_saved(&root)?;
     let future_revision = registry.catalog_state()?.unwrap().revision.next()?;
-    for method in [
-        ControlMethod::CatalogDetail {
-            entity: CatalogEntity::Project {
-                id: QueryProjectId::from_identity(namespace),
-            },
-            expected_catalog_revision: Some(future_revision),
-        },
-        ControlMethod::CatalogPage {
-            request: CatalogPageRequest {
-                kind: CatalogKind::Indexes,
-                index_id: None,
-                project_id: None,
-                after: None,
+    let cases = [
+        (
+            ControlMethod::CatalogDetail {
+                entity: CatalogEntity::Project {
+                    id: QueryProjectId::from_identity(namespace),
+                },
                 expected_catalog_revision: Some(future_revision),
-                limit: 1,
-                max_bytes: MAX_PAGE_BYTES,
             },
-        },
-        ControlMethod::RequestEpoch,
-    ] {
-        let response = super::registry_request(&mut registry, &root, method, None);
+            "catalog_detail",
+            "catalog_revision_changed",
+            "read requested catalog entity",
+        ),
+        (
+            ControlMethod::CatalogPage {
+                request: CatalogPageRequest {
+                    kind: CatalogKind::Indexes,
+                    index_id: None,
+                    project_id: None,
+                    after: None,
+                    expected_catalog_revision: Some(future_revision),
+                    limit: 1,
+                    max_bytes: MAX_PAGE_BYTES,
+                },
+            },
+            "catalog_page",
+            "catalog_revision_changed",
+            "read requested catalog page",
+        ),
+        (
+            ControlMethod::RequestEpoch,
+            "request_epoch",
+            "invalid_registry_request",
+            "obtain current request epoch",
+        ),
+    ];
+    for (method, operation, expected, _) in &cases {
+        let response = super::registry_request(&mut registry, &root, method.clone(), None);
         assert!(
-            matches!(response, ControlResponse::Failure { code } if code == "invalid_registry_request")
+            matches!(response, ControlResponse::Failure { code } if code == *expected),
+            "{operation}"
         );
     }
     let raw = airk_host::service_logs::export_raw(&root)?;
@@ -265,13 +282,9 @@ fn retirement_preflight_records_each_generic_registry_refusal() -> anyhow::Resul
         .map(serde_json::from_str::<serde_json::Value>)
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(lines.len(), 3);
-    for (row, (operation, context)) in lines.iter().zip([
-        ("catalog_detail", "read requested catalog entity"),
-        ("catalog_page", "read requested catalog page"),
-        ("request_epoch", "obtain current request epoch"),
-    ]) {
+    for (row, (_, operation, code, context)) in lines.iter().zip(cases) {
         assert_eq!(row["operation"], operation);
-        assert_eq!(row["failure"]["code"], "invalid_registry_request");
+        assert_eq!(row["failure"]["code"], code);
         let cause = row["failure"]["detail"]["chain"].as_str().unwrap();
         assert!(cause.starts_with(&format!("0: {context}\n1: ")), "{cause}");
     }

@@ -5,6 +5,7 @@
 // written out here, never derived from the code under test.
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import { SCOPE_PAGE_BYTES, WINDOW_SCOPE_CLEARED_KEY, WINDOW_SCOPE_KEY, WindowScope, WindowScopeError, libraryCommands, windowScopeKey, type ScopeSession } from '../airkctl/features/windowScope';
 import { WindowAssistance, WindowHandoffs } from '../airkctl/features/windowAssistance';
@@ -142,6 +143,54 @@ test('management applies only its reviewed revision and does not create an index
     assert.equal(creates, 0);
     await scope.applySearchScope({ project_ids: [prj(1)], index_ids: [idx(1)] }, { namespace, revision });
     assert.deepEqual(s.selects, [{ namespace, expected_catalog_revision: 8, index_ids: [idx(1)], project_ids: [prj(1)] }]);
+});
+
+test('management refreshes a stale set-only choice before granting its exact members', async () => {
+    let revision = 7;
+    const s = session(() => revision), scope = new WindowScope(s.fake, ready, memento(), base);
+    const choice = { index_ids: [], project_ids: [prj(1)] };
+    await scope.readSearchScope();
+
+    revision = 8;
+    await assert.rejects(scope.applySearchScope(choice, { namespace, revision: 7 }), {
+        code: 'catalog_revision_changed',
+        message: 'The index library changed. Refresh the workspace choices and apply the scope again.',
+        nativeResponse: { status: 'failure', code: 'catalog_revision_changed' },
+    });
+    assert.deepEqual(s.selects, []);
+
+    await scope.readSearchScope();
+    await scope.applySearchScope(choice, { namespace, revision: 8 });
+    assert.deepEqual(s.selects, [{
+        namespace, expected_catalog_revision: 8, index_ids: [idx(1), idx(2)], project_ids: [prj(1)],
+    }]);
+    assert.equal(scope.searchScopeSummary().label, 'Set 1');
+});
+
+test('active file coverage uses the exact source membership of the held Window scope', async () => {
+    const root = path.resolve(__dirname, '../../src/test');
+    const scopedFile = 'windowScope.test.ts';
+    const s = session(() => 7), control = s.fake.control;
+    s.fake.control = async (input: any) => {
+        if (input.catalog_detail) {
+            assert.deepEqual(input.catalog_detail, {
+                entity: { kind: 'source', id: atom.source_root_id }, expected_catalog_revision: 7,
+            });
+            return { status: 'catalog_detail', detail: { namespace, revision: 7, item: {
+                kind: 'source', value: { id: atom.source_root_id, index_id: idx(1), enabled: true, canonical_path: root, aliases: [] },
+            } } };
+        }
+        if (input.catalog_page.request.kind === 'memberships') {
+            return page(7, [membership(1, 1, [{ ...atom, kind: 'exact', path: scopedFile }])]);
+        }
+        return control(input);
+    };
+    const scope = new WindowScope(s.fake, ready, memento(), base);
+    await scope.readSearchScope();
+    await scope.applySearchScope({ index_ids: [], project_ids: [prj(1)] }, { namespace, revision: 7 });
+    assert.equal(await scope.containsFile(path.join(root, scopedFile), () => true), true);
+    assert.equal(await scope.containsFile(path.join(root, 'workbenchClientLifetime.test.ts'), () => true), false);
+    assert.equal(await scope.containsFile(path.join(root, scopedFile), () => false), undefined);
 });
 
 test('a refused grant keeps its code; scoped_read_unavailable marks an active scope out of date', async () => {

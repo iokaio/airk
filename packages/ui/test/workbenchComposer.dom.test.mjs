@@ -47,8 +47,18 @@ test('compact evidence menu keeps keyboard navigation, outside dismissal and foc
  await key('Escape');await b.observed(`!document.querySelector('#evidence-options')&&document.activeElement?.getAttribute('aria-controls')==='evidence-options'`);
  await plus();await choose('Agent facts…');await b.observed(`document.querySelector('#evidence-options [aria-label="Agent fact"]')`);
  assert.equal(await b.evaluate(`document.querySelector('textarea[aria-label="Request indexed evidence"]').value`),'Current composer question','opening evidence options preserves the draft');
- const point=await b.evaluate(`(()=>{const node=document.querySelector('.toolbar .project'),r=node.getBoundingClientRect(),point={x:r.x+20,y:r.y+15};if(document.elementFromPoint(point.x,point.y)!==node)throw Error('Outside-click control is covered');return point;})()`);await b.call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});await b.call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});await b.observed(`!document.querySelector('#evidence-options')&&document.activeElement?.getAttribute('aria-label')==='Project'`);
+ const point=await b.evaluate(`(()=>{const node=document.querySelector('.toolbar .project'),r=node.getBoundingClientRect(),point={x:r.x+20,y:r.y+15};if(document.elementFromPoint(point.x,point.y)!==node)throw Error('Outside-click control is covered');return point;})()`);await b.call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});await b.call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});await b.observed(`!document.querySelector('#evidence-options')&&document.activeElement?.getAttribute('aria-label')==='History project'`);
  assert.deepEqual(await b.evaluate(`window.requests.filter(e=>!['ready','appearance.ready'].includes(e.type))`),[],'opening/dismissing options never dispatches evidence or changes scope');
+});
+
+test('the legacy composer displays the read scope and the separate active-file notice', {skip: !browserAvailable}, async t=>{
+ const {browser:b,deliver}=await fixture(t);
+ await deliver({readScope:{label:'Munarium',activeFileOutside:true}});
+ await b.observed("document.querySelector('.composer-status strong').textContent==='Munarium'");
+ assert.equal(await b.evaluate("document.querySelector('[aria-label=\"History project\"] option:checked').textContent"), 'Synthetic project');
+ assert.equal(await b.evaluate("document.querySelector('.composer [role=\"status\"]').textContent"), 'The active file is outside the granted search scope.');
+ await deliver({readScope:{label:'Smoke index set'}});
+ await b.observed("document.querySelector('.composer-status strong').textContent==='Smoke index set'&&!document.querySelector('.composer [role=\"status\"]')");
 });
 
 test('tool forms load only on request and scope/recipe choices preserve existing session draft messages',{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{

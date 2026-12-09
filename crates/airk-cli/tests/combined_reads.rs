@@ -10490,6 +10490,147 @@ mod surface_closure {
         body(&result["result"])
     }
 
+    fn set_scope_fixture(agent_code: bool) -> Result<Fixture> {
+        let fixture = Fixture::without_gte_payload(true, agent_code)?;
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        assert_eq!(
+            db.execute(
+                "UPDATE project_index_scopes SET path='' WHERE project_id=?1",
+                [fixture.projects[0].to_string()],
+            )?,
+            2
+        );
+        Ok(fixture)
+    }
+
+    fn assert_set_scope_members(fixture: &Fixture, result: &Value) {
+        assert_eq!(
+            result["selection"]["index_ids"],
+            json!(fixture.indexes[..2]),
+            "{result}"
+        );
+        assert_eq!(
+            result["selection"]["project_ids"],
+            json!([fixture.projects[0]])
+        );
+        let members = result["members"]
+            .as_array()
+            .expect("combined scope members");
+        assert_eq!(members.len(), 2);
+        for (member, index) in members.iter().zip(&fixture.indexes[..2]) {
+            assert_eq!(member["index_id"], json!(index));
+            assert_eq!(member["outcome"], "complete");
+        }
+    }
+
+    #[tokio::test]
+    async fn cli_scope_select_accepts_a_set_without_index_arguments() -> Result<()> {
+        let fixture = set_scope_fixture(false)?;
+        let _service = fixture.start().await?;
+        let clock = pipe::clock(&fixture.control).await?;
+        let namespace = clock.namespace.to_string();
+        let project = fixture.projects[0].to_string();
+        let selected_revision = clock.revision.get().to_string();
+        let stale_revision = (clock.revision.get() - 1).to_string();
+        let command = |revision| {
+            [
+                "scope",
+                "select",
+                "--namespace",
+                &namespace,
+                "--revision",
+                revision,
+                "--set",
+                &project,
+                "--tool",
+                "airk_status",
+                "--output=json",
+            ]
+        };
+
+        let (code, stdout, stderr) = airkctl_full(&fixture, &command(&stale_revision)).await?;
+        assert_eq!(code, 1, "{stdout} {stderr}");
+        let refusal: Value = serde_json::from_str(&stderr)?;
+        assert_eq!(refusal["code"], "catalog_revision_changed");
+        assert_eq!(refusal["retryable"], false);
+        assert_eq!(
+            refusal["message"],
+            "The index library changed. Refresh the library and select the scope again."
+        );
+
+        let (code, stdout, stderr) = airkctl_full(&fixture, &command(&selected_revision)).await?;
+        assert_eq!(code, 0, "{stdout} {stderr}");
+        assert_set_scope_members(&fixture, &body(&serde_json::from_str(&stdout)?)?);
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
+    async fn mcp_set_only_reads_its_exact_members() -> Result<()> {
+        let fixture = set_scope_fixture(true)?;
+        let _service = fixture.start().await?;
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::sets([fixture.projects[0]]))?;
+        let response = mcp.call_mcp(2, "find_code", json!({"query":"boundaryneedle","limit":2}))?;
+        assert_set_scope_members(&fixture, &body(&response["result"])?);
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
+    async fn stale_editor_membership_page_refuses_before_a_browser_can_read_the_fresh_set()
+    -> Result<()> {
+        let fixture = set_scope_fixture(false)?;
+        let project = fixture.projects[0];
+        let _service = fixture.start().await?;
+        let clock = pipe::clock(&fixture.control).await?;
+        let page = |revision| ControlMethod::CatalogPage {
+            request: airk_core::catalog_management::CatalogPageRequest {
+                kind: airk_core::catalog_management::CatalogKind::Memberships,
+                index_id: None,
+                project_id: Some(project),
+                after: None,
+                expected_catalog_revision: Some(revision),
+                limit: 16,
+                max_bytes: 49152,
+            },
+        };
+        let stale = (clock.revision.get() - 1).try_into()?;
+        let refusal = crate::common::registry::request(&fixture.control, page(stale)).await?;
+        assert_eq!(
+            serde_json::to_value(refusal)?,
+            json!({
+                "status": "failure", "code": "catalog_revision_changed",
+            })
+        );
+
+        let fresh =
+            crate::common::registry::request(&fixture.control, page(clock.revision)).await?;
+        let ControlResponse::CatalogPage { page, .. } = fresh else {
+            anyhow::bail!("current index-set membership page was refused");
+        };
+        let ids = page
+            .items
+            .iter()
+            .map(|item| match item {
+                airk_core::catalog_management::CatalogItem::Membership(member) => member.index_id,
+                _ => panic!("membership page contained another item kind"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ids, fixture.indexes[..2]);
+        let transport = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":ids,"project_ids":[project]});
+        let result = browser_read(
+            &fixture,
+            &transport.transport.endpoint,
+            project,
+            &selection,
+            "airk_status",
+            &json!({}),
+        )
+        .await?;
+        assert_set_scope_members(&fixture, &result);
+        fixture.assert_sources_unchanged()
+    }
+
     #[tokio::test]
     async fn admin_index_status_reads_whole_index_with_no_set_and_with_several_sets() -> Result<()>
     {

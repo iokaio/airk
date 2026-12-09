@@ -247,9 +247,13 @@ installed-process startup journey; that qualification uses the matched pair.
   actions keep their existing fields, `connectionId` included (the id a legacy
   credential field names, else null).
 - **Exact Workbench scope:** `scope select --namespace <id> --revision <n>
-  --index <idx_id>… --set <prj_id>…` opens a one-shot W4 window, grants
-  the supplied selection and reports the native scope identity, revision
-  and expiry. With `--tool <name>` and optional `--args` or `--args-file`,
+  --set <prj_id>… [--index <idx_id>…]` opens a one-shot W4 window, grants
+  the exact index roster and reports the native scope identity, revision
+  and expiry. With no `--index`, it reads the selected sets' readable
+  memberships at the supplied catalog revision and sends their union to W4.
+  A stale catalog observation returns `catalog_revision_changed`. Refresh
+  the library and review the scope again. With `--tool <name>` and optional
+  `--args` or `--args-file`,
   the same invocation reads through M3 under that grant. JSON carries
   the complete native tool envelope. The invocation closes its window
   after success or refusal and retains no default. A framed session
@@ -760,8 +764,12 @@ clean bookmark redirect follow the
   suppress a replacement subscription or acknowledge its sequence numbers.
 - Ordinary Workbench project reads use the active W4 window authority before
   the project fallback. Explicit named and reviewed session selections retain
-  precedence. Client, status and late-result identity include effective implicit
-  window authority and admission state; stored turn/session formats stay unchanged.
+  precedence. The legacy sidebar displays the effective read scope beside the
+  composer and binds each Window read to that exact grant. The history project
+  selects saved sessions. The sidebar reports an active file outside the grant
+  when its revision-bound source memberships establish that result. Client,
+  status and late-result identity include the effective authority and admission
+  state.
 - Contract values change only with a reviewed fixture change. Expectations in
   the fixtures are written independently of this code.
 - Window-plane frames (`scope_select`, `scope_release`, `assistance_ack`,

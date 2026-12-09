@@ -57,14 +57,7 @@ pub trait CatalogControl {
         anyhow::bail!("native source policy watcher release unavailable")
     }
 }
-#[derive(Debug)]
-pub struct CatalogRevisionChanged;
-impl std::fmt::Display for CatalogRevisionChanged {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("catalog_revision_changed")
-    }
-}
-impl std::error::Error for CatalogRevisionChanged {}
+pub use airk_core::catalog_management::CatalogRevisionChanged;
 #[derive(Debug)]
 pub struct CatalogClockPending;
 impl std::fmt::Display for CatalogClockPending {

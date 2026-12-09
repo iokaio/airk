@@ -11,6 +11,24 @@ use serde::{Deserialize, Serialize};
 pub const MAX_PAGE_BYTES: usize = 48 * 1024;
 pub const MAX_RECEIPT_BYTES: usize = 16 * 1024;
 
+/// The catalog no longer matches the revision the caller reviewed.
+#[derive(Debug)]
+pub struct CatalogRevisionChanged;
+
+impl CatalogRevisionChanged {
+    pub const CODE: &str = "catalog_revision_changed";
+    pub const REFRESH_MESSAGE: &str =
+        "The index library changed. Refresh the library and select the scope again.";
+}
+
+impl std::fmt::Display for CatalogRevisionChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(Self::CODE)
+    }
+}
+
+impl std::error::Error for CatalogRevisionChanged {}
+
 /// Canonical operation identity only; this neither admits work nor authenticates
 /// a caller. Native owners validate the bound request key before a new mutation.
 pub fn catalog_operation_id(caller: Incarnation, key: &RequestKey) -> Result<Incarnation> {

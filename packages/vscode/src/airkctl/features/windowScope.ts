@@ -19,8 +19,11 @@
 //! and the memberships that cover the folder for a window grant. A choice the
 //! user applied or cleared stays in effect.
 import { createHash } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import * as path from 'node:path';
+import { displayPath } from '../../explorerSource';
 import type { SelectedScopeObservation, SessionOutcome, WindowSelection } from '../../generated/i2';
-import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, type CatalogObject } from '../../indexingCatalog';
+import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, validateCatalogScope, type CatalogObject } from '../../indexingCatalog';
 import type { LaunchSpec } from '../../model';
 import type { OpenDefaultSelection, ReadRouteView, SearchScopeSummary } from '../../explorerContracts';
 import type { AgentDefaultScope } from '../agents/index';
@@ -423,13 +426,13 @@ export class WindowScope {
             ...(route ? { route: { ...route } } : {}),
         };
     }
-    /** The Workbench entry for the granted scope; reads under it name no selection. */
+    /** The Workbench entry and exact binding for the granted scope. */
     spec(): LaunchSpec | undefined {
         const current = this.active ? this.current : undefined, base = this.base();
         if (!current || !base) { return undefined; }
         const key = windowScopeKey(current.selection);
         return { command: base.command, root: base.root, dataDir: '', collection: 'window-scope', name: `Search scope: ${current.label}`,
-            service: { installDir: base.installDir, project: key }, windowScope: { key, label: current.label } };
+            service: { installDir: base.installDir, project: key }, windowScope: { key, label: current.label, selection: structuredClone(current.selection) } };
     }
 
     /** Read the choices: both kinds' first pages at one catalog revision, or the next page of one kind. */
@@ -867,40 +870,93 @@ export class WindowScope {
             : { kind: options.kind });
         return { ...outcome };
     }
-    /** Member indexes of the chosen index sets at `revision` (memberships pages, bounded). A membership
-     * with an empty scope grants no read authority (selection-authority spec §3.5) and is left out. */
-    private async members(project_ids: readonly string[], revision: number, namespace: string, check?: () => void): Promise<string[]> {
-        const found: string[] = [];
-        for (const project of project_ids) {
-            let after: CatalogObject | null = null;
-            const seen = new Set<string>();
-            for (let page = 0; ; page++) {
-                if (page >= MEMBERSHIP_PAGES) { throw new WindowScopeError('index_set_membership_limit', 'An index set has more members than a search scope can hold.'); }
-                const response = await this.page({ kind: 'memberships', index_id: null, project_id: project, after, expected_catalog_revision: revision });
-                check?.();
-                const body = catalogObject(response.page);
-                if (catalogHex(body.namespace) !== namespace || catalogRevision(body.revision) !== revision) {
-                    throw new WindowScopeError('catalog_revision_changed_refresh', 'The index library changed while loading. Refresh the choices.');
-                }
-                for (const row of catalogItems(response)) {
-                    if (row.kind !== 'membership' || row.value.project_id !== project) { throw new WindowScopeError('crossed_index_set_membership', 'The service answered memberships of another index set.'); }
-                    const id = catalogId(row.value.index_id, 'idx_');
-                    if (Array.isArray(row.value.scope) && row.value.scope.length && !found.includes(id)) { found.push(id); }
-                }
-                if (body.continuation === null || body.continuation === undefined) { break; }
-                after = catalogObject(body.continuation);
-                const token = JSON.stringify(after);
-                if (seen.has(token)) { throw new WindowScopeError('index_set_continuation_repeated', 'The service repeated a memberships page.'); }
-                seen.add(token);
+    /** Member indexes of selected sets at the pinned revision. Empty memberships grant no access. */
+    private async members(projectIds: readonly string[], revision: number, namespace: string, check?: () => void): Promise<string[]> {
+        const found = new Set<string>();
+        for (const project of projectIds) {
+            for await (const member of this.setMemberships(project, revision, namespace, check)) {
+                const id = catalogId(member.index_id, 'idx_');
+                if (Array.isArray(member.scope) && member.scope.length) found.add(id);
             }
         }
-        return found;
+        return [...found];
+    }
+
+    private async *setMemberships(project: string, revision: number, namespace: string, check?: () => void): AsyncGenerator<CatalogObject> {
+        let after: CatalogObject | null = null;
+        const seen = new Set<string>();
+        for (let page = 0; page < MEMBERSHIP_PAGES; page++) {
+            check?.();
+            const response = await this.page({ kind: 'memberships', index_id: null, project_id: project, after, expected_catalog_revision: revision });
+            check?.();
+            const body = catalogObject(response.page);
+            if (catalogHex(body.namespace) !== namespace || catalogRevision(body.revision) !== revision) {
+                throw new WindowScopeError('catalog_revision_changed_refresh', 'The index library changed while loading. Refresh the choices.');
+            }
+            for (const row of catalogItems(response)) {
+                if (row.kind !== 'membership' || row.value.project_id !== project) { throw new WindowScopeError('crossed_index_set_membership', 'The service answered memberships of another index set.'); }
+                yield row.value;
+            }
+            if (body.continuation === null || body.continuation === undefined) return;
+            after = catalogObject(body.continuation);
+            const token = JSON.stringify(after);
+            if (seen.has(token)) { throw new WindowScopeError('index_set_continuation_repeated', 'The service repeated a memberships page.'); }
+            seen.add(token);
+        }
+        throw new WindowScopeError('index_set_membership_limit', 'An index set has more members than a search scope can hold.');
+    }
+
+    /** The active-file notice uses catalog metadata for the exact live grant. */
+    async containsFile(file: string, current: () => boolean): Promise<boolean | undefined> {
+        const selection = this.managementSelection(), identity = this.identity();
+        if (!selection?.project_ids.length) return undefined;
+        const check = () => {
+            if (!current() || this.identity() !== identity || !this.managementSelection()) throw Error('The window scope changed.');
+        };
+        const roots = new Map<string, string[]>();
+        const { namespace, expected_catalog_revision: revision } = selection;
+        try {
+            const canonical = displayPath(await realpath(file));
+            for (const project of selection.project_ids) {
+                for await (const member of this.setMemberships(project, revision, namespace, check)) {
+                    const index = catalogId(member.index_id, 'idx_');
+                    if (!selection.index_ids.includes(index)) continue;
+                    for (const atom of validateCatalogScope(member.scope)) {
+                        check();
+                        let candidates = roots.get(atom.source_root_id);
+                        if (!candidates) {
+                            const source = await this.openCatalogDetail({ kind: 'source', id: atom.source_root_id }, revision, namespace);
+                            check();
+                            if (source.index_id !== index) return undefined;
+                            candidates = source.enabled === true
+                                ? [source.canonical_path, ...(Array.isArray(source.aliases) ? source.aliases : [])]
+                                    .filter((value): value is string => typeof value === 'string' && path.isAbsolute(displayPath(value)))
+                                    .map(displayPath) : [];
+                            roots.set(atom.source_root_id, candidates);
+                        }
+                        for (const root of candidates) {
+                            const relative = path.relative(root, canonical);
+                            if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
+                            const local = relative.split(path.sep).join('/');
+                            if (local === atom.path || atom.kind === 'subtree' && (!atom.path || local.startsWith(atom.path + '/'))) return true;
+                        }
+                    }
+                }
+            }
+            check();
+            return false;
+        } catch {
+            return undefined;
+        }
     }
     private async page(request: Record<string, unknown>): Promise<Record<string, unknown>> {
         const response = await this.session.control({ catalog_page: { request: { ...request, limit: SCOPE_PAGE_LIMIT, max_bytes: SCOPE_PAGE_BYTES } } });
         if (response?.status !== 'catalog_page') {
             const code = typeof response?.code === 'string' ? response.code : `unexpected_${typeof response?.status === 'string' ? response.status : 'response'}`;
-            throw new WindowScopeError(code, `The index library could not be read (${code}).`, response);
+            const message = code === 'catalog_revision_changed'
+                ? 'The index library changed. Refresh the workspace choices and apply the scope again.'
+                : `The index library could not be read (${code}).`;
+            throw new WindowScopeError(code, message, response);
         }
         return response;
     }
