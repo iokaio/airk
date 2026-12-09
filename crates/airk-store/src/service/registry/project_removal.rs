@@ -11,29 +11,36 @@ pub(super) const GUARD: &str = "e0e5e65940513f67a827c7b9d9549e8d277459ae0eb2bd99
 const SCHEMA: &str = "CREATE TABLE service_removed_projects(binding TEXT PRIMARY KEY CHECK(length(binding)=64),root_identity TEXT NOT NULL CHECK(length(root_identity)=64),removed_ms INTEGER NOT NULL CHECK(removed_ms>=0)) WITHOUT ROWID;";
 
 pub(super) fn migrate(connection: &mut Connection, version: i64) -> Result<()> {
-    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if version < 10 {
-        tx.execute_batch(&SCHEMA.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))?;
-        // Previously removed registrations also finish full removal under 1.6.2.
-        tx.execute(
-            "UPDATE projects SET cleanup_guard=?1 WHERE registered=0",
-            [GUARD],
-        )?;
-    } else {
-        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='service_removed_projects' AND type='table')", [], |row| row.get(0))?;
-        ensure!(exists, "initialized removal history is missing");
+    if version >= 10 {
+        return validate_removal_history(connection);
     }
-    let sql: String = tx.query_row(
-        "SELECT sql FROM sqlite_schema WHERE name='service_removed_projects'",
-        [],
-        |row| row.get(0),
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(&SCHEMA.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))?;
+    // Previously removed registrations also finish full removal under 1.6.2.
+    tx.execute(
+        "UPDATE projects SET cleanup_guard=?1 WHERE registered=0",
+        [GUARD],
     )?;
+    validate_removal_history(&tx)?;
+    tx.pragma_update(None, "user_version", 10)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn validate_removal_history(connection: &Connection) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    let sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='service_removed_projects' AND type='table'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let sql = sql.context("initialized removal history is missing")?;
     ensure!(
         sql == SCHEMA.trim_end_matches(';'),
         "unexpected removal history schema"
     );
-    tx.pragma_update(None, "user_version", version.max(10))?;
-    tx.commit()?;
     Ok(())
 }
 

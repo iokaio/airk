@@ -190,3 +190,103 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
     );
     Ok(())
 }
+
+#[test]
+fn four_seconds_in_the_mailbox_preserves_the_read_dispatch_budget() {
+    use std::time::Duration;
+
+    let (sender, inbox) = mailbox::channel(1);
+    let id = Sha256Digest::from_bytes([5; 32]);
+    assert!(sender.try_send(request(ControlMethod::Job { id })).is_ok());
+    let Event::Request(queued) = inbox.next(mailbox::WaitFor::Maintenance, None) else {
+        panic!("status should be eligible during maintenance");
+    };
+    let after_gate_delay = queued.admitted + Duration::from_millis(4173);
+    assert_eq!(
+        queued.observation_deadline(after_gate_delay) - after_gate_delay,
+        Duration::from_millis(500)
+    );
+    let after_admission = queued.admitted + Duration::from_secs(6);
+    assert!(queued.observation_deadline(after_admission) < after_admission);
+    inbox.settle_observation(None);
+}
+
+#[tokio::test]
+async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> anyhow::Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
+        identity::Incarnation,
+        service::ControlResponse,
+    };
+    use airk_kernel::service_broker::{Broker, BrokerLimits};
+    use std::sync::{Arc, Mutex};
+
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().canonicalize()?.join("control");
+    let instance = Incarnation::from_bytes([24; 16]);
+    let mut registry = airk_host::catalog_test_fixture::authority_one(&root, instance)?;
+    let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+    registry.record_service_instance(&lease, instance)?;
+    airk_host::install_layout::record_registry_root(&lease, registry.incarnation()?)?;
+    let state = registry.catalog_state()?.expect("active fixture catalog");
+    let gate = airk_catalog_control::catalog_admission::NativeCatalogAdmission::new(
+        instance,
+        state.namespace,
+        state.revision,
+        1,
+    )?;
+    let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+    let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+        root.clone(),
+        instance,
+        log.clone(),
+    )?;
+    let supervisor = airk_supervisor::project_supervisor::Supervisor::start(
+        root.clone(),
+        instance,
+        Arc::new(Mutex::new(Broker::new(instance, BrokerLimits::service())?)),
+        sources.process_id.clone(),
+        sources.telemetry_complete.clone(),
+        log.clone(),
+        lease.clone(),
+        airk_supervisor::runtime_metadata::project_worker_hooks(),
+    )?;
+    let control = supervisor.catalog_control(gate.clone())?;
+    let initialization_lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join("service-1.4.initialize.lock"))?;
+    initialization_lock.try_lock()?;
+    // A second open cannot acquire the initialization lock. The same
+    // already authenticated connection must reach the metadata owner.
+    let management = super::Management::start_with_catalog(
+        root,
+        instance,
+        sources.wake_handle(),
+        log,
+        lease,
+        Some(super::CatalogBinding {
+            gate,
+            control,
+            registry,
+        }),
+        None,
+    )?;
+    let page = management
+        .request(ControlMethod::CatalogPage {
+            request: CatalogPageRequest {
+                kind: CatalogKind::Projects,
+                index_id: None,
+                project_id: None,
+                after: None,
+                expected_catalog_revision: Some(state.revision),
+                limit: 8,
+                max_bytes: MAX_PAGE_BYTES,
+            },
+        })
+        .await;
+    drop(initialization_lock);
+    assert!(matches!(page, ControlResponse::CatalogPage { page, .. }
+        if page.revision == state.revision && page.items.is_empty()));
+    Ok(())
+}

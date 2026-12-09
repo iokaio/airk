@@ -2430,7 +2430,7 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         // Lock only the metadata ledger; health must still answer without waiting for SQLite.
         let lock = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
         lock.execute_batch("BEGIN EXCLUSIVE")?;
-        // This test holds the registry lock and checks the raw bounded reply.
+        // Keep the writer held until the list delivers its typed refusal.
         let blocked = airk_cli::service_runtime::request(
             root,
             Method::Projects {
@@ -2440,7 +2440,6 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
             },
         );
         let health = async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
             let started = Instant::now();
             ensure!(
                 matches!(request(Method::Health).await?, Response::Health { .. }),
@@ -2452,11 +2451,12 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
             );
             Ok::<_, anyhow::Error>(())
         };
-        let (blocked, health) = tokio::join!(blocked, health);
+        let (blocked, health) = tokio::join!(biased; blocked, health);
         health?;
+        let blocked = serde_json::to_value(blocked?)?;
         ensure!(
-            matches!(blocked?, Response::Failure { .. }),
-            "locked ledger did not return bounded failure"
+            blocked == serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":100}),
+            "locked ledger did not return typed retry guidance: {blocked}"
         );
         lock.execute_batch("ROLLBACK")?;
         ensure!(

@@ -37,9 +37,13 @@ where
         700,
         800,
     ] {
-        if !matches!(&response, ControlResponse::Failure { code } if code == "registry_busy") {
-            break;
-        }
+        let millis = match &response {
+            ControlResponse::Failure { code } if code == "registry_busy" => millis,
+            ControlResponse::Retry(retry) if retry.code == "registry_busy" => {
+                millis.max(retry.retry_after_ms.get())
+            }
+            _ => break,
+        };
         let next = tokio::time::Instant::now() + Duration::from_millis(millis);
         if next >= deadline {
             break;
@@ -117,6 +121,8 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
     } else if let ControlMethod::ToolsCall { tool, .. } = method {
         // The tool keeps its native read allowance plus 10 seconds for this reply.
         airk_core::read_attempt::read_budget_for_tool(tool) + Duration::from_secs(10)
+    } else if method.is_registry_observation() {
+        airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET + Duration::from_secs(2)
     } else {
         Duration::from_secs(5)
     }

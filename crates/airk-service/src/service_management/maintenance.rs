@@ -25,12 +25,21 @@ pub(super) struct Context {
     pub plans: Arc<AtomicBool>,
 }
 
+#[derive(Clone, Copy)]
+enum Step {
+    Plans,
+    Catalog,
+    MissingSource,
+    CleanBreak,
+}
+
 pub(super) struct RegistryOwner {
     pub registry: Result<ServiceRegistry>,
     pub catalog: Option<CatalogRuntime>,
     pub next_tick: Instant,
     pub missing_work: VecDeque<MissingWork>,
-    metadata_failed: bool,
+    running_plans: Option<bool>,
+    step: Step,
     next_catalog_resume: Instant,
     clean_break: airk_installer::runtime_install::clean_break_background::Continuation,
     clean_break_failed: bool,
@@ -44,7 +53,8 @@ impl RegistryOwner {
             catalog,
             next_tick: now,
             missing_work: VecDeque::new(),
-            metadata_failed: false,
+            running_plans: Some(true),
+            step: Step::Plans,
             next_catalog_resume: now,
             clean_break_failed: false,
             clean_break: airk_installer::runtime_install::clean_break_background::Continuation::new(
@@ -54,8 +64,13 @@ impl RegistryOwner {
         }
     }
 
-    fn publish_pending(&self, ctx: &Context, running: Option<bool>) {
-        let pending = running.unwrap_or(true)
+    pub(super) fn plan_changed(&mut self) {
+        self.running_plans = Some(true);
+        self.next_tick = Instant::now();
+    }
+
+    fn publish_pending(&self, ctx: &Context) {
+        let pending = self.running_plans.unwrap_or(true)
             || self.clean_break.pending()
             || self
                 .catalog
@@ -65,79 +80,114 @@ impl RegistryOwner {
     }
 
     pub(super) fn maintain(&mut self, ctx: &Context) {
+        let now = Instant::now();
+        // Give the mailbox a dispatch opportunity after each unit of work.
+        // SQLite contention consumes at most one small wait across this unit.
+        let lock_deadline = now + Duration::from_millis(100);
+        self.next_tick = now;
+        self.step = match self.step {
+            Step::Plans => {
+                self.advance_plans(ctx, lock_deadline);
+                Step::Catalog
+            }
+            Step::Catalog => {
+                self.resume_catalog(ctx, now, lock_deadline);
+                Step::MissingSource
+            }
+            Step::MissingSource => {
+                self.advance_missing(ctx, now, lock_deadline);
+                Step::CleanBreak
+            }
+            Step::CleanBreak => {
+                self.clean_break(ctx, now);
+                self.next_tick = Instant::now()
+                    + Duration::from_millis(if self.running_plans.is_some() {
+                        250
+                    } else {
+                        1000
+                    });
+                Step::Plans
+            }
+        };
+        self.publish_pending(ctx);
+    }
+
+    fn advance_plans(&mut self, ctx: &Context, deadline: Instant) {
         let running = self.registry.as_mut().ok().and_then(|registry| {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()?;
+            let now = now.as_millis().try_into().ok()?;
             registry
-                .advance_maintenance_plans(now.as_millis().try_into().ok()?)
+                .with_busy_deadline(deadline, |registry| registry.advance_maintenance_plans(now))
                 .ok()
         });
-        if running.is_none() && !self.metadata_failed {
+        if running.is_none() && self.running_plans.is_some() {
             ctx.log.record(
                 airk_core::service_logs::LogKind::MetadataUnavailable,
                 None,
                 None,
             );
         }
-        self.metadata_failed = running.is_none();
-        // Unknown metadata state retains service ownership until a
-        // later bounded turn can establish whether work remains.
-        self.next_tick = std::time::Instant::now()
-            + Duration::from_millis(if running.is_some() { 250 } else { 1000 });
-        if std::time::Instant::now() >= self.next_catalog_resume {
-            let progressed = match (self.registry.as_mut(), self.catalog.as_mut()) {
-                (Ok(registry), Some(native)) => native
-                    .coordinator
-                    .resume_pending(registry)
-                    .and_then(|progressed| {
-                        native.reconcile_policy_completions(registry)?;
-                        Ok(progressed)
-                    }),
-                _ => Ok(None),
-            };
-            self.next_catalog_resume = std::time::Instant::now()
-                + Duration::from_millis(if progressed.is_err() { 1000 } else { 250 });
-            if matches!(progressed, Ok(Some(_))) {
-                ctx.source.changed();
-            }
+        self.running_plans = running;
+    }
+
+    fn resume_catalog(&mut self, ctx: &Context, now: Instant, deadline: Instant) {
+        if now < self.next_catalog_resume {
+            return;
         }
-        if let Some(mut work) = self.missing_work.pop_front() {
-            if std::time::Instant::now() < work.next_attempt {
-                self.missing_work.push_back(work);
-                self.publish_pending(ctx, running);
-                return;
-            }
-            let outcome = match (self.registry.as_mut(), self.catalog.as_mut()) {
-                (Ok(registry), Some(native)) => work.advance(registry, &ctx.root, native),
-                _ => Err(anyhow::anyhow!("native missing-source owner unavailable")),
-            };
-            let settled = outcome.is_ok() || (work.draft.is_none() && outcome.as_ref().is_err_and(|error| error.downcast_ref::<airk_catalog_control::catalog_source_change_control::NativeMissingSourceObsolete>().is_some()));
-            if settled {
-                ctx.active.fetch_sub(1, Ordering::AcqRel);
-                ctx.missing.fetch_sub(1, Ordering::AcqRel);
-                ctx.source.changed();
-            } else {
-                // Accepted intent, its key, and its resource
-                // charge survive transport cancellation/errors.
-                work.next_attempt = std::time::Instant::now() + Duration::from_secs(1);
-                self.missing_work.push_back(work);
-            }
+        let progressed = match (self.registry.as_mut(), self.catalog.as_mut()) {
+            (Ok(registry), Some(native)) => registry.with_busy_deadline(deadline, |registry| {
+                let progressed = native.coordinator.resume_pending(registry)?;
+                native.reconcile_policy_completions(registry)?;
+                Ok(progressed)
+            }),
+            _ => Ok(None),
+        };
+        self.next_catalog_resume =
+            Instant::now() + Duration::from_millis(if progressed.is_err() { 1000 } else { 250 });
+        if matches!(progressed, Ok(Some(_))) {
+            ctx.source.changed();
         }
-        // The actor admits this turn through its recovery and checkpoint checks.
-        // No registry transaction remains open when clean-break cleanup runs.
+    }
+
+    fn advance_missing(&mut self, ctx: &Context, now: Instant, deadline: Instant) {
+        let Some(mut work) = self.missing_work.pop_front() else {
+            return;
+        };
+        if now < work.next_attempt {
+            self.missing_work.push_back(work);
+            return;
+        }
+        let outcome = match (self.registry.as_mut(), self.catalog.as_mut()) {
+            (Ok(registry), Some(native)) => registry.with_busy_deadline(deadline, |registry| {
+                work.advance(registry, &ctx.root, native)
+            }),
+            _ => Err(anyhow::anyhow!("native missing-source owner unavailable")),
+        };
+        let settled = outcome.is_ok() || (work.draft.is_none() && outcome.as_ref().is_err_and(|error| error.downcast_ref::<airk_catalog_control::catalog_source_change_control::NativeMissingSourceObsolete>().is_some()));
+        if settled {
+            ctx.active.fetch_sub(1, Ordering::AcqRel);
+            ctx.missing.fetch_sub(1, Ordering::AcqRel);
+            ctx.source.changed();
+        } else {
+            // Keep the charge and key of the accepted intent while waiting for retry.
+            work.next_attempt = Instant::now() + Duration::from_secs(1);
+            self.missing_work.push_back(work);
+        }
+    }
+
+    fn clean_break(&mut self, ctx: &Context, now: Instant) {
+        // The actor admitted this turn through its recovery and checkpoint checks.
+        // No registry transaction remains open during clean-break cleanup.
         let cleanup = self
             .registry
             .as_ref()
             .map_err(|_| anyhow::anyhow!("clean-break registry owner unavailable"))
             .and_then(|registry| {
-                self.clean_break.tick(
-                    &ctx.ownership,
-                    registry.incarnation()?,
-                    std::time::Instant::now(),
-                )
+                self.clean_break
+                    .tick(&ctx.ownership, registry.incarnation()?, now)
             });
-        self.publish_pending(ctx, running);
         if cleanup.is_err() && !self.clean_break_failed {
             ctx.log
                 .record(airk_core::service_logs::LogKind::ControlFailed, None, None);

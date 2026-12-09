@@ -41,17 +41,34 @@ fn catalog_observation(
             | "catalog.index_setup_receipt"
             | "catalog.source_draft"
             | "catalog.source_observation"
+            | "indexes.progress"
     );
     let until = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let reply = observe()?;
-        if !repeatable
-            || !registry_unknown(&reply.1)
-            || std::time::Instant::now() + Duration::from_millis(25) >= until
-        {
+        let (status, envelope) = &reply;
+        let error = &envelope["error"];
+        let delay = if repeatable && error["code"] == "registry_busy" {
+            ensure!(
+                *status == 409
+                    && error["class"] == "refused"
+                    && error["retryable"] == true
+                    && error["retry_after_ms"] == 100
+                    && error["native"]
+                        == json!({"status":"retry","code":"registry_busy","retry_after_ms":100}),
+                "catalog observation lost its typed registry retry guidance: {envelope}"
+            );
+            Duration::from_millis(100)
+        } else if operation == "catalog.receipt" && registry_unknown(envelope) {
+            // A receipt can disclose uncertainty about the original mutation.
+            Duration::from_millis(25)
+        } else {
+            return Ok(reply);
+        };
+        if std::time::Instant::now() + delay >= until {
             return Ok(reply);
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(delay);
     }
 }
 

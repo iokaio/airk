@@ -37,7 +37,7 @@ pub(super) fn retained(
     let (status, envelope) = catalog.browser(op, &input)?;
     ensure!(
         status == 200 && envelope["ok"] == true,
-        "{op} HTTP sample unavailable"
+        "{op} HTTP sample unavailable: {status} {envelope}"
     );
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
         anyhow::bail!("disposable service health unavailable");

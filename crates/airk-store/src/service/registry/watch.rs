@@ -48,13 +48,36 @@ pub(super) const SCHEMA: &str = "
         INSERT INTO service_source_outcomes(project,seq,job,state,outcome) VALUES(NEW.project,NEW.seq,NEW.id,NEW.state,NEW.outcome)
         ON CONFLICT(project) DO UPDATE SET seq=excluded.seq,job=excluded.job,state=excluded.state,outcome=excluded.outcome
         WHERE excluded.seq>=service_source_outcomes.seq;
-    END;
-    INSERT INTO service_source_outcomes(project,seq,job,state,outcome)
-        SELECT j.project,j.seq,j.id,j.state,j.outcome FROM service_jobs j JOIN service_job_source s ON s.job=j.id
-        WHERE j.seq IN(SELECT max(latest.seq) FROM service_jobs latest JOIN service_job_source ls ON ls.job=latest.id
-            WHERE latest.state IN('succeeded','failed','canceled') GROUP BY latest.project)
-        ON CONFLICT(project) DO UPDATE SET seq=excluded.seq,job=excluded.job,state=excluded.state,outcome=excluded.outcome
-        WHERE excluded.seq>service_source_outcomes.seq;";
+    END;";
+
+/// Recover missing or stale saved outcomes from the job ledger. Normal worker
+/// opens use a read probe instead of reserving the registry writer on every open.
+pub(super) fn backfill_source_outcomes(connection: &Connection) -> Result<()> {
+    const STALE_OUTCOMES: &str = "SELECT j.project,j.seq,j.id,j.state,j.outcome
+        FROM service_jobs j
+        JOIN (
+            SELECT max(latest.seq) AS seq FROM service_jobs latest
+            JOIN service_job_source ls ON ls.job=latest.id
+            WHERE latest.state IN('succeeded','failed','canceled') GROUP BY latest.project
+        ) latest ON latest.seq=j.seq
+        LEFT JOIN service_source_outcomes old ON old.project=j.project
+        WHERE old.seq IS NULL OR old.seq<j.seq";
+    let required =
+        connection.query_row(&format!("SELECT EXISTS({STALE_OUTCOMES})"), [], |row| {
+            row.get::<_, bool>(0)
+        })?;
+    if required {
+        // Re-evaluate against live receipts inside the atomic write.
+        connection.execute(
+            &format!("INSERT INTO service_source_outcomes(project,seq,job,state,outcome)
+                {STALE_OUTCOMES}
+                ON CONFLICT(project) DO UPDATE SET seq=excluded.seq,job=excluded.job,state=excluded.state,outcome=excluded.outcome
+                WHERE excluded.seq>service_source_outcomes.seq"),
+            [],
+        )?;
+    }
+    Ok(())
+}
 
 pub struct WatchProject {
     pub project: RegisteredProject,

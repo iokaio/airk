@@ -49,6 +49,30 @@ async fn baseline(root: &Path, deadline: tokio::time::Instant) -> Result<()> {
     .await
 }
 
+/// Reserve time for dispatch when a saved-metadata check meets a SQLite writer.
+async fn observation_baseline(
+    root: &Path,
+    method: &ControlMethod,
+    deadline: tokio::time::Instant,
+) -> Result<Option<ControlResponse>> {
+    if !method.is_registry_observation() {
+        baseline(root, deadline).await?;
+        return Ok(None);
+    }
+    let check_deadline =
+        deadline.min(tokio::time::Instant::now() + std::time::Duration::from_secs(1));
+    match baseline(root, check_deadline).await {
+        Ok(()) => Ok(None),
+        Err(error)
+            if error.is::<tokio::time::error::Elapsed>()
+                || airk_store::service::registry::source_scope_retryable(&error) =>
+        {
+            Ok(Some(ControlResponse::registry_busy()))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn request(root: &Path, method: ControlMethod) -> Result<ControlResponse> {
     request_for_version(root, method, env!("CARGO_PKG_VERSION")).await
 }
@@ -83,7 +107,9 @@ pub async fn request_for_version_and_instance_once(
     expected: airk_core::identity::Incarnation,
 ) -> Result<ControlResponse> {
     let deadline = request_deadline(&method)?;
-    baseline(root, deadline).await?;
+    if let Some(refusal) = observation_baseline(root, &method, deadline).await? {
+        return Ok(refusal);
+    }
     request_once_before(root, method, version, Some(expected), deadline).await
 }
 pub fn prebaseline_metadata_method(method: &ControlMethod) -> Result<bool> {
@@ -119,7 +145,9 @@ async fn request_scoped(
     }
     // One absolute deadline covers the baseline check and the request itself.
     let deadline = request_deadline(&method)?;
-    baseline(root, deadline).await?;
+    if let Some(refusal) = observation_baseline(root, &method, deadline).await? {
+        return Ok(refusal);
+    }
     registry_busy_retry_until(Some(deadline), || {
         request_once_before(root, method.clone(), version, expected_instance, deadline)
     })

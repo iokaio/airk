@@ -17,6 +17,22 @@ pub(super) struct Queued {
     needs_owner: bool,
 }
 
+impl Queued {
+    pub(super) fn observation_deadline(&self, dispatched: Instant) -> Instant {
+        let reply = self.admitted + airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET;
+        // Leave the actor time to send the result before the waiting caller expires.
+        let deliver_by = reply - Duration::from_millis(250);
+        let dispatch_budget = if self.request.is_saved_observation() && !self.needs_owner {
+            Duration::from_millis(500)
+        } else {
+            // An owner-backed review may validate a rollback preview and its
+            // native sources before replying. Keep its ordinary SQLite wait.
+            Duration::from_secs(2)
+        };
+        deliver_by.min(dispatched + dispatch_budget)
+    }
+}
+
 pub(super) enum Turn {
     Finished(Box<RegistryOwner>),
     WorkerStopped,

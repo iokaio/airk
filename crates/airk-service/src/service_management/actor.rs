@@ -130,7 +130,7 @@ impl Actor {
                     offer_queued = true;
                 }
                 Event::Request(queued) => match &mut owner {
-                    Some(state) => state.dispatch(queued.request, ctx),
+                    Some(state) => state.dispatch(queued, ctx),
                     None => {
                         let frozen = self.checkpoint_freeze.load(Ordering::Acquire)
                             || self.recovery_closed();

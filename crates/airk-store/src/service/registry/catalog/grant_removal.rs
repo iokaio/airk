@@ -124,6 +124,9 @@ pub(in crate::service::registry) enum GrantRemoval {
 /// The upgrade step. The caller has checked the application id, the
 /// registry version, the page budget and the namespace owner.
 pub(in crate::service::registry) fn upgrade(connection: &mut Connection) -> Result<GrantRemoval> {
+    if predecessor_layout(&schema_objects(connection)?)?.is_none() {
+        return Ok(GrantRemoval::Terminal);
+    }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let objects = schema_objects(&tx)?;
     let Some(layout) = predecessor_layout(&objects)? else {

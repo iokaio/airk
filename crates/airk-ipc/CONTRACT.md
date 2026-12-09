@@ -86,6 +86,12 @@ The same-user local transport between `airk` and its clients:
   hold a decoded request to its method's budget. The service's baseline-gate policy stays in
   `airk-cli` (group G2).
 
+The native I1 response budget for registry observations is eight seconds,
+including the six-second registry reply budget and time for dispatch and
+delivery. A typed `registry_busy` response includes the minimum retry delay.
+The optional control retry loop honors that delay and the original deadline.
+A legacy `registry_busy` failure keeps its existing retry schedule.
+
 ## Interface
 
 `airk-cli` re-exports the crate as `ipc` and keeps the old paths

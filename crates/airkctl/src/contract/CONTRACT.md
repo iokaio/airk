@@ -206,7 +206,10 @@ installed-process startup journey; that qualification uses the matched pair.
   `{"airkctl_error":1,"class","code","retryable","retry_after_ms"?,"message","native"?}`;
   message ≤ 4,096 characters; `deny_unknown_fields`; `validate()` rejects
   another line version, non-snake-case codes and the success class.
-- An accepted registry request whose reply is unavailable reports
+- A registry list, status or draft read that meets contention reports
+  `registry_busy` as `refused` with `retryable: true` and 100 ms retry guidance.
+  Retry with the original read inputs.
+- An accepted registry mutation whose reply is unavailable reports
   `registry_response_unknown_retry_with_key` as `outcome_unknown` (exit 6).
   The error retains the complete native reply and sets `retryable: false`.
   For journaled jobs, the message gives the original saved nonce and the

@@ -1626,3 +1626,263 @@ async fn retire_default_union_and_review_same_project(
     );
     Ok(())
 }
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[tokio::test]
+async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result<()> {
+    use airk_core::catalog_management::{CatalogOperation, CatalogRequest};
+    use airk_core::catalog_setup::IndexSetupSelection;
+    use airk_core::service::RequestKey;
+
+    let f = Fixture::without_gte_payload(true, false)?;
+    let project = QueryProjectId::from_identity(Incarnation::from_bytes([201; 16]));
+    let caller = Incarnation::from_bytes([202; 16]);
+    let namespace = ServiceRegistry::open_saved(&f.control)?.incarnation()?;
+    let mut registry = ServiceRegistry::open(&f.control, namespace)?;
+    let (_, epoch) = registry.saved_request_epoch()?;
+    let mut revision = registry
+        .catalog_state()?
+        .context("fixture catalog absent")?
+        .revision;
+    let mut definition_revision = CatalogRevision::INITIAL;
+    for n in 0_u128..250 {
+        let request = CatalogRequest {
+            caller,
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes((n + 1000).to_be_bytes()),
+            },
+            expected_catalog_revision: revision,
+            operation: if n == 0 {
+                CatalogOperation::CreateProject {
+                    id: project,
+                    name: "Registry fixture".into(),
+                }
+            } else {
+                CatalogOperation::RenameProject {
+                    id: project,
+                    expected_definition_revision: definition_revision,
+                    name: format!("Registry fixture {n}"),
+                }
+            },
+        };
+        let review = registry.catalog_preview(&request)?;
+        revision = registry
+            .catalog_apply(&request, review.identity()?)?
+            .catalog_revision;
+        if n > 0 {
+            definition_revision = definition_revision.next()?;
+        }
+    }
+    drop(registry);
+
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+
+    let stop = |mut process: OwnedProcess| {
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            // This handle remains owned through the full controlled service drain.
+            let result = unsafe { WaitForSingleObject(process.child.as_raw_handle(), 90_000) };
+            ensure!(
+                result == WAIT_OBJECT_0,
+                "fixture service did not exit on request: {result}"
+            );
+            ensure!(
+                process.child.wait()?.success(),
+                "fixture service exited unsuccessfully"
+            );
+            Ok(())
+        })
+    };
+
+    let service = f.start().await?;
+    let base = f.owner.path().canonicalize()?;
+    let source = base.join("disposable-source");
+    let data = base.join("disposable-data");
+    fs::create_dir(&source)?;
+    fs::write(source.join("retained.txt"), "read-only fixture source")?;
+    let selection = IndexSetupSelection {
+        key: policy_key(&f, 213).await?,
+        expected_catalog_revision: policy_revision(&f)?,
+        name: "Disposable registry index".into(),
+        primary_root: source.to_str().context("fixture source")?.into(),
+        data_root: data.to_str().context("fixture data")?.into(),
+        collection: "disposable-registry".into(),
+        additional_roots: vec![],
+        setup_watch: false,
+    };
+    let response = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogIndexSetupDraft {
+            selection: selection.clone(),
+        },
+    )
+    .await?;
+    let ControlResponse::CatalogIndexSetupDraft { draft, .. } = response else {
+        anyhow::bail!(
+            "disposable setup review refused: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    let response = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogIndexSetupApply { draft },
+    )
+    .await?;
+    let ControlResponse::CatalogIndexSetupApplied { receipt } = response else {
+        anyhow::bail!(
+            "disposable setup refused: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    receipt.validate()?;
+    assert_eq!(receipt.stage, airk_core::catalog_setup::SetupStage::Ready);
+
+    // Use the established disposable index to exercise the native retirement
+    // of a published project. The new setup above supplies the receipt churn.
+    let binding = f.registrations[2].binding;
+    let retired = policy_draft(&f, 214, SourceMutationSelection::RetireIndex).await?;
+    let mut retirement_changes =
+        crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
+    let applied = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogApply {
+            request: retired.request.clone(),
+            preview_digest: retired.preview_digest,
+        },
+    )
+    .await?;
+    if !matches!(applied, ControlResponse::CatalogApplied { .. }) {
+        let deadline = Instant::now() + Duration::from_secs(90);
+        loop {
+            let observed = crate::common::registry::request_until(
+                &f.control,
+                None,
+                ControlMethod::CatalogReceipt {
+                    caller: retired.request.caller,
+                    key: retired.request.key.clone(),
+                },
+                deadline.into(),
+            )
+            .await?;
+            match observed {
+                ControlResponse::CatalogReceipt {
+                    fence: Some(airk_core::catalog_fences::FenceObservation::Applied(receipt)),
+                    ..
+                } => {
+                    assert_eq!(receipt.request, retired.request);
+                    break;
+                }
+                ControlResponse::CatalogReceipt {
+                    fence: Some(airk_core::catalog_fences::FenceObservation::Pending(_)),
+                    ..
+                }
+                | ControlResponse::Retry(_) => retirement_changes.changed(deadline).await?,
+                unexpected => anyhow::bail!(
+                    "fixture retirement did not settle: {} / {}",
+                    serde_json::to_string(&applied)?,
+                    serde_json::to_string(&unexpected)?
+                ),
+            }
+        }
+    }
+    request_deletion_shutdown(&f).await?;
+    stop(service).await??;
+
+    let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
+    let service = f.start().await?;
+    let review_source = base.join("review-only-source");
+    fs::create_dir(&review_source)?;
+    let retirement_pending =
+        !ServiceRegistry::open_saved(&f.control)?.project_was_removed(binding)?;
+    let mut review = selection;
+    review.primary_root = review_source.to_str().context("review source")?.into();
+    review.expected_catalog_revision = policy_revision(&f)?;
+    review.key = policy_key(&f, 215).await?;
+    review.name = "Review after registry restart".into();
+    review.data_root = base
+        .join("review-only-data")
+        .to_str()
+        .context("review storage")?
+        .into();
+    review.collection = "review-only".into();
+    let (list, draft) = tokio::join!(
+        airkctl_full(
+            &f,
+            &[
+                "--output=json",
+                "library",
+                "list",
+                "--kind",
+                "projects",
+                "--all"
+            ]
+        ),
+        crate::common::registry::request(
+            &f.control,
+            ControlMethod::CatalogIndexSetupDraft { selection: review }
+        ),
+    );
+    let (exit, stdout, stderr) = list?;
+    let draft = draft?;
+    let draft_json = serde_json::to_value(&draft)?;
+    eprintln!(
+        "registry restart revision={} retirement_pending={retirement_pending} list_exit={exit} list={stdout} {stderr} draft={draft_json}",
+        policy_revision(&f)?.get()
+    );
+    if exit != 0 {
+        assert_eq!(exit, 1, "unexpected project list exit: {stderr}");
+        assert!(
+            stderr.lines().any(|line| {
+                serde_json::from_str::<serde_json::Value>(line).is_ok_and(|refusal| {
+                    refusal["code"] == "registry_busy"
+                        && refusal["class"] == "refused"
+                        && refusal["retry_after_ms"] == 100
+                })
+            }),
+            "project list lost typed retry guidance: {stderr}"
+        );
+    }
+    assert!(
+        matches!(draft, ControlResponse::CatalogIndexSetupDraft { .. })
+            || draft_json
+                == serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":100}),
+        "unexpected draft refusal: {draft_json}"
+    );
+    assert!(!base.join("review-only-data").exists());
+
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        match ServiceRegistry::open_saved(&f.control)
+            .and_then(|registry| registry.project_was_removed(binding))
+        {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(error) if airk_store::service::registry::is_read_contention(&error) => {}
+            Err(error) => return Err(error),
+        }
+        changes.changed(deadline).await?;
+    }
+    assert_eq!(
+        fs::read_to_string(source.join("retained.txt"))?,
+        "read-only fixture source"
+    );
+    let (exit, stdout, stderr) = airkctl_full(
+        &f,
+        &[
+            "--output=json",
+            "library",
+            "list",
+            "--kind",
+            "projects",
+            "--all",
+        ],
+    )
+    .await?;
+    assert_eq!(exit, 0, "settled project list refused: {stdout} {stderr}");
+    assert!(stdout.contains("Registry fixture 249"));
+    f.assert_sources_unchanged()?;
+    request_deletion_shutdown(&f).await?;
+    stop(service).await?
+}

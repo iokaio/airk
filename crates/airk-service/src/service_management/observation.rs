@@ -3,21 +3,19 @@
 //! coordinator belong to maintenance. Only that owner can reconcile a clock.
 use super::{
     CatalogRuntime, ControlResponse, Envelope, ServiceRegistry, effect_refusal, mailbox::Queued,
-    registry_failure_code, registry_request, request_can_use_saved_registry,
+    registry_failure_code, registry_request,
 };
 use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
 use airk_core::identity::Incarnation;
 use std::{
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-pub(super) const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Envelope {
     pub(super) fn is_saved_observation(&self) -> bool {
-        matches!(self, Self::Request(method, _, _) if request_can_use_saved_registry(method))
+        matches!(self, Self::Request(method, _, _) if method.is_saved_registry_observation())
     }
 }
 
@@ -72,7 +70,7 @@ impl SavedObservations {
             unreachable!()
         };
         let dispatched = Instant::now();
-        let deadline = queued.admitted + REPLY_TIMEOUT;
+        let deadline = queued.observation_deadline(dispatched);
         let failed = |code: &str| ControlResponse::Failure { code: code.into() };
         let response = if frozen {
             failed("runtime_upgrade_in_progress")
@@ -109,7 +107,7 @@ impl SavedObservations {
                         "registry_busy",
                         &detail,
                     );
-                    failed("registry_busy")
+                    ControlResponse::registry_busy()
                 }
                 Err(_) => return Some(queued),
             }

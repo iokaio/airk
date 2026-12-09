@@ -10447,3 +10447,202 @@ The dispatched worktree started at `0689e7333c9b29e3766053a4b343f53920d97df6` an
 With `AIRK_TEST_BROWSER_FIXTURES=1`, `node --test scripts/integrated-suite/browser-suite.test.mjs` passed all 19 tests. `npm.cmd test --prefix packages/vscode` passed 1,130 tests with two skips after provisioning Admin's pinned dependencies. `node --test scripts/tests/editor-ui.test.cjs scripts/integrated-suite/extension-suite.test.cjs` passed all 53 tests after the extension compile. The provisioned console Python passed all 22 tests with `-B -m unittest discover -s scripts/integrated-suite -p 'test_*.py' -v`. The repository check passed for 5,230 public files in 53.444 seconds and `git diff --check` passed. The private logs are in `temp/gate-runner-validation/`.
 
 The next installed gate should exercise all five cases and retain the body and index ID if the additional `indexes.status` 409 recurs.
+
+### 8 December 2026 · Registry contention during the 1.8.225 early gate
+
+The rollback-journal registry ran a source-outcome backfill on every
+`ServiceRegistry::open`. The source watcher reopened it for every retired-project
+cleanup turn. Project workers and supervisors also opened it at startup. The
+backfill's `INSERT … SELECT` reserved the writer before scanning the job ledger,
+including when there was nothing to change. The same open also reserved the
+writer for current-version migration checks and rewrote the unchanged
+`user_version`. The metadata worker took a writer reservation for idle repair-plan
+checks. Project integrity observation held a writer reservation while checking
+the retained audit witness.
+
+The gate retained two separate failure observations. At 17:16:03.180 MST, the
+saved observation entered with 2,999 ms left and exhausted its SQLite wait
+with error 5. At 17:37:14.912 MST, an observation spent 4,173 ms in the mailbox
+and entered with no budget. Another code path converted read reply timeout
+into a mutation outcome marked unknown. The installed receipts establish
+the symptoms. They have no SQLite connection or request identity that can
+assign the historical lock to one precise open.
+
+The Store backfill now acquires a writer only when saved outcomes need
+repair. The write reselects the latest eligible outcomes and preserves
+newer records. Current-schema validation no longer writes the schema
+version. Integrity observation checks its witness before reserving the
+writer and publishes against the same lease and saved audit inputs. The
+request actor receives the registry owner between maintenance phases.
+Retired-project cleanup offers one turn at a time and retains its guard
+when SQLite is busy. Registry reads and drafts return the existing typed
+busy response with 100 ms retry guidance. A six-second observation budget
+leaves a 500 ms dispatch allowance after the gate's 4,173 ms queue.
+Mutation reply and request-key recovery semantics are preserved.
+
+Execution used the active Windows session and default owner
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The
+dispatched checkout became `fix/registry-busy` from
+`f95927ae0204c1a4c9de1f981f4e64c80dc53cb0`. AIRK MCP was unavailable.
+The installed service, munarium, and the user's VS Code were outside the
+fixture. The initial isolated 250-revision baseline attempt returned a
+typed unknown mutation outcome while retiring a newly set-up backing and
+ended before restart. The focused service regressions passed in run
+`ff72fce8-f768-42a9-8b2b-10cfe586dd1f` alongside that refusal. The run also
+caught the unconditional backfill write on an otherwise current registry
+under a held SQLite reservation. The load fixture now retires an established
+published backing after running the disposable setup to separate startup
+work on the new index from the retirement case.
+
+The isolated baseline then completed the revised sequence at catalog revision
+255 with confirmed retirement still pending after controlled restart. The
+project list exited 0, the setup draft returned `catalog_index_setup_draft`,
+and the exact retired binding reached its durable removal record. The full
+installed read failure did not recur in that isolated lifetime. Replaying
+the exact base `INSERT … SELECT` separately returned SQLite code 5 while a
+reserved writer was present, even with the latest outcome already saved.
+The Store regression holds an existing reserved writer while reopening a
+current registry with a saved source outcome. It then removes the outcome
+from the fixture ledger and proves the next open recovers it.
+
+The baseline probe and four candidate component cases passed 5 of 5 with
+2,122 skipped in Windows Nextest
+`49f67c8a-bbd5-4572-ac46-2bbe0c51761a`. The baseline runtime came from
+`f95927ae0204c1a4c9de1f981f4e64c80dc53cb0`. Its service SHA-256 is
+`EA38A2E0475652062A210A766BBDE7D92B61729CD9A08615F0BE2C07E1C5AA09`.
+The matching airk client SHA-256 is
+`E41E520A5B30BBFE87DA1083153C557B319F447384EDE8CF14FCFC57F04A8339`.
+The detailed command and private outputs are under `temp/registry-busy/`.
+The baseline-probe JUnit SHA-256 is
+`160FEEAEB620D6E56533D67D3F761F39C04BE8944352F3A9F56FB29DB072E77F`.
+
+The service-exit seat found the helper-outage test's `registry_busy` in an
+ancestor receipt and reproduced its intermittent status on the adjacent
+branch. That is another Job observation refusal. The retained evidence
+does not connect the registry lock to the 1.8.224 service exit or the
+two-index Records scope refusal.
+
+The first workspace run `a554a4e5-2d0c-4478-8251-fde7ff09d63c` selected
+6,098 cases, with 97 skipped. It was stopped after 129 passes and three
+failures. The receipt regression caught loss of the original accepted
+catalog request identity when Store could not observe that earlier mutation.
+The Admin source review case surfaced typed registry contention. The
+command-receipt fixture caught an unrelated Job result being downgraded
+when the catalog clock could not reconcile. The correction preserves
+historical mutation receipts, keeps catalog reconciliation attached to
+catalog changes, and allows owner-backed reviews up to the existing
+two-second SQLite wait within the six-second reply deadline. The Admin
+fixture verifies the typed refusal in its existing bounded review loop and
+keeps its separate source-job contention assertions.
+
+The second workspace run `e6235977-8ccc-4b16-8635-9e58fa6cd06f` passed
+the three prior failing cases and exposed a separate startup failure. The
+isolated Admin fixture exited with `catalog_registry_unavailable` before
+it answered Health. The startup path opened the same activated registry
+again and rewrote the instance marker after supervisors could open it.
+Startup now records the instance before supervisor launch and transfers
+the authenticated connection through Attach to the registry actor. The
+startup regression holds the initialization lock across that handoff.
+The Admin fixture receipt contains only the startup code. This does not
+establish the cause of the earlier 1.8.224 silent exit.
+
+The same run recorded a bundled-model Configure job refused with
+`configuration_settings_or_engine_changed`. That refusal observes the
+job's settings or engine fence. It is a different result from registry
+admission expiry. The subsequent grouped startup check includes the
+bundled-model case unchanged.
+
+The handoff change passed all nine grouped cases in
+`afd578eb-5282-41b9-a7ee-0da66b35af2a`, with 2,245 skipped. The next full run
+`2e7b74c9-d0ef-45e2-a150-5832e2023d20` passed the earlier Admin and
+bundled-model cases. A separate Admin fixture failed before Health with
+`catalog_bootstrap_unavailable`, after the original registry-open stage.
+The former startup path hid the failure chain at that boundary.
+Bootstrap now retains the failed stage, reconciles the committed catalog
+clock after Attach, and uses the existing 30-second readiness deadline for
+SQLite waits. The actor still restores saved fences before opening the
+listener. Policy completion reconciliation starts on the first maintenance
+cycle. The new grouped run includes the exact retired-Answer Admin case.
+
+The bounded-bootstrap correction passed 10 grouped cases with 2,244
+skipped in `0836d1a0-d08e-4979-93c3-e5f1c9222c2e`, JUnit SHA-256
+`2A78FF1A999D52596013B5575EC2156F11BC951B93FB7C22DEB765FC60237111`.
+The next workspace run `beaa433c-b569-4f73-b944-1c0d615f951f` passed all
+107 `combined_reads` tests, including the restart and helper-outage cases.
+It passed 652 tests before following the one failure with a controlled
+stop. The independent process-election fixture held an exclusive SQLite
+lock and expected the former generic failure on Projects. It now checks
+the complete typed retry over the native client while Health still answers
+under the held lock. Fixture status loops accept the advertised delay
+within their existing deadlines. The unavailable catalog mutation receipts
+still preserve their own uncertainty. The correction also requires the
+exact busy code and delay if the revision-255 restart list or draft is
+refused.
+
+The next grouped run `392c7ea3-694b-4054-bacb-7ae347a65413` passed nine
+cases and failed one, with 2,223 skipped. The native lock fixture passed.
+The Admin setup receipt returned the full typed retry, while the existing
+browser fixture loop only recognized the old unknown reply. The fixture
+now validates the status, code and delay before repeating the same Admin
+observation within the existing deadline. It continues to recognize
+historical uncertainty from the original mutation receipt. The updated
+group passed 10 of 10 with 2,223 skipped in
+`89a1f438-c79b-4504-8d6e-04616287192e`, with zero retries, 35.621 seconds of
+execution and 52.845 seconds including compilation. The JUnit SHA-256 is
+`950813980B30DCEBF5C261821890E43573010FC07B99050DDE66DF315D30D571`.
+Warnings-denied Clippy passed with the same feature set for the eight
+affected crates and consumer targets.
+
+The two stopped startup fixtures were removed after checking the retained
+scorer against all five hashes, the fixture output owners and the absence
+of live fixture writers. Cleanup removed 1,079,009,483 logical bytes.
+Observed free space on C rose from 377,726,914,560 to 378,542,497,792 bytes
+during cleanup while compilation was active. The private receipt records
+the exact paths and hashes. The pinned model original, reusable target
+and startup diagnostics were retained.
+
+Workspace run `fe3274a6-3bcb-45bc-9f53-e26cfd83f223` reached 178 passes
+and one failure before a controlled stop. The same parity fixture's
+direct `indexes.progress` snapshot capture returned an unsuccessful
+HTTP response. That operation now uses the typed observation loop, and
+other HTTP failures include the status and full envelope in the fixture
+diagnostic. The retained successful HTTP sample is still compared across
+real editor and CLI framing.
+
+The final observation selection passed 10 of 10 with 2,223 skipped and
+zero retries in `a2b53212-9eee-4494-81ee-e475aaa33d03`, with 34.606
+seconds of execution. Its JUnit SHA-256 is
+`439D7B6E05B19A67848E6593190E4786EA6AE91168FF1BA925048B6B5F271DCE`.
+
+Windows Nextest `63b77823-618b-452c-adc2-2a93f83e65da` passed all
+6,099 tests across 114 binaries with 97 skipped, zero retries and no
+solo reruns. All 107 `airk-cli::combined_reads` cases passed in this
+batch. Execution took 1,763.276 seconds, with 1,787.542 seconds for
+the complete invocation. The one slow test was the existing Store
+manual backlog campaign. The private receipts contain the full command,
+matched fixture image hashes and the source freeze SHA-256
+`38F88A6C10328AC1E0655961FB4E50F2465ECBD9CC95BD04A8E8A512A79BD9BE`.
+The landing JUnit SHA-256 is
+`8FE5D51A6020B1944445C21CFA0BC8BF7F292E316F8034B9A98963040B999A96`.
+
+The landing ran the entire workspace with the CI default filter
+disabled, local inference and I4 fixtures, pinned offline inputs,
+12 Cargo jobs, three Nextest threads and incremental compilation
+enabled on this worktree's `target`. The warnings-denied all-targets
+Clippy check passed for the eight affected crate and consumer targets.
+The same private receipt directory retains separate commands and
+timing reports for each stage.
+
+The lowest observed free space during validation was 347,326,062,592
+bytes on C. After the final run, C had 351,012,962,304 bytes free
+and D had 1,952,437,444,608 bytes. All job and service writers for
+this target and scratch root had exited. Automatic execution review
+rejected the final recursive fixture removal before PowerShell ran.
+The remaining 4,073,917 logical bytes and exact paths are listed in
+`temp/registry-busy/landing-scratch-disposition.json`. The MiniLM
+policy observation was copied into the private receipt directory.
+
+The final repository check covered 5,230 public files and 361 Help
+mappings, with four existing pending entries. Changed Rust formatting,
+whitespace and the dependency boundary check passed. The latter
+reported the existing stale-exception and reduced-cycle warnings.

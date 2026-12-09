@@ -759,6 +759,16 @@ async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
     Ok(None)
 }
 
+pub fn busy_delay(response: &Response) -> Option<Duration> {
+    match response {
+        Response::Retry(retry) if retry.code == "registry_busy" => {
+            Some(Duration::from_millis(retry.retry_after_ms.get()))
+        }
+        Response::Failure { code } if code == "registry_busy" => Some(Duration::from_millis(25)),
+        _ => None,
+    }
+}
+
 fn transient_observation(response: &Response) -> bool {
-    unknown(response) || matches!(response, Response::Failure { code } if code == "registry_busy")
+    unknown(response) || busy_delay(response).is_some()
 }

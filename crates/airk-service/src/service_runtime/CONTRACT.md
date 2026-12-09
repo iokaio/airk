@@ -162,37 +162,45 @@ performs no mutation and a retry uses the original read inputs. The Rust-emitted
 full page and refusal envelopes, bad bounds and project identifiers, and
 zero-delay rejection.
 
-## Native job status
+## Registry observations and maintenance
 
-`Job` observes the exact accepted job by ID. When the reply channel
-closes or the three-second response deadline expires, the owner returns
-the existing `Failure { code: "registry_busy" }`. The queued observation
-retains its charge until the actor settles it. A subsequent status read uses
-the same job ID. Keyed mutation callers reconcile an unknown reply with
-their original request key.
+Management observations such as catalog list, detail, setup draft and Job
+status return their observed result or a typed `registry_busy` refusal with
+100 ms retry guidance when admission, SQLite contention or reply delivery
+prevents an answer. A retry keeps the original read inputs. A receipt read
+can still report uncertainty about the earlier operation it observes.
+Accepted mutations with unavailable replies keep their original key and
+three-second reply budget.
 
-Decision 89 phase 5 gives maintenance one exclusive turn with the original
-writable registry and catalog coordinator. The turn covers plan advancement,
-catalog and policy continuation, missing-source recovery and clean-break
-maintenance. The request actor keeps the 32-entry mailbox. During that turn
-it can answer an independent observation from the committed registry under
-the original reply deadline. A real database lock can still exhaust that
-deadline. Owner-private diagnostics record time in the queue and the budget
-remaining at dispatch and refusal.
+Decision 89 gives the maintenance worker exclusive turns with the original
+writable registry and catalog coordinator. Plan advancement, catalog
+continuation, missing-source recovery and clean-break cleanup return the
+owner between turns. The actor offers the oldest queued request a turn
+before giving maintenance the owner again. The 32-entry mailbox keeps its
+separate completion slot. A metadata maintenance turn caps SQLite lock
+waits at 100 ms and retains unsettled work for a later turn. Recovery and
+checkpoint freezes fence admission. The service holds the ownership lease
+and pending-work charge until accepted work settles, including at shutdown.
 
-A saved observation checks the original registry namespace and service
-instance. For an active catalog it also checks the live gate clock. Store
-discards an observation if a concurrent commit changes its database view.
-Requests needing reconciliation retain their original place and identity.
-Mutations, native connection issues, fence-reconciling catalog receipts and
-source mutation drafts wait for the exclusive owner. A source draft previews
-its requested change inside a write transaction and rolls it back. When
-maintenance returns the writable registry, the original draft keeps its
-request key, selected index, catalog revision and reply deadline. A worker
-completion wakes the actor even when all 32 request slots are occupied.
-Recovery and checkpoint freezes fence
-admission. The service retains its ownership lease and pending-work charge
-until the maintenance turn settles, including during shutdown.
+Catalog startup authenticates the initialized registry and records the new
+instance before starting the supervisors. The registry actor inherits that
+open connection after catalog Attach. The native listener waits for Attach
+and the actor's saved-fence restoration before accepting requests. Startup
+SQLite waits share the existing 30-second readiness deadline. An early
+startup failure retains its underlying stage and error. Policy completion
+bookkeeping starts on the first maintenance cycle.
+
+A registry observation has six seconds from admission. Independent saved
+observations get up to 500 ms at dispatch. An owner-backed review can use
+up to two seconds for its SQLite wait and native validation. Both reserve
+250 ms for response delivery. A request dispatched after four seconds can
+use the full saved-observation allowance. Independent observations check the
+original namespace and service instance and, for an active catalog, the
+live gate clock. Store discards a result if a concurrent commit changes
+its database view. Requests requiring the owner keep their original
+place and budget. Source mutation drafts and catalog previews use the
+writable owner to validate the change inside a rolled-back transaction.
+Private busy diagnostics record queue time and dispatch budget.
 
 ## Catalog source resolution
 

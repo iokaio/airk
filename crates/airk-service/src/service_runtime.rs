@@ -1575,25 +1575,13 @@ async fn serve_with_admission(
     let instance = new_instance_id()?;
     let (log, log_guard) = airk_host::service_logs::Log::start(root.canonicalize()?, instance);
     log.record(airk_core::service_logs::LogKind::ServiceStarted, None, None);
-    let policy = Arc::new(Mutex::new(Broker::new(instance, BrokerLimits::service())?));
-    let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
-        root.canonicalize()?,
-        instance,
-        log.clone(),
-    )?;
-    let supervisor = airk_supervisor::project_supervisor::Supervisor::start(
-        root.canonicalize()?,
-        instance,
-        policy.clone(),
-        sources.process_id.clone(),
-        sources.telemetry_complete.clone(),
-        log.clone(),
-        _ownership.clone(),
-        airk_supervisor::runtime_metadata::project_worker_hooks(),
-    )?;
     let mut legacy_connections = false;
-    let catalog_gate = match airk_store::service::registry::ServiceRegistry::open(root, instance) {
-        Ok(registry) => {
+    // Authenticate and record the catalog owner before supervisors can start
+    // opening the registry. The metadata actor inherits this same connection.
+    let catalog_at_start = match airk_store::service::registry::ServiceRegistry::open(
+        root, instance,
+    ) {
+        Ok(mut registry) => {
             match registry.catalog_state()? {
                 None => {
                     legacy_connections = true;
@@ -1623,12 +1611,15 @@ async fn serve_with_admission(
                             catalog.activated && catalog.policy_contract <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT,
                             "catalog_authority_not_ready"
                         );
-                            Some(airk_catalog_control::catalog_admission::NativeCatalogAdmission::new(
-                            instance,
-                            catalog.namespace,
-                            catalog.revision,
-                            1,
-                        )?)
+                            registry.record_service_instance(&_ownership, instance)?;
+                            airk_host::install_layout::record_registry_root(
+                                &_ownership,
+                                catalog.namespace,
+                            )?;
+                            let gate = airk_catalog_control::catalog_admission::NativeCatalogAdmission::new(
+                                instance, catalog.namespace, catalog.revision, 1,
+                            )?;
+                            Some((gate, registry))
                         }
                         _ => anyhow::bail!("catalog_authority_contract_unsupported"),
                     }
@@ -1640,18 +1631,31 @@ async fn serve_with_admission(
         }
         Err(_) => None,
     };
-    let catalog_binding = match catalog_gate.as_ref() {
-        Some(gate) => {
-            // This records the actual native owner before synchronous Attach.
-            // It is not a predecessor-drain proof: Ready/listener still await
-            // all exact worker/helper recovery and durable fence restoration.
-            airk_store::service::registry::ServiceRegistry::open(root, instance)?
-                .record_service_instance(&_ownership, instance)?;
-            Some(crate::service_management::CatalogBinding {
-                gate: gate.clone(),
-                control: supervisor.catalog_control(gate.clone())?,
-            })
-        }
+    let catalog_gate = catalog_at_start.as_ref().map(|(gate, _)| gate.clone());
+    let policy = Arc::new(Mutex::new(Broker::new(instance, BrokerLimits::service())?));
+    let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+        root.canonicalize()?,
+        instance,
+        log.clone(),
+    )?;
+    let supervisor = airk_supervisor::project_supervisor::Supervisor::start(
+        root.canonicalize()?,
+        instance,
+        policy.clone(),
+        sources.process_id.clone(),
+        sources.telemetry_complete.clone(),
+        log.clone(),
+        _ownership.clone(),
+        airk_supervisor::runtime_metadata::project_worker_hooks(),
+    )?;
+    // The listener still waits for exact predecessor recovery through Attach
+    // and for saved fence restoration by the registry actor.
+    let catalog_binding = match catalog_at_start {
+        Some((gate, registry)) => Some(crate::service_management::CatalogBinding {
+            control: supervisor.catalog_control(gate.clone())?,
+            gate,
+            registry,
+        }),
         None => None,
     };
     // The same attached port, for owner revocation of window grants.

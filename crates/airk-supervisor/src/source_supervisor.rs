@@ -848,6 +848,8 @@ impl SourceSupervisor {
                 let mut registry = None;
                 let mut after = None;
                 let mut removal_after = None;
+                let mut removal_in_flight = None;
+                let mut next_removal_page = Instant::now();
                 let mut removals_pending = false;
                 let mut failed_removals = BTreeSet::new();
                 let mut sent = BTreeMap::<ProjectBinding, (u64, Option<Sha256Digest>)>::new();
@@ -867,6 +869,7 @@ impl SourceSupervisor {
                             seen.clear();
                             scanned = false;
                             next_page = Instant::now();
+                            next_removal_page = next_page;
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
@@ -983,6 +986,7 @@ impl SourceSupervisor {
                             if let Ok(mut replies) = active.replies.lock() {
                                 let results = std::mem::take(&mut replies.removal_results);
                                 for (project, (complete, failed)) in results {
+                                    if removal_in_flight == Some(project) { removal_in_flight = None; }
                                     if complete { failed_removals.remove(&project); log.record(airk_core::service_logs::LogKind::ProjectRemovalCompleted, Some(project), None); }
                                     else if failed && failed_removals.insert(project) { log.record(airk_core::service_logs::LogKind::ProjectRemovalFailed, Some(project), None); }
                                     else if !failed { failed_removals.remove(&project); }
@@ -1137,15 +1141,14 @@ impl SourceSupervisor {
                                 }
                             }
                         }
-                        if Instant::now() >= next_page {
-                            match registry.pending_project_removals(removal_after, 16) {
+                        if child.is_none() {
+                            removal_in_flight = None;
+                        }
+                        if removal_in_flight.is_none() && Instant::now() >= next_removal_page {
+                            match registry.pending_project_removals(removal_after, 1) {
                                 Ok(removals) => {
-                                    removals_pending = registry.pending_project_removals(None, 1)
-                                        .map_or(true, |pending| !pending.is_empty());
-                                    if removals.is_empty() {
-                                        removal_after = None;
-                                    }
-                                    for registration in removals {
+                                    if let Some(registration) = removals.first() {
+                                        removals_pending = true;
                                         if child.is_none()
                                             && stopping.is_none()
                                             && attempts < 3
@@ -1156,25 +1159,23 @@ impl SourceSupervisor {
                                             child = Some(active);
                                             sent.clear();
                                         }
-                                        if let Some(active) = child.as_ref() {
-                                            if active
-                                                .send(vec![
-                                                    Command::CleanupRemoved {
-                                                        project: registration.binding,
-                                                    },
-                                                ])
-                                                .is_err()
-                                            {
-                                                break;
-                                            }
-                                            removal_after = Some(registration.binding);
+                                        let project = registration.binding;
+                                        if let Some(active) = child.as_ref()
+                                            && active.send(vec![Command::CleanupRemoved { project }]).is_ok()
+                                        {
+                                            removal_in_flight = Some(project);
+                                            removal_after = Some(project);
                                         }
+                                    } else {
+                                        removals_pending = removal_after.take().is_some();
                                     }
                                 }
-                                Err(_) => {
-                                    removals_pending = true;
-                                }
+                                Err(_) => removals_pending = true,
                             }
+                            // The bounded retirement turn gives watching a chance to run;
+                            // it does not wait for the slower registration census.
+                            next_removal_page = Instant::now()
+                                + if removals_pending { Duration::from_millis(250) } else { Duration::from_secs(10) };
                         }
                         if Instant::now() >= next_page
                             && let Ok(projects) = registry.watch_projects(after, 32)

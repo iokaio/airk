@@ -13,7 +13,7 @@ use airk_core::{
     service::{ControlMethod, ControlResponse, JobError, ProjectBinding},
 };
 use airk_store::service::registry::ServiceRegistry;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::{
     path::PathBuf,
     sync::mpsc::sync_channel,
@@ -21,7 +21,7 @@ use std::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
 
@@ -228,6 +228,7 @@ impl MissingWork {
 pub(crate) struct CatalogBinding {
     pub gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
     pub control: airk_supervisor::project_supervisor::CatalogControlHandle,
+    pub registry: ServiceRegistry,
 }
 struct CatalogRuntime {
     gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
@@ -283,13 +284,15 @@ mod receipt_tests;
 
 impl CatalogRuntime {
     fn initialize(
-        mut binding: CatalogBinding,
+        gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
+        control: airk_supervisor::project_supervisor::CatalogControlHandle,
         registry: &mut ServiceRegistry,
         source: airk_supervisor::source_supervisor::SourceWake,
     ) -> Result<Self> {
-        binding.control = binding.control.with_source_wake(source);
+        let control = control.with_source_wake(source);
         let state = registry
-            .catalog_state()?
+            .catalog_state()
+            .context("read authenticated startup catalog")?
             .ok_or_else(|| anyhow::anyhow!("native catalog unavailable"))?;
         anyhow::ensure!(
             state.activated
@@ -298,19 +301,26 @@ impl CatalogRuntime {
                     <= airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT,
             "native catalog authority unavailable"
         );
-        binding.gate.begin_issue(state.namespace, state.revision)?;
+        // Attach has completed, but no listener has issued a grant. Adopt a
+        // committed revision observed since the supervisor was started.
+        gate.reconcile_catalog_snapshot(state.namespace, state.revision)
+            .context("reconcile startup catalog clock")?;
+        gate.begin_issue(state.namespace, state.revision)
+            .context("check startup catalog admission")?;
         let mut coordinator = airk_catalog_control::catalog_coordinator::CatalogCoordinator::new(
-            binding.gate.clone(),
-            binding.control.clone(),
+            gate.clone(),
+            control.clone(),
         )?;
-        coordinator.restore_pending(registry)?;
-        let policy_completions_pending =
-            registry.catalog_reconcile_policy_completions(16)?.len() == 16;
+        coordinator
+            .restore_pending(registry)
+            .context("restore durable startup fence")?;
         Ok(Self {
-            gate: binding.gate,
-            control: binding.control,
+            gate,
+            control,
             coordinator,
-            policy_completions_pending,
+            // The first maintenance turn establishes whether policy bookkeeping
+            // is still pending. It does not gate admission of the listener.
+            policy_completions_pending: true,
         })
     }
     /// Native accepted-result bookkeeping belongs to the existing metadata
@@ -420,49 +430,8 @@ fn effect_refusal(
 }
 
 fn execute_request(registry: &mut ServiceRegistry, method: ControlMethod) -> ControlResponse {
-    let read_only = request_is_read_only(&method);
+    let read_only = method.is_registry_observation();
     execute(registry, method).unwrap_or_else(|error| failure_response(error, read_only))
-}
-fn request_is_read_only(method: &ControlMethod) -> bool {
-    // Source previews roll back their writes. A receipt can reconcile a native
-    // fence. Both retain their existing read-contention response on the owner.
-    request_can_use_saved_registry(method)
-        || matches!(
-            method,
-            ControlMethod::CatalogSourceMutationDraft { .. } | ControlMethod::CatalogReceipt { .. }
-        )
-}
-
-fn request_can_use_saved_registry(method: &ControlMethod) -> bool {
-    // Every listed handler can run on a query-only connection during maintenance.
-    matches!(
-        method,
-        ControlMethod::CatalogPage { .. }
-            | ControlMethod::CatalogDetail { .. }
-            | ControlMethod::CatalogContext { .. }
-            | ControlMethod::CatalogHostContext { .. }
-            | ControlMethod::CatalogLegacyBinding { .. }
-            | ControlMethod::CatalogSourceChangeObservation { .. }
-            | ControlMethod::CatalogPendingSourceChange { .. }
-            | ControlMethod::CatalogPolicyStatus { .. }
-            | ControlMethod::CatalogPolicyResumeReceipt { .. }
-            | ControlMethod::CatalogIndexRetirementEvidence { .. }
-            | ControlMethod::CatalogIndexSetupDraft { .. }
-            | ControlMethod::CatalogIndexSetupReceipt { .. }
-            | ControlMethod::Job { .. }
-            | ControlMethod::RequestReceipt { .. }
-            | ControlMethod::ConfigurationResult { .. }
-            | ControlMethod::Plan { .. }
-            | ControlMethod::PlanItems { .. }
-            | ControlMethod::Projects { .. }
-            | ControlMethod::Events { .. }
-            | ControlMethod::Maintenance { .. }
-            | ControlMethod::Watch { .. }
-            | ControlMethod::Progress { .. }
-            | ControlMethod::Inspection { .. }
-            | ControlMethod::Console { .. }
-            | ControlMethod::InactiveConsole { .. }
-    )
 }
 fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
     use airk_store::service::registry::catalog::IndexNameConflict;
@@ -519,34 +488,34 @@ fn failure_response(error: anyhow::Error, read_only: bool) -> ControlResponse {
     }
     // Source reviews can meet a short collection writer handoff before preview.
     // Only a known read may acquire this retry contract, never a mutation.
-    let code = if read_only
-        && (airk_store::service::registry::is_read_contention(&error)
+    if read_only
+        && (airk_store::service::registry::source_scope_retryable(&error)
             || matches!(
                 error.downcast_ref::<std::fs::TryLockError>(),
                 Some(std::fs::TryLockError::WouldBlock)
-            )) {
-        "registry_busy".into()
-    } else {
-        error
-            .downcast_ref::<JobError>()
-            .map(|code| format!("{code:?}"))
-            .or_else(|| {
-                error
-                    .downcast_ref::<airk_core::service_events::EventError>()
-                    .map(ToString::to_string)
-            })
-            .or_else(|| {
-                error
-                    .downcast_ref::<airk_core::service_maintenance::PlanError>()
-                    .map(ToString::to_string)
-            })
-            .or_else(|| {
-                (error.is::<airk_store::service::data_scope::ForeignDataRoot>()
-                    || error.is::<airk_store::service::data_scope::UnboundDataRoot>())
-                .then(|| "data_root_scope_conflict".into())
-            })
-            .unwrap_or_else(|| "invalid_registry_request".into())
-    };
+            ))
+    {
+        return ControlResponse::registry_busy();
+    }
+    let code = error
+        .downcast_ref::<JobError>()
+        .map(|code| format!("{code:?}"))
+        .or_else(|| {
+            error
+                .downcast_ref::<airk_core::service_events::EventError>()
+                .map(ToString::to_string)
+        })
+        .or_else(|| {
+            error
+                .downcast_ref::<airk_core::service_maintenance::PlanError>()
+                .map(ToString::to_string)
+        })
+        .or_else(|| {
+            (error.is::<airk_store::service::data_scope::ForeignDataRoot>()
+                || error.is::<airk_store::service::data_scope::UnboundDataRoot>())
+            .then(|| "data_root_scope_conflict".into())
+        })
+        .unwrap_or_else(|| "invalid_registry_request".into());
     ControlResponse::Failure { code }
 }
 
@@ -575,7 +544,7 @@ fn registry_request(
                 }
                 _ => error,
             };
-            failure_response(error, request_is_read_only(&method))
+            failure_response(error, method.is_registry_observation())
         }
     }
 }
@@ -1206,7 +1175,9 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
 }
 
 impl maintenance::RegistryOwner {
-    fn dispatch(&mut self, envelope: Envelope, ctx: &maintenance::Context) {
+    fn dispatch(&mut self, queued: mailbox::Queued, ctx: &maintenance::Context) {
+        let deadline = queued.observation_deadline(Instant::now());
+        let envelope = queued.request;
         let registry = &mut self.registry;
         let catalog = &mut self.catalog;
         let missing_work = &mut self.missing_work;
@@ -1275,6 +1246,12 @@ impl maintenance::RegistryOwner {
             let _ = reply.send(refusal);
             return;
         }
+        let observation = method.is_registry_observation();
+        if observation && deadline <= Instant::now() {
+            ctx.active.fetch_sub(1, Ordering::AcqRel);
+            let _ = reply.send(ControlResponse::registry_busy());
+            return;
+        }
         let source_changed = matches!(
             method,
             ControlMethod::ConfigureWatch { .. }
@@ -1282,6 +1259,13 @@ impl maintenance::RegistryOwner {
                 | ControlMethod::CatalogSourceChangeResolve { .. }
                 | ControlMethod::Register { .. }
                 | ControlMethod::ReserveProject { .. }
+        );
+        let changes_catalog = matches!(
+            method,
+            ControlMethod::CatalogApply { .. }
+                | ControlMethod::CatalogIndexSetupApply { .. }
+                | ControlMethod::CatalogSourceChangeResolve { .. }
+                | ControlMethod::CatalogPolicyResume { .. }
         );
         let plan_changed = matches!(
             method,
@@ -1312,12 +1296,52 @@ impl maintenance::RegistryOwner {
                             );
                         },
                         || {
+                            if observation {
+                                let reconcile_receipt =
+                                    matches!(method, ControlMethod::CatalogReceipt { .. });
+                                return registry
+                                    .with_busy_deadline(deadline, |registry| {
+                                        let response = registry_request(
+                                            registry,
+                                            &ctx.root,
+                                            method,
+                                            catalog.as_mut(),
+                                        );
+                                        if reconcile_receipt {
+                                            // Preserve a durable receipt for the earlier mutation.
+                                            return Ok(finalize_catalog_response(response, || {
+                                                catalog.as_ref().map_or(Ok(()), |native| {
+                                                    native.reconcile(registry)
+                                                })
+                                            }));
+                                        }
+                                        if !matches!(
+                                            response,
+                                            ControlResponse::Failure { .. }
+                                                | ControlResponse::Retry(_)
+                                        ) && let Some(native) = catalog.as_ref()
+                                        {
+                                            native.reconcile(registry)?;
+                                        }
+                                        Ok(if Instant::now() >= deadline {
+                                            ControlResponse::registry_busy()
+                                        } else {
+                                            response
+                                        })
+                                    })
+                                    .unwrap_or_else(|error| failure_response(error, true));
+                            }
                             let response =
                                 registry_request(registry, &ctx.root, method, catalog.as_mut());
-                            finalize_catalog_response(response, || match catalog.as_ref() {
-                                Some(native) => native.reconcile(registry),
-                                None => Ok(()),
-                            })
+                            if changes_catalog {
+                                finalize_catalog_response(response, || match catalog.as_ref() {
+                                    Some(native) => native.reconcile(registry),
+                                    None => Ok(()),
+                                })
+                            } else {
+                                // A native job or watch receipt is settled by its own owner.
+                                response
+                            }
                         },
                     )
                 }
@@ -1329,19 +1353,17 @@ impl maintenance::RegistryOwner {
         if source_changed {
             ctx.source.changed();
         }
-        if plan_changed {
-            // Accepted plan work must prevent idle exit immediately,
-            // including the interval before its first dispatch turn.
-            ctx.plans.store(true, Ordering::Release);
-            self.next_tick = std::time::Instant::now();
-        }
-        // A timed-out/disconnected caller cannot release this charge
-        // while its accepted metadata operation can still commit.
-        if catalog
-            .as_ref()
-            .is_some_and(CatalogRuntime::pending_cleanup)
+        // Accepted plan and catalog work prevent idle exit before the next
+        // maintenance turn, even if the caller no longer awaits its reply.
+        if plan_changed
+            || catalog
+                .as_ref()
+                .is_some_and(CatalogRuntime::pending_cleanup)
         {
             ctx.plans.store(true, Ordering::Release);
+        }
+        if plan_changed {
+            self.plan_changed();
         }
         ctx.active.fetch_sub(1, Ordering::AcqRel);
         let _ = reply.send(response);
@@ -1371,72 +1393,80 @@ impl Management {
         let checkpoint_freeze = checkpoint_pause.clone();
         let checkpoint_ack = checkpoint_observed.clone();
         let recovery_fenced = airk_host::checkpoint_fence::admission_closed(&root)?;
-        let (ready, initialized) = sync_channel::<std::result::Result<(), String>>(1);
-        let thread =
-            std::thread::Builder::new()
-                .name("airk-registry".into())
-                .spawn(move || {
-                    let _ownership = ownership;
-                    let mut registry =
-                        ServiceRegistry::open(&root, instance).and_then(|mut registry| {
-                            registry.record_service_instance(&_ownership, instance)?;
-                            airk_host::install_layout::record_registry_root(
-                                &_ownership,
-                                registry.incarnation()?,
-                            )?;
-                            Ok(registry)
-                        });
-                    let (catalog, bootstrap) = match catalog_binding {
-                        None => (None, Ok(())),
-                        Some(binding) => match registry.as_mut() {
-                            Ok(registry) => {
-                                match CatalogRuntime::initialize(binding, registry, source.clone())
-                                {
-                                    Ok(native) => (Some(native), Ok(())),
-                                    Err(_) => (None, Err("catalog_bootstrap_unavailable".into())),
-                                }
-                            }
+        let bootstrap_deadline = Instant::now() + Duration::from_secs(30);
+        let (ready, initialized) = sync_channel::<Result<()>>(1);
+        let thread = std::thread::Builder::new()
+            .name("airk-registry".into())
+            .spawn(move || {
+                let _ownership = ownership;
+                let (registry, catalog, bootstrap) = match catalog_binding {
+                    Some(CatalogBinding {
+                        gate,
+                        control,
+                        mut registry,
+                    }) => {
+                        let result = registry.with_busy_deadline(
+                            bootstrap_deadline - Duration::from_millis(500),
+                            |registry| {
+                                CatalogRuntime::initialize(gate, control, registry, source.clone())
+                            },
+                        );
+                        match result {
+                            Ok(native) => (Ok(registry), Some(native), Ok(())),
                             Err(error) => (
+                                Ok(registry),
                                 None,
-                                Err(registry_failure_code(error, "catalog_registry_unavailable")
-                                    .into()),
+                                Err(error.context("catalog_bootstrap_unavailable")),
                             ),
-                        },
-                    };
-                    let actor = actor::Actor {
-                        receiver,
-                        observations: observation::SavedObservations::new(
-                            &registry,
-                            catalog.as_ref(),
-                            instance,
-                        ),
-                        context: maintenance::Context {
-                            root,
-                            ownership: _ownership,
-                            source,
-                            log,
-                            active,
-                            missing: accepted_missing,
-                            plans: runnable_plans,
-                        },
-                        checkpoint_freeze,
-                        checkpoint_ack,
-                        recovery_fenced,
-                    };
-                    actor.run(
-                        maintenance::RegistryOwner::new(registry, catalog),
-                        |available| {
-                            let result = if available {
-                                bootstrap
-                            } else {
-                                Err("registry_maintenance_unavailable".into())
-                            };
-                            let _ = ready.send(result);
-                        },
-                        #[cfg(test)]
-                        before_first_maintenance,
-                    );
-                })?;
+                        }
+                    }
+                    None => {
+                        let registry =
+                            ServiceRegistry::open(&root, instance).and_then(|mut registry| {
+                                registry.record_service_instance(&_ownership, instance)?;
+                                airk_host::install_layout::record_registry_root(
+                                    &_ownership,
+                                    registry.incarnation()?,
+                                )?;
+                                Ok(registry)
+                            });
+                        (registry, None, Ok(()))
+                    }
+                };
+                let actor = actor::Actor {
+                    receiver,
+                    observations: observation::SavedObservations::new(
+                        &registry,
+                        catalog.as_ref(),
+                        instance,
+                    ),
+                    context: maintenance::Context {
+                        root,
+                        ownership: _ownership,
+                        source,
+                        log,
+                        active,
+                        missing: accepted_missing,
+                        plans: runnable_plans,
+                    },
+                    checkpoint_freeze,
+                    checkpoint_ack,
+                    recovery_fenced,
+                };
+                actor.run(
+                    maintenance::RegistryOwner::new(registry, catalog),
+                    |available| {
+                        let result = if available {
+                            bootstrap
+                        } else {
+                            Err(anyhow::anyhow!("registry_maintenance_unavailable"))
+                        };
+                        let _ = ready.send(result);
+                    },
+                    #[cfg(test)]
+                    before_first_maintenance,
+                );
+            })?;
         let management = Self {
             checkpoint_pause,
             checkpoint_observed,
@@ -1448,11 +1478,10 @@ impl Management {
         };
         if strict_catalog {
             initialized
-                .recv_timeout(Duration::from_secs(30))
-                .map_err(|_| anyhow::anyhow!("catalog_bootstrap_unknown"))?
-                .map_err(|code| anyhow::anyhow!(code))?;
-        } else if let Ok(Err(code)) = initialized.recv_timeout(Duration::from_secs(5)) {
-            anyhow::bail!(code);
+                .recv_timeout(bootstrap_deadline.saturating_duration_since(Instant::now()))
+                .context("catalog_bootstrap_unknown")??;
+        } else if let Ok(Err(error)) = initialized.recv_timeout(Duration::from_secs(5)) {
+            return Err(error);
         }
         Ok(management)
     }
@@ -1465,11 +1494,11 @@ impl Management {
         method: ControlMethod,
         effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
     ) -> ControlResponse {
-        // A job status read can use its original ID when delivery fails.
-        let reply_unavailable = if matches!(&method, ControlMethod::Job { .. }) {
-            "registry_busy"
+        let observation = method.is_registry_observation();
+        let timeout = if observation {
+            airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET
         } else {
-            "registry_response_unknown_retry_with_key"
+            Duration::from_secs(3)
         };
         let (sender, receiver) = oneshot::channel();
         self.pending.fetch_add(1, Ordering::AcqRel);
@@ -1483,14 +1512,19 @@ impl Management {
                 .is_err()
         }) {
             self.pending.fetch_sub(1, Ordering::AcqRel);
-            return ControlResponse::Failure {
-                code: "registry_busy".into(),
+            return if observation {
+                ControlResponse::registry_busy()
+            } else {
+                ControlResponse::Failure {
+                    code: "registry_busy".into(),
+                }
             };
         }
-        match tokio::time::timeout(observation::REPLY_TIMEOUT, receiver).await {
+        match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(response)) => response,
+            _ if observation => ControlResponse::registry_busy(),
             _ => ControlResponse::Failure {
-                code: reply_unavailable.into(),
+                code: "registry_response_unknown_retry_with_key".into(),
             },
         }
     }
@@ -1707,7 +1741,7 @@ mod tests {
         let second = std::fs::File::open(locks.path().join("native-writer"))?;
         let error = second.try_lock().unwrap_err();
         assert!(
-            matches!(failure_response(anyhow::Error::new(error),true),ControlResponse::Failure{code} if code=="registry_busy")
+            matches!(failure_response(anyhow::Error::new(error), true), ControlResponse::Retry(retry) if retry.code == "registry_busy" && retry.retry_after_ms.get() == 100)
         );
         let error = second.try_lock().unwrap_err();
         assert!(
@@ -1746,7 +1780,7 @@ mod tests {
         assert!(airk_store::service::registry::is_read_contention(&error));
         assert!(
             matches!(execute_request(&mut registry, ControlMethod::Job { id: job.id }),
-            ControlResponse::Failure { code } if code == "registry_busy")
+            ControlResponse::Retry(retry) if retry.code == "registry_busy" && retry.retry_after_ms.get() == 100)
         );
         // A mutation must not acquire the read-only retry contract.
         assert!(
@@ -1911,7 +1945,7 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         assert_eq!(
             serde_json::to_value(response)?,
-            serde_json::json!({"status":"failure","code":"registry_busy"})
+            serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":100})
         );
         Ok(())
     }
@@ -1950,6 +1984,11 @@ mod tests {
         )?;
         let (entered, maintenance) = sync_channel(1);
         let (release, held) = sync_channel(1);
+        let (start_lock, requested) = sync_channel(1);
+        let (lock_ready, locked) = sync_channel(1);
+        let (end_lock, unlock) = sync_channel(1);
+        let (released_lock, released) = sync_channel(1);
+        let lock_path = root.join("service-1.4.sqlite3");
         let management = Management::start_with_catalog(
             root.clone(),
             instance,
@@ -1959,11 +1998,23 @@ mod tests {
             None,
             Some(Box::new(move || {
                 let _ = entered.send(());
+                if requested.recv().is_ok() {
+                    let sql = rusqlite::Connection::open(lock_path).expect("maintenance registry");
+                    sql.execute_batch("BEGIN EXCLUSIVE")
+                        .expect("take maintenance lock");
+                    let _ = lock_ready.send(());
+                    let _ = unlock.recv();
+                    sql.execute_batch("ROLLBACK")
+                        .expect("release maintenance lock");
+                    let _ = released_lock.send(());
+                }
                 let _ = held.recv();
             })),
         )?;
-        // If the assertion unwinds, unlock the actor before Management joins it.
+        // If an assertion unwinds, release the events before Management joins.
         let unblock_actor = release;
+        let start_lock = start_lock;
+        let end_lock = end_lock;
         maintenance.recv_timeout(Duration::from_secs(30))?;
         let pending = management.pending.clone();
         let id = committed.id;
@@ -2009,14 +2060,47 @@ mod tests {
             !management.can_idle_exit(),
             "maintenance still owns the service"
         );
-        let sql = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
-        sql.execute_batch("BEGIN EXCLUSIVE")?;
+        start_lock.send(())?;
+        locked.recv_timeout(Duration::from_secs(15))?;
+        let busy =
+            serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":100});
         let blocked = management.request(ControlMethod::Job { id }).await;
-        assert_eq!(
-            serde_json::to_value(blocked)?,
-            serde_json::json!({"status":"failure","code":"registry_busy"})
-        );
-        sql.execute_batch("ROLLBACK")?;
+        assert_eq!(serde_json::to_value(blocked)?, busy);
+        let page = management
+            .request(ControlMethod::CatalogPage {
+                request: airk_core::catalog_management::CatalogPageRequest {
+                    kind: airk_core::catalog_management::CatalogKind::Projects,
+                    index_id: None,
+                    project_id: None,
+                    after: None,
+                    expected_catalog_revision: None,
+                    limit: 32,
+                    max_bytes: airk_core::catalog_management::MAX_PAGE_BYTES,
+                },
+            })
+            .await;
+        assert_eq!(serde_json::to_value(page)?, busy);
+        let draft = management
+            .request(ControlMethod::CatalogIndexSetupDraft {
+                selection: airk_core::catalog_setup::IndexSetupSelection {
+                    key: airk_core::service::RequestKey {
+                        namespace,
+                        epoch,
+                        nonce: instance,
+                    },
+                    expected_catalog_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+                    name: "Held fixture draft".into(),
+                    primary_root: project.root.clone(),
+                    data_root: project.data_root.clone(),
+                    collection: "held-maintenance".into(),
+                    additional_roots: vec![],
+                    setup_watch: false,
+                },
+            })
+            .await;
+        assert_eq!(serde_json::to_value(draft)?, busy);
+        end_lock.send(())?;
+        released.recv_timeout(Duration::from_secs(15))?;
         assert_eq!(
             serde_json::to_value(management.request(ControlMethod::Job { id }).await)?,
             expected

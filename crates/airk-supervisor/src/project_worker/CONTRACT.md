@@ -109,3 +109,13 @@ reply under `service::MAX_PARSE_REPLY_FRAME_BYTES` (524,288 plus 16 KiB),
 because a Parse reply follows its plan's validated output allowance (at most
 524,288; `airk-mcp` `response/CONTRACT.md`). Native reads and every other tool
 keep `MAX_FRAME_BYTES`. Apply the same admission and closed envelope rules.
+
+## Retired project cleanup
+
+The source supervisor offers one pending project removal to its watcher at
+a time. It receives that turn's result before sending another and uses a
+separate removal cursor and cadence from the watch registration census. A
+SQLite lock leaves the durable guard pending for another turn and keeps
+the watcher available. The cleanup worker uses the pinned service registry
+for successive turns. Store completes physical cleanup under the project
+lease before its final metadata transaction records the removal.

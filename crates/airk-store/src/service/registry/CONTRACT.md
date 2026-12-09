@@ -270,3 +270,21 @@ those operations. A concurrent commit makes the result unavailable for
 independent delivery. The service can then use its original serialized
 registry owner. Existing per-operation transactions, rollback journals,
 durable receipt keys and persisted formats retain their contracts.
+
+Opening a current, initialized registry validates the compiled recovery,
+removal and audit tables without rewriting the schema version. The
+reviewed-grant upgrade acquires an immediate transaction only when a
+predecessor layout is present and confirms that layout inside the
+transaction. The watch outcome backfill checks for a missing or stale saved
+outcome before acquiring the writer. It reselects the latest terminal
+source job inside the write and preserves a newer saved outcome.
+Idle maintenance checks look for obsolete plan work before acquiring a
+write reservation and recheck membership when settling it.
+
+Integrity observation reads and compares the retained index witness before
+reserving the registry writer. An identical intent skips the write. A changed
+intent is saved only while the exact lease, prior intent and blocked witness
+still match. The rollback journal continues to protect atomic commits. The
+service bounds SQLite busy waits for each management or maintenance turn
+and inherits the earlier deadline through nested saved opens. Outside a
+bounded turn, the registry uses the two-second per-wait cap.

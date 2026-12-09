@@ -468,6 +468,18 @@ impl ServiceRegistry {
         Ok(result)
     }
 
+    /// Limit lock waits across a native turn, including nested saved opens.
+    /// The caller decides whether its completed outcome may outlive the budget.
+    pub fn with_busy_deadline<T>(
+        &mut self,
+        deadline: std::time::Instant,
+        turn: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let _busy = scope::busy_scope(Some(deadline), None);
+        scope::scope_remaining(Some(deadline))?;
+        turn(self)
+    }
+
     /// Observe committed metadata across several existing read transactions.
     /// SQLite's data_version is comparable only on the same connection. A commit
     /// by another connection during the observation invalidates the whole result.
@@ -675,7 +687,7 @@ impl ServiceRegistry {
             "initialized service registry is missing"
         );
         let mut connection = Connection::open(&path)?;
-        connection.busy_timeout(Duration::from_secs(2))?;
+        connection.busy_handler(Some(scope::busy))?;
         let mut initialize = !existed;
         let mut schema_version = 0;
         if existed {
@@ -795,10 +807,12 @@ impl ServiceRegistry {
                 "initialized service registry table is missing: service_watch_traversal"
             );
         }
-        connection.execute_batch(
-            "PRAGMA page_size=4096; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
+        connection
+            .execute_batch(
+                "PRAGMA page_size=4096; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;
             PRAGMA max_page_count=8192; PRAGMA cache_size=-8192; PRAGMA foreign_keys=ON;",
-        )?;
+            )
+            .context("configure service registry SQLite connection")?;
         let page_size: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
         ensure!(page_size == 4096, "unsupported service registry page size");
         if initialize {
@@ -839,6 +853,7 @@ impl ServiceRegistry {
         for schema in schemas {
             registry.connection.execute_batch(schema)?;
         }
+        watch::backfill_source_outcomes(&registry.connection)?;
         if schema_version < 2 {
             let transaction = registry
                 .connection
@@ -936,9 +951,12 @@ impl ServiceRegistry {
         }
         registry.watch_traversal_state = true;
         {
-            let tx = registry
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let behavior = if schema_version < 9 {
+                TransactionBehavior::Immediate
+            } else {
+                TransactionBehavior::Deferred
+            };
+            let tx = registry.connection.transaction_with_behavior(behavior)?;
             for schema in [background::SETUP_SCHEMA, recovery::SCHEMA] {
                 for definition in schema.split(';').map(str::trim).filter(|s| !s.is_empty()) {
                     let tail = definition
@@ -984,12 +1002,14 @@ impl ServiceRegistry {
                         true,
                     )?;
                 }
+                tx.pragma_update(None, "user_version", 9)?;
             }
-            tx.pragma_update(None, "user_version", schema_version.max(9))?;
             tx.commit()?;
         }
         project_removal::migrate(&mut registry.connection, schema_version)?;
-        background::audit::migrate(&mut registry.connection, schema_version)?;
+        if schema_version < 11 {
+            background::audit::migrate(&mut registry.connection, schema_version)?;
+        }
         if !owner.ready {
             owner.complete(&registry.root)?;
         }
@@ -1312,6 +1332,58 @@ mod stopped_recovery_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopening_current_registry_and_idle_plan_checks_do_not_take_a_write_reservation()
+    -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let namespace = Incarnation::from_bytes([92; 16]);
+        let mut owner = ServiceRegistry::open(directory.path(), namespace)?;
+        let registration = project("reserved-reopen");
+        owner.register(&registration)?;
+        owner.configure_watch(registration.binding, true)?;
+        let job = owner.enqueue_source_reconcile(
+            registration.binding,
+            namespace,
+            Incarnation::from_bytes([93; 16]),
+            1,
+            1000,
+        )?;
+        owner.cancel_pending(job.id)?;
+        let witness = Connection::open(directory.path().join("service-1.4.sqlite3"))?;
+        let outcome = || {
+            witness.query_row("SELECT job FROM service_source_outcomes", [], |row| {
+                row.get::<_, String>(0)
+            })
+        };
+        assert_eq!(outcome()?, job.id.to_string());
+        let version =
+            || witness.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0));
+        let original = version()?;
+        witness.execute_batch("BEGIN IMMEDIATE")?;
+        let mut peer = ServiceRegistry::open(directory.path(), namespace)
+            .context("reopen under an existing write reservation")?;
+        assert_eq!(peer.incarnation()?, namespace);
+        assert!(
+            !peer
+                .advance_maintenance_plans(1000)
+                .context("observe idle plans under an existing write reservation")?
+        );
+        witness.execute_batch("ROLLBACK")?;
+        assert_eq!(version()?, original);
+        owner
+            .connection
+            .execute("DELETE FROM service_source_outcomes", [])?;
+        let before_repair = version()?;
+        drop(ServiceRegistry::open(directory.path(), namespace)?);
+        assert_ne!(
+            version()?,
+            before_repair,
+            "missing outcome must be repaired"
+        );
+        assert_eq!(outcome()?, job.id.to_string());
+        Ok(())
+    }
 
     #[test]
     fn saved_observation_discards_the_result_when_another_connection_commits() -> Result<()> {

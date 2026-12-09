@@ -787,14 +787,16 @@ impl Service {
             {
                 break;
             }
-            assert!(
-                Instant::now() < until
-                    && matches!(&observed, Response::Failure { code } if matches!(code.as_str(), "registry_busy" | "registry_response_unknown_retry_with_key")),
-                "fixture registration was not observed: {}; initial response: {}",
-                serde_json::to_string(&observed).unwrap(),
-                serde_json::to_string(&registered).unwrap()
-            );
-            std::thread::sleep(Duration::from_millis(25));
+            let Some(delay) =
+                registry::busy_delay(&observed).filter(|delay| Instant::now() + *delay < until)
+            else {
+                panic!(
+                    "fixture registration was not observed: {}; initial response: {}",
+                    serde_json::to_string(&observed).unwrap(),
+                    serde_json::to_string(&registered).unwrap()
+                );
+            };
+            std::thread::sleep(delay);
         }
         FIXTURES
             .get_or_init(Default::default)
@@ -854,10 +856,10 @@ impl Service {
             let response = self
                 .request_until(method.clone(), until)
                 .expect("fixture metadata request failed");
-            if matches!(&response, Response::Failure { code } if code == "registry_busy")
-                && Instant::now() + Duration::from_millis(25) < until
+            if let Some(delay) = registry::busy_delay(&response)
+                && Instant::now() + delay < until
             {
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(delay);
                 continue;
             }
             return response;

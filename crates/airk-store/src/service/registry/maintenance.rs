@@ -731,30 +731,28 @@ impl ServiceRegistry {
     /// Only pending metadata with no live plan item is settled; pause and cancellation ownership remain intact.
     fn settle_obsolete_maintenance_requests(&mut self) -> Result<bool> {
         use airk_core::service::JobOutcome;
-        let tx = self
+        const OBSOLETE: &str = "SELECT j.id FROM service_jobs j WHERE j.state='pending' AND j.kind IN('plan_inspect','repair')
+            AND NOT EXISTS(SELECT 1 FROM service_plan_jobs l JOIN service_plans p ON p.id=l.plan
+                JOIN service_plan_items m ON m.plan=l.plan AND m.project=l.project
+                WHERE l.job=j.id AND l.project=j.project AND p.phase<>'finished'
+                AND m.phase NOT IN('succeeded','failed','stale','skipped','canceled')) ORDER BY j.seq LIMIT 16";
+        if !self
             .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let ids = {
-            let mut statement=tx.prepare("SELECT j.id FROM service_jobs j WHERE j.state='pending' AND j.kind IN('plan_inspect','repair')
-                AND NOT EXISTS(SELECT 1 FROM service_plan_jobs l JOIN service_plans p ON p.id=l.plan
-                    JOIN service_plan_items m ON m.plan=l.plan AND m.project=l.project
-                    WHERE l.job=j.id AND l.project=j.project AND p.phase<>'finished'
-                    AND m.phase NOT IN('succeeded','failed','stale','skipped','canceled')) ORDER BY j.seq LIMIT 16")?;
-            statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
+            .query_row(&format!("SELECT EXISTS({OBSOLETE})"), [], |row| {
+                row.get::<_, bool>(0)
+            })?
+        {
+            return Ok(false);
+        }
         let outcome = serde_json::to_vec(&JobOutcome::Failed {
             code: "maintenance_request_obsolete".into(),
         })?;
-        for id in &ids {
-            tx.execute(
-                "UPDATE service_jobs SET state='failed',outcome=?1 WHERE id=?2 AND state='pending'",
-                params![outcome, id],
-            )?;
-        }
-        tx.commit()?;
-        Ok(!ids.is_empty())
+        // The write rechecks live plan membership instead of trusting the read probe.
+        let settled = self.connection.execute(
+            &format!("UPDATE service_jobs SET state='failed',outcome=?1 WHERE id IN ({OBSOLETE})"),
+            [outcome],
+        )?;
+        Ok(settled != 0)
     }
 
     pub fn repair_work(

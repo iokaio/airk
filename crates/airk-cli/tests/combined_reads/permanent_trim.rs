@@ -97,13 +97,17 @@ async fn policy_draft(
             },
         )
         .await?;
-        if (matches!(response, ControlResponse::SourceChangeBusy { .. })
-            || matches!(&response,ControlResponse::Failure{code} if code=="registry_busy"))
-            && Instant::now() < deadline
+        let delay = if matches!(response, ControlResponse::SourceChangeBusy { .. }) {
+            Some(Duration::from_millis(25))
+        } else {
+            crate::common::registry::busy_delay(&response)
+        };
+        if let Some(delay) = delay
+            && Instant::now() + delay < deadline
         {
             // Read-only preparation may wait for accepted setup work. Never
             // replay or bypass a mutating admission.
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            tokio::time::sleep(delay).await;
             continue;
         }
         break response;

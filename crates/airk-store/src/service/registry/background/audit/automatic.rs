@@ -255,22 +255,21 @@ impl ServiceRegistry {
             registration.collection == read.head().scope.collection,
             "automatic audit index belongs to another collection"
         );
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        jobs::worker_epoch(&tx, &self.root, lease)?;
+        jobs::worker_epoch(&self.connection, &self.root, lease)?;
         ensure!(
             source == read.head().scope.root,
             "automatic audit index belongs to another source"
         );
-        let saved: Option<SavedAuditInputs> = tx
+        let project = lease.identity().0.to_string();
+        let saved: Option<SavedAuditInputs> = self
+            .connection
             .query_row(
                 "SELECT blocked,intent FROM service_background_audit WHERE project=?1",
-                [lease.identity().0.to_string()],
+                [&project],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let (blocked, saved_intent) = saved.unwrap_or_default();
+        let (blocked, saved_intent) = saved.as_ref().cloned().unwrap_or_default();
         let previous_intent = saved_intent
             .as_ref()
             .map(|bytes| -> Result<Intent> {
@@ -307,7 +306,6 @@ impl ServiceRegistry {
             allowance,
         })?;
         ensure!(intent.len() <= MAX_STATE, "audit intent exceeds bound");
-        tx.execute("INSERT OR IGNORE INTO service_background_audit(project,revision,campaign,job,parked,manual,intent,coverage,blocked,next_ms) VALUES(?1,0,0,NULL,0,0,?2,NULL,NULL,?3)",params![lease.identity().0.to_string(),intent,i64::try_from(now_ms)?])?;
         let changed = witness
             .map(|witness| -> Result<bool> {
                 read.audit_inputs_changed(
@@ -318,8 +316,31 @@ impl ServiceRegistry {
             })
             .transpose()?
             .unwrap_or(false);
-        // Updating head alone never reactivates a blocked input.
-        tx.execute("UPDATE service_background_audit SET intent=?1,revision=revision+1,blocked=CASE WHEN ?2 THEN NULL ELSE blocked END,next_ms=CASE WHEN ?2 OR (?5 AND blocked IS NULL AND job IS NULL) THEN ?3 ELSE next_ms END WHERE project=?4 AND next_ms<9223372036854775807 AND (intent IS NOT ?1 OR ?2)",params![intent,changed,i64::try_from(now_ms)?,lease.identity().0.to_string(),head_changed])?;
+        if !changed && saved_intent.as_ref() == Some(&intent) {
+            return Ok(());
+        }
+        let now_ms = i64::try_from(now_ms)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        jobs::worker_epoch(&tx, &self.root, lease)?;
+        // Only publish against the audit inputs just observed. A newer intent
+        // or witness wins. Updating head alone never reactivates a blocked input.
+        if let Some((blocked, saved_intent)) = saved {
+            tx.execute(
+                "UPDATE service_background_audit SET intent=?1,revision=revision+1,
+                 blocked=CASE WHEN ?2 THEN NULL ELSE blocked END,
+                 next_ms=CASE WHEN ?2 OR (?5 AND blocked IS NULL AND job IS NULL) THEN ?3 ELSE next_ms END
+                 WHERE project=?4 AND next_ms<9223372036854775807 AND blocked IS ?6 AND intent IS ?7",
+                params![intent, changed, now_ms, project, head_changed, blocked, saved_intent],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT OR IGNORE INTO service_background_audit(project,revision,campaign,job,parked,manual,intent,coverage,blocked,next_ms)
+                 VALUES(?1,0,0,NULL,0,0,?2,NULL,NULL,?3)",
+                params![project, intent, now_ms],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

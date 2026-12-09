@@ -138,6 +138,7 @@ pub(crate) fn serve(
     > = BTreeMap::new();
     let mut missing = BTreeMap::new();
     let mut policy_fences = BTreeMap::new();
+    let mut removal_registry = None;
     let mut last_pulse = Instant::now();
     while !closing.load(Ordering::Acquire) {
         for _ in 0..32 {
@@ -256,11 +257,26 @@ pub(crate) fn serve(
                     // Full removal never resolves or enumerates the old source.
                     // A busy project lease or filesystem failure retains the durable
                     // guard; the next coordinator sweep resumes the same removal.
-                    let mut registry = airk_store::service::registry::ServiceRegistry::open(
-                        &init.runtime,
-                        init.service,
-                    )?;
-                    let result = registry.purge_removed_project_turn(project);
+                    let deadline = Instant::now() + Duration::from_millis(100);
+                    let result: Result<bool> = (|| {
+                        use airk_store::service::registry::ServiceRegistry;
+                        if removal_registry.is_none() {
+                            removal_registry =
+                                Some(ServiceRegistry::open(&init.runtime, init.service)?);
+                        }
+                        let registry = removal_registry.as_mut().expect("opened removal registry");
+                        registry.with_busy_deadline(deadline, |registry| {
+                            registry.purge_removed_project_turn(project)
+                        })
+                    })();
+                    let result = match result {
+                        Err(error)
+                            if airk_store::service::registry::source_scope_retryable(&error) =>
+                        {
+                            Ok(false)
+                        }
+                        result => result,
+                    };
                     reply(Reply::RemovalResult {
                         project,
                         complete: matches!(result, Ok(true)),

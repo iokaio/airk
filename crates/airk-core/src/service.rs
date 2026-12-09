@@ -986,6 +986,52 @@ pub const MAX_CLIENT_ERROR_INPUT_BYTES: usize = 16 * 1024;
 pub const MAX_CONTROL_REQUEST_BYTES: usize = MAX_TOOLS_CALL_REQUEST_BYTES;
 
 impl ControlMethod {
+    /// Read-like management commands may report busy if their reply cannot be
+    /// observed. Receipt reads can still report uncertainty about an earlier
+    /// mutation; this command does not submit or replay that mutation.
+    pub fn is_registry_observation(&self) -> bool {
+        self.is_saved_registry_observation()
+            || matches!(
+                self,
+                Self::CatalogPreview { .. }
+                    | Self::CatalogSourceMutationDraft { .. }
+                    | Self::CatalogReceipt { .. }
+                    | Self::Logs { .. }
+            )
+    }
+
+    /// These handlers require no writes or owner-only reconciliation.
+    pub fn is_saved_registry_observation(&self) -> bool {
+        matches!(
+            self,
+            Self::CatalogPage { .. }
+                | Self::CatalogDetail { .. }
+                | Self::CatalogContext { .. }
+                | Self::CatalogHostContext { .. }
+                | Self::CatalogLegacyBinding { .. }
+                | Self::CatalogSourceChangeObservation { .. }
+                | Self::CatalogPendingSourceChange { .. }
+                | Self::CatalogPolicyStatus { .. }
+                | Self::CatalogPolicyResumeReceipt { .. }
+                | Self::CatalogIndexRetirementEvidence { .. }
+                | Self::CatalogIndexSetupDraft { .. }
+                | Self::CatalogIndexSetupReceipt { .. }
+                | Self::Job { .. }
+                | Self::RequestReceipt { .. }
+                | Self::ConfigurationResult { .. }
+                | Self::Plan { .. }
+                | Self::PlanItems { .. }
+                | Self::Projects { .. }
+                | Self::Events { .. }
+                | Self::Maintenance { .. }
+                | Self::Watch { .. }
+                | Self::Progress { .. }
+                | Self::Inspection { .. }
+                | Self::Console { .. }
+                | Self::InactiveConsole { .. }
+        )
+    }
+
     /// The response frame budget for this method (contracts §2.8). Both the
     /// service writer and the client reader apply it.
     pub fn response_frame_budget(&self) -> usize {
@@ -1610,6 +1656,10 @@ pub struct ManagementRetry {
     pub code: String,
     pub retry_after_ms: std::num::NonZeroU64,
 }
+
+/// Native admission and reply budget for a registry observation.
+pub const REGISTRY_OBSERVATION_REPLY_BUDGET: std::time::Duration =
+    std::time::Duration::from_secs(6);
 
 /// First retry interval for an operation declined by a busy registry.
 pub const REGISTRY_BUSY_RETRY_MS: std::num::NonZeroU64 = std::num::NonZeroU64::new(100).unwrap();
