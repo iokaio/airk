@@ -1254,6 +1254,40 @@ test('Records reports a framed scope refusal without waiting for notification di
     }
 });
 
+test('Records reports a transport failure without a native error line or a dismissal', async () => {
+    const f = vscodeFixture();
+    const messages: string[] = [];
+    const transportMessage = 'The session connection closed.';
+    let dismiss!: () => void;
+    const notification = new Promise<void>(resolve => { dismiss = resolve; });
+    f.stub.window.activeTextEditor.document.getText = () => JSON.stringify({
+        view: 'project_list', project_id: originProject, classes: ['review_note'],
+    });
+    Object.assign(f.stub.window, {
+        showErrorMessage: (message: string) => { messages.push(message); return notification; },
+        showQuickPick: () => { assert.fail('a failed read cannot enter export'); },
+    });
+    Object.assign(f.host, { trusted: () => true });
+    Object.assign(f.host.windowScope, { identity: () => 'reviewed-set' });
+    Object.assign(f.session, { invoke: async () => { throw new Error(transportMessage); } });
+    const { api } = loadWithVscode(f.stub);
+    const owner = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
+    try {
+        let settled = false;
+        const pending = f.commands.get('airk.workbench2.exportRecords')!().then(() => { settled = true; });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(settled, true, 'the command waited for notification dismissal');
+        await pending;
+        assert.equal(messages.length, 1);
+        assert.match(messages[0], /Records request refused \(unavailable\)/);
+        assert.ok(messages[0].includes(transportMessage));
+        assert.match(messages[0], /Review the request before running it again/);
+    } finally {
+        dismiss();
+        owner.dispose();
+    }
+});
+
 test('Records displays an in-band cursor refusal before entering export', async () => {
     const f = vscodeFixture();
     const messages: string[] = [];

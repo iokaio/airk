@@ -392,8 +392,8 @@ pub(crate) enum RecordsCommand {
     List(RecordListInput),
     /// Show one saved record and its citations.
     ///
-    /// A one-shot command needs --index, --set or --workspace resolving to one index.
-    /// An I2 session can reuse its admitted window scope.
+    /// Select the record's index with --index.
+    /// An I2 session can reuse its admitted single-index window scope.
     Show {
         #[arg(value_enum)]
         class: RecordReadClass,
@@ -402,8 +402,8 @@ pub(crate) enum RecordsCommand {
     },
     /// Trace one page of direct references, including retained locators.
     ///
-    /// A one-shot command needs --index, --set or --workspace resolving to one index.
-    /// An I2 session can reuse its admitted window scope.
+    /// Select the record's index with --index.
+    /// An I2 session can reuse its admitted single-index window scope.
     Trace {
         #[arg(value_enum)]
         class: RecordReadClass,

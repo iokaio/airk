@@ -4557,7 +4557,7 @@ Options:
 ```text
 Show one saved record and its citations.
 
-A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+Select the record's index with --index. An I2 session can reuse its admitted single-index window scope.
 
 Usage: airk records show [OPTIONS] <CLASS> <ID>
 
@@ -4619,7 +4619,7 @@ Options:
 ```text
 Trace one page of direct references, including retained locators.
 
-A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+Select the record's index with --index. An I2 session can reuse its admitted single-index window scope.
 
 Usage: airk records trace [OPTIONS] <CLASS> <ID>
 

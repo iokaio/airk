@@ -19,8 +19,10 @@ cited line.
 
 **Export Workbench Records** runs the active editor's native `read_work`
 request through the current Window session. The export picker opens after a
-successful read. A refusal displays the native code and recovery guidance
-without holding the command open while the notification is visible.
+successful read. A refusal displays its code and recovery guidance
+without holding the command open while the notification is visible. When
+the session fails before a native reply arrives, the notification uses
+the transport's error code and message.
 
 Composer evidence edits are presentation drafts. First Preview lazily opens one private framed `airk workbench owner-stdio` owner for that panel. Preparation sends only generated I2 owner requests and retains the exact native `TurnRequest`, receipt, admission binding, and selected-scope observation; TypeScript never builds or serializes attachment packet bytes. Explicit Send claims that one preview once, rechecks the current native scope and draft binding, and asks the owner to launch the selected agent. Stop and panel close remain owner operations, and panel disposal closes the owner.
 

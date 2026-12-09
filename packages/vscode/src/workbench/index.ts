@@ -121,10 +121,14 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
                 }
                 await chooseWorkbenchExport(airkctl, 'records', [{ request, response }], current);
             } catch (error) {
-                if (!current()) return;
-                const native = error instanceof ToolCallError ? error.result?.error : undefined;
-                if (!native) throw error;
-                reportRecordsRefusal(native.code, native.message, native.retryable, native.retry_after_ms);
+                if (!current()) {
+                    reportRecordsRefusal('window_scope_not_granted', 'The Workbench record scope changed during the request.', false);
+                    return;
+                }
+                if (!(error instanceof ToolCallError)) throw error;
+                const native = error.result?.error;
+                const refusal = native ?? error;
+                reportRecordsRefusal(refusal.code, refusal.message, refusal.retryable, native?.retry_after_ms);
             } finally {
                 transport.close();
                 if (scopeRefusal && current()) host.windowScope.refused(scopeRefusal);

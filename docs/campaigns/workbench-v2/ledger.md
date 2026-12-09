@@ -10794,3 +10794,34 @@ shared Help manifest and Admin bundle. The final isolated
 The fixture scratch was empty and no worktree native writers remained.
 C: had 410,977,161,216 free bytes at settlement. The warm Cargo target and
 small receipts were retained.
+
+### 8 December 2026 · Records review follow-up
+
+The regression reproduced Grok's missing transport error code and recovery
+guidance on `e82f611d5`. The original command settled after showing the raw
+message. Export now uses the transport code and guidance when a native error
+line is absent. The regression holds the notification open and checks that
+the command finishes without opening the export picker. Show and Trace help
+now point to the record's owning index and the admitted single-index I2
+scope. The CLI reference, native and shared Help, and sealed Admin assets
+were regenerated from those help lines.
+
+Self-review checked the two changes against the reported cases. The same
+verified `TYAI\tdotn` shell and warm `temp/cargo-target` ran at most eight
+Cargo jobs with incremental compilation enabled. The native batch finished
+with 380,919,463,936 free bytes on C:. The private scratch was empty and
+the worker's native writers had exited at settlement. The installed service
+and editor qualification remain separate.
+
+- `npm test --prefix packages/vscode` passed 1,133 tests with two skipped.
+  `npm run check --prefix packages/admin` verified all four sealed assets.
+- `cargo nextest run --profile ci -p airkctl --all-features --ignore-default-filter --offline --locked --timings`
+  passed 473 tests with 22 skipped in 39.914 s, including CLI and Help drift.
+- `cargo nextest run --profile ci -p airk-mcp --lib --no-default-features --offline --locked --timings -E 'test(help::)'`
+  passed 16 tests with 198 filtered out in 1.833 s, including native Help drift.
+- `cargo fmt --all -- --check` and
+  `cargo clippy -p airkctl --all-targets --all-features --offline --locked --timings -- -D warnings`
+  passed. Clippy took 1m 02s. The repository and whitespace checks passed.
+
+The command and timing receipts are in the worktree's
+`temp/receipts/records-followup-*.log` and `temp/cargo-target/cargo-timings`.
