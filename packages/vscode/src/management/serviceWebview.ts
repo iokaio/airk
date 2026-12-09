@@ -153,12 +153,28 @@ function addLifecycleControls(root) {
     const progress = state.lifecycle;
     const pending = progress?.phase === 'preparing' || progress?.phase === 'pending';
     const recover = progress?.phase === 'done' && progress.recover;
+    const connection = state.serviceAdmin;
+    const connected = connection?.kind === 'connected';
+    if (connection?.kind === 'reconnect') {
+        const explanation = connection.detail === 'admin_close_unconfirmed'
+            ? 'The previous AIRK Admin session could not be confirmed closed (admin_close_unconfirmed). Reconnect to sign in to the running service again.'
+            : 'The AIRK Admin session is unavailable. Reconnect to sign in again. ' + connection.detail;
+        const notice = text('p', explanation, 'error');
+        notice.setAttribute('role', 'alert');
+        const reconnect = button('Reconnect', () => vscode.postMessage({ type: 'service-reconnect' }));
+        reconnect.disabled = state.busy || pending;
+        card.append(notice, reconnect);
+    } else if (state.ready.service === 'ready' && state.ready.trusted && state.ready.nativeEnabled && state.busy) {
+        const notice = text('p', 'Checking the AIRK Admin connection…');
+        notice.setAttribute('role', 'status');
+        card.append(notice);
+    }
     const actions = text('div', '', 'actions');
     for (const action of ['stop', 'restart']) {
         const busy = pending && progress.action === action;
         const label = !busy ? 'Review ' + lifecycle[action].label :
             progress.phase === 'preparing' ? 'Preparing ' + lifecycle[action].label + '…' : lifecycle[action].pending;
-        const control = nativeButton(label, 'service.' + action, () => ({ lifecycle: { action } }), !pending && !recover);
+        const control = nativeButton(label, 'service.' + action, () => ({ lifecycle: { action } }), connected && !pending && !recover);
         if (busy) control.setAttribute('aria-busy', 'true');
         actions.append(control);
     }
@@ -169,10 +185,10 @@ function addLifecycleControls(root) {
             text('pre', JSON.stringify({
                 service_instance: progress.instance, operation, request: progress.input, submit: { prepared: progress.preparation },
             }, null, 2)),
-            nativeButton('Apply reviewed action', operation, () => ({ prepared: progress.preparation })));
+            nativeButton('Apply reviewed action', operation, () => ({ prepared: progress.preparation }), connected));
     }
     if (recover) {
-        card.append(nativeButton('Read original lifecycle receipt', 'service.' + progress.action, () => ({ recover })));
+        card.append(nativeButton('Read original lifecycle receipt', 'service.' + progress.action, () => ({ recover }), connected));
     }
     root.append(card);
 }

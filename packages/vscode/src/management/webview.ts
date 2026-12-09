@@ -105,7 +105,14 @@ function addNativeControls(root) {
     const details = document.createElement('details'), summary = text('summary', 'Run an exact native management operation');
     const select = document.createElement('select'), body = document.createElement('textarea');
     select.setAttribute('aria-label', 'Native management operation'); body.setAttribute('aria-label', 'Complete native request body');
-    for (const operation of operations[state.screen] ?? []) { const option = document.createElement('option'); option.value = operation; option.textContent = operation; select.append(option); }
+    for (const operation of operations[state.screen] ?? []) {
+        const option = document.createElement('option');
+        option.value = operation; option.textContent = operation;
+        if (operation === 'service.stop' || operation === 'service.restart') {
+            option.disabled = state.busy || state.serviceAdmin?.kind !== 'connected';
+        }
+        select.append(option);
+    }
     body.value = '{}';
     const run = button(state.screen === 'indexes' || state.screen === 'service' ? 'Review and run native request' : 'Run native request', () => {
         try {

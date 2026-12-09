@@ -366,6 +366,19 @@ export class AirkctlSession {
         if (outcome.status === 'control') { return outcome.response as Record<string, unknown>; }
         throw this.failure(outcome);
     }
+    /** Retire a stale Admin transport. A fresh greeting and Admin call must establish new authority. */
+    alignAdminService(instance: string | undefined, reconnect = false): void {
+        const child = this.child;
+        if (!child) return;
+        const owner = this.currentAdmin && this.adminOwners.get(this.currentAdmin);
+        const differentInstance = instance !== undefined && this.ready && this.greeting?.serviceInstance !== instance;
+        const closedUnconfirmed = owner?.child === child && owner.closed && (owner.ended || !owner.confirmed);
+        if (differentInstance || (reconnect && closedUnconfirmed)) {
+            this.retire(child, differentInstance ? 'service_instance_changed' : 'admin_close_unconfirmed');
+            this.start();
+        }
+    }
+
     /** Capture the existing verified child; this never starts or rebinds one. */
     captureAdmin(): AdminIdentity {
         const child = this.child, greeting = this.greeting;

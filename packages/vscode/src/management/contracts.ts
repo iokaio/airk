@@ -120,6 +120,7 @@ export function lifecycleReply(observation: NativeObservation, action: ReviewedL
 
 export interface ManagementState {
     readonly lifecycle?: LifecycleState;
+    readonly serviceAdmin?: { readonly kind: 'connected' } | { readonly kind: 'reconnect'; readonly detail: string };
     readonly focusedIndex?: string;
     readonly screen: ManagementScreen;
     readonly ready: ManagementReadiness;
@@ -167,6 +168,7 @@ export type ManagementMessage =
     | { readonly type: 'feedback' }
     | { readonly type: 'catalog-watch-status'; readonly project: string }
     | { readonly type: 'service-command' }
+    | { readonly type: 'service-reconnect' }
     | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat }
     | { readonly type: 'export-catalog'; readonly selected: readonly string[] };
 
@@ -189,7 +191,7 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
     if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
         return Object.keys(row).length === 1 ? {type:row.type} : undefined;
-    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'open-guides' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect' || row.type === 'open-guides' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
         const operation = typeof row.operation === 'string' ? row.operation : '';

@@ -31,6 +31,15 @@ For a verified installation reporting stopped or a retryable status refusal, the
 
 Explorer treats a typed restart and a service-missing response from an older CLI as retryable read interruptions. It retains the original CLI response and retry flag as diagnostic evidence. The completed Search result is bound to the verified installation, project, read scope and observed publication or member publication vector. Results without either publication identity are shown only for their completed request. A retry or interruption marks that result as previous until a fresh search succeeds. Installation and read scope changes clear results from the former owner. The window re-establishes its scope before the next read, and interruption alone never replays a search.
 
+Management matches the verified status instance to the Admin session's I2
+greeting. When they differ, it retires the old child and requires a fresh
+greeting and authenticated health read before another lifecycle review.
+Preparations belong to their original Admin owner. If the current Admin
+session ended or its close could not be confirmed, an explicit Reconnect can
+retire the fenced child and open a new session through the same verified path.
+Reconnection authenticates and reads status. Any mutation requires a fresh
+explicit request.
+
 ## Publisher provenance
 
 Every automatic installer also requires a cryptographically verified Sigstore v0.3 DSSE SLSA v1 attestation for its exact asset name/hash. The pinned Apache-2.0 verifier 3.1.1 and pure JavaScript SnappyJS 0.7.0 are bundled with complete licenses; no GitHub CLI/Python/native addon is shipped. The static public-good trust root is exported through `gh attestation trusted-root` TUF verification at build preparation, embedded and source sealed. Runtime root downloads are forbidden. Verification requires certificate chain, SCT, Rekor and authenticated timestamp thresholds of one; GitHub private release-attestation roots without those logs are not accepted by this profile.

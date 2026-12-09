@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
+import { readyServiceInstance } from '../airkctl/states';
 import { readCatalogOverview } from './catalog';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { AgentManagementHost } from '../airkctl/agents/managementHost';
@@ -8,7 +9,7 @@ import type { AgentManagementMessage } from './contracts';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { AdminUiHost } from '../adminUiHost';
 import { WindowScopeError, type SearchScopeChoices } from '../airkctl/features/windowScope';
-import type { AdminUiObservation, AdminUiRequest, Operation } from '../adminUiContract';
+import type { AdminUiContext, AdminUiObservation, AdminUiRequest, Operation } from '../adminUiContract';
 import type { ErrorLine } from '../generated/i2';
 import {
     MANAGEMENT_OPERATIONS, type ManagementReadiness, type ManagementScreen, type NativeObservation,
@@ -57,9 +58,18 @@ export class ManagementNative implements vscode.Disposable {
         return this.admin.preparationIdentity(operation, handle);
     }
 
-    private context(): { epoch: number; ready: boolean; trusted: boolean; nativeEnabled: boolean; management: true } {
+    forgetAdminSession(): void { this.admin.forgetSession(); }
+
+    reconnectAdmin(): void {
+        const context = this.context();
+        if (context.ready && context.trusted && context.nativeEnabled)
+            this.admin.alignService(context.serviceInstance, true);
+    }
+
+    private context(): AdminUiContext {
         const ready = this.readiness();
-        return { epoch: this.epoch, ready: ready.service === 'ready', trusted: ready.trusted, nativeEnabled: ready.nativeEnabled, management: true };
+        return { epoch: this.epoch, ready: ready.service === 'ready', trusted: ready.trusted, nativeEnabled: ready.nativeEnabled,
+            management: true, serviceInstance: readyServiceInstance(this.deps.airkctl.state) };
     }
 
     private observation(screen: ManagementScreen, operation: string, input: unknown, output: unknown, status: number | null, ok: boolean, error?: string, nativeError?: ErrorLine): NativeObservation {
@@ -70,6 +80,9 @@ export class ManagementNative implements vscode.Disposable {
     }
 
     private async open(): Promise<void> {
+        const context = this.context();
+        if (context.ready && context.trusted && context.nativeEnabled && context.serviceInstance)
+            this.admin.alignService(context.serviceInstance);
         const request: AdminUiRequest = { v: 1, type: 'admin.session', requestId: `management-${++this.serial}`, epoch: this.epoch };
         await this.admin.request(request, () => this.context());
     }

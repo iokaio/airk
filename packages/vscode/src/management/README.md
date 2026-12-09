@@ -51,6 +51,11 @@ receipt, then refreshes service status. If the applied outcome is unclear,
 for restart, use **Start AIRK Service** to launch the replacement once the
 original instance stops.
 
+Keep the editor panel open after Start. Management connects to the
+replacement before enabling another review. If it asks you to sign in again,
+choose **Reconnect**, then begin a new review. Browser Admin requires a fresh
+sign-in after a restart. Run `airk open` to open it.
+
 Retry and verification-plan actions retain the initial preparation and send it
 only on explicit confirmation. A receipt check uses the original preparation.
 The storage form displays the complete plan and requires the exact path before

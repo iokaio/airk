@@ -11611,3 +11611,36 @@ in the unchanged Inference manifest. Check-repo, formatting and whitespace
 passed. The verified TYAI\tdotn account and default owner ending in 1002 used
 the warm target, eight Cargo jobs and isolated fixtures. Exact commands,
 timings, source hashes and JUnit evidence are under `temp/running-image-hash/`.
+### 9 December 2026 — Management reconnects to the replacement service
+
+The 1.8.227 installed gate found that Stop and Start worked in one VS Code
+Management panel, then the next restart review refused with
+`admin_close_unconfirmed`. The same verified executable kept its I2 child,
+whose greeting and Admin owner belonged to the stopped instance. The framed
+editor fixture reproduced the refusal before preparation.
+
+Management now checks the verified CLI status instance against the I2
+greeting, discards the old handles and authenticates through a new child
+before showing the next review. An unresolved Admin close offers **Reconnect**.
+A reconnect confirms access through the authenticated health read. Each
+lifecycle request requires its own review and confirmation. Browser Admin
+continues to require a fresh sign-in after service replacement.
+
+The Stop → Start → Stop for restart fixture now checks that the same panel
+rejects the old preparation and applies a new preparation on the replacement.
+A second fixture checks the inline refusal and proves that Reconnect sends
+no lifecycle request. This is framed editor and browser fixture evidence.
+The installed 1.8.227 service was used only by the original gate.
+
+Validation used the Windows account and default owner `TYAI\tdotn` (`S-1-5-21-3678370870-3858642417-826968105-1002`) on base `d54af98a4`.
+Receipts are under `temp/management-reconnect/`.
+
+| Command | Result |
+|---|---|
+| `npm test --prefix packages/vscode` | 1,153 passed, 2 skipped, 27.52 s including compile |
+| `node --test --test-concurrency=2 packages/ui/test/*.test.mjs` | 258 passed, 1 skipped, 29.94 s |
+| `node --test --test-concurrency=2 packages/admin/test/*.test.mjs` | 297 passed, 2 skipped, 59.04 s |
+| `AIRK_TEST_BROWSER_FIXTURES=1 node --test scripts/integrated-suite/browser-suite.test.mjs` | 25 passed, 12.80 s |
+| `npm run check --prefix packages/admin` | 4 embedded assets match, 4.68 s |
+| `python scripts/dev/check-workbench-help.py --check` | 362 mappings, 4 existing pending areas, 0 errors |
+| `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check` | Passed |

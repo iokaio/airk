@@ -14,6 +14,13 @@ export class AdminUiHost {
         const held = this.captured; this.captured = undefined;
         return held ? this.session.adminClose(held.identity) : Promise.resolve();
     }
+    forgetSession(): void { this.captured = undefined; }
+
+    alignService(instance: string | undefined, reconnect = false): void {
+        this.session.alignAdminService(instance, reconnect);
+        if (this.captured && !this.session.adminCurrent(this.captured.identity)) this.forgetSession();
+    }
+
     /** A reviewed operation can only be submitted by the current owner of its preparation. */
     preparationIdentity(operation: Operation, handle: string): AdminIdentity | undefined {
         const held = this.captured;
@@ -32,14 +39,19 @@ export class AdminUiHost {
         }
         if (request.type === 'admin.session') {
             if (!this.session.hello) await this.session.control('health');
-            if (admitAdminUiRequest(request, context())) throw Error('admin_ui_context_changed');
+            const current = context();
+            if (admitAdminUiRequest(request, current)
+                || (current.serviceInstance !== undefined && this.session.hello?.serviceInstance !== current.serviceInstance))
+                throw Error('admin_ui_context_changed');
             const identity = this.session.captureAdmin();
             if (this.captured && this.captured.identity !== identity) this.captured = undefined;
             this.captured ??= { identity, pending: new Map(), preparingJobRetry: false };
             return { epoch: request.epoch, serviceInstance: identity.serviceInstance, pending: [...this.captured.pending.values()] };
         }
         const held = this.captured;
-        if (!held || !this.session.adminCurrent(held.identity)) throw Error('admin_ui_context_changed');
+        const instanceMatches = (current: AdminUiContext) => current.serviceInstance === undefined
+            || held?.identity.serviceInstance === current.serviceInstance;
+        if (!held || !this.session.adminCurrent(held.identity) || !instanceMatches(context())) throw Error('admin_ui_context_changed');
         const requestBody = request.payload.body as Record<string, unknown> | null;
         const handle = requestBody && typeof requestBody === 'object' ? requestBody.prepared ?? requestBody.recover ?? requestBody.acknowledged : undefined;
         const preparingJobRetry = context().management === true && request.operation === 'jobs.retry' && handle === undefined;
@@ -58,7 +70,10 @@ export class AdminUiHost {
         let observedStatus: number | null = null;
         try {
             const reply = await this.session.adminCall(held.identity, request.operation, request.payload.body,
-                { deadlineMs: READ_TRANSPORT_DEADLINE_MS, admit: () => this.captured === held && admitAdminUiRequest(request, context()) === null, onStatus: status => {
+                { deadlineMs: READ_TRANSPORT_DEADLINE_MS, admit: () => {
+                    const current = context();
+                    return this.captured === held && instanceMatches(current) && admitAdminUiRequest(request, current) === null;
+                }, onStatus: status => {
                     observedStatus = status;
                     if (this.captured === held) onStatus?.(status);
                 } });

@@ -341,6 +341,7 @@
     {"kind":"management_action","id":"catalog-watch-status","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
     {"kind":"management_action","id":"native","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"management_action","id":"service-command","topic":"workbench-manage-service","section":"inspect-service-status"},
+    {"kind":"management_action","id":"service-reconnect","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"management_action","id":"workspace","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
     {"kind":"management_action","id":"agent-connect","topic":"workbench-manage-agents","section":"check-the-client-list"},
     {"kind":"management_action","id":"agent-repair","topic":"workbench-manage-agents","section":"check-the-client-list"},

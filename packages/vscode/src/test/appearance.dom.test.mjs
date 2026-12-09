@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fixturePath from 'node:path';
+import { PassThrough } from 'node:stream';
 import { readFileSync } from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
@@ -27,6 +30,7 @@ try {
     ({ initialState } = require('./out/workbench/model.js'));
 } finally { Module._load = original; }
 
+const { AirkctlSession, FrameReader } = require('./out/airkctl/session.js');
 const nonce = 'appearance-fixture';
 const asset = name => readFileSync(new URL('../../out/' + name, import.meta.url), 'utf8');
 const withScript = (html, name) => html.replace(' src="' + name + '"></script>', () => '>' + asset(name) + '</script>');
@@ -139,6 +143,7 @@ test('Management Start displays busy, then the canonical status and the result w
         windowScope: { onDidChange: eventSubscription },
     }, {
         get state() { return { kind: service }; },
+        onDidChangeState: eventSubscription,
         session: {},
         oneShotJson: async argv => {
             assert.deepEqual(argv, ['service', 'status']);
@@ -191,10 +196,10 @@ test('Management Start displays busy, then the canonical status and the result w
 });
 
 
-async function lifecycleFixture(t, action, { preparationOnly = false } = {}) {
+async function lifecycleFixture(t, action, { preparationOnly = false, framed = false } = {}) {
     await load(management);
     const original = '11'.repeat(16), replacement = '22'.repeat(16), handle = '33'.repeat(16), id = '44'.repeat(32);
-    const operation = 'service.' + action;
+    const operation = 'service.' + action, replacementHandle = '34'.repeat(16);
     const requests = [], statusReads = [], reviews = [];
     const signals = new EventTarget();
     const stateListeners = new Set();
@@ -205,8 +210,9 @@ async function lifecycleFixture(t, action, { preparationOnly = false } = {}) {
     const preparation = { preparation: handle, receipt_operation: null };
     const receipt = { status: 'lifecycle_accepted', service_instance: original, process_id: 4242,
         record: { id, request: { action, expected_instance: original, runtime: '55'.repeat(32), manager: false }, phase: 'draining' } };
-    const health = () => ({ observation: { instance: identity.serviceInstance } });
-    const canonicalState = () => ({ kind: service, ...(service === 'ready' ? { health: health() } : {}) });
+    const serviceHealth = () => ({ instance: identity.serviceInstance });
+    const adminHealth = () => ({ observation: serviceHealth() });
+    const canonicalState = () => ({ kind: service, ...(service === 'ready' ? { health: serviceHealth() } : {}) });
     vscode.window.showWarningMessage = async (question, options, choice) => {
         reviews.push({ question, review: JSON.parse(options.detail), modal: options.modal });
         return approve ? choice : undefined;
@@ -219,19 +225,53 @@ async function lifecycleFixture(t, action, { preparationOnly = false } = {}) {
         identity = { serviceInstance: replacement };
         service = 'ready';
     };
+    const transport = framed ? framedAdmin(() => {
+        const instance = identity.serviceInstance;
+        return method => {
+            if (method.hello) return { service_instance: instance };
+            if (method.control) return { status: 'control', response: adminHealth() };
+            if (method.admin_close) return { status: 'admin_closed' };
+            if (method.cancel) return { status: 'cancelled' };
+            const { operation: op, body } = method.admin_call;
+            assert.equal(instance, identity.serviceInstance, 'no Admin call uses the stopped instance');
+            let answer = reply(op, op === 'service.health' ? adminHealth() : {});
+            if (op === 'service.stop' || op === 'service.restart') {
+                const initial = instance === original;
+                const currentAction = initial ? action : 'restart';
+                const currentHandle = initial ? handle : replacementHandle;
+                assert.equal(op, 'service.' + currentAction);
+                requests.push({ operation: op, body });
+                if (body.lifecycle) {
+                    assert.deepEqual(body, { lifecycle: { action: currentAction } });
+                    answer = reply(op, { preparation: currentHandle, receipt_operation: null });
+                } else {
+                    assert.deepEqual(body, { prepared: currentHandle });
+                    applied = true;
+                    answer = reply(op, { ...receipt, service_instance: instance, record: { ...receipt.record,
+                        request: { ...receipt.record.request, action: currentAction, expected_instance: instance } } },
+                    { nonce: '66'.repeat(16), state: 'accepted' });
+                }
+            }
+            const bytes = Buffer.from(answer.body);
+            return { status: 'admin_chunk', chunk: { http_status: answer.httpStatus, total_bytes: bytes.length,
+                offset: 0, data: [...bytes], done: true } };
+        };
+    }) : undefined;
+    if (transport) t.after(() => transport.session.dispose());
     const controller = new ManagementController({ subscriptions: [] }, { windowScope: { onDidChange: eventSubscription } }, {
         get state() { return canonicalState(); },
         check: async () => { checkCount++; return canonicalState(); },
         onDidChangeState: listen => { stateListeners.add(listen); return { dispose: () => stateListeners.delete(listen) }; },
         noteReadInterruption: () => { polls++; signals.dispatchEvent(new Event('observed')); },
-        session: {
-            hello: true,
+        session: transport?.session ?? {
+            get hello() { return identity; },
+            alignAdminService: () => {},
             captureAdmin: () => identity,
             adminCurrent: candidate => candidate === identity && service === 'ready',
             adminClose: async () => {},
             adminCall: async (owner, op, body) => {
                 assert.equal(owner, identity);
-                if (op === 'service.health') return reply(op, health());
+                if (op === 'service.health') return reply(op, adminHealth());
                 if (op !== 'service.stop' && op !== 'service.restart') return reply(op, {});
                 requests.push({ operation: op, body });
                 assert.equal(op, operation);
@@ -253,7 +293,7 @@ async function lifecycleFixture(t, action, { preparationOnly = false } = {}) {
         },
         oneShotJson: async argv => {
             assert.deepEqual(argv, ['service', 'status']);
-            const status = service === 'ready' ? { state: 'running', health: health() } : { state: 'not_running' };
+            const status = service === 'ready' ? { state: 'running', health: serviceHealth() } : { state: 'not_running' };
             statusReads.push(status);
             return { schema: 'airkctl-service-status/1', service: status };
         },
@@ -280,12 +320,14 @@ async function lifecycleFixture(t, action, { preparationOnly = false } = {}) {
     const click = label => browser.evaluate(getButton(label) + '.click(); posts.at(-1)');
     const outcome = () => browser.evaluate('document.querySelector("#lifecycle-outcome").textContent');
     await renderAfter({ type: 'screen', screen: 'service' }, state => !state.busy && state.observations.some(row => row.operation === 'service.health'));
-    return { original, replacement, identity: () => identity.serviceInstance, handle, operation, requests, statusReads, reviews, errors,
+    return { original, replacement, identity: () => identity.serviceInstance, handle, replacementHandle, operation, requests, statusReads, reviews, errors,
+        children: transport?.children, receive,
         applied: () => applied, checkCount: () => checkCount, approve: value => { approve = value; },
         render, settle, renderAfter, click, outcome, receipt, polls: () => polls,
         drain() {
             assert.ok(applied && polls > 0);
             service = 'stopped';
+            transport?.children.at(-1)?.send({ event: { kind: 'resync', reason: 'service_restarted' } });
             for (const listener of [...stateListeners]) listener(canonicalState());
         },
     };
@@ -346,7 +388,7 @@ for (const [action, label] of [['stop', 'Stop'], ['restart', 'Stop for restart']
         if (action === 'restart') {
             // As in browser Admin, an explicit Start completes Stop for restart.
             await f.renderAfter(await f.click('Start AIRK Service'), state => !state.busy
-                && state.observations.some(row => row.output?.service?.health?.observation?.instance === f.replacement));
+                && state.observations.some(row => row.output?.service?.health?.instance === f.replacement));
             assert.equal(f.identity(), f.replacement);
         }
     });
@@ -367,4 +409,103 @@ test('a preparation-shaped apply reply yields an unconfirmed result and recovers
     assert.deepEqual(f.requests.map(entry => entry.body), [{ lifecycle: { action: 'stop' } }, { prepared: f.handle }, { recover: f.handle }]);
     assert.equal(await f.outcome(), '');
     assert.equal(f.applied(), false);
+});
+
+function framedAdmin(launchRequest) {
+    const image = { path: fixturePath.resolve('fictional-airk'), sha256: '07'.repeat(32), version: '1.9.0' };
+    const children = [];
+    const session = new AirkctlSession({ clientVersion: image.version, launch: () => {
+        const child = new EventEmitter();
+        const reader = new FrameReader();
+        Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null });
+        child.send = frame => {
+            const body = Buffer.from(JSON.stringify(frame));
+            const prefix = Buffer.alloc(4);
+            prefix.writeUInt32BE(body.length);
+            child.stdout.write(Buffer.concat([prefix, body]));
+        };
+        child.kill = () => { child.signalCode = 'SIGTERM'; child.emit('exit'); return true; };
+        child.stdin.on('finish', () => { child.exitCode = 0; child.emit('exit'); });
+        const receive = launchRequest();
+        child.stdin.on('data', bytes => {
+            for (const frame of reader.push(bytes)) {
+                const message = JSON.parse(frame);
+                const answer = receive(message.request);
+                if (answer) child.send({ id: message.id, outcome: message.request.hello ? {
+                    status: 'hello', protocol: 2, version: image.version, i2_contract: 1,
+                    capabilities: ['session/2', 'admin-management/1'], executable_sha256: image.sha256, ...answer,
+                } : answer });
+            }
+        });
+        children.push(child);
+        return child;
+    } });
+    session.bind(image);
+    return { session, children };
+}
+
+async function replaceServiceOnOpenPanel(f) {
+    await f.renderAfter(await f.click('Review Stop'), state => state.lifecycle?.phase === 'review');
+    await f.renderAfter(await f.click('Apply reviewed action'), state => state.lifecycle?.phase === 'done' && !state.busy);
+    assert.equal(await f.outcome(), 'Stop accepted.');
+    await f.settle(() => f.polls() > 0);
+    await f.render(await f.settle(state => state.ready.service === 'stopped' && !state.busy, () => f.drain()));
+    assert.match(await browser.evaluate('document.querySelector("#readiness").textContent'), /Service: stopped/);
+    await f.renderAfter(await f.click('Start AIRK Service'), state => !state.busy
+        && state.observations.some(row => row.output?.service?.health?.instance === f.replacement));
+    assert.match(await browser.evaluate('document.querySelector("#readiness").textContent'), /Service: running/);
+}
+
+test('one open Management panel stops, starts and reviews restart against the replacement Admin session', { skip: !browserAvailable }, async t => {
+    const f = await lifecycleFixture(t, 'stop', { framed: true });
+    await replaceServiceOnOpenPanel(f);
+    await f.renderAfter({ type: 'native', operation: 'service.stop', body: { prepared: f.handle } },
+        () => f.errors.length === 1);
+    assert.equal(f.errors[0], 'The original lifecycle preparation is unavailable for this action.');
+    assert.equal(f.requests.length, 2, 'the original preparation never reaches the replacement');
+
+    const prepare = await f.click('Review Stop for restart');
+    assert.deepEqual(prepare, { type: 'native', operation: 'service.restart', body: { lifecycle: { action: 'restart' } } });
+    const result = await f.settle(state => state.lifecycle?.action === 'restart'
+        && ['review', 'done'].includes(state.lifecycle.phase), () => f.receive(prepare));
+    assert.equal(result.lifecycle.phase, 'review', result.lifecycle.outcome);
+    assert.equal(result.lifecycle.instance, f.replacement);
+    assert.equal(f.children.length, 2);
+    assert.notEqual(f.children[0].exitCode, null);
+    await f.render(result);
+    await f.renderAfter(await f.click('Apply reviewed action'), state => state.lifecycle?.phase === 'done'
+        && state.observations.some(row => row.output?.result?.service_instance === f.replacement));
+    assert.equal(await f.outcome(), 'Stop for restart accepted.');
+    assert.deepEqual(f.requests.map(({ operation, body }) => [operation, body]), [
+        ['service.stop', { lifecycle: { action: 'stop' } }], ['service.stop', { prepared: f.handle }],
+        ['service.restart', { lifecycle: { action: 'restart' } }], ['service.restart', { prepared: f.replacementHandle }],
+    ]);
+    assert.equal(f.reviews.at(-1).review.service_instance, f.replacement);
+});
+
+test('an ended Admin session after replacement offers Reconnect and never retries the refused review', { skip: !browserAvailable }, async t => {
+    const f = await lifecycleFixture(t, 'stop', { framed: true });
+    await replaceServiceOnOpenPanel(f);
+    f.children.at(-1).send({ event: { kind: 'resync', reason: 'service_restarted' } });
+
+    const prepare = await f.click('Review Stop for restart');
+    await f.renderAfter(prepare, state => state.serviceAdmin?.kind === 'reconnect' && state.lifecycle?.phase === 'done');
+    assert.equal(await f.outcome(), 'The service could not prepare Stop for restart.');
+    assert.equal((await f.settle(() => true)).observations.at(-1).error, 'admin_close_unconfirmed');
+    assert.match(await browser.evaluate('document.querySelector("[aria-label=\\"Service lifecycle\\"] [role=alert]").textContent'),
+        /previous AIRK Admin session could not be confirmed closed .*Reconnect to sign in/);
+    assert.equal(await browser.evaluate('[...document.querySelectorAll("#controls button")].find(node=>node.textContent==="Review Stop for restart").disabled'), true);
+    assert.equal(f.requests.length, 2, 'the refused review never reached the native Admin transport');
+    assert.equal(f.reviews.length, 1, 'only the original Stop was confirmed');
+
+    const reconnect = await f.click('Reconnect');
+    assert.deepEqual(reconnect, { type: 'service-reconnect' });
+    await f.renderAfter(reconnect, state => state.serviceAdmin?.kind === 'connected' && !state.busy);
+    assert.equal(f.children.length, 3);
+    assert.equal(f.requests.length, 2, 'Reconnect authenticates without replaying a review or applying a mutation');
+
+    await f.renderAfter(await f.click('Review Stop for restart'), state => state.lifecycle?.phase === 'review');
+    assert.equal(f.reviews.length, 1, 'the new preparation still requires confirmation');
+    assert.equal(f.requests.length, 3);
+    assert.deepEqual(f.requests.at(-1), { operation: 'service.restart', body: { lifecycle: { action: 'restart' } } });
 });

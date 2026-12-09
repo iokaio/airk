@@ -36,6 +36,13 @@ export type AirkctlState =
         readonly health?: unknown;
     };
 
+/** The instance reported by the verified service status check. */
+export function readyServiceInstance(state: AirkctlState): string | undefined {
+    const health = state.kind === 'ready' ? state.health as { instance?: unknown } | undefined : undefined;
+    const instance = health?.instance;
+    return typeof instance === 'string' && /^[0-9a-f]{32}$/.test(instance) ? instance : undefined;
+}
+
 export interface Observations {
     readonly gate?: 'workspace_untrusted' | 'native_execution_disabled';
     /** The program folder of a replacement notice in force. */

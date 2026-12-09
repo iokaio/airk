@@ -80,6 +80,9 @@ export class Airkctl {
             if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
             if (!executable(this.current)) { throw new AirkctlUnavailable(this.current.kind); }
         });
+        this.session.onEvent(event => {
+            if (event.kind === 'resync' && event.reason === 'service_restarted') this.noteReadInterruption();
+        });
         const every = options.noticePollMs ?? 1000;
         if (every > 0) {
             this.noticeTimer = setInterval(() => {

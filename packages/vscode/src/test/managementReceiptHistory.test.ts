@@ -57,7 +57,7 @@ test('the editor retains the original lost retry through Refresh and navigation'
             return { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation: call, result }) };
         },
     };
-    const airkctl = { state: { kind: 'ready' }, session, oneShotJson: async () => ({ service: { state: 'running' } }) };
+    const airkctl = { state: { kind: 'ready' }, onDidChangeState: subscription, session, oneShotJson: async () => ({ service: { state: 'running' } }) };
     const windowScope = new WindowScope({
         async control() { assert.fail('the owner-wide Jobs view does not read WindowScope'); },
         async scopeSelect() { assert.fail('the receipt fixture does not grant WindowScope'); },

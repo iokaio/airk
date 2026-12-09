@@ -229,7 +229,7 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
     const panelStates: ManagementState[] = [];
     const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
         { windowScope: scope } as unknown as import('../airkctl/features/explorerHost').AirkctlExplorerHost,
-        { state: { kind: 'ready' }, session: { json: async () => ({ schema: 1, entries: [] }) } } as unknown as import('../airkctl').Airkctl,
+        { state: { kind: 'ready' }, onDidChangeState: subscription, session: { json: async () => ({ schema: 1, entries: [] }) } } as unknown as import('../airkctl').Airkctl,
         async () => {});
     controller.resolveWebviewView({ webview: { onDidReceiveMessage: subscription, postMessage: (message: { state: ManagementState }) => panelStates.push(message.state) },
         onDidChangeVisibility: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewView);

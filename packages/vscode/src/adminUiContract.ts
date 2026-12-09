@@ -86,7 +86,10 @@ export type AdminUiReply = Readonly<{ httpStatus: number; body: string }>;
 export type AdminUiObservation = Readonly<{ epoch: number; current: boolean;
     reply: AdminUiReply | Readonly<{ transport: true; httpStatus: number | null; message: string }> }>;
 /** This context comes from the private host, never from a renderer request. */
-export type AdminUiContext = { epoch: number; ready: boolean; trusted: boolean; nativeEnabled: boolean; management: boolean };
+export type AdminUiContext = {
+    epoch: number; ready: boolean; trusted: boolean; nativeEnabled: boolean; management: boolean;
+    serviceInstance?: string;
+};
 export type AdminUiRefusal = 'admin_ui_untrusted' | 'admin_ui_native_disabled' | 'admin_ui_not_ready' | 'admin_ui_unsupported' | 'admin_ui_context_changed';
 const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object'
     && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null) ? value as Record<string, unknown> : null;
