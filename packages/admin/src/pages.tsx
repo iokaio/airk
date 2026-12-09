@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { SERVICE_LIFECYCLE, type ServiceLifecycleAction } from '../../vscode/src/serviceLifecycle';
 import { VerificationPlan } from './verificationPlan';
 import { nativeScoringStatus, SCORING_RELEVANCE, scoringStatusFacts } from '../../vscode/src/scoringPresentation';
 // Admin pages (split plan §7.3). Each page calls only admin-surface operations and
@@ -306,10 +307,10 @@ function ResourceSummary(props: { state: CallState }): JSX.Element {
     <p class="muted">Reservations are service policy limits. They do not establish a model's measured memory use or qualification.</p></>;
 }
 
-type LifecycleAction = 'stop' | 'restart';
+type LifecycleAction = Exclude<ServiceLifecycleAction, 'start'>;
 type LifecycleProps = {
   onLifecycle(action: LifecycleAction): void;
-  onBrowserLifecycle?: (action: LifecycleAction, result: CallResult, unknown: boolean) => void;
+  onBrowserLifecycle?: (action: LifecycleAction, result: CallResult, unknown: boolean, accepted: boolean) => void;
   lifecyclePending?: boolean;
   editor?: boolean;
 };
@@ -348,7 +349,7 @@ export function Service(props: LifecycleProps): JSX.Element {
     if (session !== currentSession()) return;
     const unknown = isUnknownOutcome(result);
     const accepted = result.kind === 'ok' && !unknown && result.envelope.request?.state !== 'refused';
-    if (props.onBrowserLifecycle && (unknown || accepted)) props.onBrowserLifecycle(action, result, unknown);
+    if (props.onBrowserLifecycle) props.onBrowserLifecycle(action, result, unknown, accepted);
     else if (accepted) props.onLifecycle(action);
   };
   return (
@@ -376,8 +377,8 @@ export function Service(props: LifecycleProps): JSX.Element {
               : <>run <code>airk service start</code>, then <code>airk open</code> for a fresh browser session.</>}
         </p>
         <div class="actions">
-          <Confirm phrase="restart service" action="Stop for restart" danger disabled={blocked} onConfirm={() => void lifecycleCall('restart')} />
-          <Confirm phrase="stop service" action="Stop" danger disabled={blocked} onConfirm={() => void lifecycleCall('stop')} />
+          <Confirm phrase="restart service" action={SERVICE_LIFECYCLE.restart.label} busy={retained?.pending && retained.intent?.operation === OPS.serviceRestart ? SERVICE_LIFECYCLE.restart.pending : undefined} danger disabled={blocked} onConfirm={() => void lifecycleCall('restart')} />
+          <Confirm phrase="stop service" action={SERVICE_LIFECYCLE.stop.label} busy={retained?.pending && retained.intent?.operation === OPS.serviceStop ? SERVICE_LIFECYCLE.stop.pending : undefined} danger disabled={blocked} onConfirm={() => void lifecycleCall('stop')} />
         </div>
         {retained?.unknown && !props.onBrowserLifecycle ? <p class="error" role="alert">The original lifecycle outcome is unresolved. Another Stop or Restart is blocked. Inspect service status and Activity; the received outcome is retained below.</p>
           : retained?.capacity ? <p role="status">This session holds the limit of unresolved generated actions. Inspect saved requests before another lifecycle action.</p> : null}

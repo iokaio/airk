@@ -6,14 +6,21 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {writeFile} from 'node:fs/promises';
 import {browserAvailable,browserHarness} from './browserHarness.mjs';
-const {build}=createRequire(new URL('../../vscode/package.json',import.meta.url))('esbuild');
+const require=createRequire(new URL('../../vscode/package.json',import.meta.url));
+const {build}=require('esbuild');
+const {appearanceHeader,appearanceStyles}=require('./out/appearanceView.js');
 const root=fileURLToPath(new URL('../../vscode/',import.meta.url));
 async function fixture(t,{width=420,project=true}={}){
  const bundle=await build({absWorkingDir:root,entryPoints:['src/workbenchWebview/main.tsx'],bundle:true,write:false,outdir:'out/unused-composer-dom',format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact'});
  const browser=await browserHarness();t.after(async()=>{try{await browser.close();}finally{t.diagnostic(JSON.stringify({browser_ownership:browser.observation}));}});
  await browser.call('Emulation.setDeviceMetricsOverride',{width,height:720,deviceScaleFactor:1,mobile:false});
  await browser.evaluate(`document.body.replaceChildren();{const root=document.createElement('div');root.id='root';document.body.append(root);const style=document.createElement('style');style.textContent=${JSON.stringify(bundle.outputFiles.find(file=>file.path.endsWith('.css')).text)};document.head.append(style);}window.requests=[];window.acquireVsCodeApi=()=>({postMessage:message=>window.requests.push(message)});`);
+ const [header,init]=appearanceHeader('fixture').split('<script nonce="fixture">');
+ await browser.evaluate(`document.body.className='airk-surface airk-chat';document.body.insertAdjacentHTML('afterbegin',${JSON.stringify(header)});
+  document.head.insertAdjacentHTML('beforeend',${JSON.stringify(appearanceStyles('fixture'))});${init.replace('</script>','')}`);
  await browser.evaluate(bundle.outputFiles.find(file=>file.path.endsWith('.js')).text);await browser.observed(`window.requests.some(message=>message.type==='ready')`);
+ assert.deepEqual(await browser.evaluate(`window.requests.filter(message=>message.type.startsWith('appearance.'))`),[{type:'appearance.ready'}]);
+ await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'appearance.state',mode:'airk'}}));true`);
  const id='c'.repeat(64);let state={projects:project?[{id,name:'Synthetic project'}]:[],...(project?{project:id,session:{schema:1,id:'composer-fixture',project:id,title:'Synthetic composer state',createdAt:1,updatedAt:1,revision:1,omitted:0,turns:[],formDraft:{revision:0,activeTool:'search',scope:'',recipe:'',values:{}}}}:{}),sessionEpoch:1,recent:[],cards:{},busy:false,save:'',persistence:false};
  const deliver=async patch=>{state={...state,...patch};await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'state',state:${JSON.stringify(state)}}}))`);};await deliver({});
  const change=async(selector,value)=>browser.evaluate(`{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));}`);
@@ -41,7 +48,7 @@ test('compact evidence menu keeps keyboard navigation, outside dismissal and foc
  await plus();await choose('Agent facts…');await b.observed(`document.querySelector('#evidence-options [aria-label="Agent fact"]')`);
  assert.equal(await b.evaluate(`document.querySelector('textarea[aria-label="Request indexed evidence"]').value`),'Current composer question','opening evidence options preserves the draft');
  const point=await b.evaluate(`(()=>{const node=document.querySelector('.toolbar .project'),r=node.getBoundingClientRect(),point={x:r.x+20,y:r.y+15};if(document.elementFromPoint(point.x,point.y)!==node)throw Error('Outside-click control is covered');return point;})()`);await b.call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});await b.call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});await b.observed(`!document.querySelector('#evidence-options')&&document.activeElement?.getAttribute('aria-label')==='Project'`);
- assert.deepEqual(await b.evaluate(`window.requests.filter(e=>!['ready'].includes(e.type))`),[],'opening/dismissing options never dispatches evidence or changes scope');
+ assert.deepEqual(await b.evaluate(`window.requests.filter(e=>!['ready','appearance.ready'].includes(e.type))`),[],'opening/dismissing options never dispatches evidence or changes scope');
 });
 
 test('tool forms load only on request and scope/recipe choices preserve existing session draft messages',{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{

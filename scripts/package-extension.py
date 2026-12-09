@@ -28,6 +28,7 @@ LOCK = "packages/vscode/package-lock.json"
 # A new host module must be added here; stage_runtime_modules rejects any import
 # that resolves outside this list.
 MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serviceExtension.js",
+           "appearance.js", "appearanceView.js", "appearanceAssets.js", "serviceLifecycle.js",
            "serviceDashboard.js", "serviceClient.js", "serviceHttp.js", "serviceConsoleView.js",
            "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js", "nativeMetadataOwner.js", "nativeOutcome.js", "readRetry.js", "generated/readBudget.js", "model.js",
            "privateDirectory.js", "mcpStdioSession.js", "nativeMessageLimits.js", "sourceVerification.js", "publications.js",

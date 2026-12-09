@@ -10646,3 +10646,83 @@ The final repository check covered 5,230 public files and 361 Help
 mappings, with four existing pending entries. Changed Rust formatting,
 whitespace and the dependency boundary check passed. The latter
 reported the existing stale-exception and reduced-cycle warnings.
+
+
+### 8 December 2026 · Shared editor appearance and lifecycle feedback
+
+The candidate starts at `f95927ae0204c1a4c9de1f981f4e64c80dc53cb0` on
+`feat/appearance-switch`. The verified shell, token default owner and
+interactive Explorer all used `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable in
+the worker session. The runs used fictional fixtures and isolated profiles.
+
+The upper-right **Themed** switch writes the contributed `airk.appearance`
+setting to the workspace or to User settings in an empty window. Open
+webviews follow configuration changes and reconcile on reveal. AIRK style
+uses the Workbench palette, and both VS Code high-contrast themes use editor
+colors. Management uses the Workbench shell and puts the eight complete and
+selected exports under **Copy or save…**. The original export messages and
+result envelopes are covered by independent DOM and controller tests.
+
+| VS Code surface | Appearance |
+| --- | --- |
+| `airk.workbench2` editor, including evidence, records, reviews, trail and agent turn content | Shared switch |
+| `airk.workbench` compact Workbench view | Shared switch |
+| `airk.dashboard` activity-bar entry and setup fallback | Shared switch |
+| `airk.management.v2` editor and contributed view, including the focused index and jobs screens | Shared switch |
+| `airk.management.help` Workbench Help editor | Shared switch |
+| Legacy `airk.explorer` editor | Excluded by the user's retirement direction. The pinned source still registers legacy commands. The old switch held panel state and exposed no VS Code configuration to migrate. |
+| `airk.workbenchSpike` delivery prototype | Excluded from activation and the VSIX |
+| Source and citation editors, record-request JSON, impact receipts, saved guides and other native documents | VS Code renders these documents in its own editors |
+| Setup, sign-in and confirmation prompts, walkthroughs and output channels | VS Code or the external client owns their chrome |
+| Browser Admin | Workbench palette in the browser |
+
+Service actions keep their existing confirmation and transport. The
+Management editor reports progress and reads the verified service status
+again after Start, Stop or Stop for restart settles. The browser uses its
+canonical health read after a Stop or Stop for restart outcome, including
+typed refusal. Browser Start remains the existing external start command,
+and the browser still checks for a replacement incarnation. The DOM tests
+observe the editor moving from stopped to running without Refresh and the
+browser preserving the exact refusal and preparation acknowledgment.
+
+The baseline and revised Workbench and Management captures are in
+`temp/appearance/images/` in the dispatched `wb-appearance` checkout
+(`before-*.png` and `after-*.png`). Each set has eight images for light
+and dark editor themes in both requested modes. The baseline renderers have
+one appearance per theme. The [capture harness](../../../scripts/appearance-review/README.md)
+uses the compiled webviews with fictional host replies and editor color
+tokens. It captures panel content in private Chromium. The PNG hashes and
+test logs are in `temp/appearance/receipts/`.
+
+| Validation | Observed result |
+| --- | --- |
+| `npm test --prefix packages/vscode` | 1,140 passed, 2 skipped without native fixtures |
+| `node --test --test-concurrency=2 packages/ui/test/*.test.mjs` and focused `workbenchComposer.dom.test.mjs` rerun | 257 passed, 1 live Help test skipped |
+| `node --test --test-concurrency=2 packages/admin/test/*.test.mjs` and focused `browserManagementRecovery.dom.test.mjs` rerun | 292 passed, 2 skipped without a private I3 capture |
+| `AIRK_TEST_BROWSER_FIXTURES=1` with `node --test scripts/integrated-suite/browser-suite.test.mjs` | 19 passed |
+| `node --test scripts/tests/editor-ui.test.cjs scripts/integrated-suite/extension-suite.test.cjs` | 53 passed |
+| Python unittest discovery in `scripts/integrated-suite` and focused VSIX packaging, Workbench Help coverage and Workbench scope suites in `scripts/tests` | 24 + 36 + 6 + 4 passed |
+| `npm run build --prefix packages/admin` and `npm run check --prefix packages/admin` | Four sealed assets match the rebuild |
+| `python -B scripts/dev/check-workbench-help.py --check` | 361 mappings checked, 4 existing pending rows, 0 errors |
+| `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check` | Passed |
+
+The shared Help manifest SHA-256 is
+`F4C9952128BF33303AE0D56913C97724969D71C3D1EC9100EB9390BA05F8C60C`.
+The final Admin manifest SHA-256 is
+`CCA2B1C2BA2F288A0232041948F91BB9C5D90D40FAD6AA0CD98D3CA123F39C71`.
+The embedded asset consumer passed 151 of 151 tests across one binary with
+`cargo nextest run --profile ci -p airk-https --locked --offline --timings --jobs 8`
+on Rust 1.100.1 for Windows x64. The target was
+`temp/appearance/cargo-target` with incremental compilation on. The final
+build took 9.25 seconds and tests took 12.669 seconds. Nextest run
+`a35971d6-78b0-4dbe-aed7-909951345e86` and its timing files are retained
+under `temp/appearance/receipts/`. The slot 2 reservation began with
+506,693,918,720 free bytes on C:, a 25 GiB allowance and a 125 GiB floor.
+The final owner audit and process inspection found no target writers.
+Automatic approval review rejected recursive removal of that isolated
+5,134,185,867-byte target as blocked by policy. It remains in the worker
+checkout, with 478,051,000,320 free bytes observed after the audit.
+
+The worker self-reviewed the source and visual captures. Independent
+coordinator review and installed release qualification remain pending.

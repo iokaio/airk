@@ -23,10 +23,10 @@ const edge = { skip: browserAvailable ? false : 'Chromium unavailable.' };
 const prefix = '/admin/api/v1/call/';
 
 class Refusal {
-  constructor(status, code) {
+  constructor(status, code, kind = 'unauthenticated') {
     this.status = status;
     this.envelope = { schema: 'airk-admin/1', ok: false,
-      error: { class: 'unauthenticated', code, retryable: false } };
+      error: { class: kind, code, retryable: false } };
   }
 }
 
@@ -54,7 +54,7 @@ async function withPage(t, view, answer, exercise) {
     for await (const chunk of request) input += chunk;
     const body = JSON.parse(input);
     calls.push({ operation, body, method: request.method, intent: request.headers['x-airk-request'] });
-    const result = answer(operation, body, request.headers.cookie);
+    const result = await answer(operation, body, request.headers.cookie);
     if (result === undefined) {
       // Deliver headers before dropping the body so Chromium cannot retry a
       // request on a connection it considers stale.
@@ -179,3 +179,34 @@ for (const replacement of replacementCases) {
     });
   });
 }
+
+
+test('browser Stop shows its pending button and reads canonical health after a typed refusal', edge, async t => {
+  const preparation = '37'.repeat(16);
+  const refusal = Promise.withResolvers();
+  await withPage(t, 'service', (operation, body) => {
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    if (operation === 'service.stop') return body.prepared === preparation
+      ? refusal.promise : { preparation, receipt_operation: null };
+    return {};
+  }, async (browser, calls) => {
+    const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('code')?.textContent === 'stop service')";
+    await browser.observed(stopForm);
+    try {
+      await browser.evaluate("(() => { const form = " + stopForm + "; form.closest('details').open = true; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      await browser.observed('!' + stopForm + ".querySelector('button').disabled");
+      await browser.evaluate(stopForm + ".querySelector('button').click()");
+      await browser.observed(stopForm + ".querySelector('button[aria-busy=true]')?.textContent==='Stopping AIRK…'");
+    } finally { refusal.resolve(new Refusal(409, 'lifecycle_request_in_progress', 'refused')); }
+    await browser.observed("document.querySelector('[aria-label=\"Service lifecycle\"] [role=\"status\"]')?.textContent === 'Stop refused. The original service still answers.'");
+    await browser.observed("document.body.textContent.includes('lifecycle_request_in_progress')");
+    const submitted = calls.findIndex(call => call.operation === 'service.stop');
+    assert.ok(submitted >= 0);
+    assert.deepEqual(calls.slice(submitted).filter(call => call.operation === 'service.stop' || call.operation === 'service.health'), [
+      { operation: 'service.stop', body: { lifecycle: { action: 'stop' } }, method: 'POST', intent: '1' },
+      { operation: 'service.stop', body: { prepared: preparation }, method: 'POST', intent: '1' },
+      { operation: 'service.stop', body: { acknowledged: preparation }, method: 'POST', intent: '1' },
+      { operation: 'service.health', body: 'health', method: 'POST', intent: '1' },
+    ]);
+  });
+});

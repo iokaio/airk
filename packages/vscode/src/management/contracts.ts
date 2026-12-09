@@ -5,6 +5,7 @@ import type { ErrorLine } from '../generated/i2';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
 import type { Operation } from '../adminUiContract';
+import type { ServiceLifecycleAction } from '../serviceLifecycle';
 
 export const MANAGEMENT_VIEW_ID = 'airk.management.v2';
 export const MAX_MANAGEMENT_COPY_BYTES = 1024 * 1024;
@@ -85,7 +86,13 @@ export interface ReviewedWorkspace { readonly namespace: string; readonly revisi
 export interface IndexFocus {
     readonly index: string; readonly project: string; readonly identity: string; readonly revision: number;
 }
+export type LifecycleState = { readonly action: ServiceLifecycleAction } & (
+    | { readonly phase: 'pending' }
+    | { readonly phase: 'done'; readonly outcome: string; readonly failed: boolean }
+);
+
 export interface ManagementState {
+    readonly lifecycle?: LifecycleState;
     readonly focusedIndex?: string;
     readonly screen: ManagementScreen;
     readonly ready: ManagementReadiness;

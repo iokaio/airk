@@ -26,7 +26,7 @@ const SHARED_MANAGEMENT_INPUTS = [
         'evidenceCore.ts', 'review.ts', 'strategies.ts']
         .map(file => `../ui/src/${file}`), '../ui/generated/help-manifest.json', '../ui/src/workbench/disposition.ts',
     // Shared Search reuses the existing pure UI budget/validation owner, never a host/session controller.
-    'src/workbenchContracts.ts', 'src/sourceVerification.ts',
+    'src/workbenchContracts.ts', 'src/sourceVerification.ts', 'src/serviceLifecycle.ts',
     // Credential-free evidence algorithms and inert Plan imports reused by browser adapters.
     'src/explorerEvidenceCore.ts', 'src/explorerSearch.ts', 'src/scoringPresentation.ts', 'src/explorerFacts.ts', 'src/workbenchRender.ts',
     'src/generated/readBudget.ts', 'src/nativeMessageLimits.ts', 'src/explorerReviewCore.ts', 'src/explorerStrategyRunnerCore.ts', 'src/explorerPlanFiles.ts',
@@ -204,7 +204,7 @@ const EDITOR_INPUTS = {
     instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
     projection: ['src/workbenchWebview/searchProjection.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
         '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
-    browser: ['src/workbenchWebview/editorShell.tsx', 'src/scoringPresentation.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css',
+    browser: ['src/workbenchWebview/editorShell.tsx', 'src/scoringPresentation.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css',
         '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
         '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/workbenchWebview/editorReviews.tsx',
         ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']
@@ -257,6 +257,17 @@ async function build() {
     const common = { absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'none', logLevel: 'warning', charset: 'utf8',
         supported: JAVASCRIPT_SUPPORTED,
         plugins: [helpPlugin(shared)] };
+    const appearanceAssets = {};
+    for (const [name, source, inputs] of [
+        ['appearanceStyle', 'src/appearance.css', ['src/appearance.css', '../ui/src/workbench/palette.css']],
+        ['workbenchStyle', '../ui/src/workbench/shell.css', ['../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css']],
+    ]) {
+        const style = await esbuild.build({ ...common, entryPoints: [source], write: false });
+        checkInputs(name, style.metafile, inputs);
+        appearanceAssets[name] = checkedEditorAsset(style.outputFiles[0].text, false);
+    }
+    fs.writeFileSync(path.join(root, 'out/appearanceAssets.js'),
+        `// SPDX-License-Identifier: Apache-2.0\nmodule.exports = ${JSON.stringify(appearanceAssets)};\n`);
     const instructions = await esbuild.build({ ...common, entryPoints: ['../ui/src/workbench/instructions.ts'], outfile: 'out/workbench/releaseInstructions.js',
         format: 'cjs', platform: 'node', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
     checkInputs('Release instructions', instructions.metafile, EDITOR_INPUTS.instructions);
@@ -270,7 +281,7 @@ async function build() {
     checkInputs('Editor browser', editor.metafile, EDITOR_INPUTS.browser);
     const asset = extension => checkedEditorAsset(editor.outputFiles.find(file => file.path.endsWith(extension)).text, extension === '.js');
     const editorHost = await esbuild.build({ ...common, entryPoints: ['src/workbench/webview.ts'], outfile: 'out/workbench/webview.js',
-        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', './evidenceWebview'],
+        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', './evidenceWebview', '../appearanceView'],
         define: { EDITOR_SCRIPT: JSON.stringify(asset('.js')), EDITOR_STYLE: JSON.stringify(asset('.css')) },
         banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
     checkInputs('Editor host HTML', editorHost.metafile, EDITOR_INPUTS.host);

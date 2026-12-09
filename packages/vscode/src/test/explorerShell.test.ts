@@ -17,7 +17,7 @@ const executedCommands:string[]=[];
 const vscodeStub = {
     commands:{executeCommand:async(name:string)=>{executedCommands.push(name);}},
     env: {clipboard:{writeText:async(_text:string)=>{}}},
-    workspace: { textDocuments: [] as any[] },
+    workspace: { textDocuments: [] as any[], onDidChangeConfiguration: () => disposable },
     Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }), joinPath: (base: any, ...parts: string[]) => ({ path: [base.path, ...parts].join('/'), toString() { return `vscode-resource:${this.path}`; } }) },
     ViewColumn: { Active: 1 },
     EventEmitter: class { event = () => disposable; fire() {} dispose() {} },

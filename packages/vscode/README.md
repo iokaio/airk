@@ -70,6 +70,10 @@ The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `
 
 The **AIRK Management (v2)** view and its commands cover indexes and sources, jobs and logs, the service, agent connections, record settings and local scoring. **Open AIRK Admin** opens the same management pages in your browser.
 
+Use **Themed** in the upper-right header to switch between the default AIRK style and your VS Code theme. The setting (`airk.appearance`) applies immediately across open AIRK webviews. VS Code saves it for the workspace or in your user settings when no workspace is open. High-contrast themes always use VS Code colors.
+
+In Management, **Copy or save…** offers JSON and Markdown for either the complete results or the rows you select.
+
 ![AIRK Admin in the browser showing a fictional fixture index](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
 
 AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and active route. You can turn off either scoring setting independently.

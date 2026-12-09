@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.wk-shell, .wk-theme, .airk-surface {
+  --wk-navy:var(--wk-native-rail,#18273a);
+  --wk-ink:var(--wk-native-ink,#202b3d);
+  --wk-muted:var(--wk-native-muted,#516073);
+  --wk-edge:var(--wk-native-edge,#d8dee8);
+  --wk-canvas:var(--wk-native-canvas,#f2f4f8);
+  --wk-white:var(--wk-native-card,#fff);
+  --wk-purple:var(--wk-native-accent,#5143b1);
+  --wk-lilac:var(--wk-native-selection,#efedff);
+  --wk-green:var(--wk-native-good,#236344);
+  --wk-mint:var(--wk-native-card,#e5f4eb);
+  --wk-font:var(--wk-native-font,"Segoe UI",system-ui,sans-serif);
+  --wk-code:var(--wk-native-code,Consolas,monospace);
+  --wk-title-size:clamp(26px,2.25vw,37px);
+  --wk-focus:var(--wk-native-focus,#8174e3);
+  --wk-brand-ink:var(--wk-native-accent,#acb4ff);
+  --wk-rail-ink:var(--wk-native-rail-ink,#fff);
+  --wk-rail-muted:var(--wk-native-muted,#a4b5cb);
+  --wk-nav-ink:var(--wk-native-rail-ink,#cbd4df);
+  --wk-nav-hover:var(--wk-native-hover,#304158);
+  --wk-nav-active:var(--wk-native-selection,#364260);
+  --wk-nav-active-ink:var(--wk-native-selection-ink,#fff);
+  --wk-nav-marker:var(--wk-native-focus,#b9b1ff);
+  --wk-action:var(--wk-native-action,#5143b1);
+  --wk-action-ink:var(--wk-native-action-ink,#fff);
+}

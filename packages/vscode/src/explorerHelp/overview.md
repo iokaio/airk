@@ -40,4 +40,4 @@ Ready means a publication exists. It does not prove that the saved files still m
 
 ## Appearance and navigation
 
-Themed in the upper-right switches AIRK design colors on or off; off follows VS Code colors with the same panels and responsive layout. The choice persists per workspace, and high-contrast themes retain editor colors. The main destinations stay beside the content pane while it scrolls. The A› activity icon opens Explorer directly, retaining the old sidebar only if Explorer cannot load. Help offers current-screen guidance or general help through a native quick pick.
+In legacy Explorer, the upper-right Themed switch applies to that panel. Workbench Help describes the shared Themed switch in current AIRK views. The main destinations stay beside the content pane while it scrolls. The A› activity icon opens Explorer directly, retaining the old sidebar only if Explorer cannot load. Help offers current-screen guidance or general help through a native quick pick.

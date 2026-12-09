@@ -183,6 +183,7 @@ export function Confirm(props: {
   phrase: string;
   action: string;
   disabled?: boolean;
+  busy?: string;
   danger?: boolean;
   onConfirm: () => void;
 }): JSX.Element {
@@ -208,8 +209,8 @@ export function Confirm(props: {
           onInput={(event) => setTyped(event.currentTarget.value)}
         />
       </label>
-      <button type="submit" class={props.danger ? 'danger' : ''} disabled={!ready}>
-        {props.action}
+      <button type="submit" class={props.danger ? 'danger' : ''} disabled={!ready} aria-busy={props.busy ? true : undefined}>
+        {props.busy ?? props.action}
       </button>
     </form>
   );

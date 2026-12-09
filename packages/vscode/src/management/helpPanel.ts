@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
+import { bindAppearance } from '../appearance';
+import { appearanceHeader, appearanceStyles } from '../appearanceView';
 import { randomBytes } from 'node:crypto';
 import type { Airkctl } from '../airkctl';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
@@ -22,6 +24,19 @@ function helpRequest(input: unknown): { id: number; arguments_: Record<string, u
     return { id: message.id, arguments_: args };
 }
 
+export function workbenchHelpHtml(nonce: string, script: string): string {
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
+<title>AIRK Workbench Help</title><style nonce="${nonce}">
+#help :is(button,input,select){color:inherit;background:var(--vscode-input-background);border:1px solid var(--vscode-panel-border)}
+button,select,input{font:inherit;padding:.35rem;margin:.25rem} button{cursor:pointer} label{display:block}
+:focus-visible{outline:2px solid var(--vscode-focusBorder)} a{color:var(--vscode-textLink-foreground)}
+section,article{margin-block:1rem;padding:.75rem;border:1px solid var(--vscode-panel-border)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere} [role="alert"]{color:var(--vscode-errorForeground)}
+</style>${appearanceStyles(nonce)}</head><body class="airk-surface airk-simple">${appearanceHeader(nonce)}<main id="help"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+}
+
 export class WorkbenchHelpPanel implements vscode.Disposable {
     private panel?: vscode.WebviewPanel;
 
@@ -37,7 +52,12 @@ export class WorkbenchHelpPanel implements vscode.Disposable {
         const nonce = randomBytes(24).toString('base64url');
         const script = panel.webview.asWebviewUri(vscode.Uri.joinPath(out, 'workbenchHelpWebview.js'));
         const transport = new AirkctlToolSession(this.airkctl.session, {});
+        const appearance = bindAppearance(panel.webview);
+        const visibility = panel.onDidChangeViewState(event => {
+            if (event.webviewPanel.visible) appearance.refresh();
+        });
         const listener = panel.webview.onDidReceiveMessage((input: unknown) => {
+            if (appearance.receive(input)) return;
             if (input === 'ready') { void this.bundled(panel, out); return; }
             const request = helpRequest(input);
             if (request) void this.read(panel, transport, request);
@@ -45,18 +65,11 @@ export class WorkbenchHelpPanel implements vscode.Disposable {
         panel.onDidDispose(() => {
             this.panel = undefined;
             transport.close();
+            appearance.dispose();
+            visibility.dispose();
             listener.dispose();
         });
-        panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
-<title>AIRK Workbench Help</title><style nonce="${nonce}">
-body{font:var(--vscode-font-size) var(--vscode-font-family);color:var(--vscode-foreground);max-width:65rem;margin:auto;padding:1rem}
-button,select,input{font:inherit;padding:.35rem;margin:.25rem} button{cursor:pointer} label{display:block}
-:focus-visible{outline:2px solid var(--vscode-focusBorder)} a{color:var(--vscode-textLink-foreground)}
-section,article{margin-block:1rem;padding:.75rem;border:1px solid var(--vscode-panel-border)}
-pre{white-space:pre-wrap;overflow-wrap:anywhere} [role="alert"]{color:var(--vscode-errorForeground)}
-</style></head><body><main id="help"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+        panel.webview.html = workbenchHelpHtml(nonce, script.toString());
     }
 
     private async bundled(panel: vscode.WebviewPanel, out: vscode.Uri): Promise<void> {

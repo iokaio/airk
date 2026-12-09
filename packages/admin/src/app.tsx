@@ -139,6 +139,7 @@ type BrowserLifecycle = {
   action: 'stop' | 'restart';
   result: CallResult;
   unknown: boolean;
+  accepted: boolean;
   at: number;
   service: 'checking' | 'unavailable' | 'original' | 'restarted' | 'sign_in';
 };
@@ -146,7 +147,7 @@ type BrowserLifecycle = {
 function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle }): JSX.Element {
   const action = observation.action === 'stop' ? 'Stop' : 'Stop for restart';
   const original = observation.unknown ? action + ' outcome unknown. Check service status.'
-    : action + ' accepted.';
+    : action + (observation.accepted ? ' accepted.' : ' refused.');
   const service = {
     checking: 'Checking service status.',
     unavailable: 'Service unavailable at this address. Start it with airk service start.',
@@ -173,6 +174,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const [gate, setGate] = useState<Gate>(props.initialGate);
   const [lifecycle, setLifecycle] = useState<BrowserLifecycle>();
   const lifecycleSession = lifecycle?.session;
+  const observeUntilStopped = lifecycle?.accepted || lifecycle?.unknown;
+  const lifecycleReply = lifecycle?.result;
   useEffect(() => {
     if (!lifecycleSession || session !== lifecycleSession) return;
     const previousInstance = serviceInstanceOf(lifecycleSession);
@@ -195,11 +198,11 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         return;
       }
       update(nextInstance ? 'original' : result.kind === 'transport' ? 'unavailable' : 'checking');
-      timer = setTimeout(() => void check(), 1500);
+      if (observeUntilStopped) timer = setTimeout(() => void check(), 1500);
     };
     void check();
     return () => { lifetime.abort(); clearTimeout(timer); };
-  }, [session, lifecycleSession]);
+  }, [session, lifecycleSession, lifecycleReply, observeUntilStopped]);
   const [feedbackProjects, setFeedbackProjects] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const content = useRef<HTMLElement>(null);
@@ -365,9 +368,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         {view('recovery', <Recovery />)}
         {view('service', <ServiceWorkspace
           onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })}
-          lifecyclePending={lifecycleSession === session}
-          onBrowserLifecycle={session.kind === 'browser' ? (action, result, unknown) =>
-            setLifecycle({ session, action, result, unknown, at: Date.now(), service: 'checking' }) : undefined}
+          lifecyclePending={lifecycleSession === session && observeUntilStopped}
+          onBrowserLifecycle={session.kind === 'browser' ? (action, result, unknown, accepted) =>
+            setLifecycle({ session, action, result, unknown, accepted, at: Date.now(), service: 'checking' }) : undefined}
         />)}
         {view('logs', <Logs target={{ job: logId('job'), project: logId('project') }} />)}
         {view('usage', <Usage />)}

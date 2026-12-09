@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { scoringStatusLines } from '../explorerSearch';
 import * as vscode from 'vscode';
+import { bindAppearance } from '../appearance';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { Airkctl } from '../airkctl';
+import { errorOf, type Airkctl } from '../airkctl/index';
+import { SERVICE_LIFECYCLE, type ServiceLifecycleAction } from '../serviceLifecycle';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
     MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement,
@@ -16,13 +18,13 @@ import { chooseWorkbenchExport } from '../workbench/export';
 import { manageWorkbenchRecipes } from '../workbenchRecipes';
 import { managementHtml } from './webview';
 
-interface Surface { readonly webview: vscode.Webview }
+type Surface = vscode.WebviewView | vscode.WebviewPanel;
 
 export class ManagementController implements vscode.WebviewViewProvider, vscode.Disposable {
     private readonly native: ManagementNative;
     private readonly workspaceSubscription: vscode.Disposable;
     private workspaceApplying = false;
-    private readonly surfaces = new Set<vscode.Webview>();
+    private readonly surfaces = new Map<vscode.Webview, vscode.Disposable>();
     private readonly actionObservations = new Map<ManagementScreen, NativeObservation[]>();
     private editor?: vscode.WebviewPanel;
     private focused?: IndexFocus;
@@ -79,15 +81,21 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         const webview = surface.webview;
         webview.options = { enableScripts: true, enableCommandUris: false };
         webview.html = managementHtml(this.nonce());
-        this.surfaces.add(webview);
-        webview.onDidReceiveMessage((input: unknown) => {
+        const appearance = bindAppearance(webview);
+        const refreshVisible = () => { if (surface.visible) appearance.refresh(); };
+        const visibility = 'onDidChangeVisibility' in surface
+            ? surface.onDidChangeVisibility(refreshVisible) : surface.onDidChangeViewState(refreshVisible);
+        const messages = webview.onDidReceiveMessage((input: unknown) => {
+            if (appearance.receive(input)) return;
             const message = parseManagementMessage(input);
             if (!message) { void vscode.window.showErrorMessage('AIRK Management (v2) rejected an invalid or oversized request.'); return; }
             void this.receive(message);
-        }, undefined, this.context.subscriptions);
-        if ('onDidDispose' in surface && typeof surface.onDidDispose === 'function') {
-            surface.onDidDispose(() => this.surfaces.delete(webview), undefined, this.context.subscriptions);
-        }
+        });
+        const disposed = surface.onDidDispose(() => {
+            this.surfaces.get(webview)?.dispose();
+            this.surfaces.delete(webview);
+        });
+        this.surfaces.set(webview, vscode.Disposable.from(appearance, visibility, messages, disposed));
         this.send(webview);
     }
 
@@ -121,7 +129,12 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'copy') { await this.copy(message.selected, message.format); return; }
         if (message.type === 'save') { await this.save(message.selected, message.format); return; }
         if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
-        if (message.type === 'service-command') { await vscode.commands.executeCommand('airk.serviceStart'); return; }
+        if (message.type === 'service-command') {
+            if (this.state.screen === 'service') await this.lifecycle('start', async () => {
+                await vscode.commands.executeCommand('airk.serviceStart');
+            });
+            return;
+        }
         if (message.type === 'feedback') { await this.openFeedback(); return; }
         if (message.type === 'recipes') { await this.recipes(); return; }
         if (message.type === 'catalog-watch-status' && this.state.screen === 'indexes') {
@@ -139,8 +152,17 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                     return;
                 }
             }
-            if (message.operation === 'agents.settings_apply' && screen !== 'agents') return;
-            await this.append(this.native.call(screen, message.operation, message.body)); return;
+            const { operation, body } = message;
+            if (operation === 'service.stop' || operation === 'service.restart') {
+                await this.lifecycle(operation === 'service.stop' ? 'stop' : 'restart', async () => {
+                    const observation = await this.native.call(screen, operation, body);
+                    this.recordObservation(observation);
+                    return observation;
+                });
+                return;
+            }
+            if (operation === 'agents.settings_apply' && screen !== 'agents') return;
+            await this.append(this.native.call(screen, operation, body)); return;
         }
         if (message.type === 'workspace') {
             const ready = this.native.readiness();
@@ -238,6 +260,34 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         } finally {
             this.scoringChangeInProgress = false;
         }
+    }
+
+    private async lifecycle(action: ServiceLifecycleAction, run: () => Promise<NativeObservation | void>): Promise<void> {
+        if (this.state.lifecycle?.phase === 'pending') return;
+        this.state = { ...this.state, lifecycle: { phase: 'pending', action } };
+        this.sendAll();
+
+        let outcome: string;
+        let failed = false;
+        const title = SERVICE_LIFECYCLE[action].label;
+        try {
+            const result = await run();
+            failed = result?.ok === false;
+            outcome = failed ? `${title}: ${result?.error ?? 'outcome unavailable'}` : `${title} accepted.`;
+        } catch (error) {
+            const detail = errorOf(error);
+            failed = true;
+            outcome = `${title}: ${detail.code} · ${detail.message}`;
+        }
+        if (this.disposed) return;
+        if (action !== 'start') {
+            try { await this.airkctl.check(); }
+            catch (error) { outcome += ` Service status check: ${errorOf(error).message}`; }
+        }
+        if (this.disposed) return;
+        this.state = { ...this.state, lifecycle: { phase: 'done', action, failed, outcome }, ready: this.native.readiness() };
+        if (this.state.screen === 'service') await this.read();
+        else this.sendAll();
     }
 
     private async select(screen: ManagementScreen): Promise<void> {
@@ -341,9 +391,10 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         const status = reviewedScoringStatus(this.state.observations);
         void webview.postMessage({ type: 'state', state: { ...structuredClone(this.state), scoringLines: status && scoringStatusLines(status) } });
     }
-    private sendAll(): void { for (const webview of this.surfaces) this.send(webview); }
+    private sendAll(): void { for (const webview of this.surfaces.keys()) this.send(webview); }
     dispose(): void {
         if (this.disposed) return;
-        this.disposed = true; this.generation++; this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.workspaceSubscription.dispose(); this.native.dispose();
+        this.disposed = true; this.generation++; for (const surface of this.surfaces.values()) surface.dispose();
+        this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.workspaceSubscription.dispose(); this.native.dispose();
     }
 }

@@ -475,6 +475,14 @@
             "scope": "machine",
             "markdownDescription": "Allow this extension to start native AIRK processes (discovery, self-test, the service, MCP sessions, tools and usage reports). Turn off in User settings to inspect AIRK's settings and help without running any AIRK executable; workspace values are ignored. Views then report that native execution is off instead of inferring native status. This controls process execution only: it is not a sandbox and does not isolate the operating-system account. The editor-hosted Explorer Assistance endpoint follows `#airk.explorer.assistance.enabled#`. Run **AIRK: Enable Native Execution** to resume the normal verified-runtime path."
           },
+          "airk.appearance": {
+            "type": "string",
+            "enum": ["airk", "vscode"],
+            "enumDescriptions": ["Use AIRK style.", "Follow the active VS Code theme."],
+            "default": "airk",
+            "scope": "window",
+            "description": "Appearance of AIRK Workbench and Management. VS Code high-contrast themes always use editor colors."
+          },
           "airk.explorer.assistance.enabled": {
             "type": "boolean",
             "default": true,

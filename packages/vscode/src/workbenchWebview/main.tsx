@@ -10,7 +10,9 @@ import { agentFactViewOfTurn, MAP_FOCI, RELATED_PURPOSES, type AgentFactRead, ty
 import { AgentFacts } from '../explorerWebview/agentFactsView';
 import './style.css';
 declare function acquireVsCodeApi(): { postMessage(message:WorkbenchMessage):void };
+declare function initializeAirkAppearance(api: { postMessage(message: unknown): void }): void;
 const vscode=acquireVsCodeApi(),send=(message:WorkbenchMessage)=>vscode.postMessage(message);
+initializeAirkAppearance(vscode);
 const COMMANDS=['/search','/symbols','/code-facts','/refs','/read','/outline','/files','/info','/imports','/facts','/status','/diagnostics','/capabilities','/context','/relationships','/help'];
 const RECIPES=[['definition','Explore a definition'],['documents','Collect document evidence'],['impact','Find possible impact'],['tests','Find test mentions'],['component','Explore a component'],['readiness','Check retrieval readiness']];
 interface ToolFormProps {

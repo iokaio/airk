@@ -171,11 +171,17 @@ test('live project-free Workbench Help delivers the first query and opens its ex
 test('compiled VS Code Management Help opens bundled guidance without reading the service',
   { skip: !browserAvailable }, async () => {
     const script = await readFile(new URL('../../vscode/out/workbenchHelpWebview.js', import.meta.url), 'utf8');
+    const require = createRequire(new URL('../../vscode/package.json', import.meta.url));
+    const { appearanceHeader } = require('./out/appearanceView.js');
     const packaged = JSON.parse(await readFile(new URL('../../vscode/out/help-manifest.json', import.meta.url), 'utf8'));
     assert.deepEqual(packaged, manifest);
     await browser.evaluate('window.unmountHelp?.();document.body.replaceChildren(Object.assign(document.createElement("main"), {id:"help"}));');
+    const header = appearanceHeader('fixture');
+    const [markup, init] = header.split('<script nonce="fixture">');
     await browser.evaluate(`window.helpPosts = [];
+      document.body.insertAdjacentHTML('afterbegin', ${JSON.stringify(markup)});
       window.acquireVsCodeApi = () => ({ postMessage(message) { window.helpPosts.push(message); } });
+      ${init.replace('</script>', '')}
       ${script}`);
     await browser.observed('window.helpPosts.includes("ready")');
     await browser.evaluate(`window.dispatchEvent(new MessageEvent("message", {data: {type:"manifest", manifest:${JSON.stringify(packaged)}}}));`);
@@ -194,5 +200,5 @@ test('compiled VS Code Management Help opens bundled guidance without reading th
     await browser.observed(`document.querySelector(${JSON.stringify(section)})`);
     assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(section)}).textContent`), noProject.heading);
     assert.ok((await browser.evaluate('document.querySelector(".bundled-help article").textContent')).includes(noProject.success));
-    assert.deepEqual(await browser.evaluate('window.helpPosts'), ['ready']);
+    assert.deepEqual(await browser.evaluate('window.helpPosts'), [{ type: 'appearance.ready' }, 'ready']);
   });

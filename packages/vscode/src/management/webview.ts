@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { appearanceHeader, appearanceStyles } from '../appearanceView';
 import { agentControlsScript } from '../airkctl/agents/managementWebview';
 import { MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS } from './contracts';
 import { serviceControls } from './serviceWebview';
 
 import { catalogControls } from './catalog';
 import { PROJECT_SETTING_VIEWS } from '../adminUiContract';
+import { SERVICE_LIFECYCLE } from '../serviceLifecycle';
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 export function managementHtml(nonce: string): string {
@@ -16,56 +18,88 @@ export function managementHtml(nonce: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AIRK Management (v2)</title>
 <style nonce="${nonce}">
-:root { color-scheme: light dark; font: 14px/1.45 var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); }
-* { box-sizing: border-box; } body { margin: 0; } a { color: var(--vscode-textLink-foreground); } button, input, select, textarea { font: inherit; color: inherit; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
-button { cursor: pointer; padding: .42rem .7rem; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
-button:disabled { opacity: .55; cursor: not-allowed; } textarea { min-height: 8rem; width: 100%; resize: vertical; font-family: var(--vscode-editor-font-family); }
-.skip { position: absolute; left: -9999px; } .skip:focus { left: .5rem; top: .5rem; z-index: 4; padding: .5rem; background: var(--vscode-editor-background); }
-.shell { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); min-height: 100vh; }
-nav { border-right: 1px solid var(--vscode-panel-border); padding: 1rem .75rem; position: sticky; top: 0; height: 100vh; overflow: auto; }
-nav h2 { font-size: 1rem; margin: .2rem .4rem .7rem; } nav button { width: 100%; margin: .15rem 0; text-align: left; background: transparent; color: inherit; border: 0; }
-nav button[aria-current="page"] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-main { padding: 1rem clamp(1rem, 3vw, 2.5rem); min-width: 0; } h1 { margin: 0 0 .2rem; } .intro { color: var(--vscode-descriptionForeground); margin-top: 0; }
-.status { display: flex; flex-wrap: wrap; gap: .5rem 1rem; border: 1px solid var(--vscode-panel-border); padding: .6rem; margin: 1rem 0; }
-.badge { border: 1px solid var(--vscode-panel-border); border-radius: 99px; padding: .1rem .45rem; } .error { color: var(--vscode-errorForeground); }
-.actions, .fields { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin: .8rem 0; } label { display: grid; gap: .2rem; min-width: 10rem; } label.inline { display: inline-flex; min-width: 0; align-items: center; gap: .35rem; }
-.card { border: 1px solid var(--vscode-panel-border); padding: .8rem; margin: .8rem 0; } .card h2, .card h3 { margin-top: 0; }
-.operation { border: 1px solid var(--vscode-panel-border); margin: .7rem 0; } .operation summary { padding: .55rem .7rem; cursor: pointer; } .operation-body { padding: .1rem .8rem .8rem; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; background: var(--vscode-textCodeBlock-background); padding: .65rem; }
-.muted { color: var(--vscode-descriptionForeground); } .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .5rem; }
-.signals div { border-left: 3px solid var(--vscode-panel-border); padding-left: .45rem; } .signals strong { display: block; } .danger { color: var(--vscode-errorForeground); }
-details > summary { font-weight: 600; } .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-@media (max-width: 760px) { .shell { grid-template-columns: 1fr; } nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); } nav div { display: flex; flex-wrap: wrap; } nav button { width: auto; } }
-@media (forced-colors: active) { button, input, select, textarea, .card, .operation, .status, nav { border: 1px solid CanvasText; } nav button[aria-current="page"] { outline: 2px solid Highlight; } }
+.airk-management nav section { min-width: 0; }
+.airk-management .wk-rail nav button { white-space: normal; }
+.airk-management .wk-header { grid-template-columns: minmax(0, 1fr); }
+.airk-management .wk-header h1 { grid-row: auto; padding: 0; }
+.airk-management .wk-header p { margin: 0; }
+.airk-management a { color: var(--wk-purple); }
+.airk-management :is(input, select, textarea) { color: var(--wk-ink); background: var(--wk-native-input, var(--wk-white)); border: 1px solid var(--wk-edge); border-radius: 6px; padding: .38rem .5rem; min-width: 0; max-width: 100%; }
+.airk-management textarea { min-height: 8rem; width: 100%; resize: vertical; font-family: var(--wk-code); }
+.airk-management input[type="checkbox"] { accent-color: var(--wk-action); }
+.airk-management button:not(:disabled):hover, .airk-export > summary:hover { border-color: var(--wk-focus); }
+.airk-management button.wk-primary { border: 1px solid var(--wk-action); }
+.airk-management .wk-main button.secondary { background: var(--airk-secondary, var(--wk-white)); color: var(--airk-secondary-ink, var(--wk-purple)); }
+.skip { position: absolute; left: -9999px; } .skip:focus { left: .5rem; top: .5rem; z-index: 4; padding: .5rem; background: var(--wk-white); }
+.airk-management .status { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+.airk-management .error, .airk-management .danger { color: var(--wk-native-error, #932d2e); }
+.airk-management .actions, .airk-management .fields { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin: .8rem 0; }
+.airk-management label { display: grid; gap: .2rem; min-width: min(10rem, 100%); } .airk-management label.inline { display: inline-flex; min-width: 0; align-items: center; gap: .35rem; }
+.airk-management .card { margin: .8rem 0; } .airk-management .card h2, .airk-management .card h3 { margin-top: 0; }
+.airk-management .operation { border: 1px solid var(--wk-edge); border-radius: 6px; margin: .7rem 0; } .airk-management .operation summary { padding: .55rem .7rem; cursor: pointer; } .operation-body { padding: .1rem .8rem .8rem; }
+.airk-management pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; background: var(--wk-canvas); padding: .65rem; }
+.airk-management .muted { color: var(--wk-muted); } .airk-management .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .5rem; }
+.airk-management .signals div { border-left: 3px solid var(--wk-edge); padding-left: .45rem; } .airk-management .signals strong { display: block; }
+.airk-management details > summary { font-weight: 600; cursor: pointer; }
+.airk-export { position: relative; }
+.airk-export > summary { padding: 6px 13px; color: var(--wk-purple); background: var(--wk-white); border: 1px solid var(--wk-edge); border-radius: 6px; }
+.airk-export-options { position: absolute; top: calc(100% + 4px); z-index: 1; min-width: 100%; width: max-content; max-width: calc(100vw - 38px); display: grid; gap: 4px; padding: 8px; background: var(--wk-white); border: 1px solid var(--wk-edge); border-radius: 7px; }
+.airk-export-options button { text-align: left; }
+@media (max-width:550px) { .airk-management .wk-rail nav { display: flex; overflow: auto; } }
+@media (forced-colors: active) { .airk-management :is(button, input, select, textarea, .wk-card, .operation, .airk-export-options) { border: 1px solid CanvasText; } .airk-management nav [aria-current="page"] { outline: 2px solid Highlight; } }
 </style>
-</head>
-<body>
+${appearanceStyles(nonce, true)}</head>
+<body class="airk-surface">${appearanceHeader(nonce)}
 <a class="skip" href="#main">Skip to management screen</a>
-<div class="shell"><nav aria-label="AIRK management screens"><h2>AIRK Management (v2)</h2><div id="navigation"></div></nav>
-<main id="main" tabindex="-1"><h1 id="title">AIRK Management (v2)</h1><p id="description" class="intro"></p><div id="readiness" class="status"></div>
-<section id="controls" aria-label="Management controls"></section><section id="observations" aria-label="Complete native results" aria-live="polite"></section></main></div>
+<div class="wk-shell airk-management"><aside class="wk-rail"><div class="wk-brand"><i aria-hidden="true"></i>AIRK</div>
+<nav id="navigation" aria-label="AIRK management screens"></nav></aside>
+<main class="wk-main" id="main" tabindex="-1"><header class="wk-header"><h1 id="title">AIRK Management (v2)</h1><p id="description"></p></header>
+<div id="readiness" class="status"></div><p id="lifecycle-outcome" role="status" hidden></p>
+<section id="controls" aria-label="Management controls"></section><section id="observations" class="wk-card" aria-label="Complete native results" aria-live="polite"></section></main></div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
+initializeAirkAppearance(vscode);
 const screens = ${json(MANAGEMENT_SCREENS)};
 const operations = ${json(MANAGEMENT_OPERATIONS)};
+const lifecycle = ${json(SERVICE_LIFECYCLE)};
 let state = { screen: 'indexes', ready: { trusted: false, nativeEnabled: false, service: 'not_observed' }, busy: false, observations: [], workspaceChoices: [], workspaceFolders: [] };
 const $ = id => document.getElementById(id);
-const text = (tag, value, className) => { const node = document.createElement(tag); node.textContent = value; if (className) node.className = className; return node; };
-const button = (label, run, secondary = false) => { const node = text('button', label, secondary ? 'secondary' : ''); node.type = 'button'; node.addEventListener('click', run); return node; };
+const text = (tag, value, className) => { const node = document.createElement(tag); node.textContent = value; if (className) node.className = className === 'card' ? 'card wk-card' : className; return node; };
+const button = (label, run, secondary = false) => { const node = text('button', label, secondary ? 'secondary' : 'wk-primary'); node.type = 'button'; node.addEventListener('click', run); return node; };
 const field = (label, control) => { const node = text('label', label); node.append(control); return node; };
+let nativeLifecycleDraft;
 const selectedIds = () => [...document.querySelectorAll('input[data-observation]:checked')].map(node => node.dataset.observation);
 function navigate(screen) { vscode.postMessage({ type: 'screen', screen }); }
 function renderNavigation() {
     const root = $('navigation'); root.replaceChildren();
-    for (const screen of screens.filter(row=>!state.focusedIndex || row.id==='indexes' || row.id==='jobs')) { const item = button(screen.title, () => navigate(screen.id)); item.setAttribute('aria-current', state.screen === screen.id ? 'page' : 'false'); root.append(item); }
+    const groups = state.focusedIndex ? [['Manage', ['indexes', 'jobs']]] : [
+        ['Manage', ['indexes', 'jobs', 'service', 'agents']],
+        ['Settings', ['workspace', 'records', 'scoring']],
+        ['Help', ['help']],
+    ];
+    for (const [label, ids] of groups) {
+        const group = text('section', '');
+        group.append(text('span', label, 'wk-eyebrow'));
+        for (const id of ids) {
+            const screen = screens.find(row => row.id === id);
+            const item = button(screen.title, () => navigate(screen.id), true);
+            if (state.screen === screen.id) item.setAttribute('aria-current', 'page');
+            group.append(item);
+        }
+        root.append(group);
+    }
 }
 function renderReadiness() {
     const root = $('readiness'); root.replaceChildren(
-        text('span', 'Workspace trust: ' + (state.ready.trusted ? 'trusted' : 'untrusted'), 'badge'),
-        text('span', 'Native execution: ' + (state.ready.nativeEnabled ? 'enabled' : 'disabled'), 'badge'),
-        text('span', 'Service: ' + state.ready.service, 'badge'));
+        text('span', 'Workspace trust: ' + (state.ready.trusted ? 'trusted' : 'untrusted'), 'wk-badge'),
+        text('span', 'Native execution: ' + (state.ready.nativeEnabled ? 'enabled' : 'disabled'), 'wk-badge'),
+        text('span', 'Service: ' + (state.screen === 'service' && state.ready.service === 'ready' ? 'running' : state.ready.service), 'wk-badge'));
+    const outcome = $('lifecycle-outcome');
+    const completed = state.screen === 'service' && state.lifecycle?.phase === 'done' ? state.lifecycle : undefined;
+    outcome.textContent = completed?.outcome ?? '';
+    outcome.className = completed?.failed ? 'error' : '';
+    outcome.setAttribute('role', completed?.failed ? 'alert' : 'status');
+    outcome.hidden = !completed;
 }
 function refresh() { vscode.postMessage({ type: 'refresh' }); }
 function addNativeControls(root) {
@@ -75,9 +109,22 @@ function addNativeControls(root) {
     for (const operation of operations[state.screen] ?? []) { const option = document.createElement('option'); option.value = operation; option.textContent = operation; select.append(option); }
     body.value = '{}';
     const run = button(state.screen === 'indexes' || state.screen === 'service' ? 'Review and run native request' : 'Run native request', () => {
-        try { const value = JSON.parse(body.value); vscode.postMessage({ type: 'native', operation: select.value, body: value }); }
+        try {
+            const value = JSON.parse(body.value);
+            if (select.value === 'service.stop' || select.value === 'service.restart') nativeLifecycleDraft = body.value;
+            vscode.postMessage({ type: 'native', operation: select.value, body: value });
+        }
         catch { body.setCustomValidity('Enter valid JSON.'); body.reportValidity(); setTimeout(() => body.setCustomValidity(''), 2000); }
     });
+    const pending = state.lifecycle?.phase === 'pending' ? state.lifecycle.action : undefined;
+    if (state.screen === 'service' && pending && pending !== 'start') {
+        run.textContent = lifecycle[pending].pending;
+        run.disabled = true;
+        run.setAttribute('aria-busy', 'true');
+        select.value = 'service.' + pending;
+        body.value = nativeLifecycleDraft ?? '{}';
+        details.open = true;
+    }
     const actions = text('div', '', 'actions'); actions.append(field('Operation', select), run);
     details.append(summary, text('p', 'The exact JSON body is sent unchanged through the verified owner session. Mutations require review. Unknown outcomes are retained and are never automatically replayed.', 'muted'), actions, field('Request body (JSON)', body));
     root.append(details);
@@ -108,6 +155,33 @@ ${agentControlsScript}
 
 const settingViews = ${json(PROJECT_SETTING_VIEWS)};
 ${catalogControls}
+function exportMenu() {
+    const menu = text('details', '', 'airk-export');
+    const summary = text('summary', 'Copy or save…');
+    const options = text('div', '', 'airk-export-options');
+    for (const [format, label] of [['json', 'JSON'], ['markdown', 'Markdown']]) {
+        for (const [scope, selection] of [['complete', () => []], ['selected', selectedIds]]) {
+            for (const [type, action] of [['copy', 'Copy'], ['save', 'Save']]) {
+                options.append(button(action + ' ' + scope + ' ' + label, () => {
+                    const selected = selection();
+                    if (scope === 'selected' && !selected.length) return;
+                    vscode.postMessage({ type, selected, ...(format === 'markdown' ? { format } : {}) });
+                    menu.open = false;
+                    summary.focus();
+                }, true));
+            }
+        }
+    }
+    menu.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && menu.open) {
+            event.preventDefault();
+            menu.open = false;
+            summary.focus();
+        }
+    });
+    menu.append(summary, options);
+    return menu;
+}
 function addScreenControls(root) {
     if (state.focusedIndex) {
         const card=text('section','','card');
@@ -120,14 +194,7 @@ function addScreenControls(root) {
         root.append(card);return;
     }
     const actions = text('div', '', 'actions');
-    actions.append(button('Refresh', refresh), button('Copy complete JSON', () => vscode.postMessage({ type: 'copy', selected: [] }), true),
-        button('Save complete JSON', () => vscode.postMessage({ type: 'save', selected: [] }), true),
-        button('Copy selected JSON', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'copy', selected: ids }); }, true),
-        button('Save selected JSON', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'save', selected: ids }); }, true),
-        button('Copy complete Markdown', () => vscode.postMessage({ type: 'copy', selected: [], format: 'markdown' }), true),
-        button('Save complete Markdown', () => vscode.postMessage({ type: 'save', selected: [], format: 'markdown' }), true),
-        button('Copy selected Markdown', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'copy', selected: ids, format: 'markdown' }); }, true),
-        button('Save selected Markdown', () => { const ids = selectedIds(); if (ids.length) vscode.postMessage({ type: 'save', selected: ids, format: 'markdown' }); }, true),
+    actions.append(button('Refresh', refresh), exportMenu(),
         button('Feedback and issue reporting', () => vscode.postMessage({ type: 'feedback' }), true));
     if (state.screen === 'indexes' && state.observations.some(row => row.operation === 'catalog.page')) {
         actions.append(button('Export catalog rows', () => vscode.postMessage({ type: 'export-catalog', selected: selectedIds() }), true));
@@ -135,7 +202,13 @@ function addScreenControls(root) {
     root.append(actions);
     if (state.screen === 'jobs') addJobsControls(root);
     if (state.screen === 'service') {
-        root.append(button('Start AIRK Service', () => vscode.postMessage({ type: 'service-command' }), true));
+        const pending = state.lifecycle?.phase === 'pending';
+        const starting = pending && state.lifecycle.action === 'start';
+        const start = button(starting ? lifecycle.start.pending : lifecycle.start.label,
+            () => vscode.postMessage({ type: 'service-command' }), true);
+        start.disabled = pending;
+        if (starting) start.setAttribute('aria-busy', 'true');
+        root.append(start);
         addServiceRecoveryControls(root);
     }
     if (state.screen === 'indexes') addCatalogControls(root);

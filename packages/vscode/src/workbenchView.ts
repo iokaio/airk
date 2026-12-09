@@ -3,6 +3,8 @@ import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import { AGENT_REQUEST_SCHEMA, agentFactRequest, recordedAgentFactRequest, SESSIONS_ARGV, type AgentFactRead, type AgentFactRequest } from './agentFacts';
 import {NativeMetadataProjectionCache} from './nativeMetadata';
 import * as vscode from 'vscode';
+import { bindAppearance } from './appearance';
+import { appearanceHeader, appearanceStyles } from './appearanceView';
 import * as path from 'node:path';
 import { comparePublication, comparePublicationVector, type PublicationObservation, type PublicationRelation } from './publications';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -32,8 +34,8 @@ export function workbenchHtml(webview:vscode.Webview, extension:vscode.Uri, nonc
     const script=webview.asWebviewUri(vscode.Uri.joinPath(extension,'out','workbenchWebview.js'));
     const style=webview.asWebviewUri(vscode.Uri.joinPath(extension,'out','workbenchWebview.css'));
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
-<title>AIRK Workbench</title><link rel="stylesheet" href="${style}"></head><body><div id="root"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<title>AIRK Workbench</title><link rel="stylesheet" href="${style}">${appearanceStyles(nonce)}</head><body class="airk-surface airk-chat">${appearanceHeader(nonce)}<div id="root"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
 }
 
 /** Host owns sessions, evidence and native transport; webview actions carry opaque handles. */
@@ -165,16 +167,17 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
     }
     resolveWebviewView(view:vscode.WebviewView):void{
         this.view=view;
+        const appearance=bindAppearance(view.webview);
         const visibility=view.onDidChangeVisibility(()=>{
             this.visibilityChanged.fire();
             // Hidden webviews can miss messages; reconcile without replacing the DOM.
-            if(view.visible){this.send();}
+            if(view.visible){appearance.refresh();this.send();}
         });
         this.visibilityChanged.fire();
         view.webview.options={enableScripts:true,enableCommandUris:false,localResourceRoots:[vscode.Uri.joinPath(this.context.extensionUri,'out')]};
         view.webview.html=workbenchHtml(view.webview,this.context.extensionUri,randomBytes(24).toString('base64url'));
-        const received=view.webview.onDidReceiveMessage(raw=>{const message=parseWorkbenchMessage(raw);if(message){void this.message(message).catch(error=>this.fail(error));}else{this.fail(new Error('Workbench request is invalid or exceeds its size limit.'));}});
-        const release=view.onDidDispose(()=>{received.dispose();visibility.dispose();release.dispose();if(this.view===view){this.view=undefined;this.display.clear();this.visibilityChanged.fire();this.stop();this.releaseClient();}});
+        const received=view.webview.onDidReceiveMessage(raw=>{if(appearance.receive(raw))return;const message=parseWorkbenchMessage(raw);if(message){void this.message(message).catch(error=>this.fail(error));}else{this.fail(new Error('Workbench request is invalid or exceeds its size limit.'));}});
+        const release=view.onDidDispose(()=>{appearance.dispose();received.dispose();visibility.dispose();release.dispose();if(this.view===view){this.view=undefined;this.display.clear();this.visibilityChanged.fire();this.stop();this.releaseClient();}});
         void this.refresh().catch(error=>this.fail(error));
     }
     private state():WorkbenchState{

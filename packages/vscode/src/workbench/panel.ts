@@ -2,6 +2,7 @@
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
+import { bindAppearance } from '../appearance';
 import type { AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
 import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
@@ -169,7 +170,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.send();
         });
         if (scopeListener) this.listeners.push(scopeListener);
-        this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
+        const appearance = bindAppearance(panel.webview);
+        this.listeners.push(appearance, panel.onDidChangeViewState(event => {
+            if (event.webviewPanel.visible) appearance.refresh();
+        }), panel.webview.onDidReceiveMessage(raw => { if (appearance.receive(raw)) return; const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
                     this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();

@@ -7,7 +7,7 @@ These scripts capture the four product screenshots that the downloads page, the 
 | --- | --- | --- |
 | `airk-admin-web.png` | Admin in the browser, fixture project overview | Private Edge over CDP from `scripts/integrated-suite/browser-*.mjs` |
 | `airk-workbench-web.png` | Browser Workbench search on the fixture | Same Edge session and the suite's Workbench search helper |
-| `airk-workbench-vscode.png` | Workbench in VS Code with the candidate VSIX | `EditorCase` from `scripts/integrated-suite/extension-window.cjs` |
+| `airk-workbench-vscode.png` | Workbench in VS Code with the candidate VSIX in the default AIRK style | `EditorCase` from `scripts/integrated-suite/extension-window.cjs` |
 | `airk-workbench-console.png` | `airk workbench` console search, 120 columns, dark | The ConPTY, pyte and Pillow driver in `scripts/ui-review` |
 
 ## Inputs and outputs

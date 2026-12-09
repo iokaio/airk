@@ -17,8 +17,11 @@ const operation = 'jobs.retry';
 const input = (body: unknown) => ({ type: 'native', operation, body });
 
 test('the editor retains the original lost retry through Refresh and navigation', { timeout: 5000 }, async () => {
+    const subscription = () => ({ dispose() {} });
     const vscode = {
-        workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => ({ globalValue: true }) }) },
+        workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => ({ globalValue: true }) }),
+            onDidChangeConfiguration: subscription },
+        Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
         window: { showWarningMessage: async () => 'Run exact request' },
     };
     const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
@@ -75,7 +78,7 @@ test('the editor retains the original lost retry through Refresh and navigation'
             }
             return true;
         },
-        onDidReceiveMessage: (handler: (message: unknown) => void) => { receive = handler; },
+        onDidReceiveMessage: (handler: (message: unknown) => void) => { receive = handler; return subscription(); },
     };
     const send = (message: unknown, predicate: (value: ManagementState) => boolean) => new Promise<ManagementState>(resolve => {
         waiting = { predicate, resolve };
@@ -88,7 +91,7 @@ test('the editor retains the original lost retry through Refresh and navigation'
         value.screen === screen && !value.busy && value.observations[0]?.id !== previous && value.observations.length > 0;
 
     try {
-        controller.resolveWebviewView({ webview } as unknown as WebviewView);
+        controller.resolveWebviewView({ webview, onDidChangeVisibility: subscription, onDidDispose: subscription } as unknown as WebviewView);
         await send({ type: 'screen', screen: 'jobs' }, onRead('jobs', ''));
         const busy = await send({ type: 'native', operation: 'jobs.get', body: { job: { id: job } } },
             value => value.observations.some(row => row.operation === 'jobs.get'));

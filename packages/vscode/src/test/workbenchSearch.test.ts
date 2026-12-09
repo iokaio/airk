@@ -118,7 +118,7 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     const panels: any[] = [];
     const workspaceRoot = path.resolve('/workspace');
     const panel = () => ({ webview: { html: '', postMessage: async (value: unknown) => { posted.push(structuredClone(value)); return true; }, onDidReceiveMessage: (listener: (value: unknown) => void) => { receive = listener; return new Disposable(); } },
-        onDidDispose: (listener: () => void) => { disposePanel = listener; return new Disposable(); }, reveal: () => {}, dispose: () => {} });
+        onDidDispose: (listener: () => void) => { disposePanel = listener; return new Disposable(); }, onDidChangeViewState: () => new Disposable(), reveal: () => {}, dispose: () => {} });
     const uri = (fsPath: string) => ({ fsPath, scheme: 'file', toString: () => 'file:' + fsPath.replaceAll('\\', '/') });
     const stub = {
         FileType: { Directory: 2, SymbolicLink: 64 },
@@ -128,7 +128,7 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
         window: { activeTextEditor: { selection: {}, document: { getText: () => 'settlement date' } },
             createWebviewPanel: () => { const value = panel(); panels.push(value); return value; },
             showTextDocument: async (target: any, options: any) => { posted.push({ opened: target, options }); return { document: { uri: target } }; } },
-        workspace: { isTrusted: true, workspaceFolders: [{ uri: uri(workspaceRoot), name: 'workspace' }], fs: { readDirectory: async () => [['contracts', 2], ['exporter', 2], ['importer', 2], ['payments', 2]] }, textDocuments: [{ uri: uri('/workspace/exporter/src/csv.rs'), isDirty: true }] },
+        workspace: { isTrusted: true, onDidChangeConfiguration: () => new Disposable(), workspaceFolders: [{ uri: uri(workspaceRoot), name: 'workspace' }], fs: { readDirectory: async () => [['contracts', 2], ['exporter', 2], ['importer', 2], ['payments', 2]] }, textDocuments: [{ uri: uri('/workspace/exporter/src/csv.rs'), isDirty: true }] },
         commands: { registerCommand: (name: string, action: (...args: any[]) => any) => { commands.set(name, action); return new Disposable(); },
             executeCommand: async (name: string, ...args: any[]) => { posted.push({ command: name, args }); } },
     };

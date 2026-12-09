@@ -182,9 +182,8 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /Skip to management screen/);
     assert.match(html, /@media \(forced-colors: active\)/);
     assert.match(html, /aria-live="polite"/);
-    assert.match(html, /Copy complete JSON/);
-    assert.match(html, /Save selected JSON/);
-    assert.match(html, /Save selected Markdown/);
+    assert.match(html, /Copy or save…/);
+    assert.match(html, /aria-label="AIRK appearance"/);
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);
@@ -194,7 +193,9 @@ test('management HTML is an accessible, self-contained IDE view', () => {
 });
 
 test('Management applies the confirmed narrowing, clear and external WindowScope change to the choices it sends to the webview', async () => {
-    const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined }) },
+    const subscription = () => ({ dispose() {} });
+    const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined }),
+        onDidChangeConfiguration: subscription }, Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
         window: { showErrorMessage: (message: string) => assert.fail(message) } };
     const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
     const original = moduleLoader._load;
@@ -230,7 +231,8 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
         { windowScope: scope } as unknown as import('../airkctl/features/explorerHost').AirkctlExplorerHost,
         { state: { kind: 'ready' }, session: { json: async () => ({ schema: 1, entries: [] }) } } as unknown as import('../airkctl').Airkctl,
         async () => {});
-    controller.resolveWebviewView({ webview: { onDidReceiveMessage() {}, postMessage: (message: { state: ManagementState }) => panelStates.push(message.state) } } as unknown as import('vscode').WebviewView);
+    controller.resolveWebviewView({ webview: { onDidReceiveMessage: subscription, postMessage: (message: { state: ManagementState }) => panelStates.push(message.state) },
+        onDidChangeVisibility: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewView);
     const receive = (message: NonNullable<ReturnType<typeof parseManagementMessage>>) =>
         (controller as unknown as { receive: (value: typeof message) => Promise<void> }).receive(message);
     const checked = () => panelStates.at(-1)?.workspaceChoices.filter(choice => choice.selected).map(choice => choice.id);

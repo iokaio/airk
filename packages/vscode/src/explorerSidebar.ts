@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
+import { bindAppearance } from './appearance';
+import { appearanceHeader, appearanceStyles } from './appearanceView';
 import type { ExplorerViewState } from './explorerContracts';
 import { headline } from './explorerStatus';
 import { SERVICE_DASHBOARD_STYLE, serviceDashboardBody } from './serviceDashboard';
@@ -63,8 +65,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px}dt{color:var(--vscod
 form{display:flex;flex-direction:column;gap:6px;margin:12px 0}input{padding:6px;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,transparent)}
 button{font:inherit;padding:6px 10px;color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;cursor:pointer}
 button.primary{width:100%}button:focus-visible,input:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}</style>
-</head><body><main id="content">${opening ? '<p role="status">Opening AIRK Workbench…</p>' : sidebarContent(state, folders)}</main>
-<script nonce="${nonce}">const vscode=acquireVsCodeApi();
+${appearanceStyles(nonce)}</head><body class="airk-surface airk-simple">${appearanceHeader(nonce)}<main id="content">${opening ? '<p role="status">Opening AIRK Workbench…</p>' : sidebarContent(state, folders)}</main>
+<script nonce="${nonce}">const vscode=acquireVsCodeApi();initializeAirkAppearance(vscode);
 document.addEventListener('click',event=>{const button=event.target.closest('button[data-action="open"]');if(button)vscode.postMessage({type:'sidebar',action:'open'});});
 document.addEventListener('submit',event=>{event.preventDefault();const input=document.getElementById('query');if(input&&input.value.trim())vscode.postMessage({type:'sidebar',action:'search',query:input.value});});
 window.addEventListener('message',event=>{const value=event.data;if(value&&value.type==='render'&&typeof value.html==='string'){const query=document.getElementById('query');const kept=query?query.value:'';document.getElementById('content').innerHTML=value.html;const next=document.getElementById('query');if(next)next.value=kept;}});</script>
@@ -100,13 +102,16 @@ export class ExplorerSidebar implements vscode.WebviewViewProvider, vscode.Dispo
         const owned: vscode.Disposable[] = [];
         const release = () => { for (const listener of owned.splice(0)) { listener.dispose(); this.listeners.splice(this.listeners.indexOf(listener) >>> 0, 1); } };
         const own = (listener: vscode.Disposable) => { owned.push(listener); this.listeners.push(listener); };
+        const appearance = bindAppearance(view.webview);
+        own(appearance);
         own(view.webview.onDidReceiveMessage(value => {
+            if (appearance.receive(value)) return;
             const message = sidebarMessage(value);
             if (message?.action === 'open') { void this.launch(view); }
             else if (message?.action === 'search') { this.options.search(message.query); }
         }));
         own(view.onDidDispose(() => { if (this.view === view) { this.view = undefined; } release(); }));
-        own(view.onDidChangeVisibility(() => { if (view.visible) { void this.launch(view); } }));
+        own(view.onDidChangeVisibility(() => { if (view.visible) { appearance.refresh(); void this.launch(view); } }));
         void this.options.attach(state => this.update(state)).then(listener => { if (this.view === view) { own(listener); } else { listener.dispose(); } }).catch(() => { /* Opening reports the failure; setup remains available without a snapshot. */ });
         if (view.visible) { void this.launch(view); }
     }

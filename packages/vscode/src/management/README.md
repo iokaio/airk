@@ -2,6 +2,11 @@
 
 `src/management` owns the IDE-native AIRK management view. It calls the verified `airk` window session and the private native Admin owner directly; it does not fetch or render service-owned UI.
 
+The header shares the VS Code `airk.appearance` setting with the Workbench
+editor, compact Workbench, dashboard and Help. The Management shell uses
+the shared Workbench styles. **Copy or save…** sends the existing export
+requests for the complete data or a selection.
+
 The preserved browser/Explorer implementations remain in place. This view deliberately retains complete request and output envelopes, with explicit readiness, coverage, continuation, truncation, error and retry observations. Native mutations keep their original preparation and never gain a renderer retry authority.
 
 The Local scoring screen reads the verified standalone CLI through the native

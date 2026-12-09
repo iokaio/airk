@@ -40,6 +40,10 @@ How a turn works:
 - Turns are recorded in outline form by default, or in full text if you choose. Records keep the 90-day default, or you can choose **Keep until I remove it** (decisions 6 and 7).
 - Saved records include recommendations, holds, decisions and accepted wording, saved search queries and reusable read plans (decisions 37 and 57). **Accept this case** links a witnessed local run of your build (decisions 59 and 60). See the case witness limits under Known issues.
 
+### Shared appearance in VS Code
+
+Workbench, Management and Workbench Help share a **Themed** switch in the upper-right header. AIRK style is the default. Turn **Themed** off to use your VS Code theme across open AIRK webviews. High-contrast themes always use VS Code colors. In Management, **Copy or save…** contains the complete and selected JSON and Markdown exports. Service controls show when an action is running, refresh the service status when it settles, and display the outcome or refusal. Browser Admin refreshes after Stop or Stop for restart.
+
 ### Per-turn AIRK tools for Workbench agents
 
 Each agent CLI that Workbench starts for a turn gets its own private AIRK MCP connection (decision 78). The connection:
