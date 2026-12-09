@@ -100,6 +100,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   }, [props.route.space]);
 
   function navigate(item: Destination) {
+    if (item === 'Indexes' && project) {
+      chooseIndex();
+      return;
+    }
     const href = projectDestinationPath(route.space, item);
     const [path] = href.split('#');
     const next = parseBrowserPath(path);

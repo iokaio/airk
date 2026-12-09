@@ -19,7 +19,7 @@ export const projectManagementPages: Partial<Record<ManageView, { title: string;
 
 export function projectDestinationPath(space: string, item: Destination): string {
   switch (item) {
-    case 'Indexes': return PICKER;
+    case 'Indexes': return PICKER; // Link fallback for the in-page Index Library action.
     case 'Local model': return browserPath({ space, area: 'workbench', view: 'search' }) + LOCAL_SCORING_ANCHOR;
     case 'Service': return browserPath({ space: 'service', area: 'manage', view: 'service' });
     case 'Jobs and logs': return browserPath({ space, area: 'manage', view: 'logs' });

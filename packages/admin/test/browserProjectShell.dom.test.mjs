@@ -98,6 +98,32 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
     }
   });
 
+test('the Indexes sidebar link opens the in-page Index Library from project management and Workbench',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const fixture = await projectShellFixture(files);
+    let browser;
+    try {
+      browser = await browserHarness();
+      for (const route of ['workbench/search', 'manage/overview']) {
+        const url = projectBase + '/' + route;
+        await browser.call('Page.navigate', { url: fixture.origin + url });
+        await browser.observed('document.querySelector(".wk-breadcrumb strong")?.textContent === ' + JSON.stringify(projectName));
+        const indexes = `[...document.querySelectorAll('.wk-rail a')].find(link => link.textContent === 'Indexes')`;
+        assert.equal(await browser.evaluate(indexes + '.getAttribute("href")'), picker);
+        await browser.evaluate(indexes + '.click()');
+        const library = `document.querySelector('.wk-main [aria-label="Index setup"] [aria-label="Index library views"]')`;
+        await browser.observed('location.pathname !== ' + JSON.stringify(url) + ' || !!(' + library + ')');
+        assert.equal(await browser.evaluate('location.pathname'), url, route);
+        assert.ok(await browser.evaluate('!!(' + library + ')'), route);
+        await browser.evaluate('document.querySelector("[data-help-action=return-to-project]").click()');
+        await browser.observed(`!document.querySelector('.wk-main [aria-label="Index setup"]')`);
+        assert.equal(await browser.evaluate('location.pathname'), url, route);
+      }
+    } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
 test('every installation-wide Admin page uses the Management shell',
   { skip: !browserAvailable, timeout: 60_000 }, async () => {
     const views = ['overview', 'index-library', 'activity', 'agents', 'agent-settings', 'storage', 'recovery',

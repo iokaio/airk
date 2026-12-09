@@ -11733,3 +11733,25 @@ before native compilation and 539,838,758,912 at custody verification. The
 shell execution policy rejected recursive deletion of the 5,086,717,179-byte
 isolated Cargo target. Its writers have exited and the target remains available
 in the worker worktree.
+
+
+#### Indexes sidebar review follow-up, 9 December 2026
+
+Grok found that the Indexes sidebar link opened the installation-wide picker
+from project management. A plain click now opens the same in-page Index
+Library as Workbench. The picker remains the anchor destination for opening
+the link separately or before the project loads.
+
+The Edge regression reproduced the old navigation from Project overview.
+It now checks the Index Library panel, the original URL and Return to project
+from both Project overview and Workbench Search. Admin passed 301 tests with
+two private I3 captures skipped. Shared UI passed 258 with one live Help check
+skipped. The integrated browser harness passed all 25 checks with fixtures
+enabled. The regenerated Admin bundle, including `app.283ae7ba.js`, passed
+freshness. Repository and whitespace checks ran before the follow-up commit.
+Receipts are under `temp/browser-shell/` with the `indexes-` prefix.
+
+The verified same-user shell removed the idle
+`temp/browser-shell/cargo-target/` after checking that its writers had exited.
+Free space on C: increased from 540,327,206,912 to 545,139,777,536 bytes.
+The native timing and test receipts remain in the worktree.
