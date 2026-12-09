@@ -11161,24 +11161,29 @@ isolated native fixtures. Receipts are in `temp/registry-wal/`.
 The initial focused Store run passed all five selected cases. The first
 full landing run, 5647f1ec-fdca-4155-9668-87a644df1033, passed 6,115 of
 6,118 tests with 97 skipped and zero retries. All six WAL cases and the
-native retirement-and-restart case passed. The new paging test correctly
-refused its fixture's overlapping source and control paths. The reviewed
-activation fixture's exclusive writer let the WAL baseline read through,
-then its RequestEpoch writer hit contention while pruning receipts. The
-fixtures now use disjoint roots and a real stale-instance I1 refusal,
-respectively. The separate Workbench settings parity case received an
-unexpected EOF during the chunk size line for disabled Related Code,
-JSON-RPC request 27. Its cause is unproven.
+native retirement-and-restart case passed. The three failures were:
+
+- `metadata_purge_pages_events_and_publishes_only_after_last_page` refused
+  overlapping source and control paths. The fixture now uses disjoint roots.
+- `reviewed_activation_stops_its_private_runtime_on_early_return` received
+  `invalid_registry_request` at RequestEpoch. The fixture's exclusive writer
+  allowed the WAL baseline read through, then receipt pruning needed a write
+  and hit contention. The fixture now uses a real stale-instance I1 refusal.
+- `workbench_tools_require_their_own_settings_across_cli_session_and_mcp`
+  received a short MCP response body for disabled Related Code, JSON-RPC
+  request 27. The HTTP reader reported unexpected EOF during the chunk-size
+  line. The short body remains unexplained.
 
 The second full landing run, bbb7423d-2b46-4ab4-ba69-e10028864f6d,
 passed 6,117 of 6,118 tests with 97 skipped and zero retries. It passed
 all 109 combined reads, including the earlier MCP case, and the corrected
-activation teardown. The only failure was in the new paging fixture,
-which had also assumed that its manually inserted sibling event was
-the only event. Registration records a sibling event of its own. The
-fixture now compares the entire retained sibling event list across
-purge through the Store's event reader. The production inputs stayed
-the same across the two full runs and the final fixture correction.
+activation teardown. The only failure was
+`metadata_purge_pages_events_and_publishes_only_after_last_page`. It
+expected one retained sibling event and found two. Registration records
+an event in addition to the one the fixture inserted. The fixture now
+compares the full sibling event list across purge through the Store's
+event reader. The production inputs stayed the same across the two full
+runs and the final fixture correction.
 
 The corrected Store registry selection e118bffc-cf76-4942-856d-4cddb0ca4371
 passed 375 tests with 444 filtered out and zero retries, including all six
@@ -11194,3 +11199,17 @@ portable export and import, relocation, clean-break, and keep-data and
 purge uninstall. The split setup owner still needs stopped-checkpoint
 verification before keeping or purging the file set, with native and
 installer roster coverage. Linux and macOS need their own CI evidence.
+
+### 9 December 2026 · Registry writer timing coverage
+
+`RegistryWrite` covers selected catalog changes and fences, registry job
+recovery, watch ingestion, paged purge and maintenance. The scope is the
+instrumented writer path through the service management actor. The remaining
+unlabelled direct immediate transactions include background policy and
+automatic audit, catalog Genesis and activation, catalog policy, grant
+removal and source change, cleanup and unregistration, inspection, job
+transitions, lifecycle, owner sessions, progress, provider drains (including
+shared resources), legacy relocation, project retirement admission and
+runtime contract promotion. Registry bootstrap and writes outside the
+management actor also lack actor-ring coverage. Treat a missing timing row
+as inconclusive when attributing lock contention.
