@@ -2,10 +2,9 @@
 """Capture the four product screenshots from an installed AIRK. See README.md.
 
 The run creates a disposable index of the fictional payout fixture from the
-integrated suite, captures Admin and Workbench in the browser, Workbench in
-VS Code and the Workbench console, then retires the fixture. A screenshot is
-written only when its visible text contains no other catalog entry and no
-private profile path.
+integrated suite, captures Workbench in the browser, VS Code and the console,
+then retires the fixture. The Admin overview uses the sealed Admin bundle with
+fictional project data. Each capture checks visible text before writing.
 """
 import argparse
 import hashlib
@@ -125,6 +124,7 @@ def main():
                                    "profile": str(directory / "edge-profile")}), encoding="utf-8")
         (directory / "edge-profile").mkdir()
         steps = [
+            (["node", str(HERE / "capture-project-pages.mjs"), str(staging), "--overview-only"], "admin", 60),
             (["node", str(HERE / "capture-web.mjs"), str(web)], "web", 300),
             (["node", str(HERE / "capture-vscode.cjs"), str(directory / "vscode-input.json")], "vscode", 420),
             ([sys.executable, "-B", str(HERE / "capture-console.py"), str(args.airk.resolve()), str(fixture.fixture),

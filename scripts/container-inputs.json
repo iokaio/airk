@@ -332,6 +332,7 @@
     "packages/admin/src/AgentTrailSessions.tsx",
     "packages/admin/src/BrowserComposer.tsx",
     "packages/admin/src/BrowserFeedback.tsx",
+    "packages/admin/src/browserProjectNavigation.ts",
     "packages/admin/src/BrowserProjectPage.tsx",
     "packages/admin/src/BrowserProjects.tsx",
     "packages/admin/src/browserProjectTree.ts",

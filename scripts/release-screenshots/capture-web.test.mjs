@@ -19,7 +19,7 @@ const proof = 'a'.repeat(64);
 const entry = origin + '/admin/enter?l=' + proof;
 const assets = new URL('../../crates/airk-cli/admin-assets/',import.meta.url);
 
-test('release web capture waits for the delivered project region and captures both PNGs', {
+test('release web capture waits for the delivered project region before capturing Workbench', {
   skip: process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root',
   timeout: 75_000,
 }, async () => {
@@ -95,7 +95,7 @@ test('release web capture waits for the delivered project region and captures bo
     } finally { release.resolve(); }
     await capture;
 
-    assert.deepEqual((await readdir(staging)).sort(),['airk-admin-web.png','airk-workbench-web.png']);
+    assert.deepEqual((await readdir(staging)).sort(),['airk-workbench-web.png']);
     for (const file of await readdir(staging)) {
       const png = await readFile(join(staging,file));
       assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');

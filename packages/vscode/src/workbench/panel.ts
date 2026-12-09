@@ -72,6 +72,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return {scope_identity:summary.scopeIdentity,window_scope_selection:selection};
         },
         names: () => this.deps.host.windowScope.searchScopeChoices(),
+        projectName: id => this.deps.host.windowScope.projectDisplayName(id),
         transport: selection => new AirkctlToolSession(this.deps.session,{window:true,requireWindowScope:selection},{
             windowReadScope:()=>this.deps.host.windowScope.retryScope(), windowReadFailed:code=>this.deps.host.windowScope.refused(code),
         }),

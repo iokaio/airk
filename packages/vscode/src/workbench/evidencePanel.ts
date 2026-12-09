@@ -161,7 +161,8 @@ export class WindowProjectTree {
     private readonly sourcePages = new Map<string, EvidenceInput[]>();
     constructor(private readonly deps: {
         scope(): Binding | undefined;
-        names(): { projects: EvidenceInput[]; indexes: EvidenceInput[]; revision?: number } | undefined;
+        names(): { projects: EvidenceInput[]; indexes: EvidenceInput[]; namespace?: string; revision?: number } | undefined;
+        projectName?(id: string): Promise<string | undefined>;
         transport(selection: Binding['window_scope_selection']): AirkctlToolSession;
         changed(): void;
     }) {}
@@ -185,8 +186,9 @@ export class WindowProjectTree {
             const choices = this.deps.names();
             const selected = binding.window_scope_selection;
             for (const project of selected.project_ids) {
-                const row = choices?.revision === selected.expected_catalog_revision && choices.projects.find(p=>p.id===project);
-                const node: TreeNode = {kind:'project', id:treeId(), label: row && typeof row.name==='string' ? row.name : project};
+                const row = choices?.namespace === selected.namespace && choices.revision === selected.expected_catalog_revision
+                    ? choices.projects.find(p => p.id === project) : undefined;
+                const node: TreeNode = {kind:'project', id:treeId(), label: row && typeof row.name==='string' && row.name ? row.name : project};
                 this.entries.set(node.id,{node,project});
                 this.projects.push(node);
             }
@@ -270,6 +272,18 @@ export class WindowProjectTree {
         const state = this.snapshot();
         if (!state || this.overview === state.binding) return;
         this.overview = state.binding;
+        const projectName = this.deps.projectName;
+        if (projectName) {
+            await Promise.allSettled(state.nodes.map(async node => {
+                const branch = this.entries.get(node.id);
+                if (!branch || node.label !== branch.project) return;
+                const name = await projectName(branch.project);
+                if (name && this.snapshot()?.binding === state.binding && this.entries.get(node.id) === branch) {
+                    node.label = name;
+                    this.deps.changed();
+                }
+            }));
+        }
         let indexes = 0;
         for (const project of state.nodes.slice(0,8)) {
             if (this.binding !== state.binding) return;

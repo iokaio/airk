@@ -356,6 +356,7 @@ COPY packages/admin/src/AgentRecovery.tsx ./packages/admin/src/AgentRecovery.tsx
 COPY packages/admin/src/AgentTrailSessions.tsx ./packages/admin/src/AgentTrailSessions.tsx
 COPY packages/admin/src/BrowserComposer.tsx ./packages/admin/src/BrowserComposer.tsx
 COPY packages/admin/src/BrowserFeedback.tsx ./packages/admin/src/BrowserFeedback.tsx
+COPY packages/admin/src/browserProjectNavigation.ts ./packages/admin/src/browserProjectNavigation.ts
 COPY packages/admin/src/BrowserProjectPage.tsx ./packages/admin/src/BrowserProjectPage.tsx
 COPY packages/admin/src/BrowserProjects.tsx ./packages/admin/src/BrowserProjects.tsx
 COPY packages/admin/src/browserProjectTree.ts ./packages/admin/src/browserProjectTree.ts

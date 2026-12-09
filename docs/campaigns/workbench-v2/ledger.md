@@ -11675,3 +11675,61 @@ including the bundled Admin overview and the typed failure with
 retained evidence. The release and downloads Python suites passed 62
 tests. Repository and whitespace checks passed. Validation receipts are
 under `temp/release-screenshots-web/`.
+
+#### Project browser shell and VS Code project labels, 9 December 2026
+
+Project overview, Agent sessions, Logs, Policy settings, and Help and feedback
+now use the Workbench sidebar, breadcrumb, project picker and cards. Search,
+Records and Agent chat continue to use the same shell. The browser regression
+loads the production entry point, checks active destinations and the picker,
+exercises same-project navigation and browser Back, then compares the project
+log request and the rendered result. Existing route, content, export and parity
+assertions remain in their owning tests. VS Code obtains missing project
+display names through the existing catalog detail handler, bound to the
+admitted project, namespace and revision. Its engine requests and exports keep
+the native project IDs.
+
+| Browser route family | Pages observed | Shell |
+| --- | --- | --- |
+| Project management | Overview, Agent sessions, Logs, Policy settings, Help and feedback | Shared Workbench shell |
+| Project Workbench | Search, Records, Agent chat, plus both record-specific bookmarks | Shared Workbench shell |
+| Project compatibility bookmarks | Index library, Activity, Storage, Recovery, Service, Usage, Search | Shared Workbench shell, with each existing destination or installation-wide link |
+| Installation-wide Admin | Overview, Index library, Activity, Agents, Agent settings, Storage, Recovery, Service, Logs, Usage, Search, Help, Records, Local scoring | Themed Management shell |
+| Entry and unavailable states | Installation entry and invalid-route picker gate in source, missing-project recovery exercised in Edge | Standalone entry gates and shared project recovery shell |
+
+The private sets contain 15 PNGs each under `temp/browser-shell/before/` and
+`temp/browser-shell/after/`. Both used the same fictional project and
+`C:\Users\demo\payout` fixture root in isolated Edge at 1440 by 1000.
+The baseline used the verified bundle from `d54af98a4`. The updated bundle
+contains `app.3ece5a14.js` and `app.6c749429.css`. The release candidate
+`site/screenshots/airk-admin-web.png` is the project overview, SHA-256
+`eccc2c22648b4e6126f23cc58d62f9a4f0ab2795f09e00c090bad6a3c227f78e`.
+The capture guard checks rendered text and visible form values. The fixture
+capture uses the sealed frontend over loopback with fictional replies. The
+three installed Workbench images and installed release qualification remain
+with the release gate.
+
+| Windows validation | Result |
+| --- | --- |
+| Admin browser and transport suite | 300 passed, two private I3 capture cases skipped |
+| Shared UI and browser harness | 258 passed, one live Help probe skipped |
+| Compiled VS Code suite | 1,153 passed, two native fixture cases skipped |
+| Integrated browser harness with fixtures enabled | 25 passed |
+| Editor UI driver and release screenshot guard | 41 and two passed, respectively |
+| Python script discovery | 1,836 collected, 1,806 passed, 29 skipped and one container input test failed. Admitting the new source in the exact container input roster fixed it. The affected container rerun passed 32 with one symlink case skipped. |
+| Sealed Admin and native embed | Admin build and freshness passed. Three selected `airk-https` tests passed, 148 filtered out. |
+| Repository and Help | Repository checks, whitespace and version 1.8.219 synchronization passed. Help verified 361 mappings with four recorded pending. |
+
+Windows execution, active Explorer and the default owner were verified as
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable in the worker session. The fixture tests used local
+tools and a private browser profile. The final native test command was
+`cargo nextest run --profile ci -p airk-https --lib --locked --offline --timings --jobs 8 -E 'test(every_manifest_entry_matches_its_embedded_bytes) | test(static_routes_require_a_local_credential_and_carry_the_contract_headers) | test(service_records_and_scoring_bookmarks_observe_the_owner_and_origin_fences)'`
+with incremental compilation enabled under `temp/browser-shell/cargo-target`.
+The final asset rebuild and test command took 9.76 seconds. The Nextest run
+ID was `e2be34bb-4acf-4ba0-b94f-eaa1f5f9ed49`. The timing, TAP and Python
+receipts are under `temp/browser-shell/`. C: had 544,282,427,392 free bytes
+before native compilation and 539,838,758,912 at custody verification. The
+shell execution policy rejected recursive deletion of the 5,086,717,179-byte
+isolated Cargo target. Its writers have exited and the target remains available
+in the worker worktree.

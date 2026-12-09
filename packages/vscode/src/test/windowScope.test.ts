@@ -56,6 +56,29 @@ function memento(initial: Record<string, unknown> = {}) {
 const ready = () => ['session/2', 'tools/1', 'window-scope/1'];
 const base = () => ({ command: '/install/airk', installDir: '/install', root: '/src/demo' });
 
+test('automatic workspace grants resolve the admitted project name through canonical catalog detail', async () => {
+    const s = session(() => 7);
+    const selection = { namespace, expected_catalog_revision: 7, project_ids: [prj(1)], index_ids: [idx(1)] };
+    const detail = { namespace, revision: 7, item: project(1) };
+    let result = { status: 'catalog_detail', detail };
+    const calls: unknown[] = [];
+    const scope = new WindowScope({ ...s.fake, async control(method) { calls.push(method); return result; } },
+        ready, memento(), base, undefined, {
+            createSet: async () => { throw Error('Unexpected mutation'); },
+            resolveFolder: async () => ({ selection, index: { id: idx(1), name: 'Export index', root: '/src/demo' } }),
+        });
+    await scope.ensureDefault('/src/demo');
+    assert.deepEqual(s.selects, [selection]);
+    assert.equal(await scope.projectDisplayName(prj(2)), undefined);
+    assert.equal(await scope.projectDisplayName(prj(1)), 'Set 1');
+    assert.deepEqual(calls, [{ catalog_detail: { entity: { kind: 'project', id: prj(1) }, expected_catalog_revision: 7 } }]);
+    result = { status: 'catalog_detail', detail: { ...detail, namespace: 'ef'.repeat(16) } };
+    await assert.rejects(scope.projectDisplayName(prj(1)), { code: 'scoped_read_unavailable' });
+    result = { status: 'catalog_detail', detail: { ...detail, item: { ...detail.item, value: { ...detail.item.value, name: '' } } } };
+    assert.equal(await scope.projectDisplayName(prj(1)), undefined);
+    assert.deepEqual(scope.managementSelection(), selection);
+});
+
 test('scope choices page both kinds at one catalog revision and continue the index page at that revision', async () => {
     const s = session(() => 7), scope = new WindowScope(s.fake, ready, memento(), base);
     const choices = await scope.readSearchScope();

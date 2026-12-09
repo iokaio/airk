@@ -283,7 +283,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     status:<span>Native CLI permissions · {turn?(turn.recording_address?'Recorded activity':'Recording unavailable')+' · '+turnState(turn): 'Recording starts with Send · No turn recorded'}</span>});
   const reviewScreen=review && project && <div class="wk-review-work" hidden={!activeReview}>
     {projects.length>1 && <label>Project <select value={project.id} onChange={event=>{selectProject(event.currentTarget.value);setCaseActivity(undefined);}}>
-      {projects.map(row=><option value={row.id}>{row.name}</option>)}</select></label>}
+      {projects.map(row=><option value={row.id}>{row.name || row.id}</option>)}</select></label>}
     <EditorReview key={project.binding+project.id+review.page+(review.page==='editorial'||review.page==='run'?review.flow:'')} view={review}
       project={project} items={items} report={report || undefined} send={message=>send({...message})} search={()=>go('Search')}
       owner={setReviewOwner} activity={setCaseActivity} next={()=>{if(review.page==='editorial')openReview({...review,step:'decision'});}}

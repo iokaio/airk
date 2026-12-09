@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const { workbenchHtml } = require('../../out/workbench/webview.js');
 const { managementHtml } = require('../../out/management/webview.js');
 const { initialState } = require('../../out/workbench/model.js');
+const { WindowProjectTree } = require('../../out/workbench/evidencePanel.js');
 
 test('management Jobs and Service render a retained exit even without a PID',
   { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async () => {
@@ -47,6 +48,35 @@ async function loadShell(browser) {
   const { frameTree } = await browser.call('Page.getFrameTree');
   await browser.call('Page.setDocumentContent',{frameId:frameTree.frame.id,html});
 }
+
+test('the VS Code breadcrumb and active project show the admitted display name once it arrives',
+  { skip: !browserAvailable }, async () => {
+    const browser = await browserHarness();
+    try {
+      await loadShell(browser);
+      const initial = initialState();
+      const tree = new WindowProjectTree({
+        scope: () => ({ scope_identity: '01'.repeat(32), window_scope_selection: {
+          namespace: '02'.repeat(16), expected_catalog_revision: 7, project_ids: [project], index_ids: [],
+        } }),
+        names: () => undefined,
+        async projectName(id) { assert.equal(id, project); return 'Payout demo'; },
+        transport: () => ({ async request() { throw Error('Fixture contains no index details'); }, close() {} }),
+        changed() {},
+      });
+      const present = () => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+        JSON.stringify({type:'state',state:{...initial,tree:tree.forDisplay(initial)}}) + '})); true');
+      const breadcrumb = 'document.querySelector(".wk-breadcrumb strong")?.textContent';
+      await present();
+      await browser.observed(breadcrumb + '===' + JSON.stringify(project));
+      await tree.prepareOverview();
+      await present();
+      await browser.observed(breadcrumb + '==="Payout demo"');
+      assert.equal(await browser.evaluate('document.querySelector(".wk-project-tree > strong").textContent'), 'Payout demo');
+      assert.equal(tree.reviewProjects()[0].id, project);
+      assert.equal(tree.reviewProjects()[0].name, 'Payout demo');
+    } finally { await browser.close(); }
+  });
 
 test('the shipped editor shell visibly discloses the frozen turn, blocked previews and project cutoffs',
   { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async () => {

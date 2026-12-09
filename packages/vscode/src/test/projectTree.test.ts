@@ -32,7 +32,7 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
         index_ids:[index],project_ids:[project]});
     const tree=new WindowProjectTree({
         scope:()=>({scope_identity:identity,window_scope_selection:{namespace:'neutral',index_ids:[index],project_ids:[project],expected_catalog_revision:revision}}),
-        names:()=>({revision,projects:[{id:project,name:'Project'}],indexes:[]}),changed() {},
+        names:()=>({namespace:'neutral',revision,projects:[{id:project,name:'Project'}],indexes:[]}),changed() {},
         transport:()=>({close(){},async request(_method:string, params:{name:string;arguments:Record<string,any>}){
             requests++;
             if(params.name==='airk_parse'){

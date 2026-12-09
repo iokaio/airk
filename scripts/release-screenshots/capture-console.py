@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+from visible_text import assert_public_text
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ui-review"))
 import win32con  # noqa: E402
 from console import key, wait_for  # noqa: E402
@@ -15,12 +17,6 @@ from console_theme import capture_width  # noqa: E402
 
 WIDTH = 120
 NAME = "airk-workbench-console.png"
-
-
-def guard(frame, forbidden):
-    visible = frame.casefold()
-    if any(value.casefold() in visible for value in forbidden):
-        raise AssertionError("The console shows another catalog entry or a private path; it was not captured")
 
 
 def observe(client, source, directory, project_id, index_id, query, forbidden_file):
@@ -43,7 +39,7 @@ def observe(client, source, directory, project_id, index_id, query, forbidden_fi
         view = run.command("/search " + query, "Indexed passages")
         if "payout_export.py" not in view:
             raise AssertionError("The console search did not show the fixture result")
-        guard(view, forbidden)
+        assert_public_text(view, forbidden, 'Workbench console')
         save(view, WIDTH, directory, "workbench")
     finally:
         if child.poll() is None:

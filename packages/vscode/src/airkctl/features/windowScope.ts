@@ -374,14 +374,25 @@ export class WindowScope {
         return this.openCatalogDetail({ kind: 'membership', index_id: catalogId(indexId, 'idx_'),
             project_id: catalogId(projectId, 'prj_') }, revision);
     }
-    private async openCatalogDetail(entity: { kind: 'index' | 'source'; id: string } |
-        { kind: 'membership'; index_id: string; project_id: string }, revision: unknown): Promise<CatalogObject> {
+    /** Display metadata for a project already admitted by the current window grant. */
+    async projectDisplayName(id: string): Promise<string | undefined> {
+        const project = catalogId(id, 'prj_'), selection = this.managementSelection();
+        if (!selection?.project_ids.includes(project)) return;
+        const identity = this.identity(), choices = this.choices;
+        const cached = choices?.namespace === selection.namespace && choices.revision === selection.expected_catalog_revision
+            ? choices.projects.find(value => value.id === project) : undefined;
+        const row = cached ?? await this.openCatalogDetail({ kind: 'project', id: project }, selection.expected_catalog_revision, selection.namespace);
+        if (identity === this.identity() && this.managementSelection() && typeof row?.name === 'string' && row.name) return row.name;
+    }
+    private async openCatalogDetail(entity: { kind: 'index' | 'source' | 'project'; id: string } |
+        { kind: 'membership'; index_id: string; project_id: string }, revision: unknown, namespace?: string): Promise<CatalogObject> {
         const expected = catalogRevision(revision);
         const answer = await this.session.control({ catalog_detail: { entity, expected_catalog_revision: expected } });
         const detail = catalogObject(answer.detail), item = catalogObject(detail.item), value = catalogObject(item.value);
         const matches = 'id' in entity ? value.id === entity.id
             : value.index_id === entity.index_id && value.project_id === entity.project_id;
-        if (answer.status !== 'catalog_detail' || detail.revision !== expected || item.kind !== entity.kind || !matches) {
+        if (answer.status !== 'catalog_detail' || detail.revision !== expected || (namespace !== undefined && detail.namespace !== namespace)
+            || item.kind !== entity.kind || !matches) {
             throw new WindowScopeError('scoped_read_unavailable', 'The catalog changed while loading source locations.');
         }
         return value;

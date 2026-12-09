@@ -20,6 +20,9 @@ import { Logs } from './pages';
 import { PageVisible } from './pageVisibility';
 import { onSessionChange } from './session';
 import { fields } from '../../ui/src/workbench/search';
+import type { Destination } from '../../ui/src/workbench/shell';
+import { projectDestinationPath, projectManagementPages, projectPageDestinations } from './browserProjectNavigation';
+import { workbench } from './graphicalWorkbench';
 
 async function locationStamps(project: KnownSpace) {
   const result: Record<string, string> = {};
@@ -96,14 +99,15 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     return () => window.removeEventListener('popstate', restore);
   }, [props.route.space]);
 
-  function navigate(event: JSX.TargetedMouseEvent<HTMLElement>) {
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const anchor = event.target instanceof Element ? event.target.closest('a') : null;
-    if (!anchor || anchor.origin !== window.location.origin) return;
-    const next = parseBrowserPath(anchor.pathname);
-    if (!next || next.space !== route.space) return;
-    event.preventDefault();
-    if (anchor.pathname !== window.location.pathname) window.history.pushState(null, '', anchor.pathname);
+  function navigate(item: Destination) {
+    const href = projectDestinationPath(route.space, item);
+    const [path] = href.split('#');
+    const next = parseBrowserPath(path);
+    if (!next || next.space !== route.space) {
+      window.location.assign(href);
+      return;
+    }
+    if (href !== window.location.pathname + window.location.hash) window.history.pushState(null, '', href);
     setRoute(next);
     setSetup(undefined);
     main.current?.focus();
@@ -122,10 +126,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
 
   const space = route.space;
   const project = observation?.state !== 'not_found' ? observation : undefined;
-  const manage = (view: 'overview' | 'agents' | 'agent-settings' | 'help' | 'logs') => browserPath({ space, area: 'manage', view });
-  const search = browserPath({ space, area: 'workbench', view: 'search' });
-  const records = browserPath({ space, area: 'workbench', view: 'records' });
-  const chat = browserPath({ space, area: 'workbench', view: 'compose' });
   const showSearch = route.view === 'search', showRecords = route.view === 'records', showCompose = route.view === 'compose';
   visitedSearch.current ||= showSearch;
   if (route.area === 'workbench' && route.view === 'compose') visitedCompose.current = route.record;
@@ -135,7 +135,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           {project.state === 'partial' ? <p role="status">Partial project coverage.</p> : null}
           {changed ? <p role="status">A project folder moved. Its current location is shown below.</p> : null}
           {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}</>;
-  const projectCoverage = project && (<section aria-label="Project coverage" class="wb-project-coverage">
+  const projectCoverage = project && (<section aria-label="Project coverage" class="wk-card wb-project-coverage">
           <h2>{project.name}</h2>
           {scopeNotice}
           {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
@@ -145,11 +145,11 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             </li>)}</ul> : null}
           </li>)}</ul> : null}
           <div class="wb-actions">
-            <button type="button" class="secondary" data-help-action="project-index-library" onClick={() => chooseIndex()}>Open Index Library</button>
+            <button type="button" class="wk-primary" data-help-action="project-index-library" onClick={() => chooseIndex()}>Open Index Library</button>
             <button type="button" class="secondary" data-help-action="refresh-project" onClick={() => setReload(n => n + 1)}>Refresh project</button>
           </div>
         </section>);
-  const setupView = setup ? <section aria-label="Index setup">
+  const setupView = setup ? <section class="wk-card" aria-label="Index setup">
           <div class="wb-actions">
             <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
             <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
@@ -164,25 +164,20 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         if (project.members.some(member=>member.id===id)) setSetup({params:new URLSearchParams({index:id}),seq:++sequence.current});
       }} setup={setupView}/>;
   }
-  return <div class="wb-project-shell wk-theme">
-    <header>
-      <strong>AIRK</strong>
-      <a href={PICKER}>Project picker</a>
-      <a data-help-action="help" href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Help</a>
-      <nav aria-label="Project navigation" onClick={navigate}>
-        <a href={manage('overview')} aria-current={route.view === 'overview' ? 'page' : undefined}>Project</a>
-        <a href={search} aria-current={showSearch ? 'page' : undefined}>Search</a>
-        <a href={records} aria-current={showRecords ? 'page' : undefined}>Records</a>
-        <a href={chat} aria-current={route.view === 'compose' ? 'page' : undefined}>Agent chat</a>
-        <a href={manage('agents')} aria-current={route.view === 'agents' ? 'page' : undefined}>Agent sessions</a>
-        <a href={manage('logs')} aria-current={route.view === 'logs' ? 'page' : undefined}>Logs</a>
-        <a href={manage('agent-settings')} aria-current={route.view === 'agent-settings' ? 'page' : undefined}>Policy settings</a>
-        <a href={manage('help')} aria-current={route.view === 'help' ? 'page' : undefined}>Help and feedback</a>
-      </nav>
-    </header>
-    <main class="wb-search" ref={main} tabIndex={-1}>
-      {observation?.state === 'not_found' ? <section>
-        <h1>Project space not found</h1>
+  const page = route.area === 'manage' ? projectManagementPages[route.view] : undefined;
+  const destination = page?.destination ?? (route.area === 'workbench'
+    ? route.view === 'search' ? 'Search' : route.view === 'records' ? 'Local records' : 'Conversation'
+    : undefined);
+  const title = observation?.state === 'not_found' ? 'Project space not found'
+    : page?.title ?? route.view[0].toUpperCase() + route.view.slice(1).replaceAll('-', ' ');
+  return <>{workbench.Shell({
+    className: 'wk-theme', project: project?.name ?? space, title, destination, tree: [],
+    destinations: projectPageDestinations, link: item => projectDestinationPath(space, item), onNavigate: navigate,
+    mainRef: node => { main.current = node; },
+    switchProject: <><a href={PICKER}>Project picker</a>{' '}
+      <a data-help-action="help" href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Help</a></>,
+    content: <>
+      {observation?.state === 'not_found' ? <section class="wk-card">
         <p><a href={PICKER}>Choose a project space</a></p>
       </section> : null}
       {problem ? <p role="alert">{problem}</p> : !observation ? <p role="status">Loading project…</p> : null}
@@ -210,6 +205,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           <a href={browserPath({ space: 'service', area: 'manage', view: route.view })}>Open the installation-wide {route.view.replaceAll('-', ' ')} page</a>
         </p> : null}
       </> : null}
-    </main>
-  </div>;
+    </>,
+  })}</>;
 }

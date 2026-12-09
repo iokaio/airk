@@ -80,7 +80,7 @@ Use **Themed** in the upper-right header to switch between the default AIRK styl
 
 In Management, **Copy or save…** offers JSON and Markdown for either the complete results or the rows you select.
 
-![AIRK Admin in the browser showing a fictional fixture index](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
+![AIRK Admin project overview with a fictional project and source folder](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
 
 AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and active route. You can turn off either scoring setting independently.
 

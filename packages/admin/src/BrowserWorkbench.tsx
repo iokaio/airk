@@ -12,6 +12,7 @@ import { combinedRows, originArgs, originatingResult } from '../../vscode/src/ex
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { array, fields, publicationNotice, relativePath, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
 import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type BrowserRoute } from './browserRoutes';
+import { projectDestinationPath } from './browserProjectNavigation';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
 import { CaseReview } from './CaseReview';
@@ -41,21 +42,7 @@ const titles = {
   Conversation: ['Review the next turn', 'Choose an agent and inspect the exact outgoing evidence before sending.'],
 } as const;
 type Location = keyof typeof titles;
-const destinationPath = (space: string, item: Destination) => {
-  switch (item) {
-    case 'Indexes': return PICKER;
-    case 'Local model': return browserPath({ space, area: 'workbench', view: 'search' }) + LOCAL_SCORING_ANCHOR;
-    case 'Service': return browserPath({ space: 'service', area: 'manage', view: 'service' });
-    case 'Jobs and logs': return browserPath({ space, area: 'manage', view: 'logs' });
-    case 'Agents': case 'Assignments': return browserPath({ space, area: 'manage', view: 'agents' });
-    case 'Policy settings': return browserPath({ space, area: 'manage', view: 'agent-settings' });
-    case 'Workbench Help': return browserPath({ space, area: 'manage', view: 'help' });
-    case 'Workspaces': return browserPath({ space, area: 'manage', view: 'overview' });
-    case 'Local records': case 'Query records': return browserPath({ space, area: 'workbench', view: 'records' });
-    case 'Conversation': return browserPath({ space, area: 'workbench', view: 'compose' });
-    default: return browserPath({ space, area: 'workbench', view: 'search' });
-  }
-};
+
 const activityFor = (item: Destination): SearchCommand['activity'] => {
   if (item === 'Briefs') return 'Brief';
   if (item === 'Evidence desk') return 'Evidence';
@@ -149,7 +136,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   function go(item: Destination, query?: string, tree?:TreeSearch) {
     setPacket(undefined);showReview(false);setCaseOpen(false);
     if (item === 'Indexes') { props.showIndexes(); return; }
-    const path = destinationPath(project.id,item);
+    const path = projectDestinationPath(project.id,item);
     if (path !== window.location.pathname + window.location.hash) {
       if (['Service','Jobs and logs','Agents','Policy settings','Workbench Help','Workspaces','Assignments'].includes(item)) {
         window.location.assign(path); return;
@@ -385,7 +372,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <button onClick={()=>setSource(undefined)}>Close source</button>)}
   </>;
   return <>{workbench.Shell({
-    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeCase ? 'Open the witnessed output and record a decision for this build and fixture.' : visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:<>{props.projectTools}{watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,link:item=>destinationPath(project.id,item),onNavigate:go,
+    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeCase ? 'Open the witnessed output and record a decision for this build and fixture.' : visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:<>{props.projectTools}{watchError && <p role="status" data-tree-watch-problem>{watchError}</p>}</>,link:item=>projectDestinationPath(project.id,item),onNavigate:go,
     switchProject:<a href={PICKER}>Switch workspace</a>,
     search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}

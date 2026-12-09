@@ -14,9 +14,10 @@ export type TreeEntry = { id: string; label: string; state?: string; title?: str
 type Child<N> = N | string | null;
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: Child<N>[]) => N;
 type ShellOptions<N> = {
-  project: string; destination: Destination; title: string; subtitle: string;
-  tree: readonly TreeEntry[]; onNavigate(destination: Destination): void; link?(destination: Destination): string | undefined;
-  switchProject: N; search: N; content: N; conversation?: N; footer?: N; notice?: N; projectTools?: N;
+  project: string; destination?: Destination; title: string; subtitle?: string;
+  tree: readonly TreeEntry[]; onNavigate?(destination: Destination): void; link?(destination: Destination): string | undefined;
+  destinations?: readonly Destination[]; className?: string; mainRef?(node: HTMLElement | null): void;
+  switchProject: N; search?: N; content: N; conversation?: N; footer?: N; notice?: N; projectTools?: N;
 };
 
 // Icons use a common 20px stroke grid on both hosts. Navigation labels remain visible.
@@ -60,27 +61,27 @@ export function workbenchComponents<N>(h: View<N>) {
       : h('div', { class: 'wk-tree-leaf', key: node.id }, name, state);
   }
   function Shell(props: ShellOptions<N>): N {
-    return h('div', { class: 'wk-shell' },
+    return h('div', { class: props.className ? 'wk-shell ' + props.className : 'wk-shell' },
       h('aside', { class: 'wk-rail', 'aria-label': 'Workbench navigation' },
         h('div', { class: 'wk-brand' }, h('i', { 'aria-hidden': 'true' }), 'AIRK'),
         h('nav', { 'aria-label': 'Project navigation' }, ...WORKBENCH_NAVIGATION.map(([group, items]) =>
-          h('section', { key: group }, label(group), ...items.map(item => {
+          h('section', { key: group }, label(group), ...items.filter(item => !props.destinations || props.destinations.includes(item)).map(item => {
             const href = props.link?.(item);
             return h(href ? 'a' : 'button', { key: item, href, type: href ? undefined : 'button',
               'data-help-action': item === 'Workbench Help' ? 'help' : undefined,
               'aria-current': item === props.destination ? 'page' : undefined, onClick: (event: MouseEvent) => {
-                if (href && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+                if (!props.onNavigate || href && (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
                 event.preventDefault(); props.onNavigate(item);
               } }, icon(item), item);
           })))),
         h('section', { class: 'wk-project-tree', 'aria-label': 'Project, indexes, roots and files' },
           label('Active project'), h('strong', null, props.project), ...props.tree.map(treeNode),props.projectTools ? h('details',{class:'wk-project-actions'},h('summary',null,'Project actions'),props.projectTools) : null)),
-      h('main', { class: 'wk-main', tabIndex: -1 },
+      h('main', { class: 'wk-main', tabIndex: -1, ref: props.mainRef },
         h('header', { class: 'wk-header' },
           h('div', { class: 'wk-breadcrumb' }, 'Workspace', h('span', { 'aria-hidden': 'true' }, '/'), h('strong', null, props.project)),
-          h('div', { class: 'wk-global-search' }, icon('Search'), props.search, h('kbd', null, 'Ctrl+K')),
+          props.search ? h('div', { class: 'wk-global-search' }, icon('Search'), props.search, h('kbd', null, 'Ctrl+K')) : null,
           h('h1', null, props.title), h('div', { class: 'wk-switch' }, props.switchProject),
-          h('p', null, props.subtitle)), props.notice ?? null,
+          props.subtitle ? h('p', null, props.subtitle) : null), props.notice ?? null,
         h('div', { class: props.conversation ? 'wk-columns' : 'wk-single' },
           h('div', { class: 'wk-work' }, props.content), props.conversation ?? null), props.footer ?? null));
   }

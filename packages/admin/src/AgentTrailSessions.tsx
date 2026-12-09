@@ -51,7 +51,7 @@ export function AgentTrailSessions({ project }: { project: KnownSpace }): JSX.El
     }
   }
 
-  return <section>
+  return <section class="wk-card">
     <h2>Workbench trail sessions</h2>
     <p>Use the CLI or VS Code to preview and remove Activity records for a session.</p>
     <label>Index <select value={index} disabled={loading} onChange={event => {

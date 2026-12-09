@@ -4,6 +4,8 @@ Run `npm test --prefix packages/admin` for the browser and transport-handler sui
 
 For the live bookmark comparison, set `AIRK_TEST_NATIVE_BOOKMARK_BROWSER=1` in the Windows child that runs `paired_browser_bookmark_reads_record_and_reaches_registered_helper` in `airk-cli`'s `admin_plane` tests. Use a current Admin bundle and the reviewed private service fixture. The runner provides a single-use proof and two full request/reply pairs on stdin. Chromium opens the saved bookmark with a fresh profile, follows the CLI proof, reloads the bookmark and compares both authenticated replies. The harness disposes of the profile when the browser exits.
 
+The project shell cases serve the production browser entry point with fictional project data. They check sidebar groups, active routes, picker links, headings, representative controls and bookmark history. The shared shell moves these checks to the Workbench rail and main content. The route, request and content assertions still exercise the browser entry point.
+
 The browser management recovery cases use the production Admin shell and a
 disposable loopback fixture. They compare installed client rows and simulate a
 dropped Stop reply followed by a replacement service at the same address.

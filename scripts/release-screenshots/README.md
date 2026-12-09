@@ -5,14 +5,14 @@ These scripts capture the four product screenshots that the downloads page, the 
 
 | File | Surface | Harness reused |
 | --- | --- | --- |
-| `airk-admin-web.png` | Admin in the browser, fixture project overview | Private Edge over CDP from `scripts/integrated-suite/browser-*.mjs` |
-| `airk-workbench-web.png` | Browser Workbench search on the fixture | Same Edge session and the suite's Workbench search helper |
+| `airk-admin-web.png` | Admin in the browser, fixture project overview | Sealed Admin bundle and the isolated Chromium harness, served with fictional project data |
+| `airk-workbench-web.png` | Browser Workbench search on the indexed fixture | Private Edge over CDP and the integrated suite's Workbench search helper |
 | `airk-workbench-vscode.png` | Workbench in VS Code with the candidate VSIX in the default AIRK style | `EditorCase` from `scripts/integrated-suite/extension-window.cjs` |
 | `airk-workbench-console.png` | `airk workbench` console search, 120 columns, dark | The ConPTY, pyte and Pillow driver in `scripts/ui-review` |
 
 ## Inputs and outputs
 
-The capture runs on Windows against an installed AIRK. It needs:
+The full capture runs on Windows. Rebuild and check the Admin bundle from the source being promoted before running it. The installed Workbench captures need
 
 - the installed `airk.exe`;
 - the matching test-support debug client used as `-SignInAirk` by the browser suite (gate runbook step P4);
@@ -25,7 +25,11 @@ The run folder holds the fixture source, its index data, private receipts, `summ
 
 ## Content and privacy
 
-The scripts index only the fictional payout fixture from `scripts/integrated-suite/agent_turn_suite.py` (`FIXTURE`), under a new index named `payout-demo-<random>`. They never read munarium or any other indexed folder. Every view is scoped to the fixture project. Before each capture, the scripts compare the visible text with the names and roots of every other index and project in the catalog, and with your user name and profile path. If any of them appears, that surface is not captured and the run fails, so no screenshot is copied. The fixture index and its index set are retired at the end of every run, including failed runs.
+The scripts index only the fictional payout fixture from `scripts/integrated-suite/agent_turn_suite.py` (`FIXTURE`), under a new index named `payout-demo-<random>`. They never read munarium or any other indexed folder. Every installed view is scoped to the fixture project. Each capture rejects visible local paths, including Windows drive paths, network share paths and home directories, before writing its PNG. The installed views also reject the catalog names and paths that the coordinator reads as forbidden text. The browser Admin overview uses a fictional project root, `C:\\Users\\demo\\payout`, with the sealed frontend served over loopback. The fixture index and its index set are retired at the end of every run, including failed runs.
+
+## Capture Admin or compare project pages
+
+Run `node scripts/release-screenshots/capture-project-pages.mjs <existing-output-directory>` to capture each browser project page against fictional data. The script loads the sealed assets from the current checkout. Pass `--assets-dir <sealed-assets>` to compare an earlier bundle against the same fixture. Add `--overview-only` to write `airk-admin-web.png` from the styled project overview. The capture opens an isolated browser profile and requires no native service.
 
 ## Run
 
@@ -40,6 +44,6 @@ python -B scripts/release-screenshots/capture.py --what-if --airk $airk --sign-i
 
 Run it after the gate passes on the final installed build. It sends no agent turn and makes no paid call. Review the four images before committing them, and record the run in the Workbench ledger.
 
-With `AIRK_TEST_BROWSER_FIXTURES=1` and a checked private Windows temporary root, run `node --test scripts/release-screenshots/capture-web.test.mjs` to check the overview ready signal, both PNGs and failure evidence in private Edge.
+With `AIRK_TEST_BROWSER_FIXTURES=1` and a checked private Windows temporary root, run `node --test scripts/release-screenshots/capture-web.test.mjs` to check that the installed browser waits for the exact fixture title in Project coverage before capturing the Workbench PNG, and that a failed capture retains private evidence.
 
 A source preview shows placeholders for pending captures. From 1.9.0, the hosted release preflight names every missing or invalid screenshot and assembly verifies the images again. Capturing the PNGs is a release input preparation step with an installed Windows candidate. The hosted release consumes those reviewed files directly from its checkout.

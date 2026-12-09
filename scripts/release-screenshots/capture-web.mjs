@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// Capture Admin and the browser Workbench for the fixture project through private Edge over CDP.
+// Capture the installed browser Workbench for the fixture project through private Edge over CDP.
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { openPrivateEdge, privateContext } from '../integrated-suite/browser-edge.mjs';
 import { mintBrowserEntry, navigateEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 import { browserStep, command, HarnessFailure } from '../integrated-suite/browser-common.mjs';
 import { searchWorkbench } from '../integrated-suite/browser-workbench.mjs';
+import visibleText from './visibleText.cjs';
 
 async function shoot(page, input, surface, name) {
   await browserStep(surface + ' fonts', () => page.evaluate(() => document.fonts.ready));
-  const text = (await browserStep(surface + ' privacy guard', () => page.locator('body').innerText())).toLowerCase();
-  if (input.forbidden.some(value => text.includes(value.toLowerCase()))) {
-    throw new HarnessFailure(surface + ' shows another catalog entry or a private path');
-  }
+  const text = await browserStep(surface + ' privacy guard', () => page.evaluate(visibleText.captureText));
+  visibleText.assertPublicText(text, input.forbidden, surface);
   await browserStep(surface + ' screenshot', () => page.screenshot({path:join(input.staging,name),type:'png'}));
 }
 
@@ -53,7 +52,6 @@ export async function captureWebScreenshots(page, input, signIn) {
     const coverage = page.getByRole('region',{name:'Project coverage',exact:true});
     await browserStep('Wait for fixture Project coverage', () => coverage
       .getByRole('heading',{name:projectName,exact:true,level:2}).waitFor({state:'visible'}));
-    await shoot(page,input,'Admin','airk-admin-web.png');
 
     await openProjectPage(page, new URL(base + '/workbench/search',origin));
     const c = {page,record:async () => null,capture:async () => {}};

@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+// Serve the sealed product UI with fictional data through its normal browser entry point.
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { describe, indexes, project, respond } from '../../ui/test/fixtures/workbenchSearch.mjs';
+
+export const projectName = 'Payout demo';
+export const logBinding = '06'.repeat(32);
+export const projectRoot = 'C:\\Users\\demo\\payout';
+export const projectBase = '/admin/spaces/' + project;
+export const picker = '/admin/spaces/service/manage/index-library';
+
+export async function projectShellFixture(files, { state = 'catalogued' } = {}) {
+  const index = indexes[0];
+  const response = {
+    'project.describe': state === 'not_found' ? { state, project_id: project }
+      : describe([{ ...index, root: projectRoot, name: 'Payout export' }], { state, name: projectName }),
+    'service.health': { status: 'health', observation: { instance: '23'.repeat(16) } },
+    'logs.project_recent': { status: 'scoped_logs', page: { project: logBinding, records: [] } },
+    'agents.settings': { status: 'agent_settings', document: {
+      schema: 'airk.agent.settings/1', path: 'agent-settings.json', exists: true,
+      revision: '0123456789abcdef', digest: 'fedcba9876543210', section: '',
+      entries: [], sections: [], problems: [],
+    } },
+  };
+  const csp = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/headers.json', import.meta.url)));
+  const assets = new Map(await Promise.all(Object.entries(files).map(async ([name, entry]) =>
+    [name, { type: entry.type, bytes: entry.bytes ?? await readFile(entry.path) }])));
+  const requests = [];
+  const server = createServer(async (request, reply) => {
+    const path = new URL(request.url, 'http://127.0.0.1').pathname;
+    if (request.method === 'GET' && path.startsWith('/admin/assets/')) {
+      const asset = assets.get(path.split('/').at(-1));
+      if (asset) return reply.writeHead(200, { 'Content-Type': asset.type }).end(asset.bytes);
+    }
+    if (request.method === 'GET' && path.startsWith('/admin/spaces/')) {
+      return reply.writeHead(200, Object.fromEntries(csp.kinds.shell)).end(assets.get('index.html').bytes);
+    }
+    if (request.method === 'POST' && path.startsWith('/admin/api/v1/')) {
+      const operation = path.split('/').at(-1);
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      requests.push({ path, operation, body });
+      const result = response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {});
+      return reply.writeHead(200, Object.fromEntries(csp.kinds.api))
+        .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: true, result }));
+    }
+    reply.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return { origin: 'http://127.0.0.1:' + server.address().port, requests,
+    close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
+}
