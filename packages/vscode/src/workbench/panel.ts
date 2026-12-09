@@ -17,7 +17,7 @@ import { projectEditorPassages, turnActivityPage, workerStartRefusal } from './s
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
-import { nativeSavedSourceState } from '../sourceVerification';
+import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
 import {
     composerEditMode, draftFor, editItem, includedContextItems, initialComposer, initialFeedback, nativePreview, previewBytes,
@@ -36,7 +36,10 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 const toolBody = (value: unknown): Record<string, unknown> => {
     const envelope = record(value), content = Array.isArray(envelope.content) ? envelope.content : [];
     const text = content.map(record).find(part => part.type === 'text')?.text;
-    if (envelope.isError === true) throw new Error(typeof text === 'string' ? text.slice(0, 4096) : 'AIRK refused the Workbench search.');
+    if (envelope.isError === true) {
+        const refusal = workerStartRefusal(readResultBody(envelope).error);
+        throw new Error(refusal ?? (typeof text === 'string' ? text.slice(0, 4096) : 'AIRK refused the Workbench search.'));
+    }
     if (typeof text !== 'string') throw new Error('AIRK returned no complete combined result.');
     try { return record(JSON.parse(text)); } catch { throw new Error('AIRK returned an invalid combined result.'); }
 };

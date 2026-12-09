@@ -11473,3 +11473,28 @@ The source-fixture scratch retained two small directories totaling
 284,804 bytes.
 
 Logs are under temp/worker-circuit-parity/.
+
+#### Workbench panel refusal review, 9 December 2026
+
+The editor panel now decodes the native error body before choosing the
+MCP text fallback. The panel regression sends a refused native reply
+through the editor tool adapter and checks the exact guidance posted to
+the webview. It covers structured and text-only replies. The bundled
+panel reproduced the raw JSON error before the fix.
+
+The generated I2 and I3 contracts expose native codes as strings. Follow
+up by generating a worker_start_exhausted discriminator when the native
+code catalog is available to TypeScript. The shared formatter displays
+the message supplied by the native reply.
+
+An observation-only member keeps a null query result because the read
+requested a publication observation without a query. Its coverage remains
+unqueried. A queried member whose startup was refused keeps the kernel's
+member_unavailable coverage reason. Its separate native result carries
+the exact refusal and restart guidance used in the UI.
+
+The VS Code build and suite passed with 1,148 tests and two skipped.
+Shared UI passed 258 tests with one skipped. Check-repo and whitespace
+checks passed. The focused red and green evidence and full receipts are
+under temp/worker-circuit-panel-review/. Windows execution used the
+verified TYAI\tdotn account and default owner recorded above.

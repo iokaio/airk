@@ -294,6 +294,32 @@ test('Workbench selection search reads the stored workspace scope without an act
     } finally { panel.dispose(); }
 });
 
+test('Workbench panel displays the native restart guidance from a whole-request refusal', async () => {
+    const body = { error: {
+        code: 'worker_start_exhausted',
+        message: 'Review the project worker startup log, then use Restart project to retry.',
+        retryable: false,
+        query_submitted: false,
+    } };
+    const expected = 'worker_start_exhausted — Review the project worker startup log, then use Restart project to retry.';
+    for (const structuredContent of [body, undefined]) {
+        const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+        f.session.invoke = async argv => {
+            f.invocations.push([...argv]);
+            const envelope = { isError: true, structuredContent, content: [{ type: 'text', text: JSON.stringify(body) }] };
+            return { exitCode: 1, class: 'refused', stdout: JSON.stringify(envelope), stderr: '' };
+        };
+        const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+        try {
+            await panel.open('settlement date');
+            const posted = f.posted.filter(event => event.type === 'state').at(-1)?.state;
+            assert.equal(posted?.error, expected);
+            assert.equal(posted?.busy, false);
+            assert.deepEqual(f.invocations.map(argv => argv[2]), ['airk_find_code']);
+        } finally { panel.dispose(); }
+    }
+});
+
 test('opening a saved review citation shows the native snapshot bytes and never opens the file URI', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const root = roots[0].root, rootId = 'src_' + '03'.repeat(16), hash = 'ab'.repeat(32);
