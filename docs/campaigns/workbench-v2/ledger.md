@@ -10994,3 +10994,33 @@ The platform signing and publisher identities must authenticate in their
 protected jobs. After approval, dispatch **GitHub release** on that exact
 `main` SHA with stable publication. Use its successful signed run ID
 for a separately authorized **Extension release**.
+
+### 8 December 2026 · Follow-up to the hosted release review
+
+The follow-up on `fix/release-ci-1-9` used Grok's five findings supplied
+in the dispatch. The named review file was absent from the reported
+temporary path. Before the fix, the focused cases reproduced stable
+image selection during a preview publication and placeholder output
+when a published image was unavailable.
+
+The Pages workflow now requires a verified release with all four public
+screenshots. A publication call takes the image URLs from its exact tag,
+even when a stable card appears first. A missing image or digest mismatch
+stops the build before it writes the page. Source previews retain their
+pending-image state. The website now describes the shared VS Code
+appearance switch and CPU reranking. The 195-character Marketplace
+description names the five clients, appearance choices, manual VSIX
+installation and the existing AIRK Service link.
+
+The interactive shell and output owners matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. C: had 348,422,873,088
+free bytes before validation. `python -B -m unittest discover -s scripts/tests
+-p <file>` passed 106 tests with no skips. Downloads site 18, Help site 13,
+published Help 3, release version 16, campaign release 10, retained
+publication 6, package extension 38, and extension release 2.
+`npm run compile --prefix packages/vscode` passed in 20.11 s under pinned
+Node 24.15.0 with the existing shared CSS import warning.
+`node --test packages/vscode/out/test/readmeService.test.js` passed all 4.
+`actionlint -shellcheck= -pyflakes=` passed with the previously verified
+1.7.12 Windows binary. Repository and whitespace checks passed. There was
+no hosted workflow dispatch or publication.

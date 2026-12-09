@@ -35,6 +35,16 @@ test('the 1.9 listing explains manual VSIX installation and the shared editor vi
     assert.doesNotMatch(README, /\b(?:gpu|cuda)\b/i);
 });
 
+test('the Marketplace description fits its budget and names the 1.9 choices', () => {
+    const { description } = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
+    assert.ok(description.length <= 200, `description is ${description.length} characters`);
+    for (const client of ['Claude Code', 'Codex', 'GitHub Copilot', 'Grok', 'Antigravity']) {
+        assert.ok(description.includes(client), client);
+    }
+    assert.match(description, /AIRK or VS Code styling/);
+    assert.match(description, /Install from VSIX/);
+});
+
 test('the Download action and the not-installed state use the reviewed links', () => {
     assert.equal(DOWNLOAD_URL, REVIEWED.download);
     assert.equal(RELEASES_URL, REVIEWED.releases);

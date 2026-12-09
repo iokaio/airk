@@ -8,8 +8,9 @@ Assets are advertised only after each one's GitHub-computed digest agrees with t
 published build record (release.json), whose bytes are fetched and checked too. Every listed size
 and SHA-256 value comes from that verified release data at build time.
 
-A published page stages the verified release screenshots from GitHub and Help from its VSIX.
-Before the first publication, it shows the checkout screenshots where available.
+A Pages deployment requires verified release screenshots from GitHub. A release-triggered
+deployment uses its nominated tag for those images. Source previews can use checkout images
+or placeholders. Published Help comes from a verified VSIX.
 """
 import argparse
 import hashlib
@@ -301,6 +302,8 @@ def stage_screenshots(output, release=None, fetch=media.public_screenshot):
                        f'alt="{escape(label, quote=True)}" loading="lazy"></a>'
                        f'<figcaption><strong>{escape(heading)}</strong><p>{escape(description)}</p></figcaption></figure>')
     if pending:
+        if release is not None:
+            raise ValueError("A published release requires captured product screenshots: " + ", ".join(pending))
         shutil.copyfile(ROOT / "site" / PLACEHOLDER, output / "screenshots" / PLACEHOLDER)
     return "\n        ".join(figures)
 
@@ -378,16 +381,20 @@ def build_help(records, catalog, output, fetch_help):
 
 
 def build(catalog, output, fetch_record=None, fetch_help=None, *,
-          fetch_screenshot=media.public_screenshot, published_tag=None):
+          fetch_screenshot=media.public_screenshot, published_tag=None, require_published_screenshots=False):
     # Deliberate allowlist: never upload the checkout, release archives or local state.
-    selected = select_releases(catalog, fetch_record)
-    if published_tag is not None and not any(record["verified"] and record["tag"] == published_tag for record in selected):
+    records = [record for record in select_releases(catalog, fetch_record) if page_release(record)]
+    verified_tags = [record["tag"] for record in records if record["verified"]]
+    if published_tag is not None and published_tag not in verified_tags:
         raise ValueError(f"{published_tag}: the published release is missing from the verified downloads")
-    records = [record for record in selected if page_release(record)]
-    # Stable comes first, as it does for published Help.
-    featured = next((record["tag"] for record in records if record["verified"]), None)
-    release = next((item for item in catalog if item.get("draft") is False and item.get("tag_name") == featured),
-                   None)
+    if require_published_screenshots and not verified_tags:
+        raise ValueError("Pages requires a verified release with published product screenshots")
+    # Independent refreshes use the stable release first. A publication call supplies the exact tag.
+    screenshot_tag = published_tag or next(iter(verified_tags), None)
+    release = None
+    if screenshot_tag is not None:
+        release = next(item for item in catalog
+                       if item.get("draft") is False and item.get("tag_name") == screenshot_tag)
     rendered = render_downloads(records)
     template = (ROOT / "site/index.html").read_text(encoding="utf-8")
     markers = ("<!-- RELEASE_DOWNLOADS -->", "<!-- PRODUCT_SCREENSHOTS -->")
@@ -406,7 +413,9 @@ def build(catalog, output, fetch_record=None, fetch_help=None, *,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path, help="Local GitHub API release array for preview/testing")
-    parser.add_argument("--published-tag", help="Require this just-published tag to appear in the verified page")
+    parser.add_argument("--published-tag", help="Use this verified release's screenshots and include its downloads")
+    parser.add_argument("--require-published-screenshots", action="store_true",
+                        help="Require a verified release for a Pages deployment")
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/downloads-site")
     args = parser.parse_args()
     if args.catalog:
@@ -418,7 +427,7 @@ def main():
         catalog = [release for page in json.loads(result.stdout) for release in page]
     # A local catalog has no downloadable release.json: its split assets stay unverified.
     build(catalog, args.output, None if args.catalog else published_record, None if args.catalog else published_help,
-          published_tag=args.published_tag)
+          published_tag=args.published_tag, require_published_screenshots=args.require_published_screenshots)
     print(f"Built downloads page: {args.output}")
 
 

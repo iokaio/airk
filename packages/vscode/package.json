@@ -1,7 +1,7 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "AIRK Workbench v2 for VS Code. Search and rank local evidence on CPU, share citations with your coding agent, and reopen saved records. Install AIRK Service separately from https://airk.ioka.io/index.html.",
+  "description": "Local search in Workbench v2 with Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Choose AIRK or VS Code styling. Install from VSIX. Get AIRK Service at https://airk.ioka.io/index.html.",
   "version": "1.8.219",
   "icon": "images/icon.png",
   "galleryBanner": {

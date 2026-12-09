@@ -160,14 +160,18 @@ class BuiltPage(unittest.TestCase):
     def captured(self):
         return {name: png(1440 + number, 900 + number) for number, name in enumerate(SCREENSHOTS)}
 
-    def test_output_holds_only_page_assets_and_the_published_screenshots(self):
-        item, record = release()
+    def published_screenshots(self, item):
         captured = self.captured()
         for asset in item["assets"]:
             if asset["name"] in captured:
                 data = captured[asset["name"]]
                 asset["size"] = len(data)
                 asset["digest"] = "sha256:" + hashlib.sha256(data).hexdigest()
+        return captured
+
+    def test_output_holds_only_page_assets_and_the_published_screenshots(self):
+        item, record = release()
+        captured = self.published_screenshots(item)
 
         def fetch(tag, asset):
             self.assertEqual(tag, "v1.9.0")
@@ -190,6 +194,8 @@ class BuiltPage(unittest.TestCase):
             self.assertNotIn("<!-- PRODUCT_SCREENSHOTS -->", html)
             self.assertNotIn("placeholder", html.lower())
             self.assertIn("https://airk.ioka.io/", html)
+            self.assertIn("Choose AIRK style or follow your VS Code theme", html)
+            self.assertIn("gte reranker runs on your CPU", html)
             self.assertIn("marketplace.visualstudio.com/items?itemName=iokaio.airk", html)
             with self.assertRaises(FileExistsError):
                 site.build([], output)
@@ -235,6 +241,61 @@ class BuiltPage(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "v1.9.0:.*missing from the verified downloads"):
                 site.build([{**item, "draft": True}], output, published_tag="v1.9.0")
             self.assertFalse(output.exists())
+
+    def test_pages_requires_a_verified_release_before_staging_images(self):
+        with PageRoot(self.captured()) as root:
+            output = root / "output"
+            with self.assertRaisesRegex(ValueError, "Pages requires a verified release"):
+                site.build([], output, require_published_screenshots=True)
+            self.assertFalse(output.exists())
+
+    def test_verified_release_refuses_a_missing_image_even_with_checkout_screenshots(self):
+        item, record = release()
+        captured = self.published_screenshots(item)
+        missing = "airk-admin-web.png"
+        with PageRoot(captured) as root:
+            output = root / "output"
+            with self.assertRaisesRegex(ValueError, "requires captured product screenshots: " + missing):
+                site.build([item], output, lambda _: record, published_tag="v1.9.0",
+                           fetch_screenshot=lambda _tag, asset: None if asset["name"] == missing else captured[asset["name"]])
+            self.assertFalse((output / "index.html").exists())
+            self.assertFalse(list(output.rglob("screenshot-placeholder.svg")))
+
+    def test_pages_refuses_a_screenshot_with_the_wrong_digest(self):
+        item, record = release()
+        captured = self.published_screenshots(item)
+        name = "airk-admin-web.png"
+        captured[name] = captured[name][:-1] + b"!"
+        with PageRoot(self.captured()) as root, mock.patch.object(site.media, "build_opener") as opener:
+            opener.return_value.open.side_effect = lambda url, **_: io.BytesIO(captured[url.rsplit("/", 1)[-1]])
+            output = root / "output"
+            with self.assertRaisesRegex(ValueError, r"public screenshot size or SHA-256 differs for airk-admin-web\.png"):
+                site.build([item], output, lambda _: record, published_tag="v1.9.0")
+            self.assertFalse((output / "index.html").exists())
+            self.assertFalse(list(output.rglob("screenshot-placeholder.svg")))
+
+    def test_post_publication_uses_the_nominated_preview_images_with_a_stable_release_present(self):
+        stable, stable_record = release()
+        preview, preview_record = release(preview=True, build=2)
+        records = {"v1.9.0": stable_record, "v1.9.0-build.2": preview_record}
+
+        preview_images = self.published_screenshots(preview)
+        fetched = []
+
+        def fetch(tag, asset):
+            self.assertEqual(tag, "v1.9.0-build.2")
+            name = asset["name"]
+            self.assertEqual(asset["browser_download_url"], f"{GITHUB}/releases/download/v1.9.0-build.2/{name}")
+            fetched.append(name)
+            return preview_images[name]
+
+        with PageRoot() as root:
+            output = root / "output"
+            site.build([stable, preview], output, lambda item: records[item["tag_name"]],
+                       fetch_screenshot=fetch, published_tag="v1.9.0-build.2")
+            html = (output / "index.html").read_text(encoding="utf-8")
+            self.assertLess(html.index('id="stable-title"'), html.index('id="preview-title"'))
+            self.assertCountEqual(fetched, SCREENSHOTS)
 
     def test_unverified_local_preview_still_builds_with_placeholders(self):
         item, _ = release()
