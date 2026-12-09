@@ -1543,12 +1543,16 @@ async fn serve_with_admission(
     airk_installer::runtime_install::require_baseline_service(root)?;
     local_ipc::prepare_root(root)?;
     let lease = acquire_single_instance(root)?;
+    let instance = new_instance_id()?;
+    // A legacy control ownership receipt may need to open the registry.
+    let startup =
+        airk_host::service_logs::ResidentStart::prepare(lease.root().to_path_buf(), instance);
     airk_host::install_layout::record_control_root(&lease)?;
     // An installed (admitted) start gives a control root without a catalog its
     // fresh Genesis first: before the lifecycle and stop checks open the
     // registry (Genesis fences ordinary admission until it settles, so an
     // interrupted one is only completed here) and before any supervisor, log
-    // or registry actor starts. Development `serve` roots keep running
+    // writer or registry actor starts. Development `serve` roots keep running
     // without one.
     let lease = if admission.is_some() {
         first_start::ensure_catalog(lease)?
@@ -1575,9 +1579,7 @@ async fn serve_with_admission(
         }
     }
     let ownership = Arc::new(lease);
-    let instance = new_instance_id()?;
-    let (log, log_guard) =
-        airk_host::service_logs::Log::start_resident(ownership.root().to_path_buf(), instance);
+    let (log, log_guard) = startup.start();
     let result = run_resident(
         root,
         idle_grace,

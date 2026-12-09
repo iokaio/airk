@@ -7,7 +7,39 @@ import { browserAvailable, browserHarness } from '../../../ui/test/browserHarnes
 
 const require = createRequire(import.meta.url);
 const { workbenchHtml } = require('../../out/workbench/webview.js');
+const { managementHtml } = require('../../out/management/webview.js');
 const { initialState } = require('../../out/workbench/model.js');
+
+test('management Jobs and Service render a retained exit even without a PID',
+  { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async () => {
+    const browser = await browserHarness();
+    try {
+      const tag = '<script nonce="fixture">';
+      const html = managementHtml('fixture').replace(tag, tag + 'window.acquireVsCodeApi=()=>({postMessage(){}});');
+      const { frameTree } = await browser.call('Page.getFrameTree');
+      await browser.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
+      const previous = { instance: '11'.repeat(16), last_log_unix_ms: 42 };
+      const present = (screen, operation, result) => browser.evaluate(
+        'window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({
+          type: 'state', state: {
+            screen, busy: false, ready: { trusted: true, nativeEnabled: true, service: 'ready' },
+            workspaceChoices: [], workspaceFolders: [],
+            observations: [{ id: 'fixture', operation, ok: true, output: { ok: true, result },
+              signals: { readiness: [], coverage: [], continuation: [] } }],
+          },
+        }) + '})); true');
+      const shown = 'document.querySelector("#controls [role=status]")?.textContent';
+      const notice = 'Previous instance ended without a record. Instance ' + previous.instance + ', PID unavailable.';
+      await present('jobs', 'logs.recent', { page: { records: [{ kind: 'previous_instance_ended_without_record', previous_exit: previous }] } });
+      await browser.observed(shown + '?.startsWith(' + JSON.stringify(notice) + ')');
+      await present('jobs', 'logs.project_recent', { page: { project: 'ab'.repeat(32), records: [] } });
+      await browser.observed('!document.querySelector("#controls [role=status]")');
+      await present('service', 'service.health', { observation: { previous_exit: previous } });
+      await browser.observed(shown + '?.startsWith(' + JSON.stringify(notice) + ')');
+    } finally {
+      await browser.close();
+    }
+  });
 
 async function loadShell(browser) {
   const tag = '<script nonce="fixture">';

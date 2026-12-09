@@ -39,7 +39,9 @@ pub enum LogKind {
 pub struct PreviousServiceExit {
     #[schemars(with = "String")]
     pub instance: Incarnation,
-    pub process_id: u32,
+    /// Absent for a predecessor that did not record its process identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_id: Option<u32>,
     pub last_log_unix_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_status: Option<u32>,
@@ -120,7 +122,11 @@ impl LogRecord {
                 "invalid terminal failure log record"
             ),
             LogKind::PreviousInstanceEndedWithoutRecord => ensure!(
-                self.previous_exit.is_some_and(|exit| exit.process_id != 0)
+                self.previous_exit
+                    .is_some_and(|exit| match exit.process_id {
+                        Some(pid) => pid != 0,
+                        None => exit.exit_status.is_none(),
+                    })
                     && self.process.is_none()
                     && self.project.is_none()
                     && self.message.is_none(),
@@ -289,8 +295,17 @@ impl std::fmt::Display for PreviousServiceExit {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "Previous instance ended without a record (instance {}, PID {}, last log {} ms since Unix epoch, exit status ",
-            self.instance, self.process_id, self.last_log_unix_ms
+            "Previous instance ended without a record (instance {}, PID ",
+            self.instance
+        )?;
+        match self.process_id {
+            Some(pid) => write!(formatter, "{pid}")?,
+            None => formatter.write_str("unavailable")?,
+        }
+        write!(
+            formatter,
+            ", last log {} ms since Unix epoch, exit status ",
+            self.last_log_unix_ms
         )?;
         match self.exit_status {
             Some(status) => write!(formatter, "{status})"),

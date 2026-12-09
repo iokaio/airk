@@ -41,6 +41,71 @@ fn record(time: u64) -> LogRecord {
     record
 }
 #[test]
+fn legacy_predecessor_is_recovered_before_the_new_start_without_a_pid() -> Result<()> {
+    let owner = private_root()?;
+    let root = owner.path();
+    let mut tail = record(43);
+    tail.kind = LogKind::WorkerStopped;
+    Sink::open(root)?.append(&tail)?;
+
+    let expected = PreviousServiceExit {
+        instance: tail.instance,
+        process_id: None,
+        last_log_unix_ms: 43,
+        exit_status: None,
+    };
+    let unused = ResidentStart::prepare(root.to_path_buf(), Incarnation::from_bytes([2; 16]));
+    drop(unused);
+    let page = recent(root, 32)?;
+    assert_eq!(page.records.len(), 2, "only recovery was appended");
+    let recovery = page.records.last().context("missing recovery")?;
+    assert_eq!(recovery.kind, LogKind::PreviousInstanceEndedWithoutRecord);
+    assert_eq!(recovery.previous_exit, Some(expected));
+    let wire = serde_json::to_value(recovery)?;
+    assert_eq!(
+        wire["previous_exit"],
+        serde_json::json!({"instance": tail.instance, "last_log_unix_ms": 43})
+    );
+
+    let (log, writer) =
+        ResidentStart::prepare(root.to_path_buf(), Incarnation::from_bytes([3; 16])).start();
+    drop(writer);
+    assert_eq!(log.previous_exit(), Some(expected));
+    let page = recent(root, 32)?;
+    let recovered = page
+        .records
+        .iter()
+        .filter(|row| row.previous_exit.is_some())
+        .count();
+    assert_eq!(recovered, 1, "a refused launch does not repeat recovery");
+    Ok(())
+}
+
+#[test]
+fn recovery_stays_visible_when_the_start_marker_cannot_be_appended() -> Result<()> {
+    let owner = private_root()?;
+    let root = owner.path();
+    let mut sink = Sink::open(root)?;
+    sink.append(&record(44))?;
+    let startup = ResidentStart::prepare(root.to_path_buf(), Incarnation::from_bytes([2; 16]));
+    let write_guard = lock_writer(&sink.lock)?;
+    let (log, writer) = startup.start();
+    drop(write_guard);
+    drop(writer);
+
+    let page = recent(root, 32)?;
+    let last = page.records.last().context("missing recovery")?;
+    assert_eq!(last.kind, LogKind::PreviousInstanceEndedWithoutRecord);
+    assert_eq!(
+        last.previous_exit.map(|exit| exit.last_log_unix_ms),
+        Some(44)
+    );
+    assert_eq!(log.previous_exit(), last.previous_exit);
+    assert_eq!(log.telemetry().write_failures, 1);
+    Ok(())
+}
+
+#[test]
 fn helper_recovery_codes_survive_native_recent_and_retained_export() -> Result<()> {
     let root = private_root()?;
     let mut sink = Sink::open(root.path())?;

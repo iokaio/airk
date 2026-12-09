@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::terminal::{self, Failure};
 use airk_core::{identity::Incarnation, service_logs::LogKind};
-use airk_host::service_logs::{self, Log};
+use airk_host::service_logs::{self, ResidentStart};
 use anyhow::{Context, Result};
 
 #[test]
@@ -20,7 +20,7 @@ fn each_fatal_runtime_category_writes_a_terminal_record_and_preserves_the_error(
         let root = owner.path().join("control");
         crate::local_ipc::prepare_root(&root)?;
         let instance = Incarnation::from_bytes([0xc1; 16]);
-        let (log, writer) = Log::start_resident(root.clone(), instance);
+        let (log, writer) = ResidentStart::prepare(root.clone(), instance).start();
         drop(writer);
         let error = std::io::Error::other("private error detail");
         let original = match failure {
@@ -48,7 +48,8 @@ fn each_fatal_runtime_category_writes_a_terminal_record_and_preserves_the_error(
         assert!(!message.is_empty() && message.len() <= 160);
         assert!(!message.contains("private error detail"));
         assert!(terminal.observed_unix_ms > 0);
-        let (next, writer) = Log::start_resident(root, Incarnation::from_bytes([0xc2; 16]));
+        let (next, writer) =
+            ResidentStart::prepare(root, Incarnation::from_bytes([0xc2; 16])).start();
         assert_eq!(
             next.previous_exit(),
             None,
@@ -60,11 +61,43 @@ fn each_fatal_runtime_category_writes_a_terminal_record_and_preserves_the_error(
 }
 
 #[test]
+fn clean_shutdown_then_start_does_not_report_a_previous_exit() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().join("control");
+    crate::local_ipc::prepare_root(&root)?;
+    let first = Incarnation::from_bytes([0xd1; 16]);
+    let second = Incarnation::from_bytes([0xd2; 16]);
+    let (log, writer) = ResidentStart::prepare(root.clone(), first).start();
+    drop(writer);
+    terminal::record(&log, Ok(()))?;
+
+    let (next, writer) = ResidentStart::prepare(root.clone(), second).start();
+    drop(writer);
+    assert_eq!(next.previous_exit(), None);
+    let page = service_logs::recent(&root, 32)?;
+    let markers: Vec<_> = page
+        .records
+        .iter()
+        .map(|row| (row.instance, row.kind))
+        .collect();
+    assert_eq!(
+        markers,
+        [
+            (first, LogKind::ServiceStarted),
+            (first, LogKind::ServiceStopped),
+            (second, LogKind::ServiceStarted),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn terminal_write_failure_does_not_replace_the_service_error() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().join("control");
     crate::local_ipc::prepare_root(&root)?;
-    let (log, writer) = Log::start_resident(root.clone(), Incarnation::from_bytes([0xb1; 16]));
+    let (log, writer) =
+        ResidentStart::prepare(root.clone(), Incarnation::from_bytes([0xb1; 16])).start();
     drop(writer);
     let current = root
         .join(airk_core::service_logs::LOG_DIRECTORY)

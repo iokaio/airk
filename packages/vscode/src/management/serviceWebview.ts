@@ -116,7 +116,11 @@ function addJobsControls(root) {
         if (!Array.isArray(records) || (logProject.value && logPage.project !== logProject.value)) return;
         const matches = records.filter(entry => (!logJob.value || entry.job === logJob.value) && (!logProject.value || entry.project === logProject.value));
         filtered.replaceChildren(text('p', matches.length + ' of ' + records.length + ' loaded records shown.'
-            + (logPage.tail_truncated ? ' The service returned a bounded tail.' : '')), text('pre', JSON.stringify(matches, null, 2)));
+            + (logPage.tail_truncated ? ' The service returned a bounded tail.' : '')));
+        for (const entry of matches) {
+            if (entry.previous_exit) filtered.append(previousExitNotice(entry.previous_exit));
+        }
+        filtered.append(text('pre', JSON.stringify(matches, null, 2)));
     };
     logs.append(button('Filter loaded log records', showLogs, true), filtered);
     showLogs();
@@ -133,16 +137,17 @@ function addJobsControls(root) {
             ? { usage_document: { project: binding.value, read: { report: { days: Number(days.value), format: format.value } } } } : undefined));
     root.append(usage);
 }
+function previousExitNotice(previous) {
+    const notice = text('p', 'Previous instance ended without a record. Instance '
+        + previous.instance + ', PID ' + (previous.process_id ?? 'unavailable') + '. Last log '
+        + new Date(previous.last_log_unix_ms).toLocaleString() + '. Exit status '
+        + (previous.exit_status ?? 'unavailable') + '.');
+    notice.setAttribute('role', 'status');
+    return notice;
+}
 function addServiceRecoveryControls(root) {
     const previous = adminValue(latestRead('service.health'))?.observation?.previous_exit;
-    if (previous) {
-        const previousStatus = text('p', 'Previous instance ended without a record. Instance '
-            + previous.instance + ', PID ' + previous.process_id + '. Last log '
-            + new Date(previous.last_log_unix_ms).toLocaleString() + '. Exit status '
-            + (previous.exit_status ?? 'unavailable') + '.');
-        previousStatus.setAttribute('role', 'status');
-        root.append(previousStatus);
-    }
+    if (previous) root.append(previousExitNotice(previous));
     const recovery = text('section', '', 'card');
     const planRead = latestRead('recovery.plan');
     const createdPlan = adminValue(latestRead('recovery.plan_create'))?.plan;

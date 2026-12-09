@@ -318,7 +318,7 @@ type LifecycleProps = {
 
 function PreviousServiceExitNotice({ exit }: { exit: PreviousServiceExit }): JSX.Element {
   return <p role="status">Previous instance ended without a record. Instance <code>{exit.instance}</code>,
-    PID {exit.process_id}. Last log {new Date(exit.last_log_unix_ms).toLocaleString()}.
+    PID {exit.process_id ?? 'unavailable'}. Last log {new Date(exit.last_log_unix_ms).toLocaleString()}.
     Exit status {exit.exit_status ?? 'unavailable'}.</p>;
 }
 

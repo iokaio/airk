@@ -6,8 +6,8 @@
 //! service probe. The split setup role places files and starts the service, so
 //! the installed service owns it: an admitted start on a control root without a
 //! catalog runs the store's own `CatalogGenesis` (backup, migrate, authority-1
-//! promotion, qualification, settlement) before any supervisor, log or registry
-//! actor starts. Without it the catalog never exists, every catalog request
+//! promotion, qualification, settlement) before any supervisor, log writer or
+//! registry actor starts. Without it the catalog never exists, every catalog request
 //! fails and no HTTPS listener (and so no AIRK Admin) starts.
 //!
 //! The store keeps its rules unchanged: Genesis admits only an empty schema-11

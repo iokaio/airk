@@ -42,6 +42,10 @@ test('browser Admin Service and Jobs and logs show the previous instance exit', 
         kind: 'previous_instance_ended_without_record',
         observed_unix_ms: previousExit.last_log_unix_ms + 1000,
         previous_exit: previousExit,
+      }, {
+        kind: 'previous_instance_ended_without_record',
+        observed_unix_ms: previousExit.last_log_unix_ms,
+        previous_exit: { instance: '33'.repeat(16), last_log_unix_ms: 42 },
       }] } };
     }
     return {};
@@ -58,6 +62,7 @@ test('browser Admin Service and Jobs and logs show the previous instance exit', 
     await browser.evaluate(load + '.click()');
     await browser.observed(notice);
     assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('Exit status 37')"), true);
+    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('PID unavailable')"), true);
     assert.deepEqual(calls.find(call => call.operation === 'logs.recent')?.body, { logs: { limit: 32 } });
   });
 });

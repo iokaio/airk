@@ -2635,14 +2635,17 @@
           "type": "integer"
         },
         "process_id": {
+          "description": "Absent for a predecessor that did not record its process identity.",
           "format": "uint32",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
         "instance",
-        "process_id",
         "last_log_unix_ms"
       ],
       "type": "object"

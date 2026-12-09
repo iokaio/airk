@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Durable resident markers in the owner-wide diagnostic ring.
-use super::{Sink, make_record, recent};
+use super::{DIRECTORY, OWNER, Sink, exists, make_record, recent};
 use airk_core::{
     identity::Incarnation,
     service_logs::{LogKind, LogRecord, PreviousServiceExit, ResidentProcess},
@@ -37,48 +37,47 @@ fn exit_code(process: ResidentProcess) -> Option<u32> {
     }
 }
 
-pub(super) fn begin(
-    root: &Path,
-    instance: Incarnation,
-    process: ResidentProcess,
-) -> Result<Option<PreviousServiceExit>> {
-    let mut sink = Sink::open(root)?;
-    // Only the resident writer adds process identities. A previous recovery
-    // entry can be newest when a process died between recording it and starting.
-    let latest = recent(root, 32)?
-        .records
-        .into_iter()
-        .rev()
-        .find(|record| record.process.is_some() || record.previous_exit.is_some());
-    let mut previous = latest.as_ref().and_then(|record| record.previous_exit);
-    if let Some(record) = latest
-        && !matches!(
-            record.kind,
-            LogKind::ServiceStopped | LogKind::ServiceFailed
-        )
-        && let Some(owner) = record.process
-    {
-        let exit = PreviousServiceExit {
-            instance: record.instance,
-            process_id: owner.process_id,
-            last_log_unix_ms: record.observed_unix_ms,
-            exit_status: exit_code(owner),
-        };
-        sink.append(&LogRecord {
-            previous_exit: Some(exit),
-            ..make_record(
-                instance,
-                LogKind::PreviousInstanceEndedWithoutRecord,
-                None,
-                None,
-                1,
-            )
-        })?;
-        previous = Some(exit);
+pub(super) fn recover(root: &Path, instance: Incarnation) -> Result<Option<PreviousServiceExit>> {
+    let parent = crate::service_locations::log_parent(root)?;
+    if !exists(&parent.join(OWNER))? && !exists(&parent.join(DIRECTORY))? {
+        return Ok(None);
     }
-    sink.append(&LogRecord {
-        process: Some(process),
-        ..make_record(instance, LogKind::ServiceStarted, None, None, 1)
+
+    // External client errors use the separate raw ring. The owner-wide
+    // summary includes legacy resident rows without a PID.
+    let page = recent(root, 32)?;
+    let Some(latest) = page.records.last() else {
+        return Ok(None);
+    };
+    if let Some(previous) = latest.previous_exit {
+        // A launch can stop after recording recovery and before admission.
+        return Ok(Some(previous));
+    }
+    if page.records.iter().rev().any(|record| {
+        record.instance == latest.instance
+            && matches!(
+                record.kind,
+                LogKind::ServiceStopped | LogKind::ServiceFailed
+            )
+    }) {
+        return Ok(None);
+    }
+
+    let exit = PreviousServiceExit {
+        instance: latest.instance,
+        process_id: latest.process.map(|owner| owner.process_id),
+        last_log_unix_ms: latest.observed_unix_ms,
+        exit_status: latest.process.and_then(exit_code),
+    };
+    Sink::open(root)?.append(&LogRecord {
+        previous_exit: Some(exit),
+        ..make_record(
+            instance,
+            LogKind::PreviousInstanceEndedWithoutRecord,
+            None,
+            None,
+            1,
+        )
     })?;
-    Ok(previous)
+    Ok(Some(exit))
 }

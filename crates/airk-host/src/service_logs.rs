@@ -359,32 +359,77 @@ impl Drop for Guard {
         }
     }
 }
-impl Log {
-    pub fn start(root: PathBuf, instance: Incarnation) -> (Self, Guard) {
-        Self::start_writer(root, instance, None, Ok(None))
+/// Recovery runs under the instance lease before registry admission. The
+/// startup marker belongs only to a launch that goes on to run.
+pub struct ResidentStart {
+    root: PathBuf,
+    instance: Incarnation,
+    previous_exit: Option<PreviousServiceExit>,
+    failures: u64,
+}
+impl ResidentStart {
+    pub fn prepare(root: PathBuf, instance: Incarnation) -> Self {
+        let (previous_exit, failures) = match resident::recover(&root, instance) {
+            Ok(previous) => (previous, 0),
+            Err(error) => {
+                eprintln!("service_exit_recovery_unavailable: {error:#}");
+                // An append can finish writing the row before its sync fails.
+                let retained = recent(&root, 1)
+                    .ok()
+                    .and_then(|page| page.records.last()?.previous_exit);
+                (retained, 1)
+            }
+        };
+        Self {
+            root,
+            instance,
+            previous_exit,
+            failures,
+        }
     }
 
-    /// The resident caller holds the service lease through this call and finish.
-    pub fn start_resident(root: PathBuf, instance: Incarnation) -> (Self, Guard) {
+    pub fn start(self) -> (Log, Guard) {
         let process = resident::current_process();
-        let previous = resident::begin(&root, instance, process);
-        Self::start_writer(root, instance, Some(process), previous)
+        let start = Sink::open(&self.root).and_then(|mut sink| {
+            sink.append(&LogRecord {
+                process: Some(process),
+                ..make_record(self.instance, LogKind::ServiceStarted, None, None, 1)
+            })
+        });
+        let failures = self.failures
+            + u64::from(
+                start
+                    .inspect_err(|error| {
+                        eprintln!("service_start_record_unavailable: {error:#}");
+                    })
+                    .is_err(),
+            );
+        Log::start_writer(
+            self.root,
+            self.instance,
+            Some(process),
+            self.previous_exit,
+            failures,
+        )
+    }
+}
+
+impl Log {
+    pub fn start(root: PathBuf, instance: Incarnation) -> (Self, Guard) {
+        Self::start_writer(root, instance, None, None, 0)
     }
 
     fn start_writer(
         root: PathBuf,
         instance: Incarnation,
         process: Option<ResidentProcess>,
-        previous: Result<Option<PreviousServiceExit>>,
+        previous_exit: Option<PreviousServiceExit>,
+        failures: u64,
     ) -> (Self, Guard) {
-        let counters = Arc::new(Counters::default());
-        let previous_exit = match previous {
-            Ok(previous) => previous,
-            Err(_) => {
-                counters.failures.fetch_add(1, Ordering::Relaxed);
-                None
-            }
-        };
+        let counters = Arc::new(Counters {
+            failures: AtomicU64::new(failures),
+            ..Counters::default()
+        });
         let observed = counters.clone();
         let (sender, receiver) = sync_channel(64);
         let log_root = root.clone();

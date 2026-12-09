@@ -651,7 +651,10 @@ export type PreviousServiceExit = {
     exit_status?: number | null;
     instance: string;
     last_log_unix_ms: number;
-    process_id: number;
+    /**
+     * Absent for a predecessor that did not record its process identity.
+     */
+    process_id?: number | null;
 };
 
 export type ProjectDispositionOutcome = {

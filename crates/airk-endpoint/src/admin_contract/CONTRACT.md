@@ -11,7 +11,7 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
 ## Service exit diagnostics
 
-The existing owner-wide `service.health` result may carry the Core `PreviousServiceExit` in its native observation. `logs.recent` carries the resident log record unchanged. The Core type defines the instance, PID, last retained log time, and optional verified Windows exit status. Existing inputs and admission rules apply.
+The existing owner-wide `service.health` result may carry the Core `PreviousServiceExit` in its native observation. `logs.recent` carries the resident log record unchanged. The Core type defines the instance, last retained log time, optional PID, and optional verified Windows exit status. Existing inputs and admission rules apply.
 
 ## Service management bookmarks
 
