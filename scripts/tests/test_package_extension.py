@@ -72,17 +72,22 @@ def universal_candidate(directory, version=SPLIT, preview=False, commit=COMMIT, 
 
 
 class VsixContracts(unittest.TestCase):
-    def test_vsix_manifest_includes_every_sealed_runtime_module(self):
+    def test_vsix_manifest_patterns_cover_exactly_the_sealed_runtime_outputs(self):
         manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
-            modules = {"out/" + name for name in package.MODULES}
-            for name in modules:
+            outputs = {"out/" + name for name in package.MODULES + package.BUNDLES}
+            for name in outputs:
                 (stage / name).parent.mkdir(parents=True, exist_ok=True)
                 (stage / name).touch()
-            matched = {file.relative_to(stage).as_posix() for pattern in package.runtime_package(manifest)["files"]
-                       for file in stage.glob(pattern) if file.is_file()}
-            self.assertEqual(modules - matched, set(), "VSCE must ship every module in the verified runtime closure")
+            matched = set()
+            for pattern in package.runtime_package(manifest)["files"]:
+                if not pattern.startswith("out/"):
+                    continue
+                matches = {file.relative_to(stage).as_posix() for file in stage.glob(pattern) if file.is_file()}
+                self.assertTrue(matches, f"Unused VSCE output pattern: {pattern}")
+                matched.update(matches)
+            self.assertEqual(matched, outputs, "VSCE must ship every sealed runtime module and bundle")
 
     def test_native_budget_constants_have_one_exact_reviewed_module_and_loader_path(self):
         self.assertIn("generated/readBudget.js", package.MODULES)
@@ -252,7 +257,7 @@ class VsixContracts(unittest.TestCase):
                     "dependencies": package.runtime_package(manifest)["dependencies"]}), encoding="utf-8")
                 (root / "README.md").write_text("AIRK packaging fixture", encoding="utf-8")
                 (root / "LICENSE").write_text("Fixture legal file", encoding="utf-8")
-                for name in ("out/fixture.js", "out/airkctl/agents/fixture.js", "out/fixture.css", "images/fixture.png",
+                for name in ("out/fixture.js", "out/airkctl/agents/fixture.js", "images/fixture.png",
                              "images/fixture.svg", "NOTICE", "THIRD_PARTY_NOTICES.md",
                              *(name for name in package.runtime_package(manifest)["files"]
                                if name.startswith("out/") and "*" not in name)):

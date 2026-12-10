@@ -77,7 +77,6 @@
     "out/management/serviceRequestPage.js",
     "out/management/impact/impact.js",
     "out/airkctl/**/*.js",
-    "out/*.css",
     "images/*.png",
     "images/*.svg",
     "node_modules/jsonc-parser/package.json",
