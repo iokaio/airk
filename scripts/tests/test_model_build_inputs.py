@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -72,7 +73,7 @@ class ModelBuildInputs(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.destination = Path(temporary.name) / "inputs"
+        self.destination = Path(temporary.name).resolve() / "inputs"
         self.publisher = LoopbackPublisher()
         self.addCleanup(self.publisher.close)
         self.sources = []
@@ -98,6 +99,42 @@ class ModelBuildInputs(unittest.TestCase):
     def contents(self):
         return {p.relative_to(self.destination).as_posix(): p.read_bytes()
                 for p in self.destination.rglob("*") if p.is_file()}
+
+    def assert_redirect_refused_before_writes(self, alias, outside):
+        self.destination = alias / "missing-parent" / "inputs"
+        with patch.object(Path, "mkdir", side_effect=AssertionError("fetch reached mkdir")):
+            with self.assertRaisesRegex(ValueError, "Linked publisher input"):
+                self.fetch()
+        self.assertEqual(self.publisher.requests, [])
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_refuses_symlinked_destination_ancestor_before_writes(self):
+        outside = self.destination.parent / "outside"
+        outside.mkdir()
+        alias = self.destination.parent / "alias"
+        try:
+            alias.symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            if os.name == "nt" and error.winerror == 1314:
+                self.skipTest("Windows account cannot create symbolic links")
+            raise
+        self.addCleanup(alias.unlink)
+        self.assert_redirect_refused_before_writes(alias, outside)
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junction")
+    def test_refuses_junctioned_destination_ancestor_before_writes(self):
+        outside = self.destination.parent / "outside"
+        outside.mkdir()
+        alias = self.destination.parent / "alias"
+        subprocess.run(
+            ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+             "-Path $env:AIRK_JUNCTION_PATH -Target $env:AIRK_JUNCTION_TARGET | Out-Null"],
+            env={**os.environ, "AIRK_JUNCTION_PATH": str(alias), "AIRK_JUNCTION_TARGET": str(outside)},
+            check=True, timeout=30, capture_output=True,
+        )
+        self.addCleanup(alias.rmdir)
+        self.assert_redirect_refused_before_writes(alias, outside)
 
     def test_real_inventory_is_exactly_six_immutable_publisher_urls(self):
         self.assertEqual(
@@ -164,6 +201,18 @@ class ModelBuildInputs(unittest.TestCase):
                     self.fetch()
                 self.assertEqual(self.publisher.requests, [s.url for s in self.sources])
                 self.assertEqual(list(self.destination.iterdir()), [])
+        self.sleeps.assert_not_called()
+
+    def test_existing_staged_name_is_preserved(self):
+        stage = self.destination.parent / "minilm-model.safetensors"
+        sentinel = b"existing staged bytes"
+        stage.write_bytes(sentinel)
+
+        with self.assertRaises(FileExistsError):
+            owner.download(self.publisher, self.first, stage)
+
+        self.assertEqual(stage.read_bytes(), sentinel)
+        self.assertEqual(self.publisher.requests, [])
         self.sleeps.assert_not_called()
 
     def test_transient_http_error_and_interrupted_body_restart_the_file(self):
