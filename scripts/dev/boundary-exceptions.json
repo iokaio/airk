@@ -326,7 +326,7 @@
         "embedding_worker",
         "model",
         "model_catalog",
-        "onnx",
+        "minilm",
         "remote_model",
         "vector"
       ]
@@ -468,13 +468,6 @@
       "value": "child_job_named_tests.rs",
       "reason_class": "platform-switch-child",
       "reason": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch."
-    },
-    {
-      "kind": "path",
-      "file": "crates/airk-retrieval/src/lib.rs",
-      "value": "remote_onnx.rs",
-      "reason_class": "feature-switched-alternative",
-      "reason": "A feature-switched alternative module; the canonical location is occupied by the other alternative."
     },
     {
       "kind": "path",

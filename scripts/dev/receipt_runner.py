@@ -353,10 +353,10 @@ def environment(args, out):
     env["CARGO_INCREMENTAL"] = "1" if sys.platform == "win32" else "0"
     if args.release:
         env.pop("CARGO_INCREMENTAL", None)
-    model = ROOT / "target/local-vector-model"
+    model = Path(env.get("AIRK_BUNDLED_MODEL_DIR", ROOT / "target/local-vector-model"))
     if model.is_dir():
         env.setdefault("AIRK_BUNDLED_MODEL_DIR", str(model))
-        env.setdefault("AIRK_TEST_MODEL_DIR", str(model / "minilm-l6-v2-u8-v1"))
+        env.setdefault("AIRK_TEST_MODEL_DIR", str(model / "minilm-l6-v2-candle-fp16-v1"))
     # Preserve the actual invoking user's Git environment. Injected trust
     # configuration makes native safe-writer eligibility refuse its correctly
     # unsupported GIT_* override profile, and can overwrite a user's own values.
