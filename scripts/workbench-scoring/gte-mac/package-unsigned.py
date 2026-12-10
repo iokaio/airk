@@ -202,8 +202,7 @@ def portable_candidate(runtime, receipt, receipt_path, images, output, args, nat
         if inventory["files"] != archived_files or payload[portable.extension_name(version)] != vsix_receipt["sha256"]:
             raise ValueError("Portable inventory does not cover the archive and its verified VSIX")
     scorer = native.runtime_builder().load_script("package-workbench-model")
-    if scorer.required(version):
-        scorer.verify_inventory("macos", receipt["payload"], lambda name: sizes[projected[name]])
+    scorer.verify_portable_runtime(stage, "macos")
     return archive, payload, vsix_receipt
 
 
