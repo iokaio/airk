@@ -37,11 +37,12 @@ pub struct Batch {
 }
 
 /// Meta keys the engine owns; a batch may not write them.
-pub(super) const ENGINE_META_KEYS: [&str; 6] = [
+pub(super) const ENGINE_META_KEYS: [&str; 7] = [
     "format",
     "sequence",
     "vector_dimensions",
     "vector_pipeline",
+    "vector_engine",
     "vector_generation",
     "vector_rows",
 ];
@@ -652,6 +653,12 @@ impl IndexWriter {
             apply_resource(&transaction, resource)?;
         }
         for (key, value) in &batch.meta {
+            if key == crate::current::plain_writer::COLLECTION_STATE_KEY
+                && let Some((setup, _, committed)) = vector_setup(&transaction)?
+                && committed > 0
+            {
+                bind_vector_engine(&transaction, value, setup.pipeline, committed)?;
+            }
             schema::set_meta(&transaction, key, value.as_slice())?;
         }
         if publishes {
@@ -687,6 +694,8 @@ impl IndexWriter {
             "DELETE FROM resources WHERE key=?1",
             [vector_retirement::KEY],
         )?;
+        // A new generation has no producer until its first vector publication.
+        transaction.execute("DELETE FROM meta WHERE key='vector_engine'", [])?;
         match setup {
             Some(setup) => {
                 transaction.execute(
@@ -765,6 +774,14 @@ impl IndexWriter {
             setup == batch.setup,
             "vector batch was planned for another embedding pipeline"
         );
+        // Collection publications bind their model and generation to the same
+        // transaction as the new rows. The standalone index API has no collection.
+        if let Some(bytes) = schema::meta_blob(
+            &transaction,
+            crate::current::plain_writer::COLLECTION_STATE_KEY,
+        )? {
+            bind_vector_engine(&transaction, &bytes, setup.pipeline, committed)?;
+        }
         let mut fresh = Vec::new();
         let mut retired = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
@@ -1044,8 +1061,46 @@ fn verify_database(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn bind_vector_engine(
+    tx: &Transaction<'_>,
+    metadata: &[u8],
+    pipeline: Sha256Digest,
+    committed: u64,
+) -> Result<()> {
+    use crate::current::collection::CollectionState;
+    let state = CollectionState::decode_canonical(metadata)?;
+    let engine = state.vector_engine(pipeline)?;
+    if committed > 0 {
+        match schema::meta_blob(tx, "vector_engine")? {
+            Some(previous) => ensure!(
+                previous == engine.as_bytes(),
+                "published vector engine differs from committed generation"
+            ),
+            None => {
+                let bytes =
+                    schema::meta_blob(tx, crate::current::plain_writer::COLLECTION_STATE_KEY)?
+                        .context("committed vectors lack a previous model reference")?;
+                let prior = CollectionState::decode_canonical(&bytes)?;
+                ensure!(
+                    prior.version == 1
+                        && prior.vector_engine(pipeline)? == airk_core::embedding::WORD_ENGINE_ID
+                        && engine == airk_core::embedding::WORD_ENGINE_ID,
+                    "committed vectors lack an engine marker"
+                );
+            }
+        }
+    }
+    schema::set_meta(tx, "vector_engine", engine.as_bytes())
+}
+
 pub(super) fn vector_setup(connection: &Connection) -> Result<Option<(VectorSetup, u64, u64)>> {
     let Some(dimensions) = schema::meta_integer(connection, "vector_dimensions")? else {
+        let orphaned: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key IN ('vector_pipeline','vector_rows','vector_engine'))
+                OR EXISTS(SELECT 1 FROM vector_rows)",
+            [], |row| row.get(0),
+        )?;
+        ensure!(!orphaned, "vector publication lacks dimensions");
         return Ok(None);
     };
     let pipeline = digest_from(
@@ -1055,6 +1110,13 @@ pub(super) fn vector_setup(connection: &Connection) -> Result<Option<(VectorSetu
         .context("vector generation missing")?;
     let rows =
         schema::meta_integer(connection, "vector_rows")?.context("vector row count missing")?;
+    let out_of_range: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM vector_rows WHERE row<0) OR EXISTS(SELECT 1 FROM vector_rows WHERE row>=?1)", [rows], |row| row.get(0),
+    )?;
+    ensure!(
+        !out_of_range,
+        "vector mapping exceeds the committed generation"
+    );
     Ok(Some((
         VectorSetup {
             dimensions: u32::try_from(dimensions)?,

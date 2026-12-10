@@ -163,6 +163,26 @@ impl CurrentRead {
         self.vector_unit_hit(&compact, pointer)
     }
 
+    /// The committed matrix in this authenticated snapshot, including rows with no live unit.
+    pub fn vector_identity(&self) -> Result<Option<airk_core::readiness::VectorIdentity>> {
+        self.with_index(|index| {
+            let Some((setup, _, rows)) = index.vector_setup()? else {
+                return Ok(None);
+            };
+            if rows == 0 {
+                return Ok(None);
+            }
+            let state = self
+                .state
+                .as_ref()
+                .context("vector publication lacks collection state")?;
+            Ok(Some(airk_core::readiness::VectorIdentity {
+                engine_id: state.vector_engine(setup.pipeline)?.to_owned(),
+                pipeline_digest: setup.pipeline,
+            }))
+        })
+    }
+
     /// Ordinary semantic work waiting in the pinned file inventory.
     pub fn pending_vector_count(&self) -> Result<u64> {
         self.with_index(|index| index.vector_state_count(crate::index::VectorState::Pending))
@@ -608,7 +628,15 @@ impl FileStore {
             return Ok(None);
         };
         let index = IndexReader::open(self.directory())?;
-        Ok(Some(super::plain::synthesize_head(&index, &scope)?.0))
+        Ok(Some(
+            super::plain::synthesize_head(
+                &index,
+                &scope,
+                self.directory(),
+                self.shared_model_runtime(),
+            )?
+            .0,
+        ))
     }
 
     pub fn current_read(&self, scope: &CurrentScope) -> Result<Arc<CurrentRead>> {
@@ -662,7 +690,7 @@ impl FileStore {
             .then(|| clock.now() + std::time::Duration::from_secs(120));
         self.ensure_index_ready()?;
         let read = Arc::new(super::plain::open_reader(
-            self.directory(),
+            self,
             scope,
             gate,
             deadline,

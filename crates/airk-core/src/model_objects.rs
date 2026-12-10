@@ -212,13 +212,10 @@ impl RecordedModelSet {
         let license = remove("LICENSE")?;
         let (payload_name, weights) = prior.assets.pop_first().expect("four distinct assets");
         ensure!(
-            payload_name.starts_with("model.")
-                && payload_name.len() <= 64
-                && payload_name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'.')
-                && !payload_name.contains("..")
-                && serde_json::from_value::<ModelAssetName>(payload_name.clone().into()).is_err(),
+            // The v1 MiniLM weight key is opaque to current asset consumers.
+            // Its digest fixes the one historical spelling supported by this reader.
+            Sha256Digest::from_bytes(Sha256::digest(payload_name.as_bytes()).into())
+                == "d7c4b743081e6ccdf263598ab3a94f5df38c9f2aec014973c0806819d7762f26".parse()?,
             "invalid predecessor weight reference"
         );
 

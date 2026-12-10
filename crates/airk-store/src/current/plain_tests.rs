@@ -499,6 +499,27 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     };
     let lock = store.lock()?;
     let mut configuration = state(BTreeMap::new()).configuration;
+    let pipeline = Sha256Digest::from_bytes([11; 32]);
+    use airk_core::model_objects::{ModelAssetName, ModelObjectRef, ModelObjectSet};
+    configuration.model = Some(ModelObjectSet {
+        version: 2,
+        engine_id: airk_core::embedding::WORD_ENGINE_ID.to_owned(),
+        shared: None,
+        pipeline_digest: pipeline,
+        legacy_identity: pipeline.to_string(),
+        assets: [ModelAssetName::ModelJson, ModelAssetName::VocabularyJson]
+            .into_iter()
+            .map(|name| {
+                (
+                    name,
+                    ModelObjectRef {
+                        sha256: pipeline,
+                        bytes: 1,
+                    },
+                )
+            })
+            .collect(),
+    });
     // This fixture's retained profile has no legacy detail option.
     configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
     store.plain_create(&lock, &scope, &configuration)?;
@@ -532,7 +553,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     let stale = store.capture_current_fts_permit(&lock)?;
     let vector = VectorSetup {
         dimensions: 2,
-        pipeline: Sha256Digest::from_bytes([11; 32]),
+        pipeline,
     };
     let key = Sha256Digest::from_bytes([12; 32]);
     writer.configure_vectors(Some(&vector))?;
@@ -1265,5 +1286,102 @@ fn published_aliases_freeze_into_the_reader_sources() -> Result<()> {
                 .lexical_search(&query("alpha", 10))
                 .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn frozen_predecessor_publications_refuse_without_retired_weights() -> Result<()> {
+    use airk_core::readiness::VectorEngineReindexRequired;
+    use std::{fs, path::Path};
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vector-engine-predecessor");
+    let receipts: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixtures.join("provenance.json"))?)?;
+    for kind in ["local", "shared"] {
+        let root = tempfile::tempdir()?;
+        let directory = root.path().join(kind);
+        fs::create_dir(&directory)?;
+        fs::copy(
+            fixtures.join(format!("{kind}.sqlite")),
+            directory.join("index.sqlite3"),
+        )?;
+        fs::copy(
+            fixtures.join(format!("{kind}.f32")),
+            directory.join("vectors-1.f32"),
+        )?;
+        let manifest = fs::read(fixtures.join("local-manifest.json"))?;
+        let path = directory
+            .join("objects/models")
+            .join(format!("{:x}", Sha256::digest(&manifest)));
+        if kind == "local" {
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(&path, &manifest)?;
+        }
+        let index = crate::index::IndexReader::open(&directory)?;
+        let item = &receipts["publications"][kind];
+        let scope: CurrentScope = serde_json::from_value(item["scope"].clone())?;
+        let checked_owner =
+            || -> Result<Sha256Digest> { item["shared"]["owner"].as_str().unwrap().parse() };
+        let observe = || {
+            super::plain::publication_state_with_owner(&index, &scope, &directory, checked_owner)
+        };
+        for _ in 0..2 {
+            let failure = observe().unwrap_err();
+            let refusal = failure
+                .downcast_ref::<VectorEngineReindexRequired>()
+                .unwrap();
+            assert_eq!(refusal.collection, kind);
+            assert_eq!(refusal.indexed_revision.incarnation, scope.incarnation);
+            assert_eq!(refusal.indexed_revision.generation, 4);
+            let expected_revision = if kind == "shared" {
+                "430d120b1b1e3a3a376183a817a624a0fe2b184f32a1f0d2a9831cd47caaed0b"
+            } else {
+                "614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476"
+            };
+            assert_eq!(
+                refusal.indexed_revision.revision.to_string(),
+                expected_revision
+            );
+            assert_eq!(
+                refusal.receipt()["error"]["code"],
+                "vector_engine_reindex_required"
+            );
+        }
+        if kind == "local" {
+            fs::write(path, b"corrupt")?;
+            assert!(!observe().unwrap_err().is::<VectorEngineReindexRequired>());
+        } else {
+            let failure =
+                super::plain::publication_state_with_owner(&index, &scope, &directory, || {
+                    Ok(Sha256Digest::from_bytes([0; 32]))
+                })
+                .unwrap_err();
+            assert!(!failure.is::<VectorEngineReindexRequired>());
+        }
+        assert_eq!(index.sequence(), 4);
+        drop(index);
+        let db = rusqlite::Connection::open(directory.join("index.sqlite3"))?;
+        db.execute("UPDATE meta SET value=0 WHERE key='vector_rows'", [])?;
+        let index = crate::index::IndexReader::open(&directory)?;
+        let error =
+            super::plain::publication_state_with_owner(&index, &scope, &directory, checked_owner)
+                .unwrap_err();
+        assert!(!error.is::<VectorEngineReindexRequired>());
+        assert_eq!(
+            error.to_string(),
+            "vector mapping exceeds the committed generation"
+        );
+        drop(index);
+        db.execute_batch("DELETE FROM units; DELETE FROM vector_rows;")?;
+        drop(db);
+        let index = crate::index::IndexReader::open(&directory)?;
+        let lexical =
+            super::plain::publication_state_with_owner(&index, &scope, &directory, || {
+                anyhow::bail!("a lexical-only index has no shared engine dependency")
+            })?
+            .expect("lexical publication");
+        assert!(lexical.configuration.model.is_none());
+        assert_eq!(index.sequence(), 4);
+    }
     Ok(())
 }

@@ -37,7 +37,7 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
 | `vectors-<generation>.f32` | 64-byte header (magic, dimensions, pipeline digest) and little-endian `f32` rows |
 
 `meta` holds `format`, `sequence` and, with vectors on, `vector_dimensions`,
-`vector_pipeline`, `vector_generation` and `vector_rows` (committed rows).
+`vector_pipeline`, `vector_generation` and `vector_rows` (committed rows). The transaction that publishes collection vector rows also records `vector_engine`. The engine must match the applied model set and its pipeline digest. A v2 publication with committed vectors and a missing or inconsistent identity is corrupt.
 
 ## Publication rules
 

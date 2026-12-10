@@ -475,7 +475,7 @@ fn collection_handoff_child() -> Result<()> {
     let mut replacement =
         collection.begin_replacement(target, Sha256Digest::from_bytes([3; 32]))?;
     initialize(&replacement.store(), &root, target)?;
-    replacement.commit_observed(Some(expected), settings, &mut |stage| {
+    replacement.commit_observed(Some(expected), settings, None, &mut |stage| {
         if matches!(
             (mode.as_str(), stage),
             ("before", HandoffStage::BeforeSwitch) | ("after", HandoffStage::AfterSwitch)
@@ -1493,6 +1493,7 @@ fn approved_physical_repair_claim_and_success_require_actual_guard_and_component
         revision: token.digest,
     };
     let snapshot = InspectionSnapshot {
+        vector_engine_error: None,
         quota_policy_digest: None,
         project,
         incarnation: scope.incarnation,
