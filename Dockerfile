@@ -49,7 +49,7 @@ COPY scripts/workbench-scoring/gte-panel-tensors.json ./scripts/workbench-scorin
 COPY scripts/workbench-scoring/gte-reference.json ./scripts/workbench-scoring/gte-reference.json
 COPY scripts/container-build-user.sh ./scripts/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
-COPY third_party/models ./third_party/models
+COPY third_party/models/minilm-LICENSE.txt ./third_party/models/minilm-LICENSE.txt
 # Verify the service smoke against the native catalog before packaging.
 COPY fixtures/models/model-policy.json ./fixtures/models/model-policy.json
 ENV AIRK_BUNDLED_MODEL_DIR=/build/model-assets
@@ -194,6 +194,8 @@ COPY fixtures/split/agents/entry_remove_cases.json ./fixtures/split/agents/entry
 COPY fixtures/split/agents/open_access.json ./fixtures/split/agents/open_access.json
 COPY fixtures/split/agents/registry-policy3-descriptions.objects.json ./fixtures/split/agents/registry-policy3-descriptions.objects.json
 COPY fixtures/split/agents/registry-policy3-descriptions.meta.json ./fixtures/split/agents/registry-policy3-descriptions.meta.json
+COPY scripts/vector-engine-fixture/sample.md ./scripts/vector-engine-fixture/sample.md
+COPY fixtures/vector-engine-predecessor ./fixtures/vector-engine-predecessor
 COPY fixtures/split/parity ./fixtures/split/parity
 COPY fixtures/split/i1/request_recovery.json ./fixtures/split/i1/request_recovery.json
 COPY fixtures/split/i1/selection_authority.json ./fixtures/split/i1/selection_authority.json
@@ -228,6 +230,7 @@ COPY packages/ui/src/pilotProjection.ts ./packages/ui/src/pilotProjection.ts
 COPY packages/vscode/src/generated/i2.ts ./packages/vscode/src/generated/i2.ts
 COPY packages/vscode/src/uiPilotContract.ts ./packages/vscode/src/uiPilotContract.ts
 COPY packages/vscode/src/serviceLifecycle.ts ./packages/vscode/src/serviceLifecycle.ts
+COPY packages/contracts-gen/vector_engine.ts ./packages/contracts-gen/vector_engine.ts
 COPY packages/contracts-gen/vector_engine.schema.json ./packages/contracts-gen/vector_engine.schema.json
 COPY packages/contracts-gen/i3.schema.json ./packages/contracts-gen/i3.schema.json
 COPY packages/vscode/src/generated/i2.schema.json ./packages/vscode/src/generated/i2.schema.json

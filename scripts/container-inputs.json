@@ -3,9 +3,9 @@
   "trees": [
     "crates",
     "third_party/licenses",
-    "third_party/models",
     "fixtures/split/parity",
-    "fixtures/split/ui_pilot"
+    "fixtures/split/ui_pilot",
+    "fixtures/vector-engine-predecessor"
   ],
   "files": [
     ".cargo/config.toml",
@@ -278,6 +278,7 @@
     "packages/contracts-gen/i3.schema.json",
     "packages/contracts-gen/i3.ts",
     "packages/contracts-gen/vector_engine.schema.json",
+    "packages/contracts-gen/vector_engine.ts",
     "packages/contracts-gen/workbench_packet.schema.json",
     "packages/contracts-gen/workbench_packet.ts",
     "packages/contracts-gen/workbench_reads.schema.json",
@@ -396,6 +397,8 @@
     "scripts/standalone-installer-contract.py",
     "scripts/workbench-scoring/LICENSE-Apache-2.0.txt",
     "scripts/workbench-scoring/NOTICE.md",
+    "scripts/vector-engine-fixture/sample.md",
+    "third_party/models/minilm-LICENSE.txt",
     "scripts/workbench-scoring/gte-catalog.json",
     "scripts/workbench-scoring/gte-panel-fp32.json",
     "scripts/workbench-scoring/gte-panel-tensors.json",

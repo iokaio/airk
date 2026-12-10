@@ -66,6 +66,8 @@ fixtures/split/i3/**
 fixtures/split/i4/**
 !fixtures/split/native_admin/
 fixtures/split/native_admin/**
+!fixtures/vector-engine-predecessor/
+fixtures/vector-engine-predecessor/**
 !fixtures/split/parity/
 fixtures/split/parity/**
 !fixtures/split/receipts/
@@ -107,7 +109,8 @@ packages/vscode/src/test/**
 packages/vscode/src/test/fixtures/**
 !crates/**
 !third_party/licenses/**
-!third_party/models/**
+!third_party/models/minilm-LICENSE.txt
+!fixtures/vector-engine-predecessor/**
 !fixtures/split/parity/**
 !fixtures/split/ui_pilot/**
 !.cargo/config.toml
@@ -261,6 +264,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/usage.tsx
 !packages/admin/tsconfig.json
 !packages/contracts-gen/vector_engine.schema.json
+!packages/contracts-gen/vector_engine.ts
 !packages/contracts-gen/i3.schema.json
 !packages/contracts-gen/i3.ts
 !packages/ui/generated/help-manifest.json
@@ -310,6 +314,9 @@ packages/vscode/src/test/fixtures/**
 !scripts/signing-identity.json
 !scripts/workbench-scoring/
 scripts/workbench-scoring/**
+!scripts/vector-engine-fixture/
+scripts/vector-engine-fixture/**
+!scripts/vector-engine-fixture/sample.md
 !scripts/workbench-scoring/gte-catalog.json
 !scripts/workbench-scoring/gte-panel-fp32.json
 !scripts/workbench-scoring/gte-panel-tensors.json
