@@ -74,8 +74,28 @@ The coordinator will schedule the installed Windows split-to-split upgrade after
 | gte fidelity | Raw logits and public sigmoid scores for all 30 rows. All ten per-query three-way orders, including second and third positions, must exactly equal the native fixture. Package B reads `scores_in_panel_order` from the [frozen publisher FP32 oracle](../../../fixtures/inference-reference/gte-panel-fp32.json). Absolute logit error must be ≤ **0.02 per row**. Against the captured legacy logit use the predeclared row bound `abs(FP32_reference - legacy_reference) + 0.02`, globally ≤ **1.217** on the Windows capture. For the retained Darwin arm64 INT8 control, its corresponding ceiling is **1.431**. The tighter publisher-FP32 gate applies on every target. Require public score within **0.005** of sigmoid(FP32 reference), and reported score within 1e-6 of sigmoid(actual logit). Test exact ties and zero independently. Report maximum errors, group/row IDs and all order mismatches. |
 | Retirement | Zero old crate/package identities in Cargo.lock, Cargo feature graph, source policy or shipping dependencies. Zero runtime-specific names, imports, env keys, package members, model files or tool invocations in current source, docs, Help, notices, workflows, Dockerfile and released artifacts. Scan tracked basenames and bounded identifiers case-insensitively, including embedded text and script names. Check extracted executable imports and contents on each target. Maintain an explicit path-only allowance for dated records. Move this dated plan and capture provenance to history at cutover and retire the capture harness from active scripts after review. Frozen inputs/expected numerical values survive. Byte-array types, generic SHA fields and parser quantization have separate meanings. |
 | Native build inputs | Require zero `ort` and `ort-sys` entries in Cargo.lock and zero CMake, Ninja or MSVC-toolset provisioning steps in scripts, workflows and the Dockerfile. Build from a clean target on Windows, macOS and Linux with stable Rust and the platform’s default C toolchain. Keep the platform compiler and SDK for SQLite, tree-sitter grammars and scanners, and the macOS login helper. |
-| Measured cost | On this Windows host and on Mac Neo, record service binary, installer and portable zip sizes in bytes, one cold model load time, peak process memory with both models loaded, MiniLM texts per second for the frozen 218 texts, and elapsed time for one eight-pair gte request. Name the loaded model and eight-pair input in the receipt. Use one baseline run on the current build. Report the measurements without a performance threshold. |
+| Measured cost | On this Windows host and on Mac Neo, record service binary, installer and portable zip sizes in bytes, one cold model load time, peak process memory with both models loaded, MiniLM texts per second for the frozen 218 texts, and elapsed time for one eight-pair gte request. Name the loaded model and eight-pair input in the receipt. Use one baseline run on the current build. Report the measurements without a performance threshold. [Native measurements](#native-measurements-on-10-december-2026) |
 | Shipping paths | Match native executable identity, SHA pins and smoke outputs across installer, portable, container and signed macOS image. Verify all notices; verify the VSIX contains only client code/approved notices. Test bad length, wrong digest, truncated/wrong dtype/shape tensors, old indexed state and explicit reindex across actual transports. Cross-platform model/installation qualification belongs to implementation. |
+
+### Native measurements on 10 December 2026
+
+The Windows Threadripper PRO 5975WX and the arm64 Mac Neo each used four inference threads. Each process loaded MiniLM, embedded the 218 frozen texts, kept the encoder resident, and then loaded gte and scored query zero with passages zero through seven from the frozen panel. [Gte inputs](../../../fixtures/inference-reference/gte-inputs.json)
+
+The previous Windows dry run at `cc1d394ce` measured a gte-only load and produced a native ZIP. Its portable build stopped before creating an archive.
+
+| Measurement | Previous Windows | Windows | Mac Neo |
+| --- | ---: | ---: | ---: |
+| Service before distribution signing, bytes | 326,536,192 | 611,842,048 | 577,146,816 |
+| Installer, bytes | 194,520,357 unsigned EXE | 348,644,136 signed EXE | 381,253,120 unsigned DMG |
+| Native ZIP, bytes | 221,390,054 | 380,535,978 | 373,033,686 |
+| Portable ZIP, bytes | Unavailable | 381,556,493 | 374,056,047 |
+| MiniLM cold load, ms | Unmeasured | 132.15 | 158.86 |
+| MiniLM texts per second | Unmeasured | 57.28 | 47.97 |
+| Gte cold load, ms | 949.38 | 747.33 | 951.23 |
+| Eight-pair gte request, ms | Unmeasured | 449.31 | 806.57 |
+| Process peak with both models loaded, bytes | Unmeasured | 1,085,427,712 | 1,217,609,728 |
+
+The Windows packaging receipts identify `56667babf`. The Mac portable helper ran at `93903640e`. The local Mac archives are unsigned. The GitHub release workflow owns Developer ID signing and notarization for both Mac architectures.
 
 ### Test removals reviewed on 10 December 2026
 
