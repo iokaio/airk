@@ -2,7 +2,7 @@
 
 Run the gate against the coordinator's candidate and predecessor in a disposable, isolated Windows installation. Record the installer, portable ZIP, CLI, sign-in helper and VSIX identities. Preserve the searchable predecessor index through upgrade. Create fixture indexes, sets and payout workspaces for mutations.
 
-**Execution status on 9 December 2026.** The test branch is based on merged revision `da5c1817b`. The candidate 1.8.230 installed run, four release PNGs and visual acceptance decision remain pending.
+**Execution status on 10 December 2026.** The test branch is based on merged revision `c799f42fc`. The candidate 1.8.230 installed run, four release PNGs and visual acceptance decision remain pending.
 
 <a id="11-release-gate-for-190"></a>
 
@@ -199,4 +199,4 @@ The Windows execution identity and default owner matched the logged-in human. Br
 
 The worker used local repository tools because no AIRK MCP binding was available.
 
-The Windows unit run passed 87 Node tests, 33 integrated Python tests, 14 read-comparison tests, one screenshot text-policy test, 35 keep-data checks and the binding controls. The repository and whitespace checks passed. Installed execution, paid adapters, candidate PNGs and owner visual approval remain pending. The optional installed-editor call in scripts/build-windows.ps1 needs the disposable CLI and receipt ID from its caller before it can run with the new required arguments.
+The Windows unit run passed 87 Node tests, 33 integrated Python tests, 14 read-comparison tests, one screenshot text-policy test, 35 keep-data checks and the binding controls. The repository and whitespace checks passed. Installed execution, paid adapters, candidate PNGs and owner visual approval remain pending. To run the build’s optional editor checks against the verified seed, use `scripts/build-windows.ps1 -RunEditorTests -Airk $seedCli -DisposableInstallId $seedInstallId`.

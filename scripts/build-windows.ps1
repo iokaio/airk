@@ -6,9 +6,14 @@ param(
     [switch]$OpenReview,
     [switch]$RunEditorTests,
     [switch]$DownloadInputs,
-    [string]$StaticOrtDirectory
+    [string]$StaticOrtDirectory,
+    [string]$Airk,
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId
 )
 $ErrorActionPreference = 'Stop'
+if ($RunEditorTests -and ([string]::IsNullOrWhiteSpace($Airk) -or !$DisposableInstallId)) {
+    throw 'disposable_install_input_required: -RunEditorTests requires -Airk and -DisposableInstallId from the seed setup receipt.'
+}
 if (-not $IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw 'This script builds Windows x64. Use hosted CI for the other native platforms.' }
 $airkRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $airkTarget = 'x86_64-pc-windows-msvc'
@@ -79,7 +84,9 @@ try {
     $airkReceipt = Get-Content (Join-Path $airkOutput 'vscode/publish/manifest.json') -Raw | ConvertFrom-Json
     $airkVsix = Join-Path $airkOutput "vscode/publish/$($airkReceipt.archive)"
     if ($RunEditorTests) {
-        & (Join-Path $PSScriptRoot 'integrated-suite/Invoke-ExtensionSuite.ps1') -Vsix $airkVsix -VsixSha256 $airkReceipt.archive_sha256 -Case '13.1','13.2','13.3','13.6'
+        & (Join-Path $PSScriptRoot 'integrated-suite/Invoke-ExtensionSuite.ps1') -Airk $Airk -DisposableInstallId $DisposableInstallId `
+            -Vsix $airkVsix -VsixSha256 $airkReceipt.archive_sha256 -Case '13.1','13.2','13.3','13.6'
+        if ($LASTEXITCODE -ne 0) { throw "Installed editor checks failed with exit code $LASTEXITCODE" }
     }
     if ($OpenReview) {
         $airkCode = (Get-Command code.cmd -ErrorAction Stop).Source

@@ -1118,7 +1118,7 @@ def main():
     parser.add_argument("--sid")
     parser.add_argument("--sign-in-airk", type=Path)
     parser.add_argument("--edge", type=Path)
-    parser.add_argument("--pwsh")
+    parser.add_argument("--pwsh", default="pwsh")
     parser.add_argument("--wrapper", type=Path)
     parser.add_argument("--disposable-install-id")
     args = parser.parse_args()
