@@ -379,12 +379,12 @@ def provision_tools(destination, target, download, options, core=None):
     try:
         for stage, argv in (("ninja-configure", configure), ("ninja-build", build)):
             actual = core.windows_command(argv, windows_tools, root, stage) if windows_tools else argv
-            result = core.run_owned(actual, root, root / "logs" / (stage + ".log"), 600, environment)
+            log = root / "logs" / (stage + ".log")
+            result = core.run_owned(actual, root, log, 600, environment)
             result["stage"] = stage
             attempt["commands"].append(result)
             core.write_json(root / "attempt.json", attempt, replace=True)
-            if not core.successful(result):
-                raise ValueError("Pinned Ninja source build failed; owned logs/inputs retained")
+            core.require_build_stage(result, log, "Pinned Ninja " + stage.removeprefix("ninja-"))
         core.verify_cmake_cache(root / "ninja-build/CMakeCache.txt", configure)
         verify_tree(root / "ninja-source", ninja_entries, core)
         binary = root / "ninja-build" / ("ninja.exe" if system == "Windows" else "ninja")

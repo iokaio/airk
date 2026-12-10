@@ -378,6 +378,54 @@ class StaticOrtPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "genuine static"):
                 MODULE.library_inventory(root, WINDOWS)
 
+    @unittest.skipUnless(os.name == "nt", "native Windows batch execution")
+    def test_windows_cmd_refuses_an_unpinned_compiler_even_when_vcvars_succeeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            install = root / "Visual Studio/18/Enterprise"
+            vcvars = install / "VC/Auxiliary/Build/vcvars64.bat"
+            pinned = install / "VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64"
+            newer = install / "VC/Tools/MSVC/14.52.37029/bin/Hostx64/x64"
+            vcvars.parent.mkdir(parents=True)
+            for compiler in (pinned, newer):
+                compiler.mkdir(parents=True)
+                (compiler / "cl.exe").touch()
+            (root / "logs").mkdir()
+            selected = {"vcvars": {"path": str(vcvars)}, "windows_sdk": "10.0.26100.0",
+                        "msvc_toolset": "14.44.35207"}
+            for compiler, accepted in ((pinned, True), (newer, False)):
+                with self.subTest(compiler=compiler):
+                    vcvars.write_text(
+                        '@echo off\nif not "%~1"=="10.0.26100.0" exit /b 1\n'
+                        'if not "%~2"=="-vcvars_ver" exit /b 1\n'
+                        'if not "%~3"=="14.44.35207" exit /b 1\n'
+                        f'set "PATH={compiler};{pinned};%PATH%"\nexit /b 0\n',
+                        encoding="ascii",
+                    )
+                    stage = "pinned" if accepted else "newer"
+                    command = MODULE.windows_command(["echo", "build-started"], selected, root, stage)
+                    log = root / "logs" / (stage + ".log")
+                    result = MODULE.run_owned(command, root, log, 10)
+                    self.assertEqual("build-started" in log.read_text(), accepted)
+                    toolchain_log = log.with_name(stage + "-toolchain.log").read_text()
+                    self.assertIn(str(compiler / "cl.exe"), toolchain_log)
+                    if accepted:
+                        MODULE.require_build_stage(result, log, stage)
+                    else:
+                        with self.assertRaisesRegex(MODULE.WindowsToolchainMismatch, "unpinned cl.exe"):
+                            MODULE.require_build_stage(result, log, stage)
+
+    def test_stage_error_reports_owned_descendants_after_a_zero_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            log = root / "ninja-configure.log"
+            result = {"exit_code": 0, "timed_out": False, "log_oversized": False,
+                      "owned_descendants_settled": True, "owned_job_forced_termination": True,
+                      "owned_job_observed_member_images": [{"image": str(root / "vctip.exe")}, {"image": None}]}
+            with self.assertRaisesRegex(ValueError, r"exit code 0, owned descendants.*\[vctip\.exe\]") as raised:
+                MODULE.require_build_stage(result, log, "Pinned Ninja configure")
+            self.assertIn(str(log), str(raised.exception))
+
     def test_windows_cmd_rejects_shell_injection_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

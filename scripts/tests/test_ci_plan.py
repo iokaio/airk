@@ -12,6 +12,30 @@ spec.loader.exec_module(plan)
 
 
 class PlanTests(unittest.TestCase):
+    def test_static_build_failure_retains_only_the_compiler_and_toolchain_logs(self):
+        workflows = Path(__file__).parents[2] / ".github/workflows"
+        root = "target/static-onnx-runtime/${{ matrix.target }}/"
+        expected = {
+            root + "logs/configure.log",
+            root + "logs/configure-toolchain.log",
+            root + "logs/build.log",
+            root + "logs/build-toolchain.log",
+            root + "tools/logs/ninja-configure.log",
+            root + "tools/logs/ninja-configure-toolchain.log",
+            root + "tools/logs/ninja-build.log",
+            root + "tools/logs/ninja-build-toolchain.log",
+        }
+        for path in ("ci.yml", "qualification.yml"):
+            with self.subTest(workflow=path):
+                text = (workflows / path).read_text(encoding="utf-8")
+                provision, upload = text.split("      - name: Retain static ORT and Ninja failure logs\n", 1)
+                provision = provision.rsplit("      - name: Prepare pinned static CPU inference inputs\n", 1)[1]
+                self.assertIn("id: static-ort", provision)
+                upload = upload.split("\n      - ", 1)[0]
+                self.assertIn("if: failure() && steps.static-ort.outcome == 'failure'\n", upload)
+                paths = upload.split("          path: |\n", 1)[1].split("\n          if-no-files-found:", 1)[0]
+                self.assertEqual({line.strip() for line in paths.splitlines()}, expected)
+
     def test_current_native_selection_uses_shipping_features_and_separate_component_compile(self):
         workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         regression = next(line for line in workflow.splitlines() if "--name platform-regressions --" in line)

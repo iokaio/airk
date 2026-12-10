@@ -94,6 +94,10 @@ On Windows, Ninja and static ORT use MSVC `14.44.35207` and Windows SDK
 then consult the installed Visual Studio locator for side-by-side or newer IDE
 installations that contain the exact toolset. An explicit `--vs-root` selects
 one installation. The build receipts identify the selected compiler and tools.
+Before starting configure or build, the Windows launcher verifies that the first
+`cl.exe` on PATH belongs to the selected MSVC toolset. When static provisioning
+fails in CI or extended qualification, a separate artifact retains the Ninja
+and ORT configure, build and Windows toolchain logs for the failing target.
 
 Windows pinned Ninja and static ORT configure commands explicitly disable MSVC
 debug information for these Release-only builds with

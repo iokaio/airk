@@ -31,6 +31,7 @@ COMMIT = "f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7"
 WINDOWS_MSVC_TOOLSET = "14.44.35207"
 WINDOWS_SDK_VERSION = "10.0.26100.0"
 WINDOWS_VCVARS = Path("VC/Auxiliary/Build/vcvars64.bat")
+WINDOWS_TOOLCHAIN_MISMATCH_EXIT = 86
 TARGETS = {
     "x86_64-pc-windows-msvc": ("Windows", "x86_64"),
     "x86_64-unknown-linux-gnu": ("Linux", "x86_64"),
@@ -976,6 +977,10 @@ def windows_vs_roots():
             yield root
 
 
+def windows_msvc_bin(vs_root, toolset):
+    return vs_root / "VC/Tools/MSVC" / toolset / "bin/Hostx64/x64"
+
+
 def windows_msvc(vs_root, toolset, *additional_programs):
     """Find the exact x64 toolset, independent of the owning IDE version."""
     required = ("cl.exe", *additional_programs)
@@ -985,7 +990,7 @@ def windows_msvc(vs_root, toolset, *additional_programs):
             continue
         root = candidate.resolve()
         observed.append(str(root))
-        compiler_bin = root / "VC/Tools/MSVC" / toolset / "bin/Hostx64/x64"
+        compiler_bin = windows_msvc_bin(root, toolset)
         if all((compiler_bin / program).is_file() for program in required):
             return root, compiler_bin
     locations = str(vs_root) if vs_root else ", ".join(observed) or "no Visual Studio C++ installations found"
@@ -1093,14 +1098,55 @@ def windows_command(command, tools, destination, stage):
     values = [*command, tools["vcvars"]["path"], tools["windows_sdk"], tools["msvc_toolset"], str(destination)]
     if any(re.search(r'[\x00-\x1f"%!?^&|<>]', value) for value in values):
         raise ValueError("Unsafe character in Windows static-build command path")
+    vcvars = Path(tools["vcvars"]["path"])
+    compiler = windows_msvc_bin(vcvars.parents[3], tools["msvc_toolset"]) / "cl.exe"
+    toolchain_log = child(destination, "logs/" + stage + "-toolchain.log")
     script = child(destination, "commands/" + stage + ".cmd")
     script.parent.mkdir(parents=True, exist_ok=True)
-    text = ('@echo off\r\ncall "' + tools["vcvars"]["path"] + '" ' + tools["windows_sdk"] +
-            ' -vcvars_ver=' + tools["msvc_toolset"] + ' > "' + str(destination / "logs" / (stage + "-toolchain.log")) + '" 2>&1\r\n' +
-            'if errorlevel 1 exit /b %errorlevel%\r\n' + subprocess.list2cmdline(command) + '\r\nexit /b %errorlevel%\r\n')
+    text = (
+        '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+        f'call "{vcvars}" {tools["windows_sdk"]} -vcvars_ver={tools["msvc_toolset"]} > "{toolchain_log}" 2>&1\r\n'
+        'if errorlevel 1 exit /b %errorlevel%\r\n'
+        # %%~$PATH:P is the first cl.exe found by cmd on the configured PATH.
+        'for %%P in (cl.exe) do (\r\n'
+        f'  if /i "%%~$PATH:P"=="{compiler}" goto airk_msvc_ready\r\n'
+        f'  >>"{toolchain_log}" echo AIRK_MSVC_MISMATCH: expected "{compiler}", found "%%~$PATH:P"\r\n'
+        f'  exit /b {WINDOWS_TOOLCHAIN_MISMATCH_EXIT}\r\n'
+        ')\r\n'
+        ':airk_msvc_ready\r\n'
+        f'>>"{toolchain_log}" echo Compiler on PATH: "{compiler}"\r\n'
+        + subprocess.list2cmdline(command) + '\r\nexit /b %errorlevel%\r\n'
+    )
     with script.open("x", newline="") as output:
         output.write(text)
     return [str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/cmd.exe"), "/d", "/c", str(script)]
+
+
+class WindowsToolchainMismatch(ValueError):
+    """The developer environment resolved a different compiler than the pin."""
+
+
+def require_build_stage(result, log, name):
+    if successful(result):
+        return
+    toolchain_log = log.with_name(log.stem + "-toolchain.log")
+    if result["exit_code"] == WINDOWS_TOOLCHAIN_MISMATCH_EXIT and toolchain_log.is_file():
+        with plain(toolchain_log, regular=True).open("rb") as output:
+            output.seek(max(0, toolchain_log.stat().st_size - 4096))
+            if b"AIRK_MSVC_MISMATCH:" in output.read(4096):
+                raise WindowsToolchainMismatch(f"{name} refused an unpinned cl.exe on PATH. See {toolchain_log}")
+    details = [f"exit code {result['exit_code']}"]
+    if result["timed_out"]:
+        details.append("timed out")
+    if result["log_oversized"]:
+        details.append("log size limit exceeded")
+    if not result["owned_descendants_settled"] or result.get("owned_job_forced_termination") or "cleanup_refusal" in result:
+        images = sorted({Path(row["image"]).name for row in result.get("owned_job_observed_member_images", ())
+                         if row.get("image")})
+        suffix = " [" + ", ".join(images[:8]) + "]" if images else ""
+        details.append("owned descendants did not settle naturally" + suffix)
+    logs = f"{log} and {toolchain_log}" if toolchain_log.is_file() else str(log)
+    raise ValueError(f"{name} failed ({', '.join(details)}). See {logs}")
 
 
 def zip_notice_content(zipped, info):
@@ -1335,12 +1381,12 @@ def build(args, destination, target):
     try:
         for stage, argv, timeout in (("configure", command, 600), ("build", build_command, 10800)):
             actual = windows_command(argv, tools, destination, stage) if os.name == "nt" else argv
-            result = run_owned(actual, destination, child(destination, "logs/" + stage + ".log"), timeout, environment)
+            log = child(destination, "logs/" + stage + ".log")
+            result = run_owned(actual, destination, log, timeout, environment)
             result["stage"] = stage
             receipt["commands"].append(result)
             write_json(running, receipt, replace=True)
-            if not successful(result):
-                raise ValueError("Static ORT " + stage + " failed; complete attempt/logs retained")
+            require_build_stage(result, log, "Static ORT " + stage)
             if stage == "configure":
                 verify_cpu_cmake_cache(destination / "b/Release/CMakeCache.txt", command)
         receipt["libraries"] = library_inventory(destination, target)

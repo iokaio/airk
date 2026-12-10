@@ -241,9 +241,9 @@ def supplement(destination, target, core):
         else:
             environment["MACOSX_DEPLOYMENT_TARGET"] = "13.3"
             actual = argv
-        receipt["command"] = core.run_owned(actual, destination, destination / "logs/link-supplement.log", 1200, environment)
-        if not core.successful(receipt["command"]):
-            raise ValueError("Supplemental re2 build failed/descendants unsettled")
+        log = destination / "logs/link-supplement.log"
+        receipt["command"] = core.run_owned(actual, destination, log, 1200, environment)
+        core.require_build_stage(receipt["command"], log, "Supplemental re2 build")
         rows = core.library_inventory(destination, target, relative, include_supplement=True)
         for row in original_rows:
             if row not in rows:
