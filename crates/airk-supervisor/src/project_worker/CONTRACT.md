@@ -42,6 +42,13 @@ supervisor records the full error chain privately and never treats a failed
 write as a charge. A registry contention error reported by the new owner
 during startup is a pre-query transient and carries no worker failure charge.
 
+A catalog control carrier can disconnect as its idle owner closes. When the
+supervisor observes that exact owner exit successfully, connection setup reports
+the existing draining state until the normal reap path retires the owner and
+its scope. An accepted command with a missing reply retains its unknown outcome. An unknown exit or an invalid reply retains its failure disposition.
+A worker already in resource drain receives no new catalog polling or work
+grants.
+
 The startup error is communicated on the in-process owner channel before the
 reply stream closes. Once the startup receiver has closed, the owner thread
 keeps the error for opt-in private exit diagnostics. Public log rows carry a

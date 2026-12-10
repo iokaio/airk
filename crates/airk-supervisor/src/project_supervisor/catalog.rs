@@ -836,8 +836,19 @@ impl ChildWorker {
             }
         }
     }
+    fn catalog_transport_error(&mut self, error: anyhow::Error) -> anyhow::Error {
+        if self.child.in_process() && clean_disconnected_exit(&mut self.child, &error) {
+            // Catalog traffic can meet a clean idle exit before the next
+            // supervisor poll. Let the existing reap path close the scope.
+            return error.context(ConnectionSetupPending::Draining);
+        }
+        error
+    }
+
     pub(super) fn catalog_poll_ready(&mut self) -> Result<bool> {
-        ensure!(!self.exiting, "native worker resources are draining");
+        if self.exiting {
+            return Ok(false);
+        }
         if self
             .read_settlement
             .as_ref()
@@ -858,9 +869,12 @@ impl ChildWorker {
                 Ok(true)
             }
             Err(mpsc::TryRecvError::Empty) => Ok(false),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.catalog_quarantined = true;
-                anyhow::bail!("native catalog control closed with unknown outcome")
+            Err(error @ mpsc::TryRecvError::Disconnected) => {
+                let error = anyhow::Error::new(error)
+                    .context("native catalog control closed with unknown outcome");
+                let error = self.catalog_transport_error(error);
+                self.catalog_quarantined = !error.is::<ConnectionSetupPending>();
+                Err(error)
             }
         }
     }
@@ -894,8 +908,9 @@ impl ChildWorker {
             .context("project input missing")?
             .send(command)
         {
-            self.catalog_quarantined = true;
-            return Err(error.into());
+            let error = self.catalog_transport_error(error.into());
+            self.catalog_quarantined = !error.is::<ConnectionSetupPending>();
+            return Err(error);
         }
         let reply = self
             .output
@@ -1664,6 +1679,52 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn catalog_disconnect_distinguishes_clean_exit_from_an_unknown_outcome() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let (gate, identity, scope, _) = fixture()?;
+        let (mut worker, release) = super::super::tests::held_thread_owner(
+            &root,
+            identity,
+            crate::worker_scope::WorkerScope::new(),
+        )?;
+
+        release.send(())?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while worker.child.try_wait()?.is_none() {
+            ensure!(Instant::now() < deadline, "fixture owner did not exit");
+            std::thread::yield_now();
+        }
+        worker.catalog_pending = Some(Pending {
+            gate: gate.clone(),
+            expected: Expected::RevokeSelection {
+                worker: identity,
+                scope,
+            },
+        });
+
+        let closed = worker.catalog_poll_ready().unwrap_err();
+        assert!(matches!(
+            closed.downcast_ref(),
+            Some(ConnectionSetupPending::Draining)
+        ));
+        assert!(!worker.catalog_quarantined);
+        assert!(worker.catalog_pending.is_some());
+        assert!(!gate.worker_was_reaped(identity)?);
+
+        // A wrong reply remains permanent even with an already clean exit.
+        assert!(
+            !worker
+                .catalog_transport_error(anyhow::anyhow!("invalid native reply"))
+                .is::<ConnectionSetupPending>()
+        );
+        worker.exiting = true;
+        assert!(!worker.catalog_poll_ready()?);
+        Ok(())
+    }
+
     #[test]
     fn actual_actor_handoff_refuses_close_between_connection_build_and_send() -> Result<()> {
         let (gate, worker, scope, caller) = fixture()?;

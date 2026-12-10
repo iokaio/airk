@@ -189,6 +189,7 @@ fn clean_disconnected_exit(child: &mut impl ObservedExit, error: &anyhow::Error)
             )
         }) || cause.downcast_ref::<mpsc::RecvTimeoutError>()
             == Some(&mpsc::RecvTimeoutError::Disconnected)
+            || cause.downcast_ref::<mpsc::TryRecvError>() == Some(&mpsc::TryRecvError::Disconnected)
     });
     if !disconnected {
         return false;
@@ -2455,6 +2456,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         match worker.catalog_poll_ready() {
                             Ok(true) => {},
                             Ok(false) => continue,
+                            Err(error) if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::Draining)) => continue,
                             Err(_) => { failed_renewals.push(*project); continue; },
                         }
                         if pool_control_failure.is_some() {
@@ -2978,7 +2980,7 @@ WorkerAdmission {
                                 resources.forget_pending(project);
                                 continue;
                             }
-                            if workers.get(&project).is_some_and(|worker| worker.catalog_pending.is_some() || worker.catalog_quarantined) {
+                            if workers.get(&project).is_some_and(|worker| worker.exiting || worker.catalog_pending.is_some() || worker.catalog_quarantined) {
                                 resources.forget_pending(project);
                                 continue;
                             }
@@ -3054,6 +3056,7 @@ WorkerAdmission {
                         match worker.catalog_poll_ready() {
                             Ok(true) => {},
                             Ok(false) => continue,
+                            Err(error) if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::Draining)) => continue,
                             Err(_) => { failed.push(*project); continue; },
                         }
                         if worker.last_status.elapsed() < Duration::from_secs(1) {
@@ -3672,7 +3675,7 @@ mod tests {
 
     /// An in-process owner whose thread holds its project lease inside a
     /// native call with no safe point, until `release` sends or is dropped.
-    fn held_thread_owner(
+    pub(super) fn held_thread_owner(
         root: &Path,
         identity: WorkerIdentity,
         scope: crate::worker_scope::WorkerScope,
