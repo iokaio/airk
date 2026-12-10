@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -388,6 +389,31 @@ class VsixContracts(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "update inventory|Reviewed extension"):
                             package.verify_vsix(archive, expected, version=SPLIT)
+
+    def test_integrated_inventory_refuses_safetensors_disguised_as_a_notice(self):
+        inventory = Path(__file__).resolve().parents[1] / "integrated-suite" / "extension-inventory.py"
+        values = universal_values()
+        for name in ("NOTICE", "THIRD_PARTY_NOTICES.md", "node_modules/jsonc-parser/LICENSE.md",
+                     "images/icon.png", "images/local-evidence.png", "images/index-to-context.png",
+                     *package.MODEL_NOTICE_FILES):
+            values[name] = b"fixture content"
+
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "fixture.vsix"
+
+            def inspect():
+                write_vsix(archive, values, vsix_manifest(SPLIT))
+                return subprocess.run([sys.executable, "-B", str(inventory), str(archive),
+                                       package.digest(archive.read_bytes())],
+                                      capture_output=True, text=True)
+
+            original = inspect()
+            self.assertEqual(original.returncode, 0, original.stderr)
+            header = b'{"w":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}}'.ljust(56)
+            values["NOTICE"] = len(header).to_bytes(8, "little") + header + bytes(2)
+            disguised = inspect()
+            self.assertNotEqual(disguised.returncode, 0)
+            self.assertIn("VSIX payload extension/NOTICE: service model payload", disguised.stderr)
 
     def test_universal_vsix_refuses_native_and_executable_content(self):
         cases = {

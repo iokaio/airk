@@ -36,7 +36,7 @@ def archive_payload(file, expected_digest):
             if stat.S_ISLNK(mode):
                 raise ValueError(f"VSIX link: {member.filename}")
             with archive.open(member) as stream:
-                reason = packager.native_content(member.filename.removeprefix("extension/"), stream.read(8), mode)
+                reason = packager.native_content(member.filename.removeprefix("extension/"), stream.read(16), mode)
             if reason:
                 raise ValueError(f"VSIX payload {member.filename}: {reason}")
         if names - {"[Content_Types].xml", "extension.vsixmanifest"} != {name for name in names if name.startswith("extension/")}:
