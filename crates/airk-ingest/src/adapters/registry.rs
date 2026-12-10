@@ -571,7 +571,7 @@ impl AdapterRegistry {
                             | "assembly-x86-intel"
                             | "assembly-aarch64"
                     ) {
-                        "specialist-gpu-facts/1"
+                        "shader-and-kernel-facts/1"
                     } else if matches!(id, "dart" | "scala" | "elixir" | "objc" | "objcpp") {
                         "general-facts/1"
                     } else if matches!(id, "php" | "ruby" | "sql" | "sql-postgresql" | "sql-mysql")

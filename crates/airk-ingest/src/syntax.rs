@@ -115,7 +115,9 @@ pub(crate) fn analyze_selected(
 ) -> anyhow::Result<Analysis> {
     match adapter_id {
         "cuda" | "wgsl" | "glsl" | "assembly" | "assembly-x86-att" | "assembly-x86-intel"
-        | "assembly-aarch64" => return crate::specialist_gpu::analyze(path, text, adapter_id),
+        | "assembly-aarch64" => {
+            return crate::shader_and_kernel_sources::analyze(path, text, adapter_id);
+        }
         "solidity" | "vhdl" | "verilog" | "systemverilog" => {
             return crate::specialist_hardware::analyze(path, text, adapter_id);
         }
@@ -192,7 +194,7 @@ pub(crate) fn analyze_selected_budgeted(
             | "assembly-x86-intel"
             | "assembly-aarch64"
     ) {
-        return crate::specialist_gpu::analyze_budgeted(path, text, adapter_id, budget);
+        return crate::shader_and_kernel_sources::analyze_budgeted(path, text, adapter_id, budget);
     }
     if adapter_id == "scss" {
         return crate::scss::analyze_budgeted(path, text, budget);

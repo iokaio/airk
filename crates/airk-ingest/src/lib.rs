@@ -52,9 +52,9 @@ mod source_read;
 pub use source_read::{
     capture_input, read_git_marker, read_live_source, read_protected_path, verify_saved_source,
 };
+mod shader_and_kernel_sources;
 pub mod source_scope;
 mod specialist_business;
-mod specialist_gpu;
 mod specialist_hardware;
 mod specialist_vendor;
 mod structured_view;

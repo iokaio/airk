@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Activate after GPU/assembly profile/dependency admission; no execution claims.
+//! Source indexing, warm reuse and profile selection for kernels, shaders and assembly.
 use super::current_inspection::InspectCurrent;
 use airk_ingest::adapters::profile::{ExtractionPolicy, RuleMatch, SelectionRule};
 use airk_kernel::Kernel;
@@ -86,7 +86,7 @@ macro_rules! check {
                 $moved,
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../airk-ingest/tests/fixtures/specialist-gpu/",
+                    "/../airk-ingest/tests/fixtures/shader-and-kernel-sources/",
                     $path
                 )),
                 $name,

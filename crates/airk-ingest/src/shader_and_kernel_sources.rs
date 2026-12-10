@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Written GPU/assembly syntax without compilation, execution or ISA inference.
+//! Written shader, kernel and assembly syntax without compilation, execution or ISA inference.
 mod assembly;
 mod cuda;
 mod glsl;
@@ -59,7 +59,7 @@ pub(crate) fn analyze_budgeted(
 ) -> Result<Analysis> {
     ensure!(
         source.len() <= crate::MAX_STRUCTURED_BYTES,
-        "GPU/assembly source byte limit"
+        "shader, kernel and assembly source byte limit"
     );
     let grammar: Language = match adapter {
         "cuda" => tree_sitter_cuda::LANGUAGE.into(),
@@ -68,14 +68,14 @@ pub(crate) fn analyze_budgeted(
         "assembly" | "assembly-x86-att" | "assembly-x86-intel" | "assembly-aarch64" => {
             tree_sitter_asm::LANGUAGE.into()
         }
-        _ => anyhow::bail!("unsupported GPU/assembly adapter"),
+        _ => anyhow::bail!("unsupported shader, kernel and assembly adapter"),
     };
     budget.charge(1, 0, 0, 0)?;
     let mut parser = Parser::new();
     parser.set_language(&grammar)?;
     let tree = parser
         .parse(source, None)
-        .ok_or_else(|| anyhow::anyhow!("GPU/assembly parser returned no tree"))?;
+        .ok_or_else(|| anyhow::anyhow!("shader, kernel and assembly parser returned no tree"))?;
     let mut output = Facts::new(path, source, adapter)?;
     let mut pending = vec![(tree.root_node(), None)];
     let mut partial = tree.root_node().has_error()
@@ -147,7 +147,10 @@ pub(crate) fn analyze_budgeted(
                 if let Some(i) = owner {
                     scope.push(output.facts[i].name.clone());
                 }
-                ensure!(scope.len() <= 128, "GPU/assembly owner depth limit");
+                ensure!(
+                    scope.len() <= 128,
+                    "shader, kernel and assembly owner depth limit"
+                );
                 let signature = selected
                     .body
                     .filter(|body| body.start_byte() > selected.node.start_byte())
@@ -186,8 +189,8 @@ pub(crate) fn analyze_budgeted(
                 });
                 code.basis = EvidenceBasis::Syntax;
                 code.producer = format!("airk-tree-sitter/{adapter}");
-                code.producer_version = "specialist-gpu-facts/1".into();
-                code.coverage="Selected written GPU/assembly syntax only; no compilation, execution, graphics validation, preprocessor expansion or resolved bindings. Assembly ISA interpretation requires an explicit profile; unsupported body/documentation dimensions remain unknown".into();
+                code.producer_version = "shader-and-kernel-facts/1".into();
+                code.coverage="Selected written shader, kernel and assembly syntax only; no compilation, execution, graphics validation, preprocessor expansion or resolved bindings. Assembly ISA interpretation requires an explicit profile; unsupported body/documentation dimensions remain unknown".into();
                 if matches!(
                     selected.kind,
                     "call"
@@ -208,7 +211,10 @@ pub(crate) fn analyze_budgeted(
             }
         }
         for i in (0..node.named_child_count()).rev() {
-            ensure!(pending.len() < 500_000, "GPU/assembly pending node limit");
+            ensure!(
+                pending.len() < 500_000,
+                "shader, kernel and assembly pending node limit"
+            );
             if let Some(child) = node.named_child(i) {
                 pending.push((child, next_owner));
             }
@@ -216,7 +222,7 @@ pub(crate) fn analyze_budgeted(
     }
     ensure!(
         serde_json::to_vec(&output.facts)?.len() <= 16_777_216,
-        "GPU/assembly evidence byte limit"
+        "shader, kernel and assembly evidence byte limit"
     );
     let mut result = output.finish(partial);
     if !partial {
@@ -291,23 +297,23 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn original_gpu_and_assembly_rows_preserve_crlf_unicode_spans() -> Result<()> {
+    fn original_shader_kernel_and_assembly_rows_preserve_crlf_unicode_spans() -> Result<()> {
         for (adapter, source, names, kinds) in [
             (
                 "cuda",
-                include_str!("../tests/fixtures/specialist-gpu/original.cu"),
+                include_str!("../tests/fixtures/shader-and-kernel-sources/original.cu"),
                 vec!["record", "submit", "receipts", "Ledger", "bounded"],
                 vec!["kernel", "kernel_launch", "launch_bounds", "type"],
             ),
             (
                 "wgsl",
-                include_str!("../tests/fixtures/specialist-gpu/original.wgsl"),
+                include_str!("../tests/fixtures/shader-and-kernel-sources/original.wgsl"),
                 vec!["Receipt", "record", "receipt"],
                 vec!["stage", "binding"],
             ),
             (
                 "glsl",
-                include_str!("../tests/fixtures/specialist-gpu/original.vert"),
+                include_str!("../tests/fixtures/shader-and-kernel-sources/original.vert"),
                 vec!["main", "position", "receipt", "Ledger", "uniform"],
                 vec![
                     "binding",
@@ -318,7 +324,7 @@ mod tests {
             ),
             (
                 "assembly-x86-att",
-                include_str!("../tests/fixtures/specialist-gpu/original.s"),
+                include_str!("../tests/fixtures/shader-and-kernel-sources/original.s"),
                 vec!["record"],
                 vec!["section", "call", "branch"],
             ),

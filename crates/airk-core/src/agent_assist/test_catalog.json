@@ -1706,7 +1706,7 @@
    "none": "Markup, style and document formats have no test convention of their own."
   },
   {
-   "id": "gpu-assembly",
+   "id": "shader-assembly",
    "languages": [
     "wgsl",
     "glsl",
