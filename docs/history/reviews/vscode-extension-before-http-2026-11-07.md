@@ -209,7 +209,7 @@ An independent thin native-helper extension is implemented under [packages/vscod
 
 ## CLI installation and PATH
 
-New vector-model setup asks the native helper for its CPU capabilities and pinned model catalog before installing its embedded assets offline. Version 1.6 selects unsigned INT8 on x64 without VNNI and signed INT8 on VNNI x64 and ARM64; prior semantic state is rebuilt. `airk model-catalog` inspects the choice offline without opening collection/model state. [CPU selection and offline provisioning](../../product/indexing/onnx-models.md) describe the implemented optimization.
+New vector-model setup asks the native helper for its CPU capabilities and pinned model catalog before installing its embedded assets offline. Version 1.6 selects unsigned INT8 on x64 without VNNI and signed INT8 on VNNI x64 and ARM64; prior semantic state is rebuilt. `airk model-catalog` inspects the choice offline without opening collection/model state. [CPU selection and offline provisioning](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md) describe the implemented optimization.
 
 ### Current first-use review (1.8.12 working build)
 

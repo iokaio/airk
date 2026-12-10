@@ -296,7 +296,7 @@ The [startup and tool optimization plan](../optimizations.md) records the 1.7.6 
 
 The historical 1.6.4 catalog exposed 27 tools. Its later unified catalog contained 29. The current 1.9 candidate exposes `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document` over MCP. In the unpublished 1.8.14 implementation, CLI `tools list/help/call/shell` and the local HTTP API share this catalog. `status` is a lightweight readiness check; `diagnostics` provides detailed runtime, job and watcher observations. Cold MCP verification survives individual status timeouts, so later polls reuse the same authenticated setup. CLI request-epoch preparation uses a bounded wait for explicit busy/uncertain registry responses and retains failure codes. macOS inference shutdown releases the owned ONNX environment after sessions drain, before native library cleanup. Agent connections follow their configured source folders across index replacement. Explorer bounds status polling, keeps local log actions responsive and reconciles uncertain requests internally without replaying them. Installation migrates registered historical default index roots to `index-v1`, preserving publications and settings; custom roots stay in place. See the [1.6.4 release notes](../../releases/release-1.6.4.md).
 
-The [1.6.0 implementation record](../../releases/release-1.6.0.md) replaces FP32 inference with two bundled offline INT8 models, selects a model for the CPU, and rebuilds semantic coverage while preserving text and facts. See the [optimization rationale and measurements](../../product/indexing/semantic-index-optimization.md) and [build inputs and inference contract](../../product/indexing/onnx-models.md).
+The [1.6.0 implementation record](../../releases/release-1.6.0.md) replaces FP32 inference with two bundled offline INT8 models, selects a model for the CPU, and rebuilds semantic coverage while preserving text and facts. See the [optimization rationale and measurements](../../product/indexing/semantic-index-optimization.md) and [build inputs and inference contract](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md).
 
 The [Guidance implementation plan](../campaigns/explorer/guidance-plan.md) is retained for future evaluation and implementation. Guidance tools, artifact management and the proposed workspace are not part of 1.6.4. The [Workbench implementation plan and mockups](../campaigns/workbench-1.7/design.md) also describe future work, not 1.6.4 features.
 
@@ -450,7 +450,7 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 - [Transactional storage relocation and recovery](../../product/indexing/storage-relocation.md)
 - [Additional source folders and revision-bound aliases](../../product/indexing/source-roots.md)
 - [Explicit local model assets and vector/hybrid retrieval](../../product/indexing/local-models.md)
-- [Bundled MiniLM profiles and embedding routes](../../product/indexing/onnx-models.md#bundled-profiles)
+- [Bundled MiniLM profiles and embedding routes](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md#bundled-profiles)
 - [Semantic index optimization: rationale, offline models and measured tradeoffs](../../product/indexing/semantic-index-optimization.md)
 - [Durable native scheduling and crash recovery](../../architecture/native-scheduler.md)
 - [MCP tool contracts](../../product/interfaces/mcp.md)

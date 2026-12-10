@@ -135,7 +135,7 @@ Three readings of these figures:
   every batch, so that cost grows with the square of the file count.
 - Inference uses one session, one thread and one text per call. The worker
   count passed in is ignored
-  ([onnx.rs](../../crates/airk-retrieval/src/onnx.rs#L220)).
+  ([onnx.rs](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/crates/airk-retrieval/src/onnx.rs#L220)).
 - DiskANN stores each node as a SQLite row, and every read verifies a 32-node
   Merkle proof
   ([graph.rs](../../crates/airk-store/src/current/graph.rs#L174)).
@@ -800,7 +800,7 @@ Notes for P2.1, from reading on 24 November 2026:
 - In the service, embedding goes through `RemoteModel`, which sends each
   batch of at most 32 texts with a worker count to the shared inference
   owner. The ONNX model ignores the count and runs one session on one thread
-  ([onnx.rs](../../crates/airk-retrieval/src/onnx.rs#L413)).
+  ([onnx.rs](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/crates/airk-retrieval/src/onnx.rs#L413)).
 - A service work grant allows 1 to 4 extraction threads and 1 to 4 inference
   threads, and the resource configuration accepts an inference override of
   1 to 4

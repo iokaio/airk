@@ -10,7 +10,7 @@ The existing four execution slots and CPU/memory budgets bound concurrent indexi
 
 ## Bundled offline model
 
-Native helpers include the pinned FP32 all-MiniLM-L6-v2 weights, tokenizer, manifest and Apache-2.0 license (about 91 MB before package compression). The extension installs from its helper without downloading from Hugging Face or any other site. Native setup uses `airk collections vectors install-bundled`. Bundled and catalog manifests must agree; asset sizes/digests are verified at build and installation. Existing custom models, model identity and CPU batching policy are preserved. Incomplete existing inputs fail rather than being overwritten. Opt-out and native quota/atomic-install protections remain in effect. See [model setup and offline build preparation](../product/indexing/onnx-models.md).
+Native helpers include the pinned FP32 all-MiniLM-L6-v2 weights, tokenizer, manifest and Apache-2.0 license (about 91 MB before package compression). The extension installs from its helper without downloading from Hugging Face or any other site. Native setup uses `airk collections vectors install-bundled`. Bundled and catalog manifests must agree; asset sizes/digests are verified at build and installation. Existing custom models, model identity and CPU batching policy are preserved. Incomplete existing inputs fail rather than being overwritten. Opt-out and native quota/atomic-install protections remain in effect. See [model setup and offline build preparation](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md).
 
 ## Upgrade
 
