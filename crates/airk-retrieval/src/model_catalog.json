@@ -1,23 +1,23 @@
 {
-  "schema": 2,
-  "default_profile": "minilm-l6-v2-fp16-v1",
+  "schema": 3,
+  "default_profile": "minilm-l6-v2-candle-fp16-v1",
   "profiles": [
     {
-      "id": "minilm-l6-v2-fp16-v1",
+      "id": "minilm-l6-v2-candle-fp16-v1",
       "precision": "float16",
-      "runtime": "onnxruntime/1.30.0/airk-minilm-fp16-shared/1",
+      "runtime": "candle-cpu/0.11.1",
       "qualification": {
         "verified_platforms": [],
-        "evidence": "docs/indexing/performance-plan.md#q9-one-model-file-or-two-follows-from-q2",
+        "evidence": "fixtures/inference-reference/provenance.json",
         "scope": "MiniLM runs on CPU with FP16 learned weights and FP32 arithmetic. Platform qualification is recorded separately."
       },
       "manifest": {
-        "schema": 2,
+        "schema": 3,
         "name": "sentence-transformers/all-MiniLM-L6-v2",
         "license": "Apache-2.0",
         "source": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2",
         "revision": "10dbd2f06a8baf40ad285b037edda610c1b9a57c",
-        "model_sha256": "f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a",
+        "model_sha256": "e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0",
         "tokenizer_sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
         "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
         "dimensions": 384,
@@ -26,20 +26,27 @@
         "input_ids": "input_ids",
         "attention_mask": "attention_mask",
         "token_type_ids": "token_type_ids",
-        "output": "last_hidden_state"
+        "output": "last_hidden_state",
+        "config_sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
       },
       "assets": [
         {
-          "name": "model.onnx",
+          "name": "model.fp16.safetensors",
           "url": null,
-          "bytes": 45469884,
-          "sha256": "f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a"
+          "bytes": 45441912,
+          "sha256": "e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0"
         },
         {
           "name": "tokenizer.json",
           "url": null,
           "bytes": 466247,
           "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+        },
+        {
+          "name": "config.json",
+          "url": null,
+          "bytes": 612,
+          "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
         },
         {
           "name": "LICENSE",
