@@ -49,9 +49,9 @@ MiniLM and gte share Candle's process-wide CPU pool. The `airksvc` startup code 
 
 Within one request, two scoring lanes can process separate pairs using the same weights, tokenizer and CPU pool. The service considers a second lane when the pool has at least two threads and the host has at least eight logical processors under Balanced or Throughput, or sixteen under Responsive. Otherwise it uses one lane. A change to the preset or service memory limit retires the resident scorer and triggers a new admission decision.
 
-Before loading weights, the service checks its memory limit, existing reservations and observed free host memory. It reserves 1,280 MiB for the first lane, including weight conversion and scratch space, and 256 MiB for a second lane. The host must also have 256 MiB free for the operating system.
+Before loading weights, the service checks its memory limit, existing reservations and freshly observed available host memory. On macOS the observation estimates free and pageable file-backed memory from Mach counters. It reserves 1,280 MiB for the first lane, including weight conversion and scratch space, and 256 MiB for a second lane. The host must also have 256 MiB available for the operating system.
 
-| Scoring lanes | Service reservation | Minimum observed free host memory |
+| Scoring lanes | Service reservation | Minimum observed available host memory |
 | ---: | ---: | ---: |
 | 1 | 1,280 MiB | 1,536 MiB |
 | 2 | 1,536 MiB | 1,792 MiB |

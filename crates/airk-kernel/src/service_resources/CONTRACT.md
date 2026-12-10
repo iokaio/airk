@@ -43,7 +43,7 @@ The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware re
 ## Safety properties
 
 - A resident starts only while it is under the effective resident limit and its 512 MiB fits beside the current reservations and the observed RSS.
-- Pressure stops new residents and new work. Pressure means reservations above the limit, observed RSS at or above the limit, or low available memory where the platform reports it. macOS reports no available memory, so admission there rests on reservations and observed RSS.
+- Pressure stops new residents and new work. Pressure means reservations above the limit, observed RSS at or above the limit, or low available memory where the platform reports it. On macOS, the kernel estimates available bytes from free and pageable file-backed pages, counting the speculative pages shared by both counters once. Missing Mach telemetry remains unknown and prevents optional compute admission.
 - Background work leaves headroom for up to four residents not yet started, limited to the computed (uncapped) resident limit. The cap does not change query headroom, job admission, optional reservations or pressure.
 - Lowering the limit keeps existing charges until completion or confirmed process exit.
 

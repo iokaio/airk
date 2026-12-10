@@ -190,10 +190,17 @@ async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Re
     // session; a failed read is never replayed.
     mcp.transport.fresh_tcp()?;
     let wire = mcp.call(id, "airk_search", query)?;
-    ensure!(
-        cli["isError"] != true && wire["result"]["isError"] != true,
-        "healthy selected member refused: CLI={cli}; MCP={wire}"
-    );
+    if cli["isError"] == true || wire["result"]["isError"] == true {
+        let codes = airk_host::service_logs::recent(&f.control, 32).map(|page| {
+            page.records
+                .into_iter()
+                .filter_map(|record| record.code.map(|code| (record.kind, record.project, code)))
+                .collect::<Vec<_>>()
+        });
+        anyhow::bail!(
+            "healthy selected member refused at read {id}: CLI={cli}; MCP={wire}; recent native diagnostic codes={codes:?}"
+        );
+    }
     // U110: the MCP read names its index per call; it compares with the same
     // open read through the pipe. The CLI reads the reviewed grant.
     let piped = mcp.pipe(f, "airk_search", &deletion_query()).await?;

@@ -711,7 +711,9 @@ async fn workbench_role_fixture_searches_preserve_complete_cli_i2_and_native_res
         kernel.configure_vectors(false)?;
         kernel.index()?;
     }
-    let _service = fixture.start().await?;
+    // Keep all six fixture indexes eligible across the changing role scopes,
+    // including on the one-resident Balanced class used by hosted macOS.
+    let _service = fixture.start_with_resources(&[], roots.len()).await?;
     let mut i2 = AgentParitySession::start(&fixture)?;
     for (id, role, query, expected, members) in [
         (
@@ -1755,6 +1757,15 @@ impl Fixture {
     /// `start` with extra environment for the service process only (the
     /// test-support Answer job gate).
     async fn start_with_env(&self, env: &[(&str, String)]) -> Result<OwnedProcess> {
+        let readers = if self.registrations.len() == 3 { 3 } else { 0 };
+        self.start_with_resources(env, readers).await
+    }
+
+    async fn start_with_resources(
+        &self,
+        env: &[(&str, String)],
+        readers: usize,
+    ) -> Result<OwnedProcess> {
         #[cfg(windows)]
         let fixture_root = self.launch_root()?;
         let log = self.owner.path().join("service.log");
@@ -1792,15 +1803,15 @@ impl Fixture {
             )
             .await;
             if matches!(response, Ok(ControlResponse::RequestEpoch { .. })) {
-                if self.registrations.len() == 3 {
+                if readers > 0 {
                     // Cover the startup inference reservation, query working
-                    // space, and three resident readers through the native contract.
-                    const THREE_READER_MEMORY_BYTES: u64 = 10 << 30;
+                    // space, and the test's required residents.
+                    const FIXTURE_MEMORY_BYTES: u64 = 10 << 30;
                     let response = crate::common::registry::request(
                         &self.control,
                         ControlMethod::ConfigureResources {
                             configuration: airk_core::service_resources::ResourceConfiguration {
-                                memory_bytes: Some(THREE_READER_MEMORY_BYTES),
+                                memory_bytes: Some(FIXTURE_MEMORY_BYTES),
                                 ..Default::default()
                             },
                         },
@@ -1819,10 +1830,9 @@ impl Fixture {
                     };
                     ensure!(
                         !configuration_error
-                            && observation.configuration.memory_bytes
-                                == Some(THREE_READER_MEMORY_BYTES)
-                            && observation.resident_limit >= 3,
-                        "fixture lacks explicit three-reader capacity: {}",
+                            && observation.configuration.memory_bytes == Some(FIXTURE_MEMORY_BYTES)
+                            && observation.resident_limit >= readers,
+                        "fixture lacks capacity for {readers} readers: {}",
                         serde_json::to_string(&observation)?
                     );
                     fs::write(
@@ -1845,8 +1855,14 @@ impl Fixture {
                     Ok(reply) => serde_json::to_string(reply).unwrap_or_else(|e| e.to_string()),
                     Err(error) => format!("{error:#}"),
                 };
+                let native = airk_host::service_logs::recent(&self.control, 16).map(|page| {
+                    page.records
+                        .into_iter()
+                        .map(|record| (record.kind, record.code))
+                        .collect::<Vec<_>>()
+                });
                 format!(
-                    "service startup failed at {address}: {observation}; {}",
+                    "service startup failed at {address}: {observation}; native log={native:?}; stderr={}",
                     fs::read_to_string(&log).unwrap_or_default()
                 )
             })?;
