@@ -190,6 +190,10 @@ fn with_scope_observation(
     serde_json::from_value(wire).unwrap_or_else(|_| failure(required_bytes))
 }
 fn typed_bare_error_result(error: &anyhow::Error) -> Option<rmcp::model::CallToolResult> {
+    if let Some(refusal) = error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
+    {
+        return Some(rmcp::model::CallToolResult::structured_error(refusal.receipt()));
+    }
     // `find_code` and `related_code` (agent_assist decision A11).
     if let Some(typed) = error.downcast_ref::<airk_core::agent_assist::tools::AgentToolError>() {
         return Some(rmcp::model::CallToolResult::error(vec![
