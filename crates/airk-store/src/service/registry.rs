@@ -508,6 +508,18 @@ impl RegistryRead<'_> {
     }
 }
 
+struct RegistryReadSnapshot<'a> {
+    registry: &'a mut ServiceRegistry,
+}
+
+impl Drop for RegistryReadSnapshot<'_> {
+    fn drop(&mut self) {
+        if !self.registry.connection.is_autocommit() {
+            let _ = self.registry.connection.execute_batch("ROLLBACK");
+        }
+    }
+}
+
 impl ServiceRegistry {
     fn read_transaction(&self) -> rusqlite::Result<RegistryRead<'_>> {
         if self.connection.is_autocommit() {
@@ -574,11 +586,14 @@ impl ServiceRegistry {
         &mut self,
         read: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
+        ensure!(
+            self.connection.is_autocommit(),
+            "cannot begin a registry read snapshot inside a transaction"
+        );
         self.connection.execute_batch("BEGIN DEFERRED")?;
-        let result = read(self);
-        let closed = self.connection.execute_batch("ROLLBACK");
-        let value = result?;
-        closed?;
+        let snapshot = RegistryReadSnapshot { registry: self };
+        let value = read(snapshot.registry)?;
+        snapshot.registry.connection.execute_batch("ROLLBACK")?;
         Ok(value)
     }
 
@@ -1528,6 +1543,43 @@ mod tests {
         assert_eq!(current.projects.len(), 1);
         assert_eq!(current.projects[0].registration.binding, selection.binding);
         writer.connection.execute_batch("ROLLBACK")?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_unwound_read_snapshot_releases_the_wal_owner_connection() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().canonicalize()?;
+        let namespace = Incarnation::from_bytes([90; 16]);
+        drop(ServiceRegistry::open(&root, namespace)?);
+        let lease = super::super::ServiceLease::acquire(&root)?;
+        let mut owner = ServiceRegistry::open_for_service(&lease, namespace)?;
+        let project = project("snapshot-unwind");
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            owner.with_read_snapshot::<()>(|reader| {
+                assert!(!reader.is_registered(project.binding)?);
+                std::panic::panic_any("test panic inside the WAL snapshot");
+            })
+        }));
+        assert_eq!(
+            panic.unwrap_err().downcast_ref::<&str>(),
+            Some(&"test panic inside the WAL snapshot")
+        );
+        assert!(owner.connection.is_autocommit());
+
+        owner.connection.execute_batch("BEGIN IMMEDIATE")?;
+        let nested = owner
+            .with_read_snapshot::<()>(|_| panic!("nested snapshot callback must not run"))
+            .unwrap_err();
+        assert_eq!(
+            nested.to_string(),
+            "cannot begin a registry read snapshot inside a transaction"
+        );
+        assert!(!owner.connection.is_autocommit());
+        owner.connection.execute_batch("ROLLBACK")?;
+
+        owner.register(&project)?;
+        assert!(ServiceRegistry::open_saved(&root)?.is_registered(project.binding)?);
         Ok(())
     }
 

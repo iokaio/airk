@@ -319,6 +319,8 @@ Component reads share that snapshot, including nested page and receipt
 reads. An overlapping WAL commit does not invalidate the in-flight view.
 The next observation opens its own view and sees the later commit.
 Saved connections are query-only and never acquire writer admission.
+A composed snapshot requires an idle connection. It rolls back on success,
+error or panic, leaving any transaction already owned by the caller alone.
 
 Opening a current, initialized registry validates the compiled recovery,
 removal and audit tables without rewriting the schema version. The
