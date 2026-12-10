@@ -34,7 +34,11 @@ raw bytes**, and a **2,000 ms cooperative deadline**. Each override is optional:
 Supplying a budget without a mode retains Report. Explicit Off with any
 verification budget is rejected. Null, zero and out-of-range controls are
 rejected before source checks. These limits are independent of ordinary result
-limits and snippet/output byte budgets.
+limits and snippet/output byte budgets. For ordinary combined evidence
+reads, each member verifies independently under the original request
+deadline. The optional verification deadline field still accepts its
+documented input range on those reads. The actual member receipt records
+time remaining on the outer request, which is the only verification clock.
 
 ```console
 airk info src/queue.rs

@@ -190,10 +190,12 @@ async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Re
     // session; a failed read is never replayed.
     mcp.transport.fresh_tcp()?;
     let wire = mcp.call(id, "airk_search", query)?;
-    ensure!(
-        cli["isError"] != true && wire["result"]["isError"] != true,
-        "healthy selected member refused: CLI={cli}; MCP={wire}"
-    );
+    if cli["isError"] == true || wire["result"]["isError"] == true {
+        anyhow::bail!(
+            "healthy selected member refused at read {id}: CLI={cli}; MCP={wire}; {}",
+            deletion_read_diagnostics(f)
+        );
+    }
     // U110: the MCP read names its index per call; it compares with the same
     // open read through the pipe. The CLI reads the reviewed grant.
     let piped = mcp.pipe(f, "airk_search", &deletion_query()).await?;
@@ -221,7 +223,8 @@ async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Re
         member["hits"]
             .as_array()
             .is_some_and(|hits| !hits.is_empty()),
-        "healthy member evidence missing: {member}"
+        "healthy member evidence missing at read {id}: {member}; {}",
+        deletion_read_diagnostics(f)
     );
     // Only the exact retained publication is compared across independent dated reads.
     Ok(
@@ -230,6 +233,31 @@ async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Re
             .context("healthy publication token missing")?
             .into(),
     )
+}
+
+fn deletion_read_diagnostics(f: &Fixture) -> String {
+    let codes = airk_host::service_logs::recent(&f.control, 32).map(|page| {
+        page.records
+            .into_iter()
+            .map(|record| (record.kind, record.project, record.code))
+            .collect::<Vec<_>>()
+    });
+    let mut detail = format!("recent native diagnostic codes={codes:?}");
+    if airk_host::process_diagnostics::directory().is_some() {
+        use std::fmt::Write as _;
+        let bindings = f.registrations.iter().map(|entry| entry.binding);
+        let _ = write!(
+            detail,
+            "\nfixture backings={:?}",
+            bindings.collect::<Vec<_>>()
+        );
+        if let Ok(stderr) = fs::read_to_string(f.owner.path().join("service.log")) {
+            for line in stderr.lines().rev().take(24) {
+                let _ = write!(detail, "\n{line}");
+            }
+        }
+    }
+    detail
 }
 
 // Missing storage is a failed member under Report, not an RPC or whole-union
@@ -1285,6 +1313,16 @@ async fn union_loss_observations(
                 a["outcome"] == "failed" && a["is_error"] == true,
                 "missing-storage A was omitted, unqueried or invented as complete: {value}"
             );
+            assert_eq!(
+                a_body["error"],
+                json!({
+                    "code": "worker_start_exhausted",
+                    "message": "Review the project worker startup log, then use Restart project to retry.",
+                    "query_submitted": false,
+                    "retryable": false,
+                }),
+                "the preconditioned missing-storage circuit must refuse before submission"
+            );
             ensure!(
                 value["partial"] == true,
                 "missing A failure not disclosed: {value}"
@@ -1354,6 +1392,19 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
         drop(mcp);
         stop_deletion_service(&f, &mut service).await?;
         delete_owned_source_parent(&f, true)?;
+        // Reads through separate transports can advance the missing backing's
+        // start circuit between observations. Compare full replies with both
+        // transports observing the same durable terminal state. The dedicated
+        // missing-storage case still exercises live failed startup accounting.
+        let backing = f.registrations[2].binding.to_string();
+        let engine = airk_cli::runtime_pair::engine_identity_at(&f.candidate)?;
+        let namespace = ServiceRegistry::open_saved(&f.control)?.incarnation()?;
+        let mut registry = ServiceRegistry::open(&f.control, namespace)?;
+        assert_eq!(registry.recovery_budget(&backing, engine)?.failures, 0);
+        for attempt in 1..=3 {
+            let budget = registry.recovery_failed(&backing, engine, attempt)?;
+            assert_eq!(budget.failures, attempt as u32);
+        }
     } else {
         delete_owned_source_parent(&f, false)?;
         union_loss_observations(&f, &mut mcp, &expected_b, false, 210).await?;
@@ -1595,7 +1646,8 @@ async fn retire_default_union_and_review_same_project(
             value
                 .get("isError")
                 .is_none_or(|flag| flag == &json!(false)),
-            "fresh default evidence failed: {value}"
+            "fresh default evidence failed: {value}; {}",
+            deletion_read_diagnostics(f)
         );
     }
     policy_parity(

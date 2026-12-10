@@ -11,6 +11,8 @@ import tempfile
 import shutil
 from types import SimpleNamespace
 import unittest
+
+from scripts.tests.fixture_environment import private_census_base
 from unittest import mock
 
 import test_http_fixture as LOOPBACK
@@ -313,7 +315,7 @@ class ProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="owned-stop-retention-") as directory:
             selected_parent = Path(directory).resolve()
             try:
-                with mock.patch.dict(SERVICE.os.environ, {"AIRK_PRIVATE_CENSUS_BASE": str(selected_parent)}), \
+                with private_census_base(selected_parent), \
                         mock.patch.object(SERVICE.clients, "Fixture", FailingNativeFixture):
                     with self.assertRaisesRegex(RuntimeError, "native_stop_uncertain"):
                         SERVICE.campaign(Path("unused-mocked-runtime"), 0, 0, 1)

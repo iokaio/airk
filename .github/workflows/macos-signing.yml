@@ -52,17 +52,15 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked --target ${{ matrix.target }} -- -D warnings
       - run: cargo test --workspace --all-features --locked --target ${{ matrix.target }}
-      - run: python -m unittest discover -s scripts/tests -v
       - name: Repository checks
         shell: pwsh
         run: ./scripts/check-repo.ps1
       - run: git diff --check
       - run: python scripts/build-service-runtime.py --profile release --destination artifacts/runtime/${{ matrix.target }}
-      # The UI-only extension (U29) starts no native image and no extension test reads a native
-      # test binary; the signed pair is probed after signing below (model smoke, nested
-      # airk --version).
+      # The Python staging contracts consume the current UI-only extension build.
       - name: Extension contracts (UI-only)
         run: npm test --prefix packages/vscode
+      - run: python -m unittest discover -s scripts/tests -v
       - name: Use TCP for Apple ticket requests on Mac runners
         uses: ./.github/actions/macos-ticket-network
       # Split versions (§9.4): sign-native.py signs airk and airk as nested code with hardened

@@ -309,17 +309,25 @@ impl LocalTools {
             let value = value.clone();
             let controls = *controls;
             let mut allocation = *allocation;
-            if let (Some(context), Some(allocation)) = (&context, &mut allocation) {
-                allocation.deadline_ms = allocation.deadline_ms.min(
-                    u64::try_from(
+            let request_deadline = if allocation.is_some_and(|share| {
+                share.deadline_ms
+                    == airk_core::verification::VerificationAllocation::REQUEST_DEADLINE
+            }) {
+                let context = context
+                    .as_ref()
+                    .ok_or(airk_core::scoped_reads::ScopeReadRefused)?;
+                Some(context.deadline())
+            } else {
+                if let (Some(context), Some(allocation)) = (&context, &mut allocation) {
+                    allocation.deadline_ms = allocation.deadline_ms.min(
                         context
                             .deadline()
                             .saturating_duration_since(std::time::Instant::now())
-                            .as_millis(),
-                    )
-                    .unwrap_or(u64::MAX),
-                );
-            }
+                            .as_millis() as u64,
+                    );
+                }
+                None
+            };
             let receipt_bytes_budget = *receipt_bytes_budget;
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
@@ -330,6 +338,7 @@ impl LocalTools {
                     controls,
                     allocation,
                     receipt_bytes_budget,
+                    request_deadline,
                 )
             })
             .await

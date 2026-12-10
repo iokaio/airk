@@ -42,10 +42,22 @@ supervisor records the full error chain privately and never treats a failed
 write as a charge. A registry contention error reported by the new owner
 during startup is a pre-query transient and carries no worker failure charge.
 
+A catalog control carrier can disconnect as its idle owner closes. When the
+supervisor observes that exact owner exit successfully, connection setup reports
+the existing draining state until the normal reap path retires the owner and
+its scope. A missing reply to a scoped install or grant after a confirmed
+successful exit is still pre-query setup. That owner can no longer use the
+scope or deliver the grant. Its pending exchange remains owned until reap.
+Other accepted commands with missing replies retain their unknown outcomes.
+An unknown exit or an invalid reply retains its failure disposition.
+A worker already in resource drain receives no new catalog polling or work
+grants.
+
 The startup error is communicated on the in-process owner channel before the
-reply stream closes. Public log rows carry a fixed class or a numeric SQLite
-or filesystem code. The existing private failure-detail ring keeps the cause
-chain for startup, activation and accounting errors. A committed exhausted
+reply stream closes. Once the startup receiver has closed, the owner thread
+keeps the error for opt-in private exit diagnostics. Public log rows carry a
+fixed class or a numeric SQLite or filesystem code. The private failure-detail
+ring keeps the cause chain for startup, activation and accounting errors. A committed exhausted
 circuit returns `worker_start_exhausted` through both brokered Connect and
 selection admission. After inspecting its log, an operator can request a
 project worker restart to clear the saved count. A

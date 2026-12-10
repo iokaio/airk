@@ -444,8 +444,8 @@
   },
   "scripts": {
     "vscode:uninstall": "node ./out/uninstallHook.js",
-    "compile": "node scripts/build-metadata-codec.cjs && tsc -p . && node scripts/build-legacy-shim.cjs && node scripts/build-bootstrap.cjs && tsc -p tsconfig.webview.json && node scripts/build-explorer.cjs",
-    "test": "npm run compile && node --test out/test/*.test.js src/test/*.test.mjs",
+    "compile": "node scripts/compile.cjs",
+    "test": "npm run compile && node scripts/test-current.cjs",
     "test:status": "npm run compile && node --test out/test/airkctlDiscovery.test.js out/test/airkctlSession.test.js out/test/airkctlAgents.test.js"
   },
   "devDependencies": {

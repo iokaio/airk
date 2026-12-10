@@ -491,6 +491,10 @@ pub struct VerificationAllocation {
     pub deadline_ms: u64,
 }
 impl VerificationAllocation {
+    /// Private VerifyProjection marker. The worker must have an admitted read
+    /// context and uses its absolute deadline for this member.
+    pub const REQUEST_DEADLINE: u64 = u64::MAX;
+
     pub fn apply(self, requested: VerificationBudget) -> Result<VerificationBudget> {
         ensure!(
             self.max_sources <= requested.max_sources

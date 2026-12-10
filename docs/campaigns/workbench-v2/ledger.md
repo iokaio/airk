@@ -11812,3 +11812,170 @@ Grok's review identified an eight-result validator in the native console. The co
 A case-insensitive sweep covered all 4,852 tracked paths, including the Rust and TypeScript validators, generated schemas and Help, PowerShell and Python harnesses, fixtures and documentation. The remaining TypeScript eights are deliberately rejected stale replies. The 7 December decision, migration plan and measurements, release comparison and earlier ledger entries record the original workload. The Mac probe's eight-pair batch and the retrieval-training resource evaluation pin frozen workloads. The native Focus shortlist, saved-record leads, ordinary retrieval request sizes and find-code default, output limits and child policy each belong to separate features. The frozen FP32 rows and ranking orders remain intact.
 
 The Windows shell again matched the active human and output owner. Warnings-denied Clippy passed for airkctl in 52.13 seconds. Nextest passed 87 cases with 2,164 filtered, including 53 console cases and the embedded service smoke. The two exact optimized fidelity tests passed again on the unchanged scorer binaries, covering all 30 raw logits and all ten rankings. Three isolated integrated-suite argument cases and repository and whitespace checks passed. Receipts are under temp/scoring-budget/console-cap-*.log.
+
+### 10 December 2026 — post-Candle 1.9.0 fix integration
+
+`fix/post-candle-190` starts at the reviewed Candle integration `f01912901`.
+The Windows shell, default token owner and active Explorer session matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP
+was unavailable. Mac Neo's SSH and console users both had UID 501.
+
+| Suspended change | Integrated commit |
+| --- | --- |
+| `c9024e80e` Python fixture environment | `d16a331c6` |
+| `ee2feb366` current extension build, source-derived test roster and orphan-output refusal | `113d5a3f2` |
+| `64db35843` hosted signing order | `6ddab19b7` |
+| `430eb0be2` independent member verification | `e50c8ca54` |
+| `36c1e6c22` Mach memory observation and six-index role fixture | `34198b120`, `ecfade4b1` |
+| `1d302b321` preserve the in-process owner's post-startup error | `0f3f60085` |
+| `8b1e3dff4` pre-Candle evidence | This entry records the relevant historical observations at their original scope. |
+| Post-retirement diagnostics and catalog exit correction | `69cec9157`, `81a725c22` |
+
+The composed verification patch uses the net change from `cc1d394ce` to
+`430eb0be2` on the affected paths. This omits superseded `5add45241`,
+including its shared verification phase. Each member verifies against the
+original request deadline and keeps its source, byte and receipt allocations.
+Candle embeds gte, so the old install-relative INT8 payload lookup and
+session changes were dropped. The PDF phase-print diagnostics belonged to
+the earlier timing investigation and were omitted. The live Candle charges
+are 384 MiB for the first MiniLM lane and 96 MiB per additional lane, and
+1,280 MiB for the first gte lane and 256 MiB for a second. Gte admission also
+requires 256 MiB of observed host headroom. [Resource admission contract](../../../crates/airk-kernel/src/service_resources/CONTRACT.md)
+
+Before Candle, Neo observed healthy backing admission fail with
+`project_restart_backoff` while verification was Off. It also reproduced the
+one-resident Balanced cap in the role case. That fixture now requests and
+asserts room for six readers through native configuration. The historical
+INT8 memory and PDF timings remain tied to the suspended branch.
+
+
+On `69cec9157`, Neo passed the role fixture and Mach counter test. Both
+embedded scoring parity cases returned `TimedOut`. All three non-inference
+fallback cases passed. The deletion selection passed default union after source
+ancestor loss and policy-bearing missing storage. Explicit subset retirement,
+removed-source warm/cold, and source plus storage retirement failed with a
+healthy member refused before query submission. Native observations show
+`project_restart_backoff` and a separate expected `filesystem_error_2` on
+missing storage. Verification was Off for the failed healthy reads. The exact
+trigger of each historic backoff remains unconfirmed.
+
+Source review found that a closed catalog control lane could send a clean owner
+exit through worker failure accounting. `81a725c22` preserves the disconnected
+carrier's error, recognizes a successfully observed exit and leaves resource
+and scope retirement with the native reap path. Accepted commands with
+unknown outcomes retain their refusal. The regression exercises an owned
+thread exiting before observation and checks that a wrong reply stays a
+failure. Windows passed the regression and all five selected deletion controls
+on this commit. The one Neo batch ran before the correction.
+
+| Windows selection | Result |
+| --- | --- |
+| Scoped formatting and all-target Clippy for the seven affected Rust crates | Passed. Corrective Clippy passed on the five involved supervisor and consumer crates. Workspace formatting reported differences in 11 unchanged base files. |
+| Initial Nextest, `69cec9157` | 313 passed, 87 failed, 1,671 filtered. The frontend passed 161, the memory probe crate passed 2, service scoring passed 23 and supervisor passed 101. CLI setup failed on the original temp ACL and missing companion binaries. |
+| Checked sibling scratch and built companion CLI/console, `69cec9157` | 26 recovery, verification and admission tests passed, 620 filtered. The other combined-read selection passed 104, failed 4 and filtered 16. |
+| Corrective Nextest, `81a725c22` | 111 passed, 1 failed, 519 filtered. The management status, narrowed read and live reselect cases passed here. The default union with both source and storage removed still compared `worker_start_exhausted` on the pipe with `scoped_connection_unavailable` on MCP. The complete replies retain the different affected-member recovery dispositions and the same healthy ranking. |
+| `python -B -m unittest discover -s scripts/tests -v`, Python 3.13.7 | 1,354 passed, 21 skipped. |
+| `npm test --prefix packages/vscode`, Node 24.15.0 | 494 passed, 2 skipped. The compile seal matched the Python suite's staged inputs byte for byte. |
+| Repository, whitespace, Rust boundaries and Windows execution guard | Passed. The repository check covered 4,857 public files and the execution guard passed 57 controls. |
+
+The Windows receipts in `temp/post-candle-190/` retain exact commands, source
+and model identities, Nextest selections and timings. Cargo used
+`wb-post-candle/target`, six jobs and incremental compilation. C: had
+369,449,234,432 bytes before the first Cargo batch and 316,025,802,752 bytes
+after the last run. The target audit covered 25,437 entries and
+29,169,915,757 logical bytes with zero writers. Automatic execution review
+rejected recursive target cleanup before it ran. The owned Windows target and
+scratch remain, and timing reports and the corrective JUnit receipt were
+copied outside the target.
+
+Neo used Rust 1.100.1 and Nextest 0.9.148 with two Cargo jobs, incremental
+compilation off and the authenticated offline model cache. The first cache
+preflight stopped before compilation because its private copy excluded the
+pinned SQLite Git checkout. Adding that checkout to the private cache made
+the offline preflight pass. Native Clippy passed in 147 seconds. The two
+scoring, role and memory selection ran 4 cases with 404 filtered. Deletion ran
+5 with 403 filtered. Non-inference fallback ran 3 with 85 filtered. The
+batch retained receipts under
+`~/airk-builds/post-candle-190-20261210/evidence/` and removed the
+9,228,796 KiB target, Cargo cache copy and fixture scratch after verifying
+writer exit and ownership. Free space went from 109,092,765,696 bytes before
+validation to 108,641,157,120 bytes after cleanup.
+
+The open evidence is final-source Neo recovery and scoring, plus a parity
+comparison whose storage-loss inputs include the same durable recovery state.
+The branch is local and hosted CI was not invoked.
+
+### 10 December 2026 — missing-storage parity and native admission recovery
+
+The Windows shell and default owner matched the active `TYAI\tdotn` session,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Mac Neo's SSH and
+console identities both had UID 501. No scoring policy or deadline changed
+on `fix/post-candle-190`.
+
+The retained Windows parity receipt showed that the open MCP read saw the
+failed worker start before the backing exhausted its durable circuit. The
+pipe read started 2.225 seconds later and saw the exhausted circuit. The
+healthy member and its ranking agreed. The default-union fixture now seeds
+the exact exhausted state through the writable registry while the service
+is stopped. It compares the full receipts and checks the refusal code,
+message and both flags. The explicit retirement fixture still exercises
+live failed-start accounting. Commits `f39d9e72d`, `9009a9a6b`.
+
+Neo's first corrected-source diagnostic run passed three of five deletion
+controls. In the two failures the combined Report envelope succeeded while
+the healthy member inside it refused before submitting a query. Both cases
+passed in a focused run. The broader run at `366844718` again reproduced the
+failure at read 80 after retirement. The healthy backing's in-flight scoped
+catalog command lost its reply when the owner closed its control channel.
+Native admission returned an unknown outcome as a final
+`scoped_connection_unavailable` with `query_submitted: false` and
+`retryable: false`. A following open admission saw the existing owner-drain
+state. The missing-storage startup's separate filesystem error belongs to A.
+
+On confirmed successful exit, the scoped install and grant receive path now
+returns the existing draining state with the original error chained under
+it. The exited owner cannot use its installed scope or deliver the grant.
+The supervisor still owns the original exchange and resources until reap.
+A revocation with a missing acknowledgement keeps its unknown outcome.
+The test sends each command over the real in-process carrier and checks
+both dispositions, the retained exchange and the unreaped owner. It uses
+a fresh ownership gate for each control because fixture teardown reaps the
+preceding owner. The change uses the existing setup attempt policy and does
+not change any deadline or result assertion. Commits `5b64435a1`,
+`69f7fe728`, `2b7489fb8`, `366844718`, `cda00cafa`, `fe6dc84ac`.
+
+Windows Clippy passed on the five affected crates and consumers. The
+`cda00cafa` corrective selection passed 113 cases and filtered 518. Its
+only failure was the new test reusing the previous case's already reaped
+ownership gate. The corrected test at `fe6dc84ac` passed separately with
+631 filtered. The corrective tests therefore covered 114 distinct passing
+cases across the same production code. The receipts are
+`windows-clean-exit-corrective.log` and
+`windows-final-disconnect-nextest.log` under `temp/post-candle-190/`.
+
+The Windows target is
+`C:\Users\tdotn\orca\workspaces\airk\wb-post-candle\target`.
+The final read-only audit found 27,279 entries (22,552 files),
+32,047,157,457 logical bytes, the verified human owner and zero target writers.
+C: had 301,051,215,872 free bytes. The coordinator owns removal after the
+automatic review block. Timings and JUnit evidence have been retained
+outside the target.
+
+Neo passed Clippy, both scoped-disconnect tests (112 filtered), and all five
+deletion controls (228 filtered) at `fe6dc84ac`. The deletion selection ran
+for 196.718 seconds after compilation. The single batch used two Cargo jobs,
+incremental compilation off and a verified offline cache. Its receipts are
+under `~/airk-builds/post-candle-followup-20261210/evidence/`. At the end of
+deletion validation the disk had 97,094,819,840 bytes free. The final two scored
+cases need the merged `fix/scoring-budget-190` tree. The Neo target is idle
+between validation phases pending that tree.
+
+### 10 December 2026 — Workbench scorer and post-Candle merge
+
+Branch fix/scoring-budget-190 merges onnx/integrate at 253a5a8b27c61542114eeef78ed0a370d1073d8d after the console fix at 4342f8e52082358310431964eee9ae6aab299404. The sole conflict was this ledger. Both validation records are preserved. Member-independent verification, clean-exit handling and the macOS available-memory calculation match the integration parent. The scorer retains its ten-candidate cap and post-compilation choice of one six- or twelve-second budget.
+
+The Rust Help and schema emitters passed all four selected cases, with 703 filtered. The I2 and I3 TypeScript generators, shared Help generator, extension compile and sealed Admin build reproduced the existing tracked bytes. Admin and extension freshness checks passed. The 35 selected extension tests passed, and check-repo passed for 4,857 public files. Warnings-denied Clippy passed for the eleven affected Rust crates and consumers in 49.83 seconds.
+
+The merged debug selection passed 92 of 93 cases, with 2,555 filtered. It covered all 53 selected console cases and the new member-verification and clean-exit cases. The remaining CLI/I3/MCP parity case refused setup because its isolated fixture client was unset. Building the matched debug client and supplying it on the private scratch root passed that case and the bearer scoring-status case, with 2,646 filtered. Across those runs 94 distinct debug cases passed. The merged Python 3.13.7 and Node 24.15.0 script suite passed all 1,356 applicable tests with 19 skipped. Scoring limits, generated outputs and verification inputs were checked before the optimized rerun.
+
+All five merged optimized cases passed with 1,316 filtered. The cases cover all 30 publisher FP32 logits and ten ranking orders, short and long private Screen-context requests, and the ten-pair qualification assertion with both models resident. The release-local build used the pinned offline cache, six Cargo jobs, four inference threads, incremental compilation disabled and debug assertions for the private fixture. Compilation took 20 minutes 52 seconds and the tests took 47.425 seconds. The receipt and JUnit report are under temp/scoring-budget, along with the Cargo timings and the merged transport receipt. The isolated Windows worktree retained the build outputs after validation.

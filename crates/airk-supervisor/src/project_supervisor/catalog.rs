@@ -836,8 +836,19 @@ impl ChildWorker {
             }
         }
     }
+    fn catalog_transport_error(&mut self, error: anyhow::Error) -> anyhow::Error {
+        if self.child.in_process() && clean_disconnected_exit(&mut self.child, &error) {
+            // Catalog traffic can meet a clean idle exit before the next
+            // supervisor poll. Let the existing reap path close the scope.
+            return error.context(ConnectionSetupPending::Draining);
+        }
+        error
+    }
+
     pub(super) fn catalog_poll_ready(&mut self) -> Result<bool> {
-        ensure!(!self.exiting, "native worker resources are draining");
+        if self.exiting {
+            return Ok(false);
+        }
         if self
             .read_settlement
             .as_ref()
@@ -858,9 +869,12 @@ impl ChildWorker {
                 Ok(true)
             }
             Err(mpsc::TryRecvError::Empty) => Ok(false),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.catalog_quarantined = true;
-                anyhow::bail!("native catalog control closed with unknown outcome")
+            Err(error @ mpsc::TryRecvError::Disconnected) => {
+                let error = anyhow::Error::new(error)
+                    .context("native catalog control closed with unknown outcome");
+                let error = self.catalog_transport_error(error);
+                self.catalog_quarantined = !error.is::<ConnectionSetupPending>();
+                Err(error)
             }
         }
     }
@@ -883,6 +897,7 @@ impl ChildWorker {
             "native read worker is retiring"
         );
         self.require_catalog_ready()?;
+        let scoped_setup = matches!(&expected, Expected::Install(_) | Expected::Grant { .. });
         self.catalog_gate = Some(gate.clone());
         self.catalog_pending = Some(Pending {
             gate: gate.clone(),
@@ -894,14 +909,35 @@ impl ChildWorker {
             .context("project input missing")?
             .send(command)
         {
-            self.catalog_quarantined = true;
-            return Err(error.into());
+            let error = self.catalog_transport_error(error.into());
+            self.catalog_quarantined = !error.is::<ConnectionSetupPending>();
+            return Err(error);
         }
         let reply = self
             .output
             .recv_timeout(Duration::from_secs(3))
-            .context("native catalog exchange outcome unknown")?;
-        self.settle_catalog_reply(reply)?
+            .context("native catalog exchange outcome unknown")
+            .map_err(|error| {
+                let error = if scoped_setup {
+                    // A closed, cleanly exited owner can no longer use an
+                    // installed scope or deliver the grant. No query was sent.
+                    // Keep the pending exchange until the owner is reaped.
+                    self.catalog_transport_error(error)
+                } else {
+                    error
+                };
+                if let Some(identity) = self.identity {
+                    trace_worker_control_failure(identity.project, "catalog reply", &error);
+                }
+                error
+            })?;
+        self.settle_catalog_reply(reply)
+            .flatten()
+            .inspect_err(|error| {
+                if let Some(identity) = self.identity {
+                    trace_worker_control_failure(identity.project, "catalog settlement", error);
+                }
+            })
     }
 }
 
@@ -1664,6 +1700,121 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn catalog_disconnect_distinguishes_clean_exit_from_an_unknown_outcome() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let (gate, identity, scope, _) = fixture()?;
+        let (mut worker, release) = super::super::tests::held_thread_owner(
+            &root,
+            identity,
+            crate::worker_scope::WorkerScope::new(),
+        )?;
+
+        release.send(())?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while worker.child.try_wait()?.is_none() {
+            ensure!(Instant::now() < deadline, "fixture owner did not exit");
+            std::thread::yield_now();
+        }
+        worker.catalog_pending = Some(Pending {
+            gate: gate.clone(),
+            expected: Expected::RevokeSelection {
+                worker: identity,
+                scope,
+            },
+        });
+
+        let closed = worker.catalog_poll_ready().unwrap_err();
+        assert!(matches!(
+            closed.downcast_ref(),
+            Some(ConnectionSetupPending::Draining)
+        ));
+        assert!(!worker.catalog_quarantined);
+        assert!(worker.catalog_pending.is_some());
+        assert!(!gate.worker_was_reaped(identity)?);
+
+        // A wrong reply remains permanent even with an already clean exit.
+        assert!(
+            !worker
+                .catalog_transport_error(anyhow::anyhow!("invalid native reply"))
+                .is::<ConnectionSetupPending>()
+        );
+        worker.exiting = true;
+        assert!(!worker.catalog_poll_ready()?);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_scoped_grant_after_clean_exit_is_setup_draining() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        for scoped_setup in [true, false] {
+            let (gate, identity, scope, caller) = fixture()?;
+            let (mut worker, release) = super::super::tests::held_thread_owner(
+                &root,
+                identity,
+                crate::worker_scope::WorkerScope::new(),
+            )?;
+            let (input, mut commands) = crate::worker_transport::channel(1);
+            worker.input = Some(Box::new(input));
+            let (replies, output) = mpsc::sync_channel(1);
+            worker.output = output;
+            let (command, expected) = if scoped_setup {
+                (
+                    WorkerCommand::GrantScoped {
+                        identity,
+                        caller,
+                        scope,
+                    },
+                    Expected::Grant {
+                        worker: identity,
+                        scope,
+                        caller,
+                    },
+                )
+            } else {
+                (
+                    WorkerCommand::RevokeScope { identity, scope },
+                    Expected::RevokeSelection {
+                        worker: identity,
+                        scope,
+                    },
+                )
+            };
+            std::thread::scope(|threads| -> Result<()> {
+                let peer = threads.spawn(move || -> Result<()> {
+                    assert!(match commands.recv()? {
+                        Some(WorkerCommand::GrantScoped { .. }) => scoped_setup,
+                        Some(WorkerCommand::RevokeScope { .. }) => !scoped_setup,
+                        _ => false,
+                    });
+                    release.send(())?;
+                    drop(replies);
+                    Ok(())
+                });
+                let error = worker
+                    .catalog_exchange(command, &gate, expected)
+                    .err()
+                    .context("the peer sent no reply")?;
+                peer.join().expect("join command peer")?;
+                assert_eq!(
+                    error
+                        .downcast_ref::<ConnectionSetupPending>()
+                        .map(|state| state.code()),
+                    scoped_setup.then_some(ConnectionSetupPending::Draining.code()),
+                );
+                assert!(error.is::<mpsc::RecvTimeoutError>());
+                assert!(worker.catalog_pending.is_some());
+                assert!(!gate.worker_was_reaped(identity)?);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn actual_actor_handoff_refuses_close_between_connection_build_and_send() -> Result<()> {
         let (gate, worker, scope, caller) = fixture()?;

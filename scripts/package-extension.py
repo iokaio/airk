@@ -226,6 +226,18 @@ def resolve_import(name, request):
     return next((value for value in (relative, relative + ".js", relative + ".json") if value in MODULES), None)
 
 
+def verify_compiled_inputs(root=ROOT):
+    """Check the compile receipt against the current sources and emitted files before staging."""
+    command = ["node", str(root / "packages/vscode/scripts/compile.cjs"), "--check"]
+    try:
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError("Cannot check compiled extension freshness; provision Node and run npm run compile --prefix packages/vscode") from error
+    if result.returncode != 0:
+        raise ValueError("Compiled extension is stale or missing; run npm run compile --prefix packages/vscode. "
+                         + result.stderr.strip())
+
+
 def stage_runtime_modules(compiled, destination):
     """Stage only reviewed CommonJS modules after checking literal local imports.
 
@@ -552,6 +564,7 @@ def main():
     args = parser.parse_args()
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/dev/check-workbench-help.py"),
                     "--check"], cwd=ROOT, check=True)
+    verify_compiled_inputs()
     output = (args.output or ROOT / "artifacts" / "extension" / UNIVERSAL).resolve()
     artifacts = (ROOT / "artifacts").resolve()
     if not output.is_relative_to(artifacts) or output == artifacts:

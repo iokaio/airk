@@ -189,6 +189,7 @@ fn clean_disconnected_exit(child: &mut impl ObservedExit, error: &anyhow::Error)
             )
         }) || cause.downcast_ref::<mpsc::RecvTimeoutError>()
             == Some(&mpsc::RecvTimeoutError::Disconnected)
+            || cause.downcast_ref::<mpsc::TryRecvError>() == Some(&mpsc::TryRecvError::Disconnected)
     });
     if !disconnected {
         return false;
@@ -533,9 +534,13 @@ impl ChildWorker {
                     derived,
                     hooks,
                 )
-                .map_err(|error| {
-                    let _ = failures.try_send(error);
-                    anyhow::anyhow!("project owner failed")
+                .map_err(|error| match failures.try_send(error) {
+                    Ok(()) => anyhow::anyhow!("project owner failed during startup"),
+                    // Once startup settled, the join is the remaining owner of
+                    // the cause. Do not replace it with a generic exit error.
+                    Err(
+                        mpsc::TrySendError::Disconnected(error) | mpsc::TrySendError::Full(error),
+                    ) => error,
                 });
                 drop(keep_replies);
                 result
@@ -1155,6 +1160,15 @@ fn reconcile_worker_circuit(
     } else {
         let delay = Duration::from_millis(saved.next_ms.saturating_sub(now_ms).min(60_000));
         backoff.insert(project, (now + delay, saved.failures));
+    }
+}
+
+fn trace_worker_control_failure(project: ProjectBinding, phase: &str, error: &anyhow::Error) {
+    if airk_host::process_diagnostics::directory().is_some() {
+        eprintln!(
+            "airk: project {project} {phase} failed at {:?} ms: {error:#}",
+            unix_ms()
+        );
     }
 }
 
@@ -1795,6 +1809,7 @@ fn start_worker(
     let mut worker = match spawn() {
         Ok(worker) => worker,
         Err(error) => {
+            trace_worker_control_failure(project, "startup", &error);
             let code =
                 record_worker_error(root, "project_worker_start", "worker_start_failed", &error);
             log.record_code(
@@ -1885,6 +1900,7 @@ fn start_worker(
             Ok(())
         });
     if let Err(error) = activated {
+        trace_worker_control_failure(project, "activation", &error);
         worker.exiting = true;
         workers.insert(project, worker);
         let _ = begin_worker_exit(workers, project, pool, drains);
@@ -2451,7 +2467,12 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         match worker.catalog_poll_ready() {
                             Ok(true) => {},
                             Ok(false) => continue,
-                            Err(_) => { failed_renewals.push(*project); continue; },
+                            Err(error) if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::Draining)) => continue,
+                            Err(error) => {
+                                trace_worker_control_failure(*project, "catalog renewal poll", &error);
+                                failed_renewals.push(*project);
+                                continue;
+                            },
                         }
                         if pool_control_failure.is_some() {
                             continue;
@@ -2465,6 +2486,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             Ok(Some((access, pending))) => {
                                 let registered = access.is_some();
                                 if let Err(error) = worker.configure_pool(access, pending) {
+                                    trace_worker_control_failure(*project, "pool configuration", &error);
                                     if clean_disconnected_exit(&mut worker.child, &error) {
                                         clean_renewals.insert(*project);
                                     }
@@ -2495,6 +2517,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                 .map_err(Into::into)
                         });
                         if let Err(error) = renewed {
+                            trace_worker_control_failure(*project, "worker renewal", &error);
                             if clean_disconnected_exit(&mut worker.child, &error) {
                                 clean_renewals.insert(*project);
                             }
@@ -2974,7 +2997,7 @@ WorkerAdmission {
                                 resources.forget_pending(project);
                                 continue;
                             }
-                            if workers.get(&project).is_some_and(|worker| worker.catalog_pending.is_some() || worker.catalog_quarantined) {
+                            if workers.get(&project).is_some_and(|worker| worker.exiting || worker.catalog_pending.is_some() || worker.catalog_quarantined) {
                                 resources.forget_pending(project);
                                 continue;
                             }
@@ -3050,7 +3073,12 @@ WorkerAdmission {
                         match worker.catalog_poll_ready() {
                             Ok(true) => {},
                             Ok(false) => continue,
-                            Err(_) => { failed.push(*project); continue; },
+                            Err(error) if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::Draining)) => continue,
+                            Err(error) => {
+                                trace_worker_control_failure(*project, "catalog work poll", &error);
+                                failed.push(*project);
+                                continue;
+                            },
                         }
                         if worker.last_status.elapsed() < Duration::from_secs(1) {
                             continue;
@@ -3159,6 +3187,7 @@ WorkerAdmission {
                                 }
                             }
                             Err(error) => {
+                                trace_worker_control_failure(*project, "work status", &error);
                                 let clean = clean_disconnected_exit(&mut worker.child, &error);
                                 if clean {
                                     clean_exits.insert(*project);
@@ -3174,6 +3203,7 @@ WorkerAdmission {
                         let project = grant.identity.project;
                         if let Some(worker) = workers.get_mut(&project) {
                             if let Err(error) = worker.run_job(grant) {
+                                trace_worker_control_failure(project, "run job", &error);
                                 if clean_disconnected_exit(&mut worker.child, &error) {
                                     clean_exits.insert(project);
                                 }
@@ -3668,7 +3698,7 @@ mod tests {
 
     /// An in-process owner whose thread holds its project lease inside a
     /// native call with no safe point, until `release` sends or is dropped.
-    fn held_thread_owner(
+    pub(super) fn held_thread_owner(
         root: &Path,
         identity: WorkerIdentity,
         scope: crate::worker_scope::WorkerScope,
