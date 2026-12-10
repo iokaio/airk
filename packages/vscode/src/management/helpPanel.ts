@@ -33,6 +33,7 @@ export function workbenchHelpHtml(nonce: string, script: string): string {
 button,select,input{font:inherit;padding:.35rem;margin:.25rem} button{cursor:pointer} label{display:block}
 :focus-visible{outline:2px solid var(--vscode-focusBorder)} a{color:var(--vscode-textLink-foreground)}
 section,article{margin-block:1rem;padding:.75rem;border:1px solid var(--vscode-panel-border)}
+.bundled-help article{min-block-size:calc(100dvh - 2rem)}
 pre{white-space:pre-wrap;overflow-wrap:anywhere} [role="alert"]{color:var(--vscode-errorForeground)}
 </style>${appearanceStyles(nonce)}</head><body class="airk-surface airk-simple">${appearanceHeader(nonce)}<main id="help"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
 }

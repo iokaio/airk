@@ -2,10 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {materializeNativeMetadata} from '../nativeMetadata';
-import {EvidenceClient} from '../explorerEvidence';
 import {combinedRows,originArgs,originatingResult} from '../explorerSearch';
 import {evidenceRows} from '../evidenceRows';
-import type {LaunchSpec} from '../model';
 type Value=Record<string,any>;
 const index='idx_'+'12'.repeat(16),root='src_'+'23'.repeat(16),hash='34'.repeat(32);
 const publication={collection:'fixture',incarnation:'45'.repeat(16),generation:7,revision:'56'.repeat(32),token:`airk-r1:${'45'.repeat(16)}:7:${'56'.repeat(32)}`};
@@ -39,16 +37,6 @@ test('Open combined display and source follow-ups preserve empty Project attribu
   const wrongRoot={...rows[0].origin,source_root_id:'src_'+'99'.repeat(16)};
   assert.throws(()=>originatingResult(logical,wrongRoot),/source-root identity/);assert.deepEqual(logical,before);
  }
-});
-test('EvidenceClient decodes projectless Open file_info while retaining exact raw metadata and unchanged request selectors',async()=>{
- const raw=fixture(),before=structuredClone(raw),requests:unknown[]=[];
- const spec:LaunchSpec={command:'/fictional/airk',root:'/fictional/source',dataDir:'/fictional/data',collection:'fixture',name:'Open fixture',service:{installDir:'/fictional',project:'ab'.repeat(32)}};
- const client=new EvidenceClient(spec,'test',{transport:()=>({closed:false,close(){},async request(_method,params){requests.push(structuredClone(params));return {isError:false,content:[{type:'text',text:JSON.stringify(raw)}],structuredContent:structuredClone(raw)};}})});
- const args={path:'fixture.py',known_hash:hash,revision:publication.token,project_ids:[],index_ids:[index]};
- try{const result=await client.call('airk_file_info',args);assert.deepEqual(requests,[{name:'airk_file_info',arguments:args}]);assert.deepEqual(result.rawPayload,raw);
-  const rows=combinedRows(result.payload)!;assert.equal(rows.length,1);assert.deepEqual(rows[0].origin.project_ids,[]);assert.deepEqual(result.payload.members&&((result.payload.members as Value[])[0].result as Value).source_verification,raw.members[0].result.source_verification);
-  assert.deepEqual(raw,before);
- }finally{client.dispose();}
 });
 test('Open metadata keeps malformed project, publication, index, root and path refusals',()=>{
  const mutations:Array<(value:Value)=>void>=[v=>v.ranking[0].origin.project_ids=null,v=>v.ranking[0].origin.project_ids=['invalid'],v=>v.ranking[0].origin.project_ids=['prj_'+'01'.repeat(16),'prj_'+'01'.repeat(16)],

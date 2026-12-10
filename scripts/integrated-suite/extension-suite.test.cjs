@@ -279,3 +279,33 @@ test('13.1 reconciles an unknown setup reply by receipt and never replays Apply'
     assert.equal(commands.filter(args => args[1] === 'rpc').length, 1);
     assert.equal(records.get('fixture-cleanup').removable, true);
 });
+
+test('13.6 compares the complete tool Help page through the folder-free editor and CLI', async () => {
+    const page = { tool: 'search_passages', version: '1.9.0', next_line: 30,
+        content: '{"name":"search_passages","inputSchema":{"type":"object"}}' };
+    const check = async expected => {
+        const replies = [{ output: { structuredContent: { documents: [] } } },
+            { output: { content: [{ type: 'text', text: JSON.stringify(page) }] } }];
+        const records = new Map();
+        const context = {
+            open: async workspace => { assert.equal(workspace, undefined); return { folders: [] }; },
+            command: async id => assert.equal(id, 'airk.management2.help'),
+            cli: async argv => {
+                assert.deepEqual(argv, ['tools', 'call', 'airk_help', '--args', '{"tool":"search_passages"}']);
+                return expected;
+            },
+            ui: {
+                until: action => action(),
+                document: async (_view, expr) => ({ value: expr.includes('?.at(-1)?.result') ? replies.shift() : true }),
+                dispatch: async () => {},
+            },
+            record: async (name, value) => records.set(name, value),
+            takeScreenshot: async () => {},
+        };
+        await cases['13.6'](context);
+        assert.deepEqual(records.get('help-tool').cli, expected);
+        assert.equal(replies.length, 0);
+    };
+    await check(page);
+    await assert.rejects(check({ ...page, next_line: null }), /different native tool definitions/);
+});

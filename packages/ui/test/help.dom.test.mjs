@@ -16,46 +16,21 @@ let browser;
 before(async () => { if (browserAvailable) browser = await browserHarness(); });
 after(async t => { try { await browser?.close(); } finally { t.diagnostic(JSON.stringify({browser_ownership:browser?.observation})); } });
 
-for (const host of ['browser', 'editor']) {
-  test(`shared Help ${host}: real full-text selection, article focus and complete native tool definition at390px`,
-    { skip: browserAvailable ? false : 'Set AIRK_BROWSER to Chromium for real DOM qualification.' }, async () => {
-      const browserHost = host === 'browser';
-      const source = browserHost ? 'packages/admin/src' : 'packages/vscode/src/explorerWebview';
-      const contents = browserHost
-        ? `import {h,render} from 'preact'; import {BundledHelp} from './bundledHelp'; render(h(BundledHelp,{}),document.body);`
-        : `import {h,render} from 'preact';
-          import {useEffect} from 'preact/hooks';
-          import {HelpScreen} from './help';
-          function EditorHelpFixture() {
-            useEffect(() => { queueMicrotask(() => { window.helpMountEffectsFlushed = true; }); }, []);
-            return h(HelpScreen,{route:{view:'help'},state:{trusted:false,nativeExecutionEnabled:false,connection:'disconnected'},go(){}});
-          }
-          render(h(EditorHelpFixture),document.body);`;
+test('browser Help renders full-text selection, article focus and complete native tool definition at 390px',
+  { skip: browserAvailable ? false : 'Set AIRK_BROWSER to Chromium for real DOM qualification.' }, async () => {
+      const source = 'packages/admin/src';
+      const contents = `import {h,render} from 'preact'; import {BundledHelp} from './bundledHelp'; render(h(BundledHelp,{}),document.body);`;
       const isolated = contents.replace('render(h(', `const host=document.createElement('main');document.body.append(host);window.unmountHelp=()=>render(null,host);render(h(`).replace(',document.body);', ',host);');
       const bundle = await build({ stdin: { contents: isolated, resolveDir: `${root}/${source}`, sourcefile: 'help-dom.tsx' },
         bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact',
-        plugins: [{ name: 'offline-help', setup(plugin) {
-          plugin.onResolve({ filter: /^airk-explorer-help$/ }, () => ({ path: 'manifest', namespace: 'offline-help' }));
-          plugin.onLoad({ filter: /.*/, namespace: 'offline-help' }, () => ({ contents: JSON.stringify(manifest), loader: 'json' }));
-          plugin.onResolve({ filter: /^\.\/api$/ }, args => !browserHost && args.importer.includes('explorerWebview') ? { path: 'api', namespace: 'offline-api' } : undefined);
-          plugin.onLoad({ filter: /.*/, namespace: 'offline-api' }, () => ({ contents: `export function request(){window.unexpectedNativeCalls++;return Promise.reject(Error('offline'));}` }));
-        } }],
       });
       await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 1, mobile: false });
       await browser.evaluate('window.unmountHelp?.();document.body.replaceChildren();window.unexpectedNativeCalls=0;');
-      const css = await readFile(new URL(browserHost ? '../../admin/src/app.css' : '../../vscode/src/explorerWebview/styles.css', import.meta.url), 'utf8');
+      const css = await readFile(new URL('../../admin/src/app.css', import.meta.url), 'utf8');
       await browser.evaluate(`document.head.replaceChildren();{const style=document.createElement('style');style.textContent=${JSON.stringify(css)};document.head.append(style);}`);
-      const phrase = 'source freshness';
+      const phrase = 'verify the owner';
       const enterPhrase = `{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');input.value=${JSON.stringify(phrase)};input.dispatchEvent(new Event('input',{bubbles:true}));}`;
-      if (browserHost) {
-        await browser.evaluate(bundle.outputFiles[0].text);
-      } else {
-        // Enter the query in the mount task, before the first passive effects run.
-        await browser.evaluate(`window.helpMountEffectsFlushed = false;\n${bundle.outputFiles[0].text}\n${enterPhrase}`);
-        await browser.observed('window.helpMountEffectsFlushed === true');
-        assert.equal(await browser.evaluate(`document.querySelector('input[aria-label="Search help"]').value`),
-          phrase, 'editor Help retains the first query after the mount effects flush');
-      }
+      await browser.evaluate(bundle.outputFiles[0].text);
       await browser.observed(`document.querySelector('input[type="search"],input[aria-label="Search help"]')`);
       const helpGuide = manifest.topics.find(topic => topic.id === noProject.topic);
       assert.ok(helpGuide, 'frozen topic identity is in the shared release');
@@ -83,7 +58,7 @@ for (const host of ['browser', 'editor']) {
       await browser.observed(`document.activeElement?.tagName==='ARTICLE'`);
       assert.equal(await browser.evaluate(`document.activeElement.textContent.includes(${JSON.stringify(title)})`), true);
       assert.ok(await browser.evaluate('document.activeElement.getBoundingClientRect().top<100'), 'selected article is first in the compact viewport');
-      for(const [label,guide]of [['Create an index','indexing.library'],['Connect an agent','management.agents'],['Find missing results','recovering-errors']]){
+      for(const [label,guide]of [['Create an index','workbench-manage-indexes'],['Connect an agent','workbench-manage-agents'],['Find missing results','workbench-search']]){
         const topic=manifest.topics.find(topic=>topic.id===guide);assert.ok(topic,'reviewed existing guide is bundled');
         await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`);
         await browser.observed(`document.activeElement?.tagName==='ARTICLE'`);
@@ -97,7 +72,6 @@ for (const host of ['browser', 'editor']) {
       assert.deepEqual(raw, tool);
       assert.equal(await browser.evaluate('window.unexpectedNativeCalls'), 0);
     });
-}
 
 test('offline Help restores its search and article after Back, Forward and remount without a native read',
   { skip: browserAvailable ? false : 'Set AIRK_BROWSER to Chromium for real DOM qualification.' }, async () => {
@@ -114,18 +88,18 @@ test('offline Help restores its search and article after Back, Forward and remou
       ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact' });
       await browser.evaluate(bundle.outputFiles[0].text);
       await browser.observed(`document.body.textContent.includes('Find a guide')`);
-      await browser.evaluate(`{const search=document.querySelector('input[type="search"]');search.value='source freshness';search.dispatchEvent(new Event('input',{bubbles:true}));}`);
-      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('q')==='source freshness'`);
+      await browser.evaluate(`{const search=document.querySelector('input[type="search"]');search.value='verify the owner';search.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('q')==='verify the owner'`);
       await browser.evaluate(`{[...document.querySelectorAll('button')].find(button=>button.textContent==='Create an index').click();}`);
-      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('guide')==='indexing.library'&&document.querySelector('article')`);
+      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('guide')==='workbench-manage-indexes'&&document.querySelector('article')`);
       await browser.evaluate('history.back()');
       await browser.observed(`!new URLSearchParams(location.hash.split('?')[1]).has('guide')&&!document.querySelector('article')`);
-      assert.equal(await browser.evaluate(`document.querySelector('input[type="search"]').value`), 'source freshness');
+      assert.equal(await browser.evaluate(`document.querySelector('input[type="search"]').value`), 'verify the owner');
       await browser.evaluate('history.forward()');
-      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('guide')==='indexing.library'&&document.querySelector('article')`);
+      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('guide')==='workbench-manage-indexes'&&document.querySelector('article')`);
       await browser.evaluate('window.unmountHelp();document.body.replaceChildren();window.mountOfflineApp();');
-      await browser.observed(`document.querySelector('article')?.textContent.includes('Index library')`);
-      assert.equal(await browser.evaluate(`document.querySelector('input[type="search"]').value`), 'source freshness');
+      await browser.observed(`document.querySelector('article')?.textContent.includes(${JSON.stringify(manifest.topics.find(topic=>topic.id==='workbench-manage-indexes').title)})`);
+      assert.equal(await browser.evaluate(`document.querySelector('input[type="search"]').value`), 'verify the owner');
       assert.equal(await browser.evaluate('window.unexpectedNativeCalls'), 0);
     } finally {
       await browser.evaluate('window.unmountHelp?.()');

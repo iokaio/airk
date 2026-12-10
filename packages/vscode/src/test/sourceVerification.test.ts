@@ -40,5 +40,3 @@ test('dated verification display keeps zero, partial, malformed and historical o
     // Rendering and later reopening keep the original date, never Date.now().
     assert.equal(verificationLabel(check),verificationLabel(structuredClone(check)));
 });
-
-function objectValue(value:unknown):Value{return value&&typeof value==='object'&&!Array.isArray(value)?value as Value:{};}

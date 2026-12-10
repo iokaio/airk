@@ -70,9 +70,9 @@ test('the shared Indexing contract adds no host/browser dependencies to the unin
 
 test('the standalone uninstall bundle retains no Indexing controller, Preact or browser implementation', {skip:!fs.existsSync(path.join(compiled,'uninstallHook.js'))},()=>{
     const text=fs.readFileSync(path.join(compiled,'uninstallHook.js'),'utf8');
-    assert.doesNotMatch(text,/\bclass\s+IndexingCatalogController\b|src\/explorerWebview\//);
+    assert.doesNotMatch(text,/\bclass\s+IndexingCatalogController\b/);
     assert.doesNotMatch(text,/\bclass\s+WindowScopeSelection\b|src\/scopeSelection\.ts/);
-    assert.doesNotMatch(text,/\bclass\s+EvidenceClient\b|src\/explorerEvidence\.ts|src\/explorerErrors\.ts|src\/nativeMetadata\.ts/);
+    assert.doesNotMatch(text,/\bclass\s+EvidenceClient\b|src\/explorerErrors\.ts|src\/nativeMetadata\.ts/);
     assert.doesNotMatch(text,/\brequire\s*\(\s*["'](?:preact(?:\/[^"']*)?|vscode)["']/);
     assert.doesNotMatch(text,/\b(?:window|document)\.(?:addEventListener|createElement|querySelector|body)\b/);
 });
@@ -82,7 +82,6 @@ test('native read retry validators retain a pure shared dependency boundary',()=
     // Rust I2 owns caller binding/selection types; this import emits no runtime dependency.
     assert.deepEqual(imports(file),['./generated/readBudget','node:util','./generated/i2']);
     assert.equal(typeOnly(file,'./generated/i2'),true);
-    assert.ok(imports(path.join(source,'explorerEvidence.ts')).includes('./readRetry'));
     const tree=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true);
     for(const statement of tree.statements)assert.ok(ts.isImportDeclaration(statement)||ts.isFunctionDeclaration(statement),
         'shared retry validators perform no startup work');

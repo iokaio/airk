@@ -107,6 +107,7 @@
     {"kind":"vscode_action","id":"open","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"vscode_action","id":"evidence.read","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"vscode_action","id":"evidence.check","topic":"workbench-search","section":"search-and-open-a-source"},
+    {"kind":"vscode_action","id":"evidence.follow","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"vscode_action","id":"evidence.next","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"vscode_action","id":"impact.open","topic":"workbench-evidence","section":"inspect-and-keep-an-excerpt"},
     {"kind":"vscode_action","id":"evidence.export","topic":"workbench-search","section":"search-and-open-a-source"},
@@ -360,6 +361,7 @@
     {"kind":"management_action","id":"help","topic":"workbench-open-help","section":"find-a-guide-before-setup"},
     {"kind":"management_action","id":"open-guides","topic":"workbench-open-help","section":"find-a-guide-before-setup"},
     {"kind":"management_action","id":"copy","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
+    {"kind":"management_action","id":"usage-document","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"},
     {"kind":"management_action","id":"export-catalog","topic":"workbench-cli","section":"find-a-command-and-its-options"},
     {"kind":"management_action","id":"save","topic":"workbench-jobs-logs-usage","section":"inspect-the-selected-job"}
   ],
@@ -388,7 +390,7 @@
   "retired_topics": ["settings-hook-budgets","settings-hook-task-facts","settings-hook-code-facts","settings-hook-release-facts","settings-hook-review-facts","settings-hook-change-review-facts","settings-hook-evidence-facts","settings-hook-log-facts","settings-hook-test-facts","settings-hook-research-facts","settings-hook-acceptance-facts","settings-hook-plan-facts"],
   "pending": [
     {"kind":"browser_trust","id":"Decision 25 HTTP token","owner":"local trust","reason":"Persistent token and launch proof are a separate release dependency"},
-    {"kind":"legacy_help","id":"Active Explorer and hook administration","owner":"shared interface and hooks","reason":"Keep controls with live callers and migrate remaining legacy topics with their owning surfaces"},
+    {"kind":"legacy_help","id":"Hook administration","owner":"hooks","reason":"Remaining hook administration guidance belongs with its native owner"},
     {"kind":"help_chat","id":"enforced read-only and no children","owner":"agent host","reason":"The Claude Help chat path is implemented with read-only policy and children disabled. The 20 installed attempted-edit trials and real Claude journeys are pending. Other adapters refuse Help chat."},
     {"kind":"cli_family","id":"remaining Decision 18 equivalents","owner":"CLI","reason":"The current Workbench parser paths are checked. Remaining operator equivalents await delivery."}
   ]

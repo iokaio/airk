@@ -2,7 +2,7 @@
 // A fixture compatibility guard, not payload authentication or qualification.
 const fs=require('node:fs/promises');
 const path=require('node:path');
-const message=label=>`historical_fixture_only: ${label} requires a schema-1 AIRK runtime older than 1.8.14. For current runtimes use check-service-install.py, check-service-clients.py and check-native-editor.cjs; their coverage differs as documented in docs/history/campaigns/one-airk/one-airk.md section 9.1.`;
+const message=label=>`historical_fixture_only: ${label} requires a schema-1 AIRK runtime older than 1.8.14. For current runtimes use check-service-install.py, check-service-clients.py and integrated-suite/Invoke-ExtensionSuite.ps1; their coverage differs as documented in docs/history/campaigns/one-airk/one-airk.md section 9.1.`;
 function requireHistoricalMetadata(value,label){
     const match=typeof value?.version==='string'&&/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(value.version);
     if(!match||value.schema!==1)throw Error(message(label));

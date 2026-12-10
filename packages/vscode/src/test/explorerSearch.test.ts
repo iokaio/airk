@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import type { SearchInput } from '../explorerSearch';
-import { EvidenceFailure } from '../explorerEvidence';
+import { EvidenceFailure } from '../explorerEvidenceCore';
 import { appliedMode, locationLabel, bindOpenScoring, orderSearchHits, passageView, RefRegistry, relativePrefix, scoredSearch, scoringMessage, searchArgs, searchView } from '../explorerSearch';
 import { displayPath, inside, liveCheck, sourceFile } from '../explorerSource';
 

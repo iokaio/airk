@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import * as path from 'node:path';
 import {ownedConfigurationSource,assertOwnedConfigurationRefresh,installedParityValue,assertInstalledEnvelopeParity} from './installedCompletion';
 import type {HttpConnectionInfo} from '../serviceHttp';
 import {refreshHttpAgentConfig} from '../agentMigration';

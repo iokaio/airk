@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { FactHandles } from '../explorerFacts';
 import { RefRegistry } from '../explorerSearch';
-import { EvidenceClient, EvidenceFailure } from '../explorerEvidence';
+import { EvidenceFailure } from '../explorerEvidenceCore';
 import { explorerError } from '../explorerErrors';
 
 import { createReviewOperations, DEFAULT_TEST_PATTERN } from '../explorerReviewCore';

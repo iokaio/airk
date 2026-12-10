@@ -1232,7 +1232,7 @@ associated tests were read, not executed as a new runtime qualification:
   model preparation and publication also occur in this path. It is not a
   guaranteed cheap hash-only operation and is not a public verified-query contract.
 - [Explorer source checks](../../packages/vscode/src/explorerSource.ts) hash saved
-  bytes, while [Inspector/Checker](../../packages/vscode/src/explorerInspect.ts)
+  bytes, while [Inspector/Checker](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerInspect.ts)
   expose matching, changed, unsaved and unchecked states. The Checker caps distinct
   paths at 25. These extension helpers are useful precedent, but need native
   streaming, race-aware capture and canonical transport parity before becoming

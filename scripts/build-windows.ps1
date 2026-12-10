@@ -78,7 +78,10 @@ try {
     Invoke-AirkTool $airkPython @('scripts/package-extension.py', '--output', (Join-Path $airkOutput 'vscode'))
     $airkReceipt = Get-Content (Join-Path $airkOutput 'vscode/publish/manifest.json') -Raw | ConvertFrom-Json
     $airkVsix = Join-Path $airkOutput "vscode/publish/$($airkReceipt.archive)"
-    if ($RunEditorTests -or $OpenReview) {
+    if ($RunEditorTests) {
+        & (Join-Path $PSScriptRoot 'integrated-suite/Invoke-ExtensionSuite.ps1') -Vsix $airkVsix -VsixSha256 $airkReceipt.archive_sha256 -Case '13.1','13.2','13.3','13.6'
+    }
+    if ($OpenReview) {
         $airkCode = (Get-Command code.cmd -ErrorAction Stop).Source
         $airkProfile = Join-Path $airkOutput 'review-profile'
         $airkExtensions = Join-Path $airkOutput 'review-extensions'
@@ -88,19 +91,7 @@ try {
         @{'airk.service.installDir' = (Join-Path $airkOutput 'review-native-service'); 'airk.storage.path' = (Join-Path $airkOutput 'review-index-data')} |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $airkProfile 'User/settings.json') -Encoding utf8NoBOM
         Invoke-AirkTool $airkCode @('--user-data-dir', $airkProfile, '--extensions-dir', $airkExtensions, '--install-extension', $airkVsix, '--force')
-        if ($RunEditorTests) {
-            $airkEditor = Join-Path (Split-Path (Split-Path $airkCode -Parent) -Parent) 'Code.exe'
-            if (-not (Test-Path -LiteralPath $airkEditor -PathType Leaf)) { throw 'Cannot locate Code.exe beside the code.cmd launcher.' }
-            $airkLauncherText = Get-Content -LiteralPath $airkCode -Raw
-            $airkCliRelative = [regex]::Match($airkLauncherText, '"%~dp0\.\.\\([^"\r\n]*resources\\app\\out\\cli\.js)"').Groups[1].Value
-            if (-not $airkCliRelative) { throw 'Cannot locate the matching VS Code CLI script from code.cmd.' }
-            $airkCli = Join-Path (Split-Path (Split-Path $airkCode -Parent) -Parent) $airkCliRelative
-            if (-not (Test-Path -LiteralPath $airkCli -PathType Leaf)) { throw 'The matching VS Code CLI script is missing.' }
-            Invoke-AirkTool node @('scripts/check-native-editor.cjs', $airkEditor, $airkCli, $airkVsix)
-        }
-        if ($OpenReview) {
-            Invoke-AirkTool $airkCode @('--user-data-dir', $airkProfile, '--extensions-dir', $airkExtensions, '--new-window', $airkWorkspace)
-        }
+        Invoke-AirkTool $airkCode @('--user-data-dir', $airkProfile, '--extensions-dir', $airkExtensions, '--new-window', $airkWorkspace)
     }
     @{ schema = 'airk-local-build/1'; target = $airkTarget; native = $env:AIRK_TEST_BINARY; vsix = $airkVsix;
         checksSkipped = [bool]$SkipChecks; editorTests = [bool]$RunEditorTests; output = $airkOutput;

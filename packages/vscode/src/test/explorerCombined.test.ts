@@ -2,9 +2,8 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { continueFacts, factList, FactHandles } from '../explorerFacts';
-import { inspect, checkCitations } from '../explorerInspect';
 import { combinedRows, originArgs, originatingResult, RefRegistry, searchView } from '../explorerSearch';
-import { EvidenceFailure } from '../explorerEvidence';
+import { EvidenceFailure } from '../explorerEvidenceCore';
 import { explorerError } from '../explorerErrors';
 import { appendFactPage } from '../explorerContracts';
 
@@ -50,18 +49,8 @@ test('Explorer fact tables keep member provenance, rank order and qualified foll
     }
 });
 
-test('Inspector uses one explicit originating index and retains its full combined receipt', async () => {
-    const refs = new RefRegistry(), id = refs.add({ project, path: 'same.rs', contentHash: hash, startLine: 1, endLine: 1, publication: token(1), origin: origin(1) });
-    const payload = { schema: 'airk.combined-read/1', members: [{ index_id: origin(1).index_id, outcome: 'complete', result: { publication: { token: token(1) }, content_hash: hash, indexed_lines: 1 } }], ranking: [] };
-    const calls: unknown[] = [];
-    const session = { call: async (tool: string, args: unknown) => { calls.push([tool, args]); return { payload }; } } as any;
-    const view = await inspect(session, refs, project, id, () => false);
-    assert.deepEqual(calls, [['airk_file_info', { path: 'same.rs', response_mode: 'full', ...originArgs(origin(1)) }]]);
-    assert.equal(view.publication, token(1));
-    assert.deepEqual(view.nativeResult, payload);
-});
 
-test('failed combined native facts and Inspector retain the complete attempted response', async () => {
+test('failed combined native facts retain the complete attempted response', async () => {
     const payload = combined(); payload.error = { code: 'member_requirements_unmet', retryable: false };
     const wire = { content: [], structuredContent: payload, isError: true };
     const failure = new EvidenceFailure(explorerError('TOOL_ERROR'), wire);
@@ -70,13 +59,7 @@ test('failed combined native facts and Inspector retain the complete attempted r
     const view = await runFacts({ call: async () => { throw failure; } } as any, handles, project, { tool: 'airk_references', args: { name: 'member' }, limit: 2 });
     assert.equal(view.nativeFailure, true);
     assert.deepEqual(view.nativeResult, wire);
-    const selected = { schema: 'airk.combined-read/1', ranking: [], members: [{ index_id: origin(1).index_id, outcome: 'failed', is_error: true,
-        result: { publication: { token: token(1) }, content_hash: hash, error: { code: 'verification_required_unmet', retryable: false } } }], error: { code: 'member_requirements_unmet' } };
-    const attempted = { content: [], structuredContent: selected, isError: true };
-    const ref = refs.add({ project, path: 'same.rs', contentHash: hash, startLine: 1, endLine: 1, publication: token(1), origin: origin(1) });
-    const inspected = await inspect({ call: async () => { throw new EvidenceFailure(explorerError('TOOL_ERROR'), attempted); } } as any, refs, project, ref, () => false);
-    assert.equal(inspected.nativeFailure, true);
-    assert.deepEqual(inspected.nativeResult, attempted);
+
 });
 
 test('an external source Open projection must confirm the held source-root ID and root-relative path', () => {
@@ -166,11 +149,6 @@ test('Explorer adapters use decoded metadata while copies and continued pages re
     const status = statusSummary(statusPayload, 10, raw);
     assert.equal(status.files, 6);
     assert.deepEqual(status.combined?.nativeResult, raw);
-    const info = { schema: 'airk.combined-read/1', members: [{ index_id: origin(1).index_id, outcome: 'complete', result: { publication: { token: token(1) }, content_hash: hash, indexed_lines: 1 } }], ranking: [] };
-    const id = refs.add({ project, path: 'same.rs', contentHash: hash, startLine: 1, endLine: 1, publication: token(1), origin: origin(1) });
-    const inspected = await inspect({ call: async () => ({ payload: info, rawPayload: raw }) } as any, refs, project, id, () => false);
-    assert.equal(inspected.publication, token(1));
-    assert.deepEqual(inspected.nativeResult, raw);
     assert.equal((raw.delivery_observation as any).digest, 'original-encoded-only');
 });
 
@@ -183,9 +161,5 @@ test('undecodable native metadata remains an explicit failed observation with ra
     const facts = await runFacts(session, handles, project, { tool: 'airk_symbols', args: {}, limit: 2 });
     assert.equal(facts.nativeFailure, true); assert.equal(facts.truncated, true);
     assert.match(facts.notes.join(' '), /could not be decoded/); assert.deepEqual(facts.nativeResult, raw);
-    const id = refs.add({ project, path: 'same.rs', contentHash: hash, startLine: 1, endLine: 1, publication: token(1), origin: origin(1) });
-    const inspected = await inspect(session, refs, project, id, () => false);
-    assert.equal(inspected.live, 'unchecked'); assert.equal(inspected.nativeFailure, true);
-    assert.match(inspected.liveMessage, /status is unknown/); assert.deepEqual(inspected.nativeResult, raw);
-    assert.equal(inspected.publication, undefined, 'failed decode does not invent a fresh publication');
+
 });

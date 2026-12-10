@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { EvidenceClient, EvidenceFailure, ToolResult } from '../explorerEvidence';
+import { EvidenceReadPort, EvidenceFailure, ToolResult } from '../explorerEvidenceCore';
 import { FactHandles } from '../explorerFacts';
 import { RefRegistry } from '../explorerSearch';
 import { CORE_PACK, Strategy } from '../explorerStrategies';
-import { runStrategy } from '../explorerStrategyRunner';
+import { createHash } from 'node:crypto';
+import { runStrategy } from '../explorerStrategyRunnerCore';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
@@ -43,11 +44,11 @@ function fake(options: { publication?: (tool: string, call: number) => string;st
             if(tool==='airk_file_info'&&args.verification==='report')value.source_verification=receipt(String(args.path),publication,options.state?.(String(args.path))??'matched');
             return {payload:value,publication};
         },
-    } as unknown as EvidenceClient;
+    } as unknown as EvidenceReadPort;
     return { session, calls };
 }
-function deps(session: EvidenceClient) {
-    return { session, facts: new FactHandles(new RefRegistry()), project: PROJECT, extensionVersion: '1.5.0',dirty:async()=>false,now: () => 1000 };
+function deps(session: EvidenceReadPort) {
+    return { session, sha256: (value: string) => createHash('sha256').update(value).digest('hex'), facts: new FactHandles(new RefRegistry()), project: PROJECT, extensionVersion: '1.5.0',dirty:async()=>false,now: () => 1000 };
 }
 
 test('a runnable template pins one publication and is a verified snapshot only when every cited file matches', async () => {

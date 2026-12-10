@@ -232,13 +232,15 @@ exports.activate=()=>{let reloading=false;void (async()=>{
             },'installed extension notification ready',180000);
             const ui=await editorUi(port);
             try{
-                const expected=JSON.parse(await fs.readFile(path.join(run,'notification-ready.json'),'utf8'));
                 const notice=await until(async()=>{
                     const page=await ui.workbench('document.body.innerText');
                     if(page&&page.value.includes(`AIRK ${version} installed.`))throw new Error('Obsolete multi-choice completion notification is visible');
-                    const view=await ui.service(`(()=>{const tabs=[...document.querySelectorAll('[role="tab"]')].map(n=>n.textContent.trim());return {version:document.querySelector('.brand')?.title,tabs,project:document.querySelector('.manage select[aria-label="Project"]')?.value,connection:document.querySelector('.manage > p')?.textContent};})()`);
-                    return view&&view.value.version===`Running AIRK ${version}`&&view.value.project===expected.project&&view.value.connection.includes('· connected')&&['Indexing','Activity','Storage','Recovery','Service','Agents','Usage','Logs'].every(tab=>view.value.tabs.includes(tab))?page:undefined;
-                },'quiet automatic connection, registered project and all Management tabs',90000);
+                    const view=await ui.management("(()=>({screen:document.querySelector('#navigation [aria-current=page]')?.textContent,readiness:document.querySelector('#readiness')?.textContent,screens:[...document.querySelectorAll('#navigation button')].map(b=>b.textContent.trim())}))()");
+                    if(view?.value.screen!=='Agent connect and repair'||!view.value.readiness.includes('Service: ready'))return;
+                    for(const label of ['Indexes and sources','Jobs and logs','Service and recovery','Workspace switching','Agent connect and repair','Record settings','Local scoring status','Workbench Help'])
+                        if(!view.value.screens.includes(label))throw Error('Missing Management destination: '+label);
+                    return page;
+                },'connected Management and its navigation',90000);
                 await fs.writeFile(path.join(run,'notification.txt'),notice.value);
                 const screenshot=await notice.client.call('Page.captureScreenshot',{format:'png'});
                 await fs.writeFile(path.join(run,'notification.png'),Buffer.from(screenshot.data,'base64'));

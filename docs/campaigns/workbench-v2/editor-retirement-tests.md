@@ -2,13 +2,25 @@
 
 These names come from the pre-retirement checkout at `618cb98e1`. Each group gives the reason for removing those cases and the surviving owner where applicable. Cases whose assertions moved under a new name also appear here. Focused results are recorded in the [Workbench ledger](ledger.md).
 
-This register covers 382 case names across 55 files.
+This register covers 494 removed or renamed case titles across 70 files. A parameterized title counts once, independently of how many cases it expands to.
 
 ## packages/ui/test/evidenceTools.dom.test.mjs
 
 The retired editor host, its controls or its embedded Admin bundle supplied the fixture. Browser routes and Workbench and Management entry points have separate coverage.
 
 - editor Evidence tools routes to original guided owner and preserves same-owner form full result and return position only
+
+## packages/ui/test/generatedHelp.dom.test.mjs
+
+The Explorer Help drawer was removed. Bundled offline tool JSON and guide navigation now have cases for the standalone Workbench Help panel and browser Admin.
+
+- actual generated Explorer module keeps offline Help and the whole native tool definition after escaped-string codegen
+
+## packages/ui/test/help.dom.test.mjs
+
+The Explorer Help drawer was removed. Bundled offline tool JSON and guide navigation now have cases for the standalone Workbench Help panel and browser Admin.
+
+- shared Help ${host}: real full-text selection, article focus and complete native tool definition at390px
 
 ## packages/ui/test/management.dom.test.mjs
 
@@ -22,6 +34,12 @@ The retired editor host, its controls or its embedded Admin bundle supplied the 
 
 - actual shared management bundles the same presentation with exactly one consuming Preact owner
 - shared management source CSS remains scoped and includes actual folder-dialog styles
+
+## packages/ui/test/managementNavigation.test.mjs
+
+The fixture mounted browser Management inside the Explorer. Navigation now runs in browser Admin or the native Management panel.
+
+- actual shared native page changes preserve existing inert editor routes and one owning shell
 
 ## packages/ui/test/navigation.test.mjs
 
@@ -38,6 +56,19 @@ The retired editor host, its controls or its embedded Admin bundle supplied the 
 The retired editor host, its controls or its embedded Admin bundle supplied the fixture. Browser routes and Workbench and Management entry points have separate coverage.
 
 - actual outer Explorer preserves draft nodes and pending outcomes through shared pages Help and Overview, then resets for a new native epoch
+
+## packages/ui/test/pilotBuild.test.mjs
+
+The embedded editor pilot and its controller no longer ship. Browser pilot admission and its retained shared request contract remain under test.
+
+- shared editor pilot uses one existing Preact runtime and no browser/session implementation
+
+## packages/ui/test/pilotIntegration.test.mjs
+
+The embedded editor pilot and its controller no longer ship. Browser pilot admission and its retained shared request contract remain under test.
+
+- C9 integrated pilot admission ${row.name}
+- C9 pilot stays a bounded read without mutation or interactive replay semantics
 
 ## packages/ui/test/workbenchComposer.dom.test.mjs
 
@@ -60,6 +91,8 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 
 These cases dispatched messages to the Explorer controller or rendered its fact cards. The independent native request and reply cases remain, and Management Impact tests cover the live route and its retained exports.
 
+- each read goes through airkctl tools call with the exact arguments and the reviewed selection, and keeps the complete reply
+- a typed native refusal returns its view with the complete refusal; an unreachable service throws
 - the shared renderer shows cuts, refusals and rows as text and never builds markup from index text
 - the Explorer and Workbench accept exactly the new read messages
 - Explorer reads use the active file, an outline row and the index, with the transport deadline and supersession
@@ -162,6 +195,13 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 - Explorer Assistance sources never reach host, service or retrieval modules
 - Built Explorer bundles contain no host implementation copies
 
+## packages/vscode/src/test/explorerCombined.test.ts
+
+The case asserted the retired Explorer controller, view, messages, routes or embedded presentation. The preserve inventory identifies the canonical Workbench, Management or browser owner for each reachable feature.
+
+- Inspector uses one explicit originating index and retains its full combined receipt
+- failed combined native facts and Inspector retain the complete attempted response
+
 ## packages/vscode/src/test/explorerContracts.test.ts
 
 The case asserted the retired Explorer controller, view, messages, routes or embedded presentation. The preserve inventory identifies the canonical Workbench, Management or browser owner for each reachable feature.
@@ -184,6 +224,29 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 - catalog policy read and resume retain the shared native controller owner
 - removed-project browsing preserves active Explorer choices and excludes removed rows
 - project summaries retain unavailable native semantic metadata
+
+## packages/vscode/src/test/explorerEvidence.test.ts
+
+The retired controller dispatched these evidence and inspection requests. The native publication-bound Workbench Evidence follow-ups, source verification, citation parsing and browser evidence-core cases cover the surviving operations.
+
+- missing reviewed scope has actionable scope guidance even while the service is running
+- Explorer evidence preserves read retryability separately from the native start outcome
+- the session identifies as the Explorer and returns parsed payloads with publication tokens
+- native references retain their nested publication and conflicting identities fail closed
+- the evidence queue refuses overload without growing unbounded or losing accepted calls
+- only explicit native retry hints repeat the same read; tool errors are classified
+- at most three calls are outstanding and newer searches supersede older ones
+- timeouts and closed sessions map to Explorer errors, and a closed session is reopened
+- a project without a native service binding cannot open an evidence session
+- native refusals retain the exact original MCP envelope and transport failures invent none
+- native ingress materializes metadata once and preserves original encoded receipts for copies
+- unresolvable metadata refuses derived evidence and retains the complete original reply without retry
+- new native header template slots decode at ingress without altering raw metadata tables
+- selection retry ${mode} binds original live authority and never restarts a submitted plan
+- selection retry revalidates ${boundary} after the native requested delay
+- initial read deadline expires while the native connection is being prepared
+- selection retry retains the original arguments when a caller edits its input object
+- the default evidence deadline admits a full 120-second operation plus delivery without resetting it
 
 ## packages/vscode/src/test/explorerHelp.test.ts
 
@@ -226,9 +289,13 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 
 ## packages/vscode/src/test/explorerInspect.test.ts
 
-The case asserted the retired Explorer controller, view, messages, routes or embedded presentation. The preserve inventory identifies the canonical Workbench, Management or browser owner for each reachable feature.
+The retired controller dispatched these evidence and inspection requests. The native publication-bound Workbench Evidence follow-ups, source verification, citation parsing and browser evidence-core cases cover the surviving operations.
 
+- Inspector preserves complete predecessor provenance for details and copies without inventing current readiness
+- selected-file inspection creates a project-bound reference from one indexed record
+- checking citations reports real statuses from the index and the saved files
 - the retired changes messages are refused at the webview boundary
+- Checker never converts tool failures to absence and rejects mixed publications
 
 ## packages/vscode/src/test/explorerLifecycle.test.ts
 
@@ -403,11 +470,12 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 - U104 Management › Agents and Save as index set reach their host hooks; their messages are strictly typed
 - U105 description editing reaches its host hook; its messages are strictly typed
 - U103 an index in no index set is never read through the binding route; the header names the cause
+- R02 Explorer blocks ${state} automatic scope before search and status admission
 - 13.9 a pre-resolved workspace default keeps a retryable Search through reconnect and re-resolution
 
 ## packages/vscode/src/test/explorerStrategyRunner.test.ts
 
-The case asserted the retired Explorer controller, view, messages, routes or embedded presentation. The preserve inventory identifies the canonical Workbench, Management or browser owner for each reachable feature.
+The Explorer strategy dispatcher was removed. The same pure plan runner remains exercised with the browser adapter, and reviewed recipes use the native Management path.
 
 - JSON message fields accept bounded plain objects only
 
@@ -460,6 +528,12 @@ These cases exercised the secondary notebook, form decoder, display or export. N
 
 - Workbench display/cache/export adapter uses derived headers but retains raw templates, typed slots and receipt only in full original response
 
+## packages/vscode/src/test/nativeOpenOrigins.test.ts
+
+The retired controller dispatched these evidence and inspection requests. The native publication-bound Workbench Evidence follow-ups, source verification, citation parsing and browser evidence-core cases cover the surviving operations.
+
+- EvidenceClient decodes projectless Open file_info while retaining exact raw metadata and unchanged request selectors
+
 ## packages/vscode/src/test/profileFamilies.test.ts
 
 These cases exercised the secondary notebook, form decoder, display or export. Native metadata and publication checks remain in their owning tests. The main Evidence controller and native retained-result exporter own the surviving reads and exports.
@@ -501,6 +575,7 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 
 Assistance subscriptions and handoffs have no window consumer. Native grant restoration and explicit or transient scope changes remain covered by windowScope and windowScopeAgents.
 
+- a scoped_read_unavailable read says the search scope is out of date with its native code
 - assistance drafts are subscribed only with assistance/1, fed to the Inbox and acknowledged through their sequence
 - a handoff is published through the window with only the reviewed text and its identity
 - Recommendations and agent search drafts select their scope after reading the catalog at its current revision
@@ -653,6 +728,112 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 
 - actual hot update qualification rejects restart, duplicate panels, wrong assets, lost route or lost dismissal
 
+## scripts/tests/check-vsix-upgrade-editor.test.cjs
+
+The pre-split installed probes required a native runtime inside each VSIX or an unbuilt editor test entry point. The isolated extension driver owns service health, exact cited source, folder-free Help, singleton Activity Bar launch, and multi-root Management checks. The final installed gate authenticates the separate native installer. Upgrade from 1.8.7 was retired by the owner.
+
+- old recovery must reproduce authenticated copied-main invalid Info.plist defect
+- safe read retries share one elapsed deadline and never renew a late request budget
+- importing qualification is inert; public historical checksum is pinned
+- recovery accepts only fresh typed old-runtime activation failure, never text or a timeout
+- between-phase public setting gate preserves exact install and unrelated settings
+- transport teardown waits for real owned OS exit, including bounded forced termination
+- native JSON subprocess byte/deadline failures retain observed OS exit receipts
+- MCP full contract rejects errors and divergent text/structured data
+- original citation must retain both path and exact source hash
+- only complete public Stop with current authenticated runtime/namespace qualifies cleanup
+- modern upgrade provider snapshot preserves full native authority and freezes actual header without persisting bearer
+- actual provider capture refuses crossed native authority, credential, URL, and retired stdio shape
+
+## scripts/tests/editor-ui.test.cjs
+
+These cases drove retired notebook and Explorer DOM controls. The isolated driver now operates the main Workbench and Management. CDP target ownership, deadlines, failure diagnostics and single dispatch remain covered here.
+
+- cached CDP client observes each current action deadline after the first action expires
+- Search scope waits for the native apply and its subsequent complete choices
+- cleared scope accepts the canonical active empty choice and rejects retained authority
+- Apply dispatches once and observes exact public receipts with canonical full worker/provider validators
+- immediate Apply success retains the actual response and performs no receipt reads
+- Apply refuses generic and crossed unknown before any receipt observation
+- Apply receipt observations reject missing, expired, crossed, regressed, or incomplete native proofs
+- accepted Apply shared deadline, request and evidence budgets fail without mutation replay
+- Apply transport uncertainty and expired preconditions never trigger another dispatch
+- full initial catalog snapshot is charged before cloning or recording accepted Apply evidence
+- historical setup driver labels preserve exact reviewed locations without submitting
+- missing later field causes no earlier write, not partial fill or a submit
+- old label and duplicate labels refuse without writes
+- readonly readback catches lost exact values before a separate submit
+- Apply waits for the exact current review receipt, preserving nonce/digest/fence binding
+- current checkbox selection sets every row exactly before a separate Apply dispatch
+- ambiguous, absent or disabled checkbox groups refuse before any field changes
+- checkbox booleans retain type and change event; invalid input types refuse
+- historical usage driver chooses exact native combined Index before observing report
+- invalid usage selection refuses before any UI action
+- unknown usage picker outcome is not replayed or replaced with report observation
+- usage report failure preserves exact error without reopening or choosing again
+
+## scripts/tests/native-editor-failure.test.cjs
+
+The pre-split installed probes required a native runtime inside each VSIX or an unbuilt editor test entry point. The isolated extension driver owns service health, exact cited source, folder-free Help, singleton Activity Bar launch, and multi-root Management checks. The final installed gate authenticates the separate native installer. Upgrade from 1.8.7 was retired by the owner.
+
+- actual installed driver stops its owned native fixture ${boundary}
+- successful client leaves the ordinary final Stop owner in control
+- failed client publishes exactly the real one-dispatch Stop receipt and rethrows
+- failed ${phase} is retained without replay or a manufactured receipt
+- retention failure keeps both the original error and evidence failure
+- actual failure owner persists intent then one canonical Stop and the complete separate receipt
+- failure owner refuses crossed ${field} before any Stop
+- uncertain Stop keeps original intent/error and never dispatches again (${mode})
+- crossed returned native request is retained verbatim without publishing completion
+- an existing exclusive intent refuses mutation instead of overwriting prior uncertain evidence
+- actual receipt publication failure retains the complete native response without replay
+- actual evidence retention failure reports both failures and preserves the original intent
+- complete actual UI Stop proof is reused for disposal with zero mutation
+- crossed existing UI proof refuses a replacement Stop
+- actual driver both consumes and freezes its failure owner and retains normal cleanup semantics
+- actual driver preserves the complete existing consumed-input roster when adding failure disposal
+- bounded native adapter preserves raw failed output without accepting JSON or retrying (${code})
+- actual failure driver passes closure and exact fixture to real disposal boundary (${editorsClosed})
+
+## scripts/tests/native-editor-idle.test.cjs
+
+The pre-split installed probes required a native runtime inside each VSIX or an unbuilt editor test entry point. The isolated extension driver owns service health, exact cited source, folder-free Help, singleton Activity Bar launch, and multi-root Management checks. The final installed gate authenticates the separate native installer. Upgrade from 1.8.7 was retired by the owner.
+
+- repeated idle observations retain distinct evidence across requests, indexes and windows
+- real public Health DTO qualifies identity without inventing mutation admission
+- idle requires explicit complete queue and a succeeded current native work observation
+- crossed worker/backing, absent completeness, and failed/canceled work never qualify
+- later idle may opt into canonical maintenance kinds without qualifying initial indexing
+- later idle mode is explicit in the waiter and retains its actual maintenance observation
+- precondition polls only read observations, retains every complete sample, then permits one caller review
+- paused/pending work exhausts bounded reads without a policy retry or cancellation
+- initial index-work proof observed earlier in the same wait survives automatic maintenance replacing the latest observation
+
+## scripts/tests/native-editor-workbench-render.test.cjs
+
+The pre-split installed probes required a native runtime inside each VSIX or an unbuilt editor test entry point. The isolated extension driver owns service health, exact cited source, folder-free Help, singleton Activity Bar launch, and multi-root Management checks. The final installed gate authenticates the separate native installer. Upgrade from 1.8.7 was retired by the owner.
+
+- audited form selectors/catalog and setters execute against actual generated ToolForm fields
+- actual generated DOM catalog passes the compiled installed journey catalog assertion for every field kind
+- actual Turn output buttons retain full envelope and separate subset-copy messages from full exports
+- actual session Settings controls send whole-session copy/export messages without a subset
+- actual selected-card click handlers must render selected copy state before the helper accepts it
+
+## scripts/tests/native-editor-workbench.test.cjs
+
+The pre-split installed probes required a native runtime inside each VSIX or an unbuilt editor test entry point. The isolated extension driver owns service health, exact cited source, folder-free Help, singleton Activity Bar launch, and multi-root Management checks. The final installed gate authenticates the separate native installer. Upgrade from 1.8.7 was retired by the owner.
+
+- actual field expressions set exact accessible inputs and enum values without a submit
+- duplicate accessible labels fail before any field mutation
+- rendered operation catalog retains full field constraints and default enum option
+- Workbench read submits one Run form and retains raw complete response/catalog
+- unknown Run dispatch is never replayed
+- rendered native error and superseded turn fail instead of adopting another response
+- actual native refusal frame is retained before the rendered Workbench error propagates
+- actual editor UI wires Workbench refusal capture to its existing bounded diagnostic owner
+- complete copies use session controls and selected copies use exactly one selected card
+- actual Workbench source still contains the audited accessible DOM controls
+
 ## scripts/tests/test_package_extension.py
 
 The package no longer carries secondary webviews, embedded browser Admin, the UI pilot or Assistance. The packaging tests check the release module and Help bundle inventories.
@@ -660,3 +841,10 @@ The package no longer carries secondary webviews, embedded browser Admin, the UI
 - test_listing_product_screenshots_are_explicit_bounded_public_assets
 - test_ui_pilot_runtime_requires_current_source_and_no_extra_loader
 - test_ui_pilot_runtime_missing_refuses_before_any_staging
+
+
+## packages/vscode/src/test/workbenchSearch.test.ts
+
+The empty-workspace test now names its observed behavior explicitly. It checks routing from the main Workbench to Workbench Help. Compiled-panel and browser cases exercise guide selection.
+
+- Workbench Help opens the frozen guide with an empty editor workspace

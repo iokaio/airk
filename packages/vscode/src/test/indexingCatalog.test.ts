@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CatalogApplyIntent, CatalogObject, CatalogRequest, CatalogReview, WindowContextDescriptor, CATALOG_UI_OPERATIONS, catalogExport, catalogItems, catalogMembershipDraft, validateCatalogScope, validateCatalogApply, validateCatalogOperation, validateNativeHostContext } from '../indexingCatalog';
+import { CatalogApplyIntent, CatalogObject, CatalogRequest, CatalogReview, WindowContextDescriptor, CATALOG_UI_OPERATIONS, catalogExport, catalogMembershipDraft, validateCatalogScope, validateCatalogApply, validateCatalogOperation, validateNativeHostContext } from '../indexingCatalog';
 import { CatalogControl, IndexingCatalogController } from '../indexingCatalogController';
 import { IntentJournal, IntentStorage } from '../serviceIntents';
 import { ServiceClient, ServiceError } from '../serviceClient';

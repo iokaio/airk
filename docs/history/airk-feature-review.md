@@ -1111,7 +1111,7 @@ pending.**
 - **Organisation-approved runtimes.** `airk.service.managedSource`,
   `managedSha256` and `managedLifecycle` support a read-only managed runtime.
 - **Explorer routes** form a closed set
-  ([`explorerRoutes.ts`](../../packages/vscode/src/explorerRoutes.ts)):
+  ([`explorerRoutes.ts`](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerRoutes.ts)):
   - Overview;
   - Search;
   - Code: Symbols, References, Outline;

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import * as path from 'node:path';
 import { comparePublicationVector } from '../publications';
 
 import { combinedReadDetails, evidenceRows, object, type Value } from '../evidenceRows';

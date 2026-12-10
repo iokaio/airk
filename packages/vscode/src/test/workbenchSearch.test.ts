@@ -1353,10 +1353,8 @@ test('Records displays an in-band cursor refusal before entering export', async 
     }
 });
 
-test('Workbench Help opens the frozen guide with an empty editor workspace', async () => {
+test('Workbench opens its Help panel with an empty editor workspace', async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
-    const guide = JSON.parse(fs.readFileSync(path.resolve(__dirname,
-        '../../../../fixtures/split/workbench_help/no-project.json'), 'utf8'));
     f.stub.workspace.workspaceFolders.length = 0;
     const owner = api.registerWorkbenchVscode(f.context, f.host, f.session, { appendLine: () => {} });
     try {

@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// The window search scope (U77; contracts §2.5 W4, §3.7), unselected reads
-// under it, and Explorer Assistance drafts and handoffs over the window
-// session. Every session exchange is a recorded fake; expected frames are
-// written out here, never derived from the code under test.
+// Window scope and unselected reads use recorded session frames.
 import { strict as assert } from 'node:assert';
-import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SCOPE_PAGE_BYTES, WINDOW_SCOPE_CLEARED_KEY, WINDOW_SCOPE_KEY, WindowScope, WindowScopeError, libraryCommands, windowScopeKey, type ScopeSession } from '../airkctl/features/windowScope';
-import { AirkctlToolSession, readFailureCode, selectionArguments, ToolCallError } from '../airkctl/tools';
-import { EvidenceClient } from '../explorerEvidence';
+import { AirkctlToolSession, readFailureCode, selectionArguments } from '../airkctl/tools';
 
 const namespace = 'ab'.repeat(16);
 const idx = (n: number) => 'idx_' + n.toString(16).padStart(2, '0').repeat(16);
@@ -264,20 +259,6 @@ test('reads under the window scope name no selection and report scoped_read_unav
     assert.equal(readFailureCode({ exitCode: 1, class: 'refused', stdout: '{"error":{"code":"not_yet_served"}}', stderr: '' }), 'not_yet_served');
 });
 
-test('a scoped_read_unavailable read says the search scope is out of date with its native code', async () => {
-    const spec = { command: '/install/airk', root: '/src', dataDir: '', collection: 'window-scope', name: 'scope', service: { installDir: '/install', project: 'ef'.repeat(32) }, windowScope: { key: 'ef'.repeat(32), label: 'Set 1' } };
-    for (const transport of [
-        { closed: false, close() {}, request: async () => { throw new ToolCallError('rpc', 'scoped_read_unavailable: changed', { exitCode: 1, class: 'refused', stdout: '', stderr: '', error: { airkctl_error: 1, class: 'refused', code: 'scoped_read_unavailable', message: 'changed', retryable: false } }); } },
-        { closed: false, close() {}, request: async () => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ error: { code: 'scoped_read_unavailable', message: 'changed' } }) }] }) },
-    ]) {
-        const client = new EvidenceClient(spec, '1.0.0', { transport: () => transport, retryBudget: 0 });
-        await assert.rejects(client.call('airk_search', { query: 'x' }), (error: any) => error.error.code === 'scoped_read_unavailable' && /Search scope out of date — reselect/.test(error.message));
-        client.dispose();
-    }
-    const unserved = new EvidenceClient(spec, '1.0.0', { transport: () => ({ closed: false, close() {}, request: async () => ({ isError: true, content: [{ type: 'text', text: '{"error":{"code":"not_yet_served"}}' }] }) }), retryBudget: 0 });
-    await assert.rejects(unserved.call('airk_search', { query: 'x' }), (error: any) => error.error.code === 'not_yet_served', 'a multi-index refusal is shown as an ordinary refusal with its code');
-    unserved.dispose();
-});
 
 test('Transient selections acquire their scope after reading the catalog at its current revision', async () => {
     let revision = 4;

@@ -22,17 +22,22 @@ export function BundledHelpView(props: BundledHelpProps & { manifest: typeof man
     const next = parseHelpLocation(props.params);
     setQuery(next.query); setSelected(next.guide); setToolName(next.tool);
   }, [props.seq]);
+  const article = useRef<HTMLElement>(null), search = useRef<HTMLInputElement>(null), previous = useRef(selected);
+  const focusArticle = (): void => {
+    article.current?.focus();
+    article.current?.scrollIntoView({ block: 'start' });
+  };
   const navigate = (next: Partial<{ query: string; guide: string | null; tool: string }>, replace = false): void => {
     const value = { query, guide: selected, tool: toolName, ...next };
     setQuery(value.query); setSelected(value.guide); setToolName(value.tool);
+    if (next.guide && next.guide === selected) focusArticle();
     props.onNavigate?.(formatHelpLocation(value), replace);
   };
-  const article = useRef<HTMLElement>(null), search = useRef<HTMLInputElement>(null), previous = useRef(selected);
   useLayoutEffect(() => {
     if (selected === previous.current) return;
     previous.current = selected;
     if (selected === null) search.current?.focus();
-    else { article.current?.focus(); article.current?.scrollIntoView({ block: 'start' }); }
+    else focusArticle();
   }, [selected]);
   const matches = manifest.topics.map(topic => ({ topic, score: query.trim() ? helpScore(topic, query) : 1 }))
     .filter(entry => entry.score > 0).sort((left, right) => right.score - left.score || left.topic.id.localeCompare(right.topic.id));

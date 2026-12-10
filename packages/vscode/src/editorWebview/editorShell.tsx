@@ -19,7 +19,7 @@ import '../../../ui/src/workbench/shell.css';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
 const { ConversationMessage } = editorialComponents<ComponentChildren>(element);
-const { Shell, Card, Source, Agent, badge } = workbenchComponents<ComponentChildren>(element);
+const { Shell, Card, Source, Agent } = workbenchComponents<ComponentChildren>(element);
 const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord, PacketSummary } = roleSurfaceComponents<ComponentChildren>(element);
 const { ContextItems, Claims, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;

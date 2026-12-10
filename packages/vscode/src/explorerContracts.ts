@@ -358,14 +358,6 @@ export function parseCitations(text: string, limit = 50): { citations: ParsedCit
     return { citations, limited };
 }
 
-type FieldSpec =
-    | { readonly kind: 'string'; readonly max: number; readonly min?: number; readonly maxBytes?: number; readonly pattern?: RegExp; readonly optional?: boolean }
-    | { readonly kind: 'int'; readonly min: number; readonly max: number; readonly optional?: boolean }
-    | { readonly kind: 'bool'; readonly optional?: boolean }
-    | { readonly kind: 'enum'; readonly values: readonly string[]; readonly optional?: boolean }
-    /** A plain JSON object of bounded size; the host validates its schema again before use. */
-    | { readonly kind: 'json'; readonly max: number; readonly optional?: boolean };
-
 export const ADMIN_PAGES = ['overview', 'index-library', 'activity', 'agents', 'storage', 'recovery', 'service', 'logs', 'usage', 'search', 'help'] as const;
 
 export type AdminPage = typeof ADMIN_PAGES[number];
@@ -377,18 +369,3 @@ export const LIBRARY_KINDS = ['indexes', 'projects', 'memberships', 'sources'] a
 export const AGENT_CLIENTS = ['claude', 'codex', 'vscode'] as const;
 
 export type AgentClient = typeof AGENT_CLIENTS[number];
-
-function valid(spec: FieldSpec, value: unknown): boolean {
-    switch (spec.kind) {
-        case 'string': return typeof value === 'string' && value.length >= (spec.min ?? 0) && value.length <= spec.max
-            && (spec.maxBytes === undefined || new TextEncoder().encode(value).length <= spec.maxBytes)
-            && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) && (!spec.pattern || spec.pattern.test(value));
-        case 'int': return typeof value === 'number' && Number.isSafeInteger(value) && value >= spec.min && value <= spec.max;
-        case 'bool': return typeof value === 'boolean';
-        case 'enum': return typeof value === 'string' && spec.values.includes(value);
-        case 'json': {
-            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) { return false; }
-            try { return new TextEncoder().encode(JSON.stringify(value)).length <= spec.max; } catch { return false; }
-        }
-    }
-}

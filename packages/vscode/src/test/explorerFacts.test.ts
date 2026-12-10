@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { EvidenceFailure } from '../explorerEvidence';
+import { EvidenceFailure } from '../explorerEvidenceCore';
 import { continueFacts, evidenceClass, FactHandles, factList, scoped } from '../explorerFacts';
 import { RefRegistry } from '../explorerSearch';
 

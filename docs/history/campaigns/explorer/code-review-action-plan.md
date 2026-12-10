@@ -64,7 +64,7 @@ The component boundaries are generally clear: native Retrieval remains read-only
 
 ### F01 — P1: Planner save can escape the workspace or overwrite a changed target
 
-Introduced in `9561c2a`. Evidence: [explorerWorkspaceIO.ts](../../../../packages/vscode/src/explorerWorkspaceIO.ts), `savePlanInWorkspace`, lines 103–120; caller in [explorerController.ts](../../../../packages/vscode/src/explorerController.ts), `planner.saveInWorkspace`.
+Introduced in `9561c2a`. Evidence: [explorerWorkspaceIO.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWorkspaceIO.ts), `savePlanInWorkspace`, lines 103–120; caller in [explorerController.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerController.ts), `planner.saveInWorkspace`.
 
 The target is checked using URI/path-relative containment only. A workspace directory junction or symlink pointing outside the root passes that check, and `workspace.fs.writeFile` follows it. The saved-file readback hash verifies what was written, not where it was written. In addition, dirty-document state is checked before the awaited replacement confirmation and is not rechecked before writing. A user can edit the target while the confirmation is open. A target created or replaced after inspection can also be overwritten without the reviewed identity being checked again. Workspace trust is checked before entering the dialog sequence, not at the final write.
 
@@ -74,7 +74,7 @@ The target is checked using URI/path-relative containment only. A workspace dire
 
 ### F02 — P1: Studio can attach old evidence and prompts to a new draft
 
-Introduced in `d1586cd`. Evidence: [strategies.tsx](../../../../packages/vscode/src/explorerWebview/strategies.tsx), lines 126–143 and 163–170; [strategyStore.ts](../../../../packages/vscode/src/explorerWebview/strategyStore.ts), revision tracking.
+Introduced in `d1586cd`. Evidence: [strategies.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/strategies.tsx), lines 126–143 and 163–170; [strategyStore.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/strategyStore.ts), revision tracking.
 
 Run completion unconditionally stores its result into the current draft. While it is pending, the user can edit steps, parameters or scope, import another strategy, or accept an Inbox replacement. The completion callback uses the old strategy/objective closure while updating the new draft. Even without an in-flight run, changing objective/parameters/scope can leave the existing generated `prompt` and run attached; editing steps clears `run` but leaves `prompt`. A user can therefore copy or add a Planner task whose visible draft and compiled instructions disagree.
 
@@ -84,7 +84,7 @@ Run completion unconditionally stores its result into the current draft. While i
 
 ### F03 — P1: Failed fan-out lets a strategy return while sibling work continues
 
-Introduced in `d1586cd`. Evidence: [explorerStrategyRunner.ts](../../../../packages/vscode/src/explorerStrategyRunner.ts), `pool`, lines 100–103, step error handling and finalization at lines 235–263.
+Introduced in `d1586cd`. Evidence: [explorerStrategyRunner.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerStrategyRunner.ts), `pool`, lines 100–103, step error handling and finalization at lines 235–263.
 
 `Promise.all` rejects when the first worker fails, while sibling workers remain active and retain access to shared outputs, counters, reasons and ledger. The outer loop can move to later steps or finalize the run before those workers settle. A sibling can also continue taking additional fan-out items. Consequently step counts, output completeness, live checks and final evidence depend on timing rather than the declared step sequence.
 
@@ -94,7 +94,7 @@ Introduced in `d1586cd`. Evidence: [explorerStrategyRunner.ts](../../../../packa
 
 ### F04 — P2: Expand silently changes evidence identity and fails near EOF
 
-Introduced in `76cb793`. Evidence: [explorerController.ts](../../../../packages/vscode/src/explorerController.ts), `evidence.expand`, lines 284–290; [search.tsx](../../../../packages/vscode/src/explorerWebview/search.tsx), expanded text rendering; [airk-kernel/src/lib.rs](../../../../crates/airk-kernel/src/lib.rs), `read_snapshot`, line 574.
+Introduced in `76cb793`. Evidence: [explorerController.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerController.ts), `evidence.expand`, lines 284–290; [search.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/search.tsx), expanded text rendering; [airk-kernel/src/lib.rs](../../../../crates/airk-kernel/src/lib.rs), `read_snapshot`, line 574.
 
 References retain a publication and content hash, but expansion sends neither `revision` nor `known_hash`. If a file is reindexed between Search and Expand, the host reads the new lines and the UI replaces the old excerpt beneath the original result's publication metadata. Separately, every expansion adds five lines after a hit without clamping to indexed length; native reads explicitly reject an end beyond the source. Expanding a short file or an EOF hit fails routinely. Extracted documents also need page/block/slide boundaries preserved.
 
@@ -104,7 +104,7 @@ References retain a publication and content hash, but expansion sends neither `r
 
 ### F05 — P2: Switching projects can suppress the new project's status query
 
-Introduced in `f8011aa`. Evidence: [explorerController.ts](../../../../packages/vscode/src/explorerController.ts), `select`, `specsChanged`, `observedControl` and `loadStatus`, especially lines 211–224.
+Introduced in `f8011aa`. Evidence: [explorerController.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerController.ts), `select`, `specsChanged`, `observedControl` and `loadStatus`, especially lines 211–224.
 
 `statusLoading` is shared across projects. If A's status is pending, selecting B clears status and disposes A's session, but B's `loadStatus()` returns A's promise. Its completion/failure clears the shared flag without starting B's query. Automatic refresh requires an existing status publication to differ from the cached control row, so an undefined B status need not recover until a manual refresh or reopen. Same-project binding replacement also needs a session generation check, not just equality of project strings.
 
@@ -114,7 +114,7 @@ Introduced in `f8011aa`. Evidence: [explorerController.ts](../../../../packages/
 
 ### F06 — P2: Project selection changes the header but retains another project's screen data
 
-Introduced in `f8011aa`, propagated by the evidence and Review screens. Evidence: [workspaces.tsx](../../../../packages/vscode/src/explorerWebview/workspaces.tsx), line 80; [search.tsx](../../../../packages/vscode/src/explorerWebview/search.tsx), result state; [review.tsx](../../../../packages/vscode/src/explorerWebview/review.tsx), `useReview`, lines 15–25.
+Introduced in `f8011aa`, propagated by the evidence and Review screens. Evidence: [workspaces.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/workspaces.tsx), line 80; [search.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/search.tsx), result state; [review.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/review.tsx), `useReview`, lines 15–25.
 
 The active screen is mounted without a project key. Search and fact components keep their results in local state, and Review reloads only when the connection boolean changes. Selecting B while both projects are ready leaves A's data beneath B's header. The host clears citation handles, so actions on those displayed results then fail as unknown references. Late replies can also repopulate a screen after selection changes. Stored Studio/Planner evidence needs an explicit project association as well.
 
@@ -124,7 +124,7 @@ The active screen is mounted without a project key. Search and fact components k
 
 ### F07 — P2: Review and Checker need truthful failure and publication contracts
 
-Introduced in `c70b955` and `371c237`. Evidence: [explorerReview.ts](../../../../packages/vscode/src/explorerReview.ts), lines 81–82, 98–122 and 133–159; [explorerInspect.ts](../../../../packages/vscode/src/explorerInspect.ts), `checkCitations`.
+Introduced in `c70b955` and `371c237`. Evidence: [explorerReview.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerReview.ts), lines 81–82, 98–122 and 133–159; [explorerInspect.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerInspect.ts), `checkCitations`.
 
 Review Changes catches every file-info error and reports the file as not indexed. An outage, timeout, admission exhaustion or corrupted index therefore becomes a false absence claim; the UI maps `unchecked` to “not indexed” even when a hash exists but comparison was unavailable. Review declarations/reference calls keep only the first publication or discard publication identity, so a background republish can produce one report containing facts from different generations. Checker similarly keeps the first publication across per-path lookups, and treats most non-connection tool failures as not found. The later unchecked-status correction did not fix these paths.
 
@@ -134,7 +134,7 @@ Review Changes catches every file-info error and reports the file as not indexed
 
 ### F08 — P2: Inbox applies locally before confirming the proposal is still applicable
 
-Introduced in `04cd83d`. Evidence: [inbox.tsx](../../../../packages/vscode/src/explorerWebview/inbox.tsx), lines 40–60 and 99–104; [explorerSuggestions.ts](../../../../packages/vscode/src/explorerSuggestions.ts), `resolve`.
+Introduced in `04cd83d`. Evidence: [inbox.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/inbox.tsx), lines 40–60 and 99–104; [explorerSuggestions.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerSuggestions.ts), `resolve`.
 
 Search/Studio/Planner application mutates local state before resolving the proposal with the host. `resolve()` catches rejection and returns normally; `finish()` then navigates anyway. A proposal reviewed before expiry can remain cached while a replace/merge dialog is open. Applying after expiry or rejection can still replace the local draft even though the authoritative store refuses it. The agent sees expired/rejected while the user's draft has changed.
 
@@ -144,7 +144,7 @@ Search/Studio/Planner application mutates local state before resolving the propo
 
 ### F09 — P2: Adding a Studio snapshot silently truncates the agent instructions
 
-Introduced in `9561c2a`. Evidence: [planner.tsx](../../../../packages/vscode/src/explorerWebview/planner.tsx), `taskFromStudio`, lines 18–23; [explorerStrategies.ts](../../../../packages/vscode/src/explorerStrategies.ts), `compilePrompt` section order.
+Introduced in `9561c2a`. Evidence: [planner.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/planner.tsx), `taskFromStudio`, lines 18–23; [explorerStrategies.ts](../../../../packages/vscode/src/explorerStrategies.ts), `compilePrompt` section order.
 
 The prompt is cut with `.slice(0, 8000)` when added as a Planner task. Normal evidence budgets exceed that size. Because evidence precedes Task instructions, Deliverables and Completion gates, the cut can discard the actual task and safety/completion constraints or leave an unclosed fence. The task still keeps the full run's digest/outcome, with no indication that its instructions were shortened. A Studio draft without a stored prompt falls back to the objective instead of compiling its strategy instructions.
 

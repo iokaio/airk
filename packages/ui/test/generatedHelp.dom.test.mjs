@@ -65,24 +65,26 @@ test('actual generated Admin module keeps offline native Help and complete tool 
   }finally{try{await browser?.close();}finally{await new Promise(resolve=>server.close(resolve));}}
 });
 
-test('actual generated Explorer module keeps offline Help and the whole native tool definition after escaped-string codegen',
+test('actual packaged Workbench Help module keeps offline Help and the whole native tool definition after escaped-string codegen',
  {skip:browserAvailable?false:'Chromium unavailable.'},async()=>{
-  const source=await readFile(new URL('../../vscode/out/explorerWebview.js',import.meta.url),'utf8');
+  const source=await readFile(new URL('../../vscode/out/workbenchHelpWebview.js',import.meta.url),'utf8');
   const native=JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json',import.meta.url),'utf8'));
+  const manifest=JSON.parse(await readFile(new URL('../../vscode/out/help-manifest.json',import.meta.url),'utf8'));
   const browser=await browserHarness();
   try{
-    await browser.evaluate(`{const root=document.createElement('div');root.id='root';document.body.append(root);window.requests=[];
-      window.acquireVsCodeApi=()=>({getState:()=>({route:'#help'}),setState:()=>{},postMessage(message){window.requests.push(message);
-        if(message.type==='ready'){queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{data:{v:1,type:'state',state:{revision:1,extensionVersion:'1.9.0',trusted:false,workspaceTrusted:false,nativeExecutionEnabled:false,connection:'disconnected',projects:[],features:{help:'implemented'}}}})));return;}
-        queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{data:{v:1,type:'result',requestId:message.requestId,ok:true,data:{}}})));
-      }});}`);
+    await browser.evaluate(`{const root=document.createElement('div');root.id='help';document.body.append(root);window.requests=[];
+      window.initializeAirkAppearance=()=>{};
+      window.acquireVsCodeApi=()=>({postMessage(message){window.requests.push(message);}});
+    }`);
     await browser.evaluate(source);
-    await browser.observed(`document.querySelector('input[aria-label="Search help"]')`);
+    await browser.observed('window.requests.includes("ready")');
+    await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'manifest',manifest:${JSON.stringify(manifest)}}}))`);
+    await browser.observed(`document.querySelector('.bundled-help input[type="search"]')`);
     await checkWorkbenchGuide(browser, native);
     await browser.evaluate(`{const details=[...document.querySelectorAll('details')].find(node=>node.querySelector('summary')?.textContent==='Bundled public tool reference');details.open=true;const select=details.querySelector('select');select.value='help';select.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await browser.observed(`document.body.textContent.includes('Complete native tool definition (JSON)')`);
     const raw=await browser.evaluate(`JSON.parse([...document.querySelectorAll('pre')].find(pre=>{try{return JSON.parse(pre.textContent)?.name==='help';}catch{return false;}}).textContent)`);
     assert.deepEqual(raw,native.tools.find(tool=>tool.name==='help'));
-    assert.deepEqual(await browser.evaluate(`window.requests.filter(message=>['help.engine','pilot.read','admin.call','admin.session'].includes(message.type))`),[]);
+    assert.deepEqual(await browser.evaluate(`window.requests.filter(message=>message?.type==='read')`),[]);
   }finally{await browser.close();}
 });

@@ -6,13 +6,7 @@
 // serves these tools.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { AirkctlToolSession, evidenceSelection } from '../airkctl/tools';
-import { agentFactRequest, agentFactView, agentFactViewOfTurn, AgentFactInputError, AGENT_REQUEST_SCHEMA, recordedAgentFactRequest, sessionsView, type AgentFactView } from '../agentFacts';
-import { runAgentFact } from '../explorerAgentFacts';
-import { EvidenceClient, EvidenceFailure } from '../explorerEvidence';
-import type { LaunchSpec } from '../model';
-
-const project = 'ab'.repeat(32), hash = 'cd'.repeat(32);
+import { agentFactRequest, agentFactView, agentFactViewOfTurn, AgentFactInputError, AGENT_REQUEST_SCHEMA, recordedAgentFactRequest, sessionsView } from '../agentFacts';
 
 // ---- Recorded replies, shaped as the Rust owners serialize them.
 const SETTINGS = { profile: '', digest: 'ab12cd34ef56ab78cd90', label: 'trial 4' };
@@ -180,48 +174,4 @@ test('a Workbench turn is recognized from its recorded request and reply alone',
         assert.equal(recordedAgentFactRequest(tampered), undefined, JSON.stringify(tampered));
     }
 
-});
-
-// ---- Transport: the real session client, evidence client and mapper, with only the airk child faked.
-const spec: LaunchSpec = { command: '/install/airk', root: '/src/app', dataDir: '/data', collection: 'app', name: 'app', service: { installDir: '/install', project } };
-const envelope = (body: unknown, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(body) }], isError });
-function sessionClient(answers: Array<{ class: 'success' | 'refused'; body: unknown; isError?: boolean }>) {
-    const seen: string[][] = [];
-    const fake = { closed: false, invoke: async (argv: string[]) => {
-        seen.push(argv); const answer = answers.shift()!;
-        return { exitCode: answer.class === 'success' ? 0 : 1, class: answer.class, stdout: JSON.stringify(envelope(answer.body, answer.isError)), stderr: '' };
-    } };
-    const client = new EvidenceClient(spec, '1.8.209', { transport: transportSpec => new AirkctlToolSession(fake as never, () => evidenceSelection(transportSpec, 'airk-explorer', false)) });
-    return { client, seen };
-}
-
-test('each read goes through airkctl tools call with the exact arguments and the reviewed selection, and keeps the complete reply', async () => {
-    const { client, seen } = sessionClient([{ class: 'success', body: testsReply() }, { class: 'success', body: relatedReply() }, { class: 'success', body: mapReply() }]);
-    try {
-        const tests = await runAgentFact(client, agentFactRequest({ read: 'tests', path: 'src/App/Widget.cs', symbol: 'Widget' }));
-        const related = await runAgentFact(client, agentFactRequest({ read: 'related', path: 'src/App/Widget.cs', line: 12, purpose: 'trace' }));
-        const map = await runAgentFact(client, agentFactRequest({ read: 'map', focus: 'components' }));
-        assert.deepEqual(seen, [
-            ['tools', 'call', 'airk_covering_tests', '--args', '{"path":"src/App/Widget.cs","symbol":"Widget"}', '--service-project', project, '--output', 'json'],
-            ['tools', 'call', 'airk_related_code', '--args', '{"target":"src/App/Widget.cs:12","purpose":"trace"}', '--service-project', project, '--output', 'json'],
-            ['tools', 'call', 'airk_session_map', '--args', '{"focus":"components"}', '--service-project', project, '--output', 'json'],
-        ]);
-        assert.deepEqual(tests.view.nativeResult, testsReply()); assert.equal(tests.view.cuts.length, 2);
-        assert.deepEqual(related.view.nativeResult, relatedReply()); assert.equal(related.view.cuts.length, 4);
-        assert.deepEqual(map.view.nativeResult, mapReply()); assert.equal(map.view.text, mapReply().text);
-    } finally { client.dispose(); }
-});
-
-test('a typed native refusal returns its view with the complete refusal; an unreachable service throws', async () => {
-    const refusal = { error: { code: 'index_unavailable', message: 'The index has no readable publication.' } };
-    const { client } = sessionClient([{ class: 'refused', body: refusal, isError: true }]);
-    try {
-        const outcome = await runAgentFact(client, agentFactRequest({ read: 'tests', path: 'src/App/Widget.cs' }));
-        assert.deepEqual(outcome.view.error, { code: 'index_unavailable', message: 'The index has no readable publication.' });
-        assert.deepEqual(outcome.view.nativeResult, envelope(refusal, true), 'the complete native error reply is kept');
-        assert.deepEqual(outcome.view.sections, []);
-    } finally { client.dispose(); }
-    const down = new EvidenceClient(spec, '1.8.209', { transport: () => ({ closed: false, close() {}, request: async () => { throw new Error('socket closed'); } } as never) });
-    try { await assert.rejects(runAgentFact(down, agentFactRequest({ read: 'map' })), error => error instanceof EvidenceFailure && error.error.code === 'SERVICE_UNAVAILABLE'); }
-    finally { down.dispose(); }
 });

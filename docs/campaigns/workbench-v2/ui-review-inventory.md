@@ -59,7 +59,7 @@ The following entries have a surviving owner for some or all of their functions.
 
 ### Explorer capability owners in the editor at `889e03901`
 
-The five capability groups in the images2 inventory at `e1caff953` map to the following editor routes. The route manifest also accepts historical links for project overview and indexing repair. [Route manifest](../../../packages/vscode/src/explorerRoutes.ts) · [Registered commands and views](../../../packages/vscode/package.json)
+The five capability groups in the images2 inventory at `e1caff953` map to the following editor routes. The route manifest also accepts historical links for project overview and indexing repair. [Route manifest](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerRoutes.ts) · [Registered commands and views](../../../packages/vscode/package.json)
 
 | Explorer route or workflow | Surviving entry at the integration base |
 | --- | --- |
@@ -74,7 +74,7 @@ The five capability groups in the images2 inventory at `e1caff953` map to the fo
 | Help, walkthrough, activity bar, status bar, selection and suggestions | Workbench v2 has open, search-selection and feedback commands. Management has Help. Explorer and the secondary Workbench still register contributions, routed Help and agent suggestions. |
 | Secondary Workbench answers, source opens and MCP Assistance | The secondary view owns answer navigation. Assistance still queries Explorer status, routes and feature availability. |
 
-Git history records source-open authority in `60469f136`, catalog management in `b2b36eb95` and scored passages in `82ab9506c`. The corresponding retirement rows remain open until the replacement covers the behavior and its actual callers. [Workspace I/O](../../../packages/vscode/src/explorerWorkspaceIO.ts) · [Management parity](management-parity.md) · [Retirement inventory](retirement.md)
+Git history records source-open authority in `60469f136`, catalog management in `b2b36eb95` and scored passages in `82ab9506c`. The corresponding retirement rows remain open until the replacement covers the behavior and its actual callers. [Workspace I/O](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWorkspaceIO.ts) · [Management parity](management-parity.md) · [Retirement inventory](retirement.md)
 
 ## Shared controls and management destinations
 
@@ -515,12 +515,12 @@ The 14 accepted boards govern the look of the browser and editor Workbench. At t
 
 ### Explorer capabilities at the integration base
 
-The legacy extension contributes the AIRK Explorer webview, its launch command, walkthrough and a separate Workbench view. Explorer uses a route manifest for its workspaces and tabs. Its project, index, root and file navigation spans several views. The reviewed package still registers Explorer and the status-bar command. The table tracks the surviving operations and the work needed to make them discoverable from the new Workbench. History anchors include `b2b36eb95` for catalog management and `82ab9506c` for scored passages. [Explorer routes](../../../packages/vscode/src/explorerRoutes.ts) · [Package contributions][ex] · [Retirement table](retirement.md)
+The legacy extension contributes the AIRK Explorer webview, its launch command, walkthrough and a separate Workbench view. Explorer uses a route manifest for its workspaces and tabs. Its project, index, root and file navigation spans several views. The reviewed package still registers Explorer and the status-bar command. The table tracks the surviving operations and the work needed to make them discoverable from the new Workbench. History anchors include `b2b36eb95` for catalog management and `82ab9506c` for scored passages. [Explorer routes](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerRoutes.ts) · [Package contributions][ex] · [Retirement table](retirement.md)
 
 | Explorer capability | Existing v2 owner | Workbench VS Code baseline |
 | --- | --- | --- |
 | Open the active window scope, choose a project or index, inspect folder membership and missing indexes | Management Workspace and Indexes | Scope review opens Management. The Workbench lacks a single project/index/root navigation tree. [Panel][vp] · [Management][mg] |
-| Browse file names, search symbols and documents, open a retained passage in its originating source | Workbench Search and Evidence | Search and evidence provide cited opens. A browsable file level under each indexed root is missing. [Evidence][ev] · [Explorer source navigation](../../../packages/vscode/src/explorerWorkspaceIO.ts) |
+| Browse file names, search symbols and documents, open a retained passage in its originating source | Workbench Search and Evidence | Search and evidence provide cited opens. A browsable file level under each indexed root is missing. [Evidence][ev] · [Explorer source navigation](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWorkspaceIO.ts) |
 | See indexing readiness, progress, watch state, catalog changes, policy and jobs | Management Indexes, Jobs and Service | Available through Management commands. The Workbench does not show per-node status and actions in its rail. [Catalog][mc] · [Management commands][mi] |
 | Inspect evidence, check citations, review a change or test and export a receipt | Workbench Evidence, Management Impact and native records | Workflows exist in separate views. Preserve provenance, export controls and scoped refusals from their owners. [Evidence][ev] · [Impact][vi] |
 | Open Help, use the activity bar or a walkthrough, and follow status guidance | Management Help and Workbench entry points | The original command still receives status, walkthrough, indexing fallback and Help navigation. A clean removal requires caller and package proof. [Status][status] · [Workbench panel][vp] · [Package][ex] |

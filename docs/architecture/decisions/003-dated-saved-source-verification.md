@@ -18,7 +18,7 @@ Relevant live paths are [conditional reads](../../../crates/airk-kernel/src/curr
 [coverage](../../../crates/airk-kernel/src/coverage.rs),
 [source access](../../../crates/airk-ingest/src/lib.rs),
 [source freshness](../service/service-freshness.md) and
-[Inspector/Checker](../../../packages/vscode/src/explorerInspect.ts).
+[Inspector/Checker](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerInspect.ts).
 
 ## Decision
 

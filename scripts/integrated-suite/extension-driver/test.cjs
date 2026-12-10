@@ -6,7 +6,7 @@ const { watch } = require('node:fs');
 
 const extensionId = 'iokaio.airk';
 const commands = new Set([
-    'airk.checkAgain', 'airk.management2.workspace',
+    'workbench.view.extension.airk', 'airk.checkAgain', 'airk.management2.workspace',
     'airk.workbench2.open', 'airk.workbench2.searchSelection',
     'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest',
     'airk.management2.help', 'airk.management2.indexes', 'airk.management2.scoring',
@@ -68,6 +68,10 @@ async function execute(request, extension, api, bootstrap) {
             await api.whenReady();
             return { id: extension.id, version: extension.packageJSON.version,
                 path: extension.extensionPath, pid: process.pid, folders: vscode.workspace.workspaceFolders?.map(folder => folder.uri.fsPath) ?? [] };
+        case 'workbenchTabs':
+            return vscode.window.tabGroups.all.flatMap(group => group.tabs)
+                .filter(tab => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('airk.workbench2'))
+                .map(tab => ({ active: tab.isActive, title: tab.label }));
         case 'editor':
             return editorLocation();
         case 'recordInput': {

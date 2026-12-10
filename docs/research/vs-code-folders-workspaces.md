@@ -178,7 +178,7 @@ For users who want one index across *separate* folders (code plus specifications
 - Build the provider definition from projects sorted by canonical root. With `--no-default-project`, no root is privileged, so folder order no longer changes arguments or restarts the server (case 12).
 - Make manual-entry suppression per project. Omit only folders whose `.vscode/mcp.json` owns an AIRK entry, and report in the status bar and output which folder's file suppressed what (case 18).
 - When `workspace.workspaceFile` is a saved file outside every folder (case 19), offer an explicit, previewed **Write multi-root agent configuration next to the workspace file**. The existing preview, refusal and no-overwrite rules apply. Never write it automatically.
-- Remove the `folders[0]` fallback in [explorerWorkspaceIO.ts:164-170](../../packages/vscode/src/explorerWorkspaceIO.ts#L164-L170). When no preferred root matches in a multi-root window, ask the user to choose a folder.
+- Remove the `folders[0]` fallback in [explorerWorkspaceIO.ts:164-170](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWorkspaceIO.ts#L164-L170). When no preferred root matches in a multi-root window, ask the user to choose a folder.
 - Use the VS Code folder `name` for display while keeping the canonical root as identity (case 12).
 
 ### Phase 6: lifecycle and identity

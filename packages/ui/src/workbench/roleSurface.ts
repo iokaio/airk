@@ -52,7 +52,7 @@ export function roleSurfaceComponents<N>(h: View<N>) {
   }
   function SearchResult(row:{id:string;title:string;fileKind:string;locator:string;excerpt:string;collected:boolean;disabled:boolean;
     score?:string;open():void;context():void}) {
-    return h('li',{key:row.id,class:'wb-citation wk-result'+(row.collected?' wk-in-context':'')},
+    return h('li',{key:row.id,'data-result-id':row.id,class:'wb-citation wk-result'+(row.collected?' wk-in-context':'')},
       h('span',{class:'wk-file-kind'},row.fileKind==='DOCX'?'DOC':row.fileKind),
       h('button',{type:'button',class:'wk-result-title','data-help-action':'open-citation',disabled:row.disabled,onClick:row.open},row.title),
       row.score?h('span',{class:'wk-badge wk-score'},row.score):null,h('code',{class:'wb-locator'},row.locator),

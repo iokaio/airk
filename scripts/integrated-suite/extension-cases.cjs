@@ -16,7 +16,12 @@ const RECORDS = 'section[aria-label="Project dispositions"]';
 const SCORING = 'airk.workbench.search-scoring/1';
 
 function body(envelope) {
-    return envelope?.structuredContent ?? envelope;
+    if (envelope?.structuredContent) return envelope.structuredContent;
+    if (Array.isArray(envelope?.content)) {
+        const text = envelope.content.find(part => part?.type === 'text')?.text;
+        if (typeof text === 'string') return JSON.parse(text);
+    }
+    return envelope;
 }
 function rows(result) {
     if (result?.schema === 'airk.combined-read/1') {
@@ -131,18 +136,18 @@ async function searchParity(c, query, label, workspace = c.input.munarium) {
 }
 
 async function citation(c, view) {
-    const hit = view.results?.[0];
-    expect(hit?.relative && hit.startLine > 0, 'No cited result is available to open');
     const selector = '.wb-results .wk-result-title:not(:disabled)';
     const first = 'document.querySelector(' + JSON.stringify(selector) + ')';
-    await readView(c, WORKBENCH, '!!' + first, 'Open indexed citation');
-    await c.ui.dispatch(WORKBENCH, '!!' + first, '(()=>{' + first + '.click();return true;})()');
+    const id = await readView(c, WORKBENCH, first + '?.closest("[data-result-id]")?.dataset.resultId', 'rendered citation identity');
+    const hit = view.results.find(row => row.id === id);
+    expect(hit?.origin?.source_relative_path && hit.startLine > 0, 'Rendered citation has no retained origin');
+    const button = first + '?.closest("[data-result-id]")?.dataset.resultId === ' + JSON.stringify(id);
+    await c.ui.dispatch(WORKBENCH, button, '(()=>{if(!(' + button + '))return false;' + first + '.click();return true;})()');
     const location = await c.ui.until(async () => {
         const value = await c.request('editor');
-        return view.results.some(row => samePath(value?.path, path.resolve(row.root, row.origin.source_relative_path)) &&
-            value.line === row.startLine) && value;
-    }, 'exact cited file and line opened', 7000);
-    await c.record('citation', { results: view.results, location });
+        return samePath(value?.path, path.resolve(hit.root, hit.origin.source_relative_path)) && value.line === hit.startLine && value;
+    }, 'selected citation opened its exact source and line', 7000);
+    await c.record('citation', { result: hit, location });
 }
 
 async function workbenchSearch(c, query, { selection = false, timeout = 30_000 } = {}) {
@@ -527,6 +532,12 @@ const cases = {
     async '13.1'(c) {
         await boot(c, { workspace: c.input.munarium });
         await status(c, 'AIRK');
+        await c.command('workbench.view.extension.airk');
+        await readView(c, WORKBENCH, 'true', 'Activity Bar opens the Workbench editor');
+        await c.command('airk.workbench2.open');
+        const tabs = await c.request('workbenchTabs');
+        expect(tabs.length === 1 && tabs[0].active, 'Activity Bar and command must share one active editor panel');
+        await c.record('workbench-tabs', tabs);
         await c.record('single-folder', await projectViews(c, [c.input.index.name]));
         await c.takeScreenshot('single-folder');
         await c.close();
@@ -608,6 +619,17 @@ const cases = {
         const answer = await readView(c, HELP, observations('__airkSuiteHelp') + '?.at(-1)?.result', 'Help answer');
         await c.record('help', answer);
         expect(answer.output && !answer.unavailable, 'Folder-free Help did not answer');
+        await listen(c, HELP, 'reply', '__airkSuiteHelp');
+        await setInput(c, HELP, '.service-help select', 'tool');
+        await setInput(c, HELP, '.service-help input[name="lookup"]', 'search_passages');
+        await click(c, HELP, '.service-help button[type="submit"]', 'Read Help');
+        const tool = await readView(c, HELP, observations('__airkSuiteHelp') + '?.at(-1)?.result', 'exact native tool schema');
+        const canonical = await c.cli(['tools', 'call', 'airk_help', '--args', JSON.stringify({ tool: 'search_passages' })]);
+        const expected = body(canonical), observed = body(tool.output);
+        expect(!tool.unavailable && ['search_passages', 'airk_search'].includes(expected?.tool) && typeof expected.content === 'string' &&
+            expected.content.includes('inputSchema') && isDeepStrictEqual(observed, expected),
+            'Workbench Help and CLI returned different native tool definitions');
+        await c.record('help-tool', { editor: tool, cli: canonical });
         await c.takeScreenshot('help');
     },
     async '13.7'(c) {

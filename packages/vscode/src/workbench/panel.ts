@@ -20,7 +20,7 @@ import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
 import {
-    composerEditMode, draftFor, editItem, includedContextItems, initialComposer, initialFeedback, nativePreview, previewBytes,
+    composerEditMode, draftFor, editItem, includedContextItems, nativePreview, previewBytes,
     receiptAttachmentBytes, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type IndexedRoot, type MissingRoot, type SearchState, type WebviewMessage } from './contracts';

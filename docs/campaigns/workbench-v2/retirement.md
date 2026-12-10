@@ -1,5 +1,7 @@
 # Workbench v2 retirement table
 
+[Final 1.9 dispositions and validation for the inventory below](editor-retirement-report.md)
+
 The current cutover moves the legacy Workbench's **Review search scope** action to Management **Workspace**. The index-setup action still opens Explorer Index Library. No entire view, module, command, setting or Help topic qualifies for removal at this head.
 
 The baseline is integration `9f8c2e365ed4eba47b3343d2ce6ec145e7dddb72`. SCOPE landed as INT-65 (`d1c79d3c2`). EXPORTS landed as INT-62 (`901156380`) and its shared projector has live receipts. RUNTIME landed as INT-60 (`d4fe69e2b`) with independent Windows checks. INT-82 Evidence is approved and queued. The accepted packets and the original Windows evidence are recorded in the [ledger](ledger.md). The [management parity contract](management-parity.md#work-packets-and-explorer-retirement) governs the dependencies and the five separately qualified rows.

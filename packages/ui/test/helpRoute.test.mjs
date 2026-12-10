@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 const { build } = createRequire(new URL('../../vscode/package.json', import.meta.url))('esbuild');
@@ -22,11 +23,10 @@ test('Help routes refuse active selectors and bound text without interpreting it
 });
 
 
-test('both Help hosts use the exact task landing labels and inert existing guide destinations',()=>{
-  assert.deepEqual(actual.HELP_STARTING_TASKS,[['indexing.library','Create an index'],['management.agents','Connect an agent'],['recovering-errors','Find missing results'],['workbench-open-help','Find Workbench Help before setup']]);
-  const native={id:'engine.indexing.library',body:'Preserved native guide'},local={id:'recovering-errors',body:'Preserved Explorer guide'};
-  assert.equal(actual.helpStartingTopic([native,local],'indexing.library'),native);
-  assert.equal(actual.helpStartingTopic([native,local],'recovering-errors'),local);
-  assert.equal(actual.helpStartingTopic([],'management.agents'),undefined);
-  assert.equal(actual.helpStartingTopic([native,native],'indexing.library'),undefined,'ambiguous catalog must not choose arbitrary guidance');
+test('both Help hosts use the exact task landing labels and inert existing guide destinations',async()=>{
+  assert.deepEqual(actual.HELP_STARTING_TASKS,[['workbench-manage-indexes','Create an index'],['workbench-manage-agents','Connect an agent'],['workbench-search','Find missing results'],['workbench-open-help','Find Workbench Help before setup']]);
+  const native = JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json', import.meta.url)));
+  for (const [id] of actual.HELP_STARTING_TASKS) {
+    assert.equal(native.topics.filter(topic => topic.id === id).length, 1, id);
+  }
 });

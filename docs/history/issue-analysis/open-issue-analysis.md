@@ -380,7 +380,7 @@ Explorer badge
 ([explorerStatus.ts:113-114](../../../packages/vscode/src/explorerStatus.ts#L113-L114))
 reacts only to index availability, freshness and `semantic === 'failed'`; the
 `airk_status` payload has no helper-availability field; and the project health
-view ([explorerManagement.ts:123-145](../../../packages/vscode/src/explorerManagement.ts#L123-L145))
+view ([explorerManagement.ts:123-145](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerManagement.ts#L123-L145))
 raises the helper only through a `needs_attention`/`stopped` recovery row or a
 job-scoped wait. With the row stuck at `retrying`, the summary stays
 informational while semantic search is actually unavailable.
@@ -489,7 +489,7 @@ remaining cases legible.
   after the cool-off without Start, and assert the typed error on explicit
   hybrid mode.
 - Extension tests in
-  [explorerManagement.test.ts](../../../packages/vscode/src/test/explorerManagement.test.ts)
+  [explorerManagement.test.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/test/explorerManagement.test.ts)
   for the new summary line and badge state when `model.available === false`.
 
 ---
@@ -662,7 +662,7 @@ what the banner refers to.
 ### Root cause analysis
 
 The banner is computed in the webview at
-[main.tsx:78-82](../../../packages/vscode/src/workbenchWebview/main.tsx#L78-L82):
+[main.tsx:78-82](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/workbenchWebview/main.tsx#L78-L82):
 
 ```tsx
 const publication=object(state.status?.publication).token,
@@ -672,9 +672,9 @@ const publication=object(state.status?.publication).token,
 
 `state.status` is the host's readiness snapshot. The host fetches it with one
 `airk_status` call when a session is selected
-([workbenchView.ts:121](../../../packages/vscode/src/workbenchView.ts#L121)) and
+([workbenchView.ts:121](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/workbenchView.ts#L121)) and
 again only on the explicit **Refresh readiness** action
-([line 236](../../../packages/vscode/src/workbenchView.ts#L236)). It is cleared,
+([line 236](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/workbenchView.ts#L236)). It is cleared,
 not refreshed, on session, project and client changes. Executing a turn never
 updates it. The comparison is a plain inequality, so it cannot tell "this turn
 is older than the index" from "the snapshot is older than this turn".
@@ -696,7 +696,7 @@ the result side. The design contract
 ([docs/history/campaigns/workbench-1.7/design.md](../campaigns/workbench-1.7/design.md) line 529) says the banner
 appears "if the index has moved on" and that unobservable readiness must be
 stated, not implied; the implementation checks neither direction nor snapshot
-age. [workbenchDisplay.test.ts](../../../packages/vscode/src/test/workbenchDisplay.test.ts)
+age. [workbenchDisplay.test.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/test/workbenchDisplay.test.ts)
 covers status updates but has no case for the banner direction.
 
 ### Recommendations
@@ -722,7 +722,7 @@ covers status updates but has no case for the banner direction.
    help topic and in [docs/history/campaigns/workbench-1.7/design.md](../campaigns/workbench-1.7/design.md) line 39.
 
 3. **Parity.** The Markdown/JSON copies and exports
-   ([workbenchRender.ts:182](../../../packages/vscode/src/workbenchRender.ts#L182))
+   ([workbenchRender.ts:182](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/workbenchRender.ts#L182))
    already record the exact publication per turn; add the current revision
    observed at copy time only if the banner is shown, so exports carry the
    same statement as the view.
@@ -771,7 +771,7 @@ and rethrows, which is what produces the modal. `package.json` declares
 `airk.*` commands carries a `commandPalette` `when: isWorkspaceTrusted`
 clause; the only four `when` rules are `false` for tree commands. The
 Explorer views already render the right sentence
-([overview.tsx:46](../../../packages/vscode/src/explorerWebview/overview.tsx#L46),
+([overview.tsx:46](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/overview.tsx#L46),
 [manage.tsx:44](https://github.com/iokaio/airk/blob/9e1bf9c0c9500570808a9f0d4ac9cbf41843170f/packages/vscode/src/explorerWebview/manage.tsx#L44)), and
 [`onDidGrantWorkspaceTrust`](../../../packages/vscode/src/serviceExtension.ts#L1101)
 already resumes installation when trust is granted.

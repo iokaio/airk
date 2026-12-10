@@ -956,7 +956,7 @@ button.au-tab:focus-visible {
 }
 
 /* Preserve the first article glyph across fractional scroll positioning. */
-.bundled-help article { scroll-margin-top: 1px; }
+.bundled-help article { scroll-margin-top: 1px; min-block-size: calc(100dvh - 2rem); }
 
 .destination-icon { width: 1.2rem; height: 1.2rem; flex: none; }
 button.nav { display: flex; align-items: center; gap: .65rem; }

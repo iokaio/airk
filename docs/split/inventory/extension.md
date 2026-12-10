@@ -629,8 +629,8 @@ for this working tree.
 ### 12.1 Current route and owner map
 
 Current Explorer has **28 addressable routes**, including five management handoffs;
-Admin has **11 page destinations**. [explorerRoutes.ts](../../../packages/vscode/src/explorerRoutes.ts)
-owns accepted Explorer routes/aliases; [workspaces.tsx](../../../packages/vscode/src/explorerWebview/workspaces.tsx)
+Admin has **11 page destinations**. [explorerRoutes.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerRoutes.ts)
+owns accepted Explorer routes/aliases; [workspaces.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/workspaces.tsx)
 owns the screen mapping. Explorer Overview is rendered by its app/overview modules,
 outside `SCREENS`. [Admin app.tsx](../../../packages/admin/src/app.tsx) owns browser
 hash navigation. The proposed top-level shared destinations are Overview, Search,
@@ -707,7 +707,7 @@ retiring the editor's existing saved workflows.
 ### 12.4 Editor actions and the narrow bridge boundary
 
 Existing [explorerContracts.ts](../../../packages/vscode/src/explorerContracts.ts)
-message validation and [ExplorerPanel](../../../packages/vscode/src/explorerPanel.ts)
+message validation and [ExplorerPanel](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerPanel.ts)
 own the bundled editor boundary. Keep exhaustive allowlists, request/session/panel
 generation and scope fences. Shared rendering code imports neither `vscode` nor
 browser session credentials; adapters own effects. Both currently use Preact
