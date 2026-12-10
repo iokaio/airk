@@ -136,19 +136,19 @@ Data (§§2.2/5.5). Redistributed Data retains received credit and binds recipie
 to C-UDA (§3.1); the provider does not warrant underlying rights (§4.1). These
 terms are distinct from the CoCLR tooling's MIT license. The
 [full retained agreement](../../../../third_party/research/C-UDA-1.0.md) and
-[research notice](../../../../third_party/research/ARBITER-RESEARCH-NOTICES.md) provide
+[research notice](ARBITER-RESEARCH-NOTICES.md) provide
 source pins and context. Availability and a citation do not complete AIRK's
 rights, split, original-source revision, native alignment or human-label checks.
 See the [data audit](software-v2-data-audit.md).
 
 ## Preserved notices and installer delivery
 
-The maintained [research attribution notice](../../../../third_party/research/ARBITER-RESEARCH-NOTICES.md)
+The maintained [research attribution notice](ARBITER-RESEARCH-NOTICES.md)
 and [publisher legal provenance](../../../../third_party/research/provenance.json)
 retain CoCLR/CodeSearchNet MIT, ContextBench Apache-2.0, C-UDA and the original TechQA CDLA-Permissive-1.0 terms verbatim. The unchanged
-[historical MiniLM v2 training record](../../../../third_party/models/minilm-v2-TRAINING-NOTICES.md),
+[historical MiniLM v2 training record](minilm-v2-TRAINING-NOTICES.md),
 [full license/36-paper/Requests notice](../../../../third_party/models/minilm-v2-LICENSE.txt),
-[provenance](../../../../third_party/models/minilm-v2-provenance.json) and
+[provenance](minilm-v2-provenance.json) and
 [CC BY 4.0 legal text](../../../../third_party/models/CC-BY-4.0.txt) remain separately
 identified research records; they are not the license of the current selected
 original publisher graphs.

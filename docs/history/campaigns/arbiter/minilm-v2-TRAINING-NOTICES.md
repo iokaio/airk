@@ -41,12 +41,12 @@ AIRK mechanically associated original docstrings with their containing original
 functions for training only. No Requests implementation source is bundled with
 the trained weights or this notice.
 
-The full [minilm-v2-LICENSE.txt](minilm-v2-LICENSE.txt) is byte-identical to the
+The full [minilm-v2-LICENSE.txt](../../../../third_party/models/minilm-v2-LICENSE.txt) is byte-identical to the
 already sealed model LICENSE: SHA-256
 `9cc7fbd69f78ff19a188025976df20d5c17b0cec5ed79ad5d7e16d2094e46abd`.
 It retains the base Apache license, all 36 paper attributions, training change
 notice, and complete Requests LICENSE and NOTICE. The separate
-[CC-BY-4.0.txt](CC-BY-4.0.txt) retains the official Creative Commons legal text.
+[CC-BY-4.0.txt](../../../../third_party/models/CC-BY-4.0.txt) retains the official Creative Commons legal text.
 [minilm-v2-provenance.json](minilm-v2-provenance.json) records exact model,
 checkpoint, corpus, training-row, source-work and license identities without raw
 dataset examples or local/private paths. These companion files must accompany
