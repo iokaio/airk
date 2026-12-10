@@ -149,7 +149,7 @@ OPERATION_FIELDS = ["schema", "operation_id", "kind", "created_unix_ms", "expire
 def split_fixture(base):
     runtime, publish = base / "split-runtime", base / "split-native/publish"
     runtime.mkdir(); publish.mkdir(parents=True)
-    native_tests.split_runtime(runtime, package.TARGET, SOURCE)
+    _, build = native_tests.split_runtime(runtime, package.TARGET, SOURCE)
     files, executables = package.native.validate_runtime(runtime, SPLIT_VERSION, package.TARGET, SOURCE)
     archive = publish / f"airk-{SPLIT_VERSION}-{package.TARGET}.zip"
     package.native.write_archive(runtime, archive, files, executables)
@@ -162,7 +162,8 @@ def split_fixture(base):
               "install_manifest_sha256": files["airk-install.json"], "payload": files,
               "bundled_model": {"manifest": "fixture.json"}, "embedded_models": {}, "signed_distribution": False,
               "signing": None}
-    receipt = package.native.split_candidate(common, files, executables, runtime, {"schema": 1, "profile": "fixture"})
+    model_smoke = {**build["embedded_model_smoke"], "profile": "fixture"}
+    receipt = package.native.split_candidate(common, files, executables, runtime, model_smoke)
     seal_receipt(publish, receipt)
     return publish, receipt
 

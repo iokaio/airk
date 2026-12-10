@@ -41,7 +41,8 @@ def candidate(base, version="1.8.35", *, model_files=None):
         "cargo_lock_sha256":package.native.sha256(ROOT / "Cargo.lock"),"toolchain_file_sha256":package.native.sha256(ROOT / "rust-toolchain.toml"),
         "rustc":"rustc fixture","cargo":"cargo fixture","archive":archive.name,"archive_sha256":package.native.sha256(archive),
         "install_manifest_sha256":files["airk-install.json"],"payload":files,"bundled_model":{"manifest":"fixture.json"},"embedded_models":{},"signed_distribution":False,"signing":None}
-    receipt=package.native.split_candidate(common,files,images,runtime,{"schema":1,"profile":"fixture"})
+    model_smoke = {**build["embedded_model_smoke"], "profile": "fixture"}
+    receipt = package.native.split_candidate(common, files, images, runtime, model_smoke)
     fixtures.seal_receipt(native,receipt)
     return native,receipt
 
