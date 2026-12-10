@@ -94,15 +94,13 @@ COPY packages/ui/src/strategies.ts ./packages/ui/src/strategies.ts
 COPY packages/vscode/package-lock.json ./packages/vscode/package-lock.json
 COPY packages/vscode/package.json ./packages/vscode/package.json
 COPY packages/vscode/scripts/build-metadata-codec.cjs ./packages/vscode/scripts/build-metadata-codec.cjs
+COPY packages/vscode/src/evidenceRows.ts ./packages/vscode/src/evidenceRows.ts
 COPY packages/vscode/src/explorerContracts.ts ./packages/vscode/src/explorerContracts.ts
-COPY packages/vscode/src/explorerDrafts.ts ./packages/vscode/src/explorerDrafts.ts
 COPY packages/vscode/src/explorerErrors.ts ./packages/vscode/src/explorerErrors.ts
 COPY packages/vscode/src/explorerEvidenceCore.ts ./packages/vscode/src/explorerEvidenceCore.ts
 COPY packages/vscode/src/explorerFacts.ts ./packages/vscode/src/explorerFacts.ts
-COPY packages/vscode/src/explorerFeatures.ts ./packages/vscode/src/explorerFeatures.ts
 COPY packages/vscode/src/explorerPlanFiles.ts ./packages/vscode/src/explorerPlanFiles.ts
 COPY packages/vscode/src/explorerReviewCore.ts ./packages/vscode/src/explorerReviewCore.ts
-COPY packages/vscode/src/explorerRoutes.ts ./packages/vscode/src/explorerRoutes.ts
 COPY packages/vscode/src/explorerSearch.ts ./packages/vscode/src/explorerSearch.ts
 COPY packages/vscode/src/explorerStatus.ts ./packages/vscode/src/explorerStatus.ts
 COPY packages/vscode/src/explorerStrategies.ts ./packages/vscode/src/explorerStrategies.ts
@@ -116,8 +114,6 @@ COPY packages/vscode/src/nativeMetadataCodec.d.ts ./packages/vscode/src/nativeMe
 COPY packages/vscode/src/nativeMetadataCodec.js ./packages/vscode/src/nativeMetadataCodec.js
 COPY packages/vscode/src/publications.ts ./packages/vscode/src/publications.ts
 COPY packages/vscode/src/sourceVerification.ts ./packages/vscode/src/sourceVerification.ts
-COPY packages/vscode/src/workbenchContracts.ts ./packages/vscode/src/workbenchContracts.ts
-COPY packages/vscode/src/workbenchRender.ts ./packages/vscode/src/workbenchRender.ts
 
 # Exact external test inputs are reviewed in scripts/container-inputs.json.
 COPY fixtures/split/i2/transport_budget.json ./fixtures/split/i2/transport_budget.json
@@ -184,6 +180,7 @@ COPY fixtures/split/i2/exit_codes.json ./fixtures/split/i2/exit_codes.json
 COPY fixtures/split/i2/status.json ./fixtures/split/i2/status.json
 COPY fixtures/split/i2/version.json ./fixtures/split/i2/version.json
 COPY fixtures/split/i3/admin_operations.json ./fixtures/split/i3/admin_operations.json
+COPY fixtures/split/i3/cpu-scoring.json ./fixtures/split/i3/cpu-scoring.json
 COPY fixtures/split/i3/mutation_preparation.json ./fixtures/split/i3/mutation_preparation.json
 COPY fixtures/split/i3/admission_cases.json ./fixtures/split/i3/admission_cases.json
 COPY fixtures/split/i3/envelopes.json ./fixtures/split/i3/envelopes.json

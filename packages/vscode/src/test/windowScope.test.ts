@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Window scope and unselected reads use recorded session frames.
 import { strict as assert } from 'node:assert';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SCOPE_PAGE_BYTES, WINDOW_SCOPE_CLEARED_KEY, WINDOW_SCOPE_KEY, WindowScope, WindowScopeError, libraryCommands, windowScopeKey, type ScopeSession } from '../airkctl/features/windowScope';
@@ -160,9 +162,12 @@ test('management refreshes a stale set-only choice before granting its exact mem
     assert.equal(scope.searchScopeSummary().label, 'Set 1');
 });
 
-test('active file coverage uses the exact source membership of the held Window scope', async () => {
-    const root = path.resolve(__dirname, '../../src/test');
-    const scopedFile = 'windowScope.test.ts';
+test('active file coverage uses the exact source membership of the held Window scope', async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'airk-window-scope-'));
+    t.after(() => rm(root, { recursive: true }));
+    const scopedFile = 'indexed.ts';
+    const outsideScope = 'other.ts';
+    await Promise.all([scopedFile, outsideScope].map(file => writeFile(path.join(root, file), '')));
     const scopeSpelling = process.platform === 'win32' ? scopedFile.toUpperCase() : scopedFile;
     const s = session(() => 7), control = s.fake.control;
     s.fake.control = async (input: any) => {
@@ -183,7 +188,7 @@ test('active file coverage uses the exact source membership of the held Window s
     await scope.readSearchScope();
     await scope.applySearchScope({ index_ids: [], project_ids: [prj(1)] }, { namespace, revision: 7 });
     assert.equal(await scope.containsFile(path.join(root, scopedFile), () => true), true);
-    assert.equal(await scope.containsFile(path.join(root, 'workbenchClientLifetime.test.ts'), () => true), false);
+    assert.equal(await scope.containsFile(path.join(root, outsideScope), () => true), false);
     assert.equal(await scope.containsFile(path.join(root, scopedFile), () => false), undefined);
     assert.equal(scope.spec()?.windowScope?.grantAnchor, 'cd'.repeat(32));
     scope.refused('scoped_read_unavailable');

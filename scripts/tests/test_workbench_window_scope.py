@@ -20,8 +20,8 @@ class WorkbenchEvidenceTests(unittest.TestCase):
     def test_inventory_tracks_render_helpers_and_added_compiled_members(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ('scripts/peer.cjs', 'packages/vscode/out/workbenchView.js',
-                         'packages/vscode/out/workbenchRender.js',
+            for name in ('scripts/peer.cjs', 'packages/vscode/out/workbench/panel.js',
+                         'packages/vscode/out/workbench/webview.js',
                          'packages/vscode/package.json', 'packages/vscode/package-lock.json',
                          'packages/contracts-gen/workbench_reads.schema.json'):
                 target = root / name
@@ -29,10 +29,10 @@ class WorkbenchEvidenceTests(unittest.TestCase):
                 target.write_text(name, encoding='utf-8')
             with patch.object(HARNESS, 'ROOT', root):
                 before = HARNESS.input_inventory()
-                render = root / 'packages/vscode/out/workbenchRender.js'
+                render = root / 'packages/vscode/out/workbench/webview.js'
                 render.write_text('changed export implementation', encoding='utf-8')
                 self.assertNotEqual(before, HARNESS.input_inventory())
-                render.write_text('packages/vscode/out/workbenchRender.js', encoding='utf-8')
+                render.write_text('packages/vscode/out/workbench/webview.js', encoding='utf-8')
                 self.assertEqual(before, HARNESS.input_inventory())
                 (root / 'packages/vscode/out/newDependency.js').write_text('new', encoding='utf-8')
                 self.assertNotEqual(before, HARNESS.input_inventory())

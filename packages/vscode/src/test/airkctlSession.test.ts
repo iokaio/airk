@@ -69,6 +69,18 @@ test('session requests: every reviewed invalid request is refused before sending
         }
     }
 });
+test('session subscription and decoder refuse retired Assistance and handoff frames', () => {
+    const id = '01'.repeat(16);
+    const subscribe = { subscribe: { topics: ['status', 'assistance'] } };
+    assert.equal(requestFrameValid({ id, request: subscribe }), false);
+    assert.throws(() => encodeRequest(id, subscribe as never), { code: 'session_invalid_request', sent: false });
+    const cursor = { service_instance: '02'.repeat(16), window_id: '03'.repeat(16), native: null };
+    for (const frame of [
+        { event: { kind: 'assistance_draft', cursor, draft: {} } },
+        { id, outcome: { status: 'acknowledged', through: 3 } },
+        { id, outcome: { status: 'handoff', token: 'ex-share-fixture' } },
+    ]) assert.throws(() => decodeFrame(frame), { code: 'session_invalid_response' });
+});
 test('session replies and events: reviewed frames decode; invalid events are refused', () => {
     for (const item of cases('responses')) { assert.equal(decodeFrame(item.json).kind, 'reply', item.name); }
     for (const item of cases('events')) { assert.equal(decodeFrame(item.json).kind, 'event', item.name); }

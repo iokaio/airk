@@ -263,13 +263,17 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
     controller.dispose();
 });
 
-test('package contributions expose the distinct view and declare its compiled modules', () => {
+test('package contributes the Workbench launcher and commands for the Management and Help editor panels', () => {
     const manifest = JSON.parse(readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     assert.deepEqual(manifest.files.filter((name: string) => name.startsWith('out/management/')), [
         'out/management/catalog.js', 'out/management/index.js', 'out/management/panel.js', 'out/management/contracts.js',
         'out/management/native.js', 'out/management/helpPanel.js', 'out/management/webview.js', 'out/management/serviceWebview.js',
         'out/management/serviceRequestPage.js', 'out/management/impact/impact.js']);
-    assert.ok(manifest.contributes.views.airk.some((view: { id: string }) => view.id === 'airk.management.v2'));
-    assert.ok(manifest.contributes.commands.some((command: { command: string }) => command.command === 'airk.management2.help'));
-    assert.ok(manifest.contributes.commands.some((command: { command: string }) => command.command === 'airk.feedback'));
+    assert.deepEqual(manifest.contributes.views, { airk: [{ id: 'airk.workbenchLauncher', name: 'AIRK Workbench' }] });
+    const commands = manifest.contributes.commands.map(({ command }: { command: string }) => command);
+    for (const command of ['airk.workbench2.open', 'airk.management2.open', 'airk.management2.help', 'airk.feedback']) {
+        assert.ok(commands.includes(command), command);
+    }
+    assert.ok(manifest.files.includes('out/workbench/panel.js'));
+    assert.match(readFileSync(path.resolve(__dirname, '../workbenchHelpWebview.js'), 'utf8'), /Includes Preact/);
 });

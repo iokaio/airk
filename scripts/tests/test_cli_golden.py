@@ -108,6 +108,20 @@ class CliGolden(unittest.TestCase):
                 part.format(**{name: "x" for name in names})
 
 
+    def test_committed_windows_golden_covers_each_reviewed_case_in_both_error_modes(self):
+        root = ROOT / "fixtures" / "cli-golden"
+        cases = GOLDEN.load_cases(root / "cases.json")["cases"]
+        captured = json.loads((root / "windows" / "airk.json").read_bytes())
+        self.assertEqual(captured["schema"], GOLDEN.GOLDEN_SCHEMA)
+        self.assertEqual(captured["program"], "airk")
+        self.assertEqual(captured["platform"], "win32")
+        expected = [(case["id"], case["argv"], case.get("stdin"), error_format)
+                    for case in cases for error_format in (False, True)]
+        actual = [(row["id"], row["argv"], row["stdin"], row["error_format"])
+                  for row in captured["cases"]]
+        self.assertEqual(actual, expected)
+
+
 class Differential(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

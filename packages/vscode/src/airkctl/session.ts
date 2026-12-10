@@ -128,7 +128,7 @@ function requestShapeValid(request: unknown): boolean {
         case 'admin_cancel': return keys(body, ['target']) && typeof body.target === 'string' && ID.test(body.target);
         case 'admin_close': return keys(body, []);
         case 'subscribe': return keys(body, ['topics'], ['cursor']) && Array.isArray(body.topics)
-            && body.topics.every(topic => ['status', 'jobs', 'assistance'].includes(topic as string)) && (body.cursor === undefined || cursorValid(body.cursor));
+            && body.topics.every(topic => (topic === 'status' || topic === 'jobs')) && (body.cursor === undefined || cursorValid(body.cursor));
         case 'unsubscribe': case 'scope_release': return keys(body, []);
         case 'scope_select': {
             if (!keys(body, ['selection'])) { return false; }
@@ -138,8 +138,6 @@ function requestShapeValid(request: unknown): boolean {
                 && Array.isArray(selection.index_ids) && selection.index_ids.every(item => typeof item === 'string')
                 && Array.isArray(selection.project_ids) && selection.project_ids.every(item => typeof item === 'string');
         }
-        case 'assistance_ack': return keys(body, ['through']) && u64(body.through);
-        case 'handoff_publish': return keys(body, ['handoff', 'ttl_ms']) && u64(body.ttl_ms);
         default: return false;
     }
 }
@@ -160,8 +158,8 @@ function encodeBody(id: string, request: SessionMethod | WorkbenchOwnerRequest):
     return frame;
 }
 
-const OUTCOMES = new Set(['hello', 'control', 'invoked', 'subscribed', 'unsubscribed', 'scope', 'scope_released', 'acknowledged', 'handoff', 'refused', 'failed', 'cancelled', 'admin_chunk', 'admin_closed']);
-const EVENTS = new Set(['status', 'job', 'assistance_draft', 'resync', 'closing']);
+const OUTCOMES = new Set(['hello', 'control', 'invoked', 'subscribed', 'unsubscribed', 'scope', 'scope_released', 'refused', 'failed', 'cancelled', 'admin_chunk', 'admin_closed']);
+const EVENTS = new Set(['status', 'job', 'resync', 'closing']);
 const WORKBENCH_REPLIES: Readonly<Record<string, readonly string[]>> = {
     hello: ['hello'], capabilities: ['capabilities'], renew_owner: ['owner_renewed'],
     project_disposition: ['project_disposition'],
@@ -254,7 +252,7 @@ type Kind = 'invoke' | 'control' | 'window' | 'admin';
 const ALLOWED: Record<Kind, readonly string[]> = {
     invoke: ['invoked', 'failed', 'cancelled'],
     control: ['control', 'failed', 'cancelled'],
-    window: ['subscribed', 'unsubscribed', 'scope', 'scope_released', 'acknowledged', 'handoff', 'refused', 'failed', 'cancelled'],
+    window: ['subscribed', 'unsubscribed', 'scope', 'scope_released', 'refused', 'failed', 'cancelled'],
     admin: ['admin_chunk', 'admin_closed', 'refused', 'failed', 'cancelled'],
 };
 interface Exchange {
