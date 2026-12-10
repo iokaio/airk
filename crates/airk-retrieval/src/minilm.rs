@@ -1,48 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Pinned INT8 CPU inference. One text per forward keeps dynamic quantization
-//! independent of unrelated inputs and makes exact-input cache reuse sound.
-//! A batch spreads its texts over a pool of identical one-thread sessions; each
-//! text still runs alone, so its vector does not depend on the session used.
-use crate::model::{self, EmbeddingCacheStats, MAX_MODEL_BYTES, MAX_TOKENIZER_BYTES, OnnxManifest};
-use anyhow::{Context, Result, ensure};
-use ort::{
-    session::{Session, builder::GraphOptimizationLevel},
-    value::Tensor,
+//! Shared CPU MiniLM encoder. Each text occupies its own forward pass.
+use crate::model::{
+    self, EmbeddingCacheStats, MAX_MODEL_BYTES, MAX_TOKENIZER_BYTES, MiniLmManifest,
 };
-
-#[cfg(target_os = "macos")]
-#[path = "onnx_macos.rs"]
-mod process_environment;
-use std::{path::Path, sync::Mutex};
+use anyhow::{Context, Result, ensure};
+use candle_core::{DType, Device, Tensor};
+use candle_nn::VarBuilder;
+use candle_transformers::models::bert::{BertModel, Config};
+use std::path::Path;
 use tokenizers::{Encoding, PostProcessor, Tokenizer, TruncationDirection};
 
-// Conservative admission reservation for the two pinned B1/<=256 graphs, not a
-// measurement or a hard RSS limit. Charged for each one-thread session.
-const EXECUTION_RESERVE_BYTES: usize = crate::embedding_batch::SESSION_MEMORY_BYTES;
+const EXECUTION_RESERVE_BYTES: usize = crate::embedding_batch::FIRST_MODEL_BYTES;
 struct EncodedInput {
     encoding: Encoding,
     input_tokens: usize,
     truncated: bool,
 }
 struct InputTensors {
-    ids: Vec<i64>,
-    mask: Vec<i64>,
-    types: Vec<i64>,
+    ids: Vec<u32>,
+    mask: Vec<u32>,
+    types: Vec<u32>,
 }
-pub struct OnnxModel {
-    pub(crate) manifest: OnnxManifest,
+pub struct MiniLmModel {
+    pub(crate) manifest: MiniLmManifest,
     pub(crate) identity: String,
     tokenizer: Tokenizer,
     raw_tokenizer: Tokenizer,
-    // Graph bytes verified once at open. Further sessions load from them
-    // without reading or verifying the model file again.
-    graph: Vec<u8>,
-    // Never empty. Grown lazily to the admitted worker count and reused.
-    sessions: Mutex<Vec<Session>>,
-    // Struct fields drop in declaration order: release the native sessions
-    // before allowing process-global environment teardown.
-    #[cfg(target_os = "macos")]
-    _environment_user: process_environment::SessionLease,
+    encoder: BertModel,
     pad_id: u32,
     special_tokens: usize,
     // Declared after Session: retain the actual private native owner through
@@ -54,7 +38,7 @@ pub struct OnnxModel {
 fn shape_length(tokens: usize, maximum: usize) -> Result<usize> {
     ensure!(
         tokens > 0 && tokens <= maximum && maximum <= 512,
-        "invalid ONNX token count"
+        "invalid MiniLM token count"
     );
     Ok([32, 64, 128, 256, 512]
         .into_iter()
@@ -85,7 +69,7 @@ fn validate_single_template(processor: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-impl OnnxModel {
+impl MiniLmModel {
     pub(crate) fn open_retained(
         collection: &Path,
         set: &airk_core::model_objects::ModelObjectSet,
@@ -102,7 +86,7 @@ impl OnnxModel {
     ) -> Result<Self> {
         crate::native_inference::require_service_compute()?;
         use airk_core::model_objects::ModelAssetName;
-        let (manifest, identity) = model::onnx_manifest(manifest_bytes)?;
+        let (manifest, identity) = model::minilm_manifest(manifest_bytes)?;
         #[cfg(feature = "test-support")]
         let evaluation_lease = crate::native_inference::evaluation_model_lease(manifest_bytes);
         #[cfg(feature = "test-support")]
@@ -123,6 +107,19 @@ impl OnnxModel {
             MAX_TOKENIZER_BYTES,
             &manifest.tokenizer_sha256,
         )?;
+        let weights = model::verified_source_bytes(
+            source,
+            ModelAssetName::ModelFp16Safetensors,
+            MAX_MODEL_BYTES,
+            &manifest.model_sha256,
+        )?;
+        let config_bytes = model::verified_source_asset(
+            source,
+            ModelAssetName::ConfigJson,
+            ModelAssetName::ConfigJson.maximum_bytes(),
+            &manifest.config_sha256,
+        )?;
+        let config: Config = serde_json::from_slice(&config_bytes)?;
         let tokenizer_spec: serde_json::Value = serde_json::from_slice(&tokenizer_bytes)?;
         // This adapter qualifies BERT-family encoders. Reject arbitrary regular
         // expression pipelines and expansion-heavy custom processors explicitly.
@@ -130,7 +127,7 @@ impl OnnxModel {
             tokenizer_spec["model"]["type"] == "WordPiece"
                 && tokenizer_spec["normalizer"]["type"] == "BertNormalizer"
                 && tokenizer_spec["pre_tokenizer"]["type"] == "BertPreTokenizer",
-            "ONNX adapter requires a BERT WordPiece tokenizer"
+            "MiniLM adapter requires a BERT WordPiece tokenizer"
         );
         ensure!(
             tokenizer_spec["post_processor"]["type"] == "TemplateProcessing"
@@ -194,30 +191,21 @@ impl OnnxModel {
             .map_or(0, |processor| processor.added_tokens(false));
         ensure!(
             special_tokens < manifest.max_tokens,
-            "ONNX context cannot fit special tokens"
+            "MiniLM context cannot fit special tokens"
         );
         let pad_id = tokenizer
             .token_to_id("[PAD]")
             .context("BERT padding token missing")?;
-        let bytes = model::verified_source_bytes(
-            source,
-            ModelAssetName::ModelOnnx,
-            MAX_MODEL_BYTES,
-            &manifest.model_sha256,
-        )?;
-        initialize_runtime()?;
-        #[cfg(target_os = "macos")]
-        let environment_user = process_environment::SessionLease::acquire()?;
-        let session = new_session(&bytes, &manifest)?;
+        let tensors = model::materialize_fp32(&weights)?;
+        ensure!(tensors.len() == 104, "unexpected MiniLM tensor roster");
+        let builder = VarBuilder::from_tensors(tensors, DType::F32, &Device::Cpu);
+        let encoder = BertModel::load(builder, &config)?;
         Ok(Self {
             manifest,
             identity,
             tokenizer,
             raw_tokenizer,
-            graph: bytes.into_owned(),
-            sessions: Mutex::new(vec![session]),
-            #[cfg(target_os = "macos")]
-            _environment_user: environment_user,
+            encoder,
             pad_id,
             special_tokens,
             #[cfg(feature = "test-support")]
@@ -236,7 +224,7 @@ impl OnnxModel {
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         ensure!(
             encoding.len() <= 65_536,
-            "ONNX tokenizer exceeds output-token budget"
+            "MiniLM tokenizer exceeds output-token budget"
         );
         Ok(model::PlanningTokens {
             offsets: encoding.get_offsets().to_vec(),
@@ -245,7 +233,7 @@ impl OnnxModel {
     }
 
     fn encode_input(&self, original: &str) -> Result<Option<EncodedInput>> {
-        let text = model::onnx_input_prefix(original);
+        let text = model::minilm_input_prefix(original);
         if text.trim().is_empty() {
             return Ok(None);
         }
@@ -257,12 +245,12 @@ impl OnnxModel {
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         ensure!(
             encoding.len() <= 65_536,
-            "ONNX tokenizer exceeds output-token budget"
+            "MiniLM tokenizer exceeds output-token budget"
         );
         let input_tokens = encoding
             .len()
             .checked_add(self.special_tokens)
-            .context("ONNX input-token overflow")?;
+            .context("MiniLM input-token overflow")?;
         encoding.truncate(
             self.manifest.max_tokens - self.special_tokens,
             0,
@@ -286,14 +274,13 @@ impl OnnxModel {
 
     fn input_tensors(&self, input: &EncodedInput) -> Result<InputTensors> {
         let length = shape_length(input.encoding.len(), self.manifest.max_tokens)?;
-        let mut ids = vec![i64::from(self.pad_id); length];
-        let mut mask = vec![0i64; length];
-        let mut types = vec![0i64; length];
-        for index in 0..input.encoding.len() {
-            ids[index] = i64::from(input.encoding.get_ids()[index]);
-            mask[index] = i64::from(input.encoding.get_attention_mask()[index]);
-            types[index] = i64::from(input.encoding.get_type_ids()[index]);
-        }
+        let mut ids = vec![self.pad_id; length];
+        let mut mask = vec![0u32; length];
+        let mut types = vec![0u32; length];
+        let n = input.encoding.len();
+        ids[..n].copy_from_slice(input.encoding.get_ids());
+        mask[..n].copy_from_slice(input.encoding.get_attention_mask());
+        types[..n].copy_from_slice(input.encoding.get_type_ids());
         Ok(InputTensors { ids, mask, types })
     }
     #[cfg(feature = "test-support")]
@@ -305,45 +292,41 @@ impl OnnxModel {
     }
     fn run_encoded(
         &self,
-        session: &mut Session,
         input: &EncodedInput,
         memory_budget: usize,
     ) -> Result<(Vec<f32>, EmbeddingCacheStats)> {
         crate::native_inference::require_service_compute()?;
         ensure!(
             memory_budget >= EXECUTION_RESERVE_BYTES,
-            "INT8 execution exceeds working-memory budget"
+            "MiniLM execution exceeds working-memory budget"
         );
         let InputTensors { ids, mask, types } = self.input_tensors(input)?;
         let length = ids.len();
-        let outputs = session
-            .run(ort::inputs![
-                "input_ids" => Tensor::from_array(([1, length], ids))?,
-                "attention_mask" => Tensor::from_array(([1, length], mask.clone()))?,
-                "token_type_ids" => Tensor::from_array(([1, length], types))?,
-            ])
-            .context("local INT8 inference failed")?;
-        let (shape, values) = outputs[self.manifest.output.as_str()].try_extract_tensor::<f32>()?;
+        let ids = Tensor::from_vec(ids, (1, length), &Device::Cpu)?;
+        let types = Tensor::from_vec(types, (1, length), &Device::Cpu)?;
+        let attention = Tensor::from_slice(&mask, (1, length), &Device::Cpu)?;
+        let output = self.encoder.forward(&ids, &types, Some(&attention))?;
         ensure!(
-            shape.as_ref() == [1, length as i64, self.manifest.dimensions as i64],
-            "INT8 output shape changed"
+            output.dims() == [1, length, self.manifest.dimensions],
+            "MiniLM hidden-state shape differs"
         );
+        let values = output.flatten_all()?.to_vec1::<f32>()?;
         let mut sum = vec![0.0f64; self.manifest.dimensions];
         for (token, mask) in values.chunks_exact(self.manifest.dimensions).zip(&mask) {
             if *mask == 0 {
                 continue;
             }
             for (total, value) in sum.iter_mut().zip(token) {
-                ensure!(value.is_finite(), "INT8 output contains nonfinite values");
+                ensure!(value.is_finite(), "MiniLM output contains nonfinite values");
                 *total += f64::from(*value);
             }
         }
         let norm = sum.iter().map(|v| v * v).sum::<f64>().sqrt();
         ensure!(
             norm.is_finite() && norm > 0.0,
-            "INT8 model produced an empty embedding"
+            "MiniLM model produced an empty embedding"
         );
-        let embedded = mask.iter().sum::<i64>() as u64;
+        let embedded = mask.iter().sum::<u32>() as u64;
         Ok((
             sum.into_iter().map(|v| (v / norm) as f32).collect(),
             EmbeddingCacheStats {
@@ -361,36 +344,24 @@ impl OnnxModel {
     }
     fn embed_on(
         &self,
-        session: &mut Session,
         text: &str,
         memory_budget: usize,
     ) -> Result<(Option<Vec<f32>>, EmbeddingCacheStats)> {
         let Some(input) = self.encode_input(text)? else {
             return Ok((None, EmbeddingCacheStats::default()));
         };
-        let (vector, stats) = self.run_encoded(session, &input, memory_budget)?;
+        let (vector, stats) = self.run_encoded(&input, memory_budget)?;
         Ok((Some(vector), stats))
-    }
-    fn lock_sessions(&self) -> Result<std::sync::MutexGuard<'_, Vec<Session>>> {
-        let sessions = self
-            .sessions
-            .lock()
-            .map_err(|_| anyhow::anyhow!("INT8 session lock poisoned"))?;
-        ensure!(!sessions.is_empty(), "INT8 session pool is empty");
-        Ok(sessions)
     }
     pub(crate) fn embed_text_measured(
         &self,
         text: &str,
         memory_budget: usize,
     ) -> Result<(Option<Vec<f32>>, EmbeddingCacheStats)> {
-        let mut sessions = self.lock_sessions()?;
-        self.embed_on(&mut sessions[0], text, memory_budget)
+        self.embed_on(text, memory_budget)
     }
-    /// Spreads `texts` round-robin over the sessions that the caller's worker
-    /// count and the memory budget admit, one text per forward, and returns the
-    /// vectors in input order. Missing sessions are created here, on the
-    /// calling compute thread, and kept for later batches.
+
+    /// Each lane uses the same immutable encoder and transfers native ownership to the scoped worker.
     pub(crate) fn embed_batch_measured(
         &self,
         texts: &[&str],
@@ -399,46 +370,33 @@ impl OnnxModel {
     ) -> Result<(Vec<Vec<f32>>, EmbeddingCacheStats)> {
         ensure!(
             !texts.is_empty() && texts.len() <= crate::embedding_batch::MAX_BATCH_CHUNKS,
-            "invalid INT8 batch size"
+            "invalid MiniLM batch size"
         );
         crate::native_inference::require_service_compute()?;
         ensure!(
             memory_budget >= EXECUTION_RESERVE_BYTES,
-            "INT8 execution exceeds working-memory budget"
+            "MiniLM execution exceeds working-memory budget"
         );
         let count =
             crate::embedding_batch::session_count(requested_workers, texts.len(), memory_budget);
-        let mut sessions = self.lock_sessions()?;
-        // Idle sessions that a smaller budget no longer admits are released.
-        sessions.truncate(crate::embedding_batch::retained_sessions(memory_budget).max(count));
-        while sessions.len() < count {
-            let session = new_session(&self.graph, &self.manifest)?;
-            sessions.push(session);
-        }
-        let run_lane = |(session, lane): (&mut Session, Vec<(usize, &str)>)| {
-            lane.into_iter()
+        let run_lane = |lane: usize| {
+            texts
+                .iter()
+                .copied()
+                .enumerate()
+                .skip(lane)
+                .step_by(count)
                 .map(|(index, text)| {
-                    let (vector, execution) = self.embed_on(session, text, memory_budget)?;
-                    let vector = vector.context("blank input passed to INT8 execution batch")?;
-                    Ok((index, vector, execution))
+                    let (vector, execution) = self.embed_on(text, memory_budget)?;
+                    Ok((
+                        index,
+                        vector.context("blank input in MiniLM batch")?,
+                        execution,
+                    ))
                 })
                 .collect::<Result<Vec<_>>>()
         };
-        let lanes = sessions
-            .iter_mut()
-            .take(count)
-            .enumerate()
-            .map(|(lane, session)| {
-                let texts = texts
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .skip(lane)
-                    .step_by(count)
-                    .collect::<Vec<_>>();
-                (session, texts)
-            })
-            .collect::<Vec<_>>();
+        let lanes = (0..count).collect::<Vec<_>>();
         let lanes = if count == 1 {
             lanes
                 .into_iter()
@@ -455,11 +413,11 @@ impl OnnxModel {
                     .iter()
                     .enumerate()
                     .all(|(index, (position, _, _))| index == *position),
-            "INT8 session pool lost an input"
+            "MiniLM session pool lost an input"
         );
         let mut stats = EmbeddingCacheStats {
             workers: count,
-            plan_cache_peak_bytes: (sessions.len() * EXECUTION_RESERVE_BYTES) as u64,
+            plan_cache_peak_bytes: crate::embedding_batch::pooled_model_bytes(count),
             ..Default::default()
         };
         let vectors = computed
@@ -475,178 +433,14 @@ impl OnnxModel {
         Ok(self.embed_text_measured(text, 1 << 30)?.0)
     }
     pub(crate) fn plan_cache_peak_bytes(&self) -> Result<u64> {
-        Ok((self.lock_sessions()?.len() * EXECUTION_RESERVE_BYTES) as u64)
+        Ok(EXECUTION_RESERVE_BYTES as u64)
     }
-    #[cfg(test)]
-    fn pooled_sessions(&self) -> Result<usize> {
-        Ok(self.lock_sessions()?.len())
-    }
-}
-
-/// One single-threaded session of the pinned graph, checked against the
-/// manifest's input and output names. Every pooled session is built this way.
-fn new_session(bytes: &[u8], manifest: &OnnxManifest) -> Result<Session> {
-    crate::native_inference::require_service_compute()?;
-    let session = Session::builder()?
-        .with_intra_threads(1)?
-        .with_inter_threads(1)?
-        .with_parallel_execution(false)?
-        .with_memory_pattern(false)?
-        .with_config_entry("session.intra_op.allow_spinning", "0")?
-        .with_config_entry("session.inter_op.allow_spinning", "0")?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .commit_from_memory(bytes)
-        .context("load pinned INT8 graph")?;
-    let expected: std::collections::BTreeSet<_> = [&manifest.input_ids, &manifest.attention_mask]
-        .into_iter()
-        .chain(manifest.token_type_ids.iter())
-        .map(String::as_str)
-        .collect();
-    ensure!(
-        session.inputs.len() == 3
-            && session
-                .inputs
-                .iter()
-                .map(|i| i.name.as_str())
-                .collect::<std::collections::BTreeSet<_>>()
-                == expected,
-        "INT8 input names differ from manifest"
-    );
-    ensure!(
-        session.outputs.len() == 1 && session.outputs[0].name == manifest.output,
-        "INT8 output differs from manifest"
-    );
-    Ok(session)
-}
-
-/// Initialize the engine linked into the authenticated service image. No
-/// ambient search path or external ORT image is read.
-pub(crate) fn initialize_runtime() -> Result<()> {
-    crate::native_inference::require_service_compute()?;
-    ensure_runtime_environment()
-}
-
-/// Initialize the shared process environment before the scorer creates an
-/// allocator or the embedding pool opens its first session.
-pub fn ensure_runtime_environment() -> Result<()> {
-    static READY: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
-    READY
-        .get_or_init(|| {
-            (|| -> Result<()> {
-                // SAFETY: the pinned static ONNX Runtime API base and its version
-                // string have process lifetime. Neither call creates an OrtEnv.
-                let version = unsafe {
-                    let base = ort::sys::OrtGetApiBase();
-                    ensure!(!base.is_null(), "linked INT8 runtime API base unavailable");
-                    let text = ((*base).GetVersionString)();
-                    ensure!(!text.is_null(), "linked INT8 runtime version unavailable");
-                    std::ffi::CStr::from_ptr(text).to_str()?
-                };
-                ensure!(
-                    version == model::ONNX_RUNTIME_VERSION,
-                    "linked INT8 runtime version differs from approved static runtime"
-                );
-                ensure!(
-                    ort::init().with_name("AIRK INT8").commit()?,
-                    "INT8 runtime was initialized outside AIRK"
-                );
-                #[cfg(target_os = "macos")]
-                process_environment::install()?;
-                Ok(())
-            })()
-            .map_err(|error| format!("{error:#}"))
-        })
-        .as_ref()
-        .map_err(|error| anyhow::anyhow!(error.clone()))?;
-    Ok(())
-}
-
-/// Copy the available provider names reported by the statically linked runtime.
-pub fn available_execution_providers() -> Result<Vec<String>> {
-    use ort::ortsys;
-    let mut providers = std::ptr::null_mut();
-    let mut count = 0;
-    // SAFETY: both out parameters are writable. ORT returns a status or a provider array.
-    let status = ortsys![unsafe GetAvailableProviders(&mut providers, &mut count)];
-    // SAFETY: both the status and any returned allocation come from this ORT call.
-    unsafe { take_provider_names(ort::error::status_to_result(status), providers, count) }
-}
-
-/// Takes ownership of the array from GetAvailableProviders on success. On failure
-/// the call transfers no allocation.
-unsafe fn take_provider_names(
-    status: ort::Result<()>,
-    providers: *mut *mut std::ffi::c_char,
-    count: i32,
-) -> Result<Vec<String>> {
-    use ort::ortsys;
-    if let Err(error) = status {
-        // The pinned ORT 1.30 implementation signals an empty build via ORT_FAIL.
-        if providers.is_null()
-            && count == 0
-            && error.code() == ort::ErrorCode::GenericFailure
-            && error.message() == "Invalid build with no providers available"
-        {
-            return Ok(Vec::new());
-        }
-        return Err(error.into());
-    }
-    if providers.is_null() {
-        return Ok(Vec::new());
-    }
-    let names = (|| -> Result<Vec<String>> {
-        let count = usize::try_from(count).context("negative ORT provider count")?;
-        // SAFETY: a successful call supplies count pointers, valid until release below.
-        let entries = unsafe { std::slice::from_raw_parts(providers, count) };
-        entries
-            .iter()
-            .map(|&entry| {
-                ensure!(!entry.is_null(), "null ORT provider name");
-                // SAFETY: each entry points to a NUL-terminated name in the live ORT array.
-                Ok(unsafe { std::ffi::CStr::from_ptr(entry) }
-                    .to_str()?
-                    .to_owned())
-            })
-            .collect()
-    })();
-    // SAFETY: return the original array and count once, including on a name decoding error.
-    ortsys![unsafe ReleaseAvailableProviders(providers, count)?];
-    names
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn linked_runtime_registers_only_the_cpu_provider() -> Result<()> {
-        assert_eq!(available_execution_providers()?, ["CPUExecutionProvider"]);
-        Ok(())
-    }
-
-    #[test]
-    fn empty_provider_response_reaches_roster_validation() -> Result<()> {
-        let none = std::ptr::null_mut();
-        // SAFETY: these simulated calls returned no allocation.
-        unsafe {
-            assert!(take_provider_names(Ok(()), none, 0)?.is_empty());
-            assert!(take_provider_names(Ok(()), none, 1)?.is_empty());
-            let empty = ort::Error::new("Invalid build with no providers available");
-            assert!(take_provider_names(Err(empty), none, 0)?.is_empty());
-            let failed = ort::Error::new("provider enumeration failed");
-            assert!(take_provider_names(Err(failed), none, 0).is_err());
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn airk_owns_the_environment_before_direct_ort_users() -> Result<()> {
-        ensure_runtime_environment()?;
-        // A direct `ort` user afterwards finds AIRK's environment already set.
-        assert!(!ort::init().commit()?);
-        ensure_runtime_environment()?;
-        Ok(())
-    }
     #[test]
     fn raw_tokenization_has_no_processor_and_single_templates_cannot_duplicate_input() -> Result<()>
     {
@@ -712,8 +506,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires explicitly provisioned INT8 assets and native runtime"]
-    fn bundled_int8_is_normalized_bounded_and_batch_independent() -> Result<()> {
+    #[ignore = "requires explicitly provisioned MiniLM assets and native runtime"]
+    fn bundled_minilm_is_normalized_bounded_and_batch_independent() -> Result<()> {
         let _native_owner = crate::native_inference::fixture::NativeCompute::admit()?;
         let root = std::env::var_os("AIRK_BUNDLED_MODEL_DIR")
             .map(std::path::PathBuf::from)
@@ -722,7 +516,8 @@ mod tests {
             });
         for profile in crate::model_catalog::inspect_catalog()?.catalog.profiles {
             let directory = root.join(&profile.id);
-            let model = OnnxModel::open(&directory, &std::fs::read(directory.join("model.json"))?)?;
+            let model =
+                MiniLmModel::open(&directory, &std::fs::read(directory.join("model.json"))?)?;
             let short = "Find the chapter generation pipeline and its retry policy.";
             let long = "long unrelated content ".repeat(1024);
             let expected = model.embed_text(short)?.unwrap();
@@ -839,19 +634,18 @@ mod tests {
             .collect()
     }
 
-    fn test_model() -> Result<OnnxModel> {
+    fn test_model() -> Result<MiniLmModel> {
         let directory = std::path::PathBuf::from(
             std::env::var_os("AIRK_TEST_MODEL_DIR").context("AIRK_TEST_MODEL_DIR is required")?,
         );
-        OnnxModel::open(&directory, &std::fs::read(directory.join("model.json"))?)
+        MiniLmModel::open(&directory, &std::fs::read(directory.join("model.json"))?)
     }
 
     #[test]
-    #[ignore = "requires AIRK_TEST_MODEL_DIR with verified local ONNX assets and native runtime"]
+    #[ignore = "requires AIRK_TEST_MODEL_DIR with verified local MiniLM assets and native runtime"]
     fn pooled_sessions_reproduce_single_session_vectors_bit_for_bit() -> Result<()> {
         let _native_owner = crate::native_inference::fixture::NativeCompute::admit()?;
         let model = test_model()?;
-        assert_eq!(model.pooled_sessions()?, 1, "open creates one session");
         let mut owned = realistic_texts(29, 190);
         owned.push("Find the chapter generation pipeline and its retry policy.".into());
         owned.push("long unrelated content ".repeat(1024));
@@ -869,7 +663,6 @@ mod tests {
         assert_eq!(bits(&fresh_vectors), bits(&reference));
         drop(fresh);
         let budget = crate::embedding_batch::pooled_model_bytes(32) as usize;
-        let mut created = 1;
         for workers in [1, 2, 4, 8, 16, 32, 4] {
             let (pooled, stats) = model.embed_batch_measured(&texts, workers, budget)?;
             assert_eq!(
@@ -879,12 +672,6 @@ mod tests {
             );
             assert_eq!(stats.workers, workers);
             assert_eq!(stats.actual_forwards, texts.len() as u64);
-            created = created.max(workers);
-            assert_eq!(
-                model.pooled_sessions()?,
-                created,
-                "sessions are created lazily and reused"
-            );
         }
         // A subset in another order keeps each text's exact vector.
         let order = [31, 0, 17, 30, 3, 29, 8];
@@ -899,14 +686,12 @@ mod tests {
                     .collect::<Vec<_>>()
             )
         );
-        // Memory admission: 1 GiB admits five sessions and releases the rest.
         let (bounded, stats) = model.embed_batch_measured(&texts, 16, 1 << 30)?;
         assert_eq!(bits(&bounded), bits(&reference));
-        assert_eq!(stats.workers, 5);
-        assert_eq!(model.pooled_sessions()?, 5);
+        assert_eq!(stats.workers, 7);
         assert_eq!(
             model.plan_cache_peak_bytes()?,
-            5 * EXECUTION_RESERVE_BYTES as u64
+            EXECUTION_RESERVE_BYTES as u64
         );
         assert!(
             model
@@ -964,6 +749,64 @@ mod tests {
                 texts.len() as f64 / seconds
             );
         }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires the pinned publisher model cache"]
+    fn minilm_fidelity_against_all_frozen_windows_vectors() -> Result<()> {
+        let _native_owner = crate::native_inference::fixture::NativeCompute::admit()?;
+        let started = std::time::Instant::now();
+        let model = test_model()?;
+        let cold = started.elapsed();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../fixtures/inference-reference/minilm-inputs.json"
+        ))?;
+        let reference = include_bytes!("../../../fixtures/inference-reference/minilm.f32le");
+        assert_eq!(rows.len(), 218);
+        assert_eq!(reference.len(), rows.len() * 384 * 4);
+        let blank = " ".repeat(16_383) + "é";
+        assert!(model.embed_text(&blank)?.is_none());
+        let mut minimum = 1.0;
+        let mut worst = "";
+        let start = std::time::Instant::now();
+        for (row, expected) in rows.iter().zip(reference.as_chunks::<{ 384 * 4 }>().0) {
+            let id = row["id"].as_str().context("missing fixture ID")?;
+            let text = row["text"].as_str().context("missing fixture text")?;
+            let (vector, stats) = model.embed_text_measured(text, 1 << 30)?;
+            let vector = vector.context("nonblank fixture lost its vector")?;
+            assert_eq!(vector.len(), 384, "{id}");
+            let (mut dot, mut norm, mut reference_norm) = (0.0, 0.0, 0.0);
+            for (&actual, bytes) in vector.iter().zip(expected.as_chunks::<4>().0) {
+                let a = f64::from(actual);
+                let b = f64::from(f32::from_le_bytes(*bytes));
+                assert!(a.is_finite() && b.is_finite(), "{id}");
+                dot += a * b;
+                norm += a * a;
+                reference_norm += b * b;
+            }
+            assert!((norm.sqrt() - 1.0).abs() <= 1e-5, "{id} norm {norm}");
+            let cosine = dot / (norm * reference_norm).sqrt();
+            assert!(cosine >= 0.999, "{id} cosine {cosine}");
+            if cosine < minimum {
+                minimum = cosine;
+                worst = id;
+            }
+            if row["kind"] == "width" {
+                let count = text.split_whitespace().count() as u64 + 2;
+                assert_eq!(stats.input_tokens, count, "{id}");
+                assert_eq!(stats.embedded_tokens, count.min(256), "{id}");
+                assert_eq!(stats.truncated_inputs, u64::from(count > 256), "{id}");
+            }
+            if row["kind"] == "byte-boundary" {
+                assert_eq!(stats.truncated_inputs, 1, "{id}");
+            }
+        }
+        eprintln!(
+            "MiniLM rows={} minimum_cosine={minimum:.12} worst={worst} cold_load_s={:.3} texts_per_s={:.3}",
+            rows.len(),
+            cold.as_secs_f64(),
+            rows.len() as f64 / start.elapsed().as_secs_f64()
+        );
         Ok(())
     }
 }

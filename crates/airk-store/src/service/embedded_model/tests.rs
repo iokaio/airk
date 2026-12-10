@@ -24,7 +24,8 @@ fn fixture() -> (ModelObjectSet, Arc<MetadataOnly>) {
         reads: Mutex::new(Vec::new()),
     });
     let set = ModelObjectSet {
-        version: 1,
+        version: 2,
+        engine_id: airk_core::embedding::CANDLE_ENGINE_ID.into(),
         shared: None,
         pipeline_digest: Sha256Digest::from_bytes([3; 32]),
         legacy_identity: Sha256Digest::from_bytes([4; 32]).to_string(),
@@ -37,10 +38,17 @@ fn fixture() -> (ModelObjectSet, Arc<MetadataOnly>) {
                 },
             ),
             (
-                ModelAssetName::ModelOnnx,
+                ModelAssetName::ModelFp16Safetensors,
                 ModelObjectRef {
                     sha256: Sha256Digest::from_bytes([5; 32]),
                     bytes: 200_000_000,
+                },
+            ),
+            (
+                ModelAssetName::ConfigJson,
+                ModelObjectRef {
+                    sha256: Sha256Digest::from_bytes([8; 32]),
+                    bytes: 128,
                 },
             ),
             (
@@ -82,7 +90,7 @@ fn embedded_metadata_keeps_content_identity_but_requires_exact_runtime_and_full_
     changed = plan;
     changed
         .assets
-        .get_mut(&ModelAssetName::ModelOnnx)
+        .get_mut(&ModelAssetName::ModelFp16Safetensors)
         .unwrap()
         .bytes -= 1;
     assert!(!binding.matches(
@@ -105,7 +113,7 @@ fn embedded_metadata_keeps_content_identity_but_requires_exact_runtime_and_full_
 fn metadata_budget_and_actual_digest_are_checked_on_every_read() -> Result<()> {
     let (plan, source) = fixture();
     let binding = EmbeddedModelBinding::new(plan, source.clone())?;
-    assert!(binding.read_asset(ModelAssetName::ModelOnnx, 1024).is_err());
+    assert!(binding.read_asset(ModelAssetName::ModelFp16Safetensors, 1024).is_err());
     assert!(binding.read_asset(ModelAssetName::ModelJson, 1).is_err());
     assert_eq!(
         source.reads.lock().unwrap().len(),
@@ -168,6 +176,7 @@ fn explicit_binding_preserves_installed_custom_models_and_refuses_foreign_owners
     ]);
     let custom = ModelObjectSet {
         version: 1,
+        engine_id: String::new(),
         shared: None,
         pipeline_digest: Sha256Digest::from_bytes([9; 32]),
         legacy_identity: Sha256Digest::from_bytes([10; 32]).to_string(),
