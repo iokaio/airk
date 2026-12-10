@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -26,9 +26,10 @@ NATIVE = json.loads((ROOT / 'fixtures/models/model-policy.json').read_bytes())['
 SMOKE_OBSERVATIONS = json.loads((ROOT / 'fixtures/models/native-smoke-observations.json').read_bytes())
 
 
-# The normal Windows matched pair sealed this exact native observation in
-# airk-build.json (SHA-256 0c65bcbba8cf5df1f06995a552736f9a0d98c5b4d66749baf6f80855f16d5059).
+# Windows airksvc --verify-model-smoke, SHA-256 of the executable from f26af825d:
+# 999950cc70192a471fbcc60acdf1801b44f4baa92b6159cf95f0fd1027e87d07.
 CURRENT_SMOKE = {
+    'execution_providers': ['CPUExecutionProvider'],
     'dimensions': 384, 'engine': 'onnxruntime-cpu/1.30.0',
     'legacy_identity': '0191673c2073983f544cb136e5049f28a1759ed27d94b30a18fbec3c5856fe2b',
     'pipeline_digest': 'f743d218623749f265f4cab713ea8a9e7ffc3cb308fa4e1f616b5fdf83d25ce4',
@@ -60,6 +61,19 @@ class CurrentModelConsumers(unittest.TestCase):
             missing = {k: v for k, v in original.items() if k != field}
             with self.subTest(missing=field), self.assertRaises(ValueError):
                 POLICY.verify_model_smoke(missing)
+
+    def test_smoke_consumers_require_the_exact_cpu_provider_roster(self):
+        builder = load('build-service-runtime')
+        missing = {key: value for key, value in CURRENT_SMOKE.items() if key != 'execution_providers'}
+        for roster in [None, [], ['CPUExecutionProvider', 'OtherExecutionProvider'],
+                       ['CPUExecutionProvider', 'CPUExecutionProvider'], ['OtherExecutionProvider']]:
+            candidate = missing if roster is None else {**missing, 'execution_providers': roster}
+            with self.subTest(roster=roster):
+                with self.assertRaises(ValueError):
+                    POLICY.verify_model_smoke(candidate)
+                with patch.object(builder.subprocess, 'check_output', return_value=json.dumps(candidate)):
+                    with self.assertRaisesRegex(RuntimeError, 'smoke contract differs'):
+                        builder.verify_model_smoke(Path('owned'), 'linux', '1.9.0')
 
     def test_actual_client_consumer_uses_policy_without_changing_probe_or_timeout(self):
         binary = Mock()

@@ -622,6 +622,10 @@ def verify_inference_worker_result(result, version, identity, dimensions):
     assert len(vectors[0]) == dimensions and all(type(value) in (int, float) and math.isfinite(value) for value in vectors[0]), "Invalid inference vector"
 
 
+def verify_model_smoke(report):
+    return runtime_builder().load_script("int8-policy").verify_model_smoke(report)
+
+
 def inference_worker_clean_exit(fixture):
     if fixture.single_image:
         # This probe owns an isolated ServiceLease and loads embedded assets in
@@ -630,11 +634,8 @@ def inference_worker_clean_exit(fixture):
         result = fixture.service_run("--verify-model-smoke", check=False, timeout=120, selector=False)
         assert result.returncode == 0, "Embedded inference probe failed or aborted during exit"
         report = json.loads(result.stdout)
-        specification = importlib.util.spec_from_file_location("client_native_model_policy", Path(__file__).with_name("int8-policy.py"))
-        policy = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(policy)
         try:
-            policy.verify_model_smoke(report)
+            verify_model_smoke(report)
         except ValueError as error:
             raise AssertionError("Approved embedded MiniLM pipeline receipt missing") from error
         assert not fixture.binary.with_name("airk-embed.exe" if os.name == "nt" else "airk-embed").exists()

@@ -410,7 +410,7 @@ def split_files(target, signed=False, version=SPLIT, admin=SPLIT_ADMIN, images=T
                             "static_link_supplement_sha256": None, "static_link_recovery_sha256": None,
                             "verified_inputs_sha256": "8" * 64},
              "static_imports": imports, "airkctl_static_imports": {**imports, "inference_symbols": False},
-             "embedded_model_smoke": {"schema": 1}, "admin_assets": admin}
+             "embedded_model_smoke": {"schema": 1, "execution_providers": ["CPUExecutionProvider"]}, "admin_assets": admin}
     files["airk-runtime.json"] = json.dumps(pair).encode()
     files["airk-build.json"] = json.dumps(build).encode()
     seal_pair_files(files)
@@ -456,7 +456,7 @@ def split_fixture(directory, target, signed=False, version=SPLIT, admin=SPLIT_AD
                "admin_assets": {"inventory_sha256": admin["inventory_sha256"], "bundle_sha256": admin["bundle_sha256"]},
                "i1_protocol": 1, "i2_contract": 1, "bundled_model": {"manifest": "fixture-model.json"},
                "embedded_models": {"schema": 1, "fp32_included": False, "profiles": policy.catalog()["profiles"]},
-               "embedded_model_smoke": {"schema": 1, "profile": "fixture"}, "signed_distribution": signed,
+               "embedded_model_smoke": {"schema": 1, "profile": "fixture", "execution_providers": ["CPUExecutionProvider"]}, "signed_distribution": signed,
                "signing": signing, "qualification": "native service pair candidate; installed acceptance and oldest OS not qualified"}
     save_pair_candidate(directory, files, receipt, executables)
     return files, receipt, executables

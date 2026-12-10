@@ -57,6 +57,7 @@ def verify_model_smoke(report):
     if (type(report.get("schema")) is not int or report["schema"] != 1
             or report.get("source") != "embedded"
             or report.get("engine") != _embedded_cpu_engine()
+            or report.get("execution_providers") != ["CPUExecutionProvider"]
             or type(report.get("dimensions")) is not int or report["dimensions"] != profile["manifest"]["dimensions"]
             or report.get("repeat_equal") is not True
             or any(not isinstance(report.get(field), str) or not re.fullmatch("[0-9a-f]{64}", report[field])

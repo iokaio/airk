@@ -40,9 +40,11 @@ points, ships no provider libraries and registers only `CPUExecutionProvider`.
 The shipped `airksvc --verify-model-smoke` diagnostic calls ORT's
 `GetAvailableProviders` before opening the embedded model. Its schema-1 JSON
 report includes the complete ordered list in `execution_providers`. Success
-requires exactly `["CPUExecutionProvider"]`. A roster mismatch exits with a
-failure and identifies the observed names on stderr. With `AIRK_ERROR_FORMAT=json`,
-the non-retryable error code is `unexpected_execution_providers`.
+requires exactly `["CPUExecutionProvider"]`. On a roster mismatch the process exits nonzero
+and writes a JSON error report to stdout with `code` set to
+`unexpected_execution_providers`, `retryable` set to false and the full rejected
+list in `execution_providers`. An empty list is reported as `[]`. The diagnostic
+also goes to stderr in the selected error format.
 
 On 10 December 2026 the owner approved the 1.9.1 follow-up to make the
 provider bridge refuse before attempting to load a provider library while

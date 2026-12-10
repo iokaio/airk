@@ -166,6 +166,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
         builder = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(builder)
         report = {"schema": 1, "source": "embedded", "engine": "onnxruntime-cpu/1.30.0", "dimensions": 384,
+                  "execution_providers": ["CPUExecutionProvider"],
                   "repeat_equal": True, "profile": "minilm-l6-v2-fp16-v1", "legacy_identity": "a" * 64, "pipeline_digest": "b" * 64}
         for field, value in ((None, None), ("schema", True), ("source", "directory"), ("engine", "onnxruntime-cpu/1.22.1"),
                              ("dimensions", 383), ("repeat_equal", 1), ("profile", "fp32"), ("profile", "minilm-l6-v2-u8-v1"), ("pipeline_digest", "incomplete")):

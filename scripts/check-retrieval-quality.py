@@ -847,7 +847,8 @@ def main():
             # service-image smoke names the selected profile, as package-native.py reads it.
             smoke = json.loads(subprocess.check_output(
                 [str(binary), "--verify-model-smoke"], text=True, encoding="utf-8", timeout=120))
-            selected = [p for p in provisioner.CATALOG["profiles"] if p["id"] == smoke.get("profile")]
+            selected_profile = clients.verify_model_smoke(smoke)["profile"]
+            selected = [p for p in provisioner.CATALOG["profiles"] if p["id"] == selected_profile]
             runtime_manifest = selected[0]["manifest"] if len(selected) == 1 else None
         else:
             runtime_manifest = json.loads(subprocess.check_output(

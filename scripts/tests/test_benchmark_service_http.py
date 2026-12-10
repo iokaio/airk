@@ -655,7 +655,7 @@ class SemanticLoadContracts(unittest.TestCase):
             native_policy = json.loads((Path(__file__).resolve().parents[2] / 'fixtures/models/model-policy.json').read_bytes())
             profile = native_policy['catalog']['profiles'][0]
             smoke = {"schema":1,"source":"embedded","engine":"onnxruntime-cpu/1.30.0","dimensions":profile['manifest']['dimensions'],
-                     "repeat_equal":True,"profile":profile['id'],"pipeline_digest":self.pipeline,"legacy_identity":"ef"*32}
+                     "execution_providers":["CPUExecutionProvider"], "repeat_equal":True,"profile":profile['id'],"pipeline_digest":self.pipeline,"legacy_identity":"ef"*32}
             (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":smoke}))
             self.assertEqual(SERVICE.semantic_pipeline(root),self.pipeline)
             for key, value in (("source","ambient"),("engine","historical-unapproved-engine"),("profile","foreign"),("pipeline_digest","invalid"),("repeat_equal",False)):

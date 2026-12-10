@@ -139,9 +139,7 @@ def main():
                 if not args.model_dir:
                     assert_embedded_default_not_extracted(fixture.control)
                     smoke = json.loads((fixture.runtime / "airk-build.json").read_bytes())["embedded_model_smoke"]
-                    assert smoke["source"] == "embedded" and smoke["repeat_equal"] is True
-                    expected_pipeline = smoke["pipeline_digest"]
-                    assert len(expected_pipeline) == 64 and all(char in "0123456789abcdef" for char in expected_pipeline)
+                    expected_pipeline = clients.verify_model_smoke(smoke)["pipeline_digest"]
                     assert clients.semantic_readiness(initial)["pipeline_digest"] == expected_pipeline
             for mode in (None, "vector", "hybrid"):
                 found = tool("airk_search", {"query": "Recover account access after forgetting a login secret", "limit": 1, **({"mode": mode} if mode else {})})

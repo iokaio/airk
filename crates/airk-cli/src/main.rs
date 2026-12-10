@@ -141,28 +141,54 @@ fn on_cli_stack<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) ->
 }
 
 fn main() -> std::process::ExitCode {
-    match run_cli() {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{}", error_line(&error));
-            std::process::ExitCode::FAILURE
-        }
-    }
+    finish_cli(run_cli(), &CliIo::process())
 }
-/// The final diagnostic line of a failed command (`AIRK_ERROR_FORMAT=json`
-/// selects the typed body). Shared by the process and `service session`.
-fn error_line(error: &anyhow::Error) -> String {
+
+fn finish_cli(result: Result<()>, io: &CliIo) -> std::process::ExitCode {
+    let Err(error) = result else {
+        return std::process::ExitCode::SUCCESS;
+    };
+    let message = format!("{error:#}");
+    let mut diagnostic = json!({"airk_error":1,"code":"operation_failed","retryable":false,
+        "message":message.chars().take(4096).collect::<String>()});
+    if let Some(refusal) =
+        error.downcast_ref::<airk_cli::bundled_assets::UnexpectedExecutionProviders>()
+    {
+        diagnostic["code"] = json!("unexpected_execution_providers");
+        diagnostic["execution_providers"] = json!(refusal.execution_providers);
+        io.line(&diagnostic);
+    }
     if std::env::var("AIRK_ERROR_FORMAT").as_deref() == Ok("json") {
-        let code = if error.is::<airk_cli::bundled_assets::UnexpectedExecutionProviders>() {
-            "unexpected_execution_providers"
-        } else {
-            "operation_failed"
-        };
-        json!({"airk_error":1,"code":code,"retryable":false,"message":format!("{error:#}").chars().take(4096).collect::<String>()}).to_string()
+        io.error_line(diagnostic);
     } else {
-        format!("Error: {error:#}")
+        io.error_line(format!("Error: {message}"));
     }
+    std::process::ExitCode::FAILURE
 }
+
+#[cfg(test)]
+#[test]
+fn model_smoke_refusal_emits_roster_and_exits_nonzero() -> Result<()> {
+    for expected in [
+        vec![],
+        vec!["CPUExecutionProvider", "OtherExecutionProvider"],
+    ] {
+        let refusal = airk_cli::bundled_assets::UnexpectedExecutionProviders {
+            execution_providers: expected.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let io = CliIo::captured(None, 4096, 4096);
+        assert_eq!(
+            finish_cli(Err(refusal.into()), &io),
+            std::process::ExitCode::FAILURE
+        );
+        let report: serde_json::Value = serde_json::from_slice(&io.finish().stdout)?;
+        assert_eq!(report["code"], "unexpected_execution_providers");
+        assert_eq!(report["execution_providers"], json!(expected));
+        assert_eq!(report["retryable"], false);
+    }
+    Ok(())
+}
+
 fn run_cli() -> Result<()> {
     #[cfg(feature = "local-inference")]
     if std::env::args_os().nth(1).as_deref()

@@ -566,15 +566,38 @@ pub fn available_execution_providers() -> Result<Vec<String>> {
     use ort::ortsys;
     let mut providers = std::ptr::null_mut();
     let mut count = 0;
-    // SAFETY: both out parameters are writable. ORT owns the returned strings and array.
-    ortsys![unsafe GetAvailableProviders(&mut providers, &mut count)?];
+    // SAFETY: both out parameters are writable. ORT returns a status or a provider array.
+    let status = ortsys![unsafe GetAvailableProviders(&mut providers, &mut count)];
+    // SAFETY: both the status and any returned allocation come from this ORT call.
+    unsafe { take_provider_names(ort::error::status_to_result(status), providers, count) }
+}
+
+/// Takes ownership of the array from GetAvailableProviders on success. On failure
+/// the call transfers no allocation.
+unsafe fn take_provider_names(
+    status: ort::Result<()>,
+    providers: *mut *mut std::ffi::c_char,
+    count: i32,
+) -> Result<Vec<String>> {
+    use ort::ortsys;
+    if let Err(error) = status {
+        // The pinned ORT 1.30 implementation signals an empty build via ORT_FAIL.
+        if providers.is_null()
+            && count == 0
+            && error.code() == ort::ErrorCode::GenericFailure
+            && error.message() == "Invalid build with no providers available"
+        {
+            return Ok(Vec::new());
+        }
+        return Err(error.into());
+    }
+    if providers.is_null() {
+        return Ok(Vec::new());
+    }
     let names = (|| -> Result<Vec<String>> {
-        ensure!(
-            !providers.is_null() && count > 0,
-            "invalid ORT provider list"
-        );
+        let count = usize::try_from(count).context("negative ORT provider count")?;
         // SAFETY: a successful call supplies count pointers, valid until release below.
-        let entries = unsafe { std::slice::from_raw_parts(providers, count as usize) };
+        let entries = unsafe { std::slice::from_raw_parts(providers, count) };
         entries
             .iter()
             .map(|&entry| {
@@ -598,6 +621,21 @@ mod tests {
     #[test]
     fn linked_runtime_registers_only_the_cpu_provider() -> Result<()> {
         assert_eq!(available_execution_providers()?, ["CPUExecutionProvider"]);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_provider_response_reaches_roster_validation() -> Result<()> {
+        let none = std::ptr::null_mut();
+        // SAFETY: these simulated calls returned no allocation.
+        unsafe {
+            assert!(take_provider_names(Ok(()), none, 0)?.is_empty());
+            assert!(take_provider_names(Ok(()), none, 1)?.is_empty());
+            let empty = ort::Error::new("Invalid build with no providers available");
+            assert!(take_provider_names(Err(empty), none, 0)?.is_empty());
+            let failed = ort::Error::new("provider enumeration failed");
+            assert!(take_provider_names(Err(failed), none, 0).is_err());
+        }
         Ok(())
     }
 

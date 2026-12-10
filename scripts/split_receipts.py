@@ -289,6 +289,12 @@ def _imports(document, key, flags):
         _equal(report, flag, key, False)
 
 
+def _smoke_providers(smoke):
+    if "execution_providers" not in smoke:
+        raise ReceiptError("missing_field", "embedded_model_smoke/execution_providers")
+    _equal(smoke, "execution_providers", "embedded_model_smoke", ["CPUExecutionProvider"])
+
+
 def validate_build_receipt(document):
     """`airk-build.json` schema 2: schema 1 plus the admin bundle block and an airkctl import report."""
     _schema(document, BUILD_RECEIPT)
@@ -314,6 +320,7 @@ def validate_build_receipt(document):
     if "schema" not in smoke:
         raise ReceiptError("missing_field", "embedded_model_smoke/schema")
     _equal(smoke, "schema", "embedded_model_smoke", 1)
+    _smoke_providers(smoke)
     admin = _fields(document["admin_assets"], "admin_assets", ("bundle_sha256", "inventory_sha256", "node", "npm", "locks"))
     _sha(admin, "bundle_sha256", "admin_assets")
     _sha(admin, "inventory_sha256", "admin_assets")
@@ -386,6 +393,7 @@ def validate_native_candidate(document):
         _object(document[key], key)
     if document["embedded_model_smoke"].get("schema") != 1:
         raise ReceiptError("value_invalid", "embedded_model_smoke/schema")
+    _smoke_providers(document["embedded_model_smoke"])
     _distinct_images(document)
     os_name = platform_of(target)[0]
     _pair_payload(document, payload, os_name)

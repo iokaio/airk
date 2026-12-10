@@ -2,14 +2,16 @@
 //! Explicit offline extraction of verified embedded model assets.
 /// The linked runtime's available provider roster violates the shipped model contract.
 #[derive(Debug)]
-pub struct UnexpectedExecutionProviders(Vec<String>);
+pub struct UnexpectedExecutionProviders {
+    pub execution_providers: Vec<String>,
+}
 
 impl std::fmt::Display for UnexpectedExecutionProviders {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "expected only CPUExecutionProvider, linked ONNX Runtime reported {:?}",
-            self.0
+            self.execution_providers
         )
     }
 }
@@ -23,7 +25,9 @@ fn verify_execution_providers(
     if providers == ["CPUExecutionProvider"] {
         Ok(providers)
     } else {
-        Err(UnexpectedExecutionProviders(providers))
+        Err(UnexpectedExecutionProviders {
+            execution_providers: providers,
+        })
     }
 }
 
@@ -334,9 +338,8 @@ mod tests {
             vec![],
         ] {
             let providers: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-            let UnexpectedExecutionProviders(reported) =
-                verify_execution_providers(providers).unwrap_err();
-            assert_eq!(reported, names);
+            let refusal = verify_execution_providers(providers).unwrap_err();
+            assert_eq!(refusal.execution_providers, names);
         }
     }
 }

@@ -97,7 +97,9 @@ The current runtime builder executes the actual main image with
 for an external ORT dependency. The model smoke runs fixed text twice with an
 isolated actual service lease and requires 384 finite, repeat-identical values.
 Its JSON report includes the linked runtime’s `execution_providers` list. AIRK 1.9
-requires exactly `["CPUExecutionProvider"]` and fails the smoke check on a mismatch.
+requires exactly `["CPUExecutionProvider"]`. A mismatch exits nonzero and writes
+a JSON report to stdout with `code` set to `unexpected_execution_providers` and
+the rejected list in `execution_providers`.
 Schema-2 packages contain the main executable plus required metadata and notices;
 use the complete verified runtime/VSIX for installation and upgrades.
 

@@ -28,7 +28,7 @@
   },
   "static_imports": {"schema": 1, "command": ["dumpbin", "/NOLOGO", "/DEPENDENTS", "airksvc.exe"], "stdout": "Image has the following dependencies:\n    KERNEL32.dll\n", "external_onnxruntime_imports": false},
   "airkctl_static_imports": {"schema": 1, "command": ["dumpbin", "/NOLOGO", "/DEPENDENTS", "airk.exe"], "stdout": "Image has the following dependencies:\n    KERNEL32.dll\n", "external_onnxruntime_imports": false, "inference_symbols": false},
-  "embedded_model_smoke": {"schema": 1, "source": "embedded", "engine": "onnxruntime-cpu/1.22.1", "dimensions": 384, "repeat_equal": true},
+  "embedded_model_smoke": {"schema": 1, "source": "embedded", "execution_providers": ["CPUExecutionProvider"], "engine": "onnxruntime-cpu/1.22.1", "dimensions": 384, "repeat_equal": true},
   "admin_assets": {
    "bundle_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
    "inventory_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
@@ -41,6 +41,11 @@
   }
  },
  "cases": [
+  {"name": "missing provider roster", "delete": [["embedded_model_smoke", "execution_providers"]], "expect": "missing_field"},
+  {"name": "empty provider roster", "set": [[["embedded_model_smoke", "execution_providers"], []]], "expect": "value_invalid"},
+  {"name": "mixed provider roster", "set": [[["embedded_model_smoke", "execution_providers"], ["CPUExecutionProvider", "OtherExecutionProvider"]]], "expect": "value_invalid"},
+  {"name": "duplicate provider", "set": [[["embedded_model_smoke", "execution_providers"], ["CPUExecutionProvider", "CPUExecutionProvider"]]], "expect": "value_invalid"},
+  {"name": "other provider only", "set": [[["embedded_model_smoke", "execution_providers"], ["OtherExecutionProvider"]]], "expect": "value_invalid"},
   {"name": "valid release receipt", "expect": "ok"},
   {"name": "valid debug receipt", "set": [[["profile"], "debug"]], "expect": "ok"},
   {"name": "valid local release receipt", "set": [[["profile"], "release-local"]], "expect": "ok"},

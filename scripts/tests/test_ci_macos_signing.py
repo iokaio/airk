@@ -165,7 +165,7 @@ class HostedSigningContracts(unittest.TestCase):
                 files = {"AIRK.app/Contents/MacOS/airk":hashlib.sha256(main.read_bytes()).hexdigest()}
                 builder = SimpleNamespace(single_image_version=Mock(return_value=True), source_identity=Mock(return_value="input seal"),
                     verify_model_smoke=Mock(side_effect=RuntimeError("model refused") if failure == "model" else None,
-                                            return_value={"source":"embedded","pipeline_digest":"a" * 64}))
+                                            return_value={"source":"embedded","pipeline_digest":"a" * 64,"execution_providers":["CPUExecutionProvider"]}))
                 package = SimpleNamespace(bounded_json=Mock(return_value={"schema":2,"version":"1.8.14"}),
                     runtime_builder=Mock(return_value=builder), validate_runtime=Mock(return_value=(files,tuple(files))),
                     sha256=Mock(return_value="b" * 64), inventory=Mock(return_value={} if failure == "payload" else files))
@@ -225,7 +225,7 @@ class HostedSigningContracts(unittest.TestCase):
             (runtime / name).write_bytes(b"inert signed split image " + name.encode())
         files = {name: hashlib.sha256((runtime / name).read_bytes()).hexdigest() for name in names}
         builder = SimpleNamespace(single_image_version=Mock(return_value=True), source_identity=Mock(return_value="input seal"),
-                                  verify_model_smoke=Mock(return_value={"source": "embedded", "pipeline_digest": "a" * 64}))
+                                  verify_model_smoke=Mock(return_value={"source": "embedded", "pipeline_digest": "a" * 64, "execution_providers": ["CPUExecutionProvider"]}))
         package = SimpleNamespace(bounded_json=Mock(return_value={"schema": schema, "version": version}),
                                   runtime_builder=Mock(return_value=builder), validate_runtime=Mock(return_value=(files, names)),
                                   sha256=Mock(return_value="b" * 64), inventory=Mock(return_value=files))

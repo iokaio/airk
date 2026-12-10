@@ -332,7 +332,7 @@ def split_runtime(root, target, source, version=SPLIT_VERSION, admin=ADMIN_BLOCK
                             "static_link_supplement_sha256": None, "static_link_recovery_sha256": None,
                             "verified_inputs_sha256": "8" * 64},
              "static_imports": imports, "airkctl_static_imports": {**imports, "inference_symbols": False},
-             "embedded_model_smoke": {"schema": 1}, "admin_assets": admin}
+             "embedded_model_smoke": {"schema": 1, "execution_providers": ["CPUExecutionProvider"]}, "admin_assets": admin}
     seal_split(root, pair, build)
     return pair, build
 
@@ -490,14 +490,15 @@ class SplitPairContracts(unittest.TestCase):
                       "install_manifest_sha256": files["airk-install.json"], "payload": files,
                       "bundled_model": {"manifest": "fixture.json"}, "embedded_models": {}, "signed_distribution": False,
                       "signing": None}
-            receipt = package.split_candidate(common, files, executables, root, {"schema": 1, "profile": "fixture"})
+            smoke = {"schema": 1, "profile": "fixture", "execution_providers": ["CPUExecutionProvider"]}
+            receipt = package.split_candidate(common, files, executables, root, smoke)
             self.assertEqual(receipt["schema"], "airk-native-candidate/3")
             self.assertNotIn("vsix_target", receipt)
             self.assertEqual((receipt["airk_sha256"], receipt["airkctl_sha256"]), (files["airksvc.exe"], files["airk.exe"]))
             self.assertEqual(receipt["admin_assets"], {"inventory_sha256": "3" * 64, "bundle_sha256": "4" * 64})
             self.assertEqual((receipt["i1_protocol"], receipt["i2_contract"]), (1, 1))
             with self.assertRaises(ValueError):
-                package.split_candidate({**common, "archive": "airk-other.zip"}, files, executables, root, {"schema": 1})
+                package.split_candidate({**common, "archive": "airk-other.zip"}, files, executables, root, smoke)
 
 
 class LocalSigningAdmission(unittest.TestCase):

@@ -349,20 +349,13 @@ def verify_cli_imports(executable, operating_system):
 
 
 def verify_model_smoke(staging, operating_system, version):
-    static_owner = load_script("provision-static-onnx-runtime")
-    static_owner.validate_lock()
-    expected_engine = "onnxruntime-cpu/" + static_owner.VERSION
     executable = service_executable(operating_system, version)
     report = json.loads(subprocess.check_output([str(staging / executable), "--verify-model-smoke"],
                                               text=True, encoding="utf-8", timeout=120))
-    if (type(report.get("schema")) is not int or report["schema"] != 1 or report.get("source") != "embedded"
-            or report.get("engine") != expected_engine or report.get("dimensions") != 384
-            or report.get("repeat_equal") is not True
-            or report.get("profile") not in load_script("int8-policy").APPROVED
-            or not isinstance(report.get("legacy_identity"), str) or not re.fullmatch(r"[0-9a-f]{64}", report["legacy_identity"])
-            or not isinstance(report.get("pipeline_digest"), str) or not re.fullmatch(r"[0-9a-f]{64}", report["pipeline_digest"])):
-        raise RuntimeError("Single-image embedded inference smoke contract differs")
-    return report
+    try:
+        return load_script("int8-policy").verify_model_smoke(report)
+    except ValueError as error:
+        raise RuntimeError("Single-image embedded inference smoke contract differs") from error
 
 
 def digest(path):

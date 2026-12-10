@@ -34,12 +34,17 @@
   "i2_contract": 1,
   "bundled_model": {"manifest": "fixture-model.json"},
   "embedded_models": {"profiles": []},
-  "embedded_model_smoke": {"schema": 1, "source": "embedded"},
+  "embedded_model_smoke": {"schema": 1, "source": "embedded", "execution_providers": ["CPUExecutionProvider"]},
   "signed_distribution": false,
   "signing": null,
   "qualification": "native service pair candidate; installed acceptance and oldest OS not qualified"
  },
  "cases": [
+  {"name": "missing provider roster", "delete": [["embedded_model_smoke", "execution_providers"]], "expect": "missing_field"},
+  {"name": "empty provider roster", "set": [[["embedded_model_smoke", "execution_providers"], []]], "expect": "value_invalid"},
+  {"name": "mixed provider roster", "set": [[["embedded_model_smoke", "execution_providers"], ["CPUExecutionProvider", "OtherExecutionProvider"]]], "expect": "value_invalid"},
+  {"name": "duplicate provider", "set": [[["embedded_model_smoke", "execution_providers"], ["CPUExecutionProvider", "CPUExecutionProvider"]]], "expect": "value_invalid"},
+  {"name": "other provider only", "set": [[["embedded_model_smoke", "execution_providers"], ["OtherExecutionProvider"]]], "expect": "value_invalid"},
   {"name": "valid unsigned Windows candidate", "expect": "ok"},
   {"name": "valid macOS candidate with bundle names", "set": [[["target"], "aarch64-apple-darwin"], [["archive"], "airk-1.9.0-aarch64-apple-darwin.zip"], [["payload"], {"AIRK.app/Contents/MacOS/airksvc": "1111111111111111111111111111111111111111111111111111111111111111", "AIRK.app/Contents/MacOS/airk": "2222222222222222222222222222222222222222222222222222222222222222", "AIRK.app/Contents/Info.plist": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "airk-runtime.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "airk-build.json": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "airk-install.json": "9999999999999999999999999999999999999999999999999999999999999999"}]], "expect": "ok"},
   {"name": "valid candidate signed by the hosted pair path", "set": [[["signed_distribution"], true], [["signing"], {"schema": "airk-service-pair-signing/1", "target": "x86_64-pc-windows-msvc", "commit": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "cargo_lock_sha256": "6666666666666666666666666666666666666666666666666666666666666666", "install_manifest_sha256": "9999999999999999999999999999999999999999999999999999999999999999"}]], "expect": "ok"},
