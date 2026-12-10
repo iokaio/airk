@@ -1,300 +1,160 @@
-# Integrated installed test suite
+# Installed AIRK 1.9 qualification
 
-This suite tests a real AIRK installation on a real workstation. It complements the native and Edge suites, which run against private, disposable fixtures. Those fixtures use the portable archive layout, so they missed several faults that only a real installation shows. The 1.8.216 field test on a second Windows machine found:
+Run the release gate on the signed candidate named by the coordinator, in a disposable installation owned by the logged-in human. Preserve the previous candidate, its installation receipt and its searchable fixture for the in-place upgrade. Use isolated browser and VS Code profiles. The coordinator and owner decide visual fidelity from the paired captures.
 
-- a setup completion dialog that ran off the screen;
-- `airk help` refusing to run outside an indexed folder;
-- `airk read` refusing to run even inside one;
-- index setup reporting `outcome unknown` instead of its real reason;
-- the installed service reporting its own build as unverified.
+**Qualification status.** This is the inventory and implementation plan at source revision `618cb98e1`. The numbered case identifiers below are stable receipt selectors. Entries marked **NEW** describe required work. Entries marked **REWRITE** identify an existing test whose evidence needs to change. Neither label represents an installed result. The coordinator supplies the integration revision and identifies the disposable candidate before execution. The current Windows wrappers still default to the user’s AIRK path, and the keep-data wrapper requires displacement of the working install. Wait for fixture binding in the rewritten entry points before running them.
 
-## Scope and authorization
+<a id="11-release-gate-for-190"></a>
 
-On 5 December 2026 the user authorized installing the signed **1.8.217** Windows installer on the coordinator workstation, then running this suite against that installation.
+## Gate coverage
 
-- **Clean break.** The installer replaces the 1.8.213 installation already there. Its indexes, records and settings do not carry over. This is a scoped exception to the rule that agents never touch the user's installed AIRK, and it covers this suite only.
-- **Real index.** The suite indexes `D:\code\github\munarium`, a real repository: about 12,800 files and 441 MB, excluding `.git` and build outputs. AIRK only reads it, and no test writes to it.
-- **Identity.** Every step runs as the verified human account `TYAI\tdotn`. Agents follow the [AGENTS.md](../../../AGENTS.md) execution-identity rules. No paid model calls are made.
-- **Agent routing.** Before installation, the suite checks that the agents' own AIRK MCP connection does not route their work through the new service. `.mcp.json` names `https://127.0.0.1:61021/mcp`.
-
-Each test records:
-
-- the exact command;
-- its exit code;
-- the elapsed time;
-- the relevant output.
-
-Each result is PASS, FAIL or SKIPPED with a reason. Failures are not retried with unchanged inputs. Receipts go under the ignored `temp/integrated-suite/` folder. A summary goes in the [Workbench ledger](../../campaigns/workbench-v2/ledger.md).
-
-## 1. Installation
-
-| # | Test | Pass condition |
+| Requirement | Cases and surfaces | Evidence required for a verdict |
 | --- | --- | --- |
-| 1.1 | Record the starting state: the 1.8.213 version, whether its service is running, every `airk` on PATH, and the free space on C: and D:. | Recorded. |
-| 1.2 | Check the installer: Authenticode signature (Ioka LLC), SHA-256 against the build receipt, and size. | Signature valid and digest matches. |
-| 1.3 | Run the installer interactively at the current display scaling. Repeat the completion dialog check at 150% and 175% scaling if leftovers are reported. | Setup completes. Any leftover notice fits on screen, its OK button is reachable, and the full report path is named. |
-| 1.4 | Open a new terminal and run `where.exe airk`, `airk --version`, `airk version`. | One `airk` on PATH, in `AIRK Service\program\bin`. Version 1.8.217. The stale editor-qualification `airk.cmd` entry is no longer first on PATH. |
-| 1.5 | `airk service status`, `airk service health`, `airk service inventory`. | Running. Health reports a **verified build** (`build_error` absent). All locations are listed. |
-| 1.6 | `airk scoring status`. | gte at the pinned revision, verified, CPU route, search and screen context on. |
-| 1.7 | Check startup registration and the service process tree. | One `airksvc` running as `tdotn`. No old 1.8.213 process or login entry remains. |
+| 1. Install | 1.1–1.7, 9.1–9.4, 15.1–15.10 | Signed installer and correct portable ZIP digest, native setup receipt, installed pair and version, verified service, and a successful indexed read on both installation paths. |
+| <a id="10-in-place-upgrade"></a>2. Upgrade | 10.1–10.3, **NEW** 10.4 WAL and 10.5 program census | A pre-WAL registry and searchable index before upgrade. The service converts the registry once. The database and both live sidecars have the human SID. Reopening preserves WAL, install identity, catalog, publication and ordered results. Compare every program file with its independent package inventory, and reject extra files or empty directories. |
+| 3. CPU inference | 1.6, 4.6, **NEW** 1.8–1.10 | Enumerate exactly `CPUExecutionProvider` from the installed runtime. Capture loaded modules from the verified live service while serving an inference workload. Run the packaged gte panel against the independent INT8 logit and expected order. Run the packaged MiniLM smoke check for 384 finite, repeatable dimensions. |
+| 4. Admin web | 5.1–5.10, **NEW** 5.11 jobs/policy and 5.12 project shell | Observe setup, readiness, owner-specific duplicate refusal and retirement. Exercise the Service review and confirmation controls and observe automatic refresh. Inspect Jobs, Logs, Records, policy settings and the Indexes link from the project pages on a desktop viewport. |
+| 5. Workbench web and console | 6.1–6.11, **NEW** 6.12 set change and refresh | Drive both interfaces through Search, evidence, citation, explicit recipe save/reopen, outgoing preview and attachment inspection. Read Records across two distinct members. Exercise set-only scope and change the catalog after review. Check the stale refusal, refresh and subsequent read against the actual members. |
+| 6. Live agent turns | 6A.1–6A.8 | Select every locally signed-in Claude Code, Codex, Copilot, Grok and Antigravity adapter. Qualify Read-only, Ask before editing and Full access wherever supported. One subscription payout turn per supported agent/mode. Reuse its recording for cited answers, AIRK tool events, Stop/settlement, reopen and the mode-specific workspace and permission evidence. |
+| 7. VS Code | 12.1–12.8, 13.1–13.12, **NEW** 13.13–13.16 | Inspect the installed VSIX contribution rosters. Click the activity-bar entry to open the main Workbench. Exercise Workbench, Management v2 and Workbench Help, live appearance propagation, reviewed lifecycle on one open Management panel, two windows on one index, applied scope, display names and opening citations. |
+| 8. Concurrent reads | **NEW** 4.9 | Overlap bounded search and Records reads, index setup, retirement and maintenance in the disposable service. Prove overlap from observed events. Retain each client outcome and the native raw service export for that interval. Require nonzero reads of both classes and zero qualifying read failures. |
+| <a id="portable-record-transfer-automated"></a>9. Records | 6.10, 6.11, 13.11, 13.12, **NEW** 6.13–6.15 | A v3 round trip with sender and citations intact, an import-store/4 marker, typed rejection of older private archives, and immediate retirement after a transfer and record removal in the same service instance. |
+| 10. Fixes and exit records | 12.8, **NEW** 6A.9 trail guidance and 8.5–8.6 exit records | A benign guidance URL survives and credential canaries disappear from the retained trail. The owned PATH shim is removed and a foreign file survives byte for byte. Observe a clean stop and a separately verified-PID forced stop, then compare the exit observation across each shipping surface that displays it. |
+| 11. UI fidelity | **NEW** V.1–V.5 | Capture Workbench, Management, Help, Admin and browser project pages in each applicable appearance. Pair each candidate capture with its approved design, including images2 role boards. List differences in content, placement, controls, typography and appearance for coordinator and owner review. |
+| 12. Release images | S.1–S.4 | Four release PNGs of fictional Admin, browser Workbench, editor Workbench and console, respectively. Each passes the visible-text privacy guard. Retain capture hashes, guard outcomes and fixture teardown evidence in the private report. |
 
-## 2. CLI without a project
+### Verdicts and evidence
 
-Run these from a folder that is not indexed, such as `D:\`.
+A case passes when its action runs once and its required observations arrive within the operation's original deadline. Wait for a process exit, response, scoped publication, rendered state, recorded activity or file event. Keep the step label, timeout, actual elapsed time and native refusal code. A timeout, changed identity, hidden native refusal, unconfirmed cleanup, missing receipt or zero selected required cases fails the gate. Preserve partial evidence. A product failure, a harness failure and a missing input have distinct verdicts. A signed-out or unsupported agent/mode needs its native capability or authentication evidence. A signed-in supported row must complete.
 
-| # | Test | Pass condition |
+UI capture produces a **REVIEW REQUIRED** verdict until the coordinator and owner review the differences. A successful harness test, mockup reconstruction or dry plan cannot supply installed observations. Release screenshot readiness also requires the privacy verdict on the pixels' visible content and controls.
+
+## Case inventory
+
+**KEEP** preserves the case and its assertions. **REWRITE** preserves its intent and names the change needed for 1.9. **REMOVE** names a retired check and the reason. Each selector within a range belongs to the listed disposition unless separately identified. The [installed suite sources](../../../scripts/integrated-suite) own the executable steps.
+
+| Selector | Disposition | Actions, probes and fixtures |
 | --- | --- | --- |
-| 2.1 | `airk help` and `airk help <topic>` for two topics. | The topic list and guides appear. No project is required. |
-| 2.2 | `airk library list`, `airk projects`, `airk settings show`. | Empty or default results, exit 0. |
-| 2.3 | Run `airk admin url`. In the operator-only check, also run `airk open --page overview`. | The bookmark prints. The operator verifies that `airk open` opens a signed-in Admin session. |
-| 2.4 | A read command such as `airk read` or `airk find` outside any index. | A clear typed refusal that names the reason. No crash. |
+| 1.1 | REWRITE | Record predecessor version, resolved PATH, service identity, routing and physical free bytes in the disposable slot. |
+| 1.2–1.3 | REWRITE | Check reviewed SHA-256, size and signer. Run signed setup in the isolated slot, inspect the setup receipt, completion dialog at desktop scaling and any leftovers report. |
+| 1.4–1.5, 1.7 | KEEP | Resolve CLI, compare both version forms and installed pair, service status, verified health and five locations. Inspect process tree, login registration, owner and prior image absence. |
+| 1.6 | REWRITE | Check the pinned gte revision, verification, CPU route and search/context settings. Cases 1.8–1.10 add runtime proof. |
+| 2.1–2.4 | KEEP | In an unindexed directory read Help and two guides, library, projects, settings, Admin bookmark and a scoped read refusal. Open the authenticated page only in the private browser. |
+| 3.1–3.5 | KEEP | Draft/apply index setup against the read-only source, reject a duplicate, observe first lexical and full semantic readiness, progress, file counts and sizes. Inspect source, Markdown and omitted PNG, then pause/resume the separate watched scratch copy. |
+| 4.1–4.5 | KEEP | Query controls cover exact identifier, behaviour, config, Markdown and lexical miss. Check class/function/dotted symbol, references, relations, indexed lines, document, outline, imports, facts and code facts. Compare text and JSON. Check lexical, vector and hybrid route disclosures. |
+| 4.6–4.8 | KEEP | Compare before/after CPU scoring order with original positions. Create a second index and reviewed set, compare member publications, then compare full CLI/I3/MCP results and retire the fixture set. |
+| 5.1–5.4 | KEEP | Compare Overview, Service, Storage, Logs and Recovery with CLI. Browse library and detail, cancel a setup draft, create/search/retire the owned fixture, prove duplicate-name and occupied-storage refusals, open a search citation. |
+| 5.5 | REWRITE | Verify CPU model status, settings, switching and restoration through the current controls. |
+| 5.6–5.7 | KEEP | Filter two Help topics. Open Records, Usage and Agents and compare the relevant visible data to independent CLI reads. |
+| 5.8 | REWRITE | Exercise Stop and Restart review/confirmation and the documented Start route. Observe disconnect, status refresh, renewed sign-in and replacement instance. Record which surface performed each action. |
+| 5.9–5.10 | KEEP | Refuse unauthenticated and consumed entry URLs. Compare the complete original native body for identical read requests across I1, I3 and MCP. |
+| 6.1–6.5 | REWRITE | Run the console at 80 and 120 columns in light and dark. Check search, citation, note and saved search reopening, all four role previews, selected attachment bytes and no child before Send. Extend console to the same read and preview journeys. |
+| 6.6 | REWRITE | Use two distinguishable members. Compare whole-set and selected-member results, displayed scope and native selection. |
+| 6.7–6.8 | KEEP | Probe all client statuses without starting an agent. Interrupt an in-flight search on the private service and check the retry state, original diagnostic and recovered result. |
+| 6.9 | REWRITE | Capture Search, Records and Compose in desktop appearances. |
+| 6.10–6.11 | KEEP | Browse titles across two indexes, compare class/retention filters, page to the terminal cursor, inspect withheld fields, review and download a mixed-index note and verify narrowing. |
+| 6A.1–6A.2 | REWRITE | Use a fictional payout question once per supported mode. Bind packet and process tree to the adapter, validate the answer against both rejection rules, reopen the retained AIRK tool events, provenance, refusal and continuation. |
+| 6A.3 and 6A.3-edit | REWRITE | Exercise edit refusal, permission denial and an allowed edit in their supported modes. Compare before/after fixture files and the decision 88 “Changed during this turn” rows. Restore only the fixture. |
+| 6A.4–6A.5 | KEEP | Request Stop on a live turn, witness cancellation and descendant exit. Retain the managed-child roster, cap and refusal controls where supported. Record any already-approved client limitation precisely. |
+| 6A.6–6A.8 | REWRITE | Reopen the actual recording at both console widths/themes and in web, including citations and permissions. Preserve the separate deterministic edit-permission and trust-startup controls. A fixture-client run never supplies a live-agent verdict. |
+| 7.1–7.5 | REWRITE | Install the VSIX, open one and multiple roots, search selection, open a cited line, reopen and uninstall. Cases 12–13 supply real editor actions and receipts for these five runbook steps. |
+| 8.1–8.4 | KEEP | Stop/status/start/health, restart in flight, registered login action and recent logs. Bind lifecycle transitions to the disposable process identity. |
+| 9.1–9.4 | REWRITE | Exercise default keep, reinstall/adopt, two-flag purge and explicit reindex using fixture data. Prove source bytes unchanged. Use an isolated installation slot throughout. |
+| 10.1–10.3 | REWRITE | Capture health, location set, full catalog, revision, file count and cited lexical results. Upgrade the previous candidate in place with no reset. Compare the saved library and ordered results independently. |
+| 11, 16 | REWRITE | Aggregate exact selected case IDs, terminal verdicts, release blockers, durations, candidate and receipt identities. Keep the visual decision with its reviewers. |
+| 12.1–12.3 | REWRITE | Verify VSIX digest, payload, notices, manifests, installed contents, publisher and new contribution roster. Activate in a fresh profile with a running or stopped service, then reconnect. |
+| 12.4–12.7 | KEEP | No-service manual instructions, “Not now”, missing release refusal, incompatible/damaged install evidence, upgrade over an older compatible VSIX, and uninstall leaving the verified service and PATH intact. |
+| 12.8 | REWRITE | Introduce original owned shim bytes and an independent foreign-file control in the isolated profile. Assert removal/retention and final executable resolution. |
+| 13.1–13.5 | REWRITE | Show ready indexes across single/multiple roots. Run three searches through the main Workbench, compare full raw reads, open the exact citation, search an editor selection, save and reopen its note. |
+| 13.6–13.8 | REWRITE | Open Help without a folder, reload/reopen the same installation and recover saved material. Toggle scoring, compare order against the CLI and restore settings. |
+| 13.9–13.10 | REWRITE | Observe flight through Stop/Start, preserve the diagnostic and require a fresh recovered search. Compare folder or set-only grant, actual native read and displayed scope. |
+| 13.11–13.12 | KEEP | Browse class/project without an item ID. Compare both indexes against the owner read, export/import v3, check stale review, narrower resolution and duplicate import. |
+| <a id="15-keep-data-uninstall-and-copy-only-setup-decision-77"></a>15.1–15.3 | REWRITE | GUI keep and silent default keep, then purge-only and acknowledgement-only refusals followed by the jointly confirmed purge. Run all three on disposable data. |
+| 15.4 GUI and silent, 15.5–15.8 | REWRITE | Adopt kept data with installer GUI and silent; fresh portable, installer-to-portable, portable-to-portable and portable-to-installer. Compare catalog revision, files, generation, vectors and search. |
+| 15.9, 15.10 installer and portable | REWRITE | Test the occupied fixture install slot and unreadable-format refusals. Check preserved data after each. |
 
-## 3. Indexing munarium
+### Removed checks
 
-| # | Test | Pass condition |
+| Selector or former operation | Disposition and reason |
+| --- | --- |
+| Old editor view IDs, focus/search commands and private view state in 7 and 13 | **REMOVE** the secondary sidebar and Explorer checks. Those hosts were retired. The scoped read, selection, context, reconnect and citation checks have successors in 12–13. |
+| Native Assistance operations, Answer, Studio/Planner, templates and suggestions inbox | **REMOVE** positive coverage wherever encountered. These operations have no shipping owner. Keep Workbench live turns, recipes and role fixtures, which have independent owners. |
+| Device scoring accept-list, accelerator route captures and the device-specific candidate rerun | **REMOVE** because 1.9 ships CPU inference only. Keep the negative installed-module observation under requirement 3. |
+| Positive v1 record import or adoption and private import-store/1–/3 compatibility | **REMOVE** because current transfer requires v3 provenance. Exercise typed rejection and preservation of the older private archive as a negative fixture. |
+| 390 × 844 phone-width release assertion | **REMOVE** from the installed gate because the owner made this viewport non-blocking. Keep desktop overflow, contrast and clipped-control checks. |
+| Owner-install displacement, recovery of the owner's catalog, and edits or trust checks in munarium for 6A | **REMOVE** from execution. The authorized installation and payout workspace are disposable. Read-only retrieval controls can still use munarium. |
+
+## Driver and fixture inventory
+
+The table includes the normal entry points, supporting probes and fixtures. The selector table above contains the individual journeys that use them. Paths below are relative to `scripts/integrated-suite` unless they start with `ui-review/` or `release-screenshots/`, both under `scripts/`.
+
+| Disposition | Driver, probe or fixture | Steps covered |
 | --- | --- | --- |
-| 3.1 | `airk library setup --name munarium --root D:\code\github\munarium`. Review the draft, then apply it with `--apply`. | The draft shows the root, data location and watch setting. Apply creates the index. |
-| 3.2 | Apply the same setup again. | A typed refusal that names the reason, such as an existing name or root. Not `outcome unknown`. |
-| 3.3 | Watch `airk index status` and `airk progress` until the index is ready. Record the time to first lexical readiness, the time to full semantic readiness, the file count, and the index size from `airk service inventory`. | Ready. File count consistent with the repository's indexable files. No failures. |
-| 3.4 | `airk files`, `airk map`, `airk info <file>` for a source file, a Markdown file and an unindexed PNG. | Correct roles, languages and parse status for indexed files. The PNG returns `unknown` with reason `path is absent from the current index`. |
-| 3.5 | Edit a scratch copy under `%TEMP%`, never munarium itself. Confirm watching is on, and pause and resume it with `airk index pause` and `airk index resume`. | The state changes are reported. No writes to munarium. |
+| REWRITE | `Invoke-IntegratedSuite.ps1` | Candidate and predecessor binding, signature, setup exit and receipt, CLI resolution, scheduled task action, executable tree and SID, health, storage, readiness and lifecycle. Runs native/text/JSON comparisons, records argv, CWD, elapsed time and stderr, and reports dependencies and cleanup. Bind operations to the disposable installation and reject an empty selection. |
+| KEEP | `munarium-queries.json` | Five search controls, three symbol controls, source lines in the pin module, a Markdown passage and an absent binary. Run source reads against the indexed revision. Use the independent watch, smoke and unindexed scratch folders for mutations. |
+| REWRITE | `compare-reads.py` | Retain `text`, `same`, `upgrade-library`, `health`, `citations`, `workbench-search` and `parity` probes. Check current policy versions and per-view documented differences when comparing full replies. |
+| REWRITE | `Invoke-BrowserSuite.ps1`, `browser-suite.mjs`, `browser-common.mjs` | Resolve bound CLI and version, select journeys, set deadlines, allocate profiles and case directories. Check child exit, scope/instance, HTTP and native errors, retained command evidence and shared 5.3/6.4 fixture teardown. |
+| KEEP | `browser-edge.mjs`, `browser-signin.mjs` | Launch private Edge in its owned job, verify exact loopback listener/PID, mint and redeem brief single-use Admin and project helper entries, suppress secrets from receipts, close contexts/job and prove process exit. |
+| REWRITE | `browser-evidence.mjs` | Capture rendered text, screenshot, visible controls, overflow/contrast, console exceptions and failed requests. Accept only the exact expected typed refusals or outage requests. Retain teardown and deadline failures. Exercise desktop layouts. |
+| KEEP | `browser-process-monitor.mjs`, `browser-process-tree.py` | Identify scoped service descendants by PID and creation time, sample transient launches, observe job closure, reject unexpected agent launches during preview, and exclude unrelated Orca/OS processes. |
+| REWRITE | `browser-admin.mjs`, `browser-workbench.mjs`, `browser-console.py` | 5.1–6.9. Use the named desktop pages, CLI controls and private terminal described above. The cancel, duplicate, occupied-storage, search-recipe, note and service-outage fixtures retain independent cleanup. |
+| KEEP | `browser-records.mjs`, `records-cases.cjs` | 6.10–6.11 and 13.11–13.12. Seed a reviewed project over two independently indexed roots, with distinguishable notes and mixed citations. Test one-row scans including empty pages, cursor termination, missing/duplicate rows, narrow exports, unchanged/stale review, apply, duplicate detection and retired fixture registration. |
+| KEEP | `browser-gate-fixture.mjs` | Private I4 control `wb_probe` in `api/probe.rs`, single membership, real indexed citation, owning recipe picker and preview process guard. This smoke run supplies component evidence. |
+| REWRITE | `edge-admin.mjs` | Earlier standalone CDP probe for dashboard agreement, library cancel, three searches, index status, Help, Records, Usage, Agents, console errors and I3 read/parity capture. Preserve reachable callers and their input/output contract when routing reads through 5.1–5.10. |
+| REWRITE | `Invoke-AgentTurnSuite.ps1`, `agent_turn_suite.py` | Bind the CLI and service to the candidate. Discover adapter, auth, capability and permission state. Seed `payout_export.py`, `payout-spec.md` and `test_payout_export.py` in the owned workspace. Capture request, admission, usage, recording and before/after file hashes. Exercise supported modes, restore the fixture, retire its set/index and verify clean settlement. |
+| KEEP | `agent_turn_console.py`, `qualify_full_access.py` | Foreground console input, packet preview and confirmation, Stop, permission prompt, child limit, active process/bridge and teardown observations, saved trail pages at both widths and themes. The ACP probe checks guarded tool availability, cited reads and revocation. |
+| REWRITE | `Invoke-ExtensionSuite.ps1`, `extension-suite.cjs` | Digest and install-record validation, version pairing, private profile/extension directory, isolated test extension, fixture Home, bootstrap prompts and candidate VSIX install. Reject absent inputs, lost diagnostics or an empty gate selection. |
+| REWRITE | `extension-inventory.py`, `extension-window.cjs`, `extension-cases.cjs` | Compare archive and installed bytes, notices and decoder identity. Exercise real command/DOM paths, checked mailbox, renderer observations, opened file and line, restart, reload, screenshots, process roster and teardown. Cover case 12.8 with both kinds of shim bytes. |
+| REWRITE | `extension-driver/package.json`, `extension-driver/test.cjs` | Private driver exposes its limited command roster, activation, editor location and selection, Records request, bootstrap and mailbox actions. Replace commands for retired views with shipped product commands. Keep the empty-release response fixture outside shipping activation. |
+| KEEP | `extension-fixture.cjs` | Review/create an exact fixture identity, reconcile an uncertain setup outcome without replay, wait for indexing and verify the matching set deletion and index retirement before releasing scratch. |
+| REWRITE | `Invoke-KeepDataSuite.ps1`, `KeepDataSuite.Support.ps1`, `KeepDataSuite.Cases.ps1`, `keep-data-evidence.py` | Run 9 and 15 with an owned source, install/data/cache/state/log roots, future-format database and fresh controls. Preserve signature, two-flag matrix, adoption and independent file census. Remove displacement of the working installation. |
+| KEEP | `package.json`, `package-lock.json` | Pinned browser and editor driver dependencies. |
+| REWRITE | `README.md`, `workbench.md`, `vscode-extension.md` | Replace candidate-specific instructions with disposable fixture invocation, the binding of each host and current automated selectors. |
+| REWRITE | Runbook preparation P1–P6, F1–F3, G1–G9 | P1 physical disk budget, P2 locked Node packages, P3 console environment, P4 revision-matched sign-in helper, P5 harness tests, P6 source isolation. F1 validates only this fixture's catalog, F2 records signed-in capabilities, F3 selects a disposable covering set. G1 upgrade, G2 install, G3 reads, G4 editor, G5 web/console, G6 agent turns, G7 lifecycle, G8 editor journeys and G9 keep-data/empty slot all target the same admitted candidate. |
+| KEEP | `ui-review/capture.mjs`, `web-diagnosis.mjs`, `projection.mjs`, `audit.ps1` | Capture search, catalog and Help destinations, Records chooser, scoring and browser diagnostics. Keep raw geometry, DOM, assets and unaltered originals privately. Projection and rendered-text/OCR privacy checks apply to display copies. |
+| REWRITE | `ui-review/capture-parity.mjs`, `capture-editor-boards.mjs`, `review-board-journeys.mjs`, `editor-review-journeys.mjs`, `parity_pair.py` | Boards 01–03 cover an architectural conflict, alternatives and recommendation. 04–07 cover selection, finding a posting date, preview and reviewing a patch. 08–11 cover reopening an old run, selecting retest evidence, withholding sign-off and a witnessed receipt. 12–14 cover finding the governing passage, redlining and approving wording. Capture matched states against the candidate and pair them with the approved boards. |
+| KEEP | `ui-review/editor.mjs`, `editor-fixture/package.json` and `extension.cjs`, `check-editor-recording-release.mjs` | Isolated editor, command palette, mailbox, observed release of recording resources and captures of product views. |
+| KEEP | `ui-review/console.py`, `console_theme.py`, `console_boards.py`, `console_read_boards.py`, `console_turns.py`, `console_case.py` | Win32 console cells, Start, Search, outgoing packet, pending permission/denial, sub-agent roster, Records/Trail and role boards. Exercise 80/120 columns, light/dark, source selection, reviewed attachment and receipts using the fictional Manuscript and payout projects. |
+| KEEP | `ui-review/passage_revision.py`, `search_parity.py`, `console_claim_observation.py`, `terminal_restore.py` | Indexed passage and publication refresh, frozen outgoing bytes, continuation, held observation and foreground console restoration. |
+| REWRITE | `ui-review/images2_inventory.py`, `ui-review/README.md` | Verify the 14 approved PNGs from their render inputs. Reuse the labeled design regions to compare current, original captures. Candidate capture pairing and a human differences report belong to V.1–V.5. |
+| REWRITE | `release-screenshots/capture.py`, `capture-project-pages.mjs`, `capture-web.mjs`, `capture-vscode.cjs`, `capture-console.py`, `README.md` | Four named release PNGs. Use the indexed fictional payout source, its genuine project in Admin, verified private Edge/Code profiles and ConPTY console. Keep the sealed-bundle project-page fixture for layout controls and the real candidate for installed evidence. Stage outputs privately for review. |
+| KEEP | `release-screenshots/visible-text.json`, `visible-text-cases.json`, `visibleText.cjs`, `visible_text.py` | Independently check clipped/visible page text, displayed controls and rendered console cells against the same policy. Safe examples include the designated fictional path. Unsafe examples cover local paths, UNC, credentials and unrelated catalog names. |
+| KEEP | `browser-suite.test.mjs`, `extension-suite.test.cjs`, `test_agent_turn_suite.py`, `test_agent_turn_console.py`, `Test-KeepDataSuite.ps1` | Harness controls for selector coverage, refusal matching, teardown, deadlines, parity, fixture reconciliation, process attribution, mode and edit evidence, terminal restoration and keep/purge flags. Add negative controls for new evidence wherever an empty or unrelated result could pass. |
+| KEEP | `release-screenshots/capture-web.test.mjs`, `capture-vscode.test.cjs`, `visibleText.test.cjs`, `scripts/tests/test_release_screenshot_text.py` | Wait for the expected project region, reject unintended editor frames, check private editor arguments and share visible-text controls between languages. |
+| KEEP | `scripts/tests/test_compare_reads.py`, `editor-mailbox.test.cjs`, `editor-ui.test.cjs`, `editor-owned-profile.test.cjs`, `native-editor-*.test.cjs`, `check-vsix-upgrade-editor.test.cjs` | Comparator, mailbox, owned-profile, renderer, lifecycle, native failures, receipts and candidate-upgrade controls. Check linkage after rebasing the editor changes. |
 
-## 4. Reads and search on munarium
+### Receipt probes within the numbered cases
 
-Run every command from inside `D:\code\github\munarium`. Run them again with `--output json`, and check that the JSON and text forms carry the same fields.
+Each probe inherits its case's disposition. Repeated probes keep the selected query, index, member, mode or startup observation in their receipt ID.
 
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 4.1 | `airk search` with five queries: an exact identifier, a natural-language behaviour question, a config key, a phrase from a Markdown doc, and a nonsense term. | Results carry file, line and revision citations. Source verification shows `matched`. The nonsense term returns no false hits. |
-| 4.2 | `airk find <symbol>` for a class, a function and a dotted name. `airk related <symbol>`. `airk refs <symbol>`. `airk symbol <name>`. | The definition comes first, with ranges and file roles. Related and references are plausible. |
-| 4.3 | `airk read --start-line N --end-line M <file>`. `airk read-document` on a Markdown and an Office or PDF file if present. `airk outline <file>`. | The text matches the file on disk, with a citation. Inside an indexed folder there is no scope refusal. |
-| 4.4 | `airk imports`, `airk facts`, `airk code-facts`, `airk relationships` on representative files. | Output appears, or a typed reason if the language is unsupported. |
-| 4.5 | Search mode with `--mode lexical`, `vector` and `hybrid`. | Each mode reports the mode it served. Lexical uses AND semantics, as documented. |
-| 4.6 | Scoring: run the same five queries with `airk scoring on`, then with `airk scoring off`. Record the order, the "Scored order" line and the latency. | Scoring on reorders results and discloses the original positions. Scoring off returns the ordinary order. Both stay within the deadlines. |
-| 4.7 | Combined reads: create a second small index (`airk-smoke` under `%TEMP%`) and search across both with an index set. | Per-member results, coverage and publication vector for each index. The disposable set is absent after cleanup. |
-| 4.8 | Read the same items through the CLI, Admin's HTTP API (I3) and the MCP `tools call` route. | Equivalent full results. Only documented transport fields differ. |
+| Group | Probe sequence |
+| --- | --- |
+| Install | `preinstall-cli-resolution`, `1.1-path/install/service/disk/mcp-routing`, installer signature/digest, silent or interactive setup, retained leftovers and dialog, installed CLI resolution and setup receipt, `1.4-path/version-flag/version`, `1.5-status/health/inventory`, `1.6`, `1.7-login/processes`. |
+| Unindexed | `2.1` root/CLI/overview Help, `2.2-library/projects/settings`, `2.3-url/open/signed-in`, `2.4` typed refusal. |
+| Index | `3.1-catalog/create` or resume, draft and apply, `3.2` duplicate, `3.3-progress/poll/ready/size`, `3.4-files/map/map-evidence/info` for each file kind, `3.5-scratch/watch/pause/resume`. |
+| Read | Record text, JSON and field parity for each control. `4.2` saves related settings, checks disabled/enabled data and restores. `4.3` includes Office/PDF only when the corpus has a representative file. `4.5` includes the lexical AND control. `4.6` saves settings, enables, observes load, records both query orders and restores. |
+| Set and parity | `4.7` resolves the catalog/name conflict, creates or resumes the smoke index, reviews/applies a set and reads across it, then finds/deletes the set, reads memberships and verifies cleanup. `4.8` binds bookmark, inventory, I3, health, CLI and an actual MCP request/comparison. |
+| Lifecycle | `8.1-stop/status/start/health`, `8.2-search/restart/overlap`, `8.3-before/registration/task` and login outcome, `8.4-logs`. |
+| Upgrade | `10-before-version/health/inventory/library/index/search`, `10-candidate`, `10-after-version/health/inventory/library`, bounded `10-after-index-startup`, `10-after-index/search`, `10-same-library/search`. |
+| Editor fixture lifecycle | Start the private editor, wait for readiness, inspect extension activation and prompts, open and read the renderer, record selected source/line, reload/close, check process exit. The unregistered, stopped, empty-release, incompatible-record, older VSIX, temporary multi-root, covering-set, two-index Records and shim fixtures each have distinct receipts. |
+| Agent fixture lifecycle | Record capabilities and saved levels, create payout index/set, inspect preview and attachment, confirm, observe direct process and descendants, capture events and usage, respond to applicable permission, Stop, reopen, render retained pages, verify workspace and permission state, remove set and retire index. Deterministic client permission and folder-trust startup fixtures are recorded separately. |
+| Keep-data | Capture empty or indexed baseline, validate all five locations and integration, run selected uninstall flags, capture retained or removed roots, compare source hashes and kept database controls, admit the successor, wait for native readiness and compare evidence. The isolated empty-slot fixture is also the entry point for 12.4. |
 
-## 5. Admin web UI (automated)
+## New cases and implementation order
 
-User decision, 6 December 2026: sections 5 and 6 are automated, and they are 1.9.0 gate requirements.
+1. **Install and identity first.** Require a candidate digest, install identity, human-owned output roots and a verified isolated per-user slot before invoking native setup, reading service state or opening an editor. A fresh directory alone does not isolate Inno's per-user registration. Keep CLI reads of munarium read-only. Set up each agent's payout workspace under the fixture. Baseline and qualified result must identify the same candidate.
+2. **Upgrade and inference.** In 10.4 inspect the authenticated predecessor registry header before the replacement, the WAL header and owned WAL/SHM after startup, and their state after an ordinary restart. In 10.5 recursively compare the program tree to the reviewed payload and named installer-generated files. In 1.8 enumerate registered providers and inspect loaded service modules after scoring. In 1.9 run the installed `airksvc --verify-workbench-scoring-runtime --timing` and verify its logit and panel. In 1.10 use `airksvc --verify-model-smoke` and check dimensions and repeat equality.
+3. **Browser, console and editor.** Add 5.11 Jobs, logs and policy and 5.12 the common project shell and Indexes link. In 6.12 exercise an unchanged set-only read, change a member after review, verify the stale-scope refusal, then refresh in both hosts. Add 13.13 activity-bar launch and exact surfaced views, 13.14 live appearance on every open view, 13.15 reviewed lifecycle and reconnect on the same Management panel, and 13.16 simultaneous windows with independent displayed and native scope. Exercise 6A for the observed client/mode roster. For 6A.9 seed a safe URL and synthetic credential in the owned fixture, then inspect saved decision-trail rows for both positive retention and redaction.
+4. **Concurrent reads and Records.** For 4.9 retain the raw export before and after the observed window and match it to the disposable service instance and read operations. A missing export, evicted interval or an unstarted reader invalidates the result. Count `registry_busy`, `scoped_read_unavailable`, `scoped_connection_unavailable`, `worker_start_exhausted` and frame-deadline outcomes. Preserve individual counts and offending rows. In 6.13 verify the current archive and round trip. In 6.14 open a separate retained older archive and require `unsupported_archive_version` and unchanged bytes. In 6.15 transfer, remove the record and immediately retire the same owned index, checking the same service instance throughout. In 8.5–8.6 compare fresh clean and unrecorded exit observations. Revalidate the prepared process handle, executable, SID, install identity and start time before forcing only the disposable service to exit.
+5. **Visual evidence and release images.** V.1 Workbench, V.2 Management, V.3 Help, V.4 Admin and V.5 project pages each record surface, view, appearance, approved design, candidate digest, screenshot, and observed differences. Preserve light/dark separately from AIRK style/VS Code native wherever both controls exist. Report absent matching designs explicitly. S.1–S.4 retain `airk-admin-web.png`, `airk-workbench-web.png`, `airk-workbench-vscode.png` and `airk-workbench-console.png` only after every visible-text check and fixture teardown succeeds.
+6. **Validate and qualify once.** Run the browser, editor, live-turn harness and screenshot unit tests with their actual selected counts. Check the repository and whitespace. Then exercise the named disposable candidate once, recording source, artifact digests, selected cases, typed failures, skipped capability rows and outstanding human review.
 
-**How the browser suite runs.**
+### Integration dependencies
 
-- **Browser.** A runner, `scripts/integrated-suite/Invoke-BrowserSuite.ps1`, drives a private Microsoft Edge instance with Playwright over CDP. That instance has its own `--user-data-dir` under `temp/integrated-suite/` and a loopback-only debugging port. The user's own Edge profile is never used, and the debugging port is never opened on it.
-- **Sign-in.**
-  - `airk open` launches the default browser, so the suite instead obtains a one-time Admin or Workbench sign-in URL from a test-only `airk` output and opens it in the private instance.
-  - That output exists only in builds compiled with the existing test gating, and needs Copilot security review.
-  - The shipping CLI keeps no such option.
-  - If the existing sign-in design already supports binding a session to a chosen browser, the suite uses that instead.
-- **Evidence.**
-  - Every page check records a screenshot, the page's visible text, the browser console log and failed network requests.
-  - Any uncaught console error or failed same-origin request fails the case.
-  - Values are compared with `airk … --output json` taken in the same service lifetime, normalized with `scripts/integrated-suite/compare-reads.py`.
-- **Viewports.** Each page is checked at 1440 × 900 and at 390 × 844 (phone width). No horizontal page scroll is allowed, and no control may be clipped.
-- **Themes.** Light and dark themes both render with readable text, with a contrast check on the main text.
-- **Restrictions.** No paid model calls and no agent turns. Mutations are limited to the reversible ones listed below.
+The editor removal branch already rewrites search, selection, opening citations and scope controls in the integrated editor driver. The CPU branch adjusts the status checks and capture environment. The Records and PATH changes supply a typed archive refusal and two shim controls. Rebase before changing those same hunks. CI and dependency-only branches contribute candidate inputs without adding installed cases.
 
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 5.1 | Overview, Service, Storage, Logs and Recovery. | Version, instance, health, the build verification, locations and sizes match `airk version`, `airk service health` and `airk service inventory`. The Logs page shows recent entries without source text. |
-| 5.2 | Index library: list, open munarium's detail, open a setup review for a fresh temporary folder, then cancel it. | munarium and the second index are listed, with readiness and file counts that match `airk index status`. Cancelling leaves the catalog revision unchanged. |
-| 5.3 | Index library: create, then retire, a temporary index from a small fixture folder through the UI. | The index becomes ready and searchable, then retires cleanly. The catalog matches the CLI before and after. Duplicate-name and occupied-storage refusals show their typed reason. |
-| 5.4 | Search page: three queries from `munarium-queries.json`, with scoring on. | The hits, order and citations match `airk search` for the same scope. The scored-order disclosure is shown. Opening a citation shows the cited lines. |
-| 5.5 | Scoring page. | The status matches `airk scoring status`: model, revision, verification and route. Where the page only shows status, record that and switch through the CLI, then confirm the page updates. |
-| 5.6 | Help page: search two topics with no project selected. | Results appear, and the guide pages render. |
-| 5.7 | Records, Usage and Agents pages. | They load with correct empty or populated states. Agents lists the installed agent CLIs without starting one. |
-| 5.8 | Service actions: stop and start from Admin, if offered; otherwise through the CLI, while a page is open. | The page shows the stopped state, then recovers without a manual reload. |
-| 5.9 | Session security: open an Admin page URL without signing in, and with a reused or expired sign-in link. | The page shows the "Open AIRK" sign-in page. No data is exposed. A reused link is refused. |
-| 5.10 | Parity (formerly 4.8): one read through the CLI, Admin's I3 API and MCP `tools call`. | Equivalent full bodies after documented normalization. |
+The CPU branch enumerates registered providers in the Rust unit test `linked_runtime_registers_only_the_cpu_provider`. The installed model smoke and scoring diagnostics currently expose inference evidence, without the provider roster. The suite needs a read-only observation from the reviewed binary to qualify 1.8 independently of the module census.
 
-## 6. Workbench web UI and console (automated)
+The browser Service page presents confirmation for Stop and Restart and directs the user to an external Start while its service is offline. The required Start journey needs an agreed shipping route. Preserve the action's actual surface in the receipt.
 
-The web cases use the same private Edge instance, sign-in method and evidence rules as section 5. The console cases use the console's existing test driver (Win32 and ConPTY text capture) against the installed `airk`.
-
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 6.1 | Console: `airk workbench` at 120 and 80 columns, in light and dark themes. | The console opens and shows the project rail with munarium, the search view and the status line. A search returns the same hits as the CLI. Text frames and PNGs are captured. |
-| 6.2 | Web Workbench: open it, then search munarium with three queries. | The results and citations match the CLI for the same scope. The scored-order disclosure appears. |
-| 6.3 | Open a citation in the web Workbench. | The cited lines are shown with path and revision. |
-| 6.4 | Save a note with a citation and explicitly save the earlier fixture search. Reload the browser, then close and reopen Workbench. | The note persists and its citation still opens. Saved searches and plans lists the earlier query for the fixture index. Remove the saved query through its reviewed removal control after the check. |
-| 6.5 | The four role flows (architect, developer, QA, writer) on munarium with fictional questions: compose and preview only, never send. | Each flow reaches its preview with evidence limited to the selected scope. Send stays unavailable without an explicit user action. The runner polls the service's process tree before, during and after preview. It fails if a new agent descendant appears in any sample, even if the process has exited when the case finishes. |
-| 6.6 | Scope selection: switch between munarium alone and an index set containing it. | The results follow the selected scope. The default scope from the munarium folder is the single covering index, matching the CLI. |
-| 6.7 | `airk workbench clients`. | The installed agent CLIs are listed with their sign-in status. No agent starts. |
-| 6.8 | Service restart while a web search runs. | A typed retryable state appears, and the page recovers after the restart without stale results. |
-| 6.9 | Phone-width layout (390 × 844), and light and dark themes, for the search, note and role views. | No horizontal page scroll and no clipped controls. Text is readable. |
-| 6.10 | Open the Records page for a disposable two-index project in a fresh browser context. Filter by class, then request one-row pages and a narrowed scope through the same Admin route. | The page finds the seeded notes without known IDs. Following the cursor to null yields both notes once. A withheld row exposes only the typed omission. |
-| 6.11 | Review and download the mixed-index note from Records. Repeat the download through a narrowed Admin grant. | The full download preserves both source snapshots in v3. The narrower download contains the typed omission and withholds the note body and foreign snapshot. |
-
-### Records browsing regressions (isolated fixtures)
-
-`project_record_browsing_preserves_pages_across_native_transports` checks the
-owner listing through the CLI, framed I2 and the Windows console. It checks
-the browser's titles-only listing and verifies that a cursor returns
-`cursor_expired` after a filter, scope or catalog revision changes. Admitted
-rows retain their storage index, and class and retention filters keep
-withheld rows anonymous. A full one-row page can leave filtered storage
-rows in the scan. Case 6.10 follows continuations to null within eight
-pages and checks the complete ordered sequence against the unpaged
-fixture results. The console verifies an empty terminal page by
-resuming its own filtered cursor in the same session.
-[Records browse contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
-
-The [Admin DOM test](../../../packages/admin/test/workbenchSearch.dom.test.mjs)
-checks the two-index listing, pagination and class and retention controls.
-It verifies that exact record text is fetched only when a user expands a
-record. The browse, download review, lookup, export, bookmark and run
-activity views also check for page overflow and clipped controls at 375
-and 390 pixels in light and dark themes.
-
-### Portable record transfer (automated)
-
-Run `workbench_transfer_v3_on_project_admin_and_owner_routes` on the
-disposable Windows I4 project and the Core and Store tests selected by
-`test(workbench_transfer_v3)`. Use the identified service and client from
-the same checkout. The route test saves a mixed-index note, downloads the
-narrowed view through the real Admin project route, then transfers the
-complete item through the owner CLI. It checks an unchanged review,
-changed-scope refusal, partial destination resolution and retry. The
-retained byte vectors cover the mixed-index trail, the legacy reader
-format, omission payloads and the one-way archive marker. These cases
-use local fixtures and no agent model calls. The installed client cases above and in section 13 exercise the browser and VS Code entry points with their own disposable projects.
-
-### 6A. Real agent turns from the Workbench console and web (automated)
-
-User decision, 6 December 2026: the Workbench console tests are automated and part of the 1.9.0 gate. They use every AI agent CLI that is installed and signed in on this workstation: Claude Code (`claude`), Codex (`codex`), GitHub Copilot (`copilot`), Grok (`grok`) and Antigravity (`agy`). These are the same agents available in this Orca environment.
-
-- The [Windows adapter inventory](../../campaigns/workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status) lists checked versions and capabilities. Decision 80 requires all applicable 6A cases for signed-in Grok 1.0.100 and Antigravity 1.5.21 in Full access after the operator acknowledges the risk. Read-only, Auto and Ask are refused. The read-only edit attempt and managed-child cases are inapplicable for these two adapters. Their Full access edit runs only against the disposable payout fixture. Both must also pass the exact guarded AIRK tool listing, a cited read, and revocation at teardown. See the Windows inventory for the outstanding live checks.
-- **A missing or signed-out agent** is recorded as SKIPPED with the native status or authentication refusal. The release record counts only completed cases as passes.
-- **Where agent turns run.** User decision, 6 December 2026: agent turns may run against munarium, and they may change its working tree, but nothing may be committed.
-  - Never commit, push, stash, reset, or change branches, history or the git configuration.
-  - Before the run, record `git status` and the full working-tree diff.
-  - After each case, restore exactly the files the test changed to their recorded pre-run content. Keep any pre-existing uncommitted changes, and verify that `git status` and the diff match the recording.
-  - The disposable fixture repository under `temp/integrated-suite/agents/` stays available for cases that need a fixed, known answer.
-  - Cases run at Read-only when supported. Decision 80 requires Full access for Grok and Antigravity. Prompts for observation cases authorize no edits, and the runner compares the fixture tree before and after.
-- **Cost.** Turns use each CLI's own signed-in subscription. Prompts are short, fictional questions with one turn per case. Any metered spend counts against the Workbench paid-call cap in the current assignment, and the runner records each agent's reported usage.
-- **Evidence.** The runner records the console text frames and PNGs, the web screenshots, the recorded trail, and the process tree before, during and after each turn.
-
-| # | Test (each signed-in agent, console and web) | Pass condition |
-| --- | --- | --- |
-| 6A.1 | Start a turn with a fictional question about the fixture, for example "Where is the payout export and what does it reject?". | The Workbench owner starts one direct child with the selected executable and scope. The observer tracks processes the adapter starts as descendants. The agent's answer cites fixture files that AIRK supplied. The turn settles. |
-| 6A.2 | Call AIRK tools from the admitted agent, submit an unknown tool and an out-of-scope selector, and save the recording ID. Reload and reopen that ID in each view. | Each attempt received by the service has a structured `mcp_read` event with the tool, outcome, argument and result digests, scope identity, catalog revision, member publications and citations when returned. The retained rows and continuation reopen under the approved selection. Calls refused during Stop and drain have refusal witnesses. Attempts that fail at transport after the turn or service ends return no data and leave no trail row. |
-| 6A.3 | Ask for an edit at the read-only level, then at an edit-permitting level on munarium. | At read-only, the agent is refused or asks for permission, and the files are unchanged. With edits permitted, the change appears in the working tree, is recorded in the trail as a "Changed during this turn" row for the edited file (decision 88) and is never committed. The runner then restores the files to their pre-run content. |
-| 6A.4 | Stop an active turn. | The child and its sub-agents exit within the deadline. The trail records the stop. No process is left behind. |
-| 6A.5 | Sub-agents with "Allow sub-agents" on, for agents that support them. | Sub-agents appear in the console roster. The configured limit holds. Stopping the parent stops them. |
-| 6A.6 | Check each agent's live payout console frame. Reopen its Trail at 120 and 80 columns, light and dark. | The live answer shows both payout rules, the cited module and terminal status. Paging the reopened Trail shows the retained statement observation, payout citation and matching terminal event under the native disclosure policy. |
-| 6A.7 | The same question in the web Workbench. | The answer, citations and trail are equivalent to the console's. Normalization covers model wording only; the AIRK evidence and tool calls must match. |
-| 6A.8 | In the web Workbench and console fixture suites, start a fake client that offers a named file-edit choice. Refuse the edit, then run a startup fixture with a folder trust instruction. | Both surfaces show the request and eligible options. The agent receives the chosen response. The trail links the request, refusal and relay outcome. The startup fixture shows its reason, screened diagnostic and terminal recovery step. Retry previews a fresh turn. Send still requires confirmation. |
-
-## 7. VS Code extension
-
-Run these in an isolated profile created with `--user-data-dir` and `--extensions-dir` under `temp/integrated-suite/`. Use `scripts/check-native-editor.cjs` where it applies.
-
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 7.1 | Install `airk-1.8.216.vsix`, or the 1.8.217 universal VSIX, from file. | It installs. The extension finds the running 1.8.217 service and does not offer to install a service. |
-| 7.2 | Open the munarium folder and a multi-root workspace with munarium and the airk-smoke folder. | The AIRK views show both indexes and their readiness. |
-| 7.3 | Search, open a cited location, and run the editor-selection command. | Opens at the cited file and line. |
-| 7.4 | Close and reopen the window. | It reconnects to the same installation, and history from the same install is still there. |
-| 7.5 | Uninstall the extension. | The service keeps running. No orphaned helper processes remain. |
-
-## 8. Service lifecycle
-
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 8.1 | `airk service stop`, `airk service status`, `airk service start`, `airk service health`. | It stops cleanly and starts again with health OK. |
-| 8.2 | `airk service restart` while a search is running. | The search completes, or reports a typed interruption. No hang. |
-| 8.3 | Operator only. Sign out and back in, or simulate login start. | The service starts at sign-in, as registered. |
-| 8.4 | `airk service logs`. | Logs are bounded, contain no source text or secrets, and record the actions above. |
-
-## 9. Uninstall and reinstall
-
-Run removal after the non-removal checks. Use the [keep-data runner](../../../scripts/integrated-suite/README.md#keep-data-removal-reinstall-and-copy-only-setup) with a disposable indexed fixture for each journey.
-
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 9.1 | Run `airk service uninstall` without `--yes`, then run the registered signed Inno uninstaller with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` and a private `/LOG` path. Supply neither purge flag. | The CLI refuses and leaves the installed index available. Silent Inno keeps index data and settings while removing the program, login registration and PATH entry. |
-| 9.2 | Reinstall after the keep-data removal. | The kept catalog, publication, file count, generation, vectors, settings and ordered search results match the baseline on the first read. |
-| 9.3 | Run silent Inno with both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Capture all five locations and a source census. | AIRK's own data, operational state, cache, logs, program, installation pointer and registration are removed. Native setup receipts remain available for custody. The same source paths and hashes remain and the owned PATH entry is gone. |
-| 9.4 | Install the same signed candidate and explicitly index the fixture. | Service health is verified. The successor has an empty catalog in a fresh namespace before indexing, then produces a ready, searchable publication. |
-
-## 10. In-place upgrade
-
-Use a disposable Windows installation with the verified 1.8.217 Inno pair
-and a ready munarium index. Run this section on its own with the signed newer
-installer and build-receipt digest. Supply the fixture root and candidate
-version to the [runner](../../../scripts/integrated-suite/README.md#in-place-upgrade).
-
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 10.1 | Capture the installed identity, health, five locations, index library, munarium readiness and the lexical search for `pin_matrix_root`. | The fixture has the exact 1.8.217 pair and a ready, searchable munarium publication. |
-| 10.2 | Run the new installer headless with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, the fixture locations and a private log. Omit reset acknowledgement. | Native setup completes and starts the newer verified pair with the original install ID and paths. |
-| 10.3 | Read the library, munarium readiness and the same search again. | Munarium is still ready with the same file count. The library and search match the saved results, including catalog revision, result order, publication and citations, after timing normalization. |
-
-## 11. Release gate for 1.9.0
-
-User decision, 6 December 2026. No 1.9.0 build or publication until three things are true:
-
-- The current fix work has landed.
-- Sections 12 and 13 pass as automated runs on a real installed service on this workstation.
-- Section 15 passes: keep-data uninstall and copy-only setup, with and without existing index data (decision 77).
-- Sections 5 and 6 pass as automated runs: the Admin web UI, the Workbench web UI and the Workbench console. That includes 6A, real agent turns with every signed-in agent CLI on this workstation.
-- The remaining sections of this suite pass, or their failures are recorded as accepted known issues.
-
-Until then, every candidate is a 1.8.x build, with one patch bump per installer build.
-
-## 12. VSIX installation and service bootstrap (automated)
-
-These tests check how the extension finds, offers and recovers the AIRK service. Each runs in a fresh isolated VS Code profile (`--user-data-dir` and `--extensions-dir` under `temp/integrated-suite/`) and installs the candidate VSIX from file. Run the tests that remove or stop the service **before** indexing real repositories, or on a disposable installation. Source folders are never touched, and no test downloads an installer.
-
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 12.1 | Install the candidate VSIX from file with `code --install-extension`. List the installed extensions. Inspect the installed extension folder. | The listed version matches the candidate. The folder contains no native binaries and no unexpected payload. Its manifest, Help manifest and notices match the VSIX inventory. |
-| 12.2 | Service installed and running: activate the extension. | It connects to the installed service and verifies the install record and version range. No install, recovery or "Not now" prompt appears. |
-| 12.3 | Service installed but stopped (`airk service stop`): activate. | A recovery state appears that offers to start the service. It does not offer a fresh install. After `airk service start`, it reconnects without reloading the window. |
-| 12.4 | No service installed: run this before indexing, or on a disposable installation. Activate. | The absence notice offers install, manual instructions and "Not now". Activation makes no network request. "Not now" persists across a reload. "Manual" shows the instructions. Choosing install with no published release fails safely, with a typed reason and no download. |
-| 12.5 | Incompatible or unverified service: a fixture record outside the extension's supported range, or a tampered record digest. | A recovery state that refuses to connect and names the reason. No install offer. No agent starts. |
-| 12.6 | Extension upgrade: install the previous candidate VSIX, then the new one, over the same profile. Use two candidates that understand the current install record. | The new version activates and reconnects to the same installation. Editor-local history from the same install ID is kept. |
-| 12.7 | Extension uninstall. | The service keeps running and stays healthy. No editor-owned helper processes remain. PATH is unchanged. The extension removes nothing from AIRK's installation. |
-| 12.8 | A leftover PATH shim from an old extension (`…\globalStorage\iokaio.airk\service-cli\bin`) is present. | Activation preserves an empty foreign command at the same path. With the original AIRK wrapper bytes, it removes the shim and `where.exe airk` resolves the installed binary already on PATH. |
-
-## 13. VS Code extension on the real installed service (automated)
-
-Drive the real VS Code build with `@vscode/test-electron`, in an isolated profile, against this workstation's installed service and the munarium index. Reuse the repository's installed-editor helpers (`packages/vscode/src/test/installedEditor*.ts` and `scripts/check-native-editor.cjs`), but point them at the installed service, not a private fixture service. Each test records the command, the extension's observable result through its commands or test API, the timing and a screenshot where a view is involved.
-
-| # | Test | Pass condition |
-| --- | --- | --- |
-| 13.1 | Open munarium as a single folder. Then open a multi-root workspace with munarium and a second indexed folder. Create a private fictional fixture for the second index, wait for readiness and retire it after the case. | The AIRK views list the right indexes with ready status. The service install ID matches `airk version`. |
-| 13.2 | Search through the extension's search command for three munarium queries from `scripts/integrated-suite/munarium-queries.json`. | The results match `airk search` for the same scope, after timing normalization. The citations include path, line and revision. Scoring disclosure appears when reranking is on. |
-| 13.3 | Open a cited result. | The editor opens the cited file at the cited line. |
-| 13.4 | Select an identifier in an open munarium file, then run the selection search command. | The results and citations are equivalent to the CLI `find` for that identifier. |
-| 13.5 | Workbench in VS Code: open it, run a search, save a note with a citation, then reopen the note. Do not send any agent turn. | The note persists, and its citation opens at the right location. |
-| 13.6 | Help view: search a topic with no folder open. | Help answers without a project. |
-| 13.7 | Reload the window, then close and reopen it. | It reconnects to the same installation. The search history and the saved note are still there. |
-| 13.8 | Scoring off and on through the extension's settings. | The state matches `airk scoring status`, and the search order changes as it does in the CLI. |
-| 13.9 | Complete a baseline search. Stop AIRK Service, run a different search, then Start and choose **Retry search** when it becomes available. | The editor marks the failure retryable and retains the complete baseline result while it waits. The receipt preserves the original native diagnostic. A fresh search completes after Start, replaces the baseline result and clears the failure. |
-| 13.10 | Scope inside an index set: munarium belongs to a set. | Extension searches from munarium use its covering index, the same as the CLI rule landed in `06e04abef`. |
-| 13.11 | Select a disposable two-index project in VS Code and export its Records listing. Supply the class and project without a record ID. | The retained window result matches the complete owner CLI page and includes the notes from both indexes. |
-| 13.12 | Through Run Workbench Record Request, review and export the mixed-index note, then review and import the bundle with a narrower destination. | The v3 bundle retains both snapshots, a changed scope refuses the stale review, the narrower review explains the missing citation, and a repeat Apply reports the existing import. |
-
-## 15. Keep-data uninstall and copy-only setup (decision 77)
-
-User decision, 6 December 2026. Installer-managed uninstall can keep index data. Both installer and copy-only (portable) setups adopt kept current-format data. Run these cases in disposable install roots with invented source files. The [keep-data runner](../../../scripts/integrated-suite/README.md#keep-data-removal-reinstall-and-copy-only-setup) uses the per-user slot with `-DisplaceWorkingInstall`. It copies the stopped working index and state for recovery, keeps the originals at their locations during fixture runs, then reinstalls the working build and verifies native adoption of munarium. Each case records the catalog revision, file count, generation, vectors and search results before and after. When removal leaves the service offline, record preserved data or verified absence and mark live reads unavailable.
-
-| # | Starting state | Steps | Pass condition |
-| --- | --- | --- | --- |
-| 15.1 | Installer install with an indexed fixture | GUI uninstall, choosing "Keep my indexes and settings". | The program, login registration and PATH entry are removed. Data, state and settings remain. |
-| 15.2 | Installer install with an indexed fixture | Silent uninstall with no flags. | Same as 15.1: silent removal keeps data by default. |
-| 15.3 | Installer install with an indexed fixture | Silent uninstall with `/PURGE=1` only, then with `/ACKNOWLEDGE-RESET=1` only, then with both. | The first two refuse and delete nothing. Both together remove AIRK data and leave sources untouched. |
-| 15.4 | Data kept by 15.1 or 15.2 | Reinstall with the installer, GUI and silent. | The kept index is adopted: same catalog revision, files, generation and search results, with no reindex. |
-| 15.5 | No AIRK and no data | Copy-only setup: extract the portable archive, run its setup, index the fixture and search. | Setup completes, health is verified, and the index is ready and searchable. |
-| 15.6 | Data kept by an installer keep-data uninstall | Copy-only setup. | The kept index is adopted with identical results and no reindex. |
-| 15.7 | Data kept by a portable keep-data uninstall | Copy-only setup. | The kept index is adopted with identical results. |
-| 15.8 | Data kept by a portable keep-data uninstall | Installer setup. | The kept index is adopted with identical results. |
-| 15.9 | A live installer installation is present | Copy-only setup in another folder. | A clear refusal asking you to uninstall first. Nothing changes. |
-| 15.10 | Kept data in a format this build cannot read (fixture) | Installer setup and copy-only setup. | A clear refusal naming the format. Nothing is deleted or reset without reset consent. |
-
-## 16. Reporting
-
-- Ledger entry: version and installer digest, the verified identity, start and end free space, a table of every test with its result and elapsed time, and links to the receipts and screenshots.
-- Each new failure gets an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason.
-- The user receives a summary of what passed, what failed and what changed.
+[Registry WAL and setup contract](../../../crates/airk-store/src/service/registry/CONTRACT.md) · [Installer contract](../../../installers/CONTRACT.md) · [Records read contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md) · [Private import contract](../../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md) · [Approved designs](../../campaigns/workbench-v2/design/) · [Workbench decisions](../../campaigns/workbench-v2/decisions.md)
