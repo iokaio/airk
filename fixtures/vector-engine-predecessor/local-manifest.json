@@ -1,0 +1,17 @@
+{
+  "schema": 2,
+  "name": "sentence-transformers/all-MiniLM-L6-v2",
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2",
+  "revision": "10dbd2f06a8baf40ad285b037edda610c1b9a57c",
+  "model_sha256": "f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a",
+  "tokenizer_sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
+  "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "dimensions": 384,
+  "max_tokens": 256,
+  "pooling": "attention-mask-mean-l2",
+  "input_ids": "input_ids",
+  "attention_mask": "attention_mask",
+  "token_type_ids": "token_type_ids",
+  "output": "last_hidden_state"
+}
