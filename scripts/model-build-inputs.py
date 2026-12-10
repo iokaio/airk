@@ -17,16 +17,21 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "https://api.github.com/repos/iokaio/airk/releases/assets/"
-MAX_ARCHIVE = 160 * 1024 * 1024
+MAX_ARCHIVE = 350 * 1024 * 1024
 
 
 def inventory():
-    spec = importlib.util.spec_from_file_location("model_input_policy", ROOT / "scripts/int8-policy.py")
+    script = ROOT / "scripts/provision-local-model.py"
+    spec = importlib.util.spec_from_file_location("model_inputs", script)
     owner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(owner)
-    catalog = owner.catalog()
-    return {f"{profile['id']}/{asset['name']}": (asset['bytes'], asset['sha256'])
-            for profile in catalog['profiles'] for asset in profile['assets']}
+    result = {}
+    for _, profile, rows, manifest in owner.inventory():
+        result.update({f"{profile}/{name}": (row["bytes"], row["sha256"]) for name, row in rows.items()})
+        if manifest is not None:
+            raw = owner.manifest_bytes(manifest)
+            result[f"{profile}/model.json"] = (len(raw), hashlib.sha256(raw).hexdigest())
+    return result
 
 
 def verify(path, size, digest):
@@ -50,7 +55,7 @@ def unpack(archive, destination, expected):
             staged = Path(scratch)
             for entry in entries:
                 size, digest = expected[entry.filename]
-                if (not re.fullmatch(r'[a-z0-9-]+/(model\.onnx|tokenizer\.json|LICENSE)', entry.filename)
+                if (not re.fullmatch(r'[a-z0-9-]+/(model\.fp16\.safetensors|config\.json|model\.json|tokenizer\.json|LICENSE|LICENSE-Apache-2\.0\.txt|NOTICE\.md)', entry.filename)
                         or entry.is_dir() or stat.S_ISLNK(entry.external_attr >> 16) or entry.file_size != size):
                     raise ValueError("Unsafe model input entry")
                 path = staged / entry.filename
@@ -145,7 +150,8 @@ def bundle(source, output, expected=None):
         for name in sorted(expected):
             entry = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
             entry.external_attr = (stat.S_IFREG | 0o644) << 16
-            zipped.writestr(entry, (Path(source) / name).read_bytes())
+            with zipped.open(entry, 'w') as member, (Path(source) / name).open('rb') as incoming:
+                shutil.copyfileobj(incoming, member, length=1024 * 1024)
     # A source may change after its first check. Verify the actual archive
     # bytes before returning a candidate digest, as every consumer also does.
     with zipfile.ZipFile(output) as zipped:
@@ -155,7 +161,9 @@ def bundle(source, output, expected=None):
             with zipped.open(name) as incoming:
                 if hashlib.file_digest(incoming, 'sha256').hexdigest() != digest:
                     raise ValueError('Packaged model input digest differs from native catalog')
-    return {'sha256': hashlib.sha256(Path(output).read_bytes()).hexdigest(),
+    with Path(output).open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return {'sha256': digest,
             'bytes': Path(output).stat().st_size, 'files': sorted(expected)}
 
 

@@ -5,7 +5,8 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import tempfile
+import shutil
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,9 +57,10 @@ def provision(destination, source_directory=None):
         spec = importlib.util.spec_from_file_location("convert_checkpoints", ROOT / "scripts/indexing-plan/convert_checkpoints.py")
         converter = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(converter)
-        with tempfile.TemporaryDirectory(prefix=".convert-", dir=destination) as tmp:
-            stage = Path(tmp) / profile
-            stage.mkdir()
+        # The new profile inherits the cache directory's access policy.
+        stage = destination / f".convert-{uuid.uuid4().hex}"
+        stage.mkdir()
+        try:
             converter.convert(model, source_directory / model, stage)
             if manifest is not None:
                 (stage / "model.json").write_bytes(manifest_bytes(manifest))
@@ -69,6 +71,10 @@ def provision(destination, source_directory=None):
                 if not directory.exists():
                     raise
                 verify(directory, rows, manifest)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
+
 
 
 if __name__ == "__main__":
