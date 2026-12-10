@@ -12036,3 +12036,30 @@ workflow provides the published source and artifact digests through
 `release.json` and `SHA256SUMS`, which supply the final notes entries.
 The two commits are local. Hosted signing, publication and installed
 cross-platform qualification are outside the scope of these checks.
+
+
+### 9 December 2026 — Reconcile Workbench release preparation with main
+
+Local branch `workbench2-main-merge` merges PR #84's Workbench tip
+`74eefcbe849ca551eba89bbd5b7657f50d8fdf41` with the one missing main commit,
+`b624b31c32c140d66c80f8daf3c62175e4719fcb`. Windows verified interactive
+`TYAI\tdotn` and matching effective and default owner SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`.
+
+The two README pages retain the 1.9.0 source guidance and link the 1.8.7
+publication and CI history. The relocated CI guide dates the release of
+native build reuse and the Darwin diagnostics. The relocated verification
+guide preserves the upstream 1.8.7 Windows and Linux package digests and
+verification scope. The 1.8.7 release record matches main's prose with
+links pointing to the reorganized docs. Both old guide paths stay deleted.
+
+Self-review verified both parents, the complete 1.8.7 verification table,
+and 12 added local links and anchors. `pwsh -NoProfile -File scripts/check-repo.ps1`
+covered 5,266 public files, and `git diff --check` passed. Pinned Node 24.15.0 enabled both Help browser
+observer cases. The three Python commands
+`python -B -m unittest discover -s scripts/tests -p <module> -v`
+passed 18 downloads, 13 Help site and three published Help tests with zero
+skips, using `test_downloads_site.py`, `test_help_site.py` and
+`test_published_help.py`. Local receipts are under
+`temp/release-190/pr84-main-merge/`. The signed merge stays local for the
+coordinator to integrate into PR #84.

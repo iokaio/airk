@@ -8,6 +8,8 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 
 In 1.9, Workbench uses CPU-only INT8 scoring, and the service registry uses SQLite WAL. Workbench supports Claude Code, Codex, GitHub Copilot, Grok and Antigravity. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
 
+For AIRK 1.8.7, the publication record covers the GitHub and Marketplace releases. The developer workflow record explains the build reuse and Darwin diagnostics that shipped with it. [1.8.7 publication](releases/release-1.8.7.md#publication-2026-11-02) · [CI history](development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
+
 ## Where to start
 
 | You are | Start with | Then |
