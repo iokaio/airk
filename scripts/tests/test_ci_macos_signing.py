@@ -38,10 +38,13 @@ class HostedSigningContracts(unittest.TestCase):
         self.assertIn("GH_TOKEN: ${{ github.token }}", model_step)
         self.assertIn("MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}", model_step)
         self.assertIn("shell: bash", model_step)
-        commands = model_step.split("run: |\n", 1)[1].splitlines()
-        self.assertEqual([command.strip() for command in commands], [
-            'python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model',
-            "python scripts/provision-local-model.py --destination target/local-vector-model",
+        commands = [line.strip() for line in model_step.split("run: |\n", 1)[1].splitlines()
+                    if line.startswith("          ")]
+        self.assertIn("AIRK_BUNDLED_MODEL_DIR=", commands[-1])
+        self.assertEqual(commands[:-1], [
+            "python -m pip install --only-binary=:all: numpy==2.3.2",
+            'python -I -B scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/model-sources',
+            "python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model",
         ])
 
     def test_shared_ticket_transport_covers_every_hosted_mac_signing_caller(self):
@@ -165,7 +168,7 @@ class HostedSigningContracts(unittest.TestCase):
                 files = {"AIRK.app/Contents/MacOS/airk":hashlib.sha256(main.read_bytes()).hexdigest()}
                 builder = SimpleNamespace(single_image_version=Mock(return_value=True), source_identity=Mock(return_value="input seal"),
                     verify_model_smoke=Mock(side_effect=RuntimeError("model refused") if failure == "model" else None,
-                                            return_value={"source":"embedded","pipeline_digest":"a" * 64,"execution_providers":["CPUExecutionProvider"]}))
+                                            return_value={"source":"embedded","pipeline_digest":"a" * 64,"engine":"candle-cpu"}))
                 package = SimpleNamespace(bounded_json=Mock(return_value={"schema":2,"version":"1.8.14"}),
                     runtime_builder=Mock(return_value=builder), validate_runtime=Mock(return_value=(files,tuple(files))),
                     sha256=Mock(return_value="b" * 64), inventory=Mock(return_value={} if failure == "payload" else files))
@@ -225,7 +228,7 @@ class HostedSigningContracts(unittest.TestCase):
             (runtime / name).write_bytes(b"inert signed split image " + name.encode())
         files = {name: hashlib.sha256((runtime / name).read_bytes()).hexdigest() for name in names}
         builder = SimpleNamespace(single_image_version=Mock(return_value=True), source_identity=Mock(return_value="input seal"),
-                                  verify_model_smoke=Mock(return_value={"source": "embedded", "pipeline_digest": "a" * 64, "execution_providers": ["CPUExecutionProvider"]}))
+                                  verify_model_smoke=Mock(return_value={"source": "embedded", "pipeline_digest": "a" * 64, "engine": "candle-cpu"}))
         package = SimpleNamespace(bounded_json=Mock(return_value={"schema": schema, "version": version}),
                                   runtime_builder=Mock(return_value=builder), validate_runtime=Mock(return_value=(files, names)),
                                   sha256=Mock(return_value="b" * 64), inventory=Mock(return_value=files))
@@ -421,7 +424,7 @@ class HostedSigningContracts(unittest.TestCase):
     def test_public_certificate_audit_checks_the_app_and_all_components_without_changing_payload(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
-            names = ["AIRK.app/Contents/MacOS/" + name for name in ("airk", "airk-embed", "airk-launcher-image", "libonnxruntime.dylib")]
+            names = ["AIRK.app/Contents/MacOS/" + name for name in ("airksvc", "airk")]
             for name in names:
                 path = output / "runtime" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -432,7 +435,7 @@ class HostedSigningContracts(unittest.TestCase):
             with patch.object(signing, "CERTIFICATE_SHA256", PUBLIC_SHA256), \
                     patch.object(signing, "verify_signed_certificate") as verify, patch("builtins.print") as log:
                 audit = signing.verify_signed_output(output, True, PUBLIC_SHA1)
-                self.assertEqual(len(verify.call_args_list), 5)
+                self.assertEqual(len(verify.call_args_list), 3)
                 self.assertEqual(verify.call_args_list[-1].args, (output / "runtime/AIRK.app", PUBLIC_SHA1))
                 self.assertNotIn("MACOS_CERTIFICATE", str(log.call_args))
             self.assertEqual(audit["certificate_sha256"], PUBLIC_SHA256)

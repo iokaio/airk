@@ -134,7 +134,7 @@ def verify_signed_output(output, paired, sha1):
         if receipt.get("schema") != "airk-service-pair-signing/1" or not isinstance(components, dict) or not 1 <= len(components) <= 8:
             raise ValueError("Invalid signed-pair certificate audit input")
         if any(not isinstance(name, str) or not re.fullmatch(
-                r"AIRK\.app/Contents/MacOS/(?:airksvc|airk|airk-embed|airk-launcher-image|libonnxruntime\.dylib)", name)
+                r"AIRK\.app/Contents/MacOS/(?:airksvc|airk|airk-embed|airk-launcher-image)", name)
                 for name in components):
             raise ValueError("Invalid signed-pair certificate audit component")
         paths = ["runtime/" + name for name in components] + ["runtime/AIRK.app"]

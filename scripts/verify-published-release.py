@@ -156,7 +156,7 @@ def verify_split(directory, version, platform, commit, authenticode):
             if entry.is_dir():
                 continue
             with archive.open(entry) as member:
-                content = member.read(8)
+                content = member.read(16)
             if extension_package.native_content(entry.filename.removeprefix("extension/"), content, entry.external_attr >> 16):
                 native_entries.append(entry.filename)
         checks.expect(not mismatched, f"all {len(payload)} VSIX payload files match the VSIX manifest")
@@ -178,18 +178,13 @@ def verify_split(directory, version, platform, commit, authenticode):
             with archive.open(name) as member:
                 if hashlib.file_digest(member, "sha256").hexdigest() != expected_digest:
                     mismatched.append(name)
-        embedded_scorer_spec = importlib.util.spec_from_file_location(
-            "published_workbench_model", Path(__file__).with_name("package-workbench-model.py"))
-        embedded_scorer = importlib.util.module_from_spec(embedded_scorer_spec)
-        embedded_scorer_spec.loader.exec_module(embedded_scorer)
-        if embedded_scorer.required(version):
-            os_name = receipts.platform_of(target)[0]
-            try:
-                expected = embedded_scorer.verify_inventory(os_name, inventory, lambda name: archive.getinfo(name).file_size)
-                valid_model = all(native_manifest["payload"].get(name) == inventory[name] for name in expected)
-            except (KeyError, OSError, ValueError):
-                valid_model = False
-            checks.expect(valid_model, "built-in Workbench model and notices match the pinned file catalog")
+        spec = importlib.util.spec_from_file_location("published_model_notices", Path(__file__).with_name("license-notices.py"))
+        legal = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(legal)
+        pins = legal.model_notice_sources(Path(__file__).resolve().parents[1])
+        checks.expect(all(inventory.get("notices/" + name) == expected for name, (_, expected) in pins.items()),
+                      "both embedded model catalogs and license notices match the reviewed inputs")
+        receipts.validate_build_receipt(json.loads(archive.read("airk-build.json")))
         checks.expect(not mismatched and names == set(inventory) | {"airk-install.json"},
                       f"all {len(inventory)} pair files match their install inventory, with nothing else")
         checks.expect((inventory.get(images["airk"]), inventory.get(images["airkctl"]))

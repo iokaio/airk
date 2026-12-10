@@ -14,70 +14,41 @@ MODEL_COMPANIONS = {
 }
 
 
-# Maintained legal texts only. This is not a Cargo dependency/data inventory.
-RESEARCH_COMPANIONS = {
-    'third_party/research/ARBITER-RESEARCH-NOTICES.md': ('research/ARBITER-RESEARCH-NOTICES.md', '05fe76dee3d9bbb93b4cdfa0c632ca20e629e803b00241b3b70095267e7bb23b'),
-    'third_party/research/CoCLR-MIT-LICENSE.txt': ('research/CoCLR-MIT-LICENSE.txt', '5f1ce9c03c594b38df127d923515ae50c5999076e376f01cb94d1b369c54d243'),
-    'third_party/research/C-UDA-1.0.md': ('research/C-UDA-1.0.md', '69aeb2c407f2ffce7f31c3aba0f1eeffac248009ec2070fcd989586ac8229c82'),
-    'third_party/research/CodeSearchNet-MIT-LICENSE.txt': ('research/CodeSearchNet-MIT-LICENSE.txt', '5ba1fd8a344040f2698ed3234aeb8f4b3e85211aa54a37048021f3eb0043be22'),
-    'third_party/research/provenance.json': ('research/provenance.json', '5c6d7df67d86310cfc008b5054cd335903e9856bbb09b93d8fe7d218a8a6c12c'),
-    'third_party/models/minilm-v2-TRAINING-NOTICES.md': ('models/minilm-v2-TRAINING-NOTICES.md', '2daba18214e777ecb68e1154c26eb9d50c9f8ef25895e4dcc8af3d9d1275e4be'),
-    'third_party/models/minilm-v2-LICENSE.txt': ('models/minilm-v2-LICENSE.txt', '9cc7fbd69f78ff19a188025976df20d5c17b0cec5ed79ad5d7e16d2094e46abd'),
-    'third_party/models/minilm-v2-provenance.json': ('models/minilm-v2-provenance.json', '47d48230ca4e7160674b8329ba080b57ff1e4d15b540d597ac4919c45a7fa856'),
-    'third_party/models/CC-BY-4.0.txt': ('models/CC-BY-4.0.txt', '9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411'),
-    'third_party/research/ContextBench-Apache-2.0-LICENSE.txt': ('research/ContextBench-Apache-2.0-LICENSE.txt', 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'),
-    'third_party/research/TechQA-CDLA-Permissive-1.0.pdf': ('research/TechQA-CDLA-Permissive-1.0.pdf', 'e12775d6b5bfdba0bb33fd691dab386f0c7573853fdc4785c40b39739f120d5f'),
-}
+def model_notice_sources(root):
+    """Resolve the build-bound publisher licenses, attribution and catalog records."""
+    mini_path = root / "crates/airk-retrieval/src/model_catalog.json"
+    mini = json.loads(mini_path.read_bytes())
+    license_digest = MODEL_COMPANIONS["minilm-LICENSE.txt"][1]
+    if not mini["profiles"] or any(p["manifest"]["license_sha256"] != license_digest for p in mini["profiles"]):
+        raise ValueError("Bundled model license digest mismatch")
+    files = {
+        "all-MiniLM-L6-v2/LICENSE": (root / "third_party/models/minilm-LICENSE.txt", license_digest),
+        "all-MiniLM-L6-v2/provenance.json": (mini_path, hashlib.sha256(mini_path.read_bytes()).hexdigest()),
+    }
+    directory = root / "scripts/workbench-scoring"
+    gte_path = directory / "gte-catalog.json"
+    gte_data = gte_path.read_bytes()
+    gte = json.loads(gte_data)
+    if gte["schema"] != "airk.workbench.gte-catalog/2":
+        raise ValueError("Unsupported scoring model catalog")
+    pins = {row["path"]: row["sha256"] for row in gte["files"]}
+    for name in ("LICENSE-Apache-2.0.txt", "NOTICE.md"):
+        files["gte-reranker-modernbert-base/" + name] = (directory / name, pins[name])
+    files["gte-reranker-modernbert-base/provenance.json"] = (gte_path, hashlib.sha256(gte_data).hexdigest())
+    return files
 
 
 def stage_model_notices(root, output):
-    """Retain complete original-model rights text without any private inputs."""
-    catalog_path = root / 'crates/airk-retrieval/src/model_catalog.json'
-    catalog_bytes = catalog_path.read_bytes()
-    catalog = json.loads(catalog_bytes)
-    verified = {}
-    for source_name, (destination, expected) in MODEL_COMPANIONS.items():
-        source = root / 'third_party/models' / source_name
+    for name, (source, expected) in model_notice_sources(root).items():
         if source.is_symlink() or not source.is_file():
-            raise ValueError('Missing regular model notice: ' + source_name)
+            raise ValueError("Missing regular model notice: " + name)
         content = source.read_bytes()
         if hashlib.sha256(content).hexdigest() != expected:
-            raise ValueError('Model notice digest mismatch: ' + source_name)
-        verified[destination] = content
-    license_hash = hashlib.sha256(verified['LICENSE']).hexdigest()
-    if not catalog['profiles'] or any(profile['manifest']['license_sha256'] != license_hash
-                                      for profile in catalog['profiles']):
-        raise ValueError('Bundled model license digest mismatch')
-    destination = output / 'all-MiniLM-L6-v2'
-    destination.mkdir(parents=True, exist_ok=True)
-    for name, content in verified.items():
-        (destination / name).write_bytes(content)
-    (destination / 'provenance.json').write_bytes(catalog_bytes)
-    return catalog
-
-
-
-def stage_research_notices(root, output):
-    """Authenticate all maintained research/legal bytes before staging any."""
-    verified = {}
-    for source_name, (destination, expected) in RESEARCH_COMPANIONS.items():
-        source = root / source_name
-        if source.is_symlink() or not source.is_file():
-            raise ValueError('Missing regular research notice: ' + source_name)
-        content = source.read_bytes()
-        if hashlib.sha256(content).hexdigest() != expected:
-            raise ValueError('Research notice digest mismatch: ' + source_name)
-        verified[destination] = content
-    for name, content in verified.items():
-        destination = output / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(content)
-    return research_notice_inventory()
-
-
-def research_notice_inventory():
-    """Exact current runtime legal paths; separate from generated Cargo rows."""
-    return {'notices/' + name: digest for name, digest in RESEARCH_COMPANIONS.values()}
+            raise ValueError("Model notice digest mismatch: " + name)
+        target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    return json.loads((root / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
 
 
 def declaration_provenance(source, record):
@@ -195,18 +166,8 @@ def main():
                 unresolved.append(package["name"] + " " + package["version"])
                 print("Release review needed for license declaration without separate text: " + package["name"])
     stage_model_notices(Path('.'), args.output)
-    stage_research_notices(Path('.'), args.output)
     (args.output / "inventory.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
     bom = software_bill_of_materials(metadata)
-    runtime = json.loads(Path("crates/airk-retrieval/src/ort_runtime_catalog.json").read_text(encoding="utf-8"))
-    reference = "pkg:nuget/Microsoft.ML.OnnxRuntime@" + runtime["distribution_version"]
-    bom["components"].append({"type": "library", "bom-ref": reference, "purl": reference,
-                              "name": "Microsoft.ML.OnnxRuntime", "version": runtime["distribution_version"],
-                              "licenses": [{"license": {"id": "MIT"}}],
-                              "externalReferences": [{"type": "distribution", "url": runtime["url"],
-                                                      "hashes": [{"alg": "SHA-256", "content": runtime["archive_sha256"]}]}]})
-    bom["dependencies"].append({"ref": reference, "dependsOn": []})
-    bom["metadata"]["properties"][0]["value"] += "; plus pinned native ONNX Runtime CPU distribution"
     (args.output / "bom.cdx.json").write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
     if missing:
         raise SystemExit("Missing license declarations: " + ", ".join(missing))

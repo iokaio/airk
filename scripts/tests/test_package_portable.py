@@ -18,22 +18,11 @@ spec=importlib.util.spec_from_file_location("package_portable_tests",ROOT / "scr
 package=importlib.util.module_from_spec(spec);spec.loader.exec_module(package)
 
 
-def candidate(base, version="1.8.35", *, model_files=None):
+def candidate(base, version="1.8.35"):
     target="x86_64-unknown-linux-gnu"
     runtime=base / "runtime";runtime.mkdir()
     source={"sha256":"1"*64,"files":4}
     pair,build=fixtures.native_tests.split_runtime(runtime,target,source,version=version)
-    if package.shortcuts.enabled(version):
-        notices=runtime / "notices/all-MiniLM-L6-v2"
-        (notices / "LICENSE").write_bytes((ROOT / "third_party/models/minilm-LICENSE.txt").read_bytes())
-        (notices / "provenance.json").write_bytes((ROOT / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
-        package.native.runtime_builder().load_script("license-notices").stage_research_notices(ROOT,runtime / "notices")
-        if model_files is not None:
-            directory = runtime / "models/workbench-scoring/gte-reranker-modernbert-base"
-            directory.mkdir(parents=True)
-            for name, contents in model_files.items():
-                (directory / name).write_bytes(contents)
-        fixtures.native_tests.seal_split(runtime,pair,build)
     files,images=package.native.validate_runtime(runtime,version,target,source)
     native=base / "native";native.mkdir();archive=native / f"airk-{version}-{target}.zip"
     package.native.write_archive(runtime,archive,files,images)
@@ -41,7 +30,7 @@ def candidate(base, version="1.8.35", *, model_files=None):
         "cargo_lock_sha256":package.native.sha256(ROOT / "Cargo.lock"),"toolchain_file_sha256":package.native.sha256(ROOT / "rust-toolchain.toml"),
         "rustc":"rustc fixture","cargo":"cargo fixture","archive":archive.name,"archive_sha256":package.native.sha256(archive),
         "install_manifest_sha256":files["airk-install.json"],"payload":files,"bundled_model":{"manifest":"fixture.json"},"embedded_models":{},"signed_distribution":False,"signing":None}
-    model_smoke = {**build["embedded_model_smoke"], "profile": "fixture"}
+    model_smoke = build["embedded_model_smoke"]
     receipt = package.native.split_candidate(common, files, images, runtime, model_smoke)
     fixtures.seal_receipt(native,receipt)
     return native,receipt
@@ -75,13 +64,11 @@ class PortablePackage(unittest.TestCase):
             for executable in (windows, macos, linux):
                 executable.write_bytes(b"inert fixture")
             with (mock.patch.object(scorer, "CATALOG", catalog),
-                  mock.patch.object(scorer, "verify_payload") as payload,
                   mock.patch.object(scorer.subprocess, "run") as command):
                 command.return_value.stdout = json.dumps(report).encode("utf-8")
                 for os_name, executable in (("windows", windows), ("macos", macos), ("linux", linux)):
                     with self.subTest(os_name=os_name):
                         self.assertEqual(scorer.verify_runtime(root, os_name), report)
-                        payload.assert_called_with(root, os_name)
                         command.assert_called_with(
                             [str(executable), "--verify-workbench-scoring-runtime"],
                             cwd=root, stdout=subprocess.PIPE, check=True, timeout=120)
@@ -92,11 +79,6 @@ class PortablePackage(unittest.TestCase):
                     command.return_value.stdout = json.dumps({**report, **fields}).encode("utf-8")
                     with self.assertRaisesRegex(ValueError, "gte CPU tolerance check"):
                         scorer.verify_runtime(root, "windows")
-                command.reset_mock()
-                payload.side_effect = ValueError("missing packaged model file")
-                with self.assertRaisesRegex(ValueError, "missing packaged model file"):
-                    scorer.verify_runtime(root, "windows")
-                command.assert_not_called()
 
     def test_portable_probe_runs_both_executable_placements(self):
         scorer = package.module("portable_gte_layout_test", "package-workbench-model.py")
@@ -104,15 +86,10 @@ class PortablePackage(unittest.TestCase):
             root = Path(directory) / "expanded"
             (root / "runtime").mkdir(parents=True)
             (root / "runtime/airksvc").write_bytes(b"verified AIRK")
-            model = Path("models/workbench-scoring/gte-reranker-modernbert-base/model-fixture")
-            (root / model).parent.mkdir(parents=True)
-            (root / model).write_bytes(b"verified model")
-
             def observe(path, os_name, portable=False):
                 self.assertEqual(os_name, "linux")
                 image = path / ("runtime" if portable else "service") / "airksvc"
                 self.assertEqual(image.read_bytes(), b"verified AIRK")
-                self.assertEqual((path / model).read_bytes(), b"verified model")
                 return {"portable": portable}
 
             with mock.patch.object(scorer, "verify_runtime", side_effect=observe) as probe:
@@ -143,18 +120,6 @@ class PortablePackage(unittest.TestCase):
             self.assertEqual({path.name for path in (base / "first/publish").iterdir()},{first["archive"],package.contract.portable_manifest("1.8.35",original["target"]),"SHA256SUMS"})
 
     def test_current_linux_bundle_binds_model_legal_files_extension_and_modes(self):
-        model_files = {
-            "model_int8.onnx": b"fixture CPU",
-            "tokenizer.json": b"fixture tokenizer",
-            "config.json": b"fixture configuration",
-            "LICENSE-Apache-2.0.txt": b"fixture license",
-            "NOTICE.md": b"fixture attribution",
-        }
-        pins = {name: (len(contents), hashlib.sha256(contents).hexdigest())
-                for name, contents in model_files.items()}
-        builder = package.native.runtime_builder()
-        model = builder.load_script("package-workbench-model")
-        original_load = builder.load_script
         original_module = package.module
         with tempfile.TemporaryDirectory(dir=ROOT / "artifacts") as directory:
             base = Path(directory)
@@ -164,13 +129,9 @@ class PortablePackage(unittest.TestCase):
             promoter = mock.Mock()
             promoter.verified_universal.return_value = (
                 {"pre_release": False, "archive_sha256": vsix_sha256}, extension)
-            with mock.patch.object(model, "read_catalog", return_value=pins), \
-                 mock.patch.object(package.native, "runtime_builder", return_value=builder), \
-                 mock.patch.object(builder, "load_script", side_effect=lambda name: (
-                     model if name == "package-workbench-model" else original_load(name))), \
-                 mock.patch.object(package, "module", side_effect=lambda name, filename: (
+            with mock.patch.object(package, "module", side_effect=lambda name, filename: (
                      promoter if filename == "promote-vsix.py" else original_module(name, filename))):
-                native, original = candidate(base, "1.9.0", model_files=model_files)
+                native, original = candidate(base, "1.9.0")
                 pack = base / "pack"
                 with self.assertRaisesRegex(ValueError, "require the matching universal VSIX"):
                     package.package(native, pack)
@@ -189,85 +150,21 @@ class PortablePackage(unittest.TestCase):
                 self.assertIn("portable-manifest.json", inventory["files"])
                 embedded = json.load(archive.extractfile("portable-manifest.json"))
                 self.assertEqual(set(archive.getnames()) - {"portable-manifest.json", "payload-inventory.json"}, set(embedded["files"]))
-                for name, contents in model_files.items():
-                    relative = "models/workbench-scoring/gte-reranker-modernbert-base/" + name
-                    entry = archive.getmember(relative)
-                    self.assertNotIn("runtime/" + relative, inventory["files"])
-                    self.assertEqual(entry.mode, 0o644)
-                    self.assertEqual(archive.extractfile(entry).read(), contents)
-                    self.assertEqual(inventory["files"][relative],
-                                     {"bytes": len(contents), "sha256": pins[name][1]})
+                for name, source in fixtures.native_tests.MODEL_NOTICES.items():
+                    relative = "runtime/notices/" + name
+                    self.assertEqual(archive.extractfile(relative).read(), (ROOT / source).read_bytes())
+                self.assertFalse(any(name.endswith(".safetensors") for name in archive.getnames()))
             with self.assertRaisesRegex(ValueError, "bundled VSIX differs"):
                 package.verify(pack / "publish", original, package.native.sha256(native / "manifest.json"),
                                vsix_sha256="1" * 64)
 
-    def test_model_catalog_is_required_for_every_native_layout(self):
-        model = package.native.runtime_builder().load_script("package-workbench-model")
-        pins = model.read_catalog()
-        expected = {"model_int8.onnx", "tokenizer.json", "config.json",
-                    "LICENSE-Apache-2.0.txt", "NOTICE.md"}
-        self.assertEqual(set(pins), expected)
-        self.assertEqual(pins["model_int8.onnx"], (150871837,
-                         "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d"))
-        self.assertEqual(sum(size for size, _ in pins.values()), 154468767)
-        for os_name, prefix in (("windows", ""), ("linux", ""), ("macos", "AIRK.app/Contents/Resources/")):
-            with self.subTest(os_name=os_name):
-                directory = prefix + "models/workbench-scoring/gte-reranker-modernbert-base/"
-                rows = {directory + name: pin for name, pin in pins.items()}
-                hashes = {name: pin[1] for name, pin in rows.items()}
-                size = lambda name: rows[name][0]
-                self.assertEqual(model.verify_inventory(os_name, hashes, size), set(rows))
-                self.assertEqual(package.layouts.layout_names(hashes, os_name), {name: name for name in rows})
-                with self.assertRaisesRegex(ValueError, "Missing built-in Workbench model file.*NOTICE"):
-                    model.verify_inventory(os_name, {path: value for path, value in hashes.items()
-                                                     if path != directory + "NOTICE.md"}, size)
-                with self.assertRaisesRegex(ValueError, "SHA-256 differs.*model_int8"):
-                    model.verify_inventory(os_name, {**hashes, directory + "model_int8.onnx": "0" * 64}, size)
-                with self.assertRaisesRegex(ValueError, "length differs"):
-                    model.verify_inventory(os_name, hashes, lambda name: size(name) + 1)
-                with self.assertRaisesRegex(ValueError, "Unexpected Workbench model payload file"):
-                    model.verify_inventory(os_name, {**hashes, directory + "other.onnx": "0" * 64}, size)
-
-    @unittest.skipUnless(os.name == "nt", "Windows directory junction")
-    def test_stage_refuses_junctioned_model_directory_and_ancestor(self):
-        model = package.native.runtime_builder().load_script("package-workbench-model")
-        payload = {"model_int8.onnx": b"graph",
-                   "tokenizer.json": b"{}", "config.json": b"{}",
-                   "LICENSE-Apache-2.0.txt": b"license", "NOTICE.md": b"notice"}
-        pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in payload.items()}
-        relative = Path("models/workbench-scoring/gte-reranker-modernbert-base")
-        for component in (relative, Path("models")):
-            with self.subTest(component=component), tempfile.TemporaryDirectory() as directory:
-                base = Path(directory)
-                root = base / "runtime"
-                link = root / component
-                link.parent.mkdir(parents=True)
-                outside = base / "outside"
-                disguised_model = outside / relative.relative_to(component)
-                disguised_model.mkdir(parents=True)
-                for name, data in payload.items():
-                    (disguised_model / name).write_bytes(data)
-                subprocess.run(
-                    ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-                     "New-Item -ItemType Junction -Path $env:AIRK_JUNCTION_PATH -Target $env:AIRK_JUNCTION_TARGET | Out-Null"],
-                    env={**os.environ, "AIRK_JUNCTION_PATH": str(link), "AIRK_JUNCTION_TARGET": str(outside)},
-                    capture_output=True, timeout=30, check=True,
-                )
-                try:
-                    with mock.patch.object(model, "read_catalog", return_value=pins):
-                        with self.assertRaisesRegex(ValueError, "Redirected or invalid Workbench model directory"):
-                            model.stage(root, "windows")
-                    self.assertEqual((disguised_model / "model_int8.onnx").read_bytes(), b"graph")
-                finally:
-                    link.rmdir()
-
     def test_universal_vsix_refuses_service_model_assets(self):
         extension = package.module("portable_extension_test", "package-extension.py")
-        self.assertEqual(extension.native_content("runtime-data/arbitrary.onnx", b"onnx", 0),
+        self.assertEqual(extension.native_content("runtime-data/arbitrary.safetensors", b"fixture", 0),
                          "service model payload")
         self.assertEqual(extension.native_content(
             "models/workbench-scoring/gte-reranker-modernbert-base/tokenizer.json", b"{}", 0),
-            "service model payload")
+            "outside the reviewed client file inventory")
 
     def test_shortcut_target_literals_and_historical_absence(self):
         self.assertIsNone(package.shortcuts.portable("1.8.212", "x86_64-pc-windows-msvc"))

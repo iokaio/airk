@@ -51,131 +51,17 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
             with build["runtime_staging"](destination, root):
                 self.fail("an unrelated parent was accepted")
 
-    def test_static_identity_binds_actual_aggregate_descriptor_and_refuses_mixed_or_tampered_inputs(self):
-        specification = importlib.util.spec_from_file_location(
-            'aggregate_identity_builder',Path(__file__).resolve().parents[1]/'build-service-runtime.py')
-        builder = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(builder)
-        for target, archive in [('x86_64-pc-windows-msvc','onnxruntime.lib'),
-                                ('aarch64-apple-darwin','libonnxruntime.a')]:
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
-                (root/'aggregate').mkdir()
-                (root/'build-receipt.json').write_bytes(b'original immutable C++ producer')
-                receipt = {'schema':1,'result':'genuine_aggregate_not_yet_final_link_or_model_qualified',
-                           'plan':{'schema':1,'target':target,'layout':'genuine-monolithic-static',
-                                   'inputs':[{'path':'original/archive','sha256':'a'*64}]},
-                           'command':{'exit_code':0,'owned_descendants_settled':True},
-                           'output':{'path':'aggregate/'+archive,'bytes':123456,'sha256':'b'*64}}
-                receipt_file = root/'static-aggregate-receipt.json'
-                receipt_file.write_text(builder.json.dumps(receipt),encoding='utf-8')
-                descriptor = {'path':receipt_file.name,'sha256':builder.digest(receipt_file),'receipt':receipt}
-                environment = {'ORT_LIB_LOCATION':str(root/'aggregate'),'ORT_LIB_PROFILE':'Release'}
-                verified = {'receipt':{'original':True},'environment':environment,'static_aggregate':descriptor}
-                provisioner = mock.Mock()
-                provisioner.verify_build.return_value = verified
-                def expected_digest(value):
-                    return hashlib.sha256(builder.json.dumps(value,sort_keys=True,separators=(',',':'),
-                        ensure_ascii=False,allow_nan=False).encode()).hexdigest()
-                with mock.patch.dict(builder.os.environ,environment), \
-                     mock.patch.object(builder,'load_script',return_value=provisioner), \
-                     mock.patch.object(builder.subprocess,'check_output',return_value='host: '+target+'\n'):
-                    # The container used the old component directory under the
-                    # same receipt owner. Only the verified aggregate path passes.
-                    with mock.patch.dict(builder.os.environ, {"ORT_LIB_LOCATION": str(root / "b")}):
-                        with self.assertRaisesRegex(RuntimeError, "verified build receipt: ORT_LIB_LOCATION"):
-                            builder.verify_static_inputs()
-                    provisioner.verify_build.assert_called_once_with(root, target)
-                    observed = builder.verify_static_inputs()
-                    self.assertEqual(observed['static_link_closure_sha256'],expected_digest(descriptor))
-                    self.assertNotEqual(observed['static_link_closure_sha256'],expected_digest(receipt['plan']))
-                    self.assertEqual(observed['verified_inputs_sha256'],expected_digest(verified))
-                    self.assertEqual(observed['build_receipt_sha256'],builder.digest(root/'build-receipt.json'))
-                    self.assertIsNone(observed['static_link_supplement_sha256'])
-                    self.assertIsNone(observed['static_link_recovery_sha256'])
-                    for key,value in [('static_link_closure',{'schema':1}),
-                                      ('static_link_supplement',{}),('static_link_recovery',{})]:
-                        verified[key] = value
-                        with self.assertRaisesRegex(RuntimeError,'mix aggregate and legacy'):
-                            builder.verify_static_inputs()
-                        del verified[key]
-                    descriptor['path'] = 'unreviewed.json'
-                    with self.assertRaisesRegex(RuntimeError,'aggregate receipt identity'):
-                        builder.verify_static_inputs()
-                    descriptor['path'] = receipt_file.name
-                    descriptor['receipt'] = {**receipt,'schema':True}
-                    with self.assertRaisesRegex(RuntimeError,'aggregate receipt identity'):
-                        builder.verify_static_inputs()
-                    descriptor['receipt'] = receipt
-                    original_receipt_bytes = receipt_file.read_bytes()
-                    receipt_file.write_bytes(b'x'*65_537)
-                    with self.assertRaisesRegex(RuntimeError,'aggregate receipt identity'):
-                        builder.verify_static_inputs()
-                    receipt_file.write_bytes(original_receipt_bytes)
-                    receipt_file.write_bytes(b'changed receipt')
-                    with self.assertRaisesRegex(RuntimeError,'aggregate receipt identity'):
-                        builder.verify_static_inputs()
-                    verified.pop('static_aggregate')
-                    with self.assertRaisesRegex(RuntimeError,'lack a verified consumer'):
-                        builder.verify_static_inputs()
-
-    def test_static_identity_binds_verified_link_closure_and_optional_supplement(self):
-        script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
-        specification = importlib.util.spec_from_file_location("closure_identity_builder", script)
-        builder = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(builder)
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "b").mkdir()
-            (root / "build-receipt.json").write_text("original immutable producer fixture")
-            environment = {"ORT_LIB_LOCATION":str(root / "b"),"ORT_LIB_PROFILE":"Release"}
-            verified = {"receipt":{"original":True},"environment":environment,
-                        "static_link_closure":{"schema":1,"archives":[{"path":"b/Release/_deps/re2-build/re2.lib","sha256":"a"*64}]}}
-            provisioner = mock.Mock()
-            provisioner.verify_build.return_value = verified
-            with mock.patch.dict(builder.os.environ,environment), mock.patch.object(builder,"load_script",return_value=provisioner), mock.patch.object(builder.subprocess,"check_output",return_value="host: x86_64-pc-windows-msvc\n"):
-                original = builder.verify_static_inputs()
-                self.assertIsNone(original["static_link_supplement_sha256"])
-                verified["static_link_closure"]["archives"][0]["sha256"] = "b"*64
-                changed = builder.verify_static_inputs()
-                self.assertEqual(original["build_receipt_sha256"],changed["build_receipt_sha256"])
-                self.assertNotEqual(original["static_link_closure_sha256"],changed["static_link_closure_sha256"])
-                self.assertNotEqual(original["verified_inputs_sha256"],changed["verified_inputs_sha256"])
-                supplement = root / "link-supplement-receipt.json"
-                supplement.write_text("real additional archive fixture receipt")
-                verified["static_link_supplement"] = {"path":supplement.name,"sha256":builder.digest(supplement),"receipt":{"fresh_full_build":False}}
-                supplemented = builder.verify_static_inputs()
-                self.assertEqual(supplemented["static_link_supplement_sha256"],builder.digest(supplement))
-                self.assertLess(len(builder.json.dumps(supplemented)),1024)
-                supplement.write_text("changed receipt")
-                with self.assertRaisesRegex(RuntimeError,"supplemental.*identity differs"):
-                    builder.verify_static_inputs()
-                verified.pop("static_link_supplement")
-                recovery = root / "link-supplement-recovery.json"
-                recovery.write_text("exact observed archive; command exit remains unknown")
-                verified["static_link_recovery"] = {"path":recovery.name,"sha256":builder.digest(recovery),"receipt":{"command_exit_unknown":True,"command_pass":False}}
-                recovered = builder.verify_static_inputs()
-                self.assertEqual(recovered["static_link_recovery_sha256"],builder.digest(recovery))
-                self.assertNotEqual(recovered["verified_inputs_sha256"],changed["verified_inputs_sha256"])
-                self.assertFalse(verified["static_link_recovery"]["receipt"]["command_pass"])
-                recovery.write_text("changed recovery input")
-                with self.assertRaisesRegex(RuntimeError,"recovery receipt identity differs"):
-                    builder.verify_static_inputs()
-                verified.pop("static_link_recovery")
-                verified["static_link_closure"]["archives"][0]["path"] = "x"*65536
-                with self.assertRaisesRegex(RuntimeError,"identity exceeds"):
-                    builder.verify_static_inputs()
 
     def test_model_smoke_requires_the_embedded_pinned_engine_and_complete_identity(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
         specification = importlib.util.spec_from_file_location("model_probe_builder", script)
         builder = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(builder)
-        report = {"schema": 1, "source": "embedded", "engine": "onnxruntime-cpu/1.30.0", "dimensions": 384,
-                  "execution_providers": ["CPUExecutionProvider"],
-                  "repeat_equal": True, "profile": "minilm-l6-v2-fp16-v1", "legacy_identity": "a" * 64, "pipeline_digest": "b" * 64}
-        for field, value in ((None, None), ("schema", True), ("source", "directory"), ("engine", "onnxruntime-cpu/1.22.1"),
-                             ("dimensions", 383), ("repeat_equal", 1), ("profile", "fp32"), ("profile", "minilm-l6-v2-u8-v1"), ("pipeline_digest", "incomplete")):
+        root = Path(__file__).resolve().parents[2]
+        report = builder.json.loads((root / "fixtures/split/receipts/build_receipt_3.json").read_bytes())["base"]["embedded_model_smoke"]
+        report["scorer"]["catalog_sha256"] = hashlib.sha256((root / "scripts/workbench-scoring/gte-catalog.json").read_bytes()).hexdigest()
+        for field, value in ((None, None), ("schema", True), ("source", "directory"), ("engine", "other"),
+                             ("dimensions", 383), ("repeat_equal", 1), ("profile", "unknown"), ("pipeline_digest", "incomplete")):
             candidate = {**report, **({field: value} if field else {})}
             with self.subTest(field=field), mock.patch.object(builder.subprocess, "check_output", return_value=builder.json.dumps(candidate)) as probe:
                 if field:
@@ -199,33 +85,31 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                          pinned / "dumpbin.exe", newer / "dumpbin.exe"):
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.touch()
+            (vs / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt").write_text("14.44.35207")
             builder = runpy.run_path(str(Path(__file__).resolve().parents[1] / "build-service-runtime.py"))
             with mock.patch.dict(os.environ, {"ProgramFiles": str(program_files),
                                               "ProgramFiles(x86)": str(program_files_x86)}), \
                  mock.patch.object(shutil, "which", return_value=None), \
-                 mock.patch.object(subprocess, "run", return_value=mock.Mock(stdout=str(vs) + "\n")):
+                 mock.patch.object(subprocess, "check_output", return_value=str(vs) + "\n"):
                 self.assertEqual(builder["windows_import_tool"](), str(pinned / "dumpbin.exe"))
                 (pinned / "dumpbin.exe").unlink()
-                with self.assertRaisesRegex(ValueError, "14.44.35207.*dumpbin.exe"):
+                with self.assertRaisesRegex(RuntimeError, "default Windows toolchain is missing dumpbin.exe"):
                     builder["windows_import_tool"]()
 
-    def test_static_import_inspection_fails_for_external_ort_and_requires_native_tool_success(self):
-        script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
-        specification = importlib.util.spec_from_file_location("static_import_builder", script)
-        builder = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(builder)
-        for os_name, imports in (("windows", "onnxruntime.dll"), ("macos", "@rpath/libonnxruntime.1.22.1.dylib"), ("linux", "NEEDED libonnxruntime.so.1")):
-            with self.subTest(os_name=os_name), mock.patch.object(builder, "windows_import_tool", return_value="dumpbin"), mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout=imports)):
-                with self.assertRaisesRegex(RuntimeError, "external ONNX Runtime"):
-                    builder.verify_static_imports(Path("owned image"), os_name)
-        with mock.patch.object(builder.subprocess, "run", side_effect=FileNotFoundError("inspection tool unavailable")):
-            with self.assertRaises(FileNotFoundError):
-                builder.verify_static_imports(Path("owned image"), "linux")
-        with mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout="NEEDED libc.so.6")) as inspect:
-            report = builder.verify_static_imports(Path("owned image"), "linux")
-            self.assertFalse(report["external_onnxruntime_imports"])
-            self.assertEqual(inspect.call_args.args[0], ["readelf", "-d", "owned image"])
-            self.assertTrue(inspect.call_args.kwargs["check"])
+    def test_native_import_inspection_preserves_output_and_requires_tool_success(self):
+        builder = load_builder("native_import_test")
+        for os_name, tool in (("linux", "readelf"), ("macos", "/usr/bin/otool"), ("windows", "dumpbin")):
+            with self.subTest(os_name=os_name), mock.patch.object(builder, "windows_import_tool", return_value="dumpbin"), mock.patch.object(builder.subprocess, "run") as probe:
+                probe.return_value.stdout = "target import evidence"
+                result = builder.verify_static_imports(Path("airksvc"), os_name)
+                self.assertEqual(result["command"][0], tool)
+                self.assertEqual(result["stdout"], "target import evidence")
+                probe.return_value.stdout = ""
+                with self.assertRaisesRegex(RuntimeError, "empty"):
+                    builder.verify_static_imports(Path("airksvc"), os_name)
+                probe.side_effect = subprocess.CalledProcessError(7, tool)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    builder.verify_static_imports(Path("airksvc"), os_name)
 
     def test_modern_mac_bundle_contains_only_the_main_and_never_copies_it(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
@@ -241,7 +125,6 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 self.assertEqual(builder.runtime_executables("macos", version), (main,))
                 self.assertEqual(builder.signing_names("macos", version), (main,))
                 self.assertEqual(builder.launcher_name("macos", version), main)
-                self.assertEqual(builder.inference_assets("macos", "aarch64", version), {})
                 self.assertEqual(list((root / "AIRK.app/Contents/MacOS").iterdir()), [root / main])
                 with mock.patch.object(builder.subprocess, "run") as signing:
                     builder.sign_development_macos_bundle(root)
@@ -273,7 +156,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
         specification = importlib.util.spec_from_file_location("standalone_image_builder", script)
         builder = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(builder)
-        for version, expected in [("1.8.7", 3), ("1.8.8", 4), ("1.8.13", 4)]:
+        for version, expected in [("1.8.7", 2), ("1.8.8", 3), ("1.8.13", 3)]:
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / "airk").write_bytes(b"compiled main before the app seal")
@@ -288,9 +171,9 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                     self.assertNotEqual(launcher, root / builder.runtime_names("macos")[0])
                     with mock.patch.object(builder.subprocess, "run") as signing:
                         builder.sign_development_macos_bundle(root)
-                        self.assertEqual(signing.call_count, 5)
-                        self.assertEqual(signing.call_args_list[2].args[0][-1], str(launcher))
-                        self.assertEqual(signing.call_args_list[3].args[0][-1], str(root / "AIRK.app"))
+                        self.assertEqual(signing.call_count, 3)
+                        self.assertEqual(signing.call_args_list[0].args[0][-1], str(launcher))
+                        self.assertEqual(signing.call_args_list[1].args[0][-1], str(root / "AIRK.app"))
                 else:
                     self.assertFalse((root / "AIRK.app/Contents/MacOS/airk-launcher-image").exists())
 
@@ -364,36 +247,6 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 self.assertTrue(observed["strict_signature"])
                 self.assertTrue(observed["standalone_version_probe"])
 
-    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("clang"), "macOS native signing/load fixture")
-    def test_development_mac_helper_loads_its_adhoc_signed_library(self):
-        script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
-        specification = importlib.util.spec_from_file_location("native_load_builder", script)
-        builder = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(builder)
-        with tempfile.TemporaryDirectory(prefix="airk-mac-library-load-") as temporary:
-            root = Path(temporary).resolve(strict=True)
-            (root / "library.c").write_text("int airk_fixture_value(void) { return 42; }\n", encoding="utf-8")
-            (root / "loader.c").write_text('''#include <dlfcn.h>
-#include <stdio.h>
-int main(int argc, char **argv) {
-    if (argc != 2) return 2;
-    void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-    if (!library) { fprintf(stderr, "%s\\n", dlerror()); return 3; }
-    int (*value)(void) = dlsym(library, "airk_fixture_value");
-    int result = value && value() == 42 ? 0 : 4;
-    dlclose(library);
-    return result;
-}
-''', encoding="utf-8")
-            for name in ("airk", "airk-embed"):
-                subprocess.run(["clang", "-mmacosx-version-min=13.3", str(root / "loader.c"), "-o", str(root / name)], check=True, capture_output=True, timeout=30)
-            builder.arrange_macos_bundle(root, "1.6.4")
-            library = root / "AIRK.app/Contents/MacOS/libonnxruntime.dylib"
-            subprocess.run(["clang", "-mmacosx-version-min=13.3", "-dynamiclib", str(root / "library.c"), "-o", str(library)], check=True, capture_output=True, timeout=30)
-            builder.sign_development_macos_bundle(root)
-            helper = root / builder.runtime_names("macos")[1]
-            result = subprocess.run([str(helper), str(library)], capture_output=True, text=True, timeout=10)
-            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_mac_bundle_keeps_exactly_two_executables_and_static_channel_scope(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
@@ -421,10 +274,10 @@ int main(int argc, char **argv) {
                 self.assertNotIn("Program", agent)
             with mock.patch.object(builder.subprocess, "run") as codesign:
                 builder.sign_development_macos_bundle(root)
-                self.assertEqual(codesign.call_count, 4)
-                self.assertEqual(codesign.call_args_list[2].args[0][-1], str(root / "AIRK.app"))
+                self.assertEqual(codesign.call_count, 2)
+                self.assertEqual(codesign.call_args_list[0].args[0][-1], str(root / "AIRK.app"))
                 self.assertIn("--timestamp=none", codesign.call_args_list[0].args[0])
-                for call in codesign.call_args_list[:3]:
+                for call in codesign.call_args_list[:1]:
                     command = call.args[0]
                     self.assertEqual(command[command.index("--sign") + 1], "-")
                     self.assertEqual(command[command.index("--options") + 1], "0")
@@ -493,10 +346,8 @@ int main(int argc, char **argv) {
             with (mock.patch.object(builder, "ROOT", root),
                   mock.patch.dict(builder.os.environ, {"ORT_LIB_LOCATION": str(root / "aggregate")}),
                   mock.patch.object(builder, "load_script"),
-                  mock.patch.object(builder, "stage_inference_runtime"),
                   mock.patch.object(builder, "verify_embedded_models"),
                   mock.patch.object(builder, "check_lightweight_dependencies"),
-                  mock.patch.object(builder, "verify_static_inputs"),
                   mock.patch.object(builder, "cargo_binary", side_effect=artifact),
                   mock.patch.object(builder.platform, "system", return_value="Windows" if suffix else "Linux"),
                   mock.patch.object(builder.platform, "machine", return_value="x86_64"),
@@ -558,15 +409,15 @@ class SplitPairBuildTests(unittest.TestCase):
                 self.assertNotEqual(builder.source_identity(), before)
                 self.assertEqual(before["files"], 1)
 
-    def test_source_identity_seals_the_actual_aggregate_verifier(self):
+    def test_source_identity_seals_the_model_converter(self):
         builder = load_builder('aggregate_verifier_source')
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            verifier = root/'scripts/static-onnx-aggregate.py'
-            verifier.parent.mkdir()
-            verifier.write_bytes(b'original genuine aggregate verifier')
+            verifier = root/'scripts/indexing-plan/convert_checkpoints.py'
+            verifier.parent.mkdir(parents=True)
+            verifier.write_bytes(b'original checkpoint converter')
             def listing(command, **_kwargs):
-                return b'scripts/static-onnx-aggregate.py\0' if 'scripts/static-onnx-aggregate.py' in command else b''
+                return b'scripts/indexing-plan/convert_checkpoints.py\0' if 'scripts/indexing-plan/convert_checkpoints.py' in command else b''
             with mock.patch.object(builder,'ROOT',root), \
                  mock.patch.object(builder.subprocess,'check_output',side_effect=listing):
                 before = builder.source_identity()
@@ -652,7 +503,7 @@ class SplitPairBuildTests(unittest.TestCase):
         with mock.patch.object(builder.subprocess, "check_output", return_value="0airkctl v1.8.24\n1airk-core v1.8.24\n2serde v1.0.0\n") as tree:
             builder.check_lightweight_dependencies()
             self.assertEqual(tree.call_args.args[0][:5], ["cargo", "tree", "--locked", "-p", "airkctl"])
-        for dependency in ("ort v2.0.0", "ort-sys v2.0.0", "tokenizers v0.21.0", "tract-onnx v0.21.0"):
+        for dependency in ("candle-core v0.11.1", "candle-nn v0.11.1", "tokenizers v0.21.0", "safetensors v0.6.0"):
             with self.subTest(dependency=dependency), mock.patch.object(
                     builder.subprocess, "check_output", return_value=f"0airkctl v1.8.24\n1{dependency}\n"):
                 with self.assertRaisesRegex(RuntimeError, "inference dependencies"):
@@ -661,11 +512,11 @@ class SplitPairBuildTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "did not report the airkctl package"):
                 builder.check_lightweight_dependencies()
         # The paired build resolves both roots together; only airkctl's closure counts.
-        unified = "0airk-cli v1.8.24\n1ort v2.0.0\n\n0airkctl v1.8.24\n1airk-core v1.8.24\n"
+        unified = "0airk-cli v1.8.24\n1candle-core v0.11.1\n\n0airkctl v1.8.24\n1airk-core v1.8.24\n"
         with mock.patch.object(builder.subprocess, "check_output", return_value=unified) as tree:
             builder.check_lightweight_dependencies(unified=True)
             self.assertIn("airk-cli/local-inference", tree.call_args.args[0])
-        leaked = "0airk-cli v1.8.24\n1ort v2.0.0\n\n0airkctl v1.8.24\n1ort v2.0.0\n"
+        leaked = "0airk-cli v1.8.24\n1candle-core v0.11.1\n\n0airkctl v1.8.24\n1candle-core v0.11.1\n"
         with mock.patch.object(builder.subprocess, "check_output", return_value=leaked):
             with self.assertRaisesRegex(RuntimeError, "inference dependencies"):
                 builder.check_lightweight_dependencies(unified=True)
@@ -675,11 +526,11 @@ class SplitPairBuildTests(unittest.TestCase):
             with mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout="NEEDED libc.so.6")):
                 report = builder.verify_cli_imports(image, "linux")
             self.assertEqual(report, {"schema": 1, "command": ["readelf", "-d", str(image)], "stdout": "NEEDED libc.so.6",
-                                      "external_onnxruntime_imports": False, "inference_symbols": False})
+                                      "inference_symbols": False})
             # A marker straddling the 1 MiB read boundary is still found.
-            image.write_bytes(b"\0" * ((1 << 20) - 4) + b"OrtGetApiBase")
+            image.write_bytes(b"\0" * ((1 << 20) - 4) + b"candle-core-")
             with mock.patch.object(builder.subprocess, "run", return_value=mock.Mock(stdout="NEEDED libc.so.6")):
-                with self.assertRaisesRegex(RuntimeError, "inference code markers: \\['OrtGetApiBase'\\]"):
+                with self.assertRaisesRegex(RuntimeError, "inference code markers: \\['candle-core-'\\]"):
                     builder.verify_cli_imports(image, "linux")
             image.write_bytes(b"")
             with self.assertRaisesRegex(RuntimeError, "inspection bound"):

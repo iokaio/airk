@@ -193,10 +193,7 @@ def inventory_signing(target):
 
 
 def native_paths(receipt):
-    os_name = layouts.split_receipts().platform_of(receipt["target"])[0]
-    scorer = native.runtime_builder().load_script("package-workbench-model")
-    sibling = scorer.payload_directory(os_name) if os_name != "macos" and scorer.required(receipt["version"]) else None
-    return layouts.split_receipts().portable_payload_paths(receipt, sibling)
+    return layouts.split_receipts().portable_payload_paths(receipt)
 
 
 def package(native_dir, output, channel="stable", *, vsix_dir=None):
@@ -254,8 +251,6 @@ def package(native_dir, output, channel="stable", *, vsix_dir=None):
     if files != receipt["payload"] or tuple(actual_images) != images:
         raise ValueError("Extracted canonical runtime differs")
     projected = native_paths(receipt)
-    if any(not name.startswith("runtime/") for name in projected.values()):
-        (runtime / "models").rename(stage / "models")
     signing = inventory_signing(target)
     current = contract.portable_bundles_extension(version)
     if vsix is not None:
@@ -368,10 +363,6 @@ def verify(publish_dir, native_receipt, native_manifest_sha256, published=False,
         if shortcut[2]:
             executable.add(shortcut[0])
     sizes, metadata = read_archive(archive, payload, executable, small_members)
-    scorer = native.runtime_builder().load_script("package-workbench-model")
-    if scorer.required(version):
-        os_name = layouts.split_receipts().platform_of(target)[0]
-        scorer.verify_inventory(os_name, native_receipt["payload"], lambda name: sizes[projected[name]])
     if shortcut is not None and metadata[shortcut[0]] != shortcut[1]:
         raise ValueError("Portable launcher differs from reviewed bytes")
     embedded = json.loads(metadata["portable-manifest.json"])

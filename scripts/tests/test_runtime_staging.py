@@ -26,7 +26,7 @@ class LocalStagingTests(unittest.TestCase):
     def run_driver(self, drift=None, *, consume=False, signed=False):
         runtime = load("build-service-runtime")
         local = load("build-local-service-installer")
-        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_2.json").read_text())["base"]
+        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_3.json").read_text())["base"]
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
             root = Path(temporary)
             (root / "Cargo.toml").write_text('[workspace.package]\nversion="1.8.35"\n')
@@ -39,7 +39,7 @@ class LocalStagingTests(unittest.TestCase):
             images.mkdir()
             for name in ("airksvc.exe", "airk.exe"):
                 (images / name).write_bytes(b"signed image fixture " + name.encode())
-            observations = {"source": dict(base["source"]), "static": dict(base["static_ort"]), "admin": dict(base["admin_assets"])}
+            observations = {"source": dict(base["source"]), "admin": dict(base["admin_assets"])}
             calls = []
             package = load("package-native")
             original_files = None
@@ -51,7 +51,7 @@ class LocalStagingTests(unittest.TestCase):
                 package = fixtures.package
                 pair, tested_build = fixtures.split_runtime(images, local.TARGET, dict(base["source"]),
                     version="1.8.35", admin=dict(base["admin_assets"]))
-                observations["static"] = dict(tested_build["static_ort"])
+
                 original_files = package.inventory(images)
                 if drift == "consume-missing":
                     (images / "airk.exe").unlink()
@@ -61,8 +61,6 @@ class LocalStagingTests(unittest.TestCase):
                     observations["source"]["sha256"] = "f" * 64
                 elif drift == "consume-admin":
                     observations["admin"]["bundle_sha256"] = "f" * 64
-                elif drift == "consume-static":
-                    observations["static"]["build_receipt_sha256"] = "f" * 64
                 elif drift == "consume-extra":
                     (images / "unreviewed.dat").write_bytes(b"not an allowed payload")
                     fixtures.seal_split(images, pair, tested_build)
@@ -73,7 +71,7 @@ class LocalStagingTests(unittest.TestCase):
                     tested_build["profile"] = "unreviewed"
                     fixtures.seal_split(images, pair, tested_build)
                 elif drift == "consume-notice":
-                    (images / "notices/static-onnx-runtime/inventory.json").write_text("{}", encoding="utf-8")
+                    (images / "notices/inventory.json").write_text("{}", encoding="utf-8")
                     fixtures.seal_split(images, pair, tested_build)
             class Admin:
                 @staticmethod
@@ -102,16 +100,12 @@ class LocalStagingTests(unittest.TestCase):
                                  if Path(command[0]).stem == "airksvc" else ["--version"])
                 if drift == "metadata-image":
                     (Path(command[0]).parent / "airksvc.exe").write_bytes(b"changed after import probe")
-                elif drift == "metadata-static":
-                    observations["static"]["build_receipt_sha256"] = "f" * 64
                 return Path(command[0]).stem + " 1.8.35"
             def seal(staging, *args):
                 (staging / "notices").mkdir()
-                (staging / "notices/static-ORT-LICENSE").write_text("actual retained static notice")
+                (staging / "notices/fixture-LICENSE").write_text("retained dependency notice")
                 (staging / "airk-install.json").write_text("sealed fixture")
-                if drift == "seal-static":
-                    observations["static"]["build_receipt_sha256"] = "f" * 64
-                elif drift == "seal-admin":
+                if drift == "seal-admin":
                     observations["admin"]["bundle_sha256"] = "f" * 64
                 elif drift == "seal-image":
                     (staging / "airksvc.exe").write_bytes(b"changed during sealing")
@@ -149,9 +143,7 @@ class LocalStagingTests(unittest.TestCase):
                     return output
             def imports(*args):
                 calls.append(("cli-imports",))
-                if drift == "static":
-                    observations["static"]["build_receipt_sha256"] = "f" * 64
-                elif drift == "admin":
+                if drift == "admin":
                     observations["admin"]["bundle_sha256"] = "f" * 64
                 elif drift == "cli-imports":
                     raise RuntimeError("CLI inference dependency refused")
@@ -176,8 +168,8 @@ class LocalStagingTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(windows, "verify_compiled_model", verify_compiled_model))
             # The retained 1.8.35 pair uses the historical installer layout.
             # Keep the production version gate and compiled-model check in the driver.
-            model = load("package-workbench-model")
-            runtime_scripts = {"build-admin-assets": Admin, "package-workbench-model": model}
+
+            runtime_scripts = {"build-admin-assets": Admin}
             local_scripts = {
                 **runtime_scripts,
                 "build-service-runtime": runtime,
@@ -192,14 +184,14 @@ class LocalStagingTests(unittest.TestCase):
                 (local, "load_script", lambda name: local_scripts[name]),
                 (local, "compile_installer", compile_installer),
                 (runtime, "source_identity", lambda: dict(observations["source"])),
-                (runtime, "verify_static_inputs", lambda: dict(observations["static"])),
+
                 (runtime, "cargo_pair", native_pair),
                 (runtime, "check_lightweight_dependencies", lambda **kwargs: calls.append(("dependency-proof",))),
                 (runtime, "verify_embedded_models", embedded),
                 (runtime, "verify_static_imports", lambda *args: base["static_imports"]),
                 (runtime, "verify_cli_imports", imports),
                 (runtime, "verify_model_smoke", model_smoke),
-                (runtime, "stage_static_notices", lambda *args: None),
+
                 (runtime, "interface_versions", lambda: (1, 1)),
                 (runtime, "seal_install_payload", seal),
                 (runtime, "load_script", lambda name: runtime_scripts[name]),
@@ -222,7 +214,7 @@ class LocalStagingTests(unittest.TestCase):
                         {name: original_files[name] for name in ("airksvc.exe", "airk.exe")})
                     self.assertEqual(receipt["runtime_build"]["profile"], "release")
                 layout = receipt_path.parent / "layout"
-                self.assertEqual((layout / "notices/dependencies/static-ORT-LICENSE").read_text(), "actual retained static notice")
+                self.assertEqual((layout / "notices/dependencies/fixture-LICENSE").read_text(), "retained dependency notice")
                 for name, key in [("service/airksvc.exe", "airk_sha256"), ("bin/airk.exe", "airkctl_sha256")]:
                     actual = hashlib.sha256((layout / name).read_bytes()).hexdigest()
                     self.assertEqual(actual, receipt["runtime_build"]["runtime"][key])
@@ -239,15 +231,15 @@ class LocalStagingTests(unittest.TestCase):
     def test_actual_local_driver_qualifies_staged_pair_with_one_cargo_invocation(self):
         result, receipt, calls = self.run_driver()
         self.assertEqual(result, 0, receipt.get("error"))
-        self.assertEqual(receipt["runtime_build"]["schema"], 2)
+        self.assertEqual(receipt["runtime_build"]["schema"], 3)
         self.assertEqual(receipt["runtime_build"]["runtime"]["schema"], 4)
         self.assertEqual(calls.count(("cargo", "release-local")), 1)
         self.assertLess(calls.index(("cli-imports",)), calls.index(("iscc",)))
         self.assertLess(calls.index(("model-smoke",)), calls.index(("iscc",)))
 
     def test_actual_driver_refuses_native_admin_static_import_and_packaging_drift(self):
-        for drift in ("source", "admin", "static", "cli-imports", "probe-image", "metadata-image", "metadata-static",
-                      "seal-image", "seal-static", "seal-admin", "packaging-source", "payload"):
+        for drift in ("source", "admin", "cli-imports", "probe-image", "metadata-image",
+                      "seal-image", "seal-admin", "packaging-source", "payload"):
             with self.subTest(drift=drift):
                 result, receipt, calls = self.run_driver(drift)
                 self.assertEqual(result, 1)
@@ -275,7 +267,7 @@ class LocalStagingTests(unittest.TestCase):
                         receipt["files"]["service/airksvc.exe"]["sha256"])
 
     def test_existing_pair_refuses_invalid_closure_before_signing_or_compilation(self):
-        for drift in ("consume-missing", "consume-mixed", "consume-source", "consume-admin", "consume-static",
+        for drift in ("consume-missing", "consume-mixed", "consume-source", "consume-admin",
                       "consume-extra", "consume-platform", "consume-profile", "consume-notice"):
             with self.subTest(drift=drift):
                 result, receipt, calls = self.run_driver(drift, consume=True, signed=True)
@@ -285,8 +277,8 @@ class LocalStagingTests(unittest.TestCase):
                 self.assertFalse(any(row[0] in ("cargo", "npm", "sign", "signing-client", "iscc") for row in calls), calls)
 
     def test_existing_pair_keeps_post_sign_probe_and_final_drift_checks(self):
-        for drift in ("source", "admin", "static", "cli-imports", "probe-image", "metadata-image", "metadata-static",
-                      "seal-image", "seal-static", "seal-admin", "packaging-source", "payload", "packaging-input", "packaging-copy"):
+        for drift in ("source", "admin", "cli-imports", "probe-image", "metadata-image",
+                      "seal-image", "seal-admin", "packaging-source", "payload", "packaging-input", "packaging-copy"):
             with self.subTest(drift=drift):
                 result, receipt, calls = self.run_driver(drift, consume=True, signed=True)
                 self.assertEqual(result, 1, receipt)
@@ -301,7 +293,7 @@ class ContainerDriverTests(unittest.TestCase):
     def run_driver(self, drift=False):
         container = load("build-service-container")
         runtime = container.builder
-        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_2.json").read_text())["base"]
+        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_3.json").read_text())["base"]
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
             root = Path(temporary)
             (root / "Cargo.toml").write_text('[workspace.package]\nversion="1.8.35"\n')
@@ -314,7 +306,7 @@ class ContainerDriverTests(unittest.TestCase):
             for name in ("airksvc", "airk"):
                 (images / name).write_bytes(b"Linux image fixture " + name.encode())
             source = dict(base["source"])
-            inputs = dict(base["static_ort"], target="x86_64-unknown-linux-gnu")
+
             calls = []
             class Admin:
                 @staticmethod
@@ -322,7 +314,7 @@ class ContainerDriverTests(unittest.TestCase):
                     return base["admin_assets"]
             runtime_scripts = {
                 "build-admin-assets": Admin,
-                "package-workbench-model": load("package-workbench-model"),
+
             }
             def embedded(*args):
                 if drift:
@@ -350,7 +342,7 @@ class ContainerDriverTests(unittest.TestCase):
                 (container, "container_source_identity", lambda: dict(source)),
                 (container.platform, "system", lambda: "Linux"),
                 (container.platform, "machine", lambda: "x86_64"),
-                (runtime, "verify_static_inputs", lambda: dict(inputs)),
+
                 (runtime, "cargo_pair", pair),
                 (runtime, "cargo_binary", lambda *args: self.fail("split driver must build a matched pair")),
                 (runtime, "check_lightweight_dependencies", lambda **kwargs: calls.append(["cli-closure", kwargs])),
@@ -359,7 +351,7 @@ class ContainerDriverTests(unittest.TestCase):
                 (runtime, "verify_static_imports", lambda *args: base["static_imports"]),
                 (runtime, "verify_cli_imports", lambda *args: base["airkctl_static_imports"]),
                 (runtime, "verify_model_smoke", model_smoke),
-                (runtime, "stage_static_notices", lambda *args: None),
+
                 (runtime, "interface_versions", lambda: (1, 1)),
                 (runtime, "seal_install_payload", seal),
             ]:
@@ -383,7 +375,7 @@ class ContainerDriverTests(unittest.TestCase):
             self.assertEqual(metadata["schema"], 4)
             self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staged / "airk").read_bytes()).hexdigest())
             build = json.loads((staged / "airk-build.json").read_text())
-            self.assertEqual(build["schema"], 2)
+            self.assertEqual(build["schema"], 3)
             self.assertEqual(build["runtime"], metadata)
             pin = hashlib.sha256((staged / "airk-install.json").read_bytes()).hexdigest()
             self.assertEqual((output / "airk-container").read_text(), '#!/bin/sh\nexec /usr/lib/airk/airksvc __airk_role setup-interim runtime container-host --source /usr/lib/airk --approved-sha256 ' + pin + ' "$@"\n')

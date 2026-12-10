@@ -76,7 +76,8 @@ class WindowsInstallerContracts(unittest.TestCase):
             return 0
         p1, p2 = self.context_patches(runtime, native, compiler)
         with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
-                patch.object(windows, "compile_installer", side_effect=compile):
+                patch.object(windows, "compile_installer", side_effect=compile), \
+                patch.object(windows, "verify_compiled_model"):
             windows.build(output)
         return output, runtime, native, compiler
 
@@ -402,24 +403,16 @@ class SplitWindowsInstaller(unittest.TestCase):
             self.assertEqual(command[1], "/Qp")
             self.assertEqual(Path(command[-1]).name, "airk-service.iss")
             self.assertEqual(set(command[2:-1]), {
-                "/DAirkVersion=1.8.24", "/DAirkLegacyLayout=1", "/DAirkBuildMetadata=1",
+                "/DAirkVersion=1.8.24", "/DAirkBuildMetadata=1",
                 f"/DAirkOutput={output / 'work/compiled'}",
                 "/DAirkArtifact=airk-1.8.24-x86_64-pc-windows-msvc-installer",
                 f"/DAirkUninstallers={output / 'work/uninstallers'}", f"/DAirkPayload={context['layout']}",
                 f"/DAirkInventorySHA={files['payload-inventory.json']}",
                 f"/DAirkBinarySHA={files['service/airksvc.exe']}", f"/DAirkCtlBinarySHA={files['bin/airk.exe']}"})
 
-    def test_compiled_installer_requires_exact_model_members(self):
-        builder = windows.package.runtime_builder()
-        model = builder.load_script("package-workbench-model")
-        payload = {"model_int8.onnx": b"graph",
-                   "tokenizer.json": b"{}", "config.json": b"{}",
-                   "LICENSE-Apache-2.0.txt": b"license", "NOTICE.md": b"notice"}
-        pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in payload.items()}
-        script = windows.SERVICE_SCRIPT.read_text(encoding="utf-8")
-        for name in payload:
-            rule = next(line for line in script.splitlines() if f'\\{{#AirkModelDirectory}}\\{name}"' in line)
-            self.assertNotIn("skipifsourcedoesntexist", rule)
+    def test_compiled_installer_requires_exact_staged_files(self):
+        payload = {"service/airksvc.exe": b"service fixture", "bin/airk.exe": b"client fixture"}
+        expected = {name: hashlib.sha256(body).hexdigest() for name, body in payload.items()}
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             artifact = base / "installer.exe"
@@ -427,36 +420,32 @@ class SplitWindowsInstaller(unittest.TestCase):
             iscc = base / "toolchain/ISCC.exe"
             iscc.parent.mkdir()
             iscc.touch()
-            for altered in (None, "missing", "digest", "length"):
-                with self.subTest(altered=altered):
+            for mutation in ("none", "missing", "changed", "extra"):
+                with self.subTest(mutation=mutation):
                     def extract(command, *, cwd, **options):
-                        self.assertTrue(options["check"])
-                        self.assertEqual(command[-2], artifact)
-                        self.assertEqual(command[-1], r"{app}\models\workbench-scoring\gte-reranker-modernbert-base\*.*")
-                        model_dir = cwd / "{app}/models/workbench-scoring/gte-reranker-modernbert-base"
-                        model_dir.mkdir(parents=True)
-                        for name, data in payload.items():
-                            if name == "NOTICE.md":
-                                if altered == "missing":
-                                    continue
-                                if altered == "digest":
-                                    data = b"cutoff"
-                                if altered == "length":
-                                    data += b"extra"
-                            (model_dir / name).write_bytes(data)
+                        self.assertEqual(command[-2:], [artifact, "{app}\\*"])
+                        actual = dict(payload)
+                        if mutation == "missing":
+                            del actual["service/airksvc.exe"]
+                        elif mutation == "changed":
+                            actual["service/airksvc.exe"] = b"other"
+                        elif mutation == "extra":
+                            actual["model.fp16.safetensors"] = b"unexpected"
+                        for name, body in actual.items():
+                            path = cwd / "{app}" / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(body)
 
-                    with patch.object(windows.package, "runtime_builder", return_value=builder), \
-                         patch.object(builder, "load_script", return_value=model), \
-                         patch.object(model, "read_catalog", return_value=pins), \
-                         patch.object(windows.inno, "read_exact") as verified_extractor, \
-                         patch.object(windows.subprocess, "run", side_effect=extract):
-                        if altered is None:
-                            windows.verify_compiled_model(artifact, iscc, "1.8.213")
+                    with (patch.object(windows.inno, "read_exact") as verified_extractor,
+                          patch.object(windows.subprocess, "run", side_effect=extract),
+                          patch.object(windows, "verify_compiled_build") as observe):
+                        if mutation == "none":
+                            windows.verify_compiled_model(artifact, iscc, "1.9.0", expected=expected)
+                            observe.assert_called_once()
                         else:
-                            error = {"missing": "directory differs", "digest": "SHA-256 differs",
-                                     "length": "length differs"}[altered]
-                            with self.assertRaisesRegex(ValueError, error):
-                                windows.verify_compiled_model(artifact, iscc, "1.8.213")
+                            with self.assertRaisesRegex(ValueError, "inventory differs"):
+                                windows.verify_compiled_model(artifact, iscc, "1.9.0", expected=expected)
+                            observe.assert_not_called()
                     verified_extractor.assert_called_once_with(
                         base / "innounp.exe", windows.inno.EXTRACTOR_BYTES, windows.inno.EXTRACTOR_SHA256)
 
@@ -483,7 +472,7 @@ class SplitWindowsInstaller(unittest.TestCase):
                         self.assertTrue(options["check"])
                         if command[0] == base / "innounp.exe":
                             for name, data in payload.items():
-                                self.assertIn("{app}\\" + name.replace("/", "\\"), command)
+                                self.assertEqual(command[-1], "{app}\\*")
                                 if mutation != "lost_receipt" or name != "airk-build.json":
                                     path = cwd / "{app}" / name
                                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -501,7 +490,7 @@ class SplitWindowsInstaller(unittest.TestCase):
 
                     with patch.object(windows.inno, "read_exact"), patch.object(windows.subprocess, "run", side_effect=run):
                         if mutation == "lost_receipt":
-                            with self.assertRaises(FileNotFoundError):
+                            with self.assertRaisesRegex(ValueError, "inventory differs"):
                                 windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
                         elif mutation:
                             with self.assertRaisesRegex(ValueError, "service build health differs"):
@@ -510,24 +499,14 @@ class SplitWindowsInstaller(unittest.TestCase):
                             windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
 
     @unittest.skipUnless(os.environ.get("AIRK_TEST_ISCC"), "reviewed Inno compiler fixture is unavailable")
-    def test_real_iss_compiles_and_extracts_all_model_files(self):
+    def test_real_iss_compiles_and_extracts_the_sealed_service_payload(self):
         iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
         windows.compiler_identity(iscc)
-        builder = windows.package.runtime_builder()
-        model = builder.load_script("package-workbench-model")
-        fake = {"model_int8.onnx": b"INT8 fixture",
-                "tokenizer.json": b"{}", "config.json": b"{ }",
-                "LICENSE-Apache-2.0.txt": b"license", "NOTICE.md": b"attribution"}
-        pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in fake.items()}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             runtime, native, _, _ = self.fixture(root)
             layout = root / "payload"
             files = windows.stage_service(runtime, native, root / "license.txt", layout)
-            model_root = layout / "models/workbench-scoring/gte-reranker-modernbert-base"
-            model_root.mkdir(parents=True)
-            for name, data in fake.items():
-                (model_root / name).write_bytes(data)
             command = [iscc, "/Qp", "/DAirkVersion=1.8.213", "/DAirkBuildMetadata=1", f"/DAirkPayload={layout}",
                        f"/DAirkOutput={root}", f"/DAirkInventorySHA={files['payload-inventory.json']}",
                        f"/DAirkBinarySHA={files['service/airksvc.exe']}",
@@ -538,20 +517,9 @@ class SplitWindowsInstaller(unittest.TestCase):
                 capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            with patch.object(windows.package, "runtime_builder", return_value=builder), \
-                 patch.object(builder, "load_script", return_value=model), \
-                 patch.object(model, "read_catalog", return_value=pins), \
-                 patch.object(windows, "verify_compiled_build") as observe:
+            with patch.object(windows, "verify_compiled_build") as observe:
                 windows.verify_compiled_model(artifact, iscc, "1.8.213", expected=files)
             observe.assert_called_once()
-            (model_root / "NOTICE.md").unlink()
-            refused = windows.subprocess.run(
-                [*command, "/DAirkArtifact=missing-notice", windows.SERVICE_SCRIPT],
-                capture_output=True, text=True, timeout=120,
-            )
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertIn("NOTICE.md", refused.stdout + refused.stderr)
-            self.assertFalse((root / "missing-notice.exe").exists())
 
     def test_record_publishes_the_payload_roster_and_refuses_a_changed_layout(self):
         with tempfile.TemporaryDirectory() as temporary:

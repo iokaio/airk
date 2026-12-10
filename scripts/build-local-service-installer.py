@@ -4,7 +4,7 @@
 Entry point: scripts/build-local-service-installer.ps1 -ForceBuild. Steps, stopping at the first
 failure: prerequisites; the admin bundle check (scripts/build-admin-assets.py: `npm ci` and
 `npm run check` in packages/admin); release `airksvc` (shipping inference) and lightweight `airk`,
-both through build-service-runtime.py's one Cargo owner, with its verified static ORT inputs and
+both through build-service-runtime.py's one Cargo owner, with its verified model cache and
 client Cargo dependency proof; the §9.5 staged layout (bin/, service/, notices/) with
 `payload-inventory.json` (airk-service-payload/1, setup_role CONTRACT.md); signing; the Inno
 script installers/windows/airk-service.iss; a receipt. Nothing is installed, started, trusted or
@@ -12,7 +12,7 @@ published.
 
 Alternatively, --runtime-dir consumes one already tested canonical Windows pair
 with --admin-inventory naming its sealed inventory. No Cargo or npm command runs
-in this mode. Source, complete payload, static ORT and Admin closure must match
+in this mode. Source, complete payload and Admin closure must match
 this checkout. Fresh signed copies still pass the canonical post-sign import,
 model, metadata and complete-inventory checks; original pair bytes stay unchanged.
 
@@ -97,7 +97,7 @@ def prerequisites(iscc, *, consume=False):
         raise SystemExit("Missing prerequisites: " + ", ".join(missing))
 
 
-def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, gte_cache=None, qualified_runtime=None):
+def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, qualified_runtime=None):
     (layout / "bin").mkdir(parents=True)
     (layout / "service").mkdir()
     shutil.copy2(airkctl, layout / "bin/airk.exe")
@@ -114,9 +114,6 @@ def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, gte
     else:
         subprocess.run([sys.executable, str(ROOT / "scripts/license-notices.py"), "--output",
                         str(notices / "dependencies"), "--release"], cwd=ROOT, check=True)
-    embedded_scorer = load_script("package-workbench-model")
-    if embedded_scorer.required(version):
-        embedded_scorer.stage(layout, "windows", cache=gte_cache)
     files = {item.relative_to(layout).as_posix(): {"sha256": digest(item), "bytes": item.stat().st_size}
              for item in sorted(layout.rglob("*")) if item.is_file()}
     inventory = {"schema": INVENTORY_SCHEMA, "version": version, "channel": "stable", "target": TARGET,
@@ -157,8 +154,6 @@ def compile_installer(steps, iscc, layout, output, artifact, uninstallers=None, 
                    "AirkInventorySHA": digest(layout / "payload-inventory.json"),
                    "AirkBinarySHA": digest(layout / "service/airksvc.exe"),
                    "AirkCtlBinarySHA": digest(layout / "bin/airk.exe")}
-    if not load_script("package-workbench-model").required(version):
-        definitions["AirkLegacyLayout"] = "1"
     if (layout / "airk-install.json").is_file():
         definitions["AirkBuildMetadata"] = "1"
     if uninstallers is not None:
@@ -202,7 +197,7 @@ def signed_installer(steps, signer, iscc, layout, compiled, artifact, run):
 
 
 
-def verified_runtime(directory, version, source, static_inputs, admin_block):
+def verified_runtime(directory, version, source, admin_block):
     """Use the canonical complete C7 validator; never reconstruct missing metadata."""
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Expected an existing tested runtime directory without redirection")
@@ -212,8 +207,8 @@ def verified_runtime(directory, version, source, static_inputs, admin_block):
     if tuple(executables) != ("airksvc.exe", "airk.exe"):
         raise ValueError("Tested Windows runtime must contain its exact service/client pair")
     build = package.bounded_json(directory / "airk-build.json", 65_536)
-    if build["static_ort"] != static_inputs or build["admin_assets"] != admin_block:
-        raise ValueError("Tested runtime static ORT or Admin inputs differ from this checkout")
+    if build["admin_assets"] != admin_block:
+        raise ValueError("Tested runtime Admin inputs differ from this checkout")
     return {"directory": str(directory), "files": files, "build": build}
 
 
@@ -274,27 +269,22 @@ def main():
             admin_inventory = package.bounded_json(args.admin_inventory, 1 << 20)
         admin_block = admin.block_from_inventory(admin_inventory)
         source = steps.call("source-inputs", runtime.source_identity)
-        static_inputs = steps.call("static-ort-inputs", runtime.verify_static_inputs)
         if args.runtime_dir is None:
             steps.call("airkctl-dependencies", lambda: runtime.check_lightweight_dependencies(unified=True))
             airk, airkctl = steps.call("native", lambda: runtime.cargo_pair(profile))
         else:
             consumed = steps.call("tested-runtime", lambda: verified_runtime(
-                args.runtime_dir, version, source, static_inputs, admin_block))
+                args.runtime_dir, version, source, admin_block))
             receipt["input_runtime"] = runtime_input_receipt(consumed)
             profile = consumed["build"]["profile"]
             # Pin fresh complete copies before signing; the original remains read-only.
             copied = run / "tested-runtime"
             shutil.copytree(Path(consumed["directory"]), copied)
-            pinned = verified_runtime(copied, version, source, static_inputs, admin_block)
+            pinned = verified_runtime(copied, version, source, admin_block)
             if pinned["files"] != consumed["files"] or pinned["build"] != consumed["build"]:
                 raise RuntimeError("Tested runtime changed while its private signing input was copied")
             airk, airkctl = copied / "airksvc.exe", copied / "airk.exe"
         layout = run / "layout"
-        embedded_scorer = load_script("package-workbench-model")
-        model_layout = embedded_scorer.payload_directory("windows")
-        gte_cache = (copied / model_layout if args.runtime_dir is not None
-                     and embedded_scorer.required(version) else None)
         signing = None
         signer = None
         if not args.unsigned:
@@ -312,12 +302,12 @@ def main():
         shutil.copy2(airk, qualified / "airksvc.exe")
         shutil.copy2(airkctl, qualified / "airk.exe")
         build = steps.call("runtime-qualification", lambda: runtime.qualify_staged_runtime(
-            qualified, version, "windows", "x86_64", profile, source, static_inputs,
-            admin_inventory, admin_block, gte_cache=gte_cache))
+            qualified, version, "windows", "x86_64", profile, source,
+            admin_inventory, admin_block))
         airk, airkctl = qualified / "airksvc.exe", qualified / "airk.exe"
         inventory = steps.call("stage", lambda: stage(layout, airk, airkctl, version, signing,
                                                        verified_notices=qualified / "notices",
-                                                      gte_cache=qualified / model_layout, qualified_runtime=qualified))
+                                                      qualified_runtime=qualified))
         if (inventory["files"]["service/airksvc.exe"]["sha256"] != build["runtime"]["airk_sha256"]
                 or inventory["files"]["bin/airk.exe"]["sha256"] != build["runtime"]["airkctl_sha256"]
                 or inventory["admin_assets"] != {key: admin_block[key] for key in ("inventory_sha256", "bundle_sha256")}):
@@ -341,12 +331,12 @@ def main():
             | {"payload-inventory.json": digest(layout / "payload-inventory.json")}))
         if inno.compiler_identity(args.iscc) != compiler:
             raise RuntimeError("Inno Setup compiler changed during installer packaging")
-        if (runtime.source_identity() != source or runtime.verify_static_inputs() != static_inputs
+        if (runtime.source_identity() != source
                 or admin.block_from_inventory(admin_inventory) != admin_block):
             raise RuntimeError("Runtime inputs changed during installer packaging")
         if consumed is not None:
-            final_input = verified_runtime(args.runtime_dir, version, source, static_inputs, admin_block)
-            final_copy = verified_runtime(copied, version, source, static_inputs, admin_block)
+            final_input = verified_runtime(args.runtime_dir, version, source, admin_block)
+            final_copy = verified_runtime(copied, version, source, admin_block)
             if (final_input != consumed or final_copy["files"] != consumed["files"]
                     or final_copy["build"] != consumed["build"]):
                 raise RuntimeError("Tested runtime changed during installer packaging")

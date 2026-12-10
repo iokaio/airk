@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wrap a verified Linux native candidate in an unsigned, offline installer.
 
-The `airk-native-candidate/3` runtime is placed in the AIRK Service layout
+The `airk-native-candidate/4` runtime is placed in the AIRK Service layout
 (bin/airk, service/airksvc, notices/) with `payload-inventory.json`
 (`airk-service-payload/1`, setup_role CONTRACT.md). The installer verifies
 this payload before invoking the native setup role.
@@ -199,9 +199,6 @@ def layout_names(files, os_name="linux"):
     files move under notices/; any other file is refused. One owner for the three packagers and
     release assembly (github-release.py)."""
     images = LAYOUT_IMAGES[os_name]
-    embedded_scorer = native.runtime_builder().load_script("package-workbench-model")
-    model_directory = embedded_scorer.payload_directory(os_name)
-    model_files = {f"{model_directory}/{name}" for name in embedded_scorer.FILES}
     mapping = {}
     for name in files:
         if name in PAIR_METADATA:
@@ -210,7 +207,7 @@ def layout_names(files, os_name="linux"):
             placed = images[name]
         elif name in LEGAL:
             placed = "notices/" + name
-        elif name in model_files or name.startswith("notices/") or (os_name == "macos" and name.startswith("AIRK.app/")):
+        elif name.startswith("notices/") or (os_name == "macos" and name.startswith("AIRK.app/")):
             placed = name
         else:
             raise ValueError("Unexpected split runtime file outside the service layout: " + name)

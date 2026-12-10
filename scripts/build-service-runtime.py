@@ -38,24 +38,13 @@ def split_receipts():
     return module
 
 
-def stage_inference_runtime(staging, operating_system, architecture):
-    provisioner = load_script("provision-onnx-runtime")
-    target = operating_system + "-" + architecture
-    directory = Path(os.environ.get("AIRK_BUNDLED_RUNTIME_DIR", ROOT / "target/local-onnx-runtime")) / target
-    rows = provisioner.provision(directory, target)
-    for row in rows:
-        destination = staging / inference_asset_path(operating_system, row["name"])
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(directory / row["name"], destination)
-
-
 def verify_embedded_models(staging, operating_system, version="1.8.13"):
     executable = (service_executable(operating_system, version) if single_image_version(version)
                   else runtime_executables(operating_system, version)[1])
     report = json.loads(subprocess.check_output(
         [str(staging / executable), "--verify-bundled-models"],
         text=True, encoding="utf-8"))
-    return load_script("int8-policy").verify_embedded(report)
+    return load_script("model-policy").verify_embedded(report)
 
 
 def profile_arguments(profile):
@@ -147,153 +136,27 @@ def check_lightweight_dependencies(unified=False, features=PAIR_FEATURES, enviro
     if "airkctl" not in dependencies:
         raise RuntimeError("Cargo tree did not report the airkctl package")
     forbidden = sorted(name for name in dependencies
-                       if name in ("tokenizers", "ort") or name.startswith(("ort-", "tract-")))
+                       if name in ("tokenizers", "safetensors") or name.startswith(("candle-", "tract-")))
     if forbidden:
         raise RuntimeError(f"airk includes inference dependencies: {forbidden}")
-
-
-def verify_static_inputs():
-    location = os.environ.get("ORT_LIB_LOCATION")
-    if not location or not Path(location).is_absolute():
-        raise RuntimeError("Modern builds require verified static ORT inputs and ORT_LIB_LOCATION")
-    compiler = subprocess.check_output(["rustc", "--version", "--verbose"], text=True, encoding="utf-8")
-    target = next((line.removeprefix("host: ") for line in compiler.splitlines() if line.startswith("host: ")), None)
-    if target is None:
-        raise RuntimeError("Cannot determine native static ORT build target")
-    provisioner = load_script("provision-static-onnx-runtime")
-    verified = provisioner.verify_build(Path(location).parent, target)
-    for name, value in verified["environment"].items():
-        if os.environ.get(name) != value:
-            raise RuntimeError("Static ORT child environment differs from its verified build receipt: " + name)
-    def canonical_digest(value, limit):
-        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-        if len(encoded) > limit:
-            raise RuntimeError("Verified static ORT input identity exceeds its bound")
-        return hashlib.sha256(encoded).hexdigest()
-    closure = verified.get("static_link_closure")
-    aggregate = verified.get("static_aggregate")
-    if aggregate is not None:
-        if (closure is not None or verified.get("static_link_supplement") is not None
-                or verified.get("static_link_recovery") is not None):
-            raise RuntimeError("Verified static ORT inputs mix aggregate and legacy consumer identities")
-        receipt_file = Path(location).parent / "static-aggregate-receipt.json"
-        if (not isinstance(aggregate, dict) or set(aggregate) != {"path", "sha256", "receipt"}
-                or aggregate.get("path") != receipt_file.name
-                or receipt_file.is_symlink() or not receipt_file.is_file()
-                or receipt_file.stat().st_size > 65_536
-                or aggregate.get("sha256") != digest(receipt_file)
-                or canonical_digest(aggregate.get("receipt"), 65_536)
-                != canonical_digest(json.loads(receipt_file.read_bytes()), 65_536)):
-            raise RuntimeError("Verified static ORT aggregate receipt identity differs")
-        # The owner already verified the genuine archive and original source
-        # closure. Bind that exact descriptor, never a fictional split layout.
-        closure = aggregate
-    elif not isinstance(closure, dict) or closure.get("schema") != 1:
-        raise RuntimeError("Verified static ORT inputs lack a verified consumer link identity")
-    supplement = verified.get("static_link_supplement")
-    supplement_sha256 = None
-    if supplement is not None:
-        if (not isinstance(supplement, dict) or supplement.get("path") != "link-supplement-receipt.json"
-                or supplement.get("sha256") != digest(Path(location).parent / "link-supplement-receipt.json")):
-            raise RuntimeError("Verified supplemental static ORT receipt identity differs")
-        supplement_sha256 = supplement["sha256"]
-    recovery = verified.get("static_link_recovery")
-    recovery_sha256 = None
-    if recovery is not None:
-        if (not isinstance(recovery, dict) or recovery.get("path") != "link-supplement-recovery.json"
-                or recovery.get("sha256") != digest(Path(location).parent / "link-supplement-recovery.json")):
-            raise RuntimeError("Verified static ORT recovery receipt identity differs")
-        recovery_sha256 = recovery["sha256"]
-    return {"build_receipt_sha256": digest(Path(location).parent / "build-receipt.json"), "target": target,
-            "static_link_closure_sha256": canonical_digest(closure, 65_536),
-            "static_link_supplement_sha256": supplement_sha256,
-            "static_link_recovery_sha256": recovery_sha256,
-            "verified_inputs_sha256": canonical_digest(verified, 4 * 1024 * 1024)}
-
-
-def packaged_static_notice_path(source):
-    """Bound native payload depth without discarding the upstream legal path."""
-    if (not isinstance(source, str) or len(source.encode("utf-8")) > 4096 or "\\" in source or ":" in source
-            or any(ord(character) < 32 for character in source)
-            or any(part in ("", ".", "..") for part in source.split("/"))):
-        raise ValueError("Unsafe static ORT notice source path")
-    parts = source.split("/")
-    if (len(parts) < 3 or parts[0] != "notices"
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", parts[1])
-            or not re.fullmatch(r"(?i)(?:LICENSE|COPYING|NOTICE)(?:[._-].*)?|ThirdPartyNotices\.txt", parts[-1])):
-        raise ValueError("Unsafe static ORT legal notice identity")
-    identity = hashlib.sha256(source.encode("utf-8")).hexdigest()
-    return f"notices/static-onnx-runtime/{parts[1]}/LICENSE-{identity}.txt"
-
-
-def stage_static_notices(staging, inputs, location=None):
-    owner = load_script('provision-static-onnx-runtime')
-    owner.validate_lock()
-    destination = Path(location or os.environ["ORT_LIB_LOCATION"]).parent
-    receipt_file = destination / "build-receipt.json"
-    if digest(receipt_file) != inputs["build_receipt_sha256"]:
-        raise RuntimeError("Static ORT build receipt changed before notice staging")
-    receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
-    rows = receipt["notices"]
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 2048:
-        raise RuntimeError("Static ORT notice inventory exceeds its bound")
-    prefix = "notices/static-onnx-runtime/"
-    files, sources = {}, {}
-    for row in rows:
-        name = packaged_static_notice_path(row["path"])
-        source = destination / row["path"]
-        if source.is_symlink() or not source.is_file() or source.stat().st_size != row["bytes"] or source.stat().st_size > 2 * 1024 * 1024 or digest(source) != row["sha256"] or name in files:
-            raise RuntimeError("Static ORT notice bytes differ from verified build")
-        target = staging / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
-        files[name] = row["sha256"]
-        sources[name] = {"path":row["path"], "bytes":row["bytes"], "sha256":row["sha256"]}
-    metadata = {"schema": 2, "ort_version": owner.VERSION, "target": inputs["target"],
-                "build_receipt_sha256": inputs["build_receipt_sha256"],
-                "lock_sha256": digest(ROOT / "scripts/static-onnx-runtime-lock.json"), "files": files, "sources": sources}
-    # Apply the same complete mapping/coverage contract before sealing as the
-    # native/VSIX packaging paths use when verifying the resulting payload.
-    static_notice_inventory(metadata, inputs["target"], files)
-    (staging / prefix / "inventory.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-
-
-def static_notice_inventory(metadata, target, files):
-    prefix = "notices/static-onnx-runtime/"
-    owner = load_script('provision-static-onnx-runtime')
-    owner.validate_lock()
-    if (not isinstance(metadata, dict) or set(metadata) != {"schema", "ort_version", "target", "lock_sha256", "build_receipt_sha256", "files", "sources"}
-            or metadata.get("schema") != 2 or metadata.get("ort_version") != owner.VERSION or metadata.get("target") != target
-            or metadata.get("lock_sha256") != digest(ROOT / "scripts/static-onnx-runtime-lock.json")
-            or not isinstance(metadata.get("build_receipt_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", metadata["build_receipt_sha256"])
-            or not isinstance(metadata.get("files"), dict) or not 1 <= len(metadata["files"]) <= 2048
-            or not isinstance(metadata.get("sources"), dict) or set(metadata["sources"]) != set(metadata["files"])):
-        raise ValueError("Static ORT notice identity or bound differs")
-    lock = owner.LOCK
-    required = {"onnxruntime", *[row["name"] for row in lock["dependencies"]]}
-    observed, source_paths = set(), set()
-    for name, expected in metadata["files"].items():
-        source = metadata["sources"][name]
-        if (not isinstance(source, dict) or set(source) != {"path", "bytes", "sha256"}
-                or type(source["bytes"]) is not int or not 0 <= source["bytes"] <= 2 * 1024 * 1024
-                or source["sha256"] != expected or name != packaged_static_notice_path(source["path"])
-                or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)
-                or files.get(name) != expected or source["path"] in source_paths):
-            raise ValueError("Static ORT notice content or source mapping differs")
-        source_paths.add(source["path"])
-        observed.add(source["path"].split("/")[1])
-    if not required.issubset(observed) or not {"notices/onnxruntime/LICENSE", "notices/onnxruntime/ThirdPartyNotices.txt"}.issubset(source_paths):
-        raise ValueError("Static ORT selected dependency notices are incomplete")
-    return {prefix + "inventory.json", *metadata["files"]}
 
 
 def windows_import_tool():
     available = shutil.which("dumpbin")
     if available:
         return available
-    provisioner = load_script("provision-static-onnx-runtime")
-    _, compiler_bin = provisioner.windows_msvc(None, provisioner.WINDOWS_MSVC_TOOLSET, "dumpbin.exe")
-    return str(compiler_bin / "dumpbin.exe")
+    # Plain PowerShell need not have loaded the Visual Studio developer shell.
+    locator = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    installation = subprocess.check_output([str(locator), "-latest", "-products", "*", "-requires",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], text=True).strip()
+    if not installation:
+        raise RuntimeError("The installed Windows C toolchain has no import inspector")
+    vc = Path(installation) / "VC"
+    version = (vc / "Auxiliary/Build/Microsoft.VCToolsVersion.default.txt").read_text().strip()
+    tool = vc / "Tools/MSVC" / version / "bin/Hostx64/x64/dumpbin.exe"
+    if not tool.is_file():
+        raise RuntimeError("The default Windows toolchain is missing dumpbin.exe")
+    return str(tool)
 
 
 def verify_static_imports(executable, operating_system):
@@ -306,16 +169,11 @@ def verify_static_imports(executable, operating_system):
     report = completed.stdout
     if not report.strip() or len(report.encode("utf-8")) > 8192:
         raise RuntimeError("Native import report is empty or exceeds its bound")
-    if re.search(r"(?:lib)?onnxruntime[^\s/\\]*(?:\.dll|\.dylib|\.so)", report, re.IGNORECASE):
-        raise RuntimeError("Single-image executable imports an external ONNX Runtime library")
-    return {"schema": 1, "command": command, "stdout": report,
-            "external_onnxruntime_imports": False}
+    return {"schema": 1, "command": command, "stdout": report}
 
 
-# Byte markers that only an image linking inference code contains: the ONNX Runtime C API
-# entry symbol and the registry source paths Rust embeds in panic locations of the
-# inference crates. airk must contain none of them.
-INFERENCE_MARKERS = (b"OrtGetApiBase", b"onnxruntime_c_api", b"tokenizers-0.", b"ort-sys-2.", b"tract-onnx")
+# The service links model inference. The separately shipped CLI must not link these crates.
+INFERENCE_MARKERS = (b"candle-core-", b"candle-nn-", b"candle-transformers-", b"safetensors-", b"tokenizers-0.")
 MAX_CLI_IMAGE_BYTES = 256 << 20
 
 
@@ -335,7 +193,7 @@ def scan_inference_markers(path):
 
 
 def verify_cli_imports(executable, operating_system):
-    """airkctl: no external ONNX Runtime import and no linked inference code."""
+    """Inspect the client imports and reject images containing inference code."""
     report = verify_static_imports(executable, operating_system)
     markers = scan_inference_markers(Path(executable))
     if markers:
@@ -348,7 +206,7 @@ def verify_model_smoke(staging, operating_system, version):
     report = json.loads(subprocess.check_output([str(staging / executable), "--verify-model-smoke"],
                                               text=True, encoding="utf-8", timeout=120))
     try:
-        return load_script("int8-policy").verify_model_smoke(report)
+        return load_script("model-policy").verify_model_smoke(report)
     except ValueError as error:
         raise RuntimeError("Single-image embedded inference smoke contract differs") from error
 
@@ -404,7 +262,7 @@ def compiled_literal_inputs(files, audit=None):
     OUT_DIR model data is owned by airk-host/build.rs and the qualified bundled
     model catalog/provisioner; generated Admin data is owned by airk-https's
     build script and FRONTEND_INPUTS. Those generator sources are already under
-    crates. Static ORT archives have the separate verified static input identity.
+    crates. The service authenticates the model inputs against its catalogs.
     This is a bounded source inventory, not a Rust macro expansion engine.
     """
     string = r'"(?:[^"\\]|\\.)*"'
@@ -446,18 +304,13 @@ def source_identity():
         "git", "-c", f"safe.directory={ROOT.as_posix()}", "ls-files", "-z",
         "--cached", "--others", "--exclude-standard", "--", "Cargo.toml", "Cargo.lock",
         "rust-toolchain.toml", ".cargo", "crates", "scripts/build-service-runtime.py",
-        "scripts/provision-onnx-runtime.py", "scripts/provision-local-model.py", "scripts/model-build-inputs.py", "scripts/int8-policy.py",
-        "scripts/provision-static-onnx-runtime.py", "scripts/static-onnx-runtime-lock.json",
-        "scripts/provision-static-onnx-tools.py", "scripts/static-onnx-tools-lock.json",
-        "scripts/provision-static-cmake-source.py", "scripts/static-cmake-source-lock.json",
-        "scripts/adopt-neo-static-onnx-runtime.py",
-        "scripts/static-onnx-link-closure.py", "scripts/static-onnx-aggregate.py",
+        "scripts/provision-local-model.py", "scripts/model-build-inputs.py", "scripts/model-policy.py",
+        "scripts/indexing-plan/convert_checkpoints.py",
         # airk-process::signature embeds this policy into both native images.
         "scripts/signing-identity.json", "fixtures/models/model-policy.json",
         "scripts/macho-identity.py",
         "scripts/license-notices.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "third_party",
-        "scripts/package-workbench-model.py", "scripts/workbench-scoring/gte-catalog.json",
-        "scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json",
+        "scripts/workbench-scoring/gte-catalog.json",
         "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
         *FRONTEND_INPUTS], cwd=ROOT)
     result = hashlib.sha256()
@@ -637,8 +490,6 @@ def runtime_metadata_matches(metadata, version, operating_system, architecture, 
 def signing_names(operating_system, version="1.6.0"):
     names = runtime_executables(operating_system, version)
     if operating_system == "macos":
-        if int8_version(version) and not single_image_version(version):
-            names += ("AIRK.app/Contents/MacOS/libonnxruntime.dylib",)
         if standalone_launcher_version(version):
             names += (launcher_name(operating_system, version),)
     return names
@@ -654,27 +505,6 @@ def launcher_name(operating_system, version):
     return service_executable(operating_system, version)
 
 
-def int8_version(version):
-    return tuple(int(v) for v in version.split(".")[:2]) >= (1, 6)
-
-
-def inference_asset_path(operating_system, name):
-    # Contents/MacOS is a code directory: codesign treats even license text there
-    # as nested code. Keep non-code resources outside it on both Mac targets.
-    if operating_system == "macos" and name in ("ONNXRUNTIME-LICENSE", "ONNXRUNTIME-ThirdPartyNotices.txt"):
-        parent = Path("AIRK.app/Contents/Resources/onnxruntime")
-    else:
-        parent = Path(runtime_names(operating_system)[1]).parent
-    return (parent / name).as_posix()
-
-
-def inference_assets(operating_system, architecture, version="1.8.13"):
-    if single_image_version(version):
-        return {}
-    return {inference_asset_path(operating_system, row["name"]): row
-            for row in load_script("provision-onnx-runtime").entries(operating_system + "-" + architecture)}
-
-
 def macos_bundle_files(version):
     """Static signed resources; mutable install/control paths never enter the bundle."""
     entry = "login-serve" if tuple(map(int, version.split("."))) >= (1, 8, 14) else "login-foreground"
@@ -684,7 +514,7 @@ def macos_bundle_files(version):
         "CFBundleIdentifier": "io.iokaio.airk.service", "CFBundleName": "AIRK Service",
         "CFBundleExecutable": service, "CFBundlePackageType": "APPL",
         "CFBundleVersion": version, "CFBundleShortVersionString": version,
-        "LSMinimumSystemVersion": "13.3" if int8_version(version) else "13.0", "LSBackgroundOnly": True,
+        "LSMinimumSystemVersion": "13.3" if tuple(map(int, version.split("."))) >= (1, 6, 0) else "13.0", "LSBackgroundOnly": True,
     }, sort_keys=True)}
     for channel in ("stable", "preview"):
         label = "io.iokaio.airk.service." + channel
@@ -726,10 +556,6 @@ def sign_development_macos_bundle(staging):
     # Clear runtime flags on these development copies; sign-native.py applies
     # Developer ID and hardened runtime to every release signing component.
     version = plistlib.loads((staging / "AIRK.app/Contents/Info.plist").read_bytes())["CFBundleVersion"]
-    for name in ("AIRK.app/Contents/MacOS/libonnxruntime.dylib", runtime_names("macos")[1]):
-        if not single_image_version(version):
-            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "0",
-                            "--timestamp=none", str(staging / name)], check=True)
     # The split CLI is nested code: sign it before sealing the bundle.
     if split_pair_version(version):
         cli = staging / split_images("macos")[1]
@@ -745,9 +571,8 @@ def sign_development_macos_bundle(staging):
 
 
 def qualify_staged_runtime(staging, version, operating_system, architecture, profile,
-                           source, static_inputs, admin_inventory=None, admin_block=None,
-                           observe_source=None, development_macos_signing=False, before_seal=None,
-                           gte_cache=None):
+                           source, admin_inventory=None, admin_block=None,
+                           observe_source=None, development_macos_signing=False, before_seal=None):
     """Qualify and seal the actual staged images, without invoking Cargo.
 
     Every producer freezes inputs before compiling and passes those observations
@@ -759,9 +584,6 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     split = split_pair_version(version)
     if split and (admin_inventory is None or admin_block is None):
         raise RuntimeError("Split staging requires the checked Admin inventory")
-    embedded_scorer = load_script("package-workbench-model")
-    if embedded_scorer.required(version):
-        embedded_scorer.stage(staging, operating_system, cache=gte_cache)
     # These are the producer's post-signing copies, before any probe can run.
     # Metadata must describe exactly these bytes, not a replacement introduced
     # between a successful probe and the later metadata/hash observation.
@@ -777,9 +599,6 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     imports = verify_static_imports(staging / service_executable(operating_system, version), operating_system)
     cli_imports = (verify_cli_imports(staging / runtime_executables(operating_system, version)[1], operating_system)
                    if split else None)
-    if verify_static_inputs() != static_inputs:
-        raise RuntimeError("Static ORT compiled inputs changed during the build")
-    stage_static_notices(staging, static_inputs)
     if any(digest(staging / name) != expected for name, expected in images.items()):
         raise RuntimeError("Staged runtime images changed during qualification")
     if split:
@@ -797,14 +616,14 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     if split:
         if load_script("build-admin-assets").block_from_inventory(admin_inventory) != admin_block:
             raise RuntimeError("Admin bundle changed during the build; staging was not published")
-        receipt = {"schema": 2, "source": source, "profile": profile, "runtime": manifest, "rustc": rustc,
-                   "static_ort": static_inputs, "static_imports": imports, "airkctl_static_imports": cli_imports,
+        receipt = {"schema": split_receipts().BUILD_RECEIPT, "source": source, "profile": profile, "runtime": manifest, "rustc": rustc,
+                   "static_imports": imports, "airkctl_static_imports": cli_imports,
                    "embedded_model_smoke": model_smoke, "admin_assets": admin_block}
         split_receipts().validate_build_receipt(receipt)
     else:
         receipt = {"schema": 1, "source": source, "profile": profile,
                    "runtime": manifest, "rustc": rustc,
-                   "static_ort": static_inputs, "static_imports": imports, "embedded_model_smoke": model_smoke}
+                   "static_imports": imports, "embedded_model_smoke": model_smoke}
     receipt_text = json.dumps(receipt, indent=2) + "\n"
     if len(receipt_text.encode("utf-8")) > 16_384:
         raise RuntimeError("Complete build receipt exceeds the native metadata bound")
@@ -814,9 +633,8 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     seal_install_payload(staging, version, operating_system, architecture)
     if observe_source() != source:
         raise RuntimeError("Native source changed during offline payload staging")
-    if (verify_static_inputs() != static_inputs
-            or split and load_script("build-admin-assets").block_from_inventory(admin_inventory) != admin_block):
-        raise RuntimeError("Static ORT or Admin inputs changed during offline payload staging")
+    if split and load_script("build-admin-assets").block_from_inventory(admin_inventory) != admin_block:
+        raise RuntimeError("Admin inputs changed during offline payload staging")
     if any(digest(staging / name) != expected for name, expected in images.items()):
         raise RuntimeError("Staged runtime images changed during offline payload staging")
     return receipt
@@ -834,7 +652,7 @@ def main():
     if platform.system() == "Darwin":
         configured = os.environ.get("MACOSX_DEPLOYMENT_TARGET", "13.3")
         if configured != "13.3":
-            raise RuntimeError("The INT8 Mac bundle requires MACOSX_DEPLOYMENT_TARGET=13.3; qualify another baseline separately")
+            raise RuntimeError("The Mac bundle requires MACOSX_DEPLOYMENT_TARGET=13.3; qualify another baseline separately")
         os.environ["MACOSX_DEPLOYMENT_TARGET"] = "13.3"
     destination = args.destination.absolute()
     if destination.exists() or destination.is_symlink():
@@ -856,12 +674,8 @@ def main():
         admin_inventory = json.loads(args.admin_inventory.read_text(encoding="utf-8"))
         admin_block = admin.block_from_inventory(admin_inventory)
         check_lightweight_dependencies()
-    embedded_scorer = load_script("package-workbench-model")
-    if embedded_scorer.required(version) and os.environ.get("GITHUB_ACTIONS") == "true":
-        embedded_scorer.provision(embedded_scorer.cache_directory())
     source = source_identity()
-    load_script("int8-policy").catalog()
-    static_inputs = verify_static_inputs()
+    load_script("model-policy").catalog()
     with runtime_staging(destination, args.staging_parent) as staging:
         main_binary = cargo_binary("airksvc", args.profile, "local-inference")
         shutil.copy2(main_binary, staging / main_binary.name)
@@ -875,7 +689,7 @@ def main():
         if operating_system == "macos":
             arrange_macos_bundle(staging, version)
         qualify_staged_runtime(staging, version, operating_system, architecture, args.profile,
-                               source, static_inputs, admin_inventory if split else None, admin_block,
+                               source, admin_inventory if split else None, admin_block,
                                development_macos_signing=True)
         # The final directory is created only after both artifacts and identities verify.
         publish_staging(staging, destination)

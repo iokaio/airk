@@ -99,19 +99,10 @@ def stage_service(runtime, native, license_file, layout):
 
 
 def verify_compiled_model(artifact, iscc, version, *, expected=None):
-    """Verify the catalog and run the extracted service's read-only build observation."""
-    model = package.runtime_builder().load_script("package-workbench-model")
-    masks = []
-    if model.required(version):
-        masks.append("{app}\\" + model.payload_directory("windows").replace("/", "\\") + "\\*.*")
-    health_files = {"payload-inventory.json", *layouts.PAIR_METADATA, *SERVICE_EXECUTABLES.values()}
-    if expected is not None:
-        health_files.update(name for name in expected if name.startswith("service/"))
-        if not health_files <= expected.keys():
-            raise ValueError("Installer inputs omit native build health files")
-        masks.extend("{app}\\" + name.replace("/", "\\") for name in sorted(health_files))
-    if not masks:
-        return
+    """Verify every compiled payload member against the staged inventory and observe its service."""
+    if expected is None:
+        raise ValueError("Expected a verified installer file inventory")
+    masks = ["{app}\\*"]
     extractor = Path(iscc).resolve(strict=True).parent.parent / "innounp.exe"
     inno.read_exact(extractor, inno.EXTRACTOR_BYTES, inno.EXTRACTOR_SHA256)
     before = signer.digest(plain(artifact))
@@ -122,13 +113,10 @@ def verify_compiled_model(artifact, iscc, version, *, expected=None):
         program = extracted / "{app}"
         if signer.digest(plain(artifact)) != before:
             raise ValueError("Compiled installer changed during its model audit")
-        if model.required(version):
-            model.verify_payload(program, "windows")
-        if expected is not None:
-            for name in sorted(health_files):
-                if signer.digest(plain(program / name)) != expected[name]:
-                    raise ValueError("Compiled native build health file differs: " + name)
-            verify_compiled_build(program, version, expected)
+        actual = package.inventory(program)
+        if actual != expected:
+            raise ValueError("Compiled installer inventory differs from the staged files")
+        verify_compiled_build(program, version, expected)
 
 
 def verify_compiled_build(program, version, expected):
@@ -151,8 +139,6 @@ def compile_installer(context, work, *, first):
     version = context["native"]["version"]
     common = {"AirkVersion": version, "AirkOutput": str(work / "compiled"),
               "AirkArtifact": context["artifact"][:-4], "AirkUninstallers": str(work / "uninstallers")}
-    if not package.runtime_builder().load_script("package-workbench-model").required(version):
-        common["AirkLegacyLayout"] = "1"
     files = context["layout_files"]
     definitions = {**common, "AirkPayload": context["layout"], "AirkBuildMetadata": "1",
                    "AirkInventorySHA": files["payload-inventory.json"],
@@ -251,7 +237,7 @@ def build(output):
     if compile_installer(context, output / "work", first=False) != 0:
         raise ValueError("Final installer compilation failed; inspect build.log")
     artifact = plain(output / "work/compiled" / context["artifact"])
-    verify_compiled_model(artifact, context["iscc"], context["native"]["version"])
+    verify_compiled_model(artifact, context["iscc"], context["native"]["version"], expected=context["layout_files"])
     if signer.digest(cache) != signed["binary_sha256"]:
         raise ValueError("Compiler changed the verified signed uninstaller")
     shutil.copyfile(artifact, output / context["artifact"])

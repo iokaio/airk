@@ -165,7 +165,7 @@ def validate_runtime(runtime, version, target, source):
     expected = {name: value for name, value in files.items() if name != "airk-install.json"}
     if install.get("files") != expected:
         raise ValueError("Runtime install inventory differs from complete payload")
-    if build.get("schema") != (2 if split else 1) or build.get("source") != source or build.get("runtime") != pair:
+    if build.get("schema") != (builder.split_receipts().BUILD_RECEIPT if split else 1) or build.get("source") != source or build.get("runtime") != pair:
         raise ValueError("Runtime build receipt differs from current source/pair")
     executables = builder.runtime_executables(operating_system, version)
     if split:
@@ -183,45 +183,15 @@ def validate_runtime(runtime, version, target, source):
         raise ValueError("Runtime standalone launcher image is missing")
     allowed = {*executables, launcher, "airk-install.json", "airk-runtime.json", "airk-build.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
     required = allowed | {"notices/inventory.json", "notices/bom.cdx.json", "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"}
-    if tuple(int(part) for part in version.split(".")) >= (1, 8, 201):
-        # The legal producer owns the exact companion names and authenticated pins.
-        # Historical candidates retain their original two-file notice contract.
-        legal = builder.load_script("license-notices")
-        model_prefix = "notices/all-MiniLM-L6-v2/"
-        model_files = {model_prefix + name: digest
-                       for name, digest in legal.MODEL_COMPANIONS.values()}
-        model_files[model_prefix + "provenance.json"] = sha256(
-            ROOT / "crates/airk-retrieval/src/model_catalog.json")
-        required.update(model_files)
-        for name, digest in model_files.items():
-            if files.get(name) != digest:
+    if tuple(map(int, version.split("."))) >= (1, 9, 0):
+        for relative, (_, expected_digest) in builder.load_script("license-notices").model_notice_sources(ROOT).items():
+            name = "notices/" + relative
+            required.add(name)
+            if files.get(name) != expected_digest:
                 raise ValueError("Pinned model notice differs or is missing: " + name)
-    if tuple(int(part) for part in version.split(".")) >= (1, 8, 207):
-        # Research attribution is a pinned legal closure, not a Cargo package
-        # or a grant to redistribute raw datasets. Old fixtures keep old rosters.
-        research = builder.load_script("license-notices").research_notice_inventory()
-        required.update(research)
-        for name, digest in research.items():
-            if files.get(name) != digest:
-                raise ValueError("Pinned research notice differs or is missing: " + name)
     if not required.issubset(files):
         raise ValueError("Runtime pair legal/notice inventory is incomplete")
     allowed = set(required)
-    if builder.single_image_version(version):
-        static_notices = bounded_json(runtime / "notices/static-onnx-runtime/inventory.json")
-        allowed.update(builder.static_notice_inventory(static_notices, target, files))
-    embedded_scorer = builder.load_script("package-workbench-model")
-    if embedded_scorer.required(version):
-        allowed.update(embedded_scorer.verify_inventory(operating_system, files, lambda name: (runtime / name).stat().st_size))
-    inference_assets = builder.inference_assets(operating_system, architecture, version) if builder.int8_version(version) else {}
-    for name, row in inference_assets.items():
-        if operating_system == "macos" and "macho_payload_sha256" in row:
-            metadata = (runtime / name).stat()
-            if metadata.st_size > 64 << 20 or builder.load_script("macho-identity").payload_digest((runtime / name).read_bytes()) != row["macho_payload_sha256"]:
-                raise ValueError("Signed inference library content differs")
-        elif files.get(name) != row["sha256"]:
-            raise ValueError("Pinned offline inference library/notice differs: " + name)
-        allowed.add(name)
     if operating_system == "macos":
         for name, expected in builder.macos_bundle_files(version).items():
             if (runtime / name).stat().st_size != len(expected) or (runtime / name).read_bytes() != expected:
@@ -251,11 +221,11 @@ def validate_runtime(runtime, version, target, source):
 
 
 def split_candidate(common, files, executables, runtime, model_smoke):
-    """`airk-native-candidate/3` (split C7): both image digests, the admin binding from the
+    """`airk-native-candidate/4` (split C7): both image digests, the admin binding from the
     validated build receipt and the interface versions; no `vsix_target` (U29)."""
     pair = bounded_json(runtime / "airk-runtime.json", 4096)
     build = bounded_json(runtime / "airk-build.json", 65_536)
-    receipt = {"schema": "airk-native-candidate/3", **common,
+    receipt = {"schema": "airk-native-candidate/4", **common,
                "airk_sha256": files[executables[0]], "airkctl_sha256": files[executables[1]],
                "admin_assets": {"inventory_sha256": build["admin_assets"]["inventory_sha256"],
                                 "bundle_sha256": build["admin_assets"]["bundle_sha256"]},
@@ -269,7 +239,7 @@ def split_candidate(common, files, executables, runtime, model_smoke):
 def source_packaging_metadata(path, target, signed):
     receipt = bounded_json(path, 4_194_304)
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    # A split pair is repackaged only from its own tested airk-native-candidate/3 receipt. The
+    # A split pair is repackaged only from its own tested airk-native-candidate/4 receipt. The
     # C7 owner is loaded beside this file (not through ROOT, which tests may relocate).
     specification = importlib.util.spec_from_file_location("airk_split_receipts", Path(__file__).with_name("split_receipts.py"))
     receipts = importlib.util.module_from_spec(specification)

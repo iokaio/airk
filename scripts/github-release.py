@@ -132,18 +132,13 @@ def verify_native(directory, target, commit, version, signed, *, tree=None):
                 "airk-install.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
     bundle_files = builder.macos_bundle_files(version) if os_name == "macos" else {}
     required.update(bundle_files)
-    inference_assets = builder.inference_assets(os_name, "aarch64" if target.startswith("aarch64-") else "x86_64", version) if builder.int8_version(version) else {}
-    required.update(inference_assets)
-    if builder.int8_version(version):
-        builder.load_script("int8-policy").verify_embedded(receipt.get("embedded_models", {}))
+    policy = builder.load_script("model-policy")
+    policy.verify_embedded(receipt["embedded_models"])
+    policy.verify_model_smoke(receipt["embedded_model_smoke"])
     bundle_signatures = {"AIRK.app/Contents/_CodeSignature/CodeResources", "AIRK.app/Contents/CodeResources"} if bundle_files else set()
     if signed:
         required.update(bundle_signatures)
     payload = receipt["payload"]
-    embedded_scorer = builder.load_script("package-workbench-model")
-    if embedded_scorer.required(version):
-        with zipfile.ZipFile(archive) as zipped:
-            required.update(embedded_scorer.verify_inventory(os_name, payload, lambda name: zipped.getinfo(name).file_size))
     if not required.issubset(payload):
         raise ValueError("Native legal files or executable missing")
     for name in payload:
@@ -155,20 +150,9 @@ def verify_native(directory, target, commit, version, signed, *, tree=None):
             raise ValueError("Native archive exceeds verification budget")
         if any(stat.S_ISLNK(p.external_attr >> 16) or p.is_dir() for p in zipped.infolist()):
             raise ValueError("Native archive links/directories rejected")
-        if builder.single_image_version(version):
-            notice_name = "notices/static-onnx-runtime/inventory.json"
-            if zipped.getinfo(notice_name).file_size > 524_288:
-                raise ValueError("Static ORT notice inventory exceeds bound")
-            builder.static_notice_inventory(json.loads(zipped.read(notice_name)), target, payload)
         for name, expected in bundle_files.items():
             if zipped.read(name) != expected:
                 raise ValueError("Mac service bundle resources differ")
-        for name, row in inference_assets.items():
-            if row.get("macho_payload_sha256"):
-                if zipped.getinfo(name).file_size > 64 << 20 or builder.load_script("macho-identity").payload_digest(zipped.read(name)) != row["macho_payload_sha256"]:
-                    raise ValueError("Signed inference library content differs")
-            elif payload.get(name) != row["sha256"]:
-                raise ValueError("Inference library/notice digest differs")
         install = json.loads(zipped.read("airk-install.json"))
         native.validate_install_manifest(install)
         pair = json.loads(zipped.read("airk-runtime.json"))
@@ -180,7 +164,8 @@ def verify_native(directory, target, commit, version, signed, *, tree=None):
         if (install.get("files") != {name: value for name, value in payload.items() if name != "airk-install.json"}
                 or receipt.get("install_manifest_sha256") != payload["airk-install.json"]
                 or build.get("schema") != receipts.BUILD_RECEIPT or build.get("runtime") != pair
-                or build.get("source") != receipt.get("source")):
+                or build.get("source") != receipt.get("source")
+                or build.get("embedded_model_smoke") != receipt["embedded_model_smoke"]):
             raise ValueError("Native pair build/installer identities differ")
         try:
             receipts.validate_build_receipt(build)

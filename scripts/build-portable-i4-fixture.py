@@ -45,9 +45,8 @@ def main():
     # The CLI is only a dev-dependency of airk-cli. Enable its feature on the CLI build root.
     features = builder.PAIR_FEATURES + ",airk-cli/test-i4-fixture,airkctl/test-i4-fixture"
     builder.check_lightweight_dependencies(unified=True, features=features)
-    builder.load_script("int8-policy").catalog()
+    builder.load_script("model-policy").catalog()
     source = builder.source_identity()
-    static_inputs = builder.verify_static_inputs()
     with builder.runtime_staging(destination, args.staging_parent) as staging:
         for binary in builder.cargo_pair("debug", features=features):
             shutil.copy2(binary, staging / binary.name)
@@ -60,7 +59,7 @@ def main():
         if result.stdout.strip() != f"airk {version}":
             raise ValueError("Private CLI does not recognize the fixture selector")
         builder.qualify_staged_runtime(
-            staging, version, "windows", "x86_64", "debug", source, static_inputs,
+            staging, version, "windows", "x86_64", "debug", source,
             admin_inventory, admin_block,
         )
         builder.publish_staging(staging, destination)

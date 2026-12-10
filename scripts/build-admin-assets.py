@@ -5,7 +5,7 @@ The admin shell is built by `npm run build` in packages/admin into
 crates/airk-cli/admin-assets/, which `airk` embeds. This script runs the locked
 install and the drift check (`npm run check`), verifies the committed bundle
 against its manifest, and writes the C7 `airk-admin-assets/1` inventory that
-native receipts bind (build receipt schema 2, native candidate /3, CI runtime /2).
+native receipts bind (build receipt schema 3, native candidate /4, CI runtime /2).
 It never rewrites the committed bundle.
 
 Digests: `inventory_sha256` and `bundle_sha256` are the framed I4 digests that

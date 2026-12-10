@@ -1,6 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-from contextlib import contextmanager
-import hashlib
 import importlib.util
 import json
 import os
@@ -44,20 +42,6 @@ class ArchiveContracts(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(b"fictional single-image fixture")
                 (root / "notices/inventory.json").write_text("[]", encoding="utf-8")
-                lock = json.loads((builder.ROOT / "scripts/static-onnx-runtime-lock.json").read_text())
-                prefix = "notices/static-onnx-runtime/"
-                source_names = ["notices/" + name + "/LICENSE" for name in ["onnxruntime", *[row["name"] for row in lock["dependencies"]]]]
-                source_names.append("notices/onnxruntime/ThirdPartyNotices.txt")
-                static_names = [builder.packaged_static_notice_path(name) for name in source_names]
-                for name in static_names:
-                    path = root / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(b"fictional static legal bytes")
-                (root / prefix / "inventory.json").write_text(json.dumps({"schema": 2, "ort_version": lock["ort_version"], "target": target,
-                    "build_receipt_sha256": "e" * 64,
-                    "lock_sha256": builder.digest(builder.ROOT / "scripts/static-onnx-runtime-lock.json"),
-                    "sources": {name: {"path": source, "bytes": (root / name).stat().st_size, "sha256": package.sha256(root / name)} for name, source in zip(static_names, source_names)},
-                    "files": {name: package.sha256(root / name) for name in static_names}}), encoding="utf-8")
                 if os_name == "macos":
                     for name, data in builder.macos_bundle_files("1.8.14").items():
                         path = root / name
@@ -75,7 +59,7 @@ class ArchiveContracts(unittest.TestCase):
                 files, executables = package.validate_runtime(root, "1.8.14", target, source)
                 self.assertEqual(executables, (main,))
                 self.assertIn(main, files)
-                for forbidden in ("airk-embed", "airk-launcher-image", "onnxruntime.dll", "libonnxruntime.dylib", "model.onnx"):
+                for forbidden in ("airk-embed", "airk-launcher-image", "foreign.dll", "foreign.dylib", "model.fp16.safetensors"):
                     (root / forbidden).write_bytes(b"must not ship")
                     seal()
                     with self.assertRaisesRegex(ValueError, "Unexpected runtime payload"):
@@ -113,7 +97,7 @@ class ArchiveContracts(unittest.TestCase):
             seal()
             # These original format fixtures isolate launcher inventory/modes;
             # they do not qualify inference assets or actual signatures.
-            with patch.object(package, "runtime_builder", return_value=builder), patch.object(builder, "inference_assets", return_value={}):
+            with patch.object(package, "runtime_builder", return_value=builder):
                 files, executables = package.validate_runtime(root, version, "aarch64-apple-darwin", source)
                 self.assertEqual(executables, (main, helper, launcher))
                 archive = root / "candidate.zip"
@@ -134,7 +118,7 @@ class ArchiveContracts(unittest.TestCase):
                 (root / name).write_bytes((package.ROOT / name).read_bytes())
             (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{checked_in}"\n', encoding="utf-8")
             target = "x86_64-pc-windows-msvc"
-            receipt = {"schema": "airk-native-candidate/3", "target": target,
+            receipt = {"schema": "airk-native-candidate/4", "target": target,
                        "version": checked_in, "tree": "a" * 40, "dirty_checkout": False,
                        "signed_distribution": False, "rustc": "rustc fixture\nhost: " + target,
                        "cargo": "cargo fixture", "cargo_lock_sha256": package.sha256(root / "Cargo.lock"),
@@ -144,9 +128,9 @@ class ArchiveContracts(unittest.TestCase):
                 self.assertEqual(command, ("git", "rev-parse", "HEAD^{tree}"))
                 return "a" * 40
             with patch.object(package, "ROOT", root), patch.object(package, "capture", side_effect=git_only):
-                for schema in ("airk-native-candidate/1", "airk-native-candidate/2", "airk-native-candidate/4"):
+                for schema in ("airk-native-candidate/1", "airk-native-candidate/2", "airk-native-candidate/3"):
                     path.write_text(json.dumps({**receipt, "schema": schema}), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, "requires airk-native-candidate/3"):
+                    with self.assertRaisesRegex(ValueError, "requires airk-native-candidate/4"):
                         package.source_packaging_metadata(path, target, True)
                 for mutation in (None, "version", "target", "tree", "cargo_lock_sha256", "rustc"):
                     bad = {**receipt, **({mutation: "wrong"} if mutation else {})}
@@ -289,8 +273,17 @@ ADMIN_BLOCK = {"bundle_sha256": "4" * 64, "inventory_sha256": "3" * 64, "node": 
                "locks": {"packages/admin/package-lock.json": "9" * 64}}
 
 
+MODEL_NOTICES = {
+    "all-MiniLM-L6-v2/LICENSE": "third_party/models/minilm-LICENSE.txt",
+    "all-MiniLM-L6-v2/provenance.json": "crates/airk-retrieval/src/model_catalog.json",
+    "gte-reranker-modernbert-base/LICENSE-Apache-2.0.txt": "scripts/workbench-scoring/LICENSE-Apache-2.0.txt",
+    "gte-reranker-modernbert-base/NOTICE.md": "scripts/workbench-scoring/NOTICE.md",
+    "gte-reranker-modernbert-base/provenance.json": "scripts/workbench-scoring/gte-catalog.json",
+}
+
+
 def split_runtime(root, target, source, version=SPLIT_VERSION, admin=ADMIN_BLOCK, images=None):
-    """A complete fictional split payload: both images, legal/static notices, schema-3 pair, schema-2 build."""
+    """A matched pair with a sealed Admin inventory and embedded-model smoke receipt."""
     builder = package.runtime_builder()
     os_name = "windows" if "windows" in target else "macos" if "apple" in target else "linux"
     arch = "aarch64" if target.startswith("aarch64-") else "x86_64"
@@ -302,21 +295,11 @@ def split_runtime(root, target, source, version=SPLIT_VERSION, admin=ADMIN_BLOCK
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"fictional split fixture " + name.encode())
     (root / "notices/inventory.json").write_text("[]", encoding="utf-8")
-    lock = json.loads((builder.ROOT / "scripts/static-onnx-runtime-lock.json").read_text())
-    prefix = "notices/static-onnx-runtime/"
-    source_names = ["notices/" + name + "/LICENSE" for name in ["onnxruntime", *[row["name"] for row in lock["dependencies"]]]]
-    source_names.append("notices/onnxruntime/ThirdPartyNotices.txt")
-    static_names = [builder.packaged_static_notice_path(name) for name in source_names]
-    for name in static_names:
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"fictional static legal bytes")
-    (root / prefix / "inventory.json").write_text(json.dumps({"schema": 2, "ort_version": lock["ort_version"], "target": target,
-        "build_receipt_sha256": "e" * 64,
-        "lock_sha256": builder.digest(builder.ROOT / "scripts/static-onnx-runtime-lock.json"),
-        "sources": {name: {"path": src, "bytes": (root / name).stat().st_size, "sha256": package.sha256(root / name)}
-                    for name, src in zip(static_names, source_names)},
-        "files": {name: package.sha256(root / name) for name in static_names}}), encoding="utf-8")
+    if tuple(map(int, version.split("."))) >= (1, 9, 0):
+        for name, source_name in MODEL_NOTICES.items():
+            path = root / "notices" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((package.ROOT / source_name).read_bytes())
     if os_name == "macos":
         for name, data in builder.macos_bundle_files(version).items():
             path = root / name
@@ -326,13 +309,9 @@ def split_runtime(root, target, source, version=SPLIT_VERSION, admin=ADMIN_BLOCK
     pair = {"schema": 4, "version": version, "os": os_name, "arch": arch, "airk_sha256": digests[0],
             "airkctl_sha256": digests[1], "i1_protocol": 1, "i2_contract": 1,
             "admin_inventory_sha256": admin["inventory_sha256"]}
-    imports = {"schema": 1, "command": ["inspect", "airk"], "stdout": "fixture imports\n", "external_onnxruntime_imports": False}
-    build = {"schema": 2, "source": source, "profile": "release", "runtime": pair, "rustc": "rustc fixture\nhost: " + target,
-             "static_ort": {"build_receipt_sha256": "6" * 64, "target": target, "static_link_closure_sha256": "7" * 64,
-                            "static_link_supplement_sha256": None, "static_link_recovery_sha256": None,
-                            "verified_inputs_sha256": "8" * 64},
-             "static_imports": imports, "airkctl_static_imports": {**imports, "inference_symbols": False},
-             "embedded_model_smoke": {"schema": 1, "execution_providers": ["CPUExecutionProvider"]}, "admin_assets": admin}
+    base = json.loads((package.ROOT / "fixtures/split/receipts/build_receipt_3.json").read_bytes())["base"]
+    build = {**base, "source": source, "runtime": pair, "rustc": "rustc fixture\nhost: " + target,
+             "admin_assets": admin}
     seal_split(root, pair, build)
     return pair, build
 
@@ -346,65 +325,18 @@ def seal_split(root, pair, build):
     (root / "airk-install.json").write_text(json.dumps(install), encoding="utf-8")
 
 
-@contextmanager
-def workbench_model_fixture():
-    """Keep the real model verification path with a small, independent pin set."""
-    payload = {
-        "model_int8.onnx": b"fixture model graph",
-        "tokenizer.json": b"fixture tokenizer",
-        "config.json": b"fixture model configuration",
-        "LICENSE-Apache-2.0.txt": b"fixture model license",
-        "NOTICE.md": b"fixture attribution",
-    }
-    pins = {name: (len(body), hashlib.sha256(body).hexdigest()) for name, body in payload.items()}
-    builder = package.runtime_builder()
-    load = builder.load_script
-    model = load("package-workbench-model")
-
-    def stage(root, target):
-        prefix = "AIRK.app/Contents/Resources/" if target.endswith("apple-darwin") else ""
-        directory = root / (prefix + "models/workbench-scoring/gte-reranker-modernbert-base")
-        directory.mkdir(parents=True)
-        for name, body in payload.items():
-            (directory / name).write_bytes(body)
-
-    with patch.object(package, "runtime_builder", return_value=builder), \
-         patch.object(builder, "load_script", side_effect=lambda name: (
-             model if name == "package-workbench-model" else load(name))), \
-         patch.object(model, "read_catalog", return_value=pins):
-        yield stage
-
-
 class SplitPairContracts(unittest.TestCase):
     source = {"sha256": "1" * 64, "files": 4}
 
-    def test_trained_model_notices_require_exact_authenticated_five_file_closure(self):
-        # Independent roster and literal rights pins: no expected set derived from the producer.
-        companions = {
-            "minilm-LICENSE.txt": ("LICENSE", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
-        }
+    def test_current_model_notices_require_the_exact_five_files_even_after_reseal(self):
         for target in SPLIT_IMAGES:
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary, workbench_model_fixture() as stage:
-                root = Path(temporary)
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
                 pair, build = split_runtime(root, target, self.source, version="1.9.0")
-                stage(root, target)
-                notice_root = root / "notices/all-MiniLM-L6-v2"
-                for source_name, (name, digest) in companions.items():
-                    content = (package.ROOT / "third_party/models" / source_name).read_bytes()
-                    self.assertEqual(hashlib.sha256(content).hexdigest(), digest)
-                    (notice_root / name).write_bytes(content)
-                (notice_root / "provenance.json").write_bytes(
-                    (package.ROOT / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
-                builder = package.runtime_builder()
-                builder.load_script("license-notices").stage_research_notices(package.ROOT, root / "notices")
-                seal_split(root, pair, build)
                 files, _ = package.validate_runtime(root, "1.9.0", target, self.source)
-                self.assertEqual({name.removeprefix("notices/all-MiniLM-L6-v2/") for name in files
-                                  if name.startswith("notices/all-MiniLM-L6-v2/")},
-                                 {"LICENSE", "provenance.json"})
-                # Reseal the outer inventory to prove it cannot authorize changed legal bytes.
-                for name in ("LICENSE", "provenance.json"):
-                    path = notice_root / name
+                self.assertTrue(all("notices/" + name in files for name in MODEL_NOTICES))
+                for name in MODEL_NOTICES:
+                    path = root / "notices" / name
                     original = path.read_bytes()
                     for replacement in (None, original + b"tampered"):
                         if replacement is None:
@@ -415,7 +347,7 @@ class SplitPairContracts(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "Pinned model notice"):
                             package.validate_runtime(root, "1.9.0", target, self.source)
                         path.write_bytes(original)
-                (notice_root / "unreviewed.txt").write_bytes(b"extra")
+                (root / "notices/unreviewed.txt").write_bytes(b"extra")
                 seal_split(root, pair, build)
                 with self.assertRaisesRegex(ValueError, "outside native/legal allowlist"):
                     package.validate_runtime(root, "1.9.0", target, self.source)
@@ -490,9 +422,9 @@ class SplitPairContracts(unittest.TestCase):
                       "install_manifest_sha256": files["airk-install.json"], "payload": files,
                       "bundled_model": {"manifest": "fixture.json"}, "embedded_models": {}, "signed_distribution": False,
                       "signing": None}
-            smoke = {"schema": 1, "profile": "fixture", "execution_providers": ["CPUExecutionProvider"]}
+            smoke = build["embedded_model_smoke"]
             receipt = package.split_candidate(common, files, executables, root, smoke)
-            self.assertEqual(receipt["schema"], "airk-native-candidate/3")
+            self.assertEqual(receipt["schema"], "airk-native-candidate/4")
             self.assertNotIn("vsix_target", receipt)
             self.assertEqual((receipt["airk_sha256"], receipt["airkctl_sha256"]), (files["airksvc.exe"], files["airk.exe"]))
             self.assertEqual(receipt["admin_assets"], {"inventory_sha256": "3" * 64, "bundle_sha256": "4" * 64})

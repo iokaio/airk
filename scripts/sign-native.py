@@ -466,7 +466,7 @@ def main():
         source = source.resolve(strict=True)
         # Split pairs (split_receipts.IMAGES) sign airksvc beside airk as nested code.
         expected = (("airksvc.exe", "airk.exe", "airk-embed.exe") if windows
-                    else ("airksvc", "airk", "airk-embed", "airk-launcher-image", "libonnxruntime.dylib"))
+                    else ("airksvc", "airk", "airk-embed", "airk-launcher-image"))
         owner = source.parent
         if not windows and source.parent.name == "MacOS":
             owner = source.parents[3]
