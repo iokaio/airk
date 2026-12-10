@@ -1,19 +1,11 @@
-# gte model catalog review
+# gte model catalog
 
-The service and packagers use the same five file pins in [gte-catalog.json](gte-catalog.json).
-The schema identifier is `airk.workbench.gte-catalog/1`. The model and revision identify the
-publisher snapshot. The `install_relative_dir` is relative to the payload root. Every
-`files` row gives the filename as `path`, its exact length in `bytes` and its lowercase
-`sha256`. Paths are single filenames and occur once each. Verify exact bytes before use.
+The service builds its classifier from the five files in the version 2
+catalog. Each row specifies a single filename, exact byte count and
+SHA-256. The embedded files are the FP16 checkpoint, publisher configuration,
+tokenizer, Apache license and attribution. [Catalog](gte-catalog.json)
 
-The pinned publisher snapshot stores its ONNX graphs under `onnx/`, and
-the tokenizer and configuration at its root. Staging places the three files directly in
-the model directory. The shipped graph is `model_int8.onnx`, which runs on CPU. The upstream `model.onnx` (FP32) is used only
-for reference measurements and is excluded from the payload. [Publisher snapshot](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/tree/f7481e6055501a30fb19d090657df9ec1f79ab2c)
-
-On 5 December 2026 the scorer seat independently checked the four publisher files from
-the measurement spike after copying them into the ignored seat cache. It also checked the
-Apache-2.0 text and attribution supplied by the packaging seat. Both legal files are staged
-from `scripts/workbench-scoring/` using their final payload filenames. The user accepted
-the licensing declarations and remaining training-data risk in Decision 74. Any changes to
-these pins or their provenance require coordinator review before integration.
+The build converter takes the publisher's FP32 safetensors at revision
+`f7481e6055501a30fb19d090657df9ec1f79ab2c`. The service authenticates
+each embedded file before reading its contents and widens the learned
+weights to FP32 on first admitted load. [Conversion procedure](../indexing-plan/README.md)
