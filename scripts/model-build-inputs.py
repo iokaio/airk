@@ -4,16 +4,26 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import socket
 import ssl
+import stat
 import tempfile
 import time
 from typing import NamedTuple
 import urllib.error
 import urllib.parse
 import urllib.request
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    _file_attributes = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
+    _file_attributes.argtypes = (wintypes.LPCWSTR,)
+    _file_attributes.restype = wintypes.DWORD
 
 ROOT = Path(__file__).resolve().parents[1]
 # The native catalogs describe converted weights. These pins identify the FP32 originals.
@@ -125,18 +135,39 @@ def download(opener, source, stage):
             time.sleep(2**attempt)
 
 
+def is_redirected(path):
+    if os.name == "nt":
+        # lstat can follow reparse tags other than name surrogates on Windows.
+        attributes = _file_attributes(str(path))
+        if attributes == 0xFFFFFFFF:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    return stat.S_ISLNK(path.lstat().st_mode)
+
+
+def unlinked_path(path):
+    absolute = path.absolute()
+    checked = Path()
+    # Inspect each component before collapsing any following "..".
+    for component in absolute.parts:
+        checked = checked.parent if component == ".." else checked / component
+        try:
+            if is_redirected(checked):
+                raise ValueError(f"Linked publisher input at {checked}")
+        except FileNotFoundError:
+            continue
+    return checked.resolve()
+
+
 def fetch(destination, opener=None):
     sources = inventory()
     opener = opener or urllib.request.build_opener(NoRedirect())
-    if destination.is_symlink():
-        raise ValueError("Linked publisher input directory")
+    destination = unlinked_path(destination)
+    paths = [(source, unlinked_path(destination / source.model / source.name)) for source in sources]
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination, prefix=".fetch-") as temporary:
         pending = []
-        for source in sources:
-            path = destination / source.model / source.name
-            if path.parent.is_symlink() or path.is_symlink():
-                raise ValueError(f"Linked publisher input at {path}")
+        for source, path in paths:
             if path.exists():
                 if path.is_file() and path.stat().st_size == source.size:
                     with path.open("rb") as existing:
@@ -147,6 +178,7 @@ def fetch(destination, opener=None):
             download(opener, source, staged)
             pending.append((staged, path))
         for staged, path in pending:
+            unlinked_path(path)
             path.parent.mkdir(exist_ok=True)
             staged.replace(path)
 
