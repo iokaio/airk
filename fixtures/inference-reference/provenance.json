@@ -1,0 +1,82 @@
+{
+  "schema": "airk.inference-reference/1",
+  "captured_utc": "2026-12-10",
+  "source": "239da52e9def5407b79b49013605315c5365441a",
+  "host": "AMD Ryzen Threadripper PRO 5975WX, Windows x86_64",
+  "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "command": "cargo test --offline --locked -j 6 -p airk-service --features gte-model-tests --lib --no-run --timings --message-format=json-render-diagnostics",
+  "target": "target (exclusive to plan/remove-onnx)",
+  "incremental": true,
+  "profile": "test, debuginfo=0",
+  "build_elapsed_seconds": 218.88,
+  "timing": "cargo-timing-20261210T141859516Z-f7f0f70550746446.html",
+  "test": "--ignored --exact service_runtime::workbench_scoring::model::capture_migration_reference --nocapture",
+  "selected": 1,
+  "filtered": 1175,
+  "test_seconds": 5.41,
+  "binary_sha256": "218d708fe51e54ea86ad9b283e7e4fd6c7ff9c22c4c7475482ff57e9b7d7b60e",
+  "runtime": {
+    "version": "1.30.0",
+    "target": "x86_64-pc-windows-msvc",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "upstream_commit": "f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7",
+    "archive_sha256": "0772abab4b0a3faa25acc8f40d694b7d3915201dd560fad3a2f3befd7d3616b8",
+    "build_receipt_sha256": "ba7eb34ceeeff4e4f990122f2b507fb93a98ba0fe4d270106a9cc88b9b0b9811",
+    "aggregate_receipt_sha256": "9e1a80f08f7013929e18ffea8035d00b55e7b7df5890bd11e6fe9469b5dd4283"
+  },
+  "minilm": {
+    "model": "sentence-transformers/all-MiniLM-L6-v2",
+    "revision": "10dbd2f06a8baf40ad285b037edda610c1b9a57c",
+    "graph_sha256": "f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a",
+    "manifest_sha256": "f311662cd7cc0f48dbf595b26d648537bd18e67a46d60b3f9f4e2150b2e63779",
+    "tokenizer_sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
+    "shape": [
+      218,
+      384
+    ],
+    "encoding": "row-major IEEE 754 float32 little endian",
+    "threads": 1
+  },
+  "gte": {
+    "model": "Alibaba-NLP/gte-reranker-modernbert-base",
+    "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+    "graph_sha256": "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d",
+    "tokenizer_sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd",
+    "sessions": 1,
+    "intra_threads": 4,
+    "groups": 10,
+    "passages_per_group": 3,
+    "fp32_oracle": {
+      "file": "gte-panel-fp32.json",
+      "source_path": "scripts/workbench-scoring/gte-panel-fp32.json",
+      "source_commit": "239da52e9def5407b79b49013605315c5365441a",
+      "sha256": "454a3526ad11d52fa39a4d3d7db5f8004060c9973592d927c3b05cd33492fc3e"
+    }
+  },
+  "source_sha256": {
+    "scripts/inference-reference/capture.rs": "47fd82612d842b6009ebd5ee3531bbe2c2fbe0b9f9b3640434615b81313e89fc",
+    "scripts/inference-reference/panels.py": "25b5cde56cd549172ca630b462808dbc8eccc27a142fd9f4a79c270c180013f9",
+    "crates/airk-service/src/service_runtime/workbench_scoring/model.rs": "f982667482714db46491292041794b3e9ebfe1f695e59a63ae48455555af2337",
+    "crates/airk-retrieval/src/onnx.rs": "0a2f34a0c6bc1731f65a97bef7fef1abbc9d0b8b0a8506f053dca77c759139ea",
+    "crates/airk-retrieval/src/model_catalog.json": "95533f8fab7aa78b5bac96ce6004b006a1415eb5258587d099476fee9b82eb25",
+    "scripts/workbench-scoring/gte-catalog.json": "ffa9cdbf5dc91f761fcdc72a32809b28f36d38ec3f643f30f036f87db4abc922",
+    "scripts/workbench-scoring/gte-panel.tsv": "a53e381ac8c69d4a1f3561b49638f9077d799d019fd37d075c47e32a80b6d4a6",
+    "scripts/workbench-scoring/gte-panel-tensors.json": "95f407e42168b9a7f4ed0bc530a0427169f06214b705dda1231c963c1a8501a3",
+    "scripts/workbench-scoring/gte-panel-fp32.json": "454a3526ad11d52fa39a4d3d7db5f8004060c9973592d927c3b05cd33492fc3e",
+    "scripts/workbench-scoring/gte-panel-int8.json": "6a88eba088d2ccdfbb383504ffd51e8ab063aa154ea04deef048e0ea2fd3939f",
+    "scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json": "b587633cb17157e49d5bda4dc63fd68e83e57690951951eb5c1db8a93cd39697",
+    "scripts/static-onnx-runtime-lock.json": "d9deff076321020cb15f1cadee6b2270d8098e4518aece7b4ef48b03fd998947",
+    "Cargo.lock": "d0bbbd700c9e2a15b43e23b5a6b926997211826a3db6f3544353e56a03fd4827"
+  },
+  "fixture_sha256": {
+    "gte-inputs.json": "432ff3c5cc9a91f8846c83b28a2bf22c1d06515fb24172c2f100b57fc66e6753",
+    "gte-precision-controls.json": "abf364b8fdf56992d284513991b5760c07e4411057262770e0f3a9ed2843c3c9",
+    "gte-scores.json": "03cacca858127b429291eb4ed96a98241aece28a84e570a0914c4cc5c90c8630",
+    "minilm-inputs.json": "abf024056cfdf389e080810e72cd950c86bc3d8f7018f43e505b0c51a5af112f",
+    "minilm.f32le": "204a1e60ab7580785a251943fee7ca98097fedac2f44300c953528c12f2a6418",
+    "gte-panel-fp32.json": "454a3526ad11d52fa39a4d3d7db5f8004060c9973592d927c3b05cd33492fc3e"
+  }
+}
