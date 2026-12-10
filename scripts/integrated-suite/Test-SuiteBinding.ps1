@@ -48,3 +48,12 @@ foreach ($row in $cpu) {
     $row.verdict = 'PASS'
 }
 Refuses { Assert-SelectedCpuResults @(@{id='1.5-health';verdict='PASS'}) } 'selected_cpu_case_missing'
+
+$layout = @{ install_id=$id; locations=@{ program=$fixture } }
+$seedRoot = Split-Path $fixture
+foreach ($pair in @(@('data','data/indexes'),@('state','state/service'),@('cache','cache/service'),@('logs','logs/service'))) {
+    $layout.locations[$pair[0]] = Join-Path $seedRoot $pair[1]
+}
+Assert-DisposableLocations $layout $fixture $id
+$layout.locations.state = Join-Path $local 'AIRK Service/state/service'
+Refuses { Assert-DisposableLocations $layout $fixture $id } 'disposable_layout_mismatch'

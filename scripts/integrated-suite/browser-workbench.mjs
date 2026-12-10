@@ -482,21 +482,24 @@ export const workbenchCases = {
       await c.capture('preview-' + role.toLowerCase());
     }
   }),
-  '6.6': async c => {
-    const query = c.queries[0];
-    const index = catalogRows(await c.cli(['library','list','--all']),'index').find(row => row.name === 'munarium');
-    assert.ok(index);
-    const cli = await c.cli(['index','status'], {name:'default-folder-scope'});
-    assert.deepEqual(body(cli).read_scope.index_ids,[index.id]);
-    await openView(c,'search');
-    const single = await search(c,query,{suffix:'single',member:index.id});
-    assert.deepEqual(single.selection.index_ids,[index.id]);
-    // The Workbench default is the whole index set ("Entire index set"); the
-    // set's catalog default_indexes field is a member subset, empty when unset.
-    const combined = await search(c,query,{suffix:'set',member:''});
-    assert.deepEqual([...combined.selection.index_ids].sort(),[...body(cli).read_scope.index_ids].sort(),
-      'The Workbench default read scope differs from the scope the folder CLI resolves');
-    await c.record('compared-scopes', {single:single.selection, set:combined.selection});
+  '6.6': async (c, fixture) => {
+    const ids = fixture.indexes.map(index => index.id).sort();
+    assert.equal(new Set(ids).size,2,'two_member_fixture_required');
+    await openView(c,'search','/admin/spaces/' + fixture.project + '/workbench/');
+    const selected = c.page.locator('#wb-search-index option:checked');
+    const query = {id:'member-scope',query:'brass telescope'};
+    for (const [suffix, member, label, expected] of [
+      ['set','','Entire index set',ids],
+      ['member',fixture.indexes[0].id,fixture.indexes[0].name,[fixture.indexes[0].id]],
+    ]) {
+      const result = await search(c,query,{suffix,member});
+      assert.equal((await selected.innerText()).trim(),label,'displayed_member_scope_mismatch');
+      assert.deepEqual([...result.selection.index_ids].sort(),expected);
+      const members = body(result.packet).members;
+      assert.deepEqual(members.map(row => row.index_id).sort(),expected,'result_member_scope_mismatch');
+      for (const row of members) assert.ok(body(row.result).hits?.length,'selected_member_has_no_hits');
+      await c.record(suffix + '-scope',{project:fixture.project,label,selection:result.selection});
+    }
   },
   '6.7': async c => {
     const initial = await agentProcesses(c,'agent-processes-before');

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Development I4 role-board fixture. Installed candidate evidence is collected by the integrated suite.
 import assert from 'node:assert/strict';
 import { reviewBoardJourneys } from './review-board-journeys.mjs';
 

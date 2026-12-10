@@ -127,7 +127,7 @@ async function runCase(id, fixture) {
       c.page = await c.newPage();
       if (id !== '5.9') {
         if (!input.signInAirk) throw new MissingInput('Supply -SignInAirk for authenticated browser coverage');
-        const projectRead = id.startsWith('6.') && id !== '6.4' && !Object.hasOwn(browserRecordCases,id);
+        const projectRead = id.startsWith('6.') && id !== '6.4' && id !== '6.6' && !Object.hasOwn(browserRecordCases,id);
         const needsHelper = id === '6.5' || id === '6.8';
         let project;
         if (projectRead) {
@@ -154,7 +154,7 @@ async function runCase(id, fixture) {
         }
       }
     }
-    if (id === '4.9' || Object.hasOwn(browserRecordCases,id)) {
+    if (id === '4.9' || id === '6.6' || Object.hasOwn(browserRecordCases,id)) {
       const dirs = input.recordFixtures[id].filter(f => f.slot !== 'load-writer').map(({slot,fixtureName}) => ({
         slot, fixtureName, directory: join(input.tmp,id,slot),
       }));
@@ -235,6 +235,7 @@ try {
         service.executable_sha256 === undefined) throw new MissingInput('Installed service does not match the expected version or identity');
     const version = await json(['version']);
     assert.equal(version.version, input.version);
+    assert.equal(version.installation?.install_id,input.installId,"disposable_install_id_mismatch");
     assert.equal(version.executable_sha256.toLowerCase(),input.installedSha256.toLowerCase());
   } catch (cause) {
     preflight = new MissingInput(withoutEntry(cause.message));
@@ -255,7 +256,7 @@ try {
     console.log(receipt.id + ' ' + receipt.verdict + ' ' + receipt.elapsed_ms + 'ms ' +
       (receipt.reason ?? receipt.problems.join('; ')));
   }
-  const summary = {source:input.source, version:input.version, installation:service?.instance,
+  const summary = {source:input.source, version:input.version, installation:service?.instance, installId:input.installId,
     installed_cli_sha256:input.installedSha256, sign_in_client_sha256:input.signInSha256,
     start_free_bytes:input.startFreeBytes, identity:input.identity, edge:edge?.observation,
     cleanup_verified:!unsafeCleanup, edge_cleanup:edgeCleanup, results:rows};

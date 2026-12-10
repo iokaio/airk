@@ -5,8 +5,8 @@ const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { EditorCase, CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
-const { exitControl, verifyExitText } = require('./previous-exit.cjs');
-const { createFixtureIndex } = require('./extension-fixture.cjs');
+const { exitControl, verifyExitRows } = require('./previous-exit.cjs');
+const { catalogRows, createFixtureIndex } = require('./extension-fixture.cjs');
 const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, transferFromEditor, reviewClass } =
     require('./records-cases.cjs');
 
@@ -197,13 +197,10 @@ async function coveringWorkspace(c, createFixture = createFixtureIndex) {
 }
 
 async function saveNote(c, query) {
-    // Establish the inferred project grant without saving a workspace default.
-    const scope = await search(c, query);
-    await c.record('review-scope', scope);
-    expect(scope.result && !scope.error, 'Implicit munarium search scope did not resolve');
     const view = await workbenchSearch(c, query);
     await c.record('workbench-search', { query, results: view.results, searchRead: view.searchRead, error: view.error });
-    expect(view.results?.length > 0 && !view.error, view.error || 'Workbench did not return a citable search result');
+    expect(view.searchRead?.response && !view.searchRead.response.isError && view.results?.length > 0 && !view.error,
+        view.error || 'Workbench did not return a successful, citable search response');
     const selector = '.wb-results .wk-result-add:not(:disabled)[aria-pressed="false"]';
     const first = 'document.querySelector(' + JSON.stringify(selector) + ')';
     await readView(c, WORKBENCH, '!!' + first, 'add cited result to context');
@@ -523,6 +520,9 @@ const cases = {
         const shim = path.join(c.profile, 'User', 'globalStorage', 'iokaio.airk', 'service-cli', 'bin');
         await fs.mkdir(shim, { recursive: true });
         const wrapper = path.join(shim, 'airk.cmd');
+        const foreignFile = path.join(shim, 'foreign-control.cmd');
+        const foreignBytes = Buffer.from('@rem Independently owned fixture control\r\n');
+        await fs.writeFile(foreignFile, foreignBytes, { flag: 'wx' });
         const search = [shim, path.dirname(c.input.airk)].join(path.delimiter);
         const env = { ...process.env, PATH: search + path.delimiter + process.env.PATH };
         const first = async () => (await c.process('where.exe', ['airk'], { env })).stdout.trim().split(/\r?\n/)[0];
@@ -542,6 +542,7 @@ const cases = {
             const resolved = await first();
             return samePath(resolved, c.input.airk) && resolved;
         }, 'verified shim retirement', 30_000);
+        expect((await fs.readFile(foreignFile)).equals(foreignBytes), 'Foreign sibling changed during shim retirement');
         await c.record('legacy-shim', { preservedEmptyCommand: true, after, realCli: c.input.airk });
         expect(samePath(after, c.input.airk), 'PATH did not resolve the installed AIRK executable');
     },
@@ -893,10 +894,13 @@ const cases = {
             else await click(c,MANAGEMENT,'button','Read owner-wide service tail');
             await readView(c,MANAGEMENT,observations('__exitState') + '?.at(-1)?.state.observations.find(r=>r.ok && r.operation===' + JSON.stringify(operation) + ')',
                 screen + ' received its native exit observation');
-            const visible = await readView(c,MANAGEMENT,'document.body.innerText','previous exit text');
-            verifyExitText(visible,control,screen);
+            const expression = screen === 'service' ? '[document.body.innerText]' :
+                '[...document.querySelectorAll("p[role=status]")].filter(el=>el.getClientRects().length).map(el=>el.innerText)';
+            const notices = await readView(c,MANAGEMENT,expression,'previous exit text');
+            verifyExitRows(notices,control,screen);
             await c.takeScreenshot(screen + '-previous-exit');
         }
+        await c.record('exit-control',control);
     },
     async '13.10'(c) {
         const { workspace, index, query } = await coveringWorkspace(c);
@@ -911,8 +915,20 @@ const cases = {
                 result.members?.length === 1 && result.members[0].index_id === index.id,
                 'Search did not return a combined window body limited to the covering index');
         }
+        const selection = body(view.searchRead.response).selection;
+        const projects = catalogRows(await c.cli(['library','list','--kind','projects','--all']),
+            c.input.health.observation.catalog_clock.namespace,'project');
+        const active = await c.cli(['--root',workspace,'scope','resolve']);
+        const projectIds = active.selection.project_ids;
+        const names = projectIds.map(id => projects.find(project => project.id === id)?.name);
+        expect(names.length && names.every(Boolean) && isDeepStrictEqual(active.selection.index_ids,selection.index_ids),
+            'display_scope_catalog_mismatch');
+        const displayed = (await readView(c,WORKBENCH,'document.querySelector(".wk-project-tree strong")?.textContent',
+            'resolved scope label')).trim();
+        expect(displayed === names.join(', ') && !/(?:idx|prj)_[a-f0-9]{32}/i.test(displayed),'scope_display_name_mismatch');
+        await c.record('displayed-scope',{displayed,projectIds,indexIds:selection.index_ids});
         await c.takeScreenshot('covering-index');
     },
 };
 
-module.exports = { cases, coveringWorkspace, settledSearchAfterBusy, boot, workbenchSearch, WORKBENCH };
+module.exports = { cases, saveNote, coveringWorkspace, settledSearchAfterBusy, boot, workbenchSearch, WORKBENCH };

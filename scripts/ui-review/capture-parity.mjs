@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Development I4 role-board fixture. Installed candidate evidence is collected by the integrated suite.
 // Drive the running application through its own user controls in a disposable I4 project.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -60,6 +61,16 @@ async function capture(name, recordedActivity = false) {
       'The conversation must scroll above the visible composer and status footer: '+JSON.stringify(layout));
   }
   await snap(path.join(folder,name+'.png'));
+  try {
+    for (const mode of ['light','dark']) {
+      await browser.call('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:mode}]});
+      await until('matchMedia("(prefers-color-scheme: '+mode+')").matches');
+      await read('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+      await snap(path.join(folder,name+'-'+mode+'.png'));
+    }
+  } finally {
+    await browser.call('Emulation.setEmulatedMedia',{features:[]});
+  }
   console.log('Captured '+name);
 }
 async function input(css,value,event='input') {

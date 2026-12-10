@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Development I4 role-board fixture. Installed candidate evidence is collected by the integrated suite.
 // Shared I4 journeys for eight role boards, with native capture and confirmation supplied by each host.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

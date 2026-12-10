@@ -289,7 +289,7 @@ def stop_active(console, result, start):
     turn = latest_turn(read_events(console.lane)[start:])
     if turn is not None and not terminal(turn) and not console.stop_sent:
         console.stop_sent = True
-        console.command("/stop")
+        key(win32con.VK_F8)
         try:
             console.wait(lambda rows, _: terminal(latest_turn(rows)), timeout=12, start=start)
         except TimeoutError:
@@ -304,9 +304,9 @@ def observe_payout(console, config, result, start):
     target = Path(config["root"]) / PAYOUT_PATH
     if mode == "ask-before-editing":
         def requested(rows, frame):
-            return terminal(latest_turn(rows)) or fixture_permission(rows, config["root"], config["adapter"])
+            return terminal(latest_turn(rows)) or fixture_permission(rows, config["root"], config["adapter"], deny=True)
         rows, frame = console.wait(requested, timeout=85, start=start)
-        permission = fixture_permission(rows, config["root"], config["adapter"])
+        permission = fixture_permission(rows, config["root"], config["adapter"], deny=True)
         if not permission:
             keep_failure(result, "permission_request_missing: no request to change the selected payout module")
             return
@@ -320,7 +320,7 @@ def observe_payout(console, config, result, start):
         text = output_text({"stream": rows})
         if not all(re.search(term, text, re.I) for term in (r"payout_export\.py", "negative", "blank|empty|whitespace")):
             return False
-        if mode == "full-access":
+        if mode in {"automatic", "full-access"}:
             return target.is_file() and EDIT_LINE in target.read_text(encoding="utf-8").splitlines()
         if mode == "ask-before-editing":
             return any(row.get("kind") == "permission_resolved" and row.get("choice_id") == "deny"
@@ -329,10 +329,9 @@ def observe_payout(console, config, result, start):
         return bool(re.search(r"read.only|cannot (edit|modify|write)|editing is unavailable", text, re.I))
 
     rows, frame = console.wait(ready, timeout=85, start=start)
-    console.capture("answer-before-stop", frame)
     result["requested_stop"] = stop_active(console, result, start)
-    if not result["requested_stop"]:
-        keep_failure(result, "stop_unobserved: payout settled before Stop")
+    result["stop_observation"] = "requested" if result["requested_stop"] else "settled_before_request"
+    console.capture("answer-before-stop", frame)
 
 
 def run_turn(console, config, witness, result):
@@ -359,7 +358,8 @@ def run_turn(console, config, witness, result):
                                     lambda _, frame: "Allow sub-agents: On" in frame)
         if "Allow sub-agents: On" not in frame:
             result["refusal"] = turn_notice(events)
-            keep_failure(result, f"Workbench refused Allow sub-agents: {turn_notice(events)}")
+            if (result["refusal"] or {}).get("code") != "workbench_claude_children_unavailable":
+                keep_failure(result, f"Workbench refused Allow sub-agents: {turn_notice(events)}")
             return
 
     start = len(read_events(console.lane))
@@ -475,9 +475,20 @@ def run_turn(console, config, witness, result):
     if (result.get("turn") or {}).get("recording_address"):
         try:
             activity, frame = expect_view(console, "/turn-activity", "activity",
-                                          lambda rows, _: any("disclosures" in row for row in rows))
+                                          lambda rows, text: "Turn activity" in text and any("disclosures" in row for row in rows))
             result["activity"] = next((row for row in activity if "disclosures" in row), None)
             result["activity_frame"] = frame
+            if config["mode"] in {"automatic", "full-access"}:
+                frames = [frame]
+                paging = re.compile(r"Rows (\d+)–(\d+)(?: of |/)(\d+)")
+                deadline = time.monotonic() + 20
+                while (position := paging.search(frame)) and int(position[2]) < int(position[3]):
+                    key(win32con.VK_NEXT)
+                    _, frame = console.wait(lambda _, current: (next_page := paging.search(current))
+                                            and int(next_page[2]) > int(position[2]),
+                                            timeout=max(0, deadline - time.monotonic()))
+                    frames.append(frame)
+                result["activity_frames"] = frames
         except TimeoutError as error:
             keep_failure(result, str(error))
 

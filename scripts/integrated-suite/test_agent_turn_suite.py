@@ -36,12 +36,28 @@ class GuidanceTests(unittest.TestCase):
     def test_binds_redacted_url_to_the_denied_prompt(self):
         from agent_turn_suite import GUIDANCE_CANARY, GUIDANCE_URL, check_decision_guidance
 
-        result = {"denied_permission": "perm", "stream": [
-            {"kind": "permission_request", "permission_id": "perm",
-             "action": f"{GUIDANCE_URL}?token={GUIDANCE_CANARY}&next=review"}]}
-        prompt = {"kind": "agent_decision", "decision_id": "perm", "decision": {
+        from agent_turn_suite import GUIDANCE_ACTION
+
+        root = Path("fixture")
+        permission = {"kind": "permission_request", "permission_id": "a" * 32, "child_id": None,
+                      "outside_write_root": False, "target_root": str(root),
+                      "target_path": str(root / "payout_export.py"), "action": GUIDANCE_ACTION,
+                      "options": [{"choice_id": "allow", "label": "Allow once"},
+                                  {"choice_id": "deny", "label": "Deny"}]}
+        stream = [{"events": [permission]}]
+        denied = fixture_permission(stream, root, "copilot", deny=True)
+        self.assertEqual(denied, permission["permission_id"])
+        self.assertIsNone(fixture_permission(stream, root / "other", "copilot", deny=True))
+        no_deny = dict(permission, options=[{"choice_id": "allow", "label": "Allow"}], action="Edit")
+        self.assertIsNone(fixture_permission([{"events": [no_deny]}], root, "copilot", deny=True))
+        stream.append({"events": [{"kind": "permission_resolved", "permission_id": denied,
+                                     "choice_id": "deny", "resolution": "answered"}]})
+        result = {"denied_permission": denied, "stream": stream}
+        prompt = {"kind": "agent_decision", "decision_id": denied, "decision": {
             "stage": "prompt", "text": GUIDANCE_URL + "?token=[redacted]&next=review"}}
-        reply = {"structuredContent": {"result": {"events": [{"row": {"event": prompt}}]}}}
+        resolved = {"kind": "agent_decision", "decision_id": denied, "decision": {
+            "stage": "resolved", "answer": "deny", "outcome": "answered"}}
+        reply = {"structuredContent": {"result": {"events": [{"row": {"event": event}} for event in (prompt, resolved)]}}}
         self.assertEqual(check_decision_guidance(result, reply), ("PASS", []))
         self.assertEqual(check_decision_guidance({**result, "stream": []}, reply)[0], "BLOCKED")
         prompt["decision_id"] = "unrelated"
@@ -127,6 +143,23 @@ class AgentTurnSuiteTests(unittest.TestCase):
         label = "Sign-in unverified. Ask before editing"
         self.assertIsNone(client_skip({"available": True, "status_label": label}))
         self.assertEqual(client_skip({"available": False, "status_label": label}), label)
+
+    def test_each_advertised_mode_needs_its_selected_result(self):
+        from agent_turn_suite import missing_mode_results
+        client = {"adapter_id": "codex", "edit_modes": ["automatic", "full_access"]}
+        rows = [{"agent": "codex", "mode": "full-access", "case": "6A.3-edit", "status": "PASS"}]
+        self.assertEqual(missing_mode_results(client, ["6A.3-edit"], rows), ["codex automatic 6A.3-edit"])
+        for verdict in ["SKIPPED", "KNOWN", "UNSUPPORTED"]:
+            self.assertTrue(missing_mode_results(client, ["6A.3-edit"], rows + [dict(rows[0], mode="automatic", status=verdict)]))
+        self.assertFalse(missing_mode_results(client, ["6A.3-edit"], rows + [dict(rows[0], mode="automatic")]))
+
+    def test_unavailable_requires_an_explicit_native_reason(self):
+        from agent_turn_suite import unavailable_status
+        for label, expected in [(None, "PRODUCT_FAIL"), ("Client executable unavailable", "PRODUCT_FAIL"),
+                                ("Sign-in unverified.", "PRODUCT_FAIL"), ("Unsupported", "UNSUPPORTED"),
+                                ("Not signed in. Run vendor login.", "NOT_SIGNED_IN")]:
+            self.assertEqual(unavailable_status({"status_label": label}), expected)
+        self.assertIsNone(auth_refusal({"refusal": {"code": "workbench_client_auth_unavailable"}}))
 
     def test_decision_80_uses_full_access_for_observation_and_edit(self):
         for adapter in ("grok", "agy"):
@@ -282,7 +315,8 @@ class AgentTurnSuiteTests(unittest.TestCase):
     def test_edit_case_restores_fixture_after_observing_exact_append(self):
         with tempfile.TemporaryDirectory() as path:
             directory = Path(path)
-            suite = Suite(SimpleNamespace(directory=directory, pwsh="pwsh", wrapper="wrapper.ps1"))
+            suite = Suite(SimpleNamespace(directory=directory, pwsh="pwsh", wrapper="wrapper.ps1",
+                                         airk="fixture/airk.exe", disposable_install_id="a" * 32))
             suite.fixture.mkdir()
             target = suite.fixture / "payout_export.py"
             original = FIXTURE["payout_export.py"].encode()
@@ -354,7 +388,7 @@ class AgentTurnSuiteTests(unittest.TestCase):
                 return status, details, launches
 
         status, details, launches = run(refused, {"refusal": typed})
-        self.assertEqual((status, launches), ("KNOWN", ["children"]))
+        self.assertEqual((status, launches), ("PASS", ["children"]))
         self.assertIn("workbench_claude_children_unavailable", details[0])
         # Any other refusal, a sent turn or no refusal at all is a failure.
         other = {"code": "workbench_subagents_off", "message": "generic"}
@@ -366,7 +400,7 @@ class AgentTurnSuiteTests(unittest.TestCase):
         status, _, launches = run(dict(refused, children_available=True), {"refusal": typed})
         self.assertEqual((status, launches), ("PRODUCT_FAIL", []))
         other_client = {"adapter_id": "codex", "children_available": False, "edit_modes": ["automatic"]}
-        self.assertEqual(run(other_client, {})[0], "SKIPPED")
+        self.assertEqual(run(other_client, {})[0], "UNSUPPORTED")
 
     def test_empty_painted_trail_is_a_product_failure(self):
         result = {"trail_view": {"status": "no_session", "events": [], "session_id": None}}
@@ -387,6 +421,12 @@ class AgentTurnSuiteTests(unittest.TestCase):
                                  "events": [{"row": {"event": event}} for event in events]},
                   "trail_frames": pages}
         self.assertEqual(check_trail_view(result, "recorded-session"), ("PASS", ""))
+        change = {"kind": "workspace_change", "change": "modified", "path": "payout_export.py",
+                  "sensitive": False, "before_sha256": "a" * 64, "after_sha256": "b" * 64}
+        result["trail_view"]["events"].append({"row": {"event": change}})
+        self.assertEqual(check_trail_view(result, "recorded-session", "full-access")[0], "PRODUCT_FAIL")
+        self.assertEqual(check_trail_view(result, "recorded-session", "full-access",
+                                          ["Changed during this turn · Modified · payout_export.py · +1"])[0], "PASS")
         missing_exit_page = {**result, "trail_frames": pages[:-1]}
         self.assertEqual(check_trail_view(missing_exit_page, "recorded-session")[0], "PRODUCT_FAIL")
         events[-1]["execution_id"] = "another-launch"

@@ -84,22 +84,6 @@ function Get-Census([string[]]$Roots) {
     }
 }
 
-function Copy-WorkingData($Layout, [string]$Destination, $Census) {
-    foreach ($kind in 'data', 'state') {
-        $target = Join-Path $Destination $kind
-        New-OwnedDirectory $target $local
-        foreach ($file in $Census | Where-Object root -eq $Layout[$kind]) {
-            Check-FreeSpace $file.bytes
-            $copy = Join-Path $target ([IO.Path]::GetRelativePath($file.root, $file.path))
-            New-OwnedDirectory ([IO.Path]::GetDirectoryName($copy)) $local
-            Assert-AirkOutputPathObservation $copy $local $identity | Out-Null
-            [IO.File]::Copy($file.path, $copy)
-            Assert-AirkCreatedOutput $copy $local $ExpectedSid | Out-Null
-            Require ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -eq $file.sha256) "Stopped working data changed while copying $($file.path)."
-        }
-    }
-}
-
 function Assert-KeptData($Layout, $Before) {
     Require ([IO.Directory]::Exists($Layout.data) -and [IO.Directory]::Exists($Layout.state)) 'Keep removed a data or state directory.'
     # Uninstall adds native state receipts and clears service-specific runtime
@@ -125,11 +109,8 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$D
     foreach ($file in $stdout, $stderr) {
         Assert-AirkOutputPathObservation $file $checkout $identity | Out-Null
     }
-    $workingTemp = $Name -in 'working-restore', 'working-resume'
-    if (!$workingTemp) {
-        $privateTemp = Join-Path $processTemp $label
-        New-OwnedDirectory $privateTemp $local
-    }
+    $privateTemp = Join-Path $processTemp $label
+    New-OwnedDirectory $privateTemp $local
     if ($Setup) {
         $before = @(Get-RecoveryParents)
         Assert-AirkDirectoryPolicy (Get-Acl -LiteralPath $local) $identity
@@ -143,11 +124,6 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$D
             } else {
                 Assert-AirkOutputPathObservation $authorityParent $local $identity | Out-Null
             }
-        }
-        if ($workingTemp) {
-            $tempPath = Get-LocalPath $env:TEMP
-            Assert-AirkDirectoryPolicy (Get-Acl -LiteralPath $tempPath) $identity
-            $workingTempBefore = @(Get-ChildItem -LiteralPath $tempPath -Force).FullName
         }
     }
     # Start-Process joins ArgumentList into a Windows command line. Quote each
@@ -165,7 +141,8 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$D
     $oldTemp = $env:TEMP
     $oldTmp = $env:TMP
     try {
-        if (!$workingTemp) { $env:TEMP = $privateTemp; $env:TMP = $privateTemp }
+        $env:TEMP = $privateTemp
+        $env:TMP = $privateTemp
         $process = Start-Process @options
     } finally {
         $env:TEMP = $oldTemp
@@ -193,13 +170,8 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$D
                 Get-OwnedEntries $recovery | Out-Null
             }
             Get-OwnedEntries $authority | Out-Null
-            if ($workingTemp) {
-                foreach ($entry in Get-ChildItem -LiteralPath $tempPath -Force | Where-Object {
-                    $_.FullName -notin $workingTempBefore -and $_.Name -match '^(is-|airk)'
-                }) { Get-OwnedEntries $entry.FullName | Out-Null }
-            }
         }
-        if (!$workingTemp) { Get-OwnedEntries $privateTemp | Out-Null }
+        Get-OwnedEntries $privateTemp | Out-Null
         Require (!$overBudget) "$Name crossed the admitted disk budget."
         [pscustomobject]@{ exitCode = $exitCode; stdout = $stdout; stderr = $stderr }
     } finally { $process.Dispose() }

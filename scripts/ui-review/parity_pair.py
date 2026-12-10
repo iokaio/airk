@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Pair an accepted board with a same-width public capture without scaling either image."""
+"""Pair an I4 development capture with its same-width role board for design review."""
 import argparse
 from pathlib import Path
 

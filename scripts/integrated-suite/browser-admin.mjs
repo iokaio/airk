@@ -291,7 +291,7 @@ async function checkBrowserLifecycle(c, action) {
       assert.equal(await submit.isEnabled(), true, 'Lifecycle command did not accept the required confirmation');
       requested = true;
       await step('submit reviewed action', () => submit.click());
-      await step('observe outage on original page', () => show(c.page, /service unavailable at this address/i));
+      await step('observe outage and external Start instruction', () => show(c.page, /service unavailable at this address\. Start it with airk service start/i));
       await step('capture outage', () => c.capture(action + '-stopped', {layouts:false}), 20_000);
     } finally {
       if (requested) await c.restore(() => cli('start', ['service','start']));
@@ -499,6 +499,7 @@ export const adminCases = {
     assert.equal(new URL(c.page.url()).pathname, adminOverview);
     await navigateEntry(page, used.entry, c.origin, 401);
     await assertLocked(page, 'reused');
+    // The server owns the token clock. Present the unused token after its real 60-second lifetime.
     await delay(Math.max(0, expired.issued + entryLifetimeMs + 1000 - performance.now()));
     await navigateEntry(page, expired.entry, c.origin, 401);
     await assertLocked(page, 'expired');
@@ -528,7 +529,7 @@ export const adminCases = {
     await c.compare('parity', state, await c.record('health',health), await c.record('cli',cli),
       await c.record('i3', {index_id:index.id, project_id:project.id, tool, mcp_tool:'find_code', arguments:args, i3:i3Reply}));
   },
-  '5.11': async c => {
+  '5.11': c => browserStep('Admin 5.11', async () => {
     const {page} = c;
     await open(c, 'activity');
     const recent = page.locator('section').filter({has:page.getByRole('heading',{name:'Recent activity',exact:true})});
@@ -551,8 +552,8 @@ export const adminCases = {
     await policy.getByText(settings.digest,{exact:true}).waitFor();
     for (const entry of settings.entries) await policy.getByText(entry.key,{exact:true}).waitFor();
     await c.capture('policy');
-  },
-  '5.12': async c => {
+  }, 90_000),
+  '5.12': c => browserStep('Admin 5.12', async () => {
     const project = await munariumProject(c);
     let signature;
     for (const view of ['overview','agents','logs','help']) {
@@ -572,8 +573,8 @@ export const adminCases = {
       await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
       await c.record('shell-' + view,current);
     }
-  },
-  '5.13': async c => {
+  }, 90_000),
+  '5.13': c => browserStep('Admin 5.13', async () => {
     const control = await exitEvidence.exitControl(c);
     for (const surface of ['service','logs']) {
       await open(c,surface);
@@ -584,9 +585,10 @@ export const adminCases = {
         await c.page.getByRole('table').first().waitFor();
       }
       if (control.forced) await c.page.getByRole('status').filter({hasText:control.prior.instance}).first().waitFor();
-      const notices = await c.page.getByRole('status').allInnerTexts();
+      const notices = surface === 'service' ? [await c.page.locator('main').innerText()] : await c.page.getByRole('status').allInnerTexts();
       exitEvidence.verifyExitRows(notices,control,surface);
       await c.capture(surface + '-previous-exit');
     }
-  },
+    await c.record('exit-control',control);
+  }, 90_000),
 };

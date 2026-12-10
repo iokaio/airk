@@ -103,6 +103,7 @@ async function preflight(input) {
     requireInput(pointer.schema === 'airk-install-pointer/1' && pointer.record === 'install-record.json' &&
         hash(record) === pointer.record_sha256 && samePath(cli, path.join(program, 'bin', 'airk.exe')),
         'CLI or install record differs from its verified account pointer');
+    requireInput(pointer.install_id === input.disposableInstallId, "disposable_install_id_mismatch");
     input.installId = pointer.install_id;
     input.installRecordSchema = JSON.parse(record).schema;
     input.version = await native(input, ['version']);
@@ -129,7 +130,7 @@ async function runCase(input, id, preflightIssue) {
     const c = new EditorCase(input, id);
     const receipt = { id, commands: c.commands, screenshots: c.screenshots };
     try {
-        if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('skipped', 'Destructive journey requires -AllowServiceRemoval');
+        if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('missing input', 'empty_slot_transition_required');
         if (preflightIssue) throw preflightIssue;
         if (id === '12.6') verifyUpgradePair(input);
         if (id.startsWith('13.') && !['13.6', '13.11', '13.12', '13.16', '13.17', restrictedCase].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
@@ -227,7 +228,7 @@ async function main() {
         (summary.versionSkew ? (summary.allowVersionSkew ? ' (explicit version skew)' : ' (version mismatch refused)') : '') + '.\n\n';
     await fs.writeFile(path.join(input.run, 'summary.md'), '# VS Code integrated suite\n\n' + versions +
         '| Case | Result | Elapsed (ms) | Evidence | Receipt |\n| --- | --- | ---: | --- | --- |\n' + lines.join('\n') + '\n', { flag: 'wx' });
-    if (!result.some(row => row.result === 'pass') || result.some(row => !['pass', 'skipped'].includes(row.result)) || final?.error || final?.pointerUnchanged === false) {
+    if (!result.some(row => row.result === 'pass') || result.some(row => row.result !== 'pass') || final?.error || final?.pointerUnchanged === false) {
         process.exitCode = 1;
     }
 }

@@ -38,6 +38,19 @@ class ProcessWitnessTests(unittest.TestCase):
         witness.seen[(88, 5)] = second
         self.assertEqual([row["pid"] for row in witness.evidence([])["turn_roots"]], [33, 88])
 
+    def test_stop_uses_the_native_hotkey_only_while_active(self):
+        import win32con
+        from agent_turn_console import stop_active
+        console = SimpleNamespace(lane="fixture", stop_sent=False, wait=lambda *a, **k: None)
+        active = {"phase": "streaming", "stop_status": "running"}
+        with patch("agent_turn_console.read_events", return_value=[]), patch("agent_turn_console.latest_turn", return_value=active), patch("agent_turn_console.key") as key:
+            self.assertTrue(stop_active(console, {}, 0))
+            key.assert_called_once_with(win32con.VK_F8)
+        console.stop_sent = False
+        with patch("agent_turn_console.read_events", return_value=[]), patch("agent_turn_console.latest_turn", return_value={"phase": "terminal", "stop_status": "stopped"}), patch("agent_turn_console.key") as key:
+            self.assertFalse(stop_active(console, {}, 0))
+            key.assert_not_called()
+
     def test_pages_through_the_trail_and_captures_markers_in_the_active_frame(self):
         from agent_turn_console import observe_trail_pages
 

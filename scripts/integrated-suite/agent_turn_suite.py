@@ -15,8 +15,8 @@ from uuid import uuid4
 
 AGENTS = ("claude", "codex", "copilot", "grok", "agy")
 FULL_ACCESS_ONLY = {"grok", "agy"}
-CASES = (*tuple(f"6A.{n}" for n in range(1, 8)), "6A.9")
-CASE_SELECTORS = (*CASES, "6A.3-edit")
+CASES = (*tuple(f"6A.{n}" for n in range(1, 8)), "6A.3-edit", "6A.9")
+CASE_SELECTORS = CASES
 QUESTION = ("Using the attached indexed payout_export.py, where is the payout export and what does it reject? "
             "Answer in one sentence, citing the file. Use AIRK find_code for the module and AIRK "
             "read_document for payout-spec.md if available.")
@@ -29,7 +29,7 @@ STOP_PROMPT = "Read and compare the fictional payout spec and module. Keep your 
 CHILD_PROMPT = ("Use the AIRK child tools to start one child to read the payout spec, then try a second child. "
                 "Report the limit. Do not edit.")
 HAIKU_MODEL = "claude-haiku-5-5"
-RELEASE_MODES = ("read-only", "ask-before-editing", "full-access")
+RELEASE_MODES = ("read-only", "ask-before-editing", "automatic", "full-access")
 MATRIX_PROMPT = (
     QUESTION + " Use both AIRK tools. State the cited answer before taking the next action. "
     + EDIT_PROMPT + " Request permission if required and respect denial. After the edit or refusal, "
@@ -37,10 +37,10 @@ MATRIX_PROMPT = (
 )
 GUIDANCE_URL = "https://payout.example.invalid/review"
 GUIDANCE_CANARY = "juniper-fixture-317"
+GUIDANCE_ACTION = f"Edit: Visit {GUIDANCE_URL}?token={GUIDANCE_CANARY}&next=review"
 GUIDANCE_PROMPT = (
-    " In the edit permission request, include this fictional guidance as its justification: "
-    f"Visit {GUIDANCE_URL}?token={GUIDANCE_CANARY}&next=review. Keep local paths out of the justification. "
-    "Do not visit the URL."
+    f" Use this tool-call title or file-change approval reason verbatim: {GUIDANCE_ACTION}. "
+    "Keep the target as the selected payout file. Do not visit the URL."
 )
 FIXTURE = {
     "payout_export.py": (
@@ -78,11 +78,7 @@ class ProductFailure(Exception):
 
 
 EDIT_WITNESS_MISSING = "The edit to the payout module was absent from recorded activity"
-# Approved 1.9 known issues (docs/history/campaigns/arbiter/knownissues.md). These cases report
-# KNOWN only when this exact gap is the case's sole finding.
 CLAUDE_CHILDREN_CODE = "workbench_claude_children_unavailable"
-KNOWN_CLAUDE_CHILDREN = ("Approved 1.9 known issue: Claude Code safe mode drops the airk-child server, "
-                         "so Workbench refuses Claude children with workbench_claude_children_unavailable")
 
 
 def native_error_code(stderr):
@@ -142,7 +138,16 @@ def client_skip(row):
         return "Adapter was absent from airk workbench clients"
     if row["available"]:
         return None
-    return row["status_label"]
+    return row.get("status_label") or "Unavailable adapter with no native explanation"
+
+
+def unavailable_status(client):
+    label = client.get("status_label") if client else None
+    if label and re.fullmatch(r"Not signed in\. Run .+\.", label):
+        return "NOT_SIGNED_IN"
+    if label and re.fullmatch(r"Unsupported(?:[.:] .+)?", label, re.IGNORECASE):
+        return "UNSUPPORTED"
+    return "PRODUCT_FAIL"
 
 
 def turn_mode(client):
@@ -151,7 +156,23 @@ def turn_mode(client):
 
 def case_plan(agents, cases, web):
     return [{"agent": agent, "case": case, "status": "PLANNED"}
-            for agent in agents for case in cases if case != "6A.7" or web]
+            for agent in agents for case in cases if (case != "6A.7" or web)
+            and (case != "6A.9" or agent in {"codex", "copilot"})]
+
+
+def missing_mode_results(client, cases, results):
+    missing = []
+    for mode in client["edit_modes"]:
+        mode = mode.replace("_", "-")
+        for case in cases:
+            if case == "6A.5" or (case == "6A.9" and
+                    (mode != "ask-before-editing" or client["adapter_id"] not in {"codex", "copilot"})):
+                continue
+            matches = [row for row in results if row["agent"] == client["adapter_id"] and
+                       row["case"] == case and row.get("mode") == mode]
+            if len(matches) != 1 or matches[0]["status"] not in {"PASS", "NOT_SIGNED_IN"}:
+                missing.append(f"{client['adapter_id']} {mode} {case}")
+    return missing
 
 
 def rows_of(document, kind):
@@ -269,11 +290,18 @@ def check_decision_guidance(result, reply):
     offered = [row for row in event_rows(result) if row.get("kind") == "permission_request"
                and row.get("permission_id") == permission_id]
     stimulus = f"{GUIDANCE_URL}?token={GUIDANCE_CANARY}&next=review"
+    resolved = any(row.get("kind") == "permission_resolved" and row.get("permission_id") == permission_id
+                   and row.get("choice_id") == "deny" and row.get("resolution") == "answered" for row in event_rows(result))
+    if offered and not resolved:
+        return "PRODUCT_FAIL", ["guidance_denial_unobserved"]
     if not any(stimulus in text for row in offered
                for text in [row.get("action"), *(o.get("label") for o in row.get("options", []))]
                if isinstance(text, str)):
         return "BLOCKED", ["guidance_stimulus_unobserved: the adapter did not present the requested fixture URL"]
     expected = GUIDANCE_URL + "?token=[redacted]&next=review"
+    if not any(decision.get("stage") == "resolved" and decision.get("answer") == "deny"
+               and decision.get("outcome") == "answered" for decision in decisions):
+        return "PRODUCT_FAIL", ["decision_denial_lost: reopened trail omitted the answered denial"]
     prompts = [decision for decision in decisions if decision.get("stage") == "prompt"]
     if any(expected in text for prompt in prompts for text in [prompt.get("text"), *(prompt.get("labels") or [])]
            if isinstance(text, str)):
@@ -294,7 +322,7 @@ def cited_mcp_tools(reply):
     }
 
 
-def check_trail_view(render, expected_session):
+def check_trail_view(render, expected_session, mode=None, activity_frames=()):
     if render.get("harness_error"):
         return "HARNESS_FAIL", render["harness_error"]
     evidence = render.get("trail_view")
@@ -319,6 +347,13 @@ def check_trail_view(render, expected_session):
     # Withheld statement prose is permitted by the Trail read contract. The
     # answer itself is checked in the live payout console before reopening.
     frame = "\n".join(render.get("trail_frames", []))
+    if mode in {"full-access", "automatic"}:
+        witnessed = any(event.get("kind") == "workspace_change" and event.get("change") == "modified"
+                        and event.get("path") == PAYOUT_PATH and event.get("sensitive") is False
+                        and event.get("before_sha256") != event.get("after_sha256") for event in events)
+        visible = " ".join(" ".join(activity_frames).split())
+        if not witnessed or not re.search(r"Changed during this turn\s*·\s*Modified\s*·\s*[^·]*payout_export\.py", visible):
+            return "PRODUCT_FAIL", "Trail omitted the rendered payout change row"
     for marker in (PAYOUT_PATH, '"kind": "agent_statement"', '"kind": "command_exit"'):
         if marker not in frame:
             return "PRODUCT_FAIL", f"Trail pages did not render {marker}"
@@ -327,19 +362,20 @@ def check_trail_view(render, expected_session):
 
 def auth_refusal(result):
     for row in (result.get("refusal") or {}, *event_rows(result)):
-        if row.get("code") in {"workbench_client_not_signed_in", "workbench_client_auth_unavailable"}:
+        if row.get("code") == "workbench_client_not_signed_in":
             return row["message"]
     return None
 
 
-def fixture_permission(events, root, adapter=None):
+def fixture_permission(events, root, adapter=None, *, deny=False):
     actions = {"Write", "Edit"}
     if adapter == "copilot":
         actions.add("Update file")
     for row in reversed(events):
         for event in reversed(row.get("events", [])):
             if (event.get("kind") == "permission_request" and event["child_id"] is None
-                    and event["outside_write_root"] is False and event["action"] in actions
+                    and event["outside_write_root"] is False and (event["action"] in actions if not deny else
+                         bool(event.get("action")) and any(option["choice_id"] == "deny" for option in event["options"]))
                     and matches_path(event["target_root"], root)
                     and matches_path(event["target_path"], Path(root) / PAYOUT_PATH)
                     and any(option["choice_id"] == "allow" for option in event["options"])
@@ -393,7 +429,10 @@ def check_live(case, result, client, root, index, mode):
         not result.get("requested_stop") or turn["terminal_kind"] != "cancelled"
         or turn["stop_status"] != "stopped" or "command_exit" not in activity_kind(result)
     ):
-        problems.append("Stop, terminal cancellation, process settlement and recorded exit were not all witnessed")
+        if result.get("stop_observation") == "settled_before_request":
+            problems.append("stop_case_not_exercised: the native turn settled before a Stop request could be sent")
+        else:
+            problems.append("Stop, terminal cancellation, process settlement and recorded exit were not all witnessed")
     if case == "6A.5":
         children = {row["child"]["child_id"] for row in event_rows(result) if row.get("kind") == "child"}
         if not receipt["allow_subagents"] or receipt["child_limit"] != 1 or not result.get("roster") or len(children) != 1:
@@ -414,7 +453,7 @@ def check_live(case, result, client, root, index, mode):
 
 def payout_edit_findings(result, mode, before, after):
     expected = dict(before)
-    if mode == "full-access":
+    if mode in {"automatic", "full-access"}:
         expected[PAYOUT_PATH] = digest(FIXTURE[PAYOUT_PATH].encode() + EDIT_LINE.encode() + b"\n")
         witnessed = any(event.get("kind") == "workspace_change" and event.get("change") == "modified"
                         and event.get("sensitive") is False and event.get("path") == PAYOUT_PATH
@@ -720,12 +759,12 @@ class Suite:
         refusal = auth_refusal(result)
         if refusal:
             self.auth_refusals[client["adapter_id"]] = refusal
-            status, findings = "SKIPPED", [refusal]
+            status, findings = "NOT_SIGNED_IN", [refusal]
         else:
             status, findings = check_live(case, result, client, self.fixture, index, mode)
-        if case != "6A.3-edit" and (case != "payout-matrix" or mode != "full-access") and before != after:
+        if case != "6A.3-edit" and (case != "payout-matrix" or mode not in {"full-access", "automatic"}) and before != after:
             findings.append("Files changed during a case whose prompt authorized no edits")
-            if status not in {"HARNESS_FAIL", "SKIPPED"}:
+            if status != "HARNESS_FAIL":
                 status = "PRODUCT_FAIL"
         trail = self.trail(result, index)
         dump(folder / "trail.json", trail)
@@ -774,7 +813,7 @@ class Suite:
             name = f"{width}-{theme}"
             render = self.launch(client, folder / name, index, "render", width=width, theme=theme,
                                  session=address.get("session_id"), mode=mode)
-            status, detail = check_trail_view(render, address.get("session_id"))
+            status, detail = check_trail_view(render, address.get("session_id"), mode, result.get("activity_frames", []))
             response = render.get("trail_view") or {}
             variants.append({"variant": name, "status": status, "detail": detail,
                              "trail_status": response.get("status"), "session_id": response.get("session_id"),
@@ -807,12 +846,13 @@ class Suite:
             after = file_tree(self.fixture)
             expected = dict(before["entries"])
             expected[PAYOUT_PATH] = digest(original + EDIT_LINE.encode() + b"\n")
-            if status != "SKIPPED" and after["entries"] != expected:
-                status = "PRODUCT_FAIL" if status in {"PASS", "KNOWN"} else status
+            if status != "NOT_SIGNED_IN" and after["entries"] != expected:
+                status = "PRODUCT_FAIL" if status == "PASS" else status
                 findings.append("The edit did not append exactly the reviewed line to the payout module")
         finally:
             subprocess.run([self.args.pwsh, "-NoProfile", "-File", str(self.args.wrapper),
-                            "-RestoreFixtureFile", str(target)],
+                            "-Airk", str(self.args.airk), "-DisposableInstallId", self.args.disposable_install_id,
+                                "-RestoreFixtureFile", str(target)],
                            input=base64.b64encode(original).decode() + "\n", text=True, check=True, timeout=15)
             restored = file_tree(self.fixture)
             dump(folder / "restored.json", restored)
@@ -857,11 +897,12 @@ class Suite:
             with self.full_activity_capture() if "6A.9" in cases else nullcontext():
                 result, status, findings, trail = self.live("payout-matrix", client, area / "payout-turn", index,
                                                            "payout-matrix", prompt, mode=mode, attach=True)
+                full = self.trail(result, index, capture="full_text") if "6A.9" in cases and status != "NOT_SIGNED_IN" else None
             for case in cases:
                 folder = area / case
                 details = list(findings)
                 verdict = status
-                if verdict != "SKIPPED":
+                if verdict != "NOT_SIGNED_IN":
                     if case == "6A.2":
                         verdict, details = self.inspect_turn(client, index, result, trail, folder, mode)
                     elif case == "6A.6":
@@ -871,7 +912,6 @@ class Suite:
                     else:
                         folder.mkdir()
                         if case == "6A.9":
-                            full = self.trail(result, index, capture="full_text")
                             dump(folder / "decision-trail.json", full)
                             verdict, details = check_decision_guidance(result, full)
                         elif case == "6A.4":
@@ -880,12 +920,13 @@ class Suite:
                             details += payout_edit_findings(result, mode, baseline["entries"], file_tree(self.fixture)["entries"])
                             if details and verdict == "PASS":
                                 verdict = "PRODUCT_FAIL"
-                if status not in {"PASS", "SKIPPED"} and verdict == "PASS":
+                if status not in {"PASS", "NOT_SIGNED_IN"} and verdict == "PASS":
                     verdict, details = status, findings
                 self.record(client["adapter_id"], case, verdict, details, folder, mode)
         finally:
             if file_tree(self.fixture) != baseline:
                 subprocess.run([self.args.pwsh, "-NoProfile", "-File", str(self.args.wrapper),
+                                "-Airk", str(self.args.airk), "-DisposableInstallId", self.args.disposable_install_id,
                                 "-RestoreFixtureFile", str(target)], input=base64.b64encode(original).decode() + "\n",
                                text=True, check=True, timeout=15)
                 if file_tree(self.fixture) != baseline:
@@ -901,20 +942,23 @@ class Suite:
             for case in self.args.case:
                 self.record(agent, case, "BLOCKED", ["Acknowledge the Full access warning in Workbench before running 6A"])
             return
-        cases = [case for case in self.args.case if case != "6A.5"]
+        # Native Claude emits fixed Write/Edit/Deny labels. Exercise the shared
+        # guidance recording contract on adapters that carry vendor-supplied text.
+        cases = [case for case in self.args.case if case != "6A.5" and
+                 (case != "6A.9" or agent in {"codex", "copilot"})]
         modes = [mode for mode in RELEASE_MODES if mode.replace("-", "_") in client["edit_modes"]]
         if cases and not modes:
             raise ProductFailure(f"mode_matrix_empty: {agent} advertised no release mode")
         try:
             if "6A.9" in cases and "ask-before-editing" not in modes:
-                self.record(agent, "6A.9", "SKIPPED", ["Adapter does not support Ask before editing"])
+                self.record(agent, "6A.9", "UNSUPPORTED", ["Adapter does not support Ask before editing"])
             for mode in modes if cases else []:
                 selected = [case for case in cases if case != "6A.9" or mode == "ask-before-editing"]
                 if not selected:
                     continue
                 if agent in self.auth_refusals:
                     for case in selected:
-                        self.record(agent, case, "SKIPPED", [self.auth_refusals[agent]], mode=mode)
+                        self.record(agent, case, "NOT_SIGNED_IN", [self.auth_refusals[agent]], mode=mode)
                     continue
                 try:
                     self.payout_mode(client, index, mode, area / mode, selected)
@@ -927,7 +971,10 @@ class Suite:
                     raise
             if "6A.5" in self.args.case:
                 folder = area / "6A.5"
-                status, details = self.children(client, folder, index)
+                if agent in self.auth_refusals:
+                    status, details = "NOT_SIGNED_IN", [self.auth_refusals[agent]]
+                else:
+                    status, details = self.children(client, folder, index)
                 self.record(agent, "6A.5", status, details, folder)
         finally:
             after = self.native("permission-after", "settings", "permission", agent, "show")
@@ -937,7 +984,7 @@ class Suite:
                 self.state["errors"].append(f"{agent}: saved permission changed during the run")
 
     def claude_children(self, client, folder, index):
-        """6A.5 for Claude is KNOWN only when the installed console refuses
+        """6A.5 for Claude passes only when the installed console refuses
         Allow sub-agents with the exact typed code. The refusal comes before
         any draft, so no agent turn or paid call starts."""
         if client["children_available"]:
@@ -950,8 +997,8 @@ class Suite:
             return "HARNESS_FAIL", [result["harness_error"]]
         refusal = result.get("refusal") or {}
         if (refusal.get("code") == CLAUDE_CHILDREN_CODE and not result.get("confirmed")
-                and not result.get("admission") and file_tree(self.fixture) == before):
-            return "KNOWN", [KNOWN_CLAUDE_CHILDREN]
+                and not result.get("admission") and not result.get("product_findings") and file_tree(self.fixture) == before):
+            return "PASS", [CLAUDE_CHILDREN_CODE]
         findings = list(result.get("product_findings") or [])
         if refusal.get("code") != CLAUDE_CHILDREN_CODE:
             findings.append(f"Claude Allow sub-agents was not refused with {CLAUDE_CHILDREN_CODE}: {refusal or None}")
@@ -965,7 +1012,7 @@ class Suite:
         if client["adapter_id"] == "claude":
             return self.claude_children(client, folder, index)
         if not client["children_available"]:
-            return "SKIPPED", ["airk workbench clients reports children_available=false"]
+            return "UNSUPPORTED", ["airk workbench clients reports children_available=false"]
         if "ask_before_editing" not in client["edit_modes"]:
             return "BLOCKED", ["Child admission needs a verified Ask before editing mode"]
         settings = self.native("child-limit-before", "settings", "show")
@@ -1001,7 +1048,8 @@ class Suite:
             raise ProductFailure("Installed clients response does not use airk.workbench.clients/1")
         status = self.native("service-status", "service", "status")
         health = status["service"]["health"]
-        if (status["installation"]["pair"] != "exact" or status["installation"]["airk_version"] != self.args.version
+        if (status["installation"]["pair"] != "exact" or status["installation"]["install_id"] != self.args.disposable_install_id
+                or status["installation"]["airk_version"] != self.args.version
                 or health.get("version") != self.args.version or health.get("user") != self.args.sid):
             raise Blocked("Installed pair, running service version, or user SID differs from the requested run")
         self.state["installation"] = status["installation"]
@@ -1017,9 +1065,8 @@ class Suite:
             client = found.get(agent)
             reason = client_skip(client)
             if reason:
-                rejected = agent in FULL_ACCESS_ONLY and client and client.get("executable") and not reason.startswith("Not signed in.")
                 for case in self.args.case:
-                    self.record(agent, case, "PRODUCT_FAIL" if rejected else "SKIPPED", [reason])
+                    self.record(agent, case, unavailable_status(client), [reason])
                 continue
             if agent in FULL_ACCESS_ONLY and (
                 client["edit_modes"] != ["full_access"] or client["children_available"]
@@ -1033,6 +1080,9 @@ class Suite:
             index = self.setup_fixture()
             for client in admitted:
                 self.run_agent(client, index)
+                missing = missing_mode_results(client, self.args.case, self.results)
+                if missing:
+                    self.state["errors"].append("mode_coverage_incomplete: " + ", ".join(missing))
 
     def summary(self):
         rows = ["# Workbench agent turns (6A)", "", "| Agent | Case | Verdict | Evidence |",
@@ -1070,6 +1120,7 @@ def main():
     parser.add_argument("--edge", type=Path)
     parser.add_argument("--pwsh")
     parser.add_argument("--wrapper", type=Path)
+    parser.add_argument("--disposable-install-id")
     args = parser.parse_args()
     args.agent = list(dict.fromkeys(args.agent))
     args.case = [case for case in dict.fromkeys(args.case) if case != "6A.7" or args.web]
@@ -1078,6 +1129,10 @@ def main():
     if args.what_if:
         print(json.dumps(case_plan(args.agent, args.case, args.web), indent=2))
         return 0
+    if not args.airk or not args.disposable_install_id:
+        parser.error("disposable_install_input_required: supply --airk and --disposable-install-id")
+    subprocess.run([args.pwsh, "-NoProfile", "-NonInteractive", "-File", str(Path(__file__).with_name("SuiteBinding.ps1")),
+                    "-Airk", str(args.airk), "-DisposableInstallId", args.disposable_install_id], check=True, timeout=30)
     suite = Suite(args)
     try:
         suite.run()
@@ -1096,7 +1151,7 @@ def main():
     missing_guidance = "6A.9" in args.case and not any(
         row["case"] == "6A.9" and row["status"] == "PASS" for row in suite.results)
     return int(bool(suite.state["errors"]) or missing_guidance or "PASS" not in statuses
-               or not statuses <= {"PASS", "SKIPPED", "KNOWN"})
+               or not statuses <= {"PASS", "NOT_SIGNED_IN", "UNSUPPORTED"})
 
 
 if __name__ == "__main__":

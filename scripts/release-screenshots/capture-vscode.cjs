@@ -81,7 +81,15 @@ async function main() {
         await fs.copyFile(path.join(c.directory, 'airk-workbench-vscode.png'),
             path.join(input.staging, 'airk-workbench-vscode.png'), fs.constants.COPYFILE_EXCL);
     } catch (error) {
-        if (c.ui) await checkBlockingDialog(c.ui, 'release screenshot');
+        if (c.ui) {
+            try { await checkBlockingDialog(c.ui, 'release screenshot'); }
+            catch (diagnostic) {
+                if (diagnostic.code === 'editor_modal_blocked') {
+                    diagnostic.cause = error;
+                    throw diagnostic;
+                }
+            }
+        }
         throw error;
     } finally {
         await c.close();

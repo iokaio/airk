@@ -18,6 +18,21 @@ function Get-DisposableProgram([string]$Airk, [string]$InstallId, $pointer, [str
     return $program
 }
 
+function Assert-DisposableLocations($Record, [string]$Program, [string]$InstallId) {
+    $root = Split-Path $Program
+    if ($Record.install_id -cne $InstallId -or (Split-Path $Program -Leaf) -ine 'program') {
+        throw 'disposable_layout_mismatch: the record must name the seed ID and its program directory.'
+    }
+    $expected = @{program='program'; data='data/indexes'; state='state/service'; cache='cache/service'; logs='logs/service'}
+    foreach ($key in $expected.Keys) {
+        $place = $Record.locations.$key
+        if (!$place -or ![IO.Path]::IsPathFullyQualified($place) -or
+            [IO.Path]::GetFullPath($place) -ine [IO.Path]::GetFullPath((Join-Path $root $expected[$key]))) {
+            throw "disposable_layout_mismatch: $key is outside the seed layout."
+        }
+    }
+}
+
 function Resolve-DisposableInstallation([string]$Airk, [string]$InstallId, $Identity) {
     if (![IO.Path]::IsPathFullyQualified($Airk) -or $InstallId -cnotmatch '^[a-f0-9]{32}$') {
         throw 'disposable_install_input_required: supply the absolute fixture CLI and setup receipt ID.'
@@ -30,6 +45,11 @@ function Resolve-DisposableInstallation([string]$Airk, [string]$InstallId, $Iden
     $cli = Get-AirkCheckedPath $Airk $program
     $record = Get-AirkCheckedPath (Join-Path $program 'install-record.json') $program
     if ((Get-FileHash -LiteralPath $record).Hash -ine $pointer.record_sha256) { throw 'disposable_install_record_changed' }
+    $descriptor = Get-Content -Raw -LiteralPath $record | ConvertFrom-Json
+    Assert-DisposableLocations $descriptor $program $InstallId
+    foreach ($key in 'program','data','state','cache','logs') {
+        $null = Assert-AirkOutputPathObservation $descriptor.locations.$key (Split-Path $program) $Identity
+    }
     $info = [Diagnostics.ProcessStartInfo]::new($cli)
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true

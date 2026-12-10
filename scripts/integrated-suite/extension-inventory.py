@@ -48,14 +48,19 @@ def archive_payload(file, expected_digest):
         update = json.loads(payload["airk-update.json"])
         if update.get("version") != manifest["version"] or update.get("schema") != "airk-extension-update/1":
             raise ValueError("Update inventory identity differs from the VSIX manifest")
-        expected = set(update["files"]) | {
+        sealed = {name for name in Path(__file__).with_name("expected-vsix-files.txt").read_text().splitlines()
+                  if name and not name.startswith("#")}
+        if set(update["files"]) != sealed:
+            raise ValueError(f"Sealed VSIX inventory differs: {sorted(set(update['files']) ^ sealed)}")
+        expected = sealed | {
             "airk-update.json", "readme.md", "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md",
             "node_modules/jsonc-parser/LICENSE.md",
-        } | {f"images/{name}" for name in (*packager.ICONS, *packager.ILLUSTRATIONS, *packager.PRODUCT_ILLUSTRATIONS)}
-        expected.update(packager.MODEL_NOTICE_FILES)
-        unexpected = set(payload) - expected
-        if unexpected:
-            raise ValueError(f"Unexpected extension payload: {sorted(unexpected)}")
+            "images/airk.svg", "images/icon.png", "images/local-evidence.png", "images/index-to-context.png",
+            "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json",
+        }
+        if set(payload) != expected:
+            raise ValueError(f"VSIX inventory differs: missing {sorted(expected - set(payload))}, "
+                             f"unexpected {sorted(set(payload) - expected)}")
         for name in ("out/help-manifest.json", "NOTICE", "THIRD_PARTY_NOTICES.md", "LICENSE.txt"):
             if not payload.get(name):
                 raise ValueError(f"Required VSIX asset absent: {name}")

@@ -340,3 +340,55 @@ test('13.6 compares the complete tool Help page through the folder-free editor a
     await check(page);
     await assert.rejects(check({ ...page, next_line: null }), /different native tool definitions/);
 });
+
+test('saveNote stages a hit from the completed Workbench search and confirms the retained note', async () => {
+    const {saveNote} = require('./extension-cases.cjs');
+    const hit = {id:'hit',origin:{source_relative_path:'payout.md'}};
+    const view = {results:[hit],searchRead:{response:{isError:false}}};
+    const saved = {result:{id:'note',status:'saved',evidence:[hit]}};
+    const recorded = [];
+    const c = {id:'13.5',input:{run:'test-run'},command:async () => {},
+        record:async (key,value) => recorded.push([key,value]),ui:{
+            until:probe => probe(),dispatch:async () => {},workbench:async () => ({value:true}),
+            confirm:async (button,lines) => { assert.equal(button,'Confirm save'); assert.ok(lines.includes('payout.md')); },
+            document:async (_,expr) => {
+                let value = true;
+                if (expr.includes('settledSearchAfterBusy')) value = view;
+                else if (expr.includes('state.composer.items')) value = hit;
+                else if (expr.endsWith('?.at(-1)?.error')) value = undefined;
+                else if (expr.endsWith('?.at(-1)')) value = saved;
+                return {value};
+            },
+        }};
+    assert.equal((await saveNote(c,'payout')).id,'note');
+    assert.deepEqual(recorded.map(([key]) => key),['workbench-search','saved-review']);
+    view.searchRead.response.isError = true;
+    await assert.rejects(saveNote(c,'payout'),/successful, citable search response/);
+});
+
+test('combined exit gate requires both live surfaces for each replacement', async t => {
+    const {combinedExitSummary,verifyExitRows} = require('./previous-exit.cjs');
+    const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(),'airk-exits-'));
+    t.after(() => fs.rm(root,{recursive:true,force:true}));
+    const dirs = [];
+    for (let i=0; i<4; i++) {
+        const editor = i % 2 === 1, forced = i >= 2, dir = path.join(root,String(i));
+        const id = editor ? '13.17' : '5.13';
+        dirs.push(dir);
+        await fs.mkdir(path.join(dir,id),{recursive:true});
+        await fs.writeFile(path.join(dir,'summary.json'), JSON.stringify({source:'a'.repeat(40),installId:'b'.repeat(32),
+            ...(editor ? {installedCliSha256:'c'.repeat(64),result:[{id,result:'pass'}]}
+                : {installed_cli_sha256:'c'.repeat(64),results:[{id,verdict:'PASS'}]})}));
+        await fs.writeFile(path.join(dir,id,'exit-control.json'),JSON.stringify({forced,prior:{instance:'prior'},
+            replacement:{instance:forced ? 'forced' : 'clean'}}));
+    }
+    assert.equal((await combinedExitSummary(dirs)).verdict,'PASS');
+    const summary = path.join(dirs[3],'summary.json');
+    const missing = JSON.parse(await fs.readFile(summary,'utf8'));
+    missing.result = [{id:'13.1',result:'pass'}];
+    await fs.writeFile(summary,JSON.stringify(missing));
+    await assert.rejects(combinedExitSummary(dirs),/exit_gate_case_missing/);
+    const clean = {forced:false,prior:{instance:'prior'}};
+    assert.throws(() => verifyExitRows(['Previous instance ended without a record: older'],clean,'service'));
+    verifyExitRows(['Previous instance ended without a record: older'],clean,'logs');
+});

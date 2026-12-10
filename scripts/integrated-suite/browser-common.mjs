@@ -26,24 +26,27 @@ export function recordBrowserCleanupFailure(receipts, cause) {
 }
 
 export class BrowserDeadline extends HarnessFailure {
-  constructor(step, timeout, options) {
-    super(step + ' exceeded its browser deadline (at most ' + timeout + ' ms)', options);
+  constructor(step, timeout, elapsed, options) {
+    super('browser_step_deadline: ' + step + ' exceeded its browser deadline (limit ' +
+      Math.round(timeout) + ' ms, elapsed ' + Math.round(elapsed) + ' ms)', options);
     this.name = 'BrowserDeadline';
     this.code = 'browser_step_deadline';
     this.step = step;
+    this.elapsed_ms = Math.round(elapsed);
     this.timeout_ms = timeout;
   }
 }
 
 export async function browserStep(step, action, timeout = 10_000) {
+  const start = performance.now();
   let timer;
   try {
     const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new BrowserDeadline(step, timeout)), timeout);
+      timer = setTimeout(() => reject(new BrowserDeadline(step, timeout, performance.now() - start)), timeout);
     });
     return await Promise.race([action(), deadline]);
   } catch (cause) {
-    if (cause?.name === 'TimeoutError') throw new BrowserDeadline(step, timeout, {cause});
+    if (cause?.name === 'TimeoutError') throw new BrowserDeadline(step, timeout, performance.now() - start, {cause});
     throw cause;
   } finally {
     clearTimeout(timer);
@@ -79,12 +82,18 @@ export function catalogRows(document, kind) {
 }
 
 export async function poll(check, label, timeout = 30000) {
-  const deadline = performance.now() + timeout;
+  const started = performance.now();
   for (;;) {
-    const result = await check();
-    if (result) return result;
-    if (performance.now() >= deadline) throw Error(label + ' did not settle within its deadline');
-    await delay(400);
+    const remaining = timeout - (performance.now() - started);
+    if (remaining <= 0) throw new BrowserDeadline(label, timeout, performance.now() - started);
+    let result;
+    try { result = await browserStep(label, check, remaining); }
+    catch (error) {
+      if (!(error instanceof BrowserDeadline)) throw error;
+      throw new BrowserDeadline(label, timeout, performance.now() - started, {cause:error});
+    }
+    if (result && performance.now() - started <= timeout) return result;
+    await delay(Math.min(400, Math.max(0, timeout - (performance.now() - started))));
   }
 }
 

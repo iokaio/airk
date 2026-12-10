@@ -4,7 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus, restartedServiceStatus } from './browser-admin.mjs';
-import { BrowserDeadline, body, browserStep, caseIO, recordBrowserCleanupFailure } from './browser-common.mjs';
+import { BrowserDeadline, body, browserStep, poll, caseIO, recordBrowserCleanupFailure } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
 import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, readPreviewAttachment, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
@@ -274,7 +274,7 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
               assert.equal(url.pathname,'/admin/spaces/service/manage/service');
               const controls = [['stop','Stop'],['restart','Stop for restart']].map(([intent,label]) =>
                 `<label>Type ${intent} service <input oninput="this.parentElement.nextElementSibling.disabled=this.value!=='${intent} service'"></label>
-                <button disabled onclick="document.body.dataset.action='${intent}';document.querySelector('[role=status]').textContent='${label} accepted. Service unavailable at this address.'">${label}</button>`).join('');
+                <button disabled onclick="document.body.dataset.action='${intent}';document.querySelector('[role=status]').textContent='${label} accepted. Service unavailable at this address. Start it with airk service start.'">${label}</button>`).join('');
               return route.fulfill({contentType:'text/html',body:`<h1>Service</h1>
                 <details><summary>Restart or stop AIRK</summary>${controls}</details>
                 <section aria-label="Service lifecycle"><p role="status"></p></section>`});
@@ -557,4 +557,10 @@ test('the rendered status is read from the one status element of the named index
   assert.deepEqual(await renderedIndexStatus(scope, 'idx_' + 'ab'.repeat(16)), {state:'ready', readiness:'Ready',
     files:{text:'Files: 58', value:'58'}, semantic:null, reason:null});
   assert.deepEqual(selectors, ['.index-status[data-index-id="idx_' + 'ab'.repeat(16) + '"]']);
+});
+
+test('poll bounds a hung observation and reports its label and elapsed time', async () => {
+  await assert.rejects(poll(() => new Promise(() => {}),'retired index',10), error =>
+    error instanceof BrowserDeadline && error.code === 'browser_step_deadline' &&
+    error.step === 'retired index' && error.timeout_ms === 10 && error.elapsed_ms >= 0);
 });

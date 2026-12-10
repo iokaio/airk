@@ -131,7 +131,7 @@ $volume = [IO.Path]::GetPathRoot($run)
 $startFree = [IO.DriveInfo]::new($volume).AvailableFreeSpace
 $pointer = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData/Local/AIRK/install-pointer/current.json'
 Write-OwnedJson $config @{
-    exitReceipt = $ExitReceipt; exitMode = $ExitMode
+    disposableInstallId = $DisposableInstallId; exitReceipt = $ExitReceipt; exitMode = $ExitMode
     root = $root; run = $run; cases = $cases; vsix = $Vsix; vsixSha256 = $VsixSha256
     previousVsix = $PreviousVsix; previousVsixSha256 = $PreviousVsixSha256
     editor = $Editor; airk = $Airk; munarium = $Munarium

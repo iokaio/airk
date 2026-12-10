@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { catalogRows, exact, i3, visit } from './browser-common.mjs';
+import { browserStep, catalogRows, exact, i3, visit } from './browser-common.mjs';
 import records from './records-cases.cjs';
 
 const { reviewClass, readBody, browsePage, assertBrowsedNotes, assertCompleteBundle, seedRecords } = records;
@@ -203,13 +203,15 @@ export const browserRecordCases = {
     await c.record('stale-set-scope',stale);
     assert.equal(stale.body.ok,false,'stale_scope_accepted');
     assert.equal(stale.body.error?.code,'catalog_revision_changed','unexpected_stale_scope_refusal');
-    const [refresh] = await Promise.all([waitForRead(c.page,'read_work',a => a.view === 'project_list'),
-      c.page.reload({waitUntil:'domcontentloaded'})]);
-    const current = browsePage(await renderedRead(refresh),fixture.project,50);
     const retained = notes.filter(note => note.index_id !== deleted);
-    assertBrowsedNotes(current.records.filter(row => row.status === 'found' && row.ref.class === reviewClass),retained);
-    for (const note of retained) await c.page.locator('a[href$="/' + note.id + '"]').first().waitFor();
-    assert.equal(await c.page.locator('a[href$="/' + notes.find(note => note.index_id === deleted).id + '"]').count(),0);
+    await browserStep('refresh the stale Records selection', async () => {
+      const [refresh] = await Promise.all([waitForRead(c.page,'read_work',a => a.view === 'project_list'),
+        c.page.reload({waitUntil:'domcontentloaded'})]);
+      const current = browsePage(await renderedRead(refresh),fixture.project,50);
+      assertBrowsedNotes(current.records.filter(row => row.status === 'found' && row.ref.class === reviewClass),retained);
+      for (const note of retained) await c.page.locator('a[href$="/' + note.id + '"]').first().waitFor();
+      assert.equal(await c.page.locator('a[href$="/' + notes.find(note => note.index_id === deleted).id + '"]').count(),0);
+    }, 15_000);
     await consoleSetRead(c,fixture,'after',retained);
     await c.capture('refreshed-records-scope');
   },

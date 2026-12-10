@@ -19,9 +19,11 @@ try {
     await navigateEntry(page,ticket.entry,origin);
     await visit(page,origin,'/admin/spaces/' + project + '/manage/agents');
     const panel = page.locator('section').filter({has:page.getByRole('heading',{name:'Workbench trail sessions',exact:true})});
-    await panel.getByLabel('Index',{exact:true}).selectOption(index);
-    await panel.getByRole('button',{name:'List trail sessions'}).click();
-    await panel.getByText(session,{exact:true}).waitFor();
+    await browserStep('list the selected trail session', async () => {
+      await panel.getByLabel('Index',{exact:true}).selectOption(index);
+      await panel.getByRole('button',{name:'List trail sessions'}).click();
+      await panel.getByText(session,{exact:true}).waitFor();
+    }, 12_000);
     const method = {tools_call:{tool:'trail_query',arguments:{recording_index:index,session,capture:'outline'},
       selection:'admin',response_mode:'full',usage_client:'unknown'}};
     const reply = await browserStep('reopen the selected payout recording',() => i3(page,'search.call',
@@ -31,7 +33,7 @@ try {
     const trail = reply.body.result.result;
     assert.ok(trail.structuredContent && args.expected?.structuredContent,'trail_capture_missing');
     assert.deepEqual(trail.structuredContent, args.expected.structuredContent,'Browser reopened a different recording');
-    await page.screenshot({path:join(directory,'trail.png')});
+    await browserStep('capture the reopened trail', () => page.screenshot({path:join(directory,'trail.png')}), 12_000);
     await writeFile(join(directory,'reopened.json'),JSON.stringify(trail,null,2),{flag:'wx'});
   } finally { await ticket.close(); await context.close(); }
 } finally { await edge.close(); }

@@ -35,7 +35,7 @@ function verifyExitText(text, control, surface) {
         assert.ok(text.includes(prior.instance) && new RegExp('\\bPID\\s+' + prior.process_id + '\\b','i').test(text),
             surface + ' named a different previous process');
     } else {
-        assert.ok(!message.test(text) || !text.includes(prior.instance),surface + ' reported the clean instance as unrecorded');
+        assert.ok(!message.test(text) || (surface !== 'service' && !text.includes(prior.instance)),surface + ' reported the clean instance as unrecorded');
     }
 }
 function verifyExitRows(rows, control, surface) {
@@ -48,3 +48,37 @@ function verifyExitRows(rows, control, surface) {
     }
 }
 module.exports = {exitControl,verifyExitText,verifyExitRows};
+
+async function combinedExitSummary(directories) {
+    assert.equal(directories.length,4,'exit_gate_inputs_missing: supply clean browser/editor and forced browser/editor runs');
+    const json = async file => JSON.parse((await fs.readFile(file,'utf8')).replace(/^\uFEFF/,''));
+    const controls = [];
+    let binding;
+    for (const [i,dir] of directories.entries()) {
+        const editor = i % 2 === 1, id = editor ? '13.17' : '5.13';
+        const summary = await json(path.join(dir,'summary.json'));
+        const rows = editor ? summary.result : summary.results;
+        const matches = rows.filter(row => row.id === id);
+        assert.equal(matches.length,1,'exit_gate_case_missing: ' + id);
+        assert.ok(editor ? matches[0].result === 'pass' : matches[0].verdict === 'PASS','exit_gate_case_failed: ' + id);
+        const identity = [summary.source,summary.installId,
+            (editor ? summary.installedCliSha256 : summary.installed_cli_sha256)?.toLowerCase()];
+        assert.match(identity[0],/^[a-f0-9]{40}$/);
+        assert.match(identity[1],/^[a-f0-9]{32}$/);
+        assert.match(identity[2],/^[a-f0-9]{64}$/);
+        if (binding) assert.deepEqual(identity,binding,'exit_gate_binding_changed');
+        binding = identity;
+        const control = await json(path.join(dir,id,'exit-control.json'));
+        assert.equal(control.forced,i >= 2,'exit_gate_mode_mismatch');
+        assert.ok(control.prior?.instance && control.replacement?.instance && control.prior.instance !== control.replacement.instance);
+        if (editor) assert.deepEqual(control,controls[i - 1],'exit_gate_different_replacement');
+        controls.push(control);
+    }
+    assert.notEqual(controls[0].replacement.instance,controls[2].replacement.instance,'exit_gate_reused_instance');
+    return {verdict:'PASS',source:binding[0],install_id:binding[1],clean:controls[0],forced:controls[2]};
+}
+
+module.exports.combinedExitSummary = combinedExitSummary;
+if (require.main === module) combinedExitSummary(process.argv.slice(2)).then(
+    summary => console.log(JSON.stringify(summary,null,2)),
+    error => { console.error('exit_gate_failed: ' + error.message); process.exitCode = 1; });

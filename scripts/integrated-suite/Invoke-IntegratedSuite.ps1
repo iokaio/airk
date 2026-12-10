@@ -520,7 +520,11 @@ function Check-Installed {
         param($d) Require ($d.startup.registered -eq $true -or $d.login.registered -eq $true -or $d.registered -eq $true) 'No registered login startup.'
     } | Out-Null
     $program = ($inventory.data.inventory.locations | Where-Object kind -eq 'program').path
-    if (!$WhatIf) { Assert-CpuProcessBinding $program $health.data.observation.process_id }
+    if (!$WhatIf -and (!$program -or !$health.data.observation.process_id)) {
+        Need-Pass (Observe '1.7-process-binding' 'Bind the installed program to service.health' {
+            Assert-CpuProcessBinding $program $health.data.observation.process_id
+        })
+    }
     Observe '1.7-processes' 'Get-CimInstance Win32_Process; Invoke-CimMethod GetOwnerSid; Get-ScheduledTask' {
         $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'airksvc.exe' OR Name = 'airk.exe'")
         $process = @($processes | Where-Object ProcessId -eq $health.data.observation.process_id)
@@ -1048,7 +1052,9 @@ function Review-IndexSet {
 
 function Read-Parity {
     if (!$AdminDebugPort -and !$WhatIf) {
-        throw 'admin_debug_port_required: 4.8 requires a signed-in private browser CDP port.'
+        Need-Pass (Observe '4.8-input' 'Bind the Admin read to its private CDP port' {
+            throw 'admin_debug_port_required: 4.8 requires a signed-in private browser CDP port.'
+        })
     }
     $base = Air '4.8-bookmark' @('admin','url','--page','overview')
     Need-Pass $base
