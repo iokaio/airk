@@ -225,7 +225,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         }
         if (message.type === 'scoring-setting') { await this.changeScoring(message); return; }
         if (message.type === 'open-guides') {
-            await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
+            await vscode.commands.executeCommand('airk.management2.help');
             return;
         }
         if (message.type === 'help') await this.append(this.native.help(message.topic));

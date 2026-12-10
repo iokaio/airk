@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import Module from 'node:module';
 import { selectionArguments } from '../airkctl/tools';
 import { captureRecipeWindow, recipeMembershipRoots, recipeReadMatchesScope, serializeRecipeResponse } from '../workbenchRecipeScope';
 
@@ -69,4 +70,61 @@ test('record views keep their native selector and final UTF-8 byte bounds', () =
     assert.equal(recipeReadMatchesScope(detail, scope, 'read_work', { view: 'detail', ref: { ...ref, id: root } }), false);
     assert.equal(serializeRecipeResponse({ body: 'é' }), '{"body":"é"}');
     assert.throws(() => serializeRecipeResponse({ body: '日'.repeat(1_400_000) }), /serialized byte limit/);
+});
+
+test('Management previews the nine native recipes on the reviewed window selection', async () => {
+    const cases = [
+        { id: 'definition', parameters: { name: 'Queue' } }, { id: 'documents', parameters: { name: 'Queue' } },
+        { id: 'impact', parameters: { name: 'Queue' } }, { id: 'tests', parameters: { name: 'Queue' } },
+        { id: 'component', parameters: {} }, { id: 'readiness', parameters: {} },
+        { id: 'airk.core/bug', parameters: { query: 'queue text', symbol: 'Queue' } },
+        { id: 'airk.core/api', parameters: { query: 'queue text', symbol: 'Queue' } },
+        { id: 'airk.core/explain', parameters: {} },
+    ];
+    let chosen = '', document: unknown;
+    const reads: string[][] = [];
+    const ui = {
+        workspace: { openTextDocument: async (value: { content: string }) => JSON.parse(value.content) },
+        window: {
+            showQuickPick: async (options: string[]) => options.includes('Preview a workflow guide')
+                ? 'Preview a workflow guide' : options.find(option => option === chosen),
+            showInputBox: async ({ prompt }: { prompt: string }) => prompt.startsWith('Relative path') ? 'lib/'
+                : prompt === 'Search words' ? 'queue text' : 'Queue',
+            showTextDocument: async (value: unknown) => { document = value; },
+            showInformationMessage: async () => undefined,
+        },
+    };
+    const loader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
+    const original = loader._load;
+    loader._load = function (name, ...args) { return name === 'vscode' ? ui : original.call(this, name, ...args); };
+    let manage: typeof import('../workbenchRecipes').manageWorkbenchRecipes;
+    try { ({ manageWorkbenchRecipes: manage } = require('../workbenchRecipes')); }
+    finally { loader._load = original; }
+    const response = { isError: false, structuredContent: { status: 'prepared', executed: false, plan: { digest: 'abcd' },
+        scope_observation: { schema: 1, qualifier: 'selected_subset', fingerprint: '70'.repeat(32),
+            selection: { owner: 'window', scope_identity: identity, catalog_revision: revision },
+            members: [{ index_id: index, memberships: [{ project_id: project }], source_root_ids: [root] }] } } };
+    const session = { hello: { serviceInstance: 'test-service' }, closed: false,
+        control: async () => ({ status: 'catalog_page', page: { namespace, revision, continuation: null,
+            items: [{ kind: 'membership', value: { index_id: index, project_id: project,
+                scope: [{ source_root_id: root, kind: 'subtree', path: '' }] } }] } }),
+        invoke: async (argv: string[]) => { reads.push(argv); return { class: 'success', stdout: JSON.stringify(response) }; } };
+    const host = { trusted: () => true, windowScope: {
+        retryScope: () => ({ scope_identity: identity, window_scope_selection: selection }),
+        searchScopeSummary: () => ({ automatic: false }),
+    } };
+    for (const recipe of cases) {
+        reads.length = 0;
+        chosen = recipe.id.replace('airk.core/', '');
+        await manage({ session } as never, host as never, () => true);
+        assert.equal(reads.length, 1, recipe.id);
+        const argv = reads[0];
+        assert.deepEqual(argv.slice(0, 4), ['tools', 'call', 'airk_parse', '--args']);
+        const args = { schema: 'airk.parse.request/1', mode: 'prepare', recipe, path_prefix: 'lib/', response_mode: 'full' };
+        assert.deepEqual(JSON.parse(argv[4]), args);
+        assert.equal(argv[5], '--require-window-scope');
+        assert.deepEqual(JSON.parse(argv[6]), selection);
+        assert.deepEqual(argv.slice(7), ['--output', 'json']);
+        assert.deepEqual(document, { request: { name: 'airk_parse', arguments: args }, response });
+    }
 });

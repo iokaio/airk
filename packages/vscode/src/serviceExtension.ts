@@ -115,7 +115,7 @@ class SplitExtension implements vscode.Disposable {
                 if(this.disposed){return;}
                 this.output.appendLine(`AIRK installation: ${JSON.stringify(outcome)}`);
                 if (outcome.kind === 'failed' || outcome.kind === 'refused') {
-                    this.notify('error', `${outcome.detail}${outcome.receipt ? ` Recovery: ${outcome.receipt}` : ''}`, ['airk.explorer.open', 'airk.showExtensionOutput']);
+                    this.notify('error', `${outcome.detail}${outcome.receipt ? ` Recovery: ${outcome.receipt}` : ''}`, ['airk.management2.service', 'airk.showExtensionOutput']);
                 } else if (outcome.kind === 'ready') { void vscode.window.showInformationMessage('AIRK Service is installed, verified and ready.'); }
             },
         });
@@ -151,7 +151,7 @@ class SplitExtension implements vscode.Disposable {
         if (advice.severity === 'none' || key === this.lastNotified) { return; }
         this.lastNotified = key;
         if (state.kind === 'not_installed' && setupPending) {
-            this.notify('warning', 'Review the previous AIRK setup attempt before trying again.', ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput']);
+            this.notify('warning', 'Review the previous AIRK setup attempt before trying again.', ['airk.checkAgain', 'airk.management2.service', 'airk.showExtensionOutput']);
         } else if (state.kind === 'not_installed' && this.context.globalState.get<boolean>(INSTALL_DEFERRED_KEY, false)) { return; }
         else if (state.kind === 'not_installed' && targetOf(process.platform, process.arch) && !vscode.env.remoteName) {
             void vscode.window.showInformationMessage('AIRK Service is not installed. Choose how to install it.',
@@ -164,7 +164,6 @@ class SplitExtension implements vscode.Disposable {
         const show = severity === 'error' ? vscode.window.showErrorMessage : severity === 'warning' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
         void Promise.resolve(show(`AIRK: ${message}`, ...actions.map(action => ACTION_LABELS[action]))).then(choice => {
             const action = actions.find(item => ACTION_LABELS[item] === choice);
-            if (action === 'airk.explorer.open') { return vscode.commands.executeCommand(action, 'manage/service'); }
             if (action) { return vscode.commands.executeCommand(action); }
         }).then(undefined, error => this.output.appendLine(String(error)));
     }
@@ -174,7 +173,7 @@ class SplitExtension implements vscode.Disposable {
         const setupPending = this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false);
         if (state.kind !== 'not_installed' || setupPending) {
             this.notify('warning', setupPending ? 'Review the previous AIRK setup attempt before trying again.' : describe(state),
-                ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput']);
+                ['airk.checkAgain', 'airk.management2.service', 'airk.showExtensionOutput']);
             return;
         }
         const automatic = Boolean(targetOf(process.platform, process.arch)) && !vscode.env.remoteName && vscode.workspace.isTrusted && nativeExecutionAllowed();
@@ -234,7 +233,7 @@ class SplitExtension implements vscode.Disposable {
             const previous = this.context.workspaceState.get<RemovedEntry[]>(REMOVED_ENTRIES_KEY, []);
             await this.context.workspaceState.update(REMOVED_ENTRIES_KEY, [...previous, ...removed].slice(-256));
             for (const entry of removed) { this.output.appendLine(`AIRK: removed ${entry.agent} entry "${entry.serverKey}" from ${entry.file}: ${entry.reason}`); }
-            this.notify('info', `Removed ${removed.length} retired AIRK agent ${removed.length === 1 ? 'entry' : 'entries'} (stdio; the AIRK Service serves HTTP only; see Output). Once this folder has an index, open Agents in Explorer and choose Connect.`, ['airk.showExtensionOutput']);
+            this.notify('info', `Removed ${removed.length} retired AIRK agent ${removed.length === 1 ? 'entry' : 'entries'} (stdio; the AIRK Service serves HTTP only; see Output). Once this folder has an index, open Management, select Agents and choose Connect.`, ['airk.showExtensionOutput']);
         })().catch(error => {
             // A failed attempt (service not answering yet) may run again on the next ready state.
             this.stdioRetired = undefined;

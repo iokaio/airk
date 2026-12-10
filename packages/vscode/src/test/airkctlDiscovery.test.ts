@@ -368,7 +368,7 @@ test('a corrupt canonical I4 pointer offers only recovery and starts no native p
         const state = await airkctl.check();
         assert.equal(state.kind, 'unverified');
         assert.match(guidance(state).message, /install_record_digest/);
-        assert.deepEqual(guidance(state).actions, ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput']);
+        assert.deepEqual(guidance(state).actions, ['airk.checkAgain', 'airk.management2.service', 'airk.showExtensionOutput']);
     } finally { airkctl.dispose(); }
 });
 

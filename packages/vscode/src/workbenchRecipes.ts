@@ -146,14 +146,29 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     try {
         switch (action) {
             case 'Preview a workflow guide': {
-                const guide = await vscode.window.showQuickPick(['bug', 'api', 'explain'], { placeHolder: 'Workflow guide' });
+                const guide = await vscode.window.showQuickPick(
+                    ['bug', 'api', 'explain', 'definition', 'documents', 'impact', 'tests', 'component', 'readiness'],
+                    { placeHolder: 'Choose a workflow guide or read plan' });
                 if (!guide) return;
                 const path = await vscode.window.showInputBox({ prompt: 'Relative path prefix, or leave empty for the admitted index' });
                 if (path === undefined) return;
-                const query = guide === 'explain' ? '' : await input('Search words');
-                const symbol = guide === 'explain' ? '' : await input('Symbol');
-                if (query === undefined || symbol === undefined) return;
-                await plan({ recipe: { id: 'airk.core/' + guide, parameters: guide === 'explain' ? {} : { query, symbol } }, path_prefix: path });
+                let id = guide;
+                const parameters: Record<string, string> = {};
+                if (guide === 'bug' || guide === 'api' || guide === 'explain') {
+                    id = 'airk.core/' + guide;
+                    if (guide !== 'explain') {
+                        const query = await input('Search words');
+                        if (query === undefined) return;
+                        const symbol = await input('Symbol');
+                        if (symbol === undefined) return;
+                        Object.assign(parameters, { query, symbol });
+                    }
+                } else if (guide !== 'readiness' && guide !== 'component') {
+                    const name = await vscode.window.showInputBox({ prompt: 'Name to look up, or leave empty for the default' });
+                    if (name === undefined) return;
+                    if (name.trim()) parameters.name = name.trim();
+                }
+                await plan({ recipe: { id, parameters }, ...(path || id.startsWith('airk.core/') ? { path_prefix: path } : {}) });
                 return;
             }
             case 'Save search arguments from the active editor': {
