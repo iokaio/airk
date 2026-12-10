@@ -958,52 +958,6 @@
    ]
   },
   {
-   "operation": "explorer.offline",
-   "method": "ExplorerOffline",
-   "plane": "evidence",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "session",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P6",
-    "P7",
-    "P8"
-   ]
-  },
-  {
-   "operation": "explorer.handoff",
-   "method": "ExplorerHandoff",
-   "plane": "evidence",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "session"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P6",
-    "P7",
-    "P8"
-   ]
-  },
-  {
    "operation": "evidence.native_read_scoped",
    "method": "NativeReadScoped",
    "plane": "evidence",
@@ -1862,11 +1816,9 @@
    "methods": [
     "WindowOpen",
     "WindowRenew",
-    "WindowClose",
-    "AssistanceDrain",
-    "HandoffPublish"
+    "WindowClose"
    ],
-   "reason": "W1-W3, W7-W8 carry a window lease."
+   "reason": "W1-W3 use the private window lease."
   },
   {
    "item": "uninstall_and_setup_role",

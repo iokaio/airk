@@ -38,11 +38,8 @@ LEARNING THE TOOLS
   airk tools call airk_help        the engine's own topic guide
   airk <command> --help            arguments of any command below
 
-PROJECTS AND EXPLORER ASSISTANCE
+PROJECTS
   airk projects [--runtime-dir <control>]           registered projects and their bindings
-  airk explorer <tool> --args '<json>' --output <new file>
-                                                   draft/template/validation tools; results go
-                                                   to the file, never to an Explorer Inbox
 
 MANAGEMENT WITHOUT VS CODE
   pause / resume / watch on|off / inspect / setup-model   project work

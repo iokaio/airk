@@ -1207,17 +1207,11 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::PrepareConfiguration { .. }
         | ControlMethod::UsageDocument { .. }
         | ControlMethod::ModelCatalog {}
-        | ControlMethod::ExplorerOffline { .. }
         | ControlMethod::WindowOpen { .. }
         | ControlMethod::WindowRenew { .. }
         | ControlMethod::WindowClose { .. }
         | ControlMethod::WindowScopeGrant { .. }
         | ControlMethod::WindowScopeRelease { .. }
-        | ControlMethod::AssistanceWindows {}
-        | ControlMethod::AssistanceSubmit { .. }
-        | ControlMethod::AssistanceDrain { .. }
-        | ControlMethod::HandoffPublish { .. }
-        | ControlMethod::ExplorerHandoff { .. }
         | ControlMethod::AbandonLifecycle { .. }
         | ControlMethod::StorageInventory {}
         | ControlMethod::StoragePurgePlan { .. }

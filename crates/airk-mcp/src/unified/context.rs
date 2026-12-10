@@ -25,13 +25,6 @@ pub(super) fn bind(owner: &Unified, limit: usize, context: ReadAttemptContext) -
             })
             .collect(),
         default: owner.default.clone(),
-        explorer: owner.explorer.as_ref().map(|backend| {
-            Arc::new(BoundExplorer {
-                backend: backend.clone(),
-                context: context.clone(),
-            }) as Arc<dyn ExplorerTools>
-        }),
-        client: std::sync::Mutex::new(*owner.client.lock().unwrap()),
     }
 }
 struct BoundNative {
@@ -116,29 +109,6 @@ impl RemoteTools for BoundNative {
                     self.context.narrowed(context.deadline()),
                 )
                 .await
-        })
-    }
-}
-struct BoundExplorer {
-    backend: Arc<dyn ExplorerTools>,
-    context: ReadAttemptContext,
-}
-impl ExplorerTools for BoundExplorer {
-    fn call(
-        &self,
-        project: Option<String>,
-        tool: String,
-        arguments: Map<String, Value>,
-        client: airk_core::usage::ClientFamily,
-    ) -> RemoteFuture<'_> {
-        Box::pin(async move {
-            self.context.require_live()?;
-            tokio::select! {
-                biased;
-                _ = self.context.cancellation().cancelled() => Err(crate::read_attempt::ReadAttemptClosed.into()),
-                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(self.context.deadline())) => Err(crate::remote::PreparationExpired.into()),
-                result = self.backend.call(project, tool, arguments, client) => result,
-            }
         })
     }
 }

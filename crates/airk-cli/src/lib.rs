@@ -63,7 +63,6 @@ pub use airk_supervisor::source_worker;
 #[cfg(unix)]
 pub use airk_inference::unix_guardian;
 
-pub use airk_endpoint::explorer_assistance;
 pub use airk_frontend::client_requests;
 pub use airk_frontend::console_client;
 pub use airk_frontend::session;

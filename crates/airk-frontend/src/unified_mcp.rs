@@ -3,15 +3,12 @@
 use airk_core::service::{ProjectBinding, ProjectRegistration};
 use airk_mcp::{
     remote::{RemoteFuture, RemoteTools},
-    unified::{ExplorerTools, Project, Unified},
+    unified::{Project, Unified},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
-    io::{Read, Write},
     path::PathBuf,
-    process::Stdio,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -32,13 +29,6 @@ async fn wait_with_read_context<T>(
             Err(airk_mcp::remote::PreparationExpired.into()),
         result = waiting => result,
     }
-}
-
-struct Explorer {
-    descriptor: PathBuf,
-    roots: BTreeMap<String, PathBuf>,
-    scopes: BTreeMap<String, crate::service_frontend::RootScope>,
-    control: PathBuf,
 }
 
 // A shared ticket keeps one attempt's failure available to every admitted waiter.
@@ -892,30 +882,13 @@ pub(crate) fn with_runtime_readiness(
     })
 }
 
-/// One combined native authority under the same unified MCP endpoint. Explorer
-/// requests carry no arbitrary legacy binding or guessed source-folder origin.
-/// Compose the same canonical native/Explorer tool surface for HTTP without
-/// starting stdio or selecting an ambient VS Code window.
+/// Compose native tool routing for an HTTP attachment.
 pub fn http_attachment(
     backend: Arc<dyn RemoteTools>,
-    control: PathBuf,
     registration: Option<ProjectRegistration>,
-    descriptor: Option<PathBuf>,
 ) -> Result<Arc<dyn RemoteTools>> {
-    let roots = registration
-        .as_ref()
-        .map(|p| BTreeMap::from([(p.binding.to_string(), PathBuf::from(&p.root))]))
-        .unwrap_or_default();
-    let explorer = descriptor.map(|descriptor| {
-        Arc::new(Explorer {
-            descriptor,
-            roots,
-            scopes: BTreeMap::new(),
-            control,
-        }) as Arc<dyn ExplorerTools>
-    });
     if backend.combined_scope().is_some() {
-        return Ok(Arc::new(Unified::combined(backend, explorer)?));
+        return Ok(Arc::new(Unified::combined(backend)?));
     }
     let registration = registration.context("HTTP native registration unavailable")?;
     let binding = registration.binding.to_string();
@@ -927,31 +900,19 @@ pub fn http_attachment(
             backend,
         }],
         Some(binding),
-        explorer,
     )?))
 }
 
 /// Preserve the original grouped server's independent project routing. This
 /// does not combine grants or default to the active editor/root.
 pub fn http_project_attachments(
-    control: PathBuf,
     projects: Vec<(ProjectRegistration, Arc<dyn RemoteTools>)>,
     default: Option<String>,
-    descriptor: Option<PathBuf>,
 ) -> Result<Arc<dyn RemoteTools>> {
     ensure!(
         !projects.is_empty() && projects.len() <= 32,
         "invalid HTTP project group"
     );
-    let roots = projects
-        .iter()
-        .map(|(registration, _)| {
-            (
-                registration.binding.to_string(),
-                PathBuf::from(&registration.root),
-            )
-        })
-        .collect();
     let projects = projects
         .into_iter()
         .map(|(registration, backend)| Project {
@@ -964,125 +925,7 @@ pub fn http_project_attachments(
             backend,
         })
         .collect();
-    let explorer = descriptor.map(|descriptor| {
-        Arc::new(Explorer {
-            descriptor,
-            roots,
-            scopes: BTreeMap::new(),
-            control,
-        }) as Arc<dyn ExplorerTools>
-    });
-    Ok(Arc::new(Unified::new(projects, default, explorer)?))
-}
-
-impl ExplorerTools for Explorer {
-    fn call(
-        &self,
-        project: Option<String>,
-        tool: String,
-        arguments: Map<String, Value>,
-        client: airk_core::usage::ClientFamily,
-    ) -> RemoteFuture<'_> {
-        let descriptor = self.descriptor.clone();
-        let root = project.as_ref().and_then(|id| self.roots.get(id)).cloned();
-        let scope = project.as_ref().and_then(|id| self.scopes.get(id)).cloned();
-        let control = self.control.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                let (project, root) = if let Some(scope) = scope {
-                    match scope.resolve(&control)? {
-                        crate::service_frontend::RootResolution::Registered(registration) => {
-                            (Some(registration.binding.to_string()), Some(scope.root))
-                        }
-                        other => {
-                            let (code, _, message) = root_failure(other);
-                            return Ok(airk_mcp::unified::failure(code, message));
-                        }
-                    }
-                } else {
-                    (project, root)
-                };
-                call_explorer(descriptor, project, root, tool, arguments, client)
-            })
-            .await?
-        })
-    }
-}
-/// One-shot call to a running Explorer window through its verified launch descriptor.
-pub fn call_explorer(
-    descriptor: PathBuf,
-    project: Option<String>,
-    root: Option<PathBuf>,
-    tool: String,
-    arguments: Map<String, Value>,
-    client: airk_core::usage::ClientFamily,
-) -> Result<Value> {
-    let (launch, window) =
-        if descriptor.parent().and_then(std::path::Path::file_name) == Some("windows".as_ref()) {
-            let (launch, session) = airk_endpoint::explorer_assistance::window_plan(&descriptor)?;
-            (launch, Some(session))
-        } else {
-            (airk_endpoint::explorer_assistance::plan(&descriptor)?, None)
-        };
-    let input = serde_json::to_vec(
-        &json!({"tool":tool,"arguments":arguments,"client":format!("{client:?}")}),
-    )?;
-    ensure!(input.len() <= 65536, "Explorer request exceeds bound");
-    let mut command = airk_endpoint::explorer_assistance::command(&launch);
-    if let Some(session) = window {
-        command.arg("--window-session").arg(session);
-    }
-    command
-        .arg("--one-shot")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    if let (Some(project), Some(root)) = (project, root) {
-        command
-            .arg("--project-binding")
-            .arg(project)
-            .arg("--project-root")
-            .arg(root);
-    }
-    let mut child = airk_host::native_process::ContainedChild::spawn(&mut command)?;
-    let mut stdin = child.stdin.take().context("Explorer stdin unavailable")?;
-    let stdout = child.stdout.take().context("Explorer stdout unavailable")?;
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout
-            .take(1_048_577)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes)
-    });
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
-        }
-        if Instant::now() >= deadline {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    // Drain our exact child before joining its pipe threads, including timeout/error paths.
-    drop(child);
-    writer
-        .join()
-        .map_err(|_| anyhow::anyhow!("Explorer input thread failed"))??;
-    let bytes = reader
-        .join()
-        .map_err(|_| anyhow::anyhow!("Explorer output thread failed"))??;
-    ensure!(
-        status.is_some_and(|s| s.success()) && bytes.len() <= 1_048_576,
-        "Explorer exchange failed or timed out"
-    );
-    let reply: Value = serde_json::from_slice(&bytes)?;
-    if reply["ok"] == true {
-        Ok(airk_mcp::unified::success(reply["value"].clone()))
-    } else {
-        Ok(airk_mcp::unified::failure(reply["code"].as_str().unwrap_or("UI_UNAVAILABLE"),reply["detail"].as_str().unwrap_or("Explorer request unavailable; inspect status for attachment and project selection.")))
-    }
+    Ok(Arc::new(Unified::new(projects, default)?))
 }
 
 pub async fn serve(
@@ -1091,26 +934,6 @@ pub async fn serve(
     registration: ProjectRegistration,
     additional: Vec<ProjectBinding>,
     no_default: bool,
-    descriptor: Option<PathBuf>,
-) -> Result<()> {
-    serve_selected(
-        control,
-        install,
-        registration,
-        additional,
-        no_default,
-        descriptor,
-    )
-    .await
-}
-
-async fn serve_selected(
-    control: PathBuf,
-    install: Option<PathBuf>,
-    registration: ProjectRegistration,
-    additional: Vec<ProjectBinding>,
-    no_default: bool,
-    descriptor: Option<PathBuf>,
 ) -> Result<()> {
     ensure!(additional.len() < 32, "too many configured projects");
     let primary = registration.binding.to_string();
@@ -1122,10 +945,6 @@ async fn serve_selected(
             registrations.push(saved.registration);
         }
     }
-    let roots = registrations
-        .iter()
-        .map(|p| (p.binding.to_string(), PathBuf::from(&p.root)))
-        .collect();
     let ready = Arc::new(RuntimeReadiness::default());
     let projects = registrations
         .into_iter()
@@ -1147,19 +966,7 @@ async fn serve_selected(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let explorer = descriptor.map(|descriptor| {
-        Arc::new(Explorer {
-            descriptor,
-            roots,
-            scopes: BTreeMap::new(),
-            control: control.clone(),
-        }) as Arc<dyn ExplorerTools>
-    });
-    let backend = Arc::new(Unified::new(
-        projects,
-        (!no_default).then_some(primary),
-        explorer,
-    )?);
+    let backend = Arc::new(Unified::new(projects, (!no_default).then_some(primary))?);
     airk_process::client_owner::watch()?;
     let close = ready.clone();
     let observation_close = backend.clone();
@@ -1193,7 +1000,6 @@ pub async fn serve_roots(
     install: PathBuf,
     scopes: Vec<crate::service_frontend::RootScope>,
     no_default: bool,
-    descriptor: Option<PathBuf>,
 ) -> Result<()> {
     ensure!(
         !scopes.is_empty() && scopes.len() <= 32,
@@ -1201,10 +1007,6 @@ pub async fn serve_roots(
     );
     let primary = scopes[0].key.clone();
     let ready = Arc::new(RuntimeReadiness::default());
-    let configured = scopes
-        .iter()
-        .map(|scope| (scope.key.clone(), scope.clone()))
-        .collect();
     let mut lookups = Vec::with_capacity(scopes.len());
     let projects = scopes
         .into_iter()
@@ -1233,19 +1035,7 @@ pub async fn serve_roots(
             }
         })
         .collect();
-    let explorer = descriptor.map(|descriptor| {
-        Arc::new(Explorer {
-            descriptor,
-            roots: BTreeMap::new(),
-            scopes: configured,
-            control,
-        }) as Arc<dyn ExplorerTools>
-    });
-    let backend = Arc::new(Unified::new(
-        projects,
-        (!no_default).then_some(primary),
-        explorer,
-    )?);
+    let backend = Arc::new(Unified::new(projects, (!no_default).then_some(primary))?);
     airk_process::client_owner::watch()?;
     let close = ready.clone();
     let observation_close = backend.clone();

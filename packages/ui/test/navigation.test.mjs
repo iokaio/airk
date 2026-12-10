@@ -65,14 +65,3 @@ test('browser Evidence tools Help next steps resolve actual complete bundled top
   const manifest=JSON.parse(await readFile(new URL('../generated/help-manifest.json',import.meta.url),'utf8'));
   for(const group of actual.EVIDENCE_TOOLS)assert.equal(manifest.topics.filter(topic=>topic.id===group.guide).length,1,group.title);
 });
-
-
-test('owning native Explorer catalog includes the inert hub while retaining every literal old navigation target',async()=>{
-  const catalog=JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/unified_explorer.json',import.meta.url),'utf8'));
-  const tool=catalog.find(tool=>tool.name==='airk_explorer_suggest_navigation');assert.ok(tool);
-  assert.deepEqual(tool.inputSchema.properties.route.enum,[
-    'overview','search/query','search/recipes','search/tools','code/symbols','code/references','code/outline','docs/facts',
-    'evidence/inspector','evidence/checker','review/changes','review/impact','review/tests',
-    'strategies/library','strategies/studio','strategies/planner','indexing/window','indexing/library','indexing/projects',
-    'manage/overview','manage/activity','manage/storage','manage/repair','manage/service','manage/agents','manage/usage','manage/logs','help']);
-});

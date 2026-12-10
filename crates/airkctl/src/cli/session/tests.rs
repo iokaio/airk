@@ -52,18 +52,6 @@ fn transcript(name: &str) -> Vec<Value> {
     case["transcript"].as_array().unwrap().clone()
 }
 
-/// `{"$fill_bytes": N}` is a value whose compact JSON is exactly N bytes.
-fn expand(value: &Value) -> Value {
-    match value {
-        Value::Object(map) => match map.get("$fill_bytes").and_then(Value::as_u64) {
-            Some(bytes) => Value::String("x".repeat(bytes as usize - 2)),
-            None => Value::Object(map.iter().map(|(k, v)| (k.clone(), expand(v))).collect()),
-        },
-        Value::Array(items) => Value::Array(items.iter().map(expand).collect()),
-        other => other.clone(),
-    }
-}
-
 /// The first `take` session-originated pipe requests of `name` naming one of
 /// `methods`, each with the reply that follows it.
 fn pipe(name: &str, methods: &[&str], take: usize) -> Vec<(Value, Value)> {
@@ -78,7 +66,7 @@ fn pipe(name: &str, methods: &[&str], take: usize) -> Vec<(Value, Value)> {
                 .any(|m| step["send"]["method"].get(*m).is_some())
         })
         .take(take)
-        .map(|(index, step)| (expand(&step["send"]), expand(&steps[index + 1]["reply"])))
+        .map(|(index, step)| (step["send"].clone(), steps[index + 1]["reply"].clone()))
         .collect();
     assert_eq!(script.len(), take, "{name}: selected pipe steps");
     script
@@ -162,12 +150,10 @@ impl Read for Input {
 
 struct Output {
     bytes: Sender<Vec<u8>>,
-    gate: Gate,
 }
 
 impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.gate.pass();
         self.bytes
             .send(bytes.to_vec())
             .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
@@ -183,7 +169,6 @@ struct Client {
     output: Receiver<Vec<u8>>,
     buffer: Vec<u8>,
     exit: Receiver<u8>,
-    gate: Gate,
     text: String,
     read_next: Receiver<()>,
 }
@@ -201,11 +186,7 @@ impl Client {
         let (bytes, output) = channel();
         let (code, exit) = channel();
         let (read_next, reads) = channel();
-        let gate = Gate::default();
-        let writer = Output {
-            bytes,
-            gate: gate.clone(),
-        };
+        let writer = Output { bytes };
         std::thread::spawn(move || {
             let reader = Input {
                 frames,
@@ -220,7 +201,6 @@ impl Client {
             output,
             buffer: Vec::new(),
             exit,
-            gate,
             text: String::new(),
             read_next: reads,
         }
@@ -756,7 +736,7 @@ fn hello_opens_a_window_renews_it_and_closes_it_without_leaking_the_lease() {
     script.extend(close_a0());
     let service = FakeService::new(E1, script.clone());
     let mut options = options(&clock, Some(service.clone()), unused);
-    options.capabilities = vec!["window-scope/1".into(), "assistance/1".into()];
+    options.capabilities = vec!["window-scope/1".into()];
     options.executable_sha256 = "3".repeat(64);
     let mut client = Client::start(options);
     let sends = session_steps("open_lease_held_by_session", "send");
@@ -776,7 +756,7 @@ fn hello_opens_a_window_renews_it_and_closes_it_without_leaking_the_lease() {
 }
 
 #[test]
-fn editor_session_renews_its_original_window_while_a_read_and_assistance_poll_are_held() {
+fn editor_session_renews_its_original_window_while_a_read_is_held() {
     struct HeldCalls {
         service: Arc<FakeService>,
         ready: Sender<&'static str>,
@@ -793,14 +773,6 @@ fn editor_session_renews_its_original_window_while_a_read_and_assistance_poll_ar
             deadline: Option<std::time::Instant>,
         ) -> Result<ControlResponse, ErrorLine> {
             match method {
-                ControlMethod::AssistanceDrain { .. } => {
-                    self.ready.send("poll").unwrap();
-                    self.gate.pass();
-                    Ok(ControlResponse::AssistanceDrained {
-                        drafts: vec![],
-                        next: None,
-                    })
-                }
                 ControlMethod::ToolsCall {
                     selection: airk_core::service::ToolSelection::Window { window_id, lease },
                     ..
@@ -865,11 +837,6 @@ fn editor_session_renews_its_original_window_while_a_read_and_assistance_poll_ar
     client.ask(&hello());
     let select = session_steps("scope_select_in_memory_grant", "send");
     assert_eq!(client.ask(&select[0])["outcome"]["status"], "scope");
-    assert_eq!(
-        client.ask(&session_steps("drain_and_ack", "send")[0])["outcome"]["status"],
-        "subscribed"
-    );
-    assert_eq!(arrived.recv_timeout(OBSERVE).unwrap(), "poll");
     client.send(&select[1]);
     assert_eq!(arrived.recv_timeout(OBSERVE).unwrap(), "read");
     clock.advance(10_000);
@@ -975,11 +942,6 @@ fn scope_grant_release_and_the_control_relay_follow_the_window_plane() {
         2,
     ));
     script.extend(pipe("scope_release", &["window_scope_release"], 2));
-    script.extend(pipe(
-        "relay_refuses_lease_methods",
-        &["assistance_windows"],
-        1,
-    ));
     script.extend(close_a0());
     let service = FakeService::new(E1, script.clone());
     let mut client = Client::start(options(&clock, Some(service.clone()), unused));
@@ -1015,8 +977,7 @@ fn scope_grant_release_and_the_control_relay_follow_the_window_plane() {
 
     let relay_sends = session_steps("relay_refuses_lease_methods", "send");
     let relay_replies = session_steps("relay_refuses_lease_methods", "reply");
-    // Seven lease methods refused before the pipe, then W5 relayed.
-    assert_eq!(relay_sends.len(), 8);
+    assert_eq!(relay_sends.len(), 5);
     assert_eq!(relay_replies.len(), relay_sends.len());
     for (send, reply) in relay_sends.iter().zip(&relay_replies) {
         assert_eq!(client.ask(send), *reply);
@@ -1048,103 +1009,31 @@ fn scope_grant_release_and_the_control_relay_follow_the_window_plane() {
 }
 
 #[test]
-fn assistance_drafts_are_delivered_once_and_acknowledged() {
-    let clock = Arc::new(ManualClock::default());
-    let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
-    script.extend(pipe("drain_and_ack", &["assistance_drain"], 5));
-    script.extend(close_a0());
-    let service = FakeService::new(E1, script.clone());
-    let mut client = Client::start(options(&clock, Some(service.clone()), unused));
-    client.ask(&hello());
-    let sends = session_steps("drain_and_ack", "send");
-    let events = session_steps("drain_and_ack", "event");
-    let subscribed = client.ask(&sends[0]);
-    assert_eq!(subscribed["outcome"]["status"], "subscribed");
-    assert_eq!(subscribed["outcome"]["cursor"]["service_instance"], E1);
-    assert_eq!(subscribed["outcome"]["cursor"]["window_id"], id(0xa0));
-    let delivered = |client: &mut Client, expected: &[Value]| {
-        for event in expected {
-            let observed = client.next();
-            assert_eq!(observed["event"]["kind"], "assistance_draft");
-            assert_eq!(observed["event"]["draft"], event["draft"]);
-            assert_eq!(observed["event"]["cursor"]["window_id"], id(0xa0));
-        }
-    };
-    delivered(&mut client, &events[..8]);
-    let acknowledged = session_steps("drain_and_ack", "reply");
-    assert_eq!(client.ask(&sends[1]), acknowledged[1]);
-    delivered(&mut client, &events[8..]);
-    clock.advance(1_000);
-    service.wait_calls(4);
-    let ahead = frame(0x0d, json!({"assistance_ack": {"through": 12}}));
-    assert_eq!(
-        client.ask(&ahead),
-        case("responses", "acknowledgement ahead of delivery refused")
-    );
-    let through = frame(0x0d, json!({"assistance_ack": {"through": 10}}));
-    assert_eq!(
-        client.ask(&through),
-        case("responses", "drafts acknowledged")
-    );
-    let (rest, code, _) = client.eof();
-    assert_eq!(
-        rest,
-        vec![case("events", "closing")],
-        "repeats are suppressed"
-    );
-    assert_eq!(code, 0);
-    service.finished(&script);
+fn an_overflowing_event_buffer_keeps_replies_and_emits_one_resync() {
+    let outbox = Outbox::default();
+    let event = encode(
+        &case("events", "job event carries its scoped cursor"),
+        MAX_BUFFERED_EVENT_BYTES,
+    )
+    .unwrap();
+    let expected = encode(&case("events", "overflow resync"), MAX_BUFFERED_EVENT_BYTES).unwrap();
+    let reply = encode(&case("responses", "cancelled"), MAX_RESPONSE_FRAME_BYTES).unwrap();
+    assert!(outbox.reply(reply.clone()));
+    for _ in 0..MAX_BUFFERED_EVENTS {
+        assert!(!outbox.event(event.clone()));
+    }
+    assert!(outbox.event(event));
+    assert_eq!(outbox.lock().frames, [(reply, false), (expected, true)]);
 }
 
 #[test]
-fn an_overflowing_event_buffer_resyncs_once_and_redrains_from_the_acknowledgement() {
+fn foreign_window_cursors_are_refused() {
     let clock = Arc::new(ManualClock::default());
     let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
-    let drains = pipe("session_buffer_overflow_resync", &["assistance_drain"], 2);
-    script.push(drains[0].clone());
-    // The re-drain answers the same sequences; small bodies keep this step
-    // from overflowing again while the test reads (sizes are pinned above).
-    let (send, mut reply) = drains[1].clone();
-    for draft in reply["drafts"].as_array_mut().unwrap() {
-        draft["draft"] = json!("x");
-    }
-    script.push((send, reply));
     script.extend(close_a0());
     let service = FakeService::new(E1, script.clone());
     let mut client = Client::start(options(&clock, Some(service.clone()), unused));
     client.ask(&hello());
-    client.gate.set(true);
-    client.send(&session_steps("session_buffer_overflow_resync", "send")[0]);
-    service.wait_calls(2);
-    // A maintenance pass starts only after the previous one was applied.
-    clock.advance(1_000);
-    service.wait_calls(3);
-    client.gate.set(false);
-    assert_eq!(client.next()["outcome"]["status"], "subscribed");
-    assert_eq!(client.next(), case("events", "overflow resync"));
-    for sequence in 1..=4 {
-        let event = client.next();
-        assert_eq!(event["event"]["kind"], "assistance_draft");
-        assert_eq!(event["event"]["draft"]["sequence"], sequence);
-    }
-    let (rest, code, _) = client.eof();
-    assert_eq!(rest, vec![case("events", "closing")]);
-    assert_eq!(code, 0);
-    service.finished(&script);
-}
-
-#[test]
-fn handoffs_publish_through_the_window_and_foreign_cursors_are_refused() {
-    let clock = Arc::new(ManualClock::default());
-    let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
-    script.extend(pipe("handoff_publish_and_read", &["handoff_publish"], 1));
-    script.extend(close_a0());
-    let service = FakeService::new(E1, script.clone());
-    let mut client = Client::start(options(&clock, Some(service.clone()), unused));
-    client.ask(&hello());
-    let sends = session_steps("handoff_publish_and_read", "send");
-    let replies = session_steps("handoff_publish_and_read", "reply");
-    assert_eq!(client.ask(&sends[0]), replies[0]);
     let foreign = case("requests", "subscribe resuming a scoped cursor");
     assert_eq!(
         client.ask(&foreign),
@@ -1510,7 +1399,7 @@ fn a_catalog_observation_cannot_restore_a_released_scope() {
 }
 
 /// U103 (contracts §3.8): the `control` relay forwards exactly the reviewed
-/// operation-table rows that list `session`, plus W5; everything else is
+/// operation-table rows that list `session`. Everything else is
 /// refused before the pipe.
 #[test]
 fn the_control_relay_forwards_exactly_the_session_rows() {
@@ -1525,8 +1414,6 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
         "ConfigureWatch",
         "Enqueue",
         "Events",
-        "ExplorerHandoff",
-        "ExplorerOffline",
         "Health",
         "Inspection",
         "Job",
@@ -1556,7 +1443,6 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
         json!({"pause": {"project": project, "paused": true}}),
         json!({"configure_watch": {"project": project, "enabled": false}}),
         json!({"logs": {"limit": 5}}),
-        json!({"assistance_windows": {}}),
     ] {
         assert!(
             matches!(relay_rule(&method(forwarded.clone())), Relay::Forward),

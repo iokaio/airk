@@ -23,7 +23,6 @@ For command purpose, implementation ownership, effects and catalog differences, 
 | Start, stop and inspect the service | `airk service start` or `rk service start`; `rk service stop`, `restart` and `status`. From a local build, the private role `airksvc __airk_role service-foreground --runtime-dir <control>` runs a foreground service for development and tests |
 | Set up a new index and query Project | Use `service rpc` with native catalog draft, review, apply and receipt methods; see [current headless setup](cli.md#reviewed-index-and-project-setup-in-188). Legacy `init`/`service register` cannot create new indexes in an authority-1 catalog. |
 | List projects | `rk projects` (installed runtime) or `rk projects --runtime-dir <control>` |
-| Explorer Assistance tools | `rk explorer draft-search\|draft-strategy\|draft-plan\|suggest-view\|validate-draft\|list-templates\|get-template\|proposal-status\|get-handoff --output-file <new file>`: results go to the file, never to an Inbox (see the [CLI guide](cli.md#explorer-assistance-from-the-cli)) |
 | Index, pause, resume, watch | `rk <scope> index`, `pause`, `resume`, `watch on`/`watch off`, `inspect` |
 | Vector search setup | `rk <scope> setup-model`, then `rk <scope> configure --stdin` with `{"operation":"vectors","enabled":true}` |
 | Project settings | `rk <scope> settings <view>` to read; `configure --file`/`--stdin` to change |
@@ -55,7 +54,6 @@ These belong to the editor integration and have no headless meaning:
 - the first-use setup review;
 - the `airk.runtime.nativeExecution` gate;
 - the Workbench and Explorer views, including saved Workbench sessions;
-- the Suggestions Inbox itself (CLI drafts are written to files instead);
 - the editor's terminal-command integration and **Remove Terminal Command**;
 - reporting the extension's uninstall cleanup result.
 

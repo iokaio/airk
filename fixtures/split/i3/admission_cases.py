@@ -507,8 +507,6 @@ def operations():
     for operation, method, surfaces in reads:
         yield row(operation, method, "management", surfaces, "read", "read", read_m)
     for operation, method, surfaces in (("tools.catalog", "ToolsCatalog", ALL4), ("search.call", "ToolsCall", ALL4),
-                                        ("explorer.offline", "ExplorerOffline", ALL4),
-                                        ("explorer.handoff", "ExplorerHandoff", ["pipe", "airkctl", "session"]),
                                         ("evidence.native_read_scoped", "NativeReadScoped",
                                          ["pipe", "airkctl", "session"])):
         yield row(operation, method, "evidence", surfaces, "read", "read", read_e)
@@ -573,8 +571,8 @@ NEVER = [
     {"item": "admin_launch_code", "methods": ["AdminLaunchCode"], "reason": "Decision 20 retired A1 on every plane."},
     {"item": "admin_session_revocation", "methods": ["AdminEndSessions"],
      "reason": "Ending every admin session after a suspected leak is an owner-pipe method (L4)."},
-    {"item": "window_leases", "methods": ["WindowOpen", "WindowRenew", "WindowClose", "AssistanceDrain",
-                                          "HandoffPublish"], "reason": "W1-W3, W7-W8 carry a window lease."},
+    {"item": "window_leases", "methods": ["WindowOpen", "WindowRenew", "WindowClose"],
+     "reason": "W1-W3 use the private window lease."},
     {"item": "uninstall_and_setup_role", "methods": [], "reason": "Installer and setup role only."},
     {"item": "raw_relay", "methods": [], "reason": "`airk service rpc` is an owner-pipe raw relay."},
 ]

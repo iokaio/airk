@@ -11,11 +11,8 @@ Current command behavior after split Phase 4 ([split plan](../../split/split-pla
 ## Native and unified catalogs
 
 `airk tools list --json` describes the selected connection. CLI
-`tools list/help/call/shell` and the local HTTP API share
-the 29-tool unified catalog, public aliases and argument validation. Its 19 native
-evidence/help/plan/scope operations are a backend subset; `projects` and nine
-Assistance operations retain their distinct connection/proposal authority. A
-reviewed `--combined-session` adds Project/index selectors to eligible reads.
+`tools list/help/call/shell` share the native catalog and argument validation.
+A reviewed `--combined-session` adds Project/index selectors to eligible reads.
 A legacy connection's `query_scope` reports `configuration_required`. Use the
 actual catalog rather than treating a tool count as a capability check.
 Scope calls and the tools shell resolve the configured native authority; an
@@ -34,10 +31,6 @@ CLI and MCP output. See [combined reads](combined-reads.md).
 |---|---|---|
 | Native operations | `airk tools call search_passages`, or the same public name in `tools help`/shell | Direct commands such as `airk search` provide convenient flags. Historical `airk_<operation>` aliases remain accepted. |
 | `projects` | `airk tools call projects` lists connection-configured bindings | `airk projects` lists the selected service registry and is a distinct administrative read. |
-| `list_templates`, `get_template` | `airk tools call list_templates` or `airk tools call get_template` | `airk explorer list-templates/get-template` writes results to a new `--output-file`. |
-| `draft_search`, `draft_strategy`, `draft_plan`, `suggest_view`, `validate_draft` | `airk tools call <public-name>` retains the same connection/proposal authority as MCP | Corresponding hyphenated `airk explorer` commands produce offline files. Connected proposals require an attached trusted Explorer and user review; neither route executes the proposed work. |
-| `proposal_status` | `airk tools call proposal_status` reads an admitted proposal receipt | `airk explorer proposal-status` reads a CLI-produced draft file. |
-| `get_handoff` | `airk tools call get_handoff` | `airk explorer get-handoff` reads a handoff a VS Code window shared through its session, by `--handoff-id`. |
 
 The public parser reference enumerates commands and command groups. This guide also includes the explicitly implemented `airk tools help` command, which the reference walker omits as a help-named child. Command sections are not independent evidence tools.
 
@@ -74,7 +67,7 @@ parse prepares by default; inspect its plan before explicitly using --execute. Q
 
 ## Identifier investigations and bounded discovery
 
-For a known type or function, start compact with `airk symbol`, inspect exact textual uses with scoped `airk refs`, and expand one chosen definition using `airk read` or `airk context`. Use `airk outline` for one unfamiliar file's structure in source order. It returns evidence; the similarly named Explorer navigation route is a UI suggestion. `airk search` complements these lookups for concepts, documentation and code passages.
+For a known type or function, start compact with `airk symbol`, inspect exact textual uses with scoped `airk refs`, and expand one chosen definition using `airk read` or `airk context`. Use `airk outline` for one unfamiliar file's structure in source order. It returns indexed evidence. `airk search` complements these lookups for concepts, documentation and code passages.
 
 ```console
 airk symbol Session --name-match suffix --path-prefix crates/ --limit 30 --include-count
@@ -105,16 +98,6 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk code-facts](#airk-code-facts)
 - [airk configure](#airk-configure)
 - [airk context](#airk-context)
-- [airk explorer](#airk-explorer)
-- [airk explorer draft-plan](#airk-explorer-draft-plan)
-- [airk explorer draft-search](#airk-explorer-draft-search)
-- [airk explorer draft-strategy](#airk-explorer-draft-strategy)
-- [airk explorer get-handoff](#airk-explorer-get-handoff)
-- [airk explorer get-template](#airk-explorer-get-template)
-- [airk explorer list-templates](#airk-explorer-list-templates)
-- [airk explorer proposal-status](#airk-explorer-proposal-status)
-- [airk explorer suggest-view](#airk-explorer-suggest-view)
-- [airk explorer validate-draft](#airk-explorer-validate-draft)
 - [airk facts](#airk-facts)
 - [airk files](#airk-files)
 - [airk imports](#airk-imports)
@@ -299,126 +282,6 @@ Usage: airk context [OPTIONS] <PATH> <LINE>
 ```
 
 **Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-context).
-
-## airk explorer
-
-**Purpose:** Offline Explorer drafts, validation and templates; results go to a new --output-file.
-
-**Behavior and developer use:** Command group: choose a child listed below or run --help. The group itself does not run all child operations. `airk` sends each operation to the running service, which runs it.
-
-```text
-Usage: airk explorer [OPTIONS] <COMMAND>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer).
-
-## airk explorer draft-plan
-
-**Purpose:** Write proposed Planner tasks (MCP draft_plan) after schema validation
-
-**Behavior and developer use:** Validates the bundled Assistance schema and writes a new --output-file. Ordinary offline drafts do not enter a live Explorer Inbox or execute a search, strategy or task; validation errors still produce a diagnostic result and a nonzero exit.
-
-```text
-Usage: airk explorer draft-plan [OPTIONS] --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-draft-plan).
-
-## airk explorer draft-search
-
-**Purpose:** Write a proposed Explorer Search form (MCP draft_search) after schema validation
-
-**Behavior and developer use:** Validates the bundled Assistance schema and writes a new --output-file. Ordinary offline drafts do not enter a live Explorer Inbox or execute a search, strategy or task; validation errors still produce a diagnostic result and a nonzero exit.
-
-```text
-Usage: airk explorer draft-search [OPTIONS] --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-draft-search).
-
-## airk explorer draft-strategy
-
-**Purpose:** Write a proposed Studio strategy (MCP draft_strategy) after schema validation
-
-**Behavior and developer use:** Validates the bundled Assistance schema and writes a new --output-file. Ordinary offline drafts do not enter a live Explorer Inbox or execute a search, strategy or task; validation errors still produce a diagnostic result and a nonzero exit.
-
-```text
-Usage: airk explorer draft-strategy [OPTIONS] --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-draft-strategy).
-
-## airk explorer get-handoff
-
-**Purpose:** Write a handoff a VS Code window shared through its session (MCP get_handoff).
-
-**Behavior and developer use:** Reads only the handoff a window published under --handoff-id through its `airk session`, then writes a new --output-file. A handoff id is not authorization to read other editor state.
-
-```text
-Usage: airk explorer get-handoff [OPTIONS] --handoff-id <HANDOFF_ID> --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-get-handoff).
-
-## airk explorer get-template
-
-**Purpose:** Read one strategy template with its operators (MCP get_template; --args {"template_id":â€¦})
-
-**Behavior and developer use:** Validates the bundled Assistance schema and writes a new --output-file. Ordinary offline drafts do not enter a live Explorer Inbox or execute a search, strategy or task; validation errors still produce a diagnostic result and a nonzero exit.
-
-```text
-Usage: airk explorer get-template [OPTIONS] --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-get-template).
-
-## airk explorer list-templates
-
-**Purpose:** List the bundled strategy templates (MCP list_templates; optional offset, limit, max_bytes)
-
-**Behavior and developer use:** Validates the bundled Assistance schema and writes a new --output-file. Ordinary offline drafts do not enter a live Explorer Inbox or execute a search, strategy or task; validation errors still produce a diagnostic result and a nonzero exit.
-
-```text
-Usage: airk explorer list-templates [OPTIONS] --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-list-templates).
-
-## airk explorer proposal-status
-
-**Purpose:** Report the status of a draft file written by this CLI (it is never admitted to an Inbox)
-
-**Behavior and developer use:** Inspects a CLI draft file, never a live Suggestions Inbox receipt. It cannot establish that a user applied or executed a proposal.
-
-```text
-Usage: airk explorer proposal-status [OPTIONS] --draft <DRAFT> --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-proposal-status).
-
-## airk explorer suggest-view
-
-**Purpose:** Write a Navigation, Review or Management suggestion (MCP suggest_view; --args {"kind":â€¦,"draft":â€¦})
-
-**Behavior and developer use:** Validates the bundled Assistance schema and writes a new --output-file. Ordinary offline drafts do not enter a live Explorer Inbox or execute a search, strategy or task; validation errors still produce a diagnostic result and a nonzero exit.
-
-```text
-Usage: airk explorer suggest-view [OPTIONS] --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-suggest-view).
-
-## airk explorer validate-draft
-
-**Purpose:** Validate a draft without writing it as a proposal (MCP validate_draft; --args {"kind":â€¦,"draft":â€¦})
-
-**Behavior and developer use:** Validates the bundled Assistance schema and writes a new --output-file. Ordinary offline drafts do not enter a live Explorer Inbox or execute a search, strategy or task; validation errors still produce a diagnostic result and a nonzero exit.
-
-```text
-Usage: airk explorer validate-draft [OPTIONS] --output-file <OUTPUT_FILE>
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs); the service runs it with [explorer_offline.rs](../../../crates/airk-mcp/src/explorer_offline.rs). Full options: [parser reference](../../cli-reference.md#airk-explorer-validate-draft).
 
 ## airk facts
 
@@ -1009,7 +872,7 @@ Usage: airk symbol [OPTIONS] <NAME>
 
 ## airk tools
 
-**Purpose:** List, describe or call unified evidence and Explorer proposal tools.
+**Purpose:** List, describe or call the selected connection’s tools.
 
 **Behavior and developer use:** Command group: choose a child listed below or run --help. The group itself does not run all child operations.
 
@@ -1023,7 +886,7 @@ Usage: airk tools [OPTIONS] <COMMAND>
 
 **Purpose:** Invoke an MCP tool and print its unchanged result envelope as JSON
 
-**Behavior and developer use:** Accepts one JSON object through --args or --args-file (maximum 64 KiB) and returns the unchanged unified tool envelope. Use public names such as `search`; historical native aliases such as `airk_search` remain accepted. Proposal tools retain their connection and user-review requirements and do not execute proposed work. `--index` and `--set` (repeatable, at most 32 indexes) read whole indexes and index sets through the open read path an agent uses; names resolve by id (`idx_…`, `prj_…`), then exact name, then a unique case-insensitive name. `--workspace <abs folder>` follows the MCP resolution (U110): with no `--index`/`--set`, the workspace default of the most specific stored folder containing it applies, else the read is refused `scope_required`. `list_scopes` always takes that path. `--connection ID` applies a connection's stored default, which agents no longer use. For a read over several indexes, `limit_per_index` (1–100) goes in `--args` (for example `{"query":"…","limit_per_index":5}`); every index then gets exactly that many results and `limit` is the overall cap. Members report `index_name` and `elapsed_ms`.
+**Behavior and developer use:** Accepts one JSON object through --args or --args-file (maximum 64 KiB) and returns the unchanged unified tool envelope. Use public names such as `search`; historical native aliases such as `airk_search` remain accepted. `--index` and `--set` (repeatable, at most 32 indexes) read whole indexes and index sets through the open read path an agent uses; names resolve by id (`idx_…`, `prj_…`), then exact name, then a unique case-insensitive name. `--workspace <abs folder>` follows the MCP resolution (U110): with no `--index`/`--set`, the workspace default of the most specific stored folder containing it applies, else the read is refused `scope_required`. `list_scopes` always takes that path. `--connection ID` applies a connection's stored default, which agents no longer use. For a read over several indexes, `limit_per_index` (1–100) goes in `--args` (for example `{"query":"…","limit_per_index":5}`); every index then gets exactly that many results and `limit` is the overall cap. Members report `index_name` and `elapsed_ms`.
 
 ```text
 Usage: airk tools call [OPTIONS] <TOOL>
@@ -1047,7 +910,7 @@ Usage: airk tools help [OPTIONS] <TOOL>
 
 **Purpose:** List the connection's unified tools; `--json` includes complete schemas and annotations.
 
-**Behavior and developer use:** Served by the running service. Lists the same 29 public definitions as MCP for the selected session, including combined selector and discovery inputs when configured. The 19 native operations are an internal subset. Agent reads carry the `index_ids`/`index_set_ids`/`workspace` selectors and `list_scopes` (U110). `--connection ID` lists the catalog a stored connection would see, which agents no longer use. Assistance tools are in this unified catalog; separate `airk explorer` commands retain their documented offline-file or trusted-window workflows.
+**Behavior and developer use:** The service returns the tool definitions for the selected session, including combined selector and discovery inputs when configured. Agent reads carry the `index_ids`/`index_set_ids`/`workspace` selectors and `list_scopes` (U110). `--connection ID` lists the catalog a stored connection would see.
 
 ```text
 Usage: airk tools list [OPTIONS]

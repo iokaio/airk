@@ -1,6 +1,6 @@
 {
  "schema": "airk-golden-cases/1",
- "note": "Seeded from the one-process golden capture (30 offline cases), then extended in P0.3 with --help for every command path in docs/cli-reference.md, tools help for every tool listed by `tools list --json`, and offline explorer/tools calls. Live-service cases are captured separately (P0.3b).",
+ "note": "Seeded from the one-process golden capture (30 offline cases), then extended in P0.3 with --help for every command path in docs/cli-reference.md, tools help for every tool listed by `tools list --json`, and offline tool calls. Live-service cases are captured separately (P0.3b).",
  "normalize": [
   {
    "why": "digest of the absolute fixture install path",
@@ -319,85 +319,6 @@
    "id": "help-context",
    "argv": [
     "context",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer",
-   "argv": [
-    "explorer",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-draft-plan",
-   "argv": [
-    "explorer",
-    "draft-plan",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-draft-search",
-   "argv": [
-    "explorer",
-    "draft-search",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-draft-strategy",
-   "argv": [
-    "explorer",
-    "draft-strategy",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-get-handoff",
-   "argv": [
-    "explorer",
-    "get-handoff",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-get-template",
-   "argv": [
-    "explorer",
-    "get-template",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-list-templates",
-   "argv": [
-    "explorer",
-    "list-templates",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-proposal-status",
-   "argv": [
-    "explorer",
-    "proposal-status",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-suggest-view",
-   "argv": [
-    "explorer",
-    "suggest-view",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-explorer-validate-draft",
-   "argv": [
-    "explorer",
-    "validate-draft",
     "--help"
    ]
   },
@@ -1575,78 +1496,6 @@
    ]
   },
   {
-   "id": "tools-help-draft-search",
-   "argv": [
-    "tools",
-    "help",
-    "draft_search"
-   ]
-  },
-  {
-   "id": "tools-help-draft-strategy",
-   "argv": [
-    "tools",
-    "help",
-    "draft_strategy"
-   ]
-  },
-  {
-   "id": "tools-help-draft-plan",
-   "argv": [
-    "tools",
-    "help",
-    "draft_plan"
-   ]
-  },
-  {
-   "id": "tools-help-list-templates",
-   "argv": [
-    "tools",
-    "help",
-    "list_templates"
-   ]
-  },
-  {
-   "id": "tools-help-get-template",
-   "argv": [
-    "tools",
-    "help",
-    "get_template"
-   ]
-  },
-  {
-   "id": "tools-help-validate-draft",
-   "argv": [
-    "tools",
-    "help",
-    "validate_draft"
-   ]
-  },
-  {
-   "id": "tools-help-proposal-status",
-   "argv": [
-    "tools",
-    "help",
-    "proposal_status"
-   ]
-  },
-  {
-   "id": "tools-help-get-handoff",
-   "argv": [
-    "tools",
-    "help",
-    "get_handoff"
-   ]
-  },
-  {
-   "id": "tools-help-suggest-view",
-   "argv": [
-    "tools",
-    "help",
-    "suggest_view"
-   ]
-  },
-  {
    "id": "tools-help-projects",
    "argv": [
     "tools",
@@ -1660,13 +1509,6 @@
     "tools",
     "call",
     "airk_help"
-   ]
-  },
-  {
-   "id": "explorer-list-templates",
-   "argv": [
-    "explorer",
-    "list-templates"
    ]
   }
  ],

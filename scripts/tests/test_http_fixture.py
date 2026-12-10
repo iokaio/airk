@@ -91,7 +91,7 @@ class ResponseEvidenceTests(unittest.TestCase):
         self.assertEqual(HTTP.scoped_arguments("airk_read_file", {}, scope), {"index_ids": ["idx_fixture"]})
         for named in ({"index_ids": ["other"]}, {"index_set_ids": ["set"]}, {"workspace": "C:/work"}):
             self.assertIs(HTTP.scoped_arguments("search", named, scope), named)
-        for unscoped in ("help", "airk_help", "list_scopes", "list_templates", "get_template", "draft_search", "suggest_view"):
+        for unscoped in ("help", "airk_help", "list_scopes"):
             arguments = {}
             self.assertIs(HTTP.scoped_arguments(unscoped, arguments, scope), arguments)
         original = {"query": "q"}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The service's in-memory window plane (contracts §2.5, split step 3f.2):
-//! W1–W8 and M12. All state belongs to one `service_instance` and is lost on
+//! W1–W4. All state belongs to one `service_instance` and is lost on
 //! restart. Time, identifiers, leases and the catalog scope check are
 //! injected, so every rule is exercised under a manual clock.
 //!
@@ -15,13 +15,9 @@ use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::CatalogRevision,
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
-    service::{
-        AssistanceDraft, AssistanceWindow, ControlMethod, ControlResponse, WindowLease,
-        WindowScopeSelection,
-    },
+    service::{ControlMethod, ControlResponse, WindowLease, WindowScopeSelection},
 };
 use std::{
-    collections::VecDeque,
     future::Future,
     sync::{Arc, Mutex, Weak},
     time::Duration,
@@ -31,13 +27,6 @@ use tokio_util::sync::CancellationToken;
 const MAX_WINDOWS: usize = 64;
 const LABEL_BYTES: usize = 128;
 const TTL_MS: u64 = 30_000;
-const DRAFTS_PER_WINDOW: usize = 16;
-const QUEUE_BYTES: usize = 1_048_576;
-const DRAFT_BYTES: usize = 262_144;
-const DRAIN_LIMIT: usize = 8;
-const HANDOFFS_PER_WINDOW: usize = 32;
-const HANDOFF_BYTES: usize = 65_536;
-const HANDOFF_TTL_MS: u64 = 600_000;
 
 const WINDOW_CAPACITY: &str = "window_capacity";
 const WINDOW_LABEL_INVALID: &str = "window_label_invalid";
@@ -48,26 +37,9 @@ const WINDOW_PLANE_UNAVAILABLE: &str = "window_plane_unavailable";
 /// A stale, replaced or released grant, an unregistered nonce or a selection
 /// without a project (§3.2, §3.5); an existing code.
 const SCOPE_UNAVAILABLE: &str = "scoped_read_unavailable";
-const ASSISTANCE_DRAFT_OVERSIZE: &str = "assistance_draft_oversize";
-const ASSISTANCE_QUEUE_FULL: &str = "assistance_queue_full";
-const ASSISTANCE_DRAIN_LIMIT_INVALID: &str = "assistance_drain_limit_invalid";
-const ASSISTANCE_ACK_AHEAD: &str = "assistance_ack_ahead";
-const HANDOFF_UNKNOWN: &str = "handoff_unknown";
-const HANDOFF_TTL_INVALID: &str = "handoff_ttl_invalid";
-const HANDOFF_OVERSIZE: &str = "handoff_oversize";
-const HANDOFF_CAPACITY: &str = "handoff_capacity";
-
-/// Which identifier the id source is asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum IdKind {
-    Window,
-    Draft,
-    Handoff,
-}
-
 /// Milliseconds on the service's injected clock.
 pub(super) type Clock = Box<dyn Fn() -> u64 + Send>;
-pub(super) type IdSource = Box<dyn FnMut(IdKind) -> Incarnation + Send>;
+pub(super) type IdSource = Box<dyn FnMut() -> Incarnation + Send>;
 pub(super) type LeaseSource = Box<dyn FnMut() -> WindowLease + Send>;
 /// The catalog check for a W4 selection: its scope identity and the catalog
 /// revision, or the failure code (for example `scoped_read_unavailable`).
@@ -143,30 +115,12 @@ pub(super) struct ReadGrant {
     pub(super) one_shot: bool,
 }
 
-struct QueuedDraft {
-    sequence: u64,
-    draft_id: Incarnation,
-    kind: String,
-    draft: serde_json::Value,
-    bytes: usize,
-}
-
-struct Handoff {
-    id: Incarnation,
-    value: serde_json::Value,
-    expires_at_ms: u64,
-}
-
 struct Window {
     id: Incarnation,
     label: String,
     lease: WindowLease,
     renewed_at_ms: u64,
     active_reads: Vec<Arc<u64>>,
-    next_sequence: u64,
-    drafts: VecDeque<QueuedDraft>,
-    draft_bytes: usize,
-    handoffs: Vec<Handoff>,
     grant: Option<WindowGrant>,
     /// Bumped on every grant store, release and replace (§3.7).
     grant_sequence: u64,
@@ -183,9 +137,6 @@ impl Window {
             .fold(self.renewed_at_ms, u64::max);
         now < last_activity.saturating_add(TTL_MS)
     }
-    fn full(&self) -> bool {
-        self.drafts.len() >= DRAFTS_PER_WINDOW || self.draft_bytes >= QUEUE_BYTES
-    }
 }
 
 type Outcome = Result<ControlResponse, String>;
@@ -201,7 +152,7 @@ pub(super) struct WindowPlane {
     /// `None` without a catalog gate: the nonce is then never live and every
     /// read under the grant is refused at admission.
     registrar: Option<SelectionRegistrar>,
-    /// Open windows in opening order (W5 lists them in this order).
+    /// Windows owned by this service instance.
     windows: Vec<Window>,
     last_report: std::collections::BTreeMap<airk_core::service::WindowConnectionClass, u64>,
 }
@@ -295,11 +246,6 @@ impl WindowPlane {
                 | M::WindowClose { .. }
                 | M::WindowScopeGrant { .. }
                 | M::WindowScopeRelease { .. }
-                | M::AssistanceWindows {}
-                | M::AssistanceSubmit { .. }
-                | M::AssistanceDrain { .. }
-                | M::HandoffPublish { .. }
-                | M::ExplorerHandoff { .. }
         ) {
             return None;
         }
@@ -322,26 +268,6 @@ impl WindowPlane {
             M::WindowScopeRelease { window_id, lease } => {
                 self.release(window_id, lease, now, &mut dropped)
             }
-            M::AssistanceWindows {} => Ok(self.list()),
-            M::AssistanceSubmit {
-                window_id,
-                kind,
-                draft,
-                submitter: _,
-            } => self.submit(window_id, kind, draft, now),
-            M::AssistanceDrain {
-                window_id,
-                lease,
-                ack_through,
-                limit,
-            } => self.drain(window_id, lease, *ack_through, *limit, now),
-            M::HandoffPublish {
-                window_id,
-                lease,
-                handoff,
-                ttl_ms,
-            } => self.publish(window_id, lease, handoff, *ttl_ms, now),
-            M::ExplorerHandoff { handoff_id } => self.read_handoff(handoff_id),
             _ => return None,
         };
         Some((
@@ -409,8 +335,7 @@ impl WindowPlane {
         self.windows[index].grant.clone()
     }
 
-    /// Expiry acts as close (drops queue, handoffs and grant); expired
-    /// handoffs are dropped. Returns the expired windows' grant nonces.
+    /// Expired windows release their grant nonces for revocation.
     fn sweep(&mut self, now: u64) -> Dropped {
         let mut dropped = Dropped::default();
         self.windows.retain_mut(|window| {
@@ -427,11 +352,6 @@ impl WindowPlane {
             }
             alive
         });
-        for window in &mut self.windows {
-            window
-                .handoffs
-                .retain(|handoff| now < handoff.expires_at_ms);
-        }
         dropped
     }
 
@@ -453,7 +373,7 @@ impl WindowPlane {
         if self.windows.len() >= MAX_WINDOWS {
             return Err(WINDOW_CAPACITY.into());
         }
-        let id = (self.ids)(IdKind::Window);
+        let id = (self.ids)();
         let lease = (self.leases)();
         self.windows.push(Window {
             id,
@@ -461,10 +381,6 @@ impl WindowPlane {
             lease: lease.clone(),
             renewed_at_ms: now,
             active_reads: Vec::new(),
-            next_sequence: 1,
-            drafts: VecDeque::new(),
-            draft_bytes: 0,
-            handoffs: Vec::new(),
             grant: None,
             grant_sequence: 0,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -641,144 +557,6 @@ impl WindowPlane {
         } else {
             Err(SCOPE_UNAVAILABLE.into())
         }
-    }
-
-    fn list(&self) -> ControlResponse {
-        ControlResponse::AssistanceWindows {
-            windows: self
-                .windows
-                .iter()
-                .map(|window| AssistanceWindow {
-                    window_id: window.id,
-                    label: window.label.clone(),
-                    accepting: !window.full(),
-                    queued: window.drafts.len(),
-                })
-                .collect(),
-        }
-    }
-
-    fn submit(
-        &mut self,
-        id: &Incarnation,
-        kind: &str,
-        draft: &serde_json::Value,
-        now: u64,
-    ) -> Outcome {
-        let window = self
-            .windows
-            .iter_mut()
-            .find(|window| window.id == *id && window.alive(now))
-            .ok_or(WINDOW_UNKNOWN)?;
-        let bytes = compact_len(draft);
-        if bytes > DRAFT_BYTES {
-            return Err(ASSISTANCE_DRAFT_OVERSIZE.into());
-        }
-        if window.drafts.len() >= DRAFTS_PER_WINDOW || window.draft_bytes + bytes > QUEUE_BYTES {
-            return Err(ASSISTANCE_QUEUE_FULL.into());
-        }
-        let draft_id = (self.ids)(IdKind::Draft);
-        let sequence = window.next_sequence;
-        window.next_sequence += 1;
-        window.draft_bytes += bytes;
-        window.drafts.push_back(QueuedDraft {
-            sequence,
-            draft_id,
-            kind: kind.to_owned(),
-            draft: draft.clone(),
-            bytes,
-        });
-        Ok(ControlResponse::AssistanceQueued {
-            draft_id,
-            queued: window.drafts.len(),
-        })
-    }
-
-    /// W7: acknowledge through `ack_through`, then return (without removing)
-    /// the oldest `limit` unacknowledged drafts.
-    fn drain(
-        &mut self,
-        id: &Incarnation,
-        lease: &WindowLease,
-        ack_through: Option<u64>,
-        limit: usize,
-        now: u64,
-    ) -> Outcome {
-        let index = locate(&self.windows, id, lease, now)?;
-        if !(1..=DRAIN_LIMIT).contains(&limit) {
-            return Err(ASSISTANCE_DRAIN_LIMIT_INVALID.into());
-        }
-        let window = &mut self.windows[index];
-        if let Some(through) = ack_through {
-            if through >= window.next_sequence {
-                return Err(ASSISTANCE_ACK_AHEAD.into());
-            }
-            while window
-                .drafts
-                .front()
-                .is_some_and(|draft| draft.sequence <= through)
-            {
-                if let Some(draft) = window.drafts.pop_front() {
-                    window.draft_bytes -= draft.bytes;
-                }
-            }
-        }
-        let drafts = window
-            .drafts
-            .iter()
-            .take(limit)
-            .map(|draft| AssistanceDraft {
-                sequence: draft.sequence,
-                draft_id: draft.draft_id,
-                kind: draft.kind.clone(),
-                draft: draft.draft.clone(),
-            })
-            .collect();
-        let next = window.drafts.get(limit).map(|draft| draft.sequence);
-        Ok(ControlResponse::AssistanceDrained { drafts, next })
-    }
-
-    fn publish(
-        &mut self,
-        id: &Incarnation,
-        lease: &WindowLease,
-        handoff: &serde_json::Value,
-        ttl_ms: u64,
-        now: u64,
-    ) -> Outcome {
-        let index = locate(&self.windows, id, lease, now)?;
-        if !(1..=HANDOFF_TTL_MS).contains(&ttl_ms) {
-            return Err(HANDOFF_TTL_INVALID.into());
-        }
-        if compact_len(handoff) > HANDOFF_BYTES {
-            return Err(HANDOFF_OVERSIZE.into());
-        }
-        if self.windows[index].handoffs.len() >= HANDOFFS_PER_WINDOW {
-            return Err(HANDOFF_CAPACITY.into());
-        }
-        let handoff_id = (self.ids)(IdKind::Handoff);
-        let expires_at_ms = now.saturating_add(ttl_ms);
-        self.windows[index].handoffs.push(Handoff {
-            id: handoff_id,
-            value: handoff.clone(),
-            expires_at_ms,
-        });
-        Ok(ControlResponse::HandoffPublished {
-            handoff_id,
-            expires_at_ms,
-        })
-    }
-
-    /// M12: any window's unexpired handoff; reads do not consume.
-    fn read_handoff(&self, id: &Incarnation) -> Outcome {
-        self.windows
-            .iter()
-            .flat_map(|window| &window.handoffs)
-            .find(|handoff| handoff.id == *id)
-            .map(|handoff| ControlResponse::ExplorerHandoff {
-                handoff: handoff.value.clone(),
-            })
-            .ok_or_else(|| HANDOFF_UNKNOWN.into())
     }
 }
 
@@ -973,29 +751,10 @@ fn leases_equal(left: &WindowLease, right: &WindowLease) -> bool {
             == 0
 }
 
-/// The compact JSON serialization length, without materializing it.
-fn compact_len(value: &serde_json::Value) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    match serde_json::to_writer(&mut count, value) {
-        Ok(()) => count.0,
-        Err(_) => usize::MAX,
-    }
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use airk_core::{service::ControlRequest, usage::ClientFamily};
+    use airk_core::service::ControlRequest;
     use serde_json::{Value, json};
     use std::sync::{
         Arc,
@@ -1042,36 +801,20 @@ pub(super) mod tests {
     }
 
     /// Sources seeded with the fixture's identifiers: windows `a0`, `b0`
-    /// (instance e1) or `a2` (e2), leases `1a`, `1b` or `2a`, drafts
-    /// `0xd0 + n`, the first handoff `4e`, grants `5c` then `5d`. Further
-    /// identifiers are synthetic and unique.
+    /// (instance e1) or `a2` (e2), leases `1a`, `1b` or `2a`, grants `5c` then `5d`.
     fn fixture_plane(instance: &str, clock: &Arc<AtomicU64>) -> WindowPlane {
         let (windows, leases): (Vec<u8>, Vec<u8>) = if instance == INSTANCE_2 {
             (vec![0xa2], vec![0x2a])
         } else {
             (vec![0xa0, 0xb0], vec![0x1a, 0x1b])
         };
-        let (mut window_count, mut draft_count, mut handoff_count) = (0u64, 0u8, 0u64);
-        let ids: IdSource = Box::new(move |kind| match kind {
-            IdKind::Window => {
-                window_count += 1;
-                windows
-                    .get(window_count as usize - 1)
-                    .map(|byte| Incarnation::from_bytes([*byte; 16]))
-                    .unwrap_or_else(|| Incarnation::from_bytes(synthetic(0x70, window_count)))
-            }
-            IdKind::Draft => {
-                draft_count = draft_count.wrapping_add(1);
-                Incarnation::from_bytes([0xd0u8.wrapping_add(draft_count); 16])
-            }
-            IdKind::Handoff => {
-                handoff_count += 1;
-                if handoff_count == 1 {
-                    Incarnation::from_bytes([0x4e; 16])
-                } else {
-                    Incarnation::from_bytes(synthetic(0x40, handoff_count))
-                }
-            }
+        let mut window_count = 0u64;
+        let ids: IdSource = Box::new(move || {
+            window_count += 1;
+            windows
+                .get(window_count as usize - 1)
+                .map(|byte| Incarnation::from_bytes([*byte; 16]))
+                .unwrap_or_else(|| Incarnation::from_bytes(synthetic(0x70, window_count)))
         });
         let mut lease_count = 0u64;
         let lease_source: LeaseSource = Box::new(move || {
@@ -1107,21 +850,6 @@ pub(super) mod tests {
         )
     }
 
-    /// Replaces `{"$fill_bytes": N}` with a string whose compact JSON is N bytes.
-    fn expand(value: Value) -> Value {
-        match value {
-            Value::Object(map) => {
-                if let (1, Some(size)) = (map.len(), map.get("$fill_bytes").and_then(Value::as_u64))
-                {
-                    return Value::String("x".repeat(size as usize - 2));
-                }
-                Value::Object(map.into_iter().map(|(k, v)| (k, expand(v))).collect())
-            }
-            Value::Array(items) => Value::Array(items.into_iter().map(expand).collect()),
-            other => other,
-        }
-    }
-
     fn call(plane: &mut WindowPlane, method: ControlMethod) -> Value {
         serde_json::to_value(plane.handle(&method).expect("a window-plane method")).unwrap()
     }
@@ -1148,52 +876,6 @@ pub(super) mod tests {
                 connection_class: None,
                 window_id: window.0,
                 lease: window.1,
-            },
-        )
-    }
-
-    fn submit(plane: &mut WindowPlane, window_id: Incarnation, draft: Value) -> Value {
-        call(
-            plane,
-            ControlMethod::AssistanceSubmit {
-                window_id,
-                kind: "search".into(),
-                draft,
-                submitter: ClientFamily::Unknown,
-            },
-        )
-    }
-
-    fn drain(
-        plane: &mut WindowPlane,
-        window: &(Incarnation, WindowLease),
-        ack: Option<u64>,
-        limit: usize,
-    ) -> Value {
-        call(
-            plane,
-            ControlMethod::AssistanceDrain {
-                window_id: window.0,
-                lease: window.1.clone(),
-                ack_through: ack,
-                limit,
-            },
-        )
-    }
-
-    fn publish(
-        plane: &mut WindowPlane,
-        window: &(Incarnation, WindowLease),
-        handoff: Value,
-        ttl_ms: u64,
-    ) -> Value {
-        call(
-            plane,
-            ControlMethod::HandoffPublish {
-                window_id: window.0,
-                lease: window.1.clone(),
-                handoff,
-                ttl_ms,
             },
         )
     }
@@ -1281,22 +963,14 @@ pub(super) mod tests {
             ("windows", MAX_WINDOWS as u64),
             ("label_bytes", LABEL_BYTES as u64),
             ("ttl_ms", TTL_MS),
-            ("drafts_per_window", DRAFTS_PER_WINDOW as u64),
-            ("queue_bytes", QUEUE_BYTES as u64),
-            ("draft_bytes", DRAFT_BYTES as u64),
-            ("drain_limit", DRAIN_LIMIT as u64),
-            ("handoffs_per_window", HANDOFFS_PER_WINDOW as u64),
-            ("handoff_bytes", HANDOFF_BYTES as u64),
-            ("handoff_ttl_ms", HANDOFF_TTL_MS),
         ];
         for (name, value) in expected {
             assert_eq!(limits[name].as_u64(), Some(value), "{name}");
         }
     }
 
-    /// Replays every pipe and `/mcp` frame of `window_plane.json` under its
-    /// `at_ms` clock and checks each reply byte-for-byte as JSON. Harness steps
-    /// are reproduced: bulk opens and publishes, session renewals and restarts.
+    /// Replays each window-plane pipe call using its fixture clock, including
+    /// expiry, bulk opens, session renewals and restarts.
     #[test]
     fn window_plane_replays_every_fixture_case() {
         let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
@@ -1332,19 +1006,6 @@ pub(super) mod tests {
                                 open(&mut plane, "harness");
                             }
                         }
-                        "handoffs_published" => {
-                            let id = step["window_id"].as_str().unwrap();
-                            let lease = &fixture["secrets"]["lease_by_window"][id];
-                            let window: (Incarnation, WindowLease) = (
-                                id.parse().unwrap(),
-                                serde_json::from_value(lease.clone()).unwrap(),
-                            );
-                            let count = step["count"].as_u64().unwrap() as usize;
-                            for _ in 0..count {
-                                let reply = publish(&mut plane, &window, json!({}), 1000);
-                                assert_eq!(reply["status"], "handoff_published", "{name}");
-                            }
-                        }
                         "session_renews" => {
                             let every = step["every_ms"].as_u64().unwrap();
                             renewals = Some((every, at + every));
@@ -1359,7 +1020,7 @@ pub(super) mod tests {
                     continue;
                 }
                 let channel = step["channel"].as_str().unwrap();
-                if channel != "pipe" && channel != "mcp" {
+                if channel != "pipe" {
                     continue;
                 }
                 if let Some(send) = step.get("send") {
@@ -1367,14 +1028,9 @@ pub(super) mod tests {
                     if send.to_string().contains("\"elided\"") {
                         continue;
                     }
-                    let send = expand(send.clone());
-                    let method = if channel == "pipe" {
-                        serde_json::from_value::<ControlRequest>(send)
-                            .unwrap()
-                            .method
-                    } else {
-                        serde_json::from_value::<ControlMethod>(send["method"].clone()).unwrap()
-                    };
+                    let method = serde_json::from_value::<ControlRequest>(send.clone())
+                        .unwrap()
+                        .method;
                     pending = plane
                         .handle(&method)
                         .map(|reply| serde_json::to_value(reply).unwrap());
@@ -1388,14 +1044,14 @@ pub(super) mod tests {
                         ));
                     }
                 } else if let (Some(reply), Some(actual)) = (step.get("reply"), pending.take()) {
-                    assert_eq!(actual, expand(reply.clone()), "{name} at {at}");
+                    assert_eq!(&actual, reply, "{name} at {at}");
                     asserted += 1;
                 }
             }
             assert!(asserted > 0, "{name}: no reply asserted");
             total += asserted;
         }
-        assert!(total > 60, "{total}");
+        assert_eq!(total, 37);
     }
 
     #[test]
@@ -1451,130 +1107,6 @@ pub(super) mod tests {
         assert_eq!(renew(&mut plane, first), failure(WINDOW_UNKNOWN));
         open(&mut plane, "after expiry");
         assert_eq!(renew(&mut plane, last), failure(WINDOW_UNKNOWN));
-    }
-
-    #[test]
-    fn sequences_are_never_reused_and_ack_frees_the_queue() {
-        let (_, mut plane) = new_plane();
-        let window = open(&mut plane, "a");
-        for _ in 0..DRAFTS_PER_WINDOW {
-            assert_eq!(
-                submit(&mut plane, window.0, json!(1))["status"],
-                "assistance_queued"
-            );
-        }
-        assert_eq!(
-            submit(&mut plane, window.0, json!(1)),
-            failure(ASSISTANCE_QUEUE_FULL)
-        );
-        let first = drain(&mut plane, &window, Some(0), 8);
-        assert_eq!(first["next"], 9);
-        let acked = drain(&mut plane, &window, Some(16), 1);
-        assert_eq!(
-            acked,
-            json!({"status": "assistance_drained", "drafts": [], "next": null})
-        );
-        assert_eq!(plane.windows[0].draft_bytes, 0);
-        assert_eq!(submit(&mut plane, window.0, json!(1))["queued"], 1);
-        let redrained = drain(&mut plane, &window, Some(16), 1);
-        assert_eq!(redrained["drafts"][0]["sequence"], 17);
-        // Acknowledging an already removed range again is idempotent.
-        assert_eq!(
-            drain(&mut plane, &window, Some(3), 1)["drafts"][0]["sequence"],
-            17
-        );
-        assert_eq!(
-            drain(&mut plane, &window, Some(18), 1),
-            failure(ASSISTANCE_ACK_AHEAD)
-        );
-    }
-
-    #[test]
-    fn drain_limit_zero_is_invalid_and_does_not_acknowledge() {
-        let (_, mut plane) = new_plane();
-        let window = open(&mut plane, "a");
-        submit(&mut plane, window.0, json!({"q": 1}));
-        assert_eq!(
-            drain(&mut plane, &window, Some(1), 0),
-            failure(ASSISTANCE_DRAIN_LIMIT_INVALID)
-        );
-        assert_eq!(
-            drain(&mut plane, &window, None, 1)["drafts"][0]["sequence"],
-            1
-        );
-    }
-
-    #[test]
-    fn submit_and_drain_refuse_unknown_and_foreign_windows() {
-        let (_, mut plane) = new_plane();
-        let window = open(&mut plane, "a");
-        let other = open(&mut plane, "b");
-        let unknown = Incarnation::from_bytes([0x99; 16]);
-        assert_eq!(
-            submit(&mut plane, unknown, json!(1)),
-            failure(WINDOW_UNKNOWN)
-        );
-        assert_eq!(
-            drain(&mut plane, &(window.0, other.1), None, 8),
-            failure(WINDOW_LEASE_INVALID)
-        );
-    }
-
-    #[test]
-    fn handoff_bounds_and_expiry() {
-        let (clock, mut plane) = new_plane();
-        let window = open(&mut plane, "a");
-        assert_eq!(
-            publish(&mut plane, &window, json!({}), 0),
-            failure(HANDOFF_TTL_INVALID)
-        );
-        let exact = Value::String("x".repeat(HANDOFF_BYTES - 2));
-        let published = publish(&mut plane, &window, exact, 10);
-        assert_eq!(published["expires_at_ms"], 10);
-        for _ in 1..HANDOFFS_PER_WINDOW {
-            publish(&mut plane, &window, json!({}), 20_000);
-        }
-        assert_eq!(
-            publish(&mut plane, &window, json!({}), 1),
-            failure(HANDOFF_CAPACITY)
-        );
-        clock.store(10, Ordering::SeqCst);
-        let id: Incarnation = serde_json::from_value(published["handoff_id"].clone()).unwrap();
-        assert_eq!(
-            call(
-                &mut plane,
-                ControlMethod::ExplorerHandoff { handoff_id: id }
-            ),
-            failure(HANDOFF_UNKNOWN)
-        );
-        assert_eq!(
-            publish(&mut plane, &window, json!({}), 1)["status"],
-            "handoff_published"
-        );
-    }
-
-    #[test]
-    fn window_expiry_drops_its_handoffs() {
-        let (clock, mut plane) = new_plane();
-        let window = open(&mut plane, "a");
-        let published = publish(&mut plane, &window, json!({"k": 1}), HANDOFF_TTL_MS);
-        let id: Incarnation = serde_json::from_value(published["handoff_id"].clone()).unwrap();
-        let read = call(
-            &mut plane,
-            ControlMethod::ExplorerHandoff { handoff_id: id },
-        );
-        assert_eq!(
-            read,
-            json!({"status": "explorer_handoff", "handoff": {"k": 1}})
-        );
-        clock.store(TTL_MS, Ordering::SeqCst);
-        assert_eq!(
-            call(
-                &mut plane,
-                ControlMethod::ExplorerHandoff { handoff_id: id }
-            ),
-            failure(HANDOFF_UNKNOWN)
-        );
     }
 
     fn selection(index: &str) -> WindowScopeSelection {
@@ -1761,7 +1293,7 @@ pub(super) mod tests {
         dispatched(&mut plane, grant_method(&expiring));
         let fourth = nonce(&plane, &expiring);
         clock.store(TTL_MS, Ordering::SeqCst);
-        let (_, swept) = dispatched(&mut plane, ControlMethod::AssistanceWindows {});
+        let (_, swept) = dispatched(&mut plane, grant_method(&expiring));
         assert_eq!(swept, vec![fourth]);
         // Service end.
         let last = open(&mut plane, "c");

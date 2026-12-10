@@ -10,5 +10,4 @@ pub mod owner_acl {
 /// I3 admin HTTP contract (split C5): leaf types, pure admission decisions and
 /// the generated-schema owner. `admin_plane` is its handler (Phase 5).
 pub mod admin_contract;
-pub mod explorer_assistance;
 pub mod http_endpoint;

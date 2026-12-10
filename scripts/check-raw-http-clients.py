@@ -38,10 +38,7 @@ def load(name):
 
 
 clients, transport = load("check-service-clients"), load("http_fixture")
-# Same complete raw read catalog as Fixture.http_mcp; assistance mutations are
-# intentionally absent from the API's documented read-only catalog.
 READ_NAMES = clients.HTTPS_API_READ_NAMES
-NONREAD_MCP_NAMES = {"draft_search", "draft_strategy", "draft_plan", "suggest_view"}
 # Every case names the fixture index (U110); the escape stays refused inside it.
 SCOPE_CASE = ("search_passages", {"query": "rawexamplemarker", "mode": "lexical", "response_mode": "full"})
 CASES = (
@@ -217,7 +214,7 @@ def verify_catalog(catalog, mcp_catalog):
     mcp_read_count = sum(name.removeprefix("airk_") in READ_NAMES for name in mcp_catalog)
     mcp_extra = {name.removeprefix("airk_") for name in mcp_catalog} - READ_NAMES
     if (len(schemas) != len(READ_NAMES) or set(raw) != READ_NAMES or set(mcp) != READ_NAMES
-            or mcp_read_count != len(READ_NAMES) or not mcp_extra <= NONREAD_MCP_NAMES):
+            or mcp_read_count != len(READ_NAMES) or mcp_extra):
         raise AssertionError("Complete raw/MCP read catalog is incomplete or duplicated")
     def values(rows):
         return {name: {key: value for key, value in schema.items() if key != "name"}

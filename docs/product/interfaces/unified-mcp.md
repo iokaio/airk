@@ -14,11 +14,11 @@ complete/selected exports retain applicable reasons without additional reads.
 
 
 
-For detailed per-tool developer guidance, see the [MCP developer guide](mcp-developer-guide.md) and its companion [CLI developer guide](cli-developer-guide.md). In the unpublished 1.8.14 implementation, CLI `tools list/help/call/shell` and public HTTPS use the same 29-tool catalog and public routing. The 19 native evidence/help/plan/scope operations are its backend subset; `projects` and nine Assistance tools retain their distinct connection/proposal scope. Direct administrative commands remain separately authorized.
+For detailed per-tool developer guidance, see the [MCP developer guide](mcp-developer-guide.md) and its companion [CLI developer guide](cli-developer-guide.md). Direct administrative commands remain separately authorized.
 
 
 
-The unpublished AIRK 1.8.14 implementation used one server named `airk`, with 29 unique, unprefixed tools; since 27 November 2026 MCP offers seven of them (see below) (the historical 1.6.4 catalog has 27). Evidence tools answer from the configured index. `parse` prepares or executes a bounded read-only evidence plan without an editor. Help explains AIRK. Draft tools prepare suggestions that wait for the user in Explorer. Current qualification limits are recorded in the [1.8.14 working record](../../releases/release-1.8.14.md).
+The `airk` server advertises six public tools. Evidence tools read from the configured index. Native `parse` prepares or executes a bounded read-only evidence plan without an editor. Help explains AIRK.
 
 **Historical P1 scope:** P1 repaired compact discovery bindings inside `parse` and advertised its nested
 plan/recipe/budget/output inputs as JSON objects. See the [shared binding and
@@ -49,7 +49,7 @@ Tool names are unique within this server; the client may add its own server name
 
 | `index_status` | Quick published counts, exact publication, freshness and semantic readiness. No editor or runtime/job probes. |
 
-| `diagnostics` | Detailed coverage, runtime/process identities, job progress, queues, watcher/waits and optional editor attachment. May take longer; does not index or repair. |
+| `diagnostics` | Detailed coverage, runtime/process identities, job progress, queues and watcher/wait observations. May take longer; does not index or repair. |
 
 | `capabilities` | Describe extraction adapters and supported evidence capabilities. |
 
@@ -79,25 +79,7 @@ Tool names are unique within this server; the client may add its own server name
 
 | `changes` | Validate remembered evidence or page through observed indexed changes. |
 
-| `help` | Read native topics/CLI help/tool schemas, search bundled guidance with `query`, or read a guide with `topic_id`. Returns documentation. |
-
-| `draft_search` | Propose an Explorer Search form; returns a receipt and never runs the query. |
-
-| `draft_strategy` | Propose a Studio strategy using supported templates/operators; never executes it. |
-
-| `draft_plan` | Propose Planner tasks and instructions; never saves the plan. |
-
-| `suggest_view` | Propose Navigation, Review or Management guidance using `kind` and a typed `draft`; never runs a management action or test. |
-
-| `list_templates` | Discover the installed strategy pack, with bounded paging and availability. |
-
-| `get_template` | Read one installed template's parameters, defaults and contracts. |
-
-| `validate_draft` | Validate a proposal without admitting it to the Inbox. |
-
-| `proposal_status` | Read a proposal's review state; applied does not mean executed. |
-
-| `get_handoff` | Read only the complete snapshot explicitly shared by the user through an expiring token. |
+| `help` | Search bundled guidance with `question`, read a guide with `topic`, or look up a CLI command or tool schema. |
 
 ## Public tool names
 
@@ -160,7 +142,7 @@ Every other public tool, including `file_info`, keeps its name.
 
 ## What MCP offers (user decision, 27 November 2026)
 
-An MCP client sees and may call only seven core retrieval tools:
+On 27 November 2026, MCP clients could call seven retrieval tools:
 `gather_context`, `search_passages`, `find_definition`,
 `find_identifier_occurrences`, `read_indexed_range`, `outline_file` and
 `list_indexed_files`. The user first kept ten, then removed `read_around`,
@@ -169,8 +151,7 @@ replies already carry publication tokens, readiness and coverage, and a wider
 `read_indexed_range` serves for more lines. Every other operation (`context`,
 `file_info`, `status`, `capabilities`, `changes`, `code_facts`,
 `relationships`, `imports`, `document_facts`, `parse`, `diagnostics`, `help`,
-`projects`, `query_scope`, `list_scopes` and the Explorer drafting and handoff
-tools)
+`projects`, `query_scope`, `list_scopes`)
 stays in `airk`, Admin and Workbench. Over MCP it is absent from
 `tools/list`, and a call to it, by public or native name, is refused
 `UNKNOWN_TOOL`. `airk-core::tool_names::MCP_TOOLS` owns the list, and the MCP
@@ -195,7 +176,7 @@ refused once that publication is superseded.
 
 
 
-For a task needing evidence from several places, call `gather_context` first with `task` and `needs`. For a named identifier, prefer compact `find_definition`, scoped `find_references`, then a bounded `read_indexed_range`/`read_around` expansion. Use `search_passages` for concepts and supplementary code/document passages. `outline_file` returns indexed file structure in source order; `suggest_view` returns only a reviewed UI proposal, even when its route is named `code/outline`. Exact tokens, citations and original locations remain usable outside the connection. Terse status receipts suppress repeated observations without replacing evidence identity.
+For a task needing evidence from several places, call `gather_context` first with `task` and `needs`. For a named identifier, prefer compact `find_definition`, scoped `find_references`, then a bounded `read_indexed_range`/`read_around` expansion. Use `search_passages` for concepts and supplementary code/document passages. `outline_file` returns indexed file structure in source order. Exact tokens, citations and original locations remain usable outside the connection. Terse status receipts suppress repeated observations without replacing evidence identity.
 
 
 
@@ -219,11 +200,11 @@ New project-local connections retain a canonical source folder as their scope: `
 
 
 
-The native frontend owns stdio and direct evidence reads. The CLI composes an optional verified extension adapter for offline UI help, templates and window IPC. Kernel/store never depend on the editor. A missing, closed or invalid editor adapter cannot remove native tools or prevent evidence retrieval. For root-based launches, native help, tool-catalog discovery and configured-project listing do not elect the service; the first native observation/query checks the selected runtime and service. Explicit catalog-session and combined-session grant selectors resolve and validate live service authority before MCP metadata bootstrap, so an unavailable service or explicit Stop can refuse those connections before discovery. Both launch paths respect explicit Stop. Root-based registration discovery does not grant evidence access to newly created catalog indexes; use an explicitly reviewed catalog-session or combined-session grant for those indexes. Supported legacy imported-snapshot reads retain their own compatibility contract. UI help requires the configured verified extension bundle, but no open window; UI drafts require a matching trusted window.
+The native frontend owns stdio and direct evidence reads. For root-based launches, native help, tool-catalog discovery and configured-project listing do not elect the service; the first native observation/query checks the selected runtime and service. Explicit catalog-session and combined-session grant selectors resolve and validate live service authority before MCP metadata bootstrap, so an unavailable service or explicit Stop can refuse those connections before discovery. Both launch paths respect explicit Stop. Root-based registration discovery does not grant evidence access to newly created catalog indexes; use an explicitly reviewed catalog-session or combined-session grant for those indexes. Supported legacy imported-snapshot reads retain their own compatibility contract.
 
 
 
-`index_status` keeps compact publication/readiness fields and adds the configured `project` scope. In the 1.8.0 F06a candidate, it has a ten-second cold-setup allowance followed by a two-second observation allowance. Setup keeps the original shared attempt start time. Expiration reports readiness as unknown, null evidence, and `index_error.stage` identifying setup or observation. Hidden `airk_status` follows the same dispatch, schema and deadline contract. Genuine preparation/verification failures remain errors for both names: the internal/native chain is preserved, while the MCP bridge returns its existing generic `isError` response. Only deadline expiry is reported as an unknown setup-timeout observation. `diagnostics` adds detailed native observations and `explorer`. Neither response mode nor include_status makes status run diagnostics. Each component retains its own availability and observation age. A successful status envelope can report unavailable evidence; callers must require `index_state: available`, the expected collection and a publication token before treating results as indexed evidence. Source publication and semantic coverage remain separate observations. Native usage accounting stays at the evidence boundary; optional editor calls and the added UI portion of composite status are not measured as native evidence bytes.
+`index_status` keeps compact publication/readiness fields and adds the configured `project` scope. In the 1.8.0 F06a candidate, it has a ten-second cold-setup allowance followed by a two-second observation allowance. Setup keeps the original shared attempt start time. Expiration reports readiness as unknown, null evidence, and `index_error.stage` identifying setup or observation. Hidden `airk_status` follows the same dispatch, schema and deadline contract. Genuine preparation/verification failures remain errors for both names: the internal/native chain is preserved, while the MCP bridge returns its existing generic `isError` response. Only deadline expiry is reported as an unknown setup-timeout observation. `diagnostics` adds detailed native observations. Neither response mode nor include_status makes status run diagnostics. Each component retains its own availability and observation age. A successful status envelope can report unavailable evidence; callers must require `index_state: available`, the expected collection and a publication token before treating results as indexed evidence. Source publication and semantic coverage remain separate observations. Native usage accounting stays at the evidence boundary.
 
 
 

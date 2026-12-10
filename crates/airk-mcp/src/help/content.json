@@ -7542,7 +7542,7 @@
     },
     {
       "id": "explorer-what",
-      "text": "The Explorer is the VS Code extension's window for AIRK; open it with AIRK: Open Explorer. Its main destinations are Overview, Search, Indexes, Activity, Agents, Service and Help; Explore evidence adds Code, Documents, Evidence, Review and Strategies. Indexes holds Search scope and the Index library. Agents connects Claude Code, Codex and VS Code. Advanced management opens browser Admin.\n\nApplying a search scope stores it as the default of every folder in that window (see scope-default). Editing agent settings is done in Admin, not the Explorer. The extension is separate from the service and needs VS Code 1.140 or later; the CLI, Admin and agents work without it.",
+      "text": "The Explorer is the VS Code extension's window for AIRK; open it with AIRK: Open Explorer. Its main destinations are Overview, Search, Indexes, Activity, Agents, Service and Help; Explore evidence adds Code, Documents, Evidence and Review. Indexes holds Search scope and the Index library. Agents connects Claude Code, Codex and VS Code. Advanced management opens browser Admin.\n\nApplying a search scope stores it as the default of every folder in that window (see scope-default). Editing agent settings is done in Admin, not the Explorer. The extension is separate from the service and needs VS Code 1.140 or later; the CLI, Admin and agents work without it.",
       "title": "What is the AIRK Explorer?"
     },
     {

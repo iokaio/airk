@@ -405,9 +405,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         }
         ControlResponse::ToolCallFailed { .. } => NativeOutcome::Refused("tool_call_failed".into()),
         ControlResponse::AgentRefused { .. } => NativeOutcome::Refused("agent_refused".into()),
-        ControlResponse::ExplorerOfflineFailed { .. } => {
-            NativeOutcome::Refused("explorer_offline_failed".into())
-        }
         ControlResponse::UsageReadFailed { .. } => {
             NativeOutcome::Refused("usage_read_failed".into())
         }
@@ -495,12 +492,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::WindowClosed { .. }
         | ControlResponse::WindowScopeGranted { .. }
         | ControlResponse::WindowScopeReleased { .. }
-        | ControlResponse::AssistanceWindows { .. }
-        | ControlResponse::AssistanceQueued { .. }
-        | ControlResponse::AssistanceDrained { .. }
-        | ControlResponse::HandoffPublished { .. }
-        | ControlResponse::ExplorerHandoff { .. }
-        | ControlResponse::ExplorerOffline { .. }
         | ControlResponse::ModelCatalog { .. }
         | ControlResponse::UsageDocument { .. }
         | ControlResponse::ConfigurationPrepared { .. }

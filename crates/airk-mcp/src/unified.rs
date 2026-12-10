@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! One agent-facing catalog. Native evidence and editor drafts keep separate owners.
+//! Native tool routing across the configured projects.
 use crate::remote::{RemoteFuture, RemoteTools};
 pub use crate::response::{failure, success};
 pub use crate::tool_catalog::unified_tools as tools;
-use crate::tool_catalog::{UI_NAMES, replace_diagnostic_tool};
 use anyhow::{Result, ensure};
 use rmcp::model::Tool;
 use serde_json::{Map, Value, json};
@@ -17,87 +16,10 @@ pub mod service_starting;
 
 pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined, used and tested, as ranges to read. related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. read_document returns indexed text from one current document with its original locations and revision. Typed retries are safe; never replay uncertain work.";
 
-pub trait ExplorerTools: Send + Sync + 'static {
-    fn call(
-        &self,
-        project: Option<String>,
-        tool: String,
-        arguments: Map<String, Value>,
-        client: airk_core::usage::ClientFamily,
-    ) -> RemoteFuture<'_>;
-}
-
 /// Whether a call name selects this native tool: its native name or its
 /// public name. The old public name of a renamed tool selects nothing.
 fn selects_native(native: &str, name: &str) -> bool {
     native == name || airk_core::tool_names::public_name_of_native(native) == Some(name)
-}
-
-fn public_diagnostic_text(text: &str) -> String {
-    let mut text = text.to_owned();
-    for (public, old) in UI_NAMES {
-        text = replace_diagnostic_tool(&text, old, public);
-    }
-    for (old, public) in [
-        ("airk_explorer_ui_status", "diagnostics (explorer.ui)"),
-        ("airk_explorer_help_search", "help"),
-        ("airk_explorer_help_get", "help"),
-        ("airk_explorer_suggest_navigation", "suggest_view"),
-        ("airk_explorer_suggest_review", "suggest_view"),
-        ("airk_explorer_suggest_management", "suggest_view"),
-        ("airk_help", "help"),
-    ] {
-        text = replace_diagnostic_tool(&text, old, public);
-    }
-    text
-}
-
-/// Rewrite only adapter-authored diagnostics. Strategy operators, template
-/// bodies, shared handoff content, and evidence retain their exact bytes.
-fn public_ui_response(tool: &str, mut result: Value) -> Value {
-    let Some(mut value) = body(&result) else {
-        return result;
-    };
-    if let Some(error) = value.get_mut("error").and_then(Value::as_object_mut) {
-        for field in ["message", "detail"] {
-            if let Some(Value::String(text)) = error.get_mut(field) {
-                *text = public_diagnostic_text(text);
-            }
-        }
-    }
-    if value.get("valid") == Some(&Value::Bool(false))
-        && let Some(errors) = value.get_mut("errors").and_then(Value::as_array_mut)
-    {
-        for error in errors {
-            if let Some(Value::String(text)) = error.get_mut("message") {
-                *text = public_diagnostic_text(text);
-            }
-        }
-    }
-    if matches!(
-        tool,
-        "airk_explorer_help_get" | "airk_explorer_help_search" | "airk_explorer_ui_status"
-    ) && let Some(notes) = value.get_mut("notes").and_then(Value::as_array_mut)
-    {
-        for note in notes {
-            if let Value::String(text) = note {
-                *text = public_diagnostic_text(text);
-            }
-        }
-    }
-    // Both MCP representations must carry the same projected diagnostics.
-    if result.get("structuredContent").is_some() {
-        result["structuredContent"] = value.clone();
-    }
-    if let Some(Value::String(text)) = result
-        .get_mut("content")
-        .and_then(Value::as_array_mut)
-        .and_then(|items| items.first_mut())
-        .and_then(|item| item.get_mut("text"))
-    {
-        *text = value.to_string();
-    }
-    result
 }
 
 fn body(value: &Value) -> Option<Value> {
@@ -116,16 +38,11 @@ pub struct Project {
 pub struct Unified {
     projects: BTreeMap<String, Project>,
     default: Option<String>,
-    explorer: Option<Arc<dyn ExplorerTools>>,
-    client: std::sync::Mutex<airk_core::usage::ClientFamily>,
 }
 impl Unified {
     /// A combined connection has no invented legacy ProjectBinding. The
     /// sentinel is internal routing identity, never a discovery/grant token.
-    pub fn combined(
-        backend: Arc<dyn RemoteTools>,
-        explorer: Option<Arc<dyn ExplorerTools>>,
-    ) -> Result<Self> {
+    pub fn combined(backend: Arc<dyn RemoteTools>) -> Result<Self> {
         ensure!(
             backend.combined_scope().is_some(),
             "combined session selection required"
@@ -143,8 +60,6 @@ impl Unified {
                 },
             )]),
             default: Some("combined".into()),
-            explorer,
-            client: std::sync::Mutex::new(airk_core::usage::ClientFamily::Unknown),
         })
     }
     fn combined_backend(&self) -> Option<&Arc<dyn RemoteTools>> {
@@ -159,56 +74,7 @@ impl Unified {
             .map(|project| &project.backend)
             .filter(|backend| backend.combined_scope().is_some())
     }
-    fn validate_combined_search_draft(&self, args: &Map<String, Value>) -> Result<()> {
-        let backend = self
-            .combined_backend()
-            .ok_or_else(|| anyhow::anyhow!("combined selection required"))?;
-        let frozen = backend.combined_scope().expect("selected combined backend");
-        ensure!(
-            !args.contains_key("project"),
-            "combined draft cannot select a legacy binding"
-        );
-        let draft = args
-            .get("draft")
-            .and_then(Value::as_object)
-            .ok_or_else(|| anyhow::anyhow!("search draft requires an object"))?;
-        let selector = Value::Object(
-            draft
-                .iter()
-                .filter(|(key, _)| {
-                    matches!(
-                        key.as_str(),
-                        "project_ids" | "index_ids" | "member_availability"
-                    )
-                })
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        );
-        let selected: airk_core::combined_reads::QuerySelection = serde_json::from_value(selector)?;
-        selected.validate()?;
-        let mut projects = selected.project_ids;
-        projects.sort();
-        let mut frozen_projects = frozen.project_ids.clone();
-        frozen_projects.sort();
-        let indexes = selected.index_ids.map(|mut ids| {
-            ids.sort();
-            ids
-        });
-        let frozen_indexes = frozen.index_ids.clone().map(|mut ids| {
-            ids.sort();
-            ids
-        });
-        ensure!(
-            projects == frozen_projects && indexes == frozen_indexes,
-            "search draft must retain the exact frozen connection selection"
-        );
-        Ok(())
-    }
-    pub fn new(
-        projects: Vec<Project>,
-        default: Option<String>,
-        explorer: Option<Arc<dyn ExplorerTools>>,
-    ) -> Result<Self> {
+    pub fn new(projects: Vec<Project>, default: Option<String>) -> Result<Self> {
         ensure!(
             !projects.is_empty() && projects.len() <= 32,
             "invalid configured project count"
@@ -230,18 +96,13 @@ impl Unified {
             default.as_ref().is_none_or(|id| projects.contains_key(id)),
             "unknown default project"
         );
-        Ok(Self {
-            projects,
-            default,
-            explorer,
-            client: std::sync::Mutex::new(airk_core::usage::ClientFamily::Unknown),
-        })
+        Ok(Self { projects, default })
     }
     fn select(&self, args: &mut Map<String, Value>) -> std::result::Result<&Project, Value> {
         if self.combined_backend().is_some() {
             return Err(failure(
                 "QUALIFIED_UI_SCOPE_REQUIRED",
-                "This connection has a combined query selection. Choose an originating index in Workbench before creating a scoped editor draft.",
+                "A combined connection requires its configured selection.",
             ));
         }
         let selected = match args.remove("project") {
@@ -267,31 +128,18 @@ impl Unified {
             "This connection serves several projects and has no default. Ask the user to set a default project for this agent connection in AIRK Admin, or pass project from the CLI.",
         )
     }
-    async fn ui(&self, project: Option<String>, name: &str, args: Map<String, Value>) -> Value {
-        let Some(explorer) = &self.explorer else {
-            return failure(
-                "UI_UNAVAILABLE",
-                "Explorer integration is not configured. Native retrieval and native help remain available.",
-            );
-        };
-        let client = *self.client.lock().unwrap();
-        let result = explorer.call(project, name.into(), args, client).await.unwrap_or_else(|_| failure("UI_UNAVAILABLE", "The verified Explorer adapter is unavailable. Check diagnostics and the installed extension; native retrieval remains available."));
-        public_ui_response(name, result)
-    }
     async fn help(&self, mut args: Map<String, Value>) -> Value {
         if let Err(error) = crate::help::validate_detail_selector(&args) {
             return serde_json::to_value(crate::response::error_result(&error))
                 .expect("typed help argument refusal");
         }
-        let native_selector = !args.contains_key("query")
-            && !args.contains_key("topic_id")
-            && args.get("tool").is_none_or(|name| {
-                name.as_str().is_some_and(|name| {
-                    crate::local::tools()
-                        .iter()
-                        .any(|tool| selects_native(&tool.name, name))
-                })
-            });
+        let native_selector = args.get("tool").is_none_or(|name| {
+            name.as_str().is_some_and(|name| {
+                crate::local::tools()
+                    .iter()
+                    .any(|tool| selects_native(&tool.name, name))
+            })
+        });
         if native_selector {
             if let Some(backend) = self.combined_backend() {
                 if args.contains_key("project") {
@@ -340,14 +188,10 @@ impl Unified {
         }
         if args.keys().any(|k| {
             ![
-                "query",
-                "topic_id",
+                "question",
                 "topic",
                 "command",
                 "tool",
-                "detail",
-                "area",
-                "limit",
                 "start_line",
                 "max_bytes",
                 "response_mode",
@@ -357,31 +201,6 @@ impl Unified {
             .contains(&k.as_str())
         }) {
             return failure("INVALID_SCHEMA", "Unknown help argument.");
-        }
-        // Only bundled UI selectors add mutual exclusivity here. Native topic
-        // qualifiers (for example topic=tools with tool=search) are validated by
-        // the same canonical help implementation used by the native aliases.
-        if (args.contains_key("query") || args.contains_key("topic_id"))
-            && ["query", "topic_id", "topic", "command", "tool"]
-                .iter()
-                .filter(|key| args.contains_key(**key))
-                .count()
-                > 1
-        {
-            return failure("INVALID_HELP_SELECTOR", "Choose one help selector.");
-        }
-        if args.contains_key("query") || args.contains_key("topic_id") {
-            args.remove("response_mode");
-            args.remove("include_status");
-            // Guidance has no Lean/Rich evidence projection; the UI adapter keeps
-            // its existing strict contract, just as for metadata display controls.
-            args.remove("reply_detail");
-            let name = if args.contains_key("query") {
-                "airk_explorer_help_search"
-            } else {
-                "airk_explorer_help_get"
-            };
-            return self.ui(None, name, args).await;
         }
         if let Some(Value::String(name)) = args.get("tool") {
             args.insert(
@@ -505,7 +324,6 @@ impl RemoteTools for Unified {
             .any(|t| selects_native(&t.name, tool))
     }
     fn client(&self, client: airk_core::usage::ClientFamily) {
-        *self.client.lock().unwrap() = client;
         for project in self.projects.values() {
             project.backend.client(client);
         }
@@ -554,42 +372,6 @@ impl RemoteTools for Unified {
                     return project.backend.call("airk_query_scope".into(), args).await;
                 }
                 return Ok(crate::combined::legacy_discovery(Value::Object(args)));
-            }
-            if matches!(
-                tool.as_str(),
-                "draft_search" | "airk_explorer_suggest_search"
-            ) && self.combined_backend().is_some()
-            {
-                if self.validate_combined_search_draft(&args).is_err() {
-                    return Ok(failure(
-                        "INVALID_QUERY_SCOPE",
-                        "A combined Search draft must carry the exact frozen project_ids and index_ids selection inside draft; legacy project bindings are not accepted.",
-                    ));
-                }
-                // Inert form proposal to the descriptor's window. The complete
-                // explicit selection travels in the draft and grants no access.
-                return Ok(self.ui(None, "airk_explorer_suggest_search", args).await);
-            }
-            if tool.starts_with("airk_explorer_")
-                && serde_json::from_str::<Vec<Tool>>(include_str!("unified_explorer.json"))?
-                    .iter()
-                    .any(|entry| entry.name == tool)
-            {
-                let project = if matches!(
-                    tool.as_str(),
-                    "airk_explorer_help_search"
-                        | "airk_explorer_help_get"
-                        | "airk_explorer_templates_list"
-                        | "airk_explorer_template_get"
-                ) {
-                    None
-                } else {
-                    match self.select(&mut args) {
-                        Ok(p) => Some(p.binding.clone()),
-                        Err(error) => return Ok(error),
-                    }
-                };
-                return Ok(self.ui(project, &tool, args).await);
             }
             // Operator calls can name the internal dispatch tool. The MCP bridge
             // checks its public catalog before a call reaches this selector.
@@ -809,14 +591,7 @@ impl RemoteTools for Unified {
                         }
                         return Ok(success(value));
                     }
-                    let (index, explorer) = tokio::join!(
-                        project.backend.call(native.name.to_string(), args),
-                        self.ui(
-                            Some(project.binding.clone()),
-                            "airk_explorer_ui_status",
-                            Map::new()
-                        )
-                    );
+                    let index = project.backend.call(native.name.to_string(), args).await;
                     let index = match index {
                         Ok(value) if value["isError"] == true => return Ok(value),
                         Ok(value) => value,
@@ -837,10 +612,6 @@ impl RemoteTools for Unified {
                     let mut value =
                         body(&index).unwrap_or_else(|| json!({"index_state":"unavailable"}));
                     if let Some(fields) = value.as_object_mut() {
-                        fields.insert(
-                            "explorer".into(),
-                            body(&explorer).unwrap_or_else(|| json!({"available":false})),
-                        );
                         fields.insert("project".into(), json!(project.binding));
                     }
                     return Ok(success(value));
@@ -850,33 +621,9 @@ impl RemoteTools for Unified {
                     && result["isError"] != true
                     && let Some(value) = body(&result)
                 {
-                    let diagnostics = value["steps"].as_array().is_some_and(|steps| {
-                        steps.iter().any(|step| {
-                            step["tool"] == "diagnostics"
-                                && step["status"] == "complete"
-                                && step["result"].is_object()
-                        })
-                    });
-                    let explorer = if diagnostics {
-                        let response = self
-                            .ui(
-                                Some(project.binding.clone()),
-                                "airk_explorer_ui_status",
-                                Map::new(),
-                            )
-                            .await;
-                        Some(body(&response).unwrap_or_else(|| json!({"available":false})))
-                    } else {
-                        None
-                    };
                     let mapped = crate::remote::map_plan_results(value, |tool, fields| {
                         if matches!(tool, "status" | "diagnostics") {
                             fields.insert("project".into(), json!(project.binding));
-                        }
-                        if tool == "diagnostics"
-                            && let Some(explorer) = &explorer
-                        {
-                            fields.insert("explorer".into(), explorer.clone());
                         }
                     });
                     let value = match mapped {
@@ -908,50 +655,6 @@ impl RemoteTools for Unified {
                 }
                 return Ok(result);
             }
-            let ui = UI_NAMES
-                .iter()
-                .find(|(name, old)| *name == tool || *old == tool)
-                .map(|(_, old)| *old);
-            if let Some(name) = ui {
-                let project = if matches!(
-                    name,
-                    "airk_explorer_templates_list" | "airk_explorer_template_get"
-                ) {
-                    None
-                } else {
-                    match self.select(&mut args) {
-                        Ok(p) => Some(p.binding.clone()),
-                        Err(error) => return Ok(error),
-                    }
-                };
-                return Ok(self.ui(project, name, args).await);
-            }
-            if tool == "suggest_view" {
-                let project = match self.select(&mut args) {
-                    Ok(p) => p,
-                    Err(error) => return Ok(error),
-                };
-                if args.len() != 2 {
-                    return Ok(failure(
-                        "INVALID_SCHEMA",
-                        "suggest_view requires kind and draft.",
-                    ));
-                }
-                let Some(kind) = args
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .filter(|k| ["navigation", "review", "management"].contains(k))
-                else {
-                    return Ok(failure("INVALID_SCHEMA", "Unknown view suggestion kind."));
-                };
-                let name = format!("airk_explorer_suggest_{kind}");
-                let Some(draft) = args.get("draft").and_then(Value::as_object) else {
-                    return Ok(failure("INVALID_SCHEMA", "draft must be an object."));
-                };
-                return Ok(self
-                    .ui(Some(project.binding.clone()), &name, draft.clone())
-                    .await);
-            }
             Ok(failure(
                 "UNKNOWN_TOOL",
                 "Use the unified tools/list catalog.",
@@ -981,7 +684,6 @@ mod tests {
                 backend: Arc::new(Malformed),
             }],
             Some(binding),
-            None,
         )?;
         for alias in ["parse", "airk_parse"] {
             let error = unified.call(alias.into(), Map::new()).await.unwrap_err();
@@ -1093,7 +795,6 @@ mod tests {
                     backend: Arc::new(Preparation { expired }),
                 }],
                 Some(binding),
-                None,
             )?;
             for name in ["index_status", "airk_status"] {
                 let result = unified.call(name.into(), Map::new()).await;
@@ -1152,7 +853,7 @@ mod tests {
                 }),
             })
             .collect();
-        let unified = Unified::new(projects, None, None)?;
+        let unified = Unified::new(projects, None)?;
         assert!(
             format!("{:#}", unified.shutdown().await.unwrap_err()).contains("first cleanup failed")
         );
@@ -1200,31 +901,9 @@ mod tests {
             })
         }
     }
-    type UiCall = (Option<String>, String, Map<String, Value>);
-    #[derive(Default)]
-    struct Ui {
-        calls: Mutex<Vec<UiCall>>,
-    }
-    impl ExplorerTools for Ui {
-        fn call(
-            &self,
-            project: Option<String>,
-            tool: String,
-            args: Map<String, Value>,
-            _: airk_core::usage::ClientFamily,
-        ) -> RemoteFuture<'_> {
-            Box::pin(async move {
-                self.calls.lock().unwrap().push((project, tool, args));
-                Ok(success(
-                    json!({"ui":{"attached":false,"code":"UI_NOT_ATTACHED"},"executed":false}),
-                ))
-            })
-        }
-    }
-    fn fixture(multiple: bool, editor: bool) -> (Unified, Arc<Native>, Arc<Native>, Arc<Ui>) {
+    fn fixture(multiple: bool) -> (Unified, Arc<Native>, Arc<Native>) {
         let a = Arc::new(Native::default());
         let b = Arc::new(Native::default());
-        let ui = Arc::new(Ui::default());
         let mut projects = vec![Project {
             binding: "aa".repeat(32),
             name: "one".into(),
@@ -1240,15 +919,9 @@ mod tests {
             });
         }
         (
-            Unified::new(
-                projects,
-                (!multiple).then(|| "aa".repeat(32)),
-                editor.then(|| ui.clone() as Arc<dyn ExplorerTools>),
-            )
-            .unwrap(),
+            Unified::new(projects, (!multiple).then(|| "aa".repeat(32))).unwrap(),
             a,
             b,
-            ui,
         )
     }
     async fn call(u: &Unified, name: &str, args: Value) -> Value {
@@ -1257,8 +930,8 @@ mod tests {
             .unwrap()
     }
     #[tokio::test]
-    async fn plan_status_and_diagnostics_keep_unified_project_and_editor_observations() {
-        let (unified, _, _, ui) = fixture(false, true);
+    async fn plan_status_and_diagnostics_keep_the_unified_project_observation() {
+        let (unified, _, _) = fixture(false);
         for tool in ["status", "diagnostics"] {
             let result = call(
                 &unified,
@@ -1269,18 +942,7 @@ mod tests {
             let value = body(&result).unwrap();
             assert_eq!(value["steps"][0]["result"]["project"], "aa".repeat(32));
             assert_eq!(value["steps"][0]["result"]["files"], 1);
-            if tool == "diagnostics" {
-                assert_eq!(
-                    value["steps"][0]["result"]["explorer"]["ui"]["code"],
-                    "UI_NOT_ATTACHED"
-                );
-            }
         }
-        assert_eq!(
-            ui.calls.lock().unwrap().len(),
-            1,
-            "only diagnostics probes the editor"
-        );
     }
     #[test]
     fn immutable_catalog_preserves_exact_definitions_and_isolates_caller_mutation() {
@@ -1305,24 +967,17 @@ mod tests {
             "covering_tests",
             "diagnostics",
             "document_facts",
-            "draft_plan",
-            "draft_search",
-            "draft_strategy",
             "file_info",
             "find_code",
             "find_definition",
             "find_identifier_occurrences",
-            "get_handoff",
-            "get_template",
             "help",
             "imports",
             "index_status",
             "list_indexed_files",
-            "list_templates",
             "outline_file",
             "parse",
             "projects",
-            "proposal_status",
             "query_scope",
             "read_around",
             "read_document",
@@ -1331,8 +986,6 @@ mod tests {
             "relationships",
             "search_passages",
             "session_map",
-            "suggest_view",
-            "validate_draft",
         ];
         assert_eq!(catalog.len(), expected.len());
         let names: std::collections::BTreeSet<_> =
@@ -1346,32 +999,13 @@ mod tests {
             for key in ["oneOf", "anyOf", "allOf", "not", "if", "then", "else"] {
                 assert!(schema.get(key).is_none(), "{} uses root {key}", tool.name);
             }
-            if tool.name == "suggest_view" {
-                assert_eq!(schema["required"], json!(["kind", "draft"]));
-                let variants = schema["properties"]["draft"]["anyOf"].as_array().unwrap();
-                assert_eq!(variants.len(), 3);
-                for (variant, field) in variants.iter().zip(["route", "schema_version", "intent"]) {
-                    assert_eq!(variant["additionalProperties"], false);
-                    assert!(
-                        variant["required"]
-                            .as_array()
-                            .unwrap()
-                            .contains(&json!(field))
-                    );
-                }
-            }
-            let writes = tool.name.starts_with("draft_") || tool.name == "suggest_view";
-            assert_eq!(
-                value["annotations"]["readOnlyHint"], !writes,
-                "{}",
-                tool.name
-            );
+            assert_eq!(value["annotations"]["readOnlyHint"], true, "{}", tool.name);
             assert_eq!(value["annotations"]["destructiveHint"], false);
         }
     }
     #[tokio::test]
     async fn no_editor_does_not_block_index_reads_and_status_keeps_availability_separate() {
-        let (u, a, _, _) = fixture(false, false);
+        let (u, a, _) = fixture(false);
         assert_eq!(
             call(&u, "index_status", json!({"unexpected":true})).await["isError"],
             true
@@ -1380,10 +1014,6 @@ mod tests {
         let status = call(&u, "diagnostics", json!({})).await;
         assert_eq!(status["isError"], false);
         assert_eq!(body(&status).unwrap()["index_state"], "available");
-        assert_eq!(
-            body(&status).unwrap()["explorer"]["error"]["code"],
-            "UI_UNAVAILABLE"
-        );
         let search = call(&u, "search_passages", json!({"query":"fixture"})).await;
         assert_eq!(search["isError"], false);
         let calls = a.calls.lock().unwrap();
@@ -1391,34 +1021,8 @@ mod tests {
         assert!(!calls[1].1.contains_key("project"));
     }
     #[tokio::test]
-    async fn status_never_calls_the_editor_and_diagnostics_does() {
-        let (u, _, _, ui) = fixture(false, true);
-        let quick = call(&u, "index_status", json!({})).await;
-        assert!(body(&quick).unwrap().get("explorer").is_none());
-        assert!(ui.calls.lock().unwrap().is_empty());
-        for args in [
-            json!({"response_mode":"full"}),
-            json!({"include_status":true}),
-        ] {
-            assert!(
-                body(&call(&u, "index_status", args.clone()).await)
-                    .unwrap()
-                    .get("explorer")
-                    .is_none()
-            );
-            assert!(
-                body(&call(&u, "diagnostics", args).await)
-                    .unwrap()
-                    .get("explorer")
-                    .is_some()
-            );
-        }
-        assert_eq!(ui.calls.lock().unwrap().len(), 2);
-    }
-
-    #[tokio::test]
     async fn legacy_and_public_status_share_schema_response_and_refusal() {
-        let (u, native, _, ui) = fixture(false, true);
+        let (u, native, _) = fixture(false);
         let public = call(&u, "index_status", json!({})).await;
         let legacy = call(&u, "airk_status", json!({})).await;
         assert_eq!(public, legacy);
@@ -1436,12 +1040,11 @@ mod tests {
             call(&u, "index_status", json!({})).await,
             call(&u, "airk_status", json!({})).await
         );
-        assert!(ui.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn legacy_status_has_the_public_observation_deadline_and_null_evidence() {
-        let (u, native, _, ui) = fixture(false, true);
+        let (u, native, _) = fixture(false);
         native
             .stall_status
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1452,14 +1055,13 @@ mod tests {
             assert!(result[key].is_null());
         }
         assert_eq!(native.calls.lock().unwrap().len(), 1);
-        assert!(ui.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn quick_status_forwards_typed_admission_refusal_after_a_deadline_without_evidence() {
         // Slow hosts expire the quick deadline while the native query still
         // holds admission; the next read is refused with a typed retry hint.
-        let (u, native, _, ui) = fixture(false, true);
+        let (u, native, _) = fixture(false);
         native
             .stall_status
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1492,12 +1094,11 @@ mod tests {
         assert_eq!(recovered["index_state"], "available");
         assert_eq!(recovered["project"], "aa".repeat(32));
         assert_eq!(native.calls.lock().unwrap().len(), 3);
-        assert!(ui.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn quick_status_deadline_has_no_evidence_and_later_reads_can_recover() {
-        let (u, native, _, ui) = fixture(false, true);
+        let (u, native, _) = fixture(false);
         native
             .stall_status
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1518,7 +1119,6 @@ mod tests {
             assert!(status[field].is_null());
         }
         assert_eq!(native.calls.lock().unwrap().len(), 1);
-        assert!(ui.calls.lock().unwrap().is_empty());
         native
             .stall_status
             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1526,15 +1126,14 @@ mod tests {
             body(&call(&u, "index_status", json!({})).await).unwrap()["index_state"],
             "available"
         );
-        assert!(ui.calls.lock().unwrap().is_empty());
         let detailed = body(&call(&u, "diagnostics", json!({})).await).unwrap();
         assert_eq!(detailed["index_state"], "available");
-        assert!(detailed.get("explorer").is_some());
+        assert!(detailed.get("explorer").is_none());
     }
 
     #[tokio::test]
     async fn multi_root_requires_explicit_authorized_scope_and_never_follows_ui() {
-        let (u, a, b, _) = fixture(true, true);
+        let (u, a, b) = fixture(true);
         for args in [
             json!({"query":"fixture"}),
             json!({"query":"fixture","project":"cc".repeat(32)}),
@@ -1559,53 +1158,8 @@ mod tests {
         assert_eq!(projects["projects"].as_array().unwrap().len(), 2);
     }
     #[tokio::test]
-    async fn drafts_and_view_suggestions_only_reach_the_bound_editor_adapter() {
-        let (u, a, _, ui) = fixture(false, true);
-        let draft = json!({"schema_version":"1.0","idempotency_key":"one","title":"Review","route":"manage/activity"});
-        assert_eq!(
-            call(
-                &u,
-                "suggest_view",
-                json!({"kind":"navigation","draft":draft})
-            )
-            .await["isError"],
-            false
-        );
-        assert_eq!(
-            call(
-                &u,
-                "suggest_view",
-                json!({"kind":"navigation","draft":{},"run":true})
-            )
-            .await["isError"],
-            true
-        );
-        assert!(a.calls.lock().unwrap().is_empty());
-        let calls = ui.calls.lock().unwrap();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0, Some("aa".repeat(32)));
-        assert_eq!(calls[0].1, "airk_explorer_suggest_navigation");
-        assert_eq!(calls[0].2, draft.as_object().unwrap().clone());
-    }
-    #[tokio::test]
     async fn public_help_is_documentation_and_old_names_remain_callable() {
-        let (u, a, _, ui) = fixture(false, true);
-        let help = body(&call(&u, "help", json!({"tool":"draft_search"})).await).unwrap();
-        assert_eq!(help["tool"], "draft_search");
-        let schema: Value = serde_json::from_str(help["content"].as_str().unwrap()).unwrap();
-        assert_eq!(schema["name"], "draft_search");
-        assert_eq!(
-            call(
-                &u,
-                "help",
-                json!({"query":"repair","tool":"search_passages"})
-            )
-            .await["isError"],
-            true
-        );
-        call(&u, "help", json!({"query":"repair"})).await;
-        assert!(a.calls.lock().unwrap().is_empty());
-        assert_eq!(ui.calls.lock().unwrap()[0].1, "airk_explorer_help_search");
+        let (u, a, _) = fixture(false);
         call(&u, "airk_search", json!({"query":"fixture"})).await;
         assert_eq!(a.calls.lock().unwrap()[0].0, "airk_search");
         // Clean rename at 1.9 (decision 12): an old public name is unknown.
@@ -1627,8 +1181,6 @@ mod tests {
                 "{old}"
             );
         }
-        call(&u, "airk_explorer_ui_status", json!({})).await;
-        assert_eq!(ui.calls.lock().unwrap()[1].1, "airk_explorer_ui_status");
         for detail in ["lean", "rich"] {
             let native = call(
                 &u,
@@ -1637,17 +1189,6 @@ mod tests {
             )
             .await;
             assert_ne!(native["isError"], true, "{native}");
-            let guidance = call(&u, "help", json!({"query":"repair","reply_detail":detail})).await;
-            assert_ne!(guidance["isError"], true, "{guidance}");
-            assert!(
-                !ui.calls
-                    .lock()
-                    .unwrap()
-                    .last()
-                    .unwrap()
-                    .2
-                    .contains_key("reply_detail")
-            );
         }
         assert_eq!(
             call(
@@ -1665,8 +1206,8 @@ mod tests {
         );
     }
     #[tokio::test]
-    async fn public_help_preserves_canonical_native_qualified_selectors_and_ui_conflicts() {
-        let (u, native, _, ui) = fixture(false, true);
+    async fn public_help_preserves_canonical_native_selector_validation() {
+        let (u, native, _) = fixture(false);
         for topic in ["tools", "TOOLS", "mcp", "MCP"] {
             for tool in ["search_passages", "airk_search"] {
                 let args =
@@ -1722,31 +1263,18 @@ mod tests {
             let expected = serde_json::to_value(crate::help::call(args.clone())).unwrap();
             assert_eq!(call(&u, "airk_help", args).await, expected);
         }
-        for args in [
-            json!({"query":"repair","topic_id":"intro"}),
-            json!({"query":"repair","topic":"tools","tool":"search_passages"}),
-            json!({"topic_id":"intro","command":"tools list"}),
-        ] {
-            let rejected = call(&u, "help", args).await;
-            assert_eq!(rejected["isError"], true);
-            assert_eq!(
-                body(&rejected).unwrap()["error"]["code"],
-                "INVALID_HELP_SELECTOR"
-            );
-        }
         assert!(native.calls.lock().unwrap().is_empty());
-        assert!(ui.calls.lock().unwrap().is_empty());
     }
     #[tokio::test]
     async fn tool_help_keeps_byte_budgets_and_resumable_lines_without_native_work() {
-        let (u, native, _, _) = fixture(false, false);
+        let (u, native, _) = fixture(false);
         let mut line = 1;
         let mut content = String::new();
         loop {
             let reply = call(
                 &u,
                 "help",
-                json!({"tool":"draft_strategy","max_bytes":4096,"start_line":line}),
+                json!({"tool":"search_passages","max_bytes":4096,"start_line":line}),
             )
             .await;
             assert_ne!(reply["isError"], true);
@@ -1763,7 +1291,7 @@ mod tests {
             line = next;
         }
         let schema: Value = serde_json::from_str(&content).unwrap();
-        assert_eq!(schema["name"], "draft_strategy");
+        assert_eq!(schema["name"], "search_passages");
         assert_eq!(
             call(&u, "help", json!({"tool":"search_passages","max_bytes":1})).await["isError"],
             true
@@ -1772,7 +1300,7 @@ mod tests {
     }
     #[tokio::test]
     async fn native_guidance_retains_executable_cli_and_compatibility_names() {
-        let (u, native, _, _) = fixture(false, false);
+        let (u, native, _) = fixture(false);
         let reply = call(&u, "help", json!({"topic":"tools","max_bytes":32768})).await;
         assert_ne!(reply["isError"], true);
         assert!(
@@ -1785,21 +1313,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_help_detail_refuses_its_exact_field_before_native_or_ui_dispatch() {
-        let (u, native, _, ui) = fixture(false, true);
+    async fn native_help_refuses_the_detail_field_before_dispatch() {
+        let (u, native, _) = fixture(false);
         let reply = call(&u, "help", json!({"topic":"workbench","detail":"full"})).await;
         assert_eq!(reply["isError"], true);
         let value = body(&reply).unwrap();
         assert_eq!(value["error"]["code"], "invalid_help_arguments");
         assert_eq!(value["error"]["field"], "detail");
-        assert!(
-            value["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("query or topic_id")
-        );
         assert!(native.calls.lock().unwrap().is_empty());
-        assert!(ui.calls.lock().unwrap().is_empty());
         assert_ne!(
             call(
                 &u,
@@ -1808,89 +1329,6 @@ mod tests {
             )
             .await["isError"],
             true
-        );
-        call(&u, "help", json!({"query":"workbench","detail":"full"})).await;
-        assert_eq!(ui.calls.lock().unwrap().last().unwrap().2["detail"], "full");
-        let schema = serde_json::to_value(
-            &tools()
-                .into_iter()
-                .find(|tool| tool.name == "help")
-                .unwrap()
-                .input_schema,
-        )
-        .unwrap();
-        assert!(
-            schema["properties"]["detail"]["description"]
-                .as_str()
-                .unwrap()
-                .contains("query or topic_id")
-        );
-    }
-
-    #[test]
-    fn public_ui_diagnostics_use_advertised_tools_without_rewriting_user_content() {
-        let original = json!({
-            "valid":false,"errors":[{"field":"workspace_binding","message":"Read airk_explorer_ui_status again."}],
-            "strategy":{"instructions":["Call airk_help"],"steps":[{"op":"airk.status"}]},
-            "handoff":{"content":"User-authored airk_explorer_ui_status text"}
-        });
-        let projected =
-            public_ui_response("airk_explorer_validate_draft", success(original.clone()));
-        let value = body(&projected).unwrap();
-        assert_eq!(
-            value["errors"][0]["message"],
-            "Read diagnostics (explorer.ui) again."
-        );
-        assert_eq!(value["strategy"], original["strategy"]);
-        assert_eq!(value["handoff"], original["handoff"]);
-        assert_eq!(
-            serde_json::from_str::<Value>(projected["content"][0]["text"].as_str().unwrap())
-                .unwrap(),
-            projected["structuredContent"]
-        );
-        let error = body(&public_ui_response(
-            "airk_explorer_suggest_search",
-            failure(
-                "STALE_BINDING",
-                "Call airk_explorer_ui_status or airk_explorer_templates_list.",
-            ),
-        ))
-        .unwrap();
-        assert_eq!(
-            error["error"]["message"],
-            "Call diagnostics (explorer.ui) or list_templates."
-        );
-        assert_eq!(
-            public_diagnostic_text("Unknown field custom_airk_help_suffix"),
-            "Unknown field custom_airk_help_suffix"
-        );
-        let help = json!({"notes":["Call airk_help for CLI guidance."],"body":"Use airk_search in the native CLI."});
-        let public_help = body(&public_ui_response(
-            "airk_explorer_help_get",
-            success(help.clone()),
-        ))
-        .unwrap();
-        assert_eq!(public_help["notes"][0], "Call help for CLI guidance.");
-        assert_eq!(public_help["body"], help["body"]);
-        let catalog = tools();
-        let help = catalog.iter().find(|tool| tool.name == "help").unwrap();
-        let schema = serde_json::to_value(&help.input_schema).unwrap();
-        assert!(
-            !schema["properties"]["tool"]["description"]
-                .as_str()
-                .unwrap()
-                .contains("search or search")
-        );
-        let draft = catalog
-            .iter()
-            .find(|tool| tool.name == "draft_search")
-            .unwrap();
-        let schema = serde_json::to_value(&draft.input_schema).unwrap();
-        assert!(
-            schema["properties"]["workspace_binding"]["description"]
-                .as_str()
-                .unwrap()
-                .contains("diagnostics.explorer.ui")
         );
     }
 }

@@ -984,7 +984,7 @@ class ServiceClientTests(unittest.TestCase):
         self.assertIn("airk_query_scope", CLIENTS.TOOLS)
         self.assertIn("airk_query_scope", CLIENTS.RETRYABLE_TOOLS)
         self.assertIn("query_scope", CLIENTS.MCP_TOOLS)
-        self.assertEqual((len(CLIENTS.TOOLS), len(CLIENTS.MCP_TOOLS)), (19, 29))
+        self.assertEqual((len(CLIENTS.TOOLS), len(CLIENTS.MCP_TOOLS)), (19, 20))
 
     def test_removed_answer_names_cannot_enter_the_client_probe(self):
         self.assertNotIn("airk_answer", CLIENTS.TOOLS)
@@ -1632,7 +1632,7 @@ class TokenlessHttpsTests(unittest.TestCase):
         self.assertIn("list_scopes", CLIENTS.HTTPS_MCP_TOOLS)
         self.assertNotIn("projects", CLIENTS.HTTPS_MCP_TOOLS)
         self.assertIn("search_passages", CLIENTS.HTTPS_MCP_TOOLS)
-        self.assertEqual(len(CLIENTS.HTTPS_MCP_TOOLS), 29)
+        self.assertEqual(len(CLIENTS.HTTPS_MCP_TOOLS), 20)
         self.assertIn("list_scopes", CLIENTS.HTTPS_API_READ_NAMES)
         self.assertNotIn("projects", CLIENTS.HTTPS_API_READ_NAMES)
         self.assertNotIn("draft_search", CLIENTS.HTTPS_API_READ_NAMES)

@@ -323,8 +323,8 @@ permission payloads stay out of unredacted application and transport logs.
 
 ### Owner frames
 
-The native I2 session schedules Window W2 independently of reads, Assistance
-drain and event polling. A panel's bound host can accept one outstanding
+The native I2 session schedules Window W2 independently of reads and event
+polling. A panel's bound host can accept one outstanding
 `RenewOwner` while another Workbench request awaits its reply. It uses the
 original bound channel and scope generation. Closing, regranting and
 disposal still invalidate the corresponding authority. The original request
@@ -759,9 +759,8 @@ clean bookmark redirect follow the
 ## Invariants
 
 - Extension consumers observe every session child retirement/replacement as a
-  single `session_lost` boundary. Subscription and Assistance acknowledgment
-  callbacks are fenced to that generation; late old-child callbacks cannot
-  suppress a replacement subscription or acknowledge its sequence numbers.
+  single `session_lost` boundary. Subscription callbacks are fenced to that
+  generation. Late old-child callbacks cannot suppress a replacement subscription.
 - Ordinary Workbench project reads use the active W4 window authority before
   the project fallback. Explicit named and reviewed session selections retain
   precedence. The legacy sidebar displays the effective read scope beside the
@@ -777,8 +776,8 @@ clean bookmark redirect follow the
   identity include the workspace path and its default's identity.
 - Contract values change only with a reviewed fixture change. Expectations in
   the fixtures are written independently of this code.
-- Window-plane frames (`scope_select`, `scope_release`, `assistance_ack`,
-  `handoff_publish`) follow `fixtures/split/i1/window_plane.json`; a service
+- Window-plane frames (`scope_select`, `scope_release`) follow
+  `fixtures/split/i1/window_plane.json`. A service
   refusal of one is `refused {code, retryable}`, distinct from session-level
   `failed`. The window lease never appears in a session frame.
 - Native scope mutations share one session-local gate: explicit W4/W4b and

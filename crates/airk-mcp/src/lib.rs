@@ -22,7 +22,6 @@ mod tool_catalog;
 mod workbench;
 use response::ResponseArgs;
 pub mod combined;
-pub mod explorer_offline;
 pub mod help;
 pub mod local;
 pub mod open;

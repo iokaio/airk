@@ -621,7 +621,7 @@ fn native_help_cli_reports_detail_selector_field_without_opening_a_workspace() {
         value["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("query or topic_id")
+            .contains("omit detail")
     );
     assert!(!root.exists() && !state.exists());
 }
@@ -2663,12 +2663,14 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         (
             close,
             Some((
-                Method::AssistanceWindows {},
-                serde_json::to_value(Response::AssistanceWindows {
-                    windows: Vec::new(),
-                })?,
+                Method::WindowRenew {
+                    window_id: nonce,
+                    lease: WindowLease::from_bytes([0; 32]),
+                    connection_class: None,
+                },
+                json!({"status":"failure","code":"window_unknown"}),
             )),
-            Ok(serde_json::to_value(Response::WindowClosed {})?),
+            Ok(json!({"status":"window_closed"})),
         ),
         (
             release.clone(),
@@ -3948,172 +3950,6 @@ fn airkctl_model_catalog_matches_airk() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `explorer …` (split step 3d): the same operation through `airk` (into
-/// `--output`) and `airk` (into `--output-file`, U79, through M11) writes
-/// the same result and prints the same `{written, ok}` line, apart from the
-/// file name and the drafts' clock fields.
-#[test]
-fn airkctl_explorer_matches_airk() -> anyhow::Result<()> {
-    let root = tempfile::tempdir()?;
-    let state = tempfile::tempdir()?;
-    let service = common::Service::reviewed(root.path(), state.path(), "ctl-explorer");
-    let control = service.control.to_str().unwrap().to_owned();
-    let out = tempfile::tempdir()?;
-    let ctl = |arguments: &[&str]| -> (u8, String, String) {
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let mut io = airkctl::cli::Io {
-            read_attempt: None,
-            stdin: &mut std::io::empty(),
-            stdout: &mut stdout,
-            stderr: &mut stderr,
-            full_responses: false,
-            window: None,
-        };
-        let line = ["airk", "--service-runtime-dir", control.as_str()]
-            .into_iter()
-            .chain(arguments.iter().copied())
-            .map(std::ffi::OsString::from)
-            .collect();
-        let code = common::ctl::dispatch(line, &mut io, Some(service.fixture_discovery()));
-        (
-            code,
-            String::from_utf8(stdout).unwrap(),
-            String::from_utf8(stderr).unwrap(),
-        )
-    };
-    // Drafts carry the clock that wrote them.
-    fn timeless(value: &mut Value) {
-        match value {
-            Value::Object(fields) => {
-                fields.retain(|key, _| !key.ends_with("_ms") && !key.ends_with("_at"));
-                fields.values_mut().for_each(timeless);
-            }
-            Value::Array(rows) => rows.iter_mut().for_each(timeless),
-            _ => {}
-        }
-    }
-    // A written result (canonical text) without its clock fields.
-    fn read(text: &str) -> anyhow::Result<Value> {
-        let mut value: Value = serde_json::from_str(text)?;
-        timeless(&mut value);
-        Ok(value)
-    }
-    let cases: Vec<(&str, Vec<&str>)> = vec![
-        ("list-templates", vec![]),
-        (
-            "get-template",
-            vec!["--args", r#"{"id":"no-such-template"}"#],
-        ),
-        (
-            "draft-search",
-            vec!["--args", r#"{"query":"recover a password"}"#],
-        ),
-        ("draft-search", vec!["--args", r#"{"query":1}"#]),
-        (
-            "validate-draft",
-            vec!["--args", r#"{"kind":"search","draft":{}}"#],
-        ),
-        ("draft-plan", vec!["--args", "[1]"]),
-    ];
-    let mut parity = Parity::new("airkctl_explorer_matches_airk");
-    parity.mask_json_fields(CLOCK_FIELDS);
-    parity.substitute_path(out.path(), "<OUT>");
-    parity.substitute_path(root.path(), "<ROOT>");
-    parity.substitute_path(state.path(), "<STATE>");
-    parity.service(&service);
-    for (index, (command, extra)) in cases.iter().enumerate() {
-        let old_path = out.path().join(format!("old-{index}.json"));
-        let new_path = out.path().join(format!("new-{index}.json"));
-        let before = parity.old(&format!("{index} {command}"), || {
-            Command::new(env!("CARGO_BIN_EXE_airksvc"))
-                .args(["explorer", command])
-                .args(extra)
-                .arg("--output")
-                .arg(&old_path)
-                .output()
-                .unwrap()
-        });
-        let written = parity.old_file(&format!("{index} {command} output"), &old_path);
-        let mut line = vec!["explorer", command];
-        line.extend(extra.iter().copied());
-        line.extend(["--output-file", new_path.to_str().unwrap()]);
-        let (code, stdout, stderr) = ctl(&line);
-        assert_eq!(code == 0, before.success, "{command} {extra:?}: {stderr}");
-        assert_eq!(
-            parity.canonical(&stdout.replace(&format!("new-{index}"), &format!("old-{index}"))),
-            before.stdout,
-            "{command} {extra:?}"
-        );
-        assert_eq!(written.success, new_path.exists(), "{command} {extra:?}");
-        if new_path.exists() {
-            assert_eq!(
-                read(&parity.canonical(&fs::read_to_string(&new_path)?))?,
-                read(&written.stdout)?,
-                "{command} {extra:?}"
-            );
-        } else {
-            assert_eq!(
-                parity
-                    .canonical(&stderr)
-                    .lines()
-                    .last()
-                    .unwrap_or_default()
-                    .strip_prefix("airk: "),
-                before
-                    .stderr
-                    .lines()
-                    .last()
-                    .unwrap_or_default()
-                    .strip_prefix("Error: "),
-                "{command} {extra:?}"
-            );
-        }
-    }
-    // proposal-status reads a written draft: the one `airk` wrote while
-    // capturing; in replay (no `airk` run) the one airk wrote.
-    let draft = out.path().join(if parity.capturing() {
-        "old-2.json"
-    } else {
-        "new-2.json"
-    });
-    let old_status = out.path().join("old-status.json");
-    let new_status = out.path().join("new-status.json");
-    let before = parity.old("proposal-status", || {
-        Command::new(env!("CARGO_BIN_EXE_airksvc"))
-            .args(["explorer", "proposal-status", "--draft"])
-            .arg(&draft)
-            .arg("--output")
-            .arg(&old_status)
-            .output()
-            .unwrap()
-    });
-    let old_status = parity.old_file("proposal-status output", &old_status);
-    let (code, _, stderr) = ctl(&[
-        "explorer",
-        "proposal-status",
-        "--draft",
-        draft.to_str().unwrap(),
-        "--output-file",
-        new_status.to_str().unwrap(),
-    ]);
-    assert_eq!(code == 0, before.success, "{stderr}");
-    let status = |parity: &Parity| -> anyhow::Result<Value> {
-        read(&parity.canonical(&fs::read_to_string(&new_status)?))
-    };
-    assert_eq!(status(&parity)?, read(&old_status.stdout)?);
-    // An existing output file is refused alike and left unchanged.
-    let (code, _, _) = ctl(&[
-        "explorer",
-        "list-templates",
-        "--output-file",
-        new_status.to_str().unwrap(),
-    ]);
-    assert_ne!(code, 0);
-    assert_eq!(status(&parity)?, read(&old_status.stdout)?);
-    parity.finish();
-    Ok(())
-}
-
 /// Modern endpoint output carries the entire checked native descriptor and
 /// all three canonical manual entries, outside the persisted descriptor.
 #[test]
@@ -4711,85 +4547,8 @@ fn compare_isolated_hook_round_trip(
     Ok(())
 }
 
-/// `airk explorer get-handoff` (M12): a handoff a window published is
-/// written to a new file; an unknown id is refused and writes nothing.
-#[test]
-fn airkctl_explorer_get_handoff_reads_a_published_handoff() -> anyhow::Result<()> {
-    use airk_core::service::{ControlMethod, ControlResponse};
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    let service = common::Service::reviewed(source.path(), data.path(), "ctl-handoff");
-    let control = service.control.to_str().unwrap().to_owned();
-    let ControlResponse::WindowOpened {
-        window_id, lease, ..
-    } = service.request(ControlMethod::WindowOpen {
-        label: "handoff test".into(),
-        owner_pid: std::process::id(),
-    })
-    else {
-        anyhow::bail!("window did not open");
-    };
-    let handoff = serde_json::json!({"kind": "search", "query": "parity"});
-    let ControlResponse::HandoffPublished { handoff_id, .. } =
-        service.request(ControlMethod::HandoffPublish {
-            window_id,
-            lease,
-            handoff: handoff.clone(),
-            ttl_ms: 60_000,
-        })
-    else {
-        anyhow::bail!("handoff was not published");
-    };
-    let out = tempfile::tempdir()?;
-    let get = |id: String, file: &std::path::Path| -> (u8, String, String) {
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let mut io = airkctl::cli::Io {
-            read_attempt: None,
-            stdin: &mut std::io::empty(),
-            stdout: &mut stdout,
-            stderr: &mut stderr,
-            full_responses: false,
-            window: None,
-        };
-        let line = [
-            "airk",
-            "--service-runtime-dir",
-            control.as_str(),
-            "explorer",
-            "get-handoff",
-            "--handoff-id",
-            id.as_str(),
-            "--output-file",
-            file.to_str().unwrap(),
-        ]
-        .into_iter()
-        .map(std::ffi::OsString::from)
-        .collect();
-        let code = common::ctl::dispatch(line, &mut io, Some(service.fixture_discovery()));
-        (
-            code,
-            String::from_utf8(stdout).unwrap(),
-            String::from_utf8(stderr).unwrap(),
-        )
-    };
-    let written = out.path().join("handoff.json");
-    let (code, stdout, stderr) = get(handoff_id.to_string(), &written);
-    assert_eq!(code, 0, "{stderr}");
-    assert_eq!(serde_json::from_str::<Value>(&stdout)?["ok"], true);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&fs::read(&written)?)?,
-        handoff
-    );
-    let missing = out.path().join("missing.json");
-    let unknown = airk_kernel::service_broker::new_instance_id()?.to_string();
-    let (code, _, _) = get(unknown, &missing);
-    assert_ne!(code, 0);
-    assert!(!missing.exists());
-    Ok(())
-}
-
 /// `airk session` on a real service (split step 3f.3): `hello` opens a
-/// window the service lists (W1, W5), an `invoke` prints what the one-shot
+/// window (W1), an `invoke` prints what the one-shot
 /// command printed, and end of input closes the window (W3). No frame carries
 /// the lease.
 #[test]
@@ -4897,15 +4656,13 @@ fn airkctl_session_opens_and_closes_its_window_on_a_live_service() -> anyhow::Re
         observation.instance.to_string()
     );
     assert!(hello["outcome"]["window_id"].is_string(), "{hello}");
-    let airk_core::service::ControlResponse::AssistanceWindows { windows } =
-        service.request(airk_core::service::ControlMethod::AssistanceWindows {})
-    else {
-        anyhow::bail!("missing active window listing");
+    let renew = airk_core::service::ControlMethod::WindowRenew {
+        window_id: serde_json::from_value(hello["outcome"]["window_id"].clone())?,
+        lease: airk_core::service::WindowLease::from_bytes([0; 32]),
+        connection_class: None,
     };
-    assert_eq!(windows.len(), 1, "{windows:?}");
-    assert_eq!(
-        serde_json::to_value(&windows)?[0]["window_id"],
-        hello["outcome"]["window_id"]
+    assert!(
+        matches!(service.request(renew.clone()), airk_core::service::ControlResponse::Failure { code } if code == "window_lease_invalid")
     );
     let invoked = reply(&"02".repeat(16));
     let one_shot = common::ctl::Ctl::new()
@@ -4933,12 +4690,9 @@ fn airkctl_session_opens_and_closes_its_window_on_a_live_service() -> anyhow::Re
     assert_eq!(actor.join().expect("session actor panicked"), 0);
     bytes.extend(receive.try_iter().flatten());
     assert!(!String::from_utf8_lossy(&bytes).contains("lease"));
-    let airk_core::service::ControlResponse::AssistanceWindows { windows } =
-        service.request(airk_core::service::ControlMethod::AssistanceWindows {})
-    else {
-        anyhow::bail!("missing final window listing");
-    };
-    assert!(windows.is_empty(), "{windows:?}");
+    assert!(
+        matches!(service.request(renew), airk_core::service::ControlResponse::Failure { code } if code == "window_unknown")
+    );
     Ok(())
 }
 

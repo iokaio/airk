@@ -5590,30 +5590,23 @@ async fn exposed_code_facts_preserve_retained_producer_kind_and_language_labels(
 }
 
 // Unified CLI/Explorer catalog. Decision 64 adds the exact document reader.
-const CURRENT_CATALOG_TOOL_NAMES: [&str; 33] = [
+const CURRENT_CATALOG_TOOL_NAMES: [&str; 24] = [
     "capabilities",
     "code_facts",
     "covering_tests",
     "diagnostics",
     "document_facts",
-    "draft_plan",
-    "draft_search",
-    "draft_strategy",
     "file_info",
     "find_code",
     "find_definition",
     "find_identifier_occurrences",
-    "get_handoff",
-    "get_template",
     "help",
     "imports",
     "index_status",
     "list_indexed_files",
-    "list_templates",
     "outline_file",
     "parse",
     "projects",
-    "proposal_status",
     "query_scope",
     "read_around",
     "read_document",
@@ -5622,8 +5615,6 @@ const CURRENT_CATALOG_TOOL_NAMES: [&str; 33] = [
     "relationships",
     "search_passages",
     "session_map",
-    "suggest_view",
-    "validate_draft",
 ];
 
 fn validate_current_catalog(document: &Value, canonical: &Value) -> Result<()> {
@@ -10337,23 +10328,15 @@ async fn management_scope_window_owner_exit_releases_native_window() -> Result<(
     )?;
     assert_eq!(selected["status"], "scope", "{selected}");
 
-    let windows = |reply| -> Result<Vec<airk_core::service::AssistanceWindow>> {
-        let ControlResponse::AssistanceWindows { windows } = reply else {
-            anyhow::bail!(
-                "native window list refused: {}",
-                serde_json::to_string(&reply)?
-            );
-        };
-        Ok(windows)
+    let probe = ControlMethod::WindowRenew {
+        window_id: serde_json::from_value(hello["window_id"].clone())?,
+        lease: airk_core::service::WindowLease::from_bytes([0; 32]),
+        connection_class: None,
     };
-    let before = windows(
-        crate::common::registry::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
-    )?;
-    let id = before
-        .iter()
-        .find(|window| window.label == label)
-        .context("fresh owner window missing from native listing")?
-        .window_id;
+    assert!(matches!(
+        crate::common::registry::request(&f.control, probe.clone()).await?,
+        ControlResponse::Failure { code } if code == "window_lease_invalid"
+    ));
 
     owner.child.kill()?;
     owner.child.wait()?;
@@ -10365,13 +10348,10 @@ async fn management_scope_window_owner_exit_releases_native_window() -> Result<(
         .join()
         .map_err(|_| anyhow::anyhow!("owner frame reader failed"))?;
     drop(writer);
-    let after = windows(
-        crate::common::registry::request(&f.control, ControlMethod::AssistanceWindows {}).await?,
-    )?;
-    assert!(
-        after.iter().all(|window| window.window_id != id),
-        "native scope lease survived owner exit"
-    );
+    assert!(matches!(
+        crate::common::registry::request(&f.control, probe).await?,
+        ControlResponse::Failure { code } if code == "window_unknown"
+    ));
     Ok(())
 }
 

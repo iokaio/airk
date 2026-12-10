@@ -2002,7 +2002,6 @@ mod selection_session_tests {
                 backend,
             }],
             Some(project.to_string()),
-            None,
         )?;
         let actual = unified
             .call(tool.into(), arguments.as_object().unwrap().clone())

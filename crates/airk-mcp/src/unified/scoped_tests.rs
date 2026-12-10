@@ -98,28 +98,10 @@ impl RemoteTools for Native {
         })
     }
 }
-#[derive(Default)]
-struct Ui(AtomicUsize);
-impl ExplorerTools for Ui {
-    fn call(
-        &self,
-        _: Option<String>,
-        _: String,
-        _: Map<String, Value>,
-        _: airk_core::usage::ClientFamily,
-    ) -> RemoteFuture<'_> {
-        Box::pin(async move {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(success(json!({"static_ui_help":true})))
-        })
-    }
-}
-fn fixture() -> Result<(tempfile::TempDir, Unified, Arc<Native>, Arc<Ui>)> {
+fn fixture() -> Result<(tempfile::TempDir, Unified, Arc<Native>)> {
     fixture_for(SelectionOwnerKind::Window)
 }
-fn fixture_for(
-    owner: SelectionOwnerKind,
-) -> Result<(tempfile::TempDir, Unified, Arc<Native>, Arc<Ui>)> {
+fn fixture_for(owner: SelectionOwnerKind) -> Result<(tempfile::TempDir, Unified, Arc<Native>)> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("source");
     std::fs::create_dir(&root)?;
@@ -191,7 +173,6 @@ fn fixture_for(
         probes: std::sync::Mutex::new(Vec::new()),
         dispatch: std::sync::Mutex::new(Default::default()),
     });
-    let ui = Arc::new(Ui::default());
     let unified = Unified::new(
         vec![Project {
             binding: backing.to_string(),
@@ -200,9 +181,8 @@ fn fixture_for(
             backend: native.clone(),
         }],
         Some(backing.to_string()),
-        Some(ui.clone()),
     )?;
-    Ok((dir, unified, native, ui))
+    Ok((dir, unified, native))
 }
 async fn call(unified: &Unified, name: &str, args: Value) -> Result<Value> {
     unified
@@ -214,7 +194,7 @@ async fn call(unified: &Unified, name: &str, args: Value) -> Result<Value> {
 async fn selection_native_window_and_admin_routes_keep_complete_handler_results() -> Result<()> {
     use airk_core::scoped_reads::SelectionOwnerKind;
     for owner in [SelectionOwnerKind::Window, SelectionOwnerKind::Admin] {
-        let (_dir, unified, native, ui) = fixture_for(owner)?;
+        let (_dir, unified, native) = fixture_for(owner)?;
         for (name, native_name, args) in [
             (
                 "help",
@@ -272,7 +252,6 @@ async fn selection_native_window_and_admin_routes_keep_complete_handler_results(
             let text = actual.to_string();
             assert!(!text.contains(&"91".repeat(16)) && !text.contains(&"e1".repeat(16)));
         }
-        assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     }
     Ok(())
 }
@@ -282,7 +261,7 @@ async fn selection_native_window_and_admin_failures_keep_selector_and_submission
 -> Result<()> {
     use airk_core::scoped_reads::SelectionOwnerKind;
     for owner in [SelectionOwnerKind::Window, SelectionOwnerKind::Admin] {
-        let (_dir, unified, native, ui) = fixture_for(owner)?;
+        let (_dir, unified, native) = fixture_for(owner)?;
         for (mode, code, submitted) in [
             (1, "scoped_status_prepare_unavailable", json!(false)),
             (5, "scoped_status_prepare_timeout", json!(false)),
@@ -336,14 +315,13 @@ async fn selection_native_window_and_admin_failures_keep_selector_and_submission
             .unwrap_err();
         let expected = serde_json::to_value(crate::response::typed_error_result(&error).unwrap())?;
         assert_eq!(call(&unified, "index_status", json!({})).await?, expected);
-        assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     }
     Ok(())
 }
 #[tokio::test]
 async fn selected_native_help_and_status_keep_actual_handler_scope_without_ui_enrichment()
 -> Result<()> {
-    let (_dir, unified, native, ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     for (name, args) in [
         (
             "help",
@@ -375,18 +353,12 @@ async fn selected_native_help_and_status_keep_actual_handler_scope_without_ui_en
         assert!(value.get("scope_observation").is_some(), "{name}");
         assert!(value.get("explorer").is_none());
     }
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
-    let before = native.calls.load(Ordering::SeqCst);
-    call(&unified, "help", json!({"query":"static guidance"})).await?;
-    call(&unified, "help", json!({"topic_id":"static.topic"})).await?;
-    assert_eq!(native.calls.load(Ordering::SeqCst), before);
-    assert_eq!(ui.0.load(Ordering::SeqCst), 2);
     Ok(())
 }
 #[tokio::test]
 async fn selected_public_help_and_native_alias_preserve_typed_scope_receipts_without_replay()
 -> Result<()> {
-    let (_dir, unified, native, ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     native.mode.store(6, Ordering::SeqCst);
     let arguments = json!({"tool":"search_passages","response_mode":"full"});
     let error = native
@@ -422,14 +394,13 @@ async fn selected_public_help_and_native_alias_preserve_typed_scope_receipts_wit
         assert!(!body.to_string().contains("private/path"));
         assert_eq!(native.calls.load(Ordering::SeqCst), before + 1);
     }
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
 #[tokio::test]
 async fn selected_public_help_tool_aliases_return_complete_successful_native_schema() -> Result<()>
 {
-    let (_dir, unified, native, ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     let canonical = native
         .call(
             "airk_help".into(),
@@ -468,13 +439,12 @@ async fn selected_public_help_tool_aliases_return_complete_successful_native_sch
             assert_eq!(actual, canonical);
         }
     }
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     Ok(())
 }
 #[tokio::test]
 async fn selected_status_setup_observation_failures_and_native_refusals_stay_distinct() -> Result<()>
 {
-    let (_dir, unified, native, ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     for (mode, code, submitted) in [
         (1, "scoped_status_prepare_unavailable", json!(false)),
         (5, "scoped_status_prepare_timeout", json!(false)),
@@ -514,13 +484,12 @@ async fn selected_status_setup_observation_failures_and_native_refusals_stay_dis
     native.mode.store(4, Ordering::SeqCst);
     let expected = native.call("airk_status".into(), Map::new()).await?;
     assert_eq!(call(&unified, "index_status", json!({})).await?, expected);
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
 #[tokio::test]
 async fn selected_unified_query_scope_reaches_native_installed_authority() -> Result<()> {
-    let (_dir, unified, native, ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     let observed = serde_json::to_value(native.kernel.scope_observation())?;
     let result = call(&unified, "query_scope", json!({"view":"projects"})).await?;
     assert_ne!(result["isError"], true, "{result}");
@@ -529,14 +498,13 @@ async fn selected_unified_query_scope_reaches_native_installed_authority() -> Re
     assert_eq!(body["scope_observation"], observed);
     assert_eq!(body["mode"], "frozen_single_index");
     assert_eq!(native.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
 #[tokio::test]
 async fn installed_scope_requires_unambiguous_transport_project_and_strips_it_before_native_validation()
 -> Result<()> {
-    let (_dir, _prior, native, ui) = fixture()?;
+    let (_dir, _prior, native) = fixture()?;
     let binding = airk_core::service::ProjectRegistration::new(
         native.kernel.root().to_str().unwrap().into(),
         native.kernel.data_dir().to_str().unwrap().into(),
@@ -560,7 +528,6 @@ async fn installed_scope_requires_unambiguous_transport_project_and_strips_it_be
             },
         ],
         None,
-        Some(ui),
     )?;
     let ambiguous = call(&unified, "query_scope", json!({"view":"projects"})).await?;
     assert_eq!(ambiguous["isError"], true);
@@ -590,7 +557,7 @@ async fn installed_scope_requires_unambiguous_transport_project_and_strips_it_be
 async fn selected_public_routes_preserve_original_attempt_and_lifetime() -> Result<()> {
     use crate::read_attempt::ReadAttemptContext;
     use std::time::{Duration, Instant};
-    let (_dir, unified, native, ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     for (name, args) in [
         ("help", json!({"tool":"search_passages"})),
         ("airk_help", json!({"tool":"search_passages"})),
@@ -644,7 +611,6 @@ async fn selected_public_routes_preserve_original_attempt_and_lifetime() -> Resu
         cancellation.cancel();
         assert!(observed.cancellation().is_cancelled());
     }
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     let before = native.calls.load(Ordering::SeqCst);
     for name in ["search_passages", "help", "get_template", "query_scope"] {
         let expired = ReadAttemptContext::new(
@@ -659,7 +625,6 @@ async fn selected_public_routes_preserve_original_attempt_and_lifetime() -> Resu
         );
     }
     assert_eq!(native.calls.load(Ordering::SeqCst), before);
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     Ok(())
 }
 #[tokio::test]
@@ -699,7 +664,7 @@ async fn combined_public_routes_keep_exact_selector_capacity_and_attempt() -> Re
         selection: selection.clone(),
         observed: Default::default(),
     });
-    let unified = Unified::combined(backend.clone(), None)?;
+    let unified = Unified::combined(backend.clone())?;
     assert_eq!(
         unified.combined_scope().map(|scope| scope.requested),
         Some(selection.requested.clone())
@@ -733,44 +698,6 @@ async fn combined_public_routes_keep_exact_selector_capacity_and_attempt() -> Re
     Ok(())
 }
 
-#[tokio::test]
-async fn explorer_routing_obeys_original_deadline_and_cancellation() -> Result<()> {
-    struct PendingUi;
-    impl ExplorerTools for PendingUi {
-        fn call(
-            &self,
-            _: Option<String>,
-            _: String,
-            _: Map<String, Value>,
-            _: airk_core::usage::ClientFamily,
-        ) -> RemoteFuture<'_> {
-            Box::pin(std::future::pending())
-        }
-    }
-    let (_dir, mut unified, _, _) = fixture()?;
-    unified.explorer = Some(Arc::new(PendingUi));
-    for cancel in [false, true] {
-        let token = tokio_util::sync::CancellationToken::new();
-        let context = crate::read_attempt::ReadAttemptContext::new(
-            std::time::Instant::now() + std::time::Duration::from_millis(40),
-            token.clone(),
-        );
-        let read = unified.call_with_read_context("list_templates".into(), Map::new(), 8, context);
-        let canceler = async {
-            if cancel {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                token.cancel();
-            }
-        };
-        let (reply, ()) = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            tokio::join!(read, canceler)
-        })
-        .await?;
-        assert_eq!(body(&reply?).unwrap()["error"]["code"], "UI_UNAVAILABLE");
-    }
-    Ok(())
-}
-
 fn requested_selection(native: &Native) -> Value {
     match &native.selected_scope {
         crate::remote::ScopedScope::Selection {
@@ -795,7 +722,7 @@ async fn status_deadlines_during_service_warm_up_report_starting_and_never_an_in
         shared["startup_window_ms"],
         service_starting::STARTUP_WINDOW_MS
     );
-    let (_dir, unified, native, ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     let instance = Incarnation::from_bytes([0xa1; 16]);
     for case in shared["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
@@ -843,13 +770,12 @@ async fn status_deadlines_during_service_warm_up_report_starting_and_never_an_in
             assert!(value.get("index_error").is_none(), "{name}");
         }
     }
-    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
 #[tokio::test]
 async fn concurrent_status_requests_probe_only_their_own_incarnation() -> Result<()> {
-    let (_dir, unified, native, _ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     let (first, second) = (
         Incarnation::from_bytes([0xa1; 16]),
         Incarnation::from_bytes([0xb2; 16]),
@@ -893,7 +819,7 @@ async fn concurrent_status_requests_probe_only_their_own_incarnation() -> Result
 
 #[tokio::test]
 async fn status_after_warm_up_is_the_native_status_and_real_refusals_still_refuse() -> Result<()> {
-    let (_dir, unified, native, _ui) = fixture()?;
+    let (_dir, unified, native) = fixture()?;
     // A young service whose status answers in time reports its real status.
     let instance = Incarnation::from_bytes([0xa1; 16]);
     *native.dispatch.lock().unwrap() = [("terse".to_owned(), instance)].into();

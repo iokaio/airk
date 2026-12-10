@@ -78,25 +78,6 @@ impl RemoteTools for Finalized {
         })
     }
 }
-type SubmittedDraft = (Option<String>, Map<String, Value>);
-#[derive(Default)]
-struct Drafts(Mutex<Vec<SubmittedDraft>>);
-impl crate::unified::ExplorerTools for Drafts {
-    fn call(
-        &self,
-        project: Option<String>,
-        _: String,
-        arguments: Map<String, Value>,
-        _: airk_core::usage::ClientFamily,
-    ) -> RemoteFuture<'_> {
-        Box::pin(async move {
-            self.0.lock().unwrap().push((project, arguments));
-            Ok(crate::unified::success(
-                json!({"applied":false,"executed":false,"draft_received":true}),
-            ))
-        })
-    }
-}
 impl RemoteTools for Retained {
     fn combined_scope(&self) -> Option<CombinedScope> {
         Some(self.selection.clone())
@@ -374,8 +355,7 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
         backend.arguments.lock().unwrap().remove(0).0,
         "airk_find_code"
     );
-    let drafts = Arc::new(Drafts::default());
-    let unified = crate::unified::Unified::combined(backend.clone(), Some(drafts.clone()))?;
+    let unified = crate::unified::Unified::combined(backend.clone())?;
     let public = unified
         .call("search_passages".into(), args.as_object().unwrap().clone())
         .await?;
@@ -402,27 +382,6 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
         discovery["structuredContent"]["default_project"],
         Value::Null
     );
-    let draft = json!({"schema_version":"1.0","idempotency_key":"combined-draft","title":"Selected search","draft":{"query":"Marker","project_ids":backend.selection.project_ids}});
-    let draft_reply = unified
-        .call("draft_search".into(), draft.as_object().unwrap().clone())
-        .await?;
-    assert_eq!(draft_reply["structuredContent"]["executed"], false);
-    assert_eq!(drafts.0.lock().unwrap()[0].0, None);
-    assert_eq!(
-        drafts.0.lock().unwrap()[0].1,
-        draft.as_object().unwrap().clone()
-    );
-    let bad = unified
-        .call(
-            "draft_search".into(),
-            json!({"draft":{"query":"Marker"}})
-                .as_object()
-                .unwrap()
-                .clone(),
-        )
-        .await?;
-    assert_eq!(bad["isError"], true);
-    assert_eq!(drafts.0.lock().unwrap().len(), 1);
     backend.typed_failure.store(true, Ordering::SeqCst);
     let native_error = backend
         .call("airk_help".into(), Map::new())
@@ -468,7 +427,7 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
     // The owner seals the genuine native member payload after the outer
     // frontend supplies capacity. Neither direct nor public MCP may then alter
     // it or drop its delivery receipt while mapping a prepared plan.
-    let public = Arc::new(crate::unified::Unified::combined(finalized.clone(), None)?);
+    let public = Arc::new(crate::unified::Unified::combined(finalized.clone())?);
     let bridge = ReadSessionFactory::default().session(
         public,
         ReadSessionPreferences {

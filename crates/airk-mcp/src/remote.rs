@@ -551,15 +551,7 @@ fn canonical_read_name(name: &str) -> bool {
         // U105: the open connection's list tool (`open::LIST_SCOPES`); the
         // backend's catalog still decides whether a session offers it.
         || name == airk_core::agent_scope::LIST_SCOPES
-        || matches!(
-            name,
-            "projects"
-                | "list_templates"
-                | "get_template"
-                | "validate_draft"
-                | "proposal_status"
-                | "get_handoff"
-        )
+        || name == "projects"
 }
 
 impl ReadSession {
@@ -1496,7 +1488,6 @@ mod tests {
                         backend: Arc::new(CheckedPlan),
                     }],
                     Some(binding),
-                    None,
                 )?)
             } else {
                 Arc::new(CheckedPlan)

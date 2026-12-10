@@ -548,18 +548,6 @@ pub enum ControlMethod {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         full_text: Option<bool>,
     },
-    /// M11 (split step 3d): one offline Explorer operation, as the CLI ran
-    /// it (drafts, validation, templates, proposal status). `document` is the
-    /// draft file `proposal-status` read (≤ 1 MiB); `project` the binding a
-    /// draft names when its arguments do not.
-    ExplorerOffline {
-        operation: ExplorerOperation,
-        arguments: serde_json::Map<String, serde_json::Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        document: Option<serde_json::Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        project: Option<ProjectBinding>,
-    },
     /// W1 (contracts §2.5; split step 3f): the service mints a window for
     /// one session. The lease is returned once and only on this pipe.
     WindowOpen {
@@ -573,7 +561,7 @@ pub enum ControlMethod {
         #[serde(skip_serializing_if = "Option::is_none")]
         connection_class: Option<WindowConnectionClass>,
     },
-    /// W3: close a window; drops its queue, handoffs and scope grant.
+    /// W3: close a window; drops its scope grant.
     WindowClose {
         window_id: Incarnation,
         lease: WindowLease,
@@ -588,34 +576,6 @@ pub enum ControlMethod {
     WindowScopeRelease {
         window_id: Incarnation,
         lease: WindowLease,
-    },
-    /// W5: the windows accepting Explorer Assistance drafts.
-    AssistanceWindows {},
-    /// W6: queue one Assistance draft for a window.
-    AssistanceSubmit {
-        window_id: Incarnation,
-        kind: String,
-        draft: serde_json::Value,
-        submitter: crate::usage::ClientFamily,
-    },
-    /// W7: the oldest unacknowledged drafts (non-destructive); `ack_through`
-    /// removes drafts up to that sequence.
-    AssistanceDrain {
-        window_id: Incarnation,
-        lease: WindowLease,
-        ack_through: Option<u64>,
-        limit: usize,
-    },
-    /// W8: publish a handoff for the window, read by M12.
-    HandoffPublish {
-        window_id: Incarnation,
-        lease: WindowLease,
-        handoff: serde_json::Value,
-        ttl_ms: u64,
-    },
-    /// M12: read a published handoff (`explorer get-handoff`).
-    ExplorerHandoff {
-        handoff_id: Incarnation,
     },
     /// A checked read grant for a private native Admin slot. The browser
     /// uses explicit project selections on scoped calls.
@@ -666,17 +626,11 @@ impl ControlMethod {
             | Self::PrepareConfiguration { .. }
             | Self::UsageDocument { .. }
             | Self::ModelCatalog {}
-            | Self::ExplorerOffline { .. }
             | Self::WindowOpen { .. }
             | Self::WindowRenew { .. }
             | Self::WindowClose { .. }
             | Self::WindowScopeGrant { .. }
             | Self::WindowScopeRelease { .. }
-            | Self::AssistanceWindows {}
-            | Self::AssistanceSubmit { .. }
-            | Self::AssistanceDrain { .. }
-            | Self::HandoffPublish { .. }
-            | Self::ExplorerHandoff { .. }
             | Self::AbandonLifecycle { .. }
             | Self::StorageInventory {}
             | Self::StoragePurgePlan { .. }
@@ -767,40 +721,6 @@ impl ControlMethod {
         }
         None
     }
-}
-
-/// One window in the W5 listing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssistanceWindow {
-    pub window_id: Incarnation,
-    pub label: String,
-    pub accepting: bool,
-    pub queued: usize,
-}
-
-/// One queued draft in a W7 drain.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssistanceDraft {
-    pub sequence: u64,
-    pub draft_id: Incarnation,
-    pub kind: String,
-    pub draft: serde_json::Value,
-}
-
-/// The offline Explorer operations (M11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExplorerOperation {
-    DraftSearch,
-    DraftStrategy,
-    DraftPlan,
-    SuggestView,
-    ValidateDraft,
-    ListTemplates,
-    GetTemplate,
-    ProposalStatus,
 }
 
 /// What N1 reads, as `settings` and `usage report|policy` asked for it.
@@ -959,17 +879,6 @@ pub enum ToolsCatalogDetail {
 
 /// The largest M2 response frame (contracts §2.8): the catalog with schemas.
 pub const MAX_TOOLS_CATALOG_RESPONSE_BYTES: usize = 1024 * 1024;
-/// W6's request budget (contracts §2.8): a 256 KiB draft and its fields.
-pub const MAX_ASSISTANCE_SUBMIT_REQUEST_BYTES: usize = 320 * 1024;
-/// W7's response budget: at most eight 256 KiB drafts (the frame ceiling).
-pub const MAX_ASSISTANCE_DRAIN_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
-/// W8's request and M12's response budget: a 64 KiB handoff and its fields.
-pub const MAX_HANDOFF_FRAME_BYTES: usize = 128 * 1024;
-/// M11's request budget (contracts §2.8): a 1 MiB draft document plus
-/// the 64 KiB of arguments and framing.
-pub const MAX_EXPLORER_OFFLINE_REQUEST_BYTES: usize = 1024 * 1024 + 64 * 1024;
-/// M11's response budget: 1 MiB.
-pub const MAX_EXPLORER_OFFLINE_RESPONSE_BYTES: usize = 1024 * 1024;
 /// N1's response budget (contracts §2.8): the I1 framing ceiling (4 MiB, as
 /// M3). The CLI reassembled up to 8 MiB of records; a larger document is
 /// refused by the frame reader (recorded gap, split step 3c.5c).
@@ -1044,10 +953,7 @@ impl ControlMethod {
                 MAX_TOOLS_CALL_RESPONSE_BYTES
             }
             Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
-            Self::ExplorerOffline { .. } => MAX_EXPLORER_OFFLINE_RESPONSE_BYTES,
             Self::AgentHookPromptContext { .. } => 4 * 1024,
-            Self::AssistanceDrain { .. } => MAX_ASSISTANCE_DRAIN_RESPONSE_BYTES,
-            Self::ExplorerHandoff { .. } => MAX_HANDOFF_FRAME_BYTES,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -1059,10 +965,7 @@ impl ControlMethod {
             Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
             Self::ToolsCall { .. } | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
-            Self::ExplorerOffline { .. } => MAX_EXPLORER_OFFLINE_REQUEST_BYTES,
             Self::AgentHookPromptContext { .. } => 32 * 1024,
-            Self::AssistanceSubmit { .. } => MAX_ASSISTANCE_SUBMIT_REQUEST_BYTES,
-            Self::HandoffPublish { .. } => MAX_HANDOFF_FRAME_BYTES,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -1528,38 +1431,6 @@ pub enum ControlResponse {
     },
     /// W4b: the grant is released (or there was none).
     WindowScopeReleased {},
-    /// W5: the windows and whether each accepts drafts.
-    AssistanceWindows {
-        windows: Vec<AssistanceWindow>,
-    },
-    /// W6: the draft is queued.
-    AssistanceQueued {
-        draft_id: Incarnation,
-        queued: usize,
-    },
-    /// W7: the oldest unacknowledged drafts and the first sequence not returned.
-    AssistanceDrained {
-        drafts: Vec<AssistanceDraft>,
-        next: Option<u64>,
-    },
-    /// W8: the handoff is published until `expires_at_ms`.
-    HandoffPublished {
-        handoff_id: Incarnation,
-        expires_at_ms: u64,
-    },
-    /// M12: the published handoff.
-    ExplorerHandoff {
-        handoff: serde_json::Value,
-    },
-    /// M11: the operation's result, as the CLI wrote it to its output file.
-    ExplorerOffline {
-        result: serde_json::Value,
-    },
-    /// M11 failed. `message` is the full error chain bounded to 4,096
-    /// characters, as the pre-split CLI's `operation_failed` line carried it.
-    ExplorerOfflineFailed {
-        message: String,
-    },
     /// M10: the model catalog report.
     ModelCatalog {
         document: serde_json::Value,

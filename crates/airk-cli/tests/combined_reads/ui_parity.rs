@@ -431,37 +431,3 @@ fn editor_role_session() -> Result<()> {
     ensure!(code == 0, "isolated editor session exit {code}");
     Ok(())
 }
-
-#[test]
-#[ignore = "read-only observation for the disposable console index management journey"]
-fn console_management_window() -> Result<()> {
-    let control = PathBuf::from(
-        std::env::var_os("AIRK_UI_REVIEW_WINDOW_CONTROL")
-            .context("missing disposable console control root")?,
-    )
-    .canonicalize()?;
-    ensure!(
-        control.starts_with(std::env::temp_dir().canonicalize()?)
-            && control.ends_with("i4/state")
-            && control.join("service-1.4.sqlite3").is_file(),
-        "expected disposable I4 under the capture TEMP"
-    );
-    let reply = common::block_on(crate::common::registry::request(
-        &control,
-        ControlMethod::AssistanceWindows {},
-    ))?;
-    let ControlResponse::AssistanceWindows { windows } = reply else {
-        anyhow::bail!("could not observe private fixture windows");
-    };
-    let ids: Vec<_> = windows
-        .iter()
-        .filter(|w| w.label == "Workbench terminal")
-        .map(|w| w.window_id)
-        .collect();
-    ensure!(
-        ids.len() == 1,
-        "expected exactly one live Workbench terminal"
-    );
-    println!("console-window {}", ids[0]);
-    Ok(())
-}

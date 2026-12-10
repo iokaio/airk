@@ -117,8 +117,6 @@ current classes, `session_commands.rs:102` [V]).
 | M8 [served 3c.3b] | `ClientRequestForget { nonce }` | `ClientRequestForgotten { nonce, existed }` | `request_journal::forget_existed` | M | Absent → `existed:false` |
 | M9 [served 3c.5b; amended] | `PrepareConfiguration { project, draft: ConfigurationDraft }`: the typed `configure --file` draft, now owned by `airk_core::service_configuration` (moved from `airk-cli`'s `Draft` by `scripts/dev/split_3c5a_configuration_draft.py`, same JSON), so `airk` builds the `usage` drafts without a mirror; paths are absolute | `ConfigurationPrepared { request: ConfigurationRequest }` or `ConfigurationRefused { message }` (the CLI's error chain, ≤ 4,096 characters) | `service_configuration::prepare` :175 | R | No effect |
 | M10 [served 3c.5d; amended] | `ModelCatalog {}` (the command takes no CPU argument; the kernel inspects the host) | `ModelCatalog { document: Value }` (≈4.5 KiB; the default frame), or `UsageReadFailed { message }` with the error chain | `airk_retrieval::model_catalog::inspect_catalog` :260; `bundled_assets::manifest` :72 | R | Read |
-| M11 [served 3d; amended] | `ExplorerOffline { operation: DraftSearch \| DraftStrategy \| DraftPlan \| SuggestView \| ValidateDraft \| ListTemplates \| GetTemplate \| ProposalStatus, arguments: Map, document?: Value, project?: ProjectBinding }` (`document` is the draft `proposal-status` read; `project` the `--service-project` a draft falls back to; the service supplies the clock) | `ExplorerOffline { result }` or `ExplorerOfflineFailed { message }` (error chain ≤ 4,096 characters); `airk` writes the result to the new `--output-file` (U79) as `airk` wrote `--output` | `airk_mcp::explorer_offline::{draft :187, validate_draft :234, list_templates :256, get_template :298, proposal_status :329}` | R | Pure |
-| M12 | `ExplorerHandoff { handoff_id }` | `ExplorerHandoff { handoff: Value }` | Today `unified_mcp::call_explorer` :1049 (window pipe); after C3 reads the W8 store (P0 decision: handoffs flow through the window session) | R | Read |
 | M13 [amended U88: not added] | — (recent pages use the existing `Logs { limit }`) | `Logs { page }` | `service_logs::recent` :496 for recent; `--all`/`--raw` stay local reads in `airk` through `airk_core::service_logs` (U86), never over IPC | R | Read |
 | M14 [amended 3b.2: the CLI's own inputs] | `RecordClientError { operation, input }` (`input` is the `{code, detail}` JSON text, ≤ 16 KiB; request budget 128 KiB for escaping) | `ClientErrorRecorded` | `service_logs::record_client_error` `raw.rs:122`, unchanged; while the service is down `airk` runs the private role `record-error`, which appends through the same writer (U75). No nonce/dedup: the canonical function has none | M | Append |
 | M15a [served 3e.2; added] | `AgentEndpoint {}` (`agents endpoint`) | `AgentEndpoint { endpoint }` or `AgentRefused { message }` | `http_commands::endpoint` :139 (the service's own `Health` and `HttpEndpoint`, then `check_endpoint` against the installation binding), split as `endpoint_at(control)` | R | Read |
@@ -137,7 +135,7 @@ current classes, `session_commands.rs:102` [V]).
 | M23 | (U100) `StoragePurgePlan { kind }` → `StoragePurgePlan { plan, plan_digest }`; `StoragePurge { kind, plan_digest }` → `StoragePurged { receipt }` | Cache contents or closed logs only; the purge applies exactly the current plan the digest names; planned files that stay are listed | `inventory::purge` :267 | M, X | Apply only with the preview digest |
 | V1 [served 3e.9] | `AgentConnectionVerify { connection_id }` | `AgentConnectionVerified { result: {schema, connection_id, url, verified, http_status?, protocol_version?, server?, detail?} }` or `AgentRefused { message }` | `http_commands::verify_connection_at`: one MCP `initialize` over HTTPS pinned to the installation's public issuer with the stored credential, then `DELETE` of that session; the token never leaves the service (replaces the extension's HTTPS `verifyMcp`) | R | Read |
 
-The window plane (W1–W8) and the launch code (A1) are C3 (§2.5–2.7).
+The window plane (W1–W4b) and the launch code (A1) are C3 (§2.5–2.7).
 Existing methods reused unchanged: `Health`, `Shutdown`, `Register`,
 `ReserveProject`, `Projects`, `Pause`, `ConfigureWatch`, `Enqueue`,
 `ConfigureProject`, `Job`, `Inspection`, `RequestEpoch`, `RequestReceipt`,
@@ -236,9 +234,11 @@ holds each row as a scripted transcript (requests, injected disconnect point,
 expected responses and final state) driven against an in-process service with
 an injected clock.
 
-### 2.5 Window plane: session identity, scope grant, Assistance, handoffs (C3)
+<a id="25-window-plane-session-identity-scope-grant-assistance-handoffs-c3"></a>
 
-[contract landed 3f.1: `airk_core::service` W1–W8 and M12 variants, `WindowLease` (redacting `Debug`), `WindowScopeSelection`, `AssistanceWindow`, `AssistanceDraft`, `ToolSelection::Window`; every pipe frame of `window_plane.json` is checked by `wire_fixture_tests::window_plane_pipe_frames_are_exact_i1_frames`.]
+### 2.5 Window plane session identity and scope grants (C3)
+
+The 9 December 2026 retirement removed W5–W8 and M11/M12. The service owns W1–W4b, `WindowLease`, `WindowScopeSelection` and `ToolSelection::Window`. `window_plane_pipe_frames_are_exact_i1_frames` checks the window fixture against the I1 wire contract.
 
 A window identity is owned by the service, not claimed by the extension. The
 lease is a secret held only in `airk session` memory; it never appears in a
@@ -248,13 +248,9 @@ session frame, on stdout or in logs [P].
 |---|---|---|---|
 | W1 | `WindowOpen { label (≤128 B), owner_pid }` | `WindowOpened { window_id, lease, ttl_ms, service_instance }` | ≤ 64 windows per service; TTL 30 s, renewed every 10 s (injected clock) |
 | W2 | `WindowRenew { window_id, lease }` | `WindowRenewed { ttl_ms }` | Known window, wrong lease → `window_lease_invalid`; unknown id (closed, expired or from another instance) → `window_unknown` [P] |
-| W3 | `WindowClose { window_id, lease }` | `WindowClosed` | Drops queue, handoffs and scope grant |
+| W3 | `WindowClose { window_id, lease }` | `WindowClosed` | Drops the window and its scope grant |
 | W4 | `WindowScopeGrant { window_id, lease, selection: { namespace, expected_catalog_revision, index_ids, project_ids } }` [P, replaces `Catalog{ScopedConnectRequest} \| Combined{..}`] | `WindowScopeGranted { scope_identity, catalog_revision, expires_at_ms }` | U77: selects existing indexes only; never creates or changes indexes, index sets or agent grants; carries no catalog `GrantId` (Q6 closed by the ledger row "P0.6": an in-memory grant bound to the lease). Unknown index or stale revision → `scoped_read_unavailable` [V code]. A new grant replaces the old one. Revoked by close, lease expiry or restart, never re-granted automatically. Reads use M3 `selection: Window{..}`; without a grant → `window_scope_not_granted` [P]; no bearer leaves the service |
 | W4b | `WindowScopeRelease { window_id, lease }` [P] | `WindowScopeReleased` | Idempotent; session frame `scope_release` |
-| W5 | `AssistanceWindows {}` | `AssistanceWindows { windows: [{window_id, label, accepting, queued}] }` | Readable by owner pipe and by `/mcp` Explorer tools (with a valid bearer before U110; `/mcp` takes none since) [P] |
-| W6 | `AssistanceSubmit { window_id, kind, draft: Value, submitter: ClientFamily }` | `AssistanceQueued { draft_id, queued }` | Per window ≤ 16 drafts and ≤ 1 MiB; draft ≤ 256 KiB; full → `assistance_queue_full` (never drops silently) |
-| W7 | `AssistanceDrain { window_id, lease, ack_through: Option<u64>, limit ≤ 8 }` | `AssistanceDrained { drafts: [{sequence, draft_id, kind, draft}], next }` | Only the owning lease drains; ack removes |
-| W8 | `HandoffPublish { window_id, lease, handoff: Value, ttl_ms ≤ 600000 }` | `HandoffPublished { handoff_id, expires_at_ms }` | ≤ 32 per window, ≤ 64 KiB each; read by M12 |
 
 A Window holder sends W2 every ten seconds on a timer that can run during an
 outstanding call. When M3 admits a read under a live W4 grant, that request
@@ -265,37 +261,18 @@ extend it. Close, release, replacement, service restart, scope revocation
 and source-policy fences can still refuse delivery during a hold.
 [Decision 89](../campaigns/workbench-v2/combined-read-rework.md)
 
-All W state is in memory, scoped to `service_instance`; a restart loses it,
-`window_unknown` tells agents to list windows again, and sessions re-open and
-emit `resync` (§3.7). `window_plane.json` covers open, renew, expiry under a
-manual clock, foreign lease, queue full, drain/ack, cross-window drain,
-restart and grant revocation.
+Window state lives in memory for one `service_instance`. After a restart,
+sessions re-open their window and emit `resync` (§3.7). `window_plane.json`
+covers open, renewal, expiry, foreign leases, restart and grant revocation.
 
 Rules fixed by `window_plane.json` [P]:
 
 - Lease: 256 random bits as 64 lowercase hex. It appears only on pipe frames
   between the owning session and the service. The session `control` relay
-  refuses W1–W4b, W7 and W8 by method (`session_command_refused`) before the
-  pipe; W5 is relayed. `owner_pid` is diagnostic only; liveness is renewal.
+  refuses W1–W4b with `session_command_refused` before issuing an I1 request.
+  `owner_pid` is diagnostic. Renewal establishes liveness.
 - A window is valid while `now < last renewal + ttl_ms`; expiry acts as W3.
   Over 64 windows → `window_capacity`; label over 128 bytes → `window_label_invalid`.
-- Assistance: sizes are compact JSON bytes; a draft over 256 KiB →
-  `assistance_draft_oversize`; count or byte bound → `assistance_queue_full`.
-  `accepting` = open and not full. Sequences start at 1 per window and are
-  never reused. W7 is non-destructive: it returns the oldest unacknowledged
-  drafts (≤ `limit`, else `assistance_drain_limit_invalid`) and `next` = the
-  first sequence not returned, or null. `ack_through` removes and is
-  idempotent; beyond the highest assigned sequence → `assistance_ack_ahead`.
-  At most `limit` drafts are unacknowledged in delivery, so acknowledgement is
-  the back-pressure. The session suppresses repeats by `sequence`; after an
-  overflow `resync` it re-drains from the last acknowledgement, so no draft is lost.
-- Handoffs: `ttl_ms` 1..=600000 (else `handoff_ttl_invalid`), over 64 KiB →
-  `handoff_oversize`, over 32 → `handoff_capacity`. M12 reads do not consume;
-  at `expires_at_ms`, after close or restart → `handoff_unknown`. The editor
-  publishes with a session frame `handoff_publish { handoff, ttl_ms }` →
-  `handoff { handoff_id, expires_at_ms }`; it and `scope_release` →
-  `scope_released` are §3.7 rows to add with the I2 window step.
-
 **W4 served (amendment, selection authority step S1b,
 `docs/split/selection-authority-spec.md`; U99).** The service answers W4 and
 reads under it. The catalog check runs with the windows lock released; the
@@ -382,11 +359,7 @@ S2b): the admin plane's injected `SelectionReader` runs the same
 | M3 `ToolsCall` [amended 3a.2a] | 128 KiB (arguments ≤ 64 KiB as the CLI bounded them, plus selection and re-encoding room) | 4 MiB | The control frame reader refuses budgets above 4 MiB [V `airk-ipc` `endpoint.rs`], the public tool envelope is bounded to 1 MiB (`PUBLIC_TOOL_ENVELOPE_BYTES` [V `remote.rs:25`]) and the HTTPS canonical response limit is configurable to at most 4 MiB [V `remote/http.rs:61`]; the earlier 16 MiB (`MAX_CODEC_BYTES`) belongs to the session codec, not this transport. A larger result fails the frame write and is never truncated |
 | N1 | 64 KiB | 4 MiB (`MAX_USAGE_DOCUMENT_RESPONSE_BYTES`, 3c.5c-1b): the `airk-ipc` frame ceiling | The CLI reassembled ≤ 8 MiB of records; a document above 4 MiB encoded is refused (`invalid native frame length`). Recorded gap; raising the ceiling is a user decision |
 | M2 | 64 KiB | 1 MiB | Catalog with schemas |
-| M11 | 1 MiB + 64 KiB | 1 MiB | `proposal-status` reads ≤ 1 MiB today [V commands.md E] |
 | M13 | — | — | Not added (U88): recent pages use `Logs`, full and raw exports stay local |
-| W6 | 320 KiB | 64 KiB | Draft ≤ 256 KiB |
-| W7 | 64 KiB | 4 MiB (the frame ceiling; 3f.1) | At most eight 256 KiB drafts per drain |
-| W8, M12 | 128 KiB / 64 KiB (W8 request), 64 KiB / 128 KiB (M12 response) (3f.1) | A 64 KiB handoff and its fields |
 
 ### 2.9 Open agent access (U105/U106) [served: service, CLI, HTTPS MCP]
 
@@ -641,9 +614,8 @@ existing digest inputs or persisted encodings change.
   `service start|stop|restart|status`, `agents launch|verify`, `service rpc`
   kept (P0 decisions).
 - Global `--output <json|text>`. With `json`, stdout carries exactly one JSON
-  document or the command's existing JSON stream. **Conflict:** ten
-  commands already use `--output <FILE>` (nine `explorer` commands,
-  `service logs` [V `docs/cli-reference.md:763-1180,6564`]); see Q1.
+  document or the command’s existing JSON stream. `service logs` uses
+  `--output-file` for a destination path.
 - Installation is found only through the I4 pointer. `--runtime-dir` and
   `--service-install-dir` stay as explicit user-supplied flags (P0 decision);
   the extension never passes them.
@@ -686,8 +658,8 @@ service, so it works when the service is down.
 ```json
 {"schema": "airkctl-version/1", "product": "AIRK Service", "version": "1.9.0", "channel": "stable",
  "i2_contract": 1, "i2_contracts_supported": [1], "i1_protocol": 1,
- "capabilities": ["session/2", "events/1", "journal/1", "tools/1", "explorer/1", "window-scope/1",
-   "assistance/1", "handoff/1", "agents/1", "agents-launch/1", "agents-verify/1", "admin-launch/1",
+ "capabilities": ["session/2", "events/1", "journal/1", "tools/1", "window-scope/1",
+   "agents/1", "agents-launch/1", "agents-verify/1", "admin-launch/1",
    "offline-recovery/1"],
  "executable_sha256": "<64 hex>",
  "installation": {"state": "complete", "airk_version": "1.9.0", "pair": "exact", "install_id": "<32 hex>"}}
@@ -708,7 +680,6 @@ product version ordering (plan §4.2). Every row is a reviewed expectation.
 | 2 | I2 {1} | I2 2 only | exact | Incompatible: unsupported contract version; both versions shown; no session started |
 | 3 | I2 {1, 2} | I2 1 | exact | Compatible on 1 |
 | 4 | Requires `window-scope/1` | caps lack it | exact | Incompatible: missing required capability |
-| 5 | Optional `assistance/1` | caps lack it | exact | Compatible; Assistance disabled with reason |
 | 6 | — | unknown capability strings | exact | Ignored |
 | 7 | — | I2 1; record names `airk` 1.9.0, `airk` 1.9.1 | mismatch | Every service command exits 4 before any I1 mutation; the test asserts the fake service received no mutating method and no journal entry |
 | 8 | — | `Health.executable_sha256` ≠ record | mismatch | Exit 4 before mutation |
@@ -726,17 +697,15 @@ shape `{id, outcome}`; events are `{event: {...}}` (disjoint keys).
 | `invoke { argv, stdin?, deadline_ms }` | `invoked { exit_code, class, stdout, stderr, error? }` | Allowlist per §3.8 |
 | `control { method }` | `control { response }` | Metadata relay; no `runtime_dir` (pointer); `Connect`/`ConnectScoped` refused `console_brokerage_forbidden` [V `console_client.rs:41`] |
 | `cancel { target }` | `cancelled` | v1 semantics [V `session.rs:13-22`] |
-| `subscribe { topics: [status, jobs, assistance], cursor? }` / `unsubscribe` | `subscribed { cursor }` | Cursor `{service_instance, window_id, native: EventCursor}`; another instance/window → `event_cursor_scope_mismatch` |
+| `subscribe { topics: [status, jobs], cursor? }` / `unsubscribe` | `subscribed { cursor }` | Cursor `{service_instance, window_id, native: EventCursor}`; another instance/window → `event_cursor_scope_mismatch` |
 | `scope_select { selection: {namespace, expected_catalog_revision, index_ids, project_ids} }` | `scope { scope_identity, catalog_revision, expires_at_ms }` | W4 (U77); no catalog grant id |
 | `scope_release {}` | `scope_released` | W4b; idempotent |
-| `assistance_ack { through }` | `acknowledged` | W7 |
-| `handoff_publish { handoff, ttl_ms }` | `handoff { handoff_id, expires_at_ms }` | W8 |
-| Any window-plane frame refused by the service | `refused { code, retryable }` | For example `window_scope_not_granted`, `scoped_read_unavailable`, `assistance_ack_ahead`, `handoff_oversize`; nothing changed |
+| Any window-plane frame refused by the service | `refused { code, retryable }` | For example `window_scope_not_granted`, `scoped_read_unavailable`; nothing changed |
 
-Event kinds: `status`, `job`, `assistance_draft`, `resync{reason: overflow | native_gap | service_restarted}`, `closing`. Overflow drops the buffer
+Event kinds: `status`, `job`, `resync{reason: overflow | native_gap | service_restarted}`, `closing`. Overflow drops the buffer
 and emits one `resync`, never a gap disguised as history. A service restart
 (new `Health.instance`) re-opens the window (new `window_id`), drops the
-Assistance queue and scope grant, fails in-flight reads with
+scope grant, fails in-flight reads with
 `service_restarted` (retryable), and leaves accepted mutations to receipts.
 Deadline and owner-loss tests use the injected `Timing`/clock seam
 [V `session.rs:51-66`] and observed events, no sleeps.
@@ -764,9 +733,7 @@ one read.
   in the operation table (§4.3) lists the `session` surface; every other
   method is refused with `session_command_refused` before it reaches the
   service. `airk` reads the checked-in table (its `NativeReadScoped` row
-  is the `NativeRead` variant); W5 `AssistanceWindows` stays relayed under
-  the window plane's own contract, and the other window-plane frames keep
-  their own frames and are never relayed.
+  is the `NativeRead` variant). Window operations use their own frames.
 - Fixture `airkctl_session_frames.json` asserts these refusals and that no
   frame in any sequence contains a 64-hex token field.
 
@@ -1382,7 +1349,7 @@ Bearer tokens and credential files; TLS and issuer private keys;
 `ConnectionGrant` (`Connect`, `ConnectScoped`); upgrade checkpoints
 (`PrepareUpgradeCheckpoint`, `ObserveUpgradeCheckpoint`, `UpgradeRecoveryProbe`,
 `ReleaseUpgradeAdmission`); `HttpEnroll` (credential-creating; `airk agents
-connect` only, the Agents page shows the command); A1; W1–W3, W7–W8 leases;
+connect` only, the Agents page shows the command); A1; W1–W4b leases;
 uninstall and the setup role; certificate trust install/remove (OS dialog);
 `service rpc` raw relay.
 
@@ -1594,17 +1561,14 @@ extension.md §6]):** `MESSAGE_VERSION`, `ABOUT_LINKS`, `ConnectionState`,
 (`extensionVersion` → `contentVersion`, C11), `EngineHelpView`,
 `ParsedCitation`, `parseCitations`.
 
-**WIRE (9), not hand-copied:** `AgentEntryStatus`, `AgentConfigFinding`,
-`AgentConfigHealthView`, `AgentReconnectResult` (I2 `agents list/repair`,
-generated); `AssistanceWindowStatus`, `ExplorerHandoff` (I2 W5/M12 payloads);
-`FreshnessState`, `SearchMode` (native values, checked against Rust fixtures);
-`ASSISTANCE_TOOLS` (airk-mcp catalog, C11). ED (16) stay; MGMT (21) leave with
-management or retire with Assistance.
+**Wire types.** `AgentEntryStatus`, `AgentConfigFinding`, `AgentConfigHealthView`
+and `AgentReconnectResult` come from the I2 agent commands. `FreshnessState`
+and `SearchMode` are native values checked against Rust fixtures.
 
 **Capability hooks [P].** `interface ViewHost { request(type, payload):
 Promise<Reply>; subscribe(listener): Unsubscribe; capabilities: Capabilities }`.
 `Capabilities` flags, absent in the browser: `openSource`, `revealInWorkspace`,
-`workspaceFiles`, `planner`, `gitReview`, `suggestionsInbox`, `handoffShare`,
+`workspaceFiles`, `gitReview`,
 `agentConfigHealth`, `workspaceTrust`, `extensionReload`. Both shells provide
 `copyToClipboard`, `openExternal` (through their adapters), `scopeSelect`
 (window via I2 W4; admin via its session grant). UI hides a control whose
@@ -1703,22 +1667,17 @@ Hosted receipts keep `AZURE_SIGNING` byte-identical; local receipts use the
 
 | Inventory | |
 |---|---|
-| Owner | `airk-mcp`: `unified_explorer.json`, `explorer_templates.json`, help topics; `airk` command tree for the `airk_help command=` catalog |
-| Consumers | Service (serves M2/M11, `/mcp`), extension build (generated copy), admin Help page |
+| Owner | `airk-mcp` owns Help topics. The `airk` command tree supplies the `airk_help command=` catalog. |
+| Consumers | Service (M2 and `/mcp`), extension build and Admin Help page |
 | Surfaces | Checked-in JSON data embedded with `include_str!` (data, not Rust source) |
 | Version | Each file carries `content_version` (integer, bumped on content change) instead of the extension version |
 | Fixtures | The data files themselves are reviewed; drift tests compare generated copies |
 | Generation / drift | See below; catalogs are data, not I2/I3 types, so outside the U47 pilot |
 | Lands in | C11a (owner side) and C11b (first consumer switch, outside Phase 1's "consumers untouched" rule; lands with Phase 3/6 consumers) |
 
-Today [V]: `build-explorer.cjs` reads `crates/airk-mcp/src/help/topics.rs`
-(:30, :41) and, with `--write-mcp-catalog`, writes `unified_explorer.json` and
-`explorer_templates.json` (:110-117) including `extension_version`; the CLI
-help in MCP comes from the running parser (`install_cli_help`, `main.rs:1341`).
 
 | Item | After the split [P] | Drift check |
 |---|---|---|
-| `unified_explorer.json`, `explorer_templates.json` | Hand-maintained source in `airk-mcp`; `content_version` replaces `extension_version` (served by `explorer_offline.rs:47` [V], so the explorer goldens change in a recorded, reviewed step) | `packages/vscode/src/generated/explorer_catalog.json` copied by `node scripts/sync-catalogs.cjs --check` |
 | Help topics | `airk-mcp` emits `help/topics.json` from `topics.rs` | `cargo test -p airk-mcp --lib help_topics_json` (writes observation on mismatch); extension consumes the JSON, not `topics.rs` |
 | `airk_help command=…` catalog | Generated data `airk-mcp/src/help/cli_commands.json`, produced from the current `airk` parser in C11a and from the `airk` tree from Phase 3; `airk-mcp` embeds it, so `airk` needs no parser | `cargo test -p airkctl --lib help_catalog` (Phase 3+; before that `-p airk-cli`) |
 | `build-explorer.cjs` | Stops reading `topics.rs` and stops writing native catalogs (C11b) | Native Rust compilation consumes sealed Admin assets. The Node frontend build consumes the exact pure C9 and Admin bridges `packages/vscode/src/uiPilotContract.ts` and `packages/vscode/src/adminUiContract.ts`, plus generated type input `packages/vscode/src/generated/i2.ts`; all are explicit runtime-source/container inputs. No VS Code host/client classes cross into Admin. |
@@ -1914,7 +1873,9 @@ test: the complete reply is retained; `outcomeUnknown` is true for
 classifier [P] emits the classes; the I2 exit mapper (1 vs 6) uses the same
 fixture.
 
-## 11. Ordered landing list
+## 11. Original split landing order
+
+This list records the split implementation. The current window and CLI contracts above incorporate the 9 December 2026 retirement.
 
 One commit each, `git commit -s`, consumers untouched unless stated; each
 commit carries its fixtures, its T0 selection with a non-zero selected count,

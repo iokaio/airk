@@ -168,15 +168,6 @@ class WindowPlane(unittest.TestCase):
         granted = cases["scope_select_in_memory_grant"]["expected"]
         self.assertEqual((granted["grants_created"], granted["indexes_created"], granted["persisted"]), (0, 0, False))
 
-    def test_queue_is_bounded_and_never_drops(self):
-        limits = self.document["limits"]
-        cases = {case["name"]: case for case in self.document["cases"]}
-        count = cases["assistance_queue_count_bound"]
-        self.assertEqual(count["expected"], {"queued": limits["drafts_per_window"], "dropped": 0})
-        self.assertIn({"status": "failure", "code": "assistance_queue_full"},
-                      [step.get("reply") for step in count["transcript"]])
-        self.assertEqual(cases["session_buffer_overflow_resync"]["expected"]["lost_drafts"], 0)
-
 
 class AdminLaunchCode(unittest.TestCase):
     def setUp(self):

@@ -345,19 +345,18 @@ fn error(code: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),
         "error":{"code":code},"guidance":"Call airk_help with no arguments for the topic catalog; use airk tools list and airk --help for native command discovery."}).to_string())])
 }
-/// `detail` belongs to Explorer guidance, not native topic/CLI/tool selectors.
+/// Native Help returns bounded full content and rejects a detail selector.
 /// This validation is shared by public unified dispatch and native CLI help.
 pub(crate) fn validate_detail_selector(
     arguments: &serde_json::Map<String, Value>,
 ) -> anyhow::Result<()> {
-    if arguments.contains_key("detail")
-        && !arguments.contains_key("query")
-        && !arguments.contains_key("topic_id")
-    {
+    if arguments.contains_key("detail") {
         return Err(airk_core::read_arguments::ReadArgumentError::new(
-            "invalid_help_arguments", "detail",
-            "detail is valid only with Explorer query or topic_id help; omit it for native topic, command or tool help, which already returns full bounded content",
-        ).into());
+            "invalid_help_arguments",
+            "detail",
+            "omit detail for native Help, which returns full bounded content",
+        )
+        .into());
     }
     Ok(())
 }

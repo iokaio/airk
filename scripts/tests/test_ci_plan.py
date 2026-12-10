@@ -26,7 +26,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn("--no-default-features --features local-inference --lib", components)
         self.assertIn("--profile ci --test-threads 2", components)
         self.assertIn("cargo nextest run --profile ci -p airk-process --locked", workflow)
-        self.assertIn("--test explorer_assistance", regression)
+        self.assertNotIn("--test explorer_assistance", regression)
         self.assertIn("cargo check -p airk-cli --no-default-features --all-targets --locked --target ${{ matrix.target }}",workflow)
         extended = (Path(__file__).parents[2] / ".github/workflows/qualification.yml").read_text(encoding="utf-8")
         self.assertNotIn("provision-onnx-runtime.py",extended)

@@ -103,9 +103,6 @@ STARTS = {
         "primitive: legacy paired pool helper start (callers build the helper command)",
     ("crates/airk-inference/src/embedding_pool_process/shared.rs", "spawn"):
         "legacy: shared guarded pool helper in a named job (paired payloads only)",
-    ("crates/airk-endpoint/src/explorer_assistance.rs", "command"):
-        "external: VS Code's own JavaScript runtime for the Explorer Assistance server "
-        "named by an extension-written, hash-checked descriptor; not an airk process",
     ("crates/airkctl/src/feedback/gh.rs", "invocation"):
         "external: a foreground feedback client checks gh sign-in and submits exact "
         "reviewed issue bytes to the pinned tracker through the bounded runner",

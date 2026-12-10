@@ -51,9 +51,8 @@ include the service, installer, the `airk` binary and integration tests;
 ## Dependencies (allowed edges)
 
 - Allowed: `std`, `anyhow`, and `airk_ipc::private_record` (regular-file identity).
-- `read_bounded` has one owner here. `explorer_assistance` and
-  `universal_launcher` keep their own bounded readers, whose signatures and
-  error text differ; merging them would be a behavior change.
+- `read_bounded` is owned here. `universal_launcher` uses its own bounded
+  reader with a different signature and error text.
 - **Forbidden:** installer/service policy modules. File identity delegates to
   `airk_ipc::private_record::require_regular_unlinked`. Re-measure dependencies with
   `python scripts/dev/simplify_metrics.py` (the library module graph table).

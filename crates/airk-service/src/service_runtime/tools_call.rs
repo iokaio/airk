@@ -718,7 +718,7 @@ pub(super) async fn combined_selection_backend(
             .await
             .map_err(setup_refusal)?;
     inner.client(client);
-    match airk_mcp::unified::Unified::combined(Arc::clone(&inner), None) {
+    match airk_mcp::unified::Unified::combined(Arc::clone(&inner)) {
         Ok(backend) => Ok(Arc::new(backend)),
         Err(error) => {
             let _ = released(inner.as_ref(), Ok(())).await;
@@ -767,7 +767,7 @@ pub(super) async fn open_combined_backend(
         .await
         .map_err(setup_refusal)?;
     inner.client(client);
-    match airk_mcp::unified::Unified::combined(Arc::clone(&inner), None) {
+    match airk_mcp::unified::Unified::combined(Arc::clone(&inner)) {
         Ok(backend) => Ok(Arc::new(backend)),
         Err(error) => {
             let _ = released(inner.as_ref(), Ok(())).await;

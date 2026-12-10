@@ -102,7 +102,6 @@ fn version_answers_locally_in_both_formats() {
             "events/1",
             "journal/1",
             "tools/1",
-            "explorer/1",
             "agents/1",
             "agents-launch/1",
             "agents-verify/1",

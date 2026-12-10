@@ -21,7 +21,7 @@
 //! lives only in this process's memory and on pipe frames (never in a session
 //! frame, stdout, stderr or a log), renews it (W2) on the injected clock and
 //! re-opens it after a restart with one `resync { service_restarted }`. Event
-//! subscriptions poll `Events` and drain Assistance (W7) into a bounded buffer
+//! subscriptions poll `Events` into a bounded buffer
 //! (≤ [`MAX_BUFFERED_EVENTS`] events, ≤ [`MAX_BUFFERED_EVENT_BYTES`]); an
 //! overflow drops the buffered events and emits one `resync { overflow }`.
 //!
@@ -38,7 +38,7 @@ use crate::contract::{
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::CatalogRevision,
-    service::{AssistanceDraft, ControlMethod, ControlResponse, WindowLease, WindowScopeSelection},
+    service::{ControlMethod, ControlResponse, WindowLease, WindowScopeSelection},
     service_events::{EventCursor, EventKind, EventPage, ServiceEvent},
 };
 use serde_json::Value;
@@ -58,8 +58,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// W7 drain size (contracts §2.5: `limit ≤ 8`).
-const ASSISTANCE_DRAIN_LIMIT: usize = 8;
 /// `Events` page size; the service accepts 1..=32.
 const EVENT_PAGE_LIMIT: usize = 32;
 /// Stack of each request thread: the command-line parser needs a full stack.
@@ -159,7 +157,7 @@ pub struct Timing {
     pub owner_poll_ms: u64,
     /// W2 renewal interval (TTL 30 s, renewed every 10 s).
     pub renew_every_ms: u64,
-    /// `Events` poll and W7 drain interval while subscribed.
+    /// `Events` poll interval while subscribed.
     pub event_poll_ms: u64,
 }
 
@@ -432,8 +430,6 @@ where
         service: None,
         instance: None,
         window: None,
-        delivered: 0,
-        acked: None,
         resync_sent: false,
         subscription: None,
         renewing: false,
@@ -771,7 +767,6 @@ struct Snapshot {
     epoch: u64,
     instance: Option<Incarnation>,
     window: Option<Window>,
-    acked: Option<u64>,
     /// The held W4 grant's selection.
     scope: Option<WindowScopeSelection>,
     grant_anchor: Option<Sha256Digest>,
@@ -791,8 +786,6 @@ struct Effects {
     reopened: Option<(Incarnation, Option<Window>)>,
     /// Renewal confirmed the held window.
     renewed: bool,
-    acked: Option<u64>,
-    drafts: Vec<AssistanceDraft>,
     subscribed: Option<(Vec<EventTopic>, EventCursor)>,
     events: Vec<ServiceEvent>,
     cursor: Option<EventCursor>,
@@ -812,11 +805,6 @@ enum Work {
     },
     Scope(WindowScopeSelection),
     ScopeRelease,
-    Ack(u64),
-    Handoff {
-        handoff: Value,
-        ttl_ms: u64,
-    },
 }
 
 enum Relay {
@@ -907,8 +895,6 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::WindowClose { .. }
         | M::WindowScopeGrant { .. }
         | M::WindowScopeRelease { .. }
-        | M::AssistanceDrain { .. }
-        | M::HandoffPublish { .. }
         // A1 is owner pipe only (contracts §2.7, §3.8); A2 belongs to an
         // admin session, which a window session never is.
         | M::AdminScopeGrant { .. }
@@ -919,9 +905,6 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::WorkbenchRecordDisclosure { .. }
         | M::WorkbenchScoring { .. } => Relay::Refuse,
         M::AgentSettingsApply { request } if request.changes_workbench_scoring() => Relay::Refuse,
-        // W5 belongs to the window plane (contracts §2.5,
-        // `fixtures/split/i1/window_plane.json`), not to the operation table.
-        M::AssistanceWindows {} => Relay::Forward,
         _ if method_name(method).is_some_and(|name| session_methods().contains(&name)) => {
             Relay::Forward
         }
@@ -1291,42 +1274,6 @@ impl Worker {
                     }
                 }
             }
-            Work::Ack(through) => match self.plane(snapshot, &mut effects, |window| {
-                ControlMethod::AssistanceDrain {
-                    window_id: window.id,
-                    lease: window.lease.clone(),
-                    ack_through: Some(through),
-                    limit: ASSISTANCE_DRAIN_LIMIT,
-                }
-            }) {
-                Ok(ControlResponse::AssistanceDrained { drafts, .. }) => {
-                    effects.acked = Some(through);
-                    effects.drafts = drafts;
-                    SessionOutcome::Acknowledged
-                }
-                Ok(_) => unexpected(),
-                Err(refusal) => refusal.outcome(),
-            },
-            Work::Handoff { handoff, ttl_ms } => {
-                match self.plane(snapshot, &mut effects, |window| {
-                    ControlMethod::HandoffPublish {
-                        window_id: window.id,
-                        lease: window.lease.clone(),
-                        handoff,
-                        ttl_ms,
-                    }
-                }) {
-                    Ok(ControlResponse::HandoffPublished {
-                        handoff_id,
-                        expires_at_ms,
-                    }) => SessionOutcome::Handoff {
-                        handoff_id: handoff_id.to_string(),
-                        expires_at_ms,
-                    },
-                    Ok(_) => unexpected(),
-                    Err(refusal) => refusal.outcome(),
-                }
-            }
         };
         (outcome, effects)
     }
@@ -1688,24 +1635,9 @@ impl Worker {
         let Some(service) = &self.service else {
             return effects;
         };
-        let (Some(instance), Some(window)) = (snapshot.instance, &snapshot.window) else {
+        let Some(instance) = snapshot.instance.filter(|_| snapshot.window.is_some()) else {
             return effects;
         };
-        if plan.drain {
-            let method = ControlMethod::AssistanceDrain {
-                window_id: window.id,
-                lease: window.lease.clone(),
-                ack_through: snapshot.acked,
-                limit: ASSISTANCE_DRAIN_LIMIT,
-            };
-            match service.request(method, instance) {
-                Ok(ControlResponse::AssistanceDrained { drafts, .. }) => effects.drafts = drafts,
-                Ok(ControlResponse::Failure { code }) => {
-                    effects.restart_suspected |= restart_code(&code);
-                }
-                _ => {}
-            }
-        }
         if plan.poll {
             let _ = self.poll(
                 service.as_ref(),
@@ -1766,7 +1698,6 @@ fn unexpected() -> SessionOutcome {
 }
 
 struct SubscriptionPoll {
-    drain: bool,
     poll: bool,
     cursor: Option<EventCursor>,
 }
@@ -1797,9 +1728,6 @@ struct Session {
     service: Option<Arc<dyn Service>>,
     instance: Option<Incarnation>,
     window: Option<Window>,
-    /// Highest Assistance sequence emitted; repeats are suppressed.
-    delivered: u64,
-    acked: Option<u64>,
     /// A `resync { service_restarted }` was emitted for the current loss.
     resync_sent: bool,
     subscription: Option<Subscription>,
@@ -1982,7 +1910,6 @@ impl Session {
             .as_ref()
             .and_then(|subscription| subscription.native.clone());
         let plan = SubscriptionPoll {
-            drain: self.subscribed(EventTopic::Assistance),
             poll: cursor.is_none()
                 || self.subscribed(EventTopic::Status)
                 || self.subscribed(EventTopic::Jobs),
@@ -2011,7 +1938,6 @@ impl Session {
             epoch: self.shared.epoch.load(Ordering::SeqCst),
             instance: self.instance,
             window: self.window.clone(),
-            acked: self.acked,
             scope: scope.held.clone(),
             grant_anchor: scope.grant_anchor,
             scope_generation: scope.generation,
@@ -2039,15 +1965,10 @@ impl Session {
 
     /// Queue one event; returns whether the buffer overflowed.
     fn emit(&mut self, event: SessionEvent) -> bool {
-        let overflow = encode_event(event).is_some_and(|bytes| self.outbox.event(bytes));
-        if overflow {
-            // Re-drain from the last acknowledgement so no draft is lost.
-            self.delivered = self.acked.unwrap_or(0);
-        }
-        overflow
+        encode_event(event).is_some_and(|bytes| self.outbox.event(bytes))
     }
 
-    /// The window's grant and Assistance state end with its window or instance.
+    /// The window's grant ends with its window or instance.
     fn reset_plane(&mut self) {
         self.close_admin_owner(false);
         {
@@ -2063,8 +1984,6 @@ impl Session {
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         self.close_workbench();
-        self.delivered = 0;
-        self.acked = None;
         self.shared.admin.verified_context();
         if let Some(subscription) = self.subscription.as_mut() {
             subscription.native = None;
@@ -2105,9 +2024,6 @@ impl Session {
         }
         if effects.renewed {
             self.resync_sent = false;
-        }
-        if let Some(acked) = effects.acked {
-            self.acked = Some(self.acked.map_or(acked, |held| held.max(acked)));
         }
         if accepted && let Some((topics, start)) = effects.subscribed {
             self.subscription = Some(Subscription {
@@ -2161,7 +2077,7 @@ impl Session {
             };
             let event = match topic {
                 EventTopic::Jobs => SessionEvent::Job { cursor, job: value },
-                _ => SessionEvent::Status {
+                EventTopic::Status => SessionEvent::Status {
                     cursor,
                     status: value,
                 },
@@ -2169,31 +2085,6 @@ impl Session {
             if self.emit(event) {
                 return;
             }
-        }
-        if !self.subscribed(EventTopic::Assistance) {
-            return;
-        }
-        let native = self
-            .subscription
-            .as_ref()
-            .and_then(|subscription| subscription.native.clone())
-            .unwrap_or(template);
-        for draft in effects.drafts {
-            if draft.sequence <= self.delivered {
-                continue;
-            }
-            let sequence = draft.sequence;
-            let Ok(value) = serde_json::to_value(&draft) else {
-                continue;
-            };
-            let event = SessionEvent::AssistanceDraft {
-                cursor: scoped(native.clone()),
-                draft: value,
-            };
-            if self.emit(event) {
-                return;
-            }
-            self.delivered = sequence;
         }
     }
 
@@ -2462,10 +2353,6 @@ impl Session {
                 None => self.respond(id, failed(SessionFailure::SessionInvalidRequest)),
             },
             SessionMethod::ScopeRelease {} => self.start(id, None, Work::ScopeRelease),
-            SessionMethod::AssistanceAck { through } => self.start(id, None, Work::Ack(through)),
-            SessionMethod::HandoffPublish { handoff, ttl_ms } => {
-                self.start(id, None, Work::Handoff { handoff, ttl_ms });
-            }
         }
     }
 

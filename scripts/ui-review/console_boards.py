@@ -95,12 +95,11 @@ class Journey:
         raise ValueError(f"Native ranking for {query!r} is missing {path}")
 
 
-def live_console_window(state, environment):
-    observed = subprocess.run([os.environ["AIRK_UI_REVIEW_CONSOLE_OBSERVER"], "--ignored", "--nocapture", "--exact",
-                               "combined_reads::ui_parity::console_management_window"],
-                              capture_output=True, check=True, text=True, timeout=10,
-                              env={**environment, "AIRK_UI_REVIEW_WINDOW_CONTROL": state})
-    return re.search(r"^console-window ([a-f0-9]{32})$", observed.stdout, re.MULTILINE).group(1)
+def observed_console_windows(path):
+    ids = path.read_text(encoding="ascii").splitlines()
+    if not ids or any(not re.fullmatch(r"[0-9a-f]{32}", value) for value in ids):
+        raise AssertionError("Missing or malformed console window observations")
+    return ids
 
 
 def populated_roster(run, save):
@@ -227,6 +226,10 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
         # Provider credentials, profile selectors and per-user discovery paths stay out.
         allowed = {"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"}
         environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+        if board == "04" and width == 80:
+            observations = lane.with_suffix(".windows")
+            observations.touch(exist_ok=False)
+            environment["AIRK_TEST_CONSOLE_WINDOW_OBSERVATIONS"] = str(observations.resolve())
         with lane.open("wb") as stream:
             child = subprocess.Popen(command, stdout=stream, env=environment)
         run = Journey(child, width, lane)
@@ -299,13 +302,13 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
                 if board == "04" and width == 80:
                     # Both widths see the original unpublished member. Only the last
                     # viewport changes this service's durable index state.
-                    before = live_console_window(state, environment)
+                    before = observed_console_windows(observations)
                     run.command("/index-setup 1", "Opens index management for Payments spec")
                     run.confirm_management("resume", "Indexing resumed.")
                     run.confirm_management("queue", "Coverage: complete")
                     restored = wait_for(child, width, "Query: settlement date")
-                    after = live_console_window(state, environment)
-                    if before == after:
+                    after = observed_console_windows(observations)
+                    if len(after) != len(before) + 1 or after[:-1] != before or after[-1] in before:
                         raise ValueError("The returned query reused the old WindowScope")
                     hits = list(run.ranked_hits())
                     if not any(item["citation"]["path"] == "Payments.xlsx" for _, item in hits):

@@ -27,7 +27,7 @@ completion starts the next 30-second idle interval. A worker that settles
 late cannot extend it. The owner checks the original lease and grant generation
 at delivery. Close, release, regrant, restart and source-policy fences can
 refuse the original evidence while the Window is held. Client W2 renewal runs
-independently of outstanding calls. [Window contract](../../../../docs/split/contracts.md#25-window-plane-session-identity-scope-grant-assistance-handoffs-c3)
+independently of outstanding calls. [Window contract](../../../../docs/split/contracts.md#25-window-plane-session-identity-and-scope-grants-c3)
 
 ## Open Help reads
 

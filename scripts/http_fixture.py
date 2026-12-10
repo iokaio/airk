@@ -269,12 +269,8 @@ def standard_headers(value, protocol):
     return headers
 
 
-# U110: tools that take no index scope. help reads no index, list_scopes
-# refuses index selectors, and the assistance/template tools are not native
-# evidence reads. Every other tool call is an evidence read that names a scope.
-UNSCOPED_TOOLS = frozenset({
-    "help", "list_scopes", "list_templates", "get_template", "validate_draft", "proposal_status",
-    "get_handoff", "draft_search", "draft_strategy", "draft_plan", "suggest_view"})
+# These discovery and Help calls take no index scope.
+UNSCOPED_TOOLS = frozenset({"help", "list_scopes"})
 SCOPE_KEYS = ("index_ids", "index_set_ids", "workspace")
 
 

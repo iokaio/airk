@@ -117,14 +117,6 @@ const GROUPS: [string, (name: string) => boolean][] = [
   ],
   ['Documents', (n) => n.startsWith('document')],
   ['Status and help', (n) => ['status', 'diagnostics', 'capabilities', 'projects', 'help', 'usage'].includes(n)],
-  [
-    'Explorer drafts and handoffs',
-    (n) =>
-      n.startsWith('draft_') ||
-      n.endsWith('_template') ||
-      n.endsWith('_templates') ||
-      ['validate_draft', 'proposal_status', 'get_handoff', 'suggest_view'].includes(n),
-  ],
 ];
 
 function groupOf(name: string): string {

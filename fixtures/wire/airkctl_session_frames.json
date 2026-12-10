@@ -97,8 +97,7 @@
           "subscribe": {
             "topics": [
               "status",
-              "jobs",
-              "assistance"
+              "jobs"
             ]
           }
         }
@@ -162,32 +161,6 @@
         "id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
         "request": {
           "scope_release": {}
-        }
-      }
-    },
-    {
-      "name": "acknowledge Assistance drafts",
-      "json": {
-        "id": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
-        "request": {
-          "assistance_ack": {
-            "through": 3
-          }
-        }
-      }
-    },
-    {
-      "name": "publish a handoff",
-      "json": {
-        "id": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
-        "request": {
-          "handoff_publish": {
-            "handoff": {
-              "kind": "search",
-              "query": "fixture"
-            },
-            "ttl_ms": 600000
-          }
         }
       }
     }
@@ -325,21 +298,27 @@
       }
     },
     {
-      "name": "assistance acknowledgement without a sequence",
+      "name": "retired request: acknowledge Assistance drafts",
       "json": {
         "id": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
         "request": {
-          "assistance_ack": {}
+          "assistance_ack": {
+            "through": 3
+          }
         }
       }
     },
     {
-      "name": "handoff without a time to live",
+      "name": "retired request: publish a handoff",
       "json": {
         "id": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
         "request": {
           "handoff_publish": {
-            "handoff": {}
+            "handoff": {
+              "kind": "search",
+              "query": "fixture"
+            },
+            "ttl_ms": 600000
           }
         }
       }
@@ -528,43 +507,12 @@
       }
     },
     {
-      "name": "drafts acknowledged",
-      "json": {
-        "id": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
-        "outcome": {
-          "status": "acknowledged"
-        }
-      }
-    },
-    {
-      "name": "handoff published",
-      "json": {
-        "id": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
-        "outcome": {
-          "status": "handoff",
-          "handoff_id": "hof_05050505050505050505050505050505",
-          "expires_at_ms": 1800000600000
-        }
-      }
-    },
-    {
       "name": "stale catalog revision refused by the service",
       "json": {
         "id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
         "outcome": {
           "status": "refused",
           "code": "scoped_read_unavailable",
-          "retryable": false
-        }
-      }
-    },
-    {
-      "name": "acknowledgement ahead of delivery refused",
-      "json": {
-        "id": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
-        "outcome": {
-          "status": "refused",
-          "code": "assistance_ack_ahead",
           "retryable": false
         }
       }

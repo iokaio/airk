@@ -23,7 +23,6 @@ mod browser_workbench;
 mod case_receipts;
 pub(crate) mod checkpoint;
 mod configuration;
-mod explorer;
 mod first_start;
 mod folders;
 mod http;
@@ -112,7 +111,7 @@ struct State {
     native_caller: airk_core::identity::Incarnation,
     /// The M19 record this instance accepted; advanced after the drain.
     lifecycle: Mutex<Option<airk_core::service_lifecycle::LifecycleRecord>>,
-    /// W1-W8 and M12 (split step 3f.2): this instance's windows, in memory.
+    /// This instance's in-memory windows and scope grants (W1–W4b).
     windows: Arc<Mutex<window_plane::WindowPlane>>,
     /// Sends `RevokeScope` for the selection scopes of dropped window grants
     /// (selection authority §3.3); present with the catalog gate.
@@ -159,7 +158,7 @@ fn agents(
 }
 
 /// The window plane with the system clock (Unix milliseconds) and the OS
-/// random source for window, draft and handoff ids, 256-bit leases and
+/// random source for window ids, 256-bit leases and
 /// selection grant nonces. W4 is checked by the catalog check it shares with
 /// the admin grant (`scope_grant`); the dispatch runs that check outside the
 /// `windows` lock (`window_plane::grant_unlocked`), so the inline validator
@@ -182,7 +181,7 @@ fn windows(
     window_plane::WindowPlane::new(
         instance,
         Box::new(unix_ms),
-        Box::new(move |_| random()),
+        Box::new(random),
         Box::new(move || {
             let mut bytes = [0u8; 32];
             bytes[..16].copy_from_slice(random().as_bytes());
@@ -1040,16 +1039,11 @@ fn canonical_control(
             ControlMethod::AdminScopeGrant { .. } => ControlResponse::Failure {
                 code: "admin_session_required".into(),
             },
-            // W1-W3, W4b, W5-W8 and M12 (split step 3f.2): in memory.
+            // W1-W3 and W4b (split step 3f.2): in memory.
             method @ (ControlMethod::WindowOpen { .. }
             | ControlMethod::WindowRenew { .. }
             | ControlMethod::WindowClose { .. }
-            | ControlMethod::WindowScopeRelease { .. }
-            | ControlMethod::AssistanceWindows {}
-            | ControlMethod::AssistanceSubmit { .. }
-            | ControlMethod::AssistanceDrain { .. }
-            | ControlMethod::HandoffPublish { .. }
-            | ControlMethod::ExplorerHandoff { .. }) => {
+            | ControlMethod::WindowScopeRelease { .. }) => {
                 let dispatched = match state.windows.lock() {
                     Ok(mut windows) => windows.dispatch_reporting(&method, |class| {
                         state.log.record_code(
@@ -1071,12 +1065,6 @@ fn canonical_control(
                     },
                 }
             }
-            ControlMethod::ExplorerOffline {
-                operation,
-                arguments,
-                document,
-                project,
-            } => explorer::run(operation, arguments, document, project),
             ControlMethod::UsageDocument { project, read } => {
                 usage::document(&state.control_root, project, read).await
             }
@@ -2203,7 +2191,7 @@ mod window_selection_revocation_tests {
         window_plane::WindowPlane::new(
             Incarnation::from_bytes(INSTANCE),
             Box::new(|| 0),
-            Box::new(|_| Incarnation::from_bytes([0xa0; 16])),
+            Box::new(|| Incarnation::from_bytes([0xa0; 16])),
             Box::new(|| WindowLease::from_bytes([0x1a; 32])),
             Box::new(|_: &WindowScopeSelection| Err("unused".into())),
         )

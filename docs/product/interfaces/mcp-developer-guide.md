@@ -14,7 +14,7 @@ response mode. Omission preserves legacy defaults; conflicts with `compact` reje
 `full_chunks` remains independent. See the [reply guide](reply-detail.md) for per-family behavior,
 keyed-read limits and continuation rules. Native input catalogs expose the enum.
 
-The CLI composes the unified MCP frontend. Native schemas and rendering belong to `airk-mcp`; read behavior belongs to `airk-kernel` and retained storage to `airk-store`. Optional Explorer Assistance supplies bundled guidance, templates and guarded UI proposals. Kernel/store do not depend on the editor. Preserve the [architecture dependency direction](../../architecture/architecture.md) when changing a tool.
+The CLI composes the unified MCP frontend. Native schemas and rendering belong to `airk-mcp`; read behavior belongs to `airk-kernel` and retained storage to `airk-store`. Kernel/store do not depend on the editor. Preserve the [architecture dependency direction](../../architecture/architecture.md) when changing a tool.
 
 | Need | Tools |
 |---|---|
@@ -24,15 +24,12 @@ The CLI composes the unified MCP frontend. Native schemas and rendering belong t
 | Inspect written code/document structure | symbols, imports, code_facts, document_facts, references, relationships |
 | Revalidate remembered evidence | changes and conditional read validators |
 | Prepare or run a bounded native evidence recipe | parse |
-| Learn AIRK or construct an editor proposal | help, list_templates, get_template, draft_search, draft_strategy, draft_plan, suggest_view, validate_draft, proposal_status, get_handoff |
+| Learn AIRK or look up a tool schema | help |
 
 Use `tools/list` on the actual MCP connection as the authoritative public catalog.
-Client namespaces such as `mcp__airk__` are client presentation. In the unpublished
-1.8.14 implementation, CLI `tools list/help/call/shell` and public HTTPS expose
-the same 29-tool unified catalog, alias mapping and argument validation. The 19
-native evidence/help/plan/scope tools are a backend subset, joined by `projects`
-and nine Assistance operations. Historical `airk_<operation>` aliases remain
-accepted; reviewed combined sessions retain their selector controls. Legacy `query_scope` reports
+Client namespaces such as `mcp__airk__` are client presentation. The CLI
+also exposes native operations. Reviewed combined sessions retain their
+selector controls. Legacy `query_scope` reports
 `configuration_required`; it never enumerates the machine library. `projects`
 keeps the existing connection-binding meaning. CLI `projects` remains a separate
 administrative service-registry read. [Combined-read contracts](combined-reads.md)
@@ -49,7 +46,7 @@ record the new session, authority and qualification boundary.
 - Exact publication tokens and original source locations remain in evidence. Terse status receipts suppress repeated scalar observations; they are not connection-only replacements for citation identity. Copied replies and exports must remain independently interpretable.
 - Repeat continuation requests with the same filters and representation. Current-only revision tokens/cursors expire when superseded. Finish every needed changes page before advancing its baseline; independent coverage floors can make remembered history unavailable.
 - Typed busy/retry responses must be honored exactly as returned. Retry unchanged only where the receipt explicitly says the query was not submitted or permits that exact read retry. Transport failure after submission is uncertain; do not blindly replay a plan or operation.
-- Native evidence tools do not write project sources or expose management commands. Normal connection, cache, usage-accounting and owned service lifecycle metadata can still be maintained. UI proposals are separately marked as drafts and require user review.
+- Native evidence tools do not write project sources or expose management commands. Normal connection, cache, usage-accounting and owned service lifecycle metadata can still be maintained.
 
 Examples below are **tool argument objects**, not executed calls. Source paths/names are fictional. Replace angle-bracket placeholders only with actual returned tokens or IDs; they are not valid synthetic capabilities. Draft examples illustrate schema shape and must not be posted to a live window merely to test documentation.
 
@@ -75,15 +72,6 @@ Examples below are **tool argument objects**, not executed calls. Source paths/n
 - [changes](#changes)
 - [parse](#parse)
 - [help](#help)
-- [list_templates](#list_templates)
-- [get_template](#get_template)
-- [draft_search](#draft_search)
-- [draft_strategy](#draft_strategy)
-- [draft_plan](#draft_plan)
-- [suggest_view](#suggest_view)
-- [validate_draft](#validate_draft)
-- [proposal_status](#proposal_status)
-- [get_handoff](#get_handoff)
 
 ## query_scope
 
@@ -158,11 +146,11 @@ Deadline cancellation of setup admission retains its typed expiry through the sh
 
 **Why and when:** Investigate an unavailable, stale, slow or incorrectly attached project after a lightweight status check is insufficient.
 
-**How it works:** The native adapter gathers explicitly requested runtime/process, worker/job, queue, watcher and sampled-wait observations. The unified adapter can add optional Explorer attachment information. Each observation retains its own availability and age.
+**How it works:** The native adapter gathers explicitly requested runtime/process, worker/job, queue, watcher and sampled-wait observations. Each observation retains its own availability and age.
 
 **Inputs:** Optional configured `project` and response options. Request explicitly; do not poll it as an automatic substitute for status.
 
-**Result and limits:** `query_concurrency` (the same admission observation as status), detailed coverage and runtime/work observations, including missing/failed observations and optional editor binding/revisions. It does not start indexing, repair storage or prove that an old progress sample is advancing.
+**Result and limits:** `query_concurrency` (the same admission observation as status), detailed coverage and runtime/work observations, including missing or failed observations. It does not start indexing, repair storage or prove that an old progress sample is advancing.
 
 ```json
 {
@@ -299,7 +287,7 @@ Deadline cancellation of setup admission retains its typed expiry through the sh
 
 **Why and when:** Understand one file's structure before spending a large text budget on it.
 
-**How it works:** The discovery/conditional reader selects definitions, imports, available call candidates or structured document elements from one retained file, preserving source order, locations and continuation. This is an indexed-evidence read. The `code/outline` route accepted by suggest_view instead names an Explorer UI page.
+**How it works:** The discovery/conditional reader selects definitions, imports, available call candidates or structured document elements from one retained file, preserving source order, locations and continuation. This is an indexed-evidence read.
 
 **Inputs:** Exact `path`; optional `compact`, `limit`, `max_bytes`, `cursor`, current revision/hash/validator and response options.
 
@@ -499,9 +487,9 @@ out-of-scope rows, ambiguous definitions and incomplete enumeration fail closed.
 
 **Why and when:** Explain AIRK itself and discover the installed schemas without confusing product guidance with evidence from the user's repository.
 
-**How it works:** The unified adapter combines native topics/generated CLI help/public schemas with optional bundled UI guide search. Native help does not require an indexed publication; UI guidance requires the verified bundled adapter, not an open editor window.
+**How it works:** Native Help reads bundled guides, generated CLI help and tool schemas without an indexed publication.
 
-**Inputs:** Omit selectors for overview; use `topic`, `command`, `tool`, `query` or `topic_id` according to the advertised schema. Native line/byte continuation and UI guide detail options differ.
+**Inputs:** Omit selectors for the overview. Use `question`, `topic`, `command` or `tool` according to the advertised schema. `start_line` and `max_bytes` control continuation.
 
 **Result and limits:** Documentation and schemas. It returns neither project search evidence nor current runtime health; use search/status/diagnostics for those questions.
 
@@ -511,225 +499,13 @@ out-of-scope rows, ambiguous definitions and incomplete enumeration fail closed.
 }
 ```
 
-**Implementation:** [help.rs](../../../crates/airk-mcp/src/help.rs). **Contract/regression evidence:** [explorerHelp.test.ts](../../../packages/vscode/src/test/explorerHelp.test.ts).
-
-## list_templates
-
-**Why and when:** Discover installed strategy IDs and availability before constructing a Studio proposal.
-
-**How it works:** The optional Assistance adapter pages the bundled core pack without executing operators or opening a project index.
-
-**Inputs:** `offset`, `limit` and `max_bytes`. This catalog call does not take a project selector.
-
-**Result and limits:** Template IDs, versions, purposes, availability and `next_offset`. Preview availability is not execution qualification.
-
-```json
-{
-  "offset": 0,
-  "limit": 5,
-  "max_bytes": 8192
-}
-```
-
-**Implementation:** [tools.ts](../../../packages/vscode/src/explorerAssistance/tools.ts). **Contract/regression evidence:** [explorerAssistanceTools.test.ts](../../../packages/vscode/src/test/explorerAssistanceTools.test.ts).
-
-## get_template
-
-**Why and when:** Read the exact parameters, defaults and operator contracts of one installed strategy before filling it in.
-
-**How it works:** The Assistance adapter looks up a known ID in the bundled core pack and returns its complete definition and referenced operator specifications.
-
-**Inputs:** Exact `template_id` returned by list_templates; no project selector.
-
-**Result and limits:** One inert template definition, budgets/instructions and runnable/preview information. Unknown IDs fail; this call does not execute a strategy.
-
-```json
-{
-  "template_id": "airk.core/bug"
-}
-```
-
-**Implementation:** [tools.ts](../../../packages/vscode/src/explorerAssistance/tools.ts). **Contract/regression evidence:** [explorerAssistanceTools.test.ts](../../../packages/vscode/src/test/explorerAssistanceTools.test.ts).
-
-## draft_search
-
-**Why and when:** Hand a proposed query to the user's Search form without executing it or changing collection policy.
-
-**How it works:** The adapter schema-validates the envelope, then a matching trusted Explorer window revalidates binding/revision and admits the suggestion to its Inbox.
-
-**Inputs:** `schema_version: 1.0`, idempotency key, title and nested `draft` query/mode/scope/budgets; optional workspace/target/evidence guards and project selector.
-
-**Result and limits:** Proposal receipt and review state, never search hits. The user chooses whether to apply and run it. Retrying an idempotency key requires the identical body.
-
-```json
-{
-  "schema_version": "1.0",
-  "idempotency_key": "guide-search-001",
-  "title": "Inspect retry handling",
-  "draft": {
-    "query": "retry",
-    "mode": "lexical",
-    "path_prefix": "src/"
-  }
-}
-```
-
-**Implementation:** [tools.ts](../../../packages/vscode/src/explorerAssistance/tools.ts). **Contract/regression evidence:** [explorerAssistanceHost.test.ts](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/test/explorerAssistanceHost.test.ts) (pre-split; removed in split Phase 6, Assistance over the session is pending).
-
-## draft_strategy
-
-**Why and when:** Offer a reproducible Studio investigation recipe while retaining human control over execution.
-
-**How it works:** The adapter validates a core template or supported finite operators/bindings and queues an inert Studio draft for a trusted window. Kernel/store do not depend on this editor adapter.
-
-**Inputs:** Versioned/idempotent title envelope; template ID and parameters and/or bounded steps using supported operators. Capture binding/target revisions from diagnostics when guarding a concrete window.
-
-**Result and limits:** Inbox proposal receipt. Applying fills a Studio draft; it neither executes the strategy nor saves it to a source folder.
-
-```json
-{
-  "schema_version": "1.0",
-  "idempotency_key": "guide-strategy-001",
-  "title": "Collect retry evidence",
-  "steps": [
-    {
-      "id": "find",
-      "op": "airk.search",
-      "args": {
-        "query": "retry",
-        "mode": "lexical"
-      }
-    }
-  ]
-}
-```
-
-**Implementation:** [tools.ts](../../../packages/vscode/src/explorerAssistance/tools.ts). **Contract/regression evidence:** [explorerAssistanceTools.test.ts](../../../packages/vscode/src/test/explorerAssistanceTools.test.ts).
-
-## draft_plan
-
-**Why and when:** Transfer a proposed task breakdown to Planner without writing a plan file or delegating work to agents.
-
-**How it works:** The adapter validates bounded task IDs, dependencies and text, then the attached trusted window offers them in the Suggestions Inbox.
-
-**Inputs:** Versioned/idempotent envelope and tasks such as T1/T2; optional objective, acceptance, instructions and relative path hint. There is no save field.
-
-**Result and limits:** Proposal receipt. The user must apply and separately save any plan; no task or command is run.
-
-```json
-{
-  "schema_version": "1.0",
-  "idempotency_key": "guide-plan-001",
-  "title": "Review retry behavior",
-  "tasks": [
-    {
-      "task_id": "T1",
-      "title": "Inspect cited source",
-      "acceptance": "Verify the live implementation against indexed evidence."
-    }
-  ]
-}
-```
-
-**Implementation:** [tools.ts](../../../packages/vscode/src/explorerAssistance/tools.ts). **Contract/regression evidence:** [explorerAssistanceTools.test.ts](../../../packages/vscode/src/test/explorerAssistanceTools.test.ts).
-
-## suggest_view
-
-**Why and when:** Direct a user to the appropriate Navigation, Review or Management screen while leaving actions under user control.
-
-**How it works:** The unified wrapper chooses a nested schema by kind, then routes it to the same guarded proposal mechanism as other drafts.
-
-**Inputs:** `kind` is navigation/review/management; `draft` contains the matching versioned/idempotent envelope and route, review scope or fixed management intent.
-
-**Result and limits:** Inbox proposal receipt. Management guidance does not start indexing, repair, tests or service actions. Applied means the user copied the suggestion into a screen/draft, not that an operation executed.
-
-```json
-{
-  "kind": "navigation",
-  "draft": {
-    "schema_version": "1.0",
-    "idempotency_key": "guide-view-001",
-    "title": "Inspect definitions",
-    "route": "code/symbols",
-    "filters": {
-      "name": "Owner"
-    }
-  }
-}
-```
-
-**Implementation:** [unified.rs](../../../crates/airk-mcp/src/unified.rs). **Contract/regression evidence:** [explorerAssistanceHost.test.ts](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/test/explorerAssistanceHost.test.ts) (pre-split; removed in split Phase 6, Assistance over the session is pending).
-
-## validate_draft
-
-**Why and when:** Check a complete proposed tool argument object before offering it to the Inbox, without consuming proposal admission or idempotency state.
-
-**How it works:** The same strict validator runs offline. If a trusted target is attached, the adapter can additionally check binding, target revision and idempotency conflicts.
-
-**Inputs:** `kind` and `draft`, where draft is the complete corresponding proposal arguments including its envelope, not merely its inner Search/Studio form.
-
-**Result and limits:** `valid`, errors and live-check availability, always `admitted: false` and `executed: false`. Offline validity does not establish that a particular live window will accept it.
-
-```json
-{
-  "kind": "search",
-  "draft": {
-    "schema_version": "1.0",
-    "idempotency_key": "guide-validate-001",
-    "title": "Inspect retry handling",
-    "draft": {
-      "query": "retry",
-      "mode": "lexical"
-    }
-  }
-}
-```
-
-**Implementation:** [tools.ts](../../../packages/vscode/src/explorerAssistance/tools.ts). **Contract/regression evidence:** [explorerAssistanceTools.test.ts](../../../packages/vscode/src/test/explorerAssistanceTools.test.ts).
-
-## proposal_status
-
-**Why and when:** Distinguish pending, rejected, expired or applied UI suggestions instead of assuming that a submitted form was acted on.
-
-**How it works:** The matching trusted window looks up the opaque proposal receipt and returns bounded review metadata without draft contents.
-
-**Inputs:** `proposal_id` from a real proposal receipt and optional configured project.
-
-**Result and limits:** Review state, reason, admitted/current/applied target revisions and expiry. `executed` remains false; applying a proposal does not establish source changes, execution or a saved file.
-
-```json
-{
-  "proposal_id": "<returned-proposal-id>"
-}
-```
-
-**Implementation:** [tools.ts](../../../packages/vscode/src/explorerAssistance/tools.ts). **Contract/regression evidence:** [explorerAssistanceHost.test.ts](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/test/explorerAssistanceHost.test.ts) (pre-split; removed in split Phase 6, Assistance over the session is pending).
-
-## get_handoff
-
-**Why and when:** Retrieve only a complete Studio prompt or Planner task the user explicitly chose to share, instead of reading arbitrary editor drafts.
-
-**How it works:** The adapter resolves an expiring opaque share token against the matching trusted window. Draft, binding or evidence-publication changes revoke the share.
-
-**Inputs:** `token` supplied by the user, plus configured project where needed. Tokens are capabilities; do not fabricate or publish them.
-
-**Result and limits:** The explicitly shared text, SHA-256, draft revision, workspace binding and evidence publication where present. It does not save, modify or execute the shared material.
-
-```json
-{
-  "token": "<user-issued-share-token>"
-}
-```
-
-**Implementation:** [explorerHandoffs.ts](../../../packages/vscode/src/explorerHandoffs.ts). **Contract/regression evidence:** [explorerAssistanceHost.test.ts](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/test/explorerAssistanceHost.test.ts) (pre-split; removed in split Phase 6, Assistance over the session is pending).
+**Implementation and tests:** [Native Help](../../../crates/airk-mcp/src/help.rs) and [Help content tests](../../../crates/airk-mcp/src/help/content_cases.rs).
 
 ## Workflows and maintenance
 
 For a code investigation: projects → status → scoped search → file_info/outline → bounded read_file/context → exact symbols/facts/references as needed. Preserve the response identities rather than combining unrelated revisions into one asserted result. Use document_facts for written requirements and relationships for qualified structural candidates.
 
 For a change check: retain the publication and selectors, call changes, consume its bounded continuation, then decide whether to recollect evidence. A history-unavailable result is an explicit gap, not permission to reconstruct history from live files.
-
-For a UI proposal: read the appropriate template/help, explicitly inspect diagnostics if a current window binding/revision is needed, validate the complete argument object, submit once with a stable idempotency key, then inspect proposal_status. The user still applies/runs/saves it. For handoff, wait for a user-created share token.
 
 When modifying a tool, read its schema, dispatcher, kernel/adapter contract and linked tests first. Preserve exact scopes, request/response identity, source read-only behavior, original locations, validators, budgets and failure distinctions. Update this guide and the catalog/native contracts together, and verify current names against the advertised catalog. Native catalog/argument tests live in [MCP lib.rs](../../../crates/airk-mcp/src/lib.rs), unified catalog/alias/deadline tests in [unified.rs](../../../crates/airk-mcp/src/unified.rs), and native transport/client qualification in [check-service-clients.py](../../../scripts/check-service-clients.py). A linked test is evidence for its asserted contract, not a claim of complete platform or language qualification.
 

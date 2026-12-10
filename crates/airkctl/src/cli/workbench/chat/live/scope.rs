@@ -153,6 +153,20 @@ impl Scope {
             selection,
             identity: scope_identity,
         });
+        #[cfg(feature = "test-i4-fixture")]
+        if let Some(path) = std::env::var_os("AIRK_TEST_CONSOLE_WINDOW_OBSERVATIONS") {
+            use std::io::Write;
+            let record = || -> std::io::Result<()> {
+                let mut output = std::fs::OpenOptions::new().append(true).open(path)?;
+                writeln!(output, "{}", scope.window)
+            };
+            record().map_err(|_| {
+                owner_error(
+                    "fixture_observation_failed",
+                    "Could not record the fixture window ID.",
+                )
+            })?;
+        }
         Ok(scope)
     }
 

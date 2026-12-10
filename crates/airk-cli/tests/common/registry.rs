@@ -24,7 +24,6 @@ enum Settlement {
     Status,
     Unknown,
     SessionRead,
-    DraftRead,
     LoginStatus,
     DisclosureStatus,
     OwnerRecords,
@@ -94,10 +93,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::ModelCatalog {}
         | Method::AgentHookCapabilities {}
         | Method::AgentHookPromptContext { .. }
-        | Method::AgentSettings { .. }
-        | Method::ExplorerOffline { .. }
-        | Method::AssistanceWindows {}
-        | Method::ExplorerHandoff { .. } => Settlement::Observe,
+        | Method::AgentSettings { .. } => Settlement::Observe,
         Method::PlanCreate { .. }
         | Method::ConfigureProject { .. }
         | Method::Enqueue { .. }
@@ -148,11 +144,8 @@ fn settlement(method: &Method) -> Settlement {
         | Method::WindowOpen { .. }
         | Method::WindowRenew { .. }
         | Method::WindowScopeGrant { .. }
-        | Method::AssistanceSubmit { .. }
-        | Method::HandoffPublish { .. }
         | Method::AdminScopeGrant { .. } => Settlement::Unknown,
         Method::AgentSessions { .. } => Settlement::SessionRead,
-        Method::AssistanceDrain { .. } => Settlement::DraftRead,
         Method::LoginStartup { .. } => Settlement::LoginStatus,
         Method::WorkbenchRecordDisclosure { .. } => Settlement::DisclosureStatus,
         Method::WorkbenchRecordsOwner { .. } => Settlement::OwnerRecords,
@@ -185,13 +178,6 @@ pub fn observation(method: &Method) -> bool {
     match settlement(method) {
         Settlement::Observe => true,
         Settlement::SessionRead => matches!(method, Method::AgentSessions { clear: false, .. }),
-        Settlement::DraftRead => matches!(
-            method,
-            Method::AssistanceDrain {
-                ack_through: None,
-                ..
-            }
-        ),
         Settlement::LoginStatus => matches!(
             method,
             Method::LoginStartup {
@@ -595,7 +581,19 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
         },
         Method::ConfigureResources { .. } => Method::Resources,
         Method::StopEmbedding { .. } => Method::EmbeddingStatus,
-        Method::WindowClose { .. } => Method::AssistanceWindows {},
+        Method::WindowClose { window_id, lease } => {
+            // An incorrect lease observes whether this window exists without renewing it.
+            let byte = if lease.as_str().starts_with('0') {
+                0xff
+            } else {
+                0
+            };
+            Method::WindowRenew {
+                window_id: *window_id,
+                lease: airk_core::service::WindowLease::from_bytes([byte; 32]),
+                connection_class: None,
+            }
+        }
         Method::AgentSettingsApply { .. } | Method::AgentSettingsApplyOwner { .. } => {
             return Ok(None);
         }
@@ -677,11 +675,13 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             ) if worker == current => {}
             (Method::StopEmbedding { .. }, Response::Failure { code })
                 if code == "embedding_observation_busy" => {}
-            (Method::WindowClose { window_id, .. }, Response::AssistanceWindows { windows }) => {
-                if windows.iter().all(|window| window.window_id != *window_id) {
-                    return Ok(Some(Response::WindowClosed {}));
-                }
+            (Method::WindowClose { .. }, Response::Failure { code })
+                if code == "window_unknown" =>
+            {
+                return Ok(Some(Response::WindowClosed {}));
             }
+            (Method::WindowClose { .. }, Response::Failure { code })
+                if code == "window_lease_invalid" => {}
             _ => break,
         }
     }

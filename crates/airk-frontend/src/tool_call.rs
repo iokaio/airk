@@ -24,7 +24,6 @@ pub fn project_backend(
             backend,
         }],
         Some(binding),
-        None,
     )?))
 }
 

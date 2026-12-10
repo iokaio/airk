@@ -10,17 +10,6 @@ use std::sync::Arc;
 /// header and drops any value a caller sends.
 pub const CONFIGURED_SCOPE: &str = "configured_scope";
 
-pub(crate) const UI_NAMES: &[(&str, &str)] = &[
-    ("draft_search", "airk_explorer_suggest_search"),
-    ("draft_strategy", "airk_explorer_suggest_strategy"),
-    ("draft_plan", "airk_explorer_suggest_plan"),
-    ("list_templates", "airk_explorer_templates_list"),
-    ("get_template", "airk_explorer_template_get"),
-    ("validate_draft", "airk_explorer_validate_draft"),
-    ("proposal_status", "airk_explorer_proposal_status"),
-    ("get_handoff", "airk_explorer_handoff_get"),
-];
-
 type ToolSetting = (&'static str, fn(&settings::AssistSettings) -> bool);
 
 fn tool_setting(operation: &str) -> Option<ToolSetting> {
@@ -205,19 +194,12 @@ pub(crate) fn combined_tool(mut tool: Tool) -> Tool {
 fn public_text(value: &mut Value) {
     match value {
         Value::String(text) => {
-            for (public, old) in UI_NAMES {
-                *text = text.replace(old, public);
-            }
             // Renamed tools first, as whole identifiers, before the generic
             // prefix strip below gives every other native tool its name.
             for (operation, public) in airk_core::tool_names::RENAMED_PUBLIC_TOOLS {
                 *text = replace_diagnostic_tool(text, &format!("airk_{operation}"), public);
             }
-            *text = text
-                .replace("airk_explorer_ui_status", "diagnostics.explorer.ui")
-                .replace("airk_explorer_help_search", "help")
-                .replace("airk_explorer_help_get", "help")
-                .replace("airk_", "");
+            *text = text.replace("airk_", "");
         }
         Value::Array(items) => items.iter_mut().for_each(public_text),
         Value::Object(fields) => fields.values_mut().for_each(public_text),
@@ -263,48 +245,14 @@ pub(super) fn build_unified_tools() -> Vec<Tool> {
             scoped_tool(tool)
         })
         .collect();
-    let legacy: Vec<Tool> = serde_json::from_str(include_str!("unified_explorer.json"))
-        .expect("generated Explorer catalog");
-    for (name, old) in UI_NAMES {
-        let mut value = serde_json::to_value(
-            legacy
-                .iter()
-                .find(|t| t.name == *old)
-                .expect("Explorer schema"),
-        )
-        .unwrap();
-        public_text(&mut value);
-        value["name"] = json!(name);
-        let tool: Tool = serde_json::from_value(value).unwrap();
-        result.push(if matches!(*name, "list_templates" | "get_template") {
-            tool
-        } else {
-            scoped_tool(tool)
-        });
-    }
-    let variants: Vec<Value> = ["navigation", "review", "management"]
-        .iter()
-        .map(|kind| {
-            let old = format!("airk_explorer_suggest_{kind}");
-            let tool = legacy.iter().find(|t| t.name == old).unwrap();
-            let mut schema = Value::Object((*tool.input_schema).clone());
-            schema["title"] = json!(format!("Draft for kind={kind}"));
-            public_text(&mut schema);
-            schema
-        })
-        .collect();
-    result.push(scoped_tool(definition("suggest_view", "Propose an Explorer screen for the user to open or prefill, including Review and Management guidance. Returns a proposal receipt, never source evidence. Routes such as code/outline name UI pages, not the evidence tools. The user applies the suggestion; it never runs a query, test or management action.",
-        // Some assistants reject or silently omit tools with root composition.
-        // Keep alternatives nested; the adapter validates the chosen kind again.
-        json!({"type":"object","additionalProperties":false,"required":["kind","draft"],"properties":{"kind":{"type":"string","enum":["navigation","review","management"]},"draft":{"type":"object","description":"Use the draft schema matching kind. The editor validates that exact kind before admitting a suggestion.","anyOf":variants}}}), false)));
-    result.push(definition("projects", "List only the project bindings configured for this AIRK connection and its default. Use these identifiers to scope evidence and Explorer requests; does not register or switch projects.", json!({"type":"object","additionalProperties":false,"properties":{}}), true));
+    result.push(definition("projects", "List only the project bindings configured for this AIRK connection and its default. Use these identifiers to scope evidence requests; does not register or switch projects.", json!({"type":"object","additionalProperties":false,"properties":{}}), true));
     let status = result
         .iter_mut()
         .find(|t| t.name == "index_status")
         .unwrap();
     status.description = Some("Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.".into());
     let help = result.iter_mut().find(|t| t.name == "help").unwrap();
-    help.description = Some("Explain AIRK usage, CLI commands, tool schemas and Explorer workflows. Omit selectors for an overview; query searches bundled guidance, topic_id reads a UI/engine guide, topic reads native guidance, command reads CLI help, and tool reads a public tool schema. On MCP, tools/list gives the six callable names. The CLI and Explorer have their own operation catalog. Returns documentation, never project evidence or live health.".into());
+    help.description = Some("Explain AIRK usage, CLI commands and tool schemas. Use question to search release guides, topic to read a guide, command to read CLI help, or tool to read its schema.".into());
     let schema = Arc::make_mut(&mut help.input_schema);
     schema["properties"]
         .as_object_mut()
@@ -313,17 +261,5 @@ pub(super) fn build_unified_tools() -> Vec<Tool> {
     schema["properties"]["tool"]["description"] = json!(
         "Tool name in this catalog, such as find_code. Returns its description and input schema."
     );
-    for (key, property) in [
-        ("query", json!({"type":"string","maxLength":256})),
-        ("topic_id", json!({"type":"string","maxLength":64})),
-        (
-            "detail",
-            json!({"type":"string","enum":["summary","steps","full"],"description":"Explorer guidance detail; valid only with query or topic_id. Omit for native topic, command and tool help."}),
-        ),
-        ("area", json!({"type":"string","maxLength":32})),
-        ("limit", json!({"type":"integer","minimum":1,"maximum":20})),
-    ] {
-        schema["properties"][key] = property;
-    }
     result
 }

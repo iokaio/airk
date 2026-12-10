@@ -217,14 +217,10 @@ def owned_client_fixture():
 RETRYABLE_TOOLS = TOOLS - {"airk_parse"}
 
 # The public MCP catalog is distinct from the native CLI's compatible aliases.
-MCP_TOOLS = {tool_names.public(name) for name in TOOLS} | {
-    "projects", "draft_search", "draft_strategy", "draft_plan", "suggest_view",
-    "list_templates", "get_template", "validate_draft", "proposal_status", "get_handoff"}
+MCP_TOOLS = {tool_names.public(name) for name in TOOLS} | {"projects"}
 # U110: the HTTPS local agent session lists scopes instead of a bound project.
 HTTPS_MCP_TOOLS = (MCP_TOOLS - {"projects"}) | {"list_scopes"}
-# The JSON API's read catalog on that session (assistance mutations are absent).
-HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {
-    "list_scopes", "list_templates", "get_template", "validate_draft", "proposal_status", "get_handoff"}
+HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {"list_scopes"}
 AGENT_TOOLS = {"find_code", "related_code", "airk_help"}
 SPLIT_API_READ_NAMES = HTTPS_API_READ_NAMES | {"covering_tests", "find_code", "related_code", "session_map"}
 RETIRED_AGENT_TOOLS = ("search_passages", "find_definition", "find_identifier_occurrences",
@@ -1618,8 +1614,7 @@ class Fixture:
         assert all(not any(key in item["inputSchema"] for key in
                            ("oneOf", "anyOf", "allOf", "not", "if", "then", "else"))
                    for item in catalog), "Assistant-facing tool schemas must use plain object roots"
-        drafts = {"draft_search", "draft_strategy", "draft_plan", "suggest_view"}
-        assert all(item["annotations"]["readOnlyHint"] == (item["name"] not in drafts) for item in catalog)
+        assert all(item["annotations"]["readOnlyHint"] is True for item in catalog)
         def mcp_call(tool, arguments, identifier, until=None):
             send({"jsonrpc": "2.0", "id": identifier, "method": "tools/call",
                   "params": {**params, "name": tool, "arguments": arguments}})

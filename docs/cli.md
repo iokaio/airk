@@ -268,23 +268,12 @@ source/index state; blocked cleanup leaves a resumable incomplete transaction.
 | Projects | `projects`, `init`, `index`, `inspect`, `pause`, `resume`, `watch`, `setup-model`, `settings`, `configure`, `status` | Register, index and configure projects |
 | Evidence | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `changes`, `code-facts`, `relationships`, `parse` | Read-only, cited queries; `parse` plans or runs multi-step requests |
 | MCP tools | `tools list`, `tools help`, `tools call`, `tools shell` | Canonical tool discovery and reads from the terminal; current agent transport is native HTTPS |
-| Explorer Assistance | `explorer draft-search`, `draft-strategy`, `draft-plan`, `suggest-view`, `validate-draft`, `list-templates`, `get-template`, `proposal-status`, `get-handoff` | Editor proposals written into files (see below) |
 | Agents | `agents endpoint`, `info`, `list`, `connect`, `repair`, `remove`, `verify`, `credential`, `launch`, `revoke` | Agent connections and their configuration entries for Codex, Claude Code and VS Code |
 | Other | `version`, `model-catalog`, `session` | Version document, model catalog, and the per-window framed session |
 | Usage | `usage report`, `policy`, `configure`, `clear`, `feedback`, `import`, `calibrate` | Local usage reporting |
 
 The pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are not `airk` commands. Until the Phase 7 setup role and installer replace them (U93, a non-shippable interim), they are reachable only as `airksvc __airk_role setup-interim <arguments>`. Some were renamed: `runtime http-*` became `airk agents …` (`runtime http-trust` and `http-issuer-rotation`, and their later `airk service trust|issuer-rotation`, were removed with loopback TLS by local trust plan C on 23 November 2026), `setup` enrollment became `agents connect`, `runtime lifecycle` became `service stop|restart`, and `runtime inspect|diagnose` became `service status`. `mcp`, `bridge`, `service session`, `service console`, `explorer-assistance` and `runtime launch` are retired.
 
-## Explorer Assistance from the CLI
-
-In VS Code these tools send proposals to an open Explorer window's Suggestions Inbox. The CLI versions never do that: every result goes to the file named by the required `--output-file`, which must not already exist and is created owner-only on Unix. `--args` takes the same JSON object as the MCP tool of the same name.
-
-- `draft-search`, `draft-strategy`, `draft-plan` and `suggest-view` check the draft against the same generated schemas the MCP server embeds, then write it with `valid`, `errors`, `admitted: false` and `executed: false`. An invalid draft is still written, and the command exits non-zero. The editor's additional semantic and live checks are not run.
-- `validate-draft` writes the validation result only.
-- `list-templates` and `get-template` read the bundled strategy pack. It is generated from the extension source and checked for drift at build time.
-- `proposal-status --draft <file>` reports on a draft file written by the CLI. Such drafts are never admitted to an Inbox.
-- `get-handoff --handoff-id <id>` writes a handoff that a VS Code window shared through its session.
-
 ## Tests
 
-`crates/airk-cli/tests/cli_commands.rs` exercises the query, management and Explorer commands through `airk` against a private service started with the `service-foreground` role. For commands that need an installed runtime, a login manager, legacy state or an editor, it names the native test or qualification script that covers them, and it fails if any command in the reference has no listed test.
+`crates/airk-cli/tests/cli_commands.rs` exercises the query and management commands through `airk` against a private service started with the `service-foreground` role. For commands that need an installed runtime, a login manager, legacy state or an editor, it names the native test or qualification script that covers them, and it fails if any command in the reference has no listed test.

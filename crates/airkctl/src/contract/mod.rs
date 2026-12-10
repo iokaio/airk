@@ -345,7 +345,6 @@ pub struct ClientIdentity {
 pub enum EventTopic {
     Status,
     Jobs,
-    Assistance,
 }
 
 /// A subscription cursor, scoped to one service incarnation and one window.
@@ -423,15 +422,6 @@ pub enum SessionMethod {
     },
     /// Release this window's scope grant (W4b); idempotent.
     ScopeRelease {},
-    /// Acknowledge Assistance drafts through `through` (W7); idempotent.
-    AssistanceAck {
-        through: u64,
-    },
-    /// Publish an Explorer handoff for this window (W8).
-    HandoffPublish {
-        handoff: serde_json::Value,
-        ttl_ms: u64,
-    },
 }
 
 /// Existing indexes and projects selected as one window's scope.
@@ -498,14 +488,7 @@ pub enum SessionOutcome {
         expires_at_ms: u64,
     },
     ScopeReleased,
-    Acknowledged,
-    Handoff {
-        handoff_id: String,
-        expires_at_ms: u64,
-    },
-    /// A typed service refusal for a window-plane frame (for example
-    /// `window_scope_not_granted`, `scoped_read_unavailable`,
-    /// `assistance_ack_ahead`, `handoff_oversize`); the service changed nothing.
+    /// A typed service refusal for a window-plane frame.
     Refused {
         code: String,
         retryable: bool,
@@ -565,10 +548,6 @@ pub enum SessionEvent {
     Job {
         cursor: SessionCursor,
         job: serde_json::Value,
-    },
-    AssistanceDraft {
-        cursor: SessionCursor,
-        draft: serde_json::Value,
     },
     /// The buffer overflowed, the native stream had a gap, or the service
     /// restarted; the client re-reads current state.
