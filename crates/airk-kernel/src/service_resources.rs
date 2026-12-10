@@ -17,8 +17,7 @@ use std::{
 // Resident/query headroom estimate, not an OS hard limit. Per-request byte bounds
 // and the configured worker broker allowance remain independently enforced.
 const RESIDENT_BYTES: u64 = 512 << 20;
-/// The shared embedding model's charge: 512 MiB for one session, plus one
-/// session reservation for each further inference thread.
+/// Reserve the shared encoder and simultaneous inference workspaces.
 fn model_bytes(inference_threads: u16) -> u64 {
     airk_retrieval::embedding_batch::pooled_model_bytes(usize::from(inference_threads))
 }
@@ -831,12 +830,12 @@ mod tests {
         assert_eq!(threads(Responsive, Some(12), 64, 128 * gib)?, 12);
         // Memory: Balanced on 16 GiB has a 4 GiB limit. Beside the service,
         // one job and one resident (288 + 768 + 512 MiB), the model may take
-        // 2,528 MiB: eleven sessions, not sixteen.
-        assert_eq!(threads(Balanced, None, 64, 16 * gib)?, 11);
-        assert_eq!(threads(Balanced, Some(32), 64, 16 * gib)?, 11);
-        // The 2 GiB floor leaves room for one session only.
-        assert_eq!(threads(Throughput, None, 64, 2 * gib)?, 1);
-        // The model charge grows with the sessions and stays 512 MiB for one.
+        // 2,528 MiB: the encoder and up to 22 additional lanes.
+        assert_eq!(threads(Balanced, None, 64, 16 * gib)?, 16);
+        assert_eq!(threads(Balanced, Some(32), 64, 16 * gib)?, 23);
+        // At 2 GiB the service can admit three compute lanes.
+        assert_eq!(threads(Throughput, None, 64, 2 * gib)?, 3);
+        // The first lane includes the shared encoder.
         let one = Resources::new(
             ResourceConfiguration {
                 inference_threads: Some(1),
@@ -846,9 +845,9 @@ mod tests {
             Some(128 * gib),
         )?;
         let model = |resources: &Resources| resources.reserved() - resources.service_bytes;
-        assert_eq!(model(&one), 512 << 20);
+        assert_eq!(model(&one), 384 << 20);
         let sixteen = Resources::new(ResourceConfiguration::default(), 64, Some(128 * gib))?;
-        assert_eq!(model(&sixteen), (512 + 15 * 200) << 20);
+        assert_eq!(model(&sixteen), (384 + 15 * 96) << 20);
         assert_eq!(
             sixteen.snapshot().memory_reserved_bytes,
             sixteen.reserved(),
@@ -862,12 +861,12 @@ mod tests {
             ..Default::default()
         })?;
         assert_eq!(lowered.snapshot().inference_threads_limit, 2);
-        assert_eq!(model(&lowered), (512 + 15 * 200) << 20);
+        assert_eq!(model(&lowered), (384 + 15 * 96) << 20);
         lowered.reconfigure(ResourceConfiguration {
             inference_threads: Some(20),
             ..Default::default()
         })?;
-        assert_eq!(model(&lowered), (512 + 19 * 200) << 20);
+        assert_eq!(model(&lowered), (384 + 19 * 96) << 20);
         Ok(())
     }
     #[test]
@@ -1324,7 +1323,7 @@ mod warm_phase_tests {
     /// Responsive, / 2 (2-64 GiB) Throughput, or the override; service =
     /// 32 MiB + memory / 64 (128-768 MiB); threads 2 Balanced, 1 Responsive,
     /// 4 Throughput, lowered until model + service + 768 + 512 MiB fit;
-    /// model = 512 MiB + 200 MiB per further thread; computed residents =
+    /// model = 384 MiB + 96 MiB per further thread; computed residents =
     /// (limit - model - service - 768) / 512, clamped to 1-32. The reported
     /// limit is min(computed, cap). Query headroom with no residents stays
     /// min(computed, 4) x 512 MiB, from the uncapped computed limit.
@@ -1348,26 +1347,26 @@ mod warm_phase_tests {
         // (configuration, memory GiB, computed residents, reported limit)
         let cases: [(ResourceConfiguration, u64, u64, usize); 20] = [
             (balanced(), 8, 1, 1),
-            (balanced(), 16, 4, 2),
+            (balanced(), 16, 5, 2),
             (balanced(), 32, 12, 4),
-            (balanced(), 64, 27, 8),
+            (balanced(), 64, 28, 8),
             (balanced(), 128, 32, 8),
             (responsive(), 8, 1, 1),
             (responsive(), 16, 1, 1),
             (responsive(), 32, 4, 4),
-            (responsive(), 64, 11, 8),
-            (responsive(), 128, 11, 8),
+            (responsive(), 64, 12, 8),
+            (responsive(), 128, 12, 8),
             (throughput(), 8, 4, 2),
-            (throughput(), 16, 11, 4),
-            (throughput(), 32, 27, 8),
+            (throughput(), 16, 12, 4),
+            (throughput(), 32, 28, 8),
             (throughput(), 64, 32, 16),
             (throughput(), 128, 32, 16),
             // An 8 GiB override is uncapped.
-            (overridden(), 8, 12, 12),
-            (overridden(), 16, 12, 12),
+            (overridden(), 8, 13, 13),
+            (overridden(), 16, 13, 13),
             (overridden(), 32, 12, 12),
-            (overridden(), 64, 11, 11),
-            (overridden(), 128, 11, 11),
+            (overridden(), 64, 12, 12),
+            (overridden(), 128, 12, 12),
         ];
         for (configuration, memory, computed, reported) in cases {
             let label = format!("{:?} {memory} GiB", configuration.preset);
@@ -1417,11 +1416,11 @@ mod warm_phase_tests {
         }
         Ok(())
     }
-    /// 16 GiB Balanced computes four residents and is capped at two. Job
+    /// 16 GiB Balanced computes five residents and is capped at two. Job
     /// admission still keeps headroom for four: with one resident the
-    /// reservation is 288 + 712 + 512 = 1,512 MiB and query headroom
+    /// reservation is 288 + 480 + 512 = 1,280 MiB and query headroom
     /// 3 x 512 MiB. A second extraction thread (768 + 580 MiB) would need
-    /// 4,396 MiB of the 4,096 MiB limit, so the job gets one thread and
+    /// 4,164 MiB of the 4,096 MiB limit, so the job gets one thread and
     /// 768 MiB, as before the cap. At the cap, two slots of headroom remain.
     #[test]
     fn capped_16_gib_keeps_uncapped_query_headroom_and_job_admission() -> Result<()> {
