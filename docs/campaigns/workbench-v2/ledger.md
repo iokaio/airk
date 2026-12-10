@@ -11878,3 +11878,68 @@ validation to 108,641,157,120 bytes after cleanup.
 The open evidence is final-source Neo recovery and scoring, plus a parity
 comparison whose storage-loss inputs include the same durable recovery state.
 The branch is local and hosted CI was not invoked.
+
+### 10 December 2026 — missing-storage parity and native admission recovery
+
+The Windows shell and default owner matched the active `TYAI\tdotn` session,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Mac Neo's SSH and
+console identities both had UID 501. No scoring policy or deadline changed
+on `fix/post-candle-190`.
+
+The retained Windows parity receipt showed that the open MCP read saw the
+failed worker start before the backing exhausted its durable circuit. The
+pipe read started 2.225 seconds later and saw the exhausted circuit. The
+healthy member and its ranking agreed. The default-union fixture now seeds
+the exact exhausted state through the writable registry while the service
+is stopped. It compares the full receipts and checks the refusal code,
+message and both flags. The explicit retirement fixture still exercises
+live failed-start accounting. Commits `f39d9e72d`, `9009a9a6b`.
+
+Neo's first corrected-source diagnostic run passed three of five deletion
+controls. In the two failures the combined Report envelope succeeded while
+the healthy member inside it refused before submitting a query. Both cases
+passed in a focused run. The broader run at `366844718` again reproduced the
+failure at read 80 after retirement. The healthy backing's in-flight scoped
+catalog command lost its reply when the owner closed its control channel.
+Native admission returned an unknown outcome as a final
+`scoped_connection_unavailable` with `query_submitted: false` and
+`retryable: false`. A following open admission saw the existing owner-drain
+state. The missing-storage startup's separate filesystem error belongs to A.
+
+On confirmed successful exit, the scoped install and grant receive path now
+returns the existing draining state with the original error chained under
+it. The exited owner cannot use its installed scope or deliver the grant.
+The supervisor still owns the original exchange and resources until reap.
+A revocation with a missing acknowledgement keeps its unknown outcome.
+The test sends each command over the real in-process carrier and checks
+both dispositions, the retained exchange and the unreaped owner. It uses
+a fresh ownership gate for each control because fixture teardown reaps the
+preceding owner. The change uses the existing setup attempt policy and does
+not change any deadline or result assertion. Commits `5b64435a1`,
+`69f7fe728`, `2b7489fb8`, `366844718`, `cda00cafa`, `fe6dc84ac`.
+
+Windows Clippy passed on the five affected crates and consumers. The
+`cda00cafa` corrective selection passed 113 cases and filtered 518. Its
+only failure was the new test reusing the previous case's already reaped
+ownership gate. The corrected test at `fe6dc84ac` passed separately with
+631 filtered. The corrective tests therefore covered 114 distinct passing
+cases across the same production code. The receipts are
+`windows-clean-exit-corrective.log` and
+`windows-final-disconnect-nextest.log` under `temp/post-candle-190/`.
+
+The Windows target is
+`C:\Users\tdotn\orca\workspaces\airk\wb-post-candle\target`.
+The final read-only audit found 27,279 entries (22,552 files),
+32,047,157,457 logical bytes, the verified human owner and zero target writers.
+C: had 301,051,215,872 free bytes. The coordinator owns removal after the
+automatic review block. Timings and JUnit evidence have been retained
+outside the target.
+
+Neo passed Clippy, both scoped-disconnect tests (112 filtered), and all five
+deletion controls (228 filtered) at `fe6dc84ac`. The deletion selection ran
+for 196.718 seconds after compilation. The single batch used two Cargo jobs,
+incremental compilation off and a verified offline cache. Its receipts are
+under `~/airk-builds/post-candle-followup-20261210/evidence/`. At the end of
+deletion validation the disk had 97,094,819,840 bytes free. The final two scored
+cases need the merged `fix/scoring-budget-190` tree. The Neo target is idle
+between validation phases pending that tree.
