@@ -7,6 +7,8 @@ Run the installed suite on a disposable Windows installation with the candidate,
 
 Use the same verified Windows human and the checked execution procedure. Reserve the peak space for each install, backup, index and output on its destination volume. Keep the setup receipts for the isolated predecessor and candidate. A separate installation directory alone cannot isolate the per-user registration. The working installation, its catalog and the owner's editor profile are outside this gate. [Execution and validation](../../CONTRIBUTING.md#checked-windows-execution)
 
+Pass the seed’s absolute CLI path with -Airk and the ID from its setup receipt with -DisposableInstallId to each PowerShell runner. Each live runner matches the registered program, record digest and CLI version response before it writes. The seed’s program, data/indexes, state/service, cache/service and logs/service directories share one disposable root. A working installation in the per-user slot prevents the run. The coordinator provisions the fixture slot in an isolated Windows environment. Installer tests change that environment’s HKCU registration, service task and user PATH.
+
 Prepare the pinned Node dependencies under this directory and a Python environment with pywin32, pywinpty, pyte, Pillow and psutil. Browser sign-in uses a matching test-support CLI. Supply the installed shipping CLI separately. The desktop cases use private browser or editor profiles. The agent cases need the subscription CLIs, a signed-in adapter and the supported permission modes reported by that adapter.
 
 ## Installed candidate gate
@@ -20,11 +22,11 @@ Prepare the pinned Node dependencies under this directory and a Python environme
 | `installed-fidelity.py` | Run the comparator in `scripts/ui-review` with `--browser`, `--editor` and a fresh `--output` after capture. Its pairs and measured differences await coordinator and owner review. |
 | `capture.py` | Generate four privacy-checked PNGs using the release screenshot runner. [Capture inputs and output filenames](../release-screenshots/README.md) |
 
-Run clean and forced exits separately. For a clean observation run 8.5 with 8.6 skipped, then 5.13 and 13.17 against that receipt with `-ExitMode clean -ExitReceipt <directory>`. Repeat for 8.6 and `forced`, skipping 8.5. Skip the other section 8 lifecycle operations when collecting each observation. The replacement instance must still be live when the dependent surfaces read it.
+Run clean and forced exits separately. For a clean observation run 8.5 with 8.6 skipped, then 5.13 and 13.17 against that receipt with `-ExitMode clean -ExitReceipt <directory>`. Repeat for 8.6 and `forced`, skipping 8.5. Skip the other section 8 lifecycle operations when collecting each observation. The replacement instance must still be live when the dependent surfaces read it. Run `node scripts/integrated-suite/previous-exit.cjs <clean-browser-run> <clean-editor-run> <forced-browser-run> <forced-editor-run>` to produce the combined gate summary. It requires all four passing receipts and matches both surfaces to each replacement.
 
 ## Keep-data removal, reinstall and copy-only setup
 
-`Invoke-KeepDataSuite.ps1` runs sections 9 and 15 against its own predecessor in the isolated per-user slot. It requires the matching `-DisposableInstallId`, installer and portable digests, the predecessor installer and uninstall-data digest, a measured space reservation, and the explicit slot-transition switch. Case 12.4 runs during the empty-slot interval when supplied with the candidate VSIX and digest. Preserve the baseline and post-adoption read controls through verified teardown.
+`Invoke-KeepDataSuite.ps1` runs sections 9 and 15 against its own predecessor in the isolated per-user slot. It requires the matching `-DisposableInstallId`, installer and portable digests, the registered non-default Inno seed’s -SeedUninstallerDatSha256 and a measured space reservation. Case 12.4 runs during the empty-slot interval when supplied with the candidate VSIX and digest. Preserve the baseline and post-adoption read controls through verified teardown.
 
 ## Receipts
 

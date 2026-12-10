@@ -5,7 +5,7 @@ These scripts capture the four product screenshots that the downloads page, the 
 
 | File | Surface | Harness reused |
 | --- | --- | --- |
-| `airk-admin-web.png` | Admin in the browser, fixture project overview | Sealed Admin bundle and the isolated Chromium harness, served with fictional project data |
+| `airk-admin-web.png` | Admin in the browser, fixture project Records | Installed Admin in private Edge, after checking the fixture overview |
 | `airk-workbench-web.png` | Browser Workbench search on the indexed fixture | Private Edge over CDP and the integrated suite's Workbench search helper |
 | `airk-workbench-vscode.png` | Workbench in VS Code with the candidate VSIX in the default AIRK style | Installed VSIX in a private VS Code window driven through the `EditorCase` profile and CDP |
 | `airk-workbench-console.png` | `airk workbench` console search, 120 columns, dark | The ConPTY, pyte and Pillow driver in `scripts/ui-review` |
@@ -14,7 +14,7 @@ These scripts capture the four product screenshots that the downloads page, the 
 
 The full capture runs on Windows. Rebuild and check the Admin bundle from the source being promoted before running it. The installed Workbench captures need
 
-- the installed `airk.exe`;
+- the absolute CLI path and setup receipt installation ID of the registered disposable seed;
 - the matching test-support debug client used as `-SignInAirk` by the browser suite;
 - the candidate VSIX and its SHA-256, and the `Code.exe` to drive;
 - a console Python environment with pywin32, pywinpty, pyte and Pillow;
@@ -25,7 +25,7 @@ The run folder holds the fixture source, its index data, private receipts, `summ
 
 ## Content and privacy
 
-The scripts index only the fictional payout fixture from `scripts/integrated-suite/agent_turn_suite.py` (`FIXTURE`), under a new index named `payout-demo-<random>`. They never read munarium or any other indexed folder. Every installed view is scoped to the fixture project. Each capture rejects visible local paths, including Windows drive paths, network share paths and home directories, before writing its PNG. Browser and editor checks use viewport text, displayed control values and selected option labels. The browser closes the project tree disclosures before capturing Search. The installed views also reject the catalog names and paths that the coordinator reads as forbidden text. The browser Admin overview uses a fictional project root, `C:\\Users\\demo\\payout`, with the sealed frontend served over loopback. The fixture index and its index set are retired at the end of every run, including failed runs.
+The scripts index only the fictional payout fixture from `scripts/integrated-suite/agent_turn_suite.py` (`FIXTURE`), under a new index named `payout-demo-<random>`. They never read munarium or any other indexed folder. Every installed view is scoped to the fixture project. Each capture rejects visible local paths, including Windows drive paths, network share paths and home directories, before writing its PNG. Browser and editor checks use viewport text, displayed control values and selected option labels. The browser closes the project tree disclosures before capturing Search. The installed views also reject the catalog names and paths that the coordinator reads as forbidden text. The release Admin PNG shows Records from the installed fictional project after its overview confirms project coverage. The fixture index and its index set are retired at the end of every run, including failed runs.
 
 ## Capture Admin or compare project pages
 
@@ -38,9 +38,9 @@ The private VS Code home starts with valid runtime arguments. The capture opens 
 Preview the plan first, then run it as the verified human account:
 
 ```powershell
-python -B scripts/release-screenshots/capture.py --what-if --airk $airk --sign-in-airk $debugClient `
+python -B scripts/release-screenshots/capture.py --what-if --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient `
   --vsix $vsix --vsix-sha256 $vsixSha256 --editor $code --directory D:\airk-screenshots\run-1
-& $env:AIRK_TEST_UI_PYTHON -B scripts/release-screenshots/capture.py --airk $airk --sign-in-airk $debugClient `
+& $env:AIRK_TEST_UI_PYTHON -B scripts/release-screenshots/capture.py --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient `
   --vsix $vsix --vsix-sha256 $vsixSha256 --editor $code --directory D:\airk-screenshots\run-1
 ```
 

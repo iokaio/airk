@@ -1,5 +1,7 @@
 # Windows Workbench review captures
 
+The I4 role-board drivers capture controlled development scenarios. For candidate review, run `installed-fidelity.py` on the installed browser and editor receipt directories. It reports both appearances for each surface and identifies the exact component compared with each of the 14 light-only role boards. Pass --i4-role-boards with a complete capture-parity.mjs batch to add all 28 full-scene development comparisons. A supplied batch with a missing board or appearance fails with fidelity_role_capture_missing.
+
 The ignored `combined_reads::ui_review::capture_ui_review` test starts a disposable I4 service, seeds a fictional catalog, and opens the installed fixture client. Project 2 has a ready default index containing `wb_probe`. The test requests one short-lived browser entry and shuts down the service after the captures. No provider turn is required.
 
 Use the pinned Windows toolchain, Node, Python with pywin32, and a local copy of Visual Studio Code. Set `TEMP` and `TMP` to the checkout's approved `-source-scratch` sibling, owned by the current human with private inherited permissions. Build the Admin bundle and compile the extension through the normal package scripts. From the repository root, stage the compiled editor using `python -B scripts/package-extension.py --stage-only --output artifacts/ui-review-editor`. This uses the release manifest and import checks.
