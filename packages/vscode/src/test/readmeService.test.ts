@@ -31,7 +31,7 @@ test('the 1.9 listing explains manual VSIX installation and the shared editor vi
     for (const client of ['Claude Code', 'Codex', 'GitHub Copilot', 'Grok', 'Antigravity']) {
         assert.ok(README.includes(client), client);
     }
-    assert.match(README, /Indexing and scoring run on the CPU on every platform\. Scoring uses the built-in INT8 model\./);
+    assert.match(README, /Indexing and scoring run on the CPU on every platform\. The service embeds MiniLM for retrieval and gte for scoring\./);
 });
 
 test('the Marketplace description fits its budget and names the 1.9 choices', () => {

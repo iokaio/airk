@@ -183,7 +183,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "unscored selection",
                 "CPU scoring readiness",
                 "Indexing runs on the CPU on every platform",
-                "Scoring runs the built-in INT8 model on the CPU on every platform",
+                "The service runs the embedded gte reranker on the CPU with Candle",
                 "Apache-2.0",
                 "ordinary order",
             ],
