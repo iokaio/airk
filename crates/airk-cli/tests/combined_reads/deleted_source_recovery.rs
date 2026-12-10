@@ -1397,7 +1397,8 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
         // missing-storage case still exercises live failed startup accounting.
         let backing = f.registrations[2].binding.to_string();
         let engine = airk_cli::runtime_pair::engine_identity_at(&f.candidate)?;
-        let mut registry = ServiceRegistry::open_saved(&f.control)?;
+        let namespace = ServiceRegistry::open_saved(&f.control)?.incarnation()?;
+        let mut registry = ServiceRegistry::open(&f.control, namespace)?;
         assert_eq!(registry.recovery_budget(&backing, engine)?.failures, 0);
         for attempt in 1..=3 {
             let budget = registry.recovery_failed(&backing, engine, attempt)?;
