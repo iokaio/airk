@@ -386,6 +386,21 @@ impl CatalogRuntime {
         self.gate.reconcile_catalog_snapshot(namespace, revision)
     }
 }
+fn trace_scoped_admission_failure(
+    kind: &str,
+    result: &Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery>,
+) {
+    if let Err(error) = result
+        && airk_host::process_diagnostics::directory().is_some()
+    {
+        let detail = airk_host::service_logs::FailureDetail::capture(error);
+        eprintln!(
+            "airk: native {kind} admission failed: {}",
+            detail.chain.trim_end()
+        );
+    }
+}
+
 fn catalog_clock(
     registry: &ServiceRegistry,
 ) -> Result<(Incarnation, airk_core::index_catalog::CatalogRevision)> {
@@ -1260,6 +1275,7 @@ impl maintenance::RegistryOwner {
                     (Ok(registry), Some(native)) => native.connect_selection(registry, *request),
                     _ => Err(anyhow::anyhow!("catalog_authority_unavailable")),
                 };
+                trace_scoped_admission_failure("selection", &result);
                 ctx.active.fetch_sub(1, Ordering::AcqRel);
                 match result {
                     Ok(delivery) => delivery.handoff_native(sender),
@@ -1274,6 +1290,7 @@ impl maintenance::RegistryOwner {
                     (Ok(registry), Some(native)) => native.connect_open(registry, *request),
                     _ => Err(anyhow::anyhow!("catalog_authority_unavailable")),
                 };
+                trace_scoped_admission_failure("open", &result);
                 ctx.active.fetch_sub(1, Ordering::AcqRel);
                 match result {
                     Ok(delivery) => delivery.handoff_native(sender),

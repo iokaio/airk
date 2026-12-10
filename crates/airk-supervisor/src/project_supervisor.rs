@@ -1809,6 +1809,7 @@ fn start_worker(
     let mut worker = match spawn() {
         Ok(worker) => worker,
         Err(error) => {
+            trace_worker_control_failure(project, "startup", &error);
             let code =
                 record_worker_error(root, "project_worker_start", "worker_start_failed", &error);
             log.record_code(
@@ -1899,6 +1900,7 @@ fn start_worker(
             Ok(())
         });
     if let Err(error) = activated {
+        trace_worker_control_failure(project, "activation", &error);
         worker.exiting = true;
         workers.insert(project, worker);
         let _ = begin_worker_exit(workers, project, pool, drains);
