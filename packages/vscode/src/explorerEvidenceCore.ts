@@ -9,7 +9,7 @@ export const NATIVE_TOOLS = ['airk_search', 'airk_read_file', 'airk_list_files',
     // Step 5.2: the agent facts shown to people (agentFacts.ts); the same reads agents and hooks make.
     'airk_covering_tests', 'airk_related_code', 'airk_session_map'] as const;
 export type NativeTool = typeof NATIVE_TOOLS[number];
-export const WORKBENCH_TOOLS = [...NATIVE_TOOLS, 'airk_parse', 'airk_answer'] as const;
+export const WORKBENCH_TOOLS = [...NATIVE_TOOLS, 'airk_parse'] as const;
 export type EvidenceTool = typeof WORKBENCH_TOOLS[number];
 
 /** Usage attribution label recorded by the native worker (ClientFamily::Explorer). */

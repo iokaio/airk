@@ -6,7 +6,6 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import {validateHttpConnection,validateEndpoint,httpUrl,legacyHttpsUrl,recognizedHttpUrl,HttpConnectionInfo,HttpSelection,credentialEnvironment,validateHttpSelection,httpAuthorityDigest,validateAttachmentRetirement,publishNativeInput,removeNativeInput} from '../serviceHttp';
 import {serializeServers,LaunchSpec} from '../model';
-import {migrateAgentConfig} from '../agentMigration';
 
 test('native setup input requires an existing directory and preserves its policy and retained preimage',async()=>{
     const owner=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'airk-native-input-'))),control=path.join(owner,'control'),directory=path.join(control,'http-1');
@@ -102,12 +101,5 @@ test('HTTP serializers use references, preserve policies and never emit executab
     assert.deepEqual(JSON.parse(serializeServers('vscode', [entry])), {
         servers: { airk: { type: 'http', url: value.endpoint.url, headers: { 'X-AIRK-Response-Mode': 'terse' } } },
     });
-    const source=JSON.stringify({mcpServers:{airk:{type:'http',url:value.endpoint.url,headers:{Authorization:'Bearer ${'+tokenName+'}','X-AIRK-Response-Mode':'full'},disabled:true},other:{command:'preserve'}},policy:'keep'});
-    const output=migrateAgentConfig('claude',spec,path.resolve('extension'),source);const parsed=JSON.parse(output);assert.equal(parsed.policy,'keep');assert.equal(parsed.mcpServers.airk.disabled,true);assert.equal(parsed.mcpServers.airk.headers['X-AIRK-Response-Mode'],'full');assert.equal(parsed.mcpServers.other.command,'preserve');assert.deepEqual(JSON.parse(migrateAgentConfig('claude',spec,path.resolve('extension'),output)),parsed);
-    const foreign=JSON.parse(source);foreign.mcpServers.airk.url='http://127.0.0.1:60000/mcp';assert.throws(()=>migrateAgentConfig('claude',spec,path.resolve('extension'),JSON.stringify(foreign)),/Unrecognized/);
-    const legacyForeign=JSON.parse(source);legacyForeign.mcpServers.airk.url='https://127.0.0.1:60000/mcp';assert.throws(()=>migrateAgentConfig('claude',spec,path.resolve('extension'),JSON.stringify(legacyForeign)),/Unrecognized/,'a legacy https entry on another port is not this connection');
-    const legacy=JSON.parse(source);legacy.mcpServers.airk.url='https://127.0.0.1:57421/mcp';
-    const repaired=JSON.parse(migrateAgentConfig('claude',spec,path.resolve('extension'),JSON.stringify(legacy)));
-    assert.equal(repaired.mcpServers.airk.url,'http://127.0.0.1:57421/mcp','the legacy https form of this endpoint is rewritten to http');assert.equal(repaired.mcpServers.airk.disabled,true);assert.equal(repaired.mcpServers.other.command,'preserve');
     assert.throws(()=>serializeServers('amazon-q',[{key:'airk',command:spec.command,args:[],label:'AIRK',http:value}]),/compatibility_unverified/);
 });

@@ -431,11 +431,6 @@
             "markdownDescription": "Offer AIRK collections through VS Code's MCP registration provider on this extension host. Turning this off removes automatic definitions and prevents new provider resolutions; use **MCP: List Servers** to manage running connections. It does not pause indexing, remove manual MCP entries or disable external coding agents."
           }
         }
-      },
-      {
-        "title": "AIRK: Storage",
-        "order": 2,
-        "properties": {}
       }
     ],
     "viewsWelcome": [

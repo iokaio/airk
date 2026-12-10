@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import {sharedCapabilityDigest,SharedCapabilityDisplayCache,verifySharedCapabilityFields} from '../sharedCapabilityFields';
+import {SharedCapabilityDisplayCacheBase} from '../nativeMetadataCodec';
+import {combinedReadDetails} from '../evidenceRows';
+import {nativeMetadataOwner} from '../nativeMetadataOwner';
+
+const {sharedCapabilityDigest,verifySharedCapabilityFields}=nativeMetadataOwner;
 import {materializeCapabilityMember,SHARED_CAPABILITY_REFERENCE} from '../nativeMetadataCodec';
 import {object,Value} from '../evidenceRows';
 
@@ -66,7 +70,7 @@ test('shared top-field names obey the same nonempty ASCII byte limit as the nati
     }
 });
 test('host bounds expanded member data and caches only verified common tables or explicit unavailable observations',()=>{
-    const f=fixture(),cache=new SharedCapabilityDisplayCache();
+    const f=fixture(),cache=new SharedCapabilityDisplayCacheBase(nativeMetadataOwner,combinedReadDetails);
     const turn={id:'capabilities',at:1,input:'/capabilities',format:'structured' as const,envelope:{steps:[{id:'capabilities',result:f.result}]}};
     const turns = [turn];
     const first=cache.project(turns);assert.equal(first[turn.id].capabilities.state,'verified');
@@ -79,7 +83,7 @@ test('host bounds expanded member data and caches only verified common tables or
     cache.clear();
 });
 test('a valid prototype-spelled native step ID remains an own display entry through host message serialization',()=>{
-    const f=fixture(),cache=new SharedCapabilityDisplayCache(),turn={id:'turn',at:1,input:'/capabilities',format:'structured' as const,
+    const f=fixture(),cache=new SharedCapabilityDisplayCacheBase(nativeMetadataOwner,combinedReadDetails),turn={id:'turn',at:1,input:'/capabilities',format:'structured' as const,
         envelope:{steps:[{id:'__proto__',result:f.result}]}};
     const original=structuredClone(turn.envelope),details=cache.project([turn]);
     assert.equal(Object.hasOwn(details.turn,'__proto__'),true);assert.equal(details.turn['__proto__'].state,'verified');

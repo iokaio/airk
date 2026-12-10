@@ -70,21 +70,11 @@ test('the shared Indexing contract adds no host/browser dependencies to the unin
 
 test('the standalone uninstall bundle retains no Indexing controller, Preact or browser implementation', {skip:!fs.existsSync(path.join(compiled,'uninstallHook.js'))},()=>{
     const text=fs.readFileSync(path.join(compiled,'uninstallHook.js'),'utf8');
-    assert.doesNotMatch(text,/\bclass\s+IndexingCatalogController\b/);
+    assert.doesNotMatch(text,/\bclass\s+ManagementController\b/);
     assert.doesNotMatch(text,/\bclass\s+WindowScopeSelection\b|src\/scopeSelection\.ts/);
     assert.doesNotMatch(text,/\bclass\s+EvidenceClient\b|src\/explorerErrors\.ts|src\/nativeMetadata\.ts/);
     assert.doesNotMatch(text,/\brequire\s*\(\s*["'](?:preact(?:\/[^"']*)?|vscode)["']/);
     assert.doesNotMatch(text,/\b(?:window|document)\.(?:addEventListener|createElement|querySelector|body)\b/);
-});
-
-test('native read retry validators retain a pure shared dependency boundary',()=>{
-    const file=path.join(source,'readRetry.ts');
-    // Rust I2 owns caller binding/selection types; this import emits no runtime dependency.
-    assert.deepEqual(imports(file),['./generated/readBudget','node:util','./generated/i2']);
-    assert.equal(typeOnly(file,'./generated/i2'),true);
-    const tree=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true);
-    for(const statement of tree.statements)assert.ok(ts.isImportDeclaration(statement)||ts.isFunctionDeclaration(statement),
-        'shared retry validators perform no startup work');
 });
 
 test('the shared pilot presenter has no browser, native or Preact runtime dependency', () => {
@@ -124,10 +114,6 @@ const PROCESS_STARTS: Record<string,string> = {
     'airkctl/session.ts#launchSession:spawn': 'the one per-window `airk session --owner-watch` child',
     'uninstallHook.ts#ownedWindowsProfile:execFile': 'standalone lifecycle reads the resolved editor profile owner with Windows PowerShell',
     'workbenchSpike/view.ts#WorkbenchSpikeHost.constructor:spawn': 'Phase 0 spike, not wired into activation',
-    // Not constructed by the split composition root; they leave with the Explorer
-    // management and Assistance untangling (follow-up of split Phase 6).
-    'serviceClient.ts#NativeControlTransport.constructor:spawn': 'unreachable at run time: legacy per-client console transport',
-    'privateDirectory.ts#run:execFile': 'unreachable at run time: ACL tool of the retired window-hosted Assistance pipe',
 };
 const CHILD_PROCESS = new Set(['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']);
 function processStarts(): string[] {

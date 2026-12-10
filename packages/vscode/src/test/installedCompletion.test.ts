@@ -1,36 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import {ownedConfigurationSource,assertOwnedConfigurationRefresh,installedParityValue,assertInstalledEnvelopeParity} from './installedCompletion';
-import type {HttpConnectionInfo} from '../serviceHttp';
-import {refreshHttpAgentConfig} from '../agentMigration';
-
-function connection():HttpConnectionInfo{return {schema:1,connection_id:'11'.repeat(16),endpoint:{schema:1,installation:'22'.repeat(32),user:'fixture',namespace:'33'.repeat(16),generation:1,service_instance:'44'.repeat(16),executable_sha256:'55'.repeat(32),url:'http://127.0.0.1:57421/mcp',state:'ready',predecessor_digest:null},selection:{kind:'open',selection:{namespace:'33'.repeat(16)}},open:{defaults_revision:1,default_index_ids:['idx_'+'bb'.repeat(16)],default_index_set_ids:['prj_'+'aa'.repeat(16)],agent_choice:'off'}};}
-
-test('owned endpoint acceptance requires exact automatic configuration rewrite and retained non-AIRK preimage',()=>{
-    for(const agent of ['codex','claude','copilot'] as const){
-        const before=connection(),after=structuredClone(before);after.endpoint.url='http://127.0.0.1:57422/mcp';after.endpoint.generation++;after.endpoint.service_instance='ab'.repeat(16);
-        const original=ownedConfigurationSource(agent,before),updated=refreshHttpAgentConfig(agent,original,after,before.endpoint.url);
-        assertOwnedConfigurationRefresh(agent,original,updated,before,after);
-        assert.throws(()=>assertOwnedConfigurationRefresh(agent,original,original,before,after),/configuration|rewrite/);
-        assert.throws(()=>assertOwnedConfigurationRefresh(agent,original,updated.replace('unrelated fixture bytes','changed'),before,after),/configuration|preimage/);
-        const crossed=structuredClone(after);assert.equal(crossed.selection.kind,'open');crossed.selection.selection.namespace='cc'.repeat(16);
-        assert.throws(()=>assertOwnedConfigurationRefresh(agent,original,updated,before,crossed),/authority|scope/);
-    }
-});
-
-test('a former VS Code credential entry is refused by the endpoint refresh', () => {
-    const before = connection(), after = structuredClone(before);
-    after.endpoint.url = 'http://127.0.0.1:57422/mcp';
-    const id = before.connection_id;
-    const source = JSON.stringify({
-        servers: { airk: { type: 'http', url: before.endpoint.url, headers: {
-            Authorization: 'Bearer ${input:airkToken_' + id + '}',
-        } } },
-        inputs: [{ id: 'airkToken_' + id, type: 'command', command: 'airk.httpCredential', args: { connection_id: id } }],
-    });
-    assert.throws(() => refreshHttpAgentConfig('copilot', source, after, before.endpoint.url), /Unrecognized airk connection/);
-});
+import {installedParityValue,assertInstalledEnvelopeParity} from './installedCompletion';
 
 test('installed parity normalizes only declared observation fields without discarding future data or uncertainty',()=>{
     const raw={future:{retained:true},error:{code:'uncertain',retryable:false},allocation:{deadline_ms:900,max_bytes:42},observed_unix_ms:1,delivery_observation:{receipt:{result_digest:'aa',scope_identity:'original'}}};

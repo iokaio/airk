@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { CatalogObject, catalogExport } from '../indexingCatalog';
 import { canReviewPolicyUnblock, policyStatusLabels, validatePolicyChange, validatePolicyImpact, validatePolicyStatus, validateSourcePolicy } from '../indexingCatalog';
-import { ServiceClient } from '../serviceClient';
 
 const index='idx_'+'11'.repeat(16),root='src_'+'22'.repeat(16),rule='deny_'+'33'.repeat(16),digest='44'.repeat(32);
 function policy():CatalogObject{return {
@@ -53,9 +52,9 @@ function status(application:CatalogObject|null=null):CatalogObject{return {
     job:{id:digest,project:digest,kind:'configure',state:'pending',fencing_generation:0,attempts:0,outcome:null,future_job:{retained:true}},future_response:{retained:true},
 };}
 
-test('policy status preserves native full jobs and separates removal from physical cleanup',async()=>{
-    let response=status();const calls:unknown[]=[],client=new ServiceClient({dispose(){},async request(method){calls.push(method);return response;}});
-    assert.equal(await client.catalogPolicyStatus(index),response);assert.deepEqual(calls,[{catalog_policy_status:{index_id:index}}]);
+test('policy status preserves native full jobs and separates removal from physical cleanup',()=>{
+    let response = status();
+    assert.equal(validatePolicyStatus(response,index),response);
     assert.match(policyStatusLabels(response).join(' '),/exclusions active.*Removal.*pending/);
     const application={policy_digest:digest,operation_id:'66'.repeat(16),observed_unix_ms:1793858000000,removal_publication:`airk-r1:${'77'.repeat(16)}:2:${digest}`,no_index:false,removed_artifacts:4,physical_cleanup_pending:true,reclaimed_files:1,reclaimed_bytes:128,retired_components:[]};
     response=status(application);assert.equal(validatePolicyStatus(response,index),response);

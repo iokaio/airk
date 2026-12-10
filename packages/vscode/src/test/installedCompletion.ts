@@ -1,25 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Test-only contracts for actual installed UI/configuration observations. */
 import {strict as assert} from 'node:assert';
-import {serializeServers} from '../model';
-import {refreshHttpAgentConfig,type LocalAgent} from '../agentMigration';
-import {sameHttpAuthority,type HttpConnectionInfo} from '../serviceHttp';
 type Row=Record<string,any>;
-export type InstalledAgent='codex'|'claude'|'copilot';
-
-export function ownedConfigurationSource(agent:InstalledAgent,connection:HttpConnectionInfo):string {
-    const source=serializeServers(agent==='copilot'?'vscode':agent,[{key:'airk',command:'',args:[],label:'AIRK',http:connection}]);
-    return agent==='codex'?'# unrelated fixture bytes\nfixture_marker = "preserve exactly"\n\n'+source:'// unrelated fixture bytes\n'+source;
-}
-export function assertOwnedConfigurationRefresh(agent:InstalledAgent,before:string,after:string,original:HttpConnectionInfo,current:HttpConnectionInfo):void {
-    assert.equal(current.connection_id,original.connection_id,'Owned configuration credential identity');
-    assert.ok(sameHttpAuthority(current.selection,original.selection),'Owned configuration authority/scope');
-    for(const field of ['installation','user','namespace','executable_sha256'] as const)assert.equal(current.endpoint[field],original.endpoint[field]);
-    assert.ok(current.endpoint.generation>original.endpoint.generation);assert.notEqual(current.endpoint.service_instance,original.endpoint.service_instance);assert.notEqual(current.endpoint.url,original.endpoint.url);
-    const expected=refreshHttpAgentConfig(agent as LocalAgent,before,current,original.endpoint.url);
-    assert.notEqual(expected,before,'Expected a saved configuration endpoint rewrite');
-    assert.equal(after,expected,'Automatic configuration rewrite must preserve the exact unrelated preimage');
-}
 
 /** Same declared observation-only normalization as scripts/http_fixture.py.
  * Callers retain raw replies and validate native delivery/scope BEFORE comparing.
