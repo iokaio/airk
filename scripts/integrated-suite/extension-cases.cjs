@@ -346,7 +346,7 @@ async function writeRetainedRecords(c, file) {
     await target.client.call('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
 }
 
-async function browseEditorRecords(c, fixture, notes) {
+async function prepareRecordBrowse(c, fixture) {
     await c.command('airk.management2.workspace');
     await listen(c, MANAGEMENT, 'state', '__airkSuiteScope');
     const project = JSON.stringify(fixture.project);
@@ -361,6 +361,11 @@ async function browseEditorRecords(c, fixture, notes) {
     const file = path.join(c.directory, 'retained-record-list.json');
     const request = await c.record('browse-records-request', args);
     await c.request('recordInput', { file: path.basename(request) });
+    return { args, file };
+}
+
+async function browseEditorRecords(c, fixture, notes, prepared) {
+    const { args, file } = prepared ?? await prepareRecordBrowse(c, fixture);
     await Promise.all([c.command('airk.workbench2.exportRecords'), writeRetainedRecords(c, file)]);
     const result = JSON.parse(await fs.readFile(file, 'utf8'));
     expect(result.kind === 'records' && result.pages?.length === 1 && result.selection?.mode === 'complete',
@@ -836,15 +841,17 @@ const cases = {
             try {
                 await fs.copyFile(path.join(c.profile,'User','settings.json'),path.join(reader.profile,'User','settings.json'));
                 reader.installed = await reader.install();
-                const windows = await Promise.all([boot(c,{workspace}),boot(reader,{workspace})]);
+                const windows = [await boot(c,{workspace}), await boot(reader,{workspace})];
                 expect(windows[0].pid !== windows[1].pid && !samePath(c.profile,reader.profile),'private_profiles_not_distinct');
                 await c.command('airk.management2.workspace');
                 const selector = 'input[data-scope="set"][value="' + fixture.project + '"]';
                 await listen(c,MANAGEMENT,'state','__scopePair');
                 await readView(c,MANAGEMENT,'!!document.querySelector(' + JSON.stringify(selector) + ')','fixture set in window scope');
-                await c.ui.document(MANAGEMENT,'(()=>{for(const item of document.querySelectorAll("input[data-scope]"))item.checked=item.matches(' + JSON.stringify(selector) + ');return true;})()');
+                await c.ui.dispatch(MANAGEMENT,'!!document.querySelector(' + JSON.stringify(selector) + ')','(()=>{for(const item of document.querySelectorAll("input[data-scope]"))item.checked=item.matches(' + JSON.stringify(selector) + ');return true;})()');
                 await click(c,MANAGEMENT,'button','Review and apply workspace scope');
                 await readView(c,MANAGEMENT,observations('__scopePair') + '?.at(-1)?.state.observations.find(o=>o.ok && o.operation==="window.scope.apply" && o.input.project_ids.includes(' + JSON.stringify(fixture.project) + '))','applied fixture set');
+                const prepared = await prepareRecordBrowse(reader, fixture);
+                await c.command('airk.workbench2.open');
                 const outcomes = await Promise.allSettled([
                     (async () => {
                         const view = await workbenchSearch(c,'brass telescope');
@@ -856,7 +863,7 @@ const cases = {
                         expect(label.trim() === fixture.name && !/prj_[a-f0-9]{32}/.test(label),'project_display_name_mismatch');
                         await c.record('concurrent-search',{label,members,read:view.searchRead});
                     })(),
-                    browseEditorRecords(reader,fixture,notes),
+                    browseEditorRecords(reader,fixture,notes,prepared),
                 ]);
                 for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
             } finally {
@@ -865,6 +872,15 @@ const cases = {
                 expect(!c.fixtureWindowUnverified,'private_reader_window_cleanup_failed');
             }
         });
+    },
+    async '13.18'(c) {
+        const folder = path.join(c.directory, 'untrusted-folder');
+        await c.open(folder, c.installed, { installedOnly: true });
+        const indicator = await renderer(c, `[...document.querySelectorAll('.statusbar-item')]
+            .find(el => el.getBoundingClientRect().height && /Restricted Mode/i.test(el.innerText))?.innerText`,
+            'restricted_mode_missing');
+        await c.record('restricted-mode', { folder, indicator });
+        await c.takeScreenshot('restricted-mode');
     },
     async '13.17'(c) {
         const control = await exitControl(c);

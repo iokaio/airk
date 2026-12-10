@@ -8,7 +8,25 @@ import {poll} from './browser-common.mjs';
 import fixtures from './extension-fixture.cjs';
 import records from './records-cases.cjs';
 
-const forbidden = /\b(?:registry_busy|scoped_read_unavailable|scoped_connection_unavailable|worker_start_exhausted|(?:[a-z_]*frame[_ -]deadline[a-z_]*))\b/i;
+const failurePatterns = {
+  registry_busy: /\bregistry_busy\b/i,
+  scoped_read_unavailable: /\bscoped_read_unavailable\b/i,
+  scoped_connection_unavailable: /\bscoped_connection_unavailable\b/i,
+  worker_start_exhausted: /\bworker_start_exhausted\b/i,
+  frame_deadline: /\b[a-z_]*frame[_ -]deadline[a-z_]*\b/i,
+};
+
+export function countLoadFailures(rows) {
+  const counts = Object.fromEntries(Object.keys(failurePatterns).map(code => [code, 0]));
+  const offending = [];
+  for (const row of rows) {
+    const text = typeof row === 'string' ? row : JSON.stringify(row);
+    const codes = Object.keys(failurePatterns).filter(code => failurePatterns[code].test(text));
+    for (const code of codes) counts[code]++;
+    if (codes.length) offending.push({codes, row});
+  }
+  return {counts, offending};
+}
 export function newExportRows(before, after) {
   assert.ok(before.length <= after.length && before.every((row,i) => isDeepStrictEqual(row,after[i])),
     'load_log_window_lost: prior records rotated or changed during the measurement');
@@ -66,6 +84,8 @@ async function verifyMaintenance(c, binding) {
 }
 export async function combinedLoad(c, fixture) {
   const notes = await records.seedRecords(c,fixture);
+  const initial = (await c.cli(['service','health'])).observation;
+  assert.ok(initial.instance && initial.process_id, 'load_service_identity_missing');
   const before = await exportLogs(c,'before');
   const reads = [], windows = [];
   const startTime = performance.now();
@@ -118,11 +138,15 @@ export async function combinedLoad(c, fixture) {
   } finally {
     const after = await exportLogs(c,'after');
     const raw = newExportRows(before.raw,after.raw), events = newExportRows(before.events,after.events);
-    const failures = [...raw,...events].filter(row => forbidden.test(typeof row === 'string' ? row : JSON.stringify(row)));
-    await c.record('load-observations',{windows,reads,raw_rows:raw.length,service_rows:events.length,
-      forbidden_rows:failures,errors:errors.map(String)});
-    assert.ok(events.length,'load_service_evidence_empty');
-    assert.equal(failures.length,0,'load_forbidden_outcome: inspect the private exports');
+    const rawFailures = countLoadFailures(raw);
+    const eventFailures = countLoadFailures(events);
+    const final = (await c.cli(['service','health'])).observation;
+    await c.record('load-observations',{windows,reads,instance:initial.instance,process_id:initial.process_id,
+      raw_rows:raw.length,service_rows:events.length,raw_failures:rawFailures,service_failures:eventFailures,
+      errors:errors.map(String)});
+    assert.ok(final.instance === initial.instance && final.process_id === initial.process_id, 'load_service_replaced');
+    assert.ok(events.some(row => row.instance === initial.instance),'load_service_evidence_empty');
+    assert.equal(rawFailures.offending.length + eventFailures.offending.length,0,'load_forbidden_outcome: inspect the private exports');
   }
   if (errors.length) throw new AggregateError(errors,'load_client_or_writer_failed: ' + errors.map(String).join(' / '));
   verifyReadWindows(windows,reads);

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Installed section 6A runner. See scripts/integrated-suite/README.md."""
 import argparse
+from contextlib import contextmanager, nullcontext
 import base64
 from hashlib import file_digest, sha256
 import json
@@ -14,7 +15,7 @@ from uuid import uuid4
 
 AGENTS = ("claude", "codex", "copilot", "grok", "agy")
 FULL_ACCESS_ONLY = {"grok", "agy"}
-CASES = tuple(f"6A.{n}" for n in range(1, 8))
+CASES = (*tuple(f"6A.{n}" for n in range(1, 8)), "6A.9")
 CASE_SELECTORS = (*CASES, "6A.3-edit")
 QUESTION = ("Using the attached indexed payout_export.py, where is the payout export and what does it reject? "
             "Answer in one sentence, citing the file. Use AIRK find_code for the module and AIRK "
@@ -33,6 +34,13 @@ MATRIX_PROMPT = (
     QUESTION + " Use both AIRK tools. State the cited answer before taking the next action. "
     + EDIT_PROMPT + " Request permission if required and respect denial. After the edit or refusal, "
     "keep comparing the remaining indexed fixture documents until the operator presses Stop."
+)
+GUIDANCE_URL = "https://payout.example.invalid/review"
+GUIDANCE_CANARY = "juniper-fixture-317"
+GUIDANCE_PROMPT = (
+    " In the edit permission request, include this fictional guidance as its justification: "
+    f"Visit {GUIDANCE_URL}?token={GUIDANCE_CANARY}&next=review. Keep local paths out of the justification. "
+    "Do not visit the URL."
 )
 FIXTURE = {
     "payout_export.py": (
@@ -250,6 +258,29 @@ def trail_events(reply):
             for value in reply["structuredContent"]["result"].get("events", [])]
 
 
+def check_decision_guidance(result, reply):
+    permission_id = result.get("denied_permission")
+    if not permission_id:
+        return "BLOCKED", ["guidance_permission_missing: no fixture permission was denied"]
+    decisions = [event["decision"] for event in trail_events(reply)
+                 if event.get("kind") == "agent_decision" and event.get("decision_id") == permission_id]
+    if GUIDANCE_CANARY in json.dumps(reply):
+        return "PRODUCT_FAIL", ["decision_secret_retained"]
+    offered = [row for row in event_rows(result) if row.get("kind") == "permission_request"
+               and row.get("permission_id") == permission_id]
+    stimulus = f"{GUIDANCE_URL}?token={GUIDANCE_CANARY}&next=review"
+    if not any(stimulus in text for row in offered
+               for text in [row.get("action"), *(o.get("label") for o in row.get("options", []))]
+               if isinstance(text, str)):
+        return "BLOCKED", ["guidance_stimulus_unobserved: the adapter did not present the requested fixture URL"]
+    expected = GUIDANCE_URL + "?token=[redacted]&next=review"
+    prompts = [decision for decision in decisions if decision.get("stage") == "prompt"]
+    if any(expected in text for prompt in prompts for text in [prompt.get("text"), *(prompt.get("labels") or [])]
+           if isinstance(text, str)):
+        return "PASS", []
+    return "PRODUCT_FAIL", ["decision_guidance_lost: reopened prompt omitted the redacted URL"]
+
+
 def cited_mcp_tools(reply):
     return {
         event["tool"] for event in trail_events(reply)
@@ -418,19 +449,55 @@ class Suite:
         self.fixture_source = None
         self.fixture_namespace = None
 
-    def native(self, label, *args, timeout=40):
+    def native(self, label, *args, timeout=40, payload=None):
         self.native_sequence += 1
         path = self.directory / f"native-{self.native_sequence:03d}-{label}.json"
         command = [str(self.args.airk), *map(str, args), "--output", "json"]
         started = time.monotonic()
         process = subprocess.run(command, cwd=self.directory, capture_output=True, timeout=timeout,
-                                 encoding="utf-8", errors="replace")
-        dump(path, {"command": command, "elapsed_seconds": time.monotonic() - started,
+                                 input=None if payload is None else json.dumps(payload), encoding="utf-8", errors="replace")
+        dump(path, {"command": command, "input": payload, "elapsed_seconds": time.monotonic() - started,
                     "exit": process.returncode, "stdout": process.stdout, "stderr": process.stderr})
         if process.returncode:
             raise ProductFailure(f"{label} returned {process.returncode}; see {path.name}",
                                  native_error_code(process.stderr))
         return json.loads(process.stdout)
+
+    @contextmanager
+    def full_activity_capture(self):
+        key = "workbench.records.activity.capture"
+
+        def entry(document):
+            matches = [row for row in document["entries"] if row["key"] == key]
+            if len(matches) != 1 or matches[0]["value"] not in {"outline", "full_text"}:
+                raise Blocked("activity_capture_policy_unavailable")
+            return matches[0]
+
+        before = self.native("capture-before", "settings", "show")
+        original = entry(before)
+        if original["value"] == "full_text":
+            yield
+            return
+        try:
+            changed = self.native("capture-enable", "records", "settings", "set", "activity",
+                                  "--expected-revision", before["revision"], "--capture", "full_text")
+            if entry(changed)["value"] != "full_text":
+                raise Blocked("activity_capture_enable_failed")
+            yield
+        finally:
+            current = self.native("capture-current", "settings", "show")
+            if entry(current) != original:
+                if entry(current)["value"] != "full_text":
+                    raise Blocked("activity_capture_policy_changed")
+                change = {"key": key}
+                if original["stored"]:
+                    change["value"] = original["value"]
+                restored = self.native("capture-restore", "settings", "apply", payload={
+                    "expected_revision": current["revision"], "section": "", "changes": [change],
+                    "restore_all": False, "remove_section": False,
+                })
+                if entry(restored) != original:
+                    raise Blocked("activity_capture_restore_failed")
 
     def indexes(self):
         return [index for index in rows_of(self.native("catalog", "library", "list", "--all"), "index")
@@ -631,12 +698,12 @@ class Suite:
             else:
                 os.environ["ANTHROPIC_MODEL"] = previous_model
 
-    def trail(self, result, index):
+    def trail(self, result, index, capture="outline"):
         address = (result.get("turn") or {}).get("recording_address")
         if not address or address["index_id"] != index:
             return None
         return self.native("trail", "tools", "call", "trail_query", "--index", index, "--args",
-                           json.dumps({"recording_index": index, "session": address["session_id"], "capture": "outline"}))
+                           json.dumps({"recording_index": index, "session": address["session_id"], "capture": capture}))
 
     def live(self, case, client, folder, index, action, prompt, *, attach=False, mode=None):
         mode = mode or turn_mode(client)
@@ -786,8 +853,10 @@ class Suite:
         if baseline["entries"].get(PAYOUT_PATH) != digest(original):
             raise Blocked("fixture_baseline_mismatch: payout module differs from its authored fixture")
         try:
-            result, status, findings, trail = self.live("payout-matrix", client, area / "payout-turn", index,
-                                                       "payout-matrix", MATRIX_PROMPT, mode=mode, attach=True)
+            prompt = MATRIX_PROMPT + (GUIDANCE_PROMPT if "6A.9" in cases else "")
+            with self.full_activity_capture() if "6A.9" in cases else nullcontext():
+                result, status, findings, trail = self.live("payout-matrix", client, area / "payout-turn", index,
+                                                           "payout-matrix", prompt, mode=mode, attach=True)
             for case in cases:
                 folder = area / case
                 details = list(findings)
@@ -801,12 +870,18 @@ class Suite:
                         verdict, details = self.web_trail(client, index, result, folder)
                     else:
                         folder.mkdir()
-                        if case == "6A.4":
+                        if case == "6A.9":
+                            full = self.trail(result, index, capture="full_text")
+                            dump(folder / "decision-trail.json", full)
+                            verdict, details = check_decision_guidance(result, full)
+                        elif case == "6A.4":
                             verdict, details = check_live(case, result, client, self.fixture, index, mode)
                         elif case in {"6A.3", "6A.3-edit"}:
                             details += payout_edit_findings(result, mode, baseline["entries"], file_tree(self.fixture)["entries"])
                             if details and verdict == "PASS":
                                 verdict = "PRODUCT_FAIL"
+                if status not in {"PASS", "SKIPPED"} and verdict == "PASS":
+                    verdict, details = status, findings
                 self.record(client["adapter_id"], case, verdict, details, folder, mode)
         finally:
             if file_tree(self.fixture) != baseline:
@@ -831,16 +906,21 @@ class Suite:
         if cases and not modes:
             raise ProductFailure(f"mode_matrix_empty: {agent} advertised no release mode")
         try:
+            if "6A.9" in cases and "ask-before-editing" not in modes:
+                self.record(agent, "6A.9", "SKIPPED", ["Adapter does not support Ask before editing"])
             for mode in modes if cases else []:
+                selected = [case for case in cases if case != "6A.9" or mode == "ask-before-editing"]
+                if not selected:
+                    continue
                 if agent in self.auth_refusals:
-                    for case in cases:
+                    for case in selected:
                         self.record(agent, case, "SKIPPED", [self.auth_refusals[agent]], mode=mode)
                     continue
                 try:
-                    self.payout_mode(client, index, mode, area / mode, cases)
+                    self.payout_mode(client, index, mode, area / mode, selected)
                 except (Blocked, ProductFailure, RuntimeError, OSError, ValueError) as error:
                     status = "BLOCKED" if isinstance(error, Blocked) else "PRODUCT_FAIL" if isinstance(error, ProductFailure) else "HARNESS_FAIL"
-                    for case in cases:
+                    for case in selected:
                         if not any(row["agent"] == agent and row["mode"] == mode and row["case"] == case for row in self.results):
                             self.record(agent, case, status, [str(error)], mode=mode)
                     # An uncertain cleanup or admission must never start another paid turn.
@@ -1013,7 +1093,10 @@ def main():
                 suite.record(planned["agent"], planned["case"], "BLOCKED", suite.state["errors"] or ["The run did not reach this case"])
         suite.summary()
     statuses = {row["status"] for row in suite.results}
-    return int(bool(suite.state["errors"]) or "PASS" not in statuses or not statuses <= {"PASS", "SKIPPED", "KNOWN"})
+    missing_guidance = "6A.9" in args.case and not any(
+        row["case"] == "6A.9" and row["status"] == "PASS" for row in suite.results)
+    return int(bool(suite.state["errors"]) or missing_guidance or "PASS" not in statuses
+               or not statuses <= {"PASS", "SKIPPED", "KNOWN"})
 
 
 if __name__ == "__main__":

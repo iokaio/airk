@@ -3,8 +3,8 @@
 param(
     [ValidateSet('claude','codex','copilot','grok','agy')]
     [string[]]$Agent = @('claude','codex','copilot','grok','agy'),
-    [ValidateSet('6A.1','6A.2','6A.3','6A.3-edit','6A.4','6A.5','6A.6','6A.7')]
-    [string[]]$Case = @('6A.1','6A.2','6A.3','6A.4','6A.5','6A.6'),
+    [ValidateSet('6A.1','6A.2','6A.3','6A.3-edit','6A.4','6A.5','6A.6','6A.7','6A.9')]
+    [string[]]$Case = @('6A.1','6A.2','6A.3','6A.4','6A.5','6A.6','6A.9'),
     [switch]$IncludeWeb,
     [switch]$WhatIf,
     [string]$Version = '1.9.0',

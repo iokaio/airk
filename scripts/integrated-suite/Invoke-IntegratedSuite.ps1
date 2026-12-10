@@ -11,6 +11,7 @@ param(
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$UpgradeVersion,
     [string]$UpgradeFixtureRoot,
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$UpgradePayloadInventorySha256,
     [switch]$UpgradeInstalled,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.9.0',
@@ -560,6 +561,7 @@ function Check-InstalledCpu($Program, $Health) {
         Assert-Exit $s
         $d = Read-Json $s.stdout
         Require ($d.source -ceq 'embedded' -and $d.dimensions -eq 384 -and $d.repeat_equal -is [bool] -and $d.repeat_equal) 'minilm_vector_mismatch: expected 384 repeatable dimensions.'
+        Require ($null -ne $d.providers) 'provider_roster_unavailable: installed smoke output must enumerate registered providers.'
         Require ($d.providers -is [array] -and $d.providers.Length -eq 1 -and $d.providers[0] -ceq 'CPUExecutionProvider') 'provider_roster_mismatch: expected only CPUExecutionProvider.'
     })
 }
@@ -1244,7 +1246,16 @@ function Compare-ScoringOrders {
     }
 }
 
+function Assert-DisposableInstallation([string]$Step) {
+    if (!$WhatIf) { Require ([bool]$DisposableInstallId) 'disposable_install_id_required: supply the ID from the isolated fixture setup receipt.' }
+    Need-Pass (Air $Step @('version') $empty {
+        param($d)
+        Require ($d.installation.pair -ceq 'exact' -and $d.installation.install_id -ceq $DisposableInstallId) 'disposable_install_id_mismatch'
+    })
+}
+
 function Service-Lifecycle {
+    Assert-DisposableInstallation '8-install-binding'
     Invoke-SuiteGroup '8.1' { Check-ServiceStopStart }
     Invoke-SuiteGroup '8.2' {
         if ($results | Where-Object { $_.id -in '8.1-stop','8.1-start','8.1-health' -and $_.verdict -eq 'FAIL' }) {
@@ -1411,6 +1422,9 @@ function In-Place-Upgrade {
             $d.installation.pair -eq 'exact') "Upgrade requires the verified AIRK $version fixture."
     }
     Need-Pass $before
+    if (!$WhatIf) {
+        Require ($DisposableInstallId -and $before.data.installation.install_id -ceq $DisposableInstallId) 'upgrade_disposable_install_id_mismatch'
+    }
     Need-Pass (Air '10-before-health' @('service','health') $empty { param($d) Check-Health $d })
     $beforeLocations = Air '10-before-inventory' @('service','inventory') $empty {
         param($d)
@@ -1596,6 +1610,10 @@ try {
                         Check-StartState $true
                     } else { Skip-Step '1.1-install' 'No existing default CLI was available.' }
                 } else { Skip-Step '1.1' 'Omitted by -Skip.' }
+                if (!$WhatIf -and (Test-Path -LiteralPath $expectedCli)) {
+                    if ($cli -eq 'airk') { Select-Airk '1.3-predecessor-cli' }
+                    Assert-DisposableInstallation '1.3-predecessor-binding'
+                }
                 Need-Pass (Check-Installer)
                 Install-Candidate '1.3'
             } else {
@@ -1639,5 +1657,5 @@ try {
         Write-Summary
     }
 }
-if (!$WhatIf -and !($results | Where-Object { $_.verdict -eq 'PASS' -and $_.id -notin 'cli-resolution','installed-version' })) { throw 'empty_case_selection: no selected case passed its assertions.' }
+if (!$WhatIf -and !($results | Where-Object { $_.verdict -eq 'PASS' -and $_.id -notin 'cli-resolution','installed-version','8-install-binding' })) { throw 'empty_case_selection: no selected case passed its assertions.' }
 if ($results | Where-Object verdict -eq 'FAIL') { exit 1 }

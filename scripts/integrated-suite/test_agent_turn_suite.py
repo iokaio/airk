@@ -14,6 +14,43 @@ from agent_turn_suite import (
 )
 
 
+class GuidanceTests(unittest.TestCase):
+    def test_fixture_restores_effective_and_stored_capture_after_a_failed_turn(self):
+        from unittest.mock import Mock
+
+        key = "workbench.records.activity.capture"
+        for stored in (False, True):
+            with self.subTest(stored=stored):
+                original = {"revision": "a", "entries": [{"key": key, "value": "outline", "stored": stored}]}
+                changed = {"revision": "b", "entries": [{"key": key, "value": "full_text", "stored": True}]}
+                suite = Suite.__new__(Suite)
+                suite.native = Mock(side_effect=[original, changed, changed, original])
+                with self.assertRaisesRegex(RuntimeError, "fixture turn"):
+                    with suite.full_activity_capture():
+                        raise RuntimeError("fixture turn")
+                restored = suite.native.call_args.kwargs["payload"]
+                expected_change = {"key": key, "value": "outline"} if stored else {"key": key}
+                self.assertEqual(restored["changes"], [expected_change])
+                self.assertEqual(restored["expected_revision"], "b")
+
+    def test_binds_redacted_url_to_the_denied_prompt(self):
+        from agent_turn_suite import GUIDANCE_CANARY, GUIDANCE_URL, check_decision_guidance
+
+        result = {"denied_permission": "perm", "stream": [
+            {"kind": "permission_request", "permission_id": "perm",
+             "action": f"{GUIDANCE_URL}?token={GUIDANCE_CANARY}&next=review"}]}
+        prompt = {"kind": "agent_decision", "decision_id": "perm", "decision": {
+            "stage": "prompt", "text": GUIDANCE_URL + "?token=[redacted]&next=review"}}
+        reply = {"structuredContent": {"result": {"events": [{"row": {"event": prompt}}]}}}
+        self.assertEqual(check_decision_guidance(result, reply), ("PASS", []))
+        self.assertEqual(check_decision_guidance({**result, "stream": []}, reply)[0], "BLOCKED")
+        prompt["decision_id"] = "unrelated"
+        self.assertEqual(check_decision_guidance(result, reply)[0], "PRODUCT_FAIL")
+        prompt["decision"]["text"] = GUIDANCE_CANARY
+        self.assertEqual(check_decision_guidance(result, reply)[1], ["decision_secret_retained"])
+        self.assertEqual(check_decision_guidance({}, {})[0], "BLOCKED")
+
+
 class FixtureCleanupTests(unittest.TestCase):
     def fixture(self, *, delete_commits, delete_fails):
         suite = Suite(SimpleNamespace(directory=Path(".")))

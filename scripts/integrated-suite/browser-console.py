@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run the installed Workbench read journey through the gallery ConPTY driver."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,27 @@ def observe(client, source, directory, width, theme, query, project_id, index_id
         if not results:
             raise AssertionError("The installed console did not emit a native search reply")
         (directory / "search.json").write_text(json.dumps(results[-1]), encoding="utf-8")
+        ordinal, hit = next(run.ranked_hits())
+        run.command("/draft Explain the selected indexed passage.", "Outgoing preview", heading="Outgoing preview")
+        run.command(f"/evidence add {ordinal}", "Outgoing preview", heading="Outgoing preview")
+        frame = run.command("/evidence", "1 item", heading="Draft evidence")
+        save(frame, width, directory, "evidence")
+        entries = next(row for row in reversed(run.documents()) if isinstance(row, list))
+        expected_path = hit["citation"]["path"]
+        if len(entries) != 1 or entries[0]["origin"]["source_relative_path"] != expected_path:
+            raise AssertionError("console_evidence_citation_changed")
+        frame = run.command("/preview", "Outgoing preview", heading="Outgoing preview")
+        save(frame, width, directory, "outgoing-preview")
+        prepared = next(row["result"]["outcome"] for row in reversed(run.documents())
+                        if isinstance(row, dict) and row.get("status") == "turn_prepared")
+        wire = prepared["request"]["attachment_utf8"].encode("utf-8")
+        items = json.loads(wire)["items"]
+        if (len(wire) != prepared["receipt"]["attachment_bytes"] or len(items) != 1
+                or items[0]["origin"] != entries[0]["origin"] or items[0]["text"] != entries[0]["original_text"]):
+            raise AssertionError("console_attachment_changed_after_review")
+        (directory / "attachment-receipt.json").write_text(json.dumps({
+            "path": expected_path, "bytes": len(wire), "sha256": hashlib.sha256(wire).hexdigest(),
+        }), encoding="utf-8")
     finally:
         if child.poll() is None:
             child.terminate()

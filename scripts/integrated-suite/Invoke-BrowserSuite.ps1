@@ -109,6 +109,13 @@ if ('5.3' -in $cases) {
         Add-Directory (Join-Path $tmp $name)
     }
 }
+if ('6.12' -in $cases) {
+    foreach ($phase in 'before','after') {
+        $folder = Join-Path $run "6.12/console-$phase"
+        Add-Directory $folder
+        Add-Directory (Join-Path $folder 'raw')
+    }
+}
 if ('6.1' -in $cases) {
     foreach ($name in @('light-120', 'dark-120', 'light-80', 'dark-80')) {
         $directory = Join-Path $run ('6.1/' + $name)

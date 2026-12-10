@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { assertPublicText, captureText } = require('./visibleText.cjs');
+const { checkBlockingDialog } = require('../integrated-suite/unattended-editor.cjs');
 const { EditorCase } = require('../integrated-suite/extension-window.cjs');
 const { workbenchSearch, WORKBENCH } = require('../integrated-suite/extension-cases.cjs');
 const { resolveEditor, EDITOR_SETTINGS } = require('../integrated-suite/extension-suite.cjs');
@@ -79,6 +80,9 @@ async function main() {
         assertCleanFrame(await frame(), window);
         await fs.copyFile(path.join(c.directory, 'airk-workbench-vscode.png'),
             path.join(input.staging, 'airk-workbench-vscode.png'), fs.constants.COPYFILE_EXCL);
+    } catch (error) {
+        if (c.ui) await checkBlockingDialog(c.ui, 'release screenshot');
+        throw error;
     } finally {
         await c.close();
     }

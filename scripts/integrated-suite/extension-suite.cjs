@@ -8,6 +8,8 @@ const { EditorCase, CaseError, requireInput, samePath } = require('./extension-w
 const { cases } = require('./extension-cases.cjs');
 const { catalogIndexes, retireFixtureIndex } = require('./extension-fixture.cjs');
 
+const { trustSettings, restrictedCase, checkBlockingDialog } = require('./unattended-editor.cjs');
+
 const execute = promisify(execFile);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const installMoreThanOnce = new Set(['12.6', '12.8']);
@@ -71,7 +73,7 @@ const EDITOR_SETTINGS = Object.freeze({
     'window.dialogStyle': 'custom',
     'workbench.startupEditor': 'none',
     'workbench.enableExperiments': false,
-    'security.workspace.trust.startupPrompt': 'never',
+    ...trustSettings(),
 });
 
 async function resolveEditor(input) {
@@ -130,9 +132,9 @@ async function runCase(input, id, preflightIssue) {
         if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('skipped', 'Destructive journey requires -AllowServiceRemoval');
         if (preflightIssue) throw preflightIssue;
         if (id === '12.6') verifyUpgradePair(input);
-        if (id.startsWith('13.') && !['13.6', '13.11', '13.12', '13.16', '13.17'].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
+        if (id.startsWith('13.') && !['13.6', '13.11', '13.12', '13.16', '13.17', restrictedCase].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
         await write(path.join(c.profile, 'User', 'settings.json'), {
-            ...EDITOR_SETTINGS, ...(['13.11','13.16'].includes(id) ? { 'files.simpleDialog.enable': true } : {}),
+            ...EDITOR_SETTINGS, ...trustSettings(id === restrictedCase), ...(['13.11','13.16'].includes(id) ? { 'files.simpleDialog.enable': true } : {}),
         });
         if (!installMoreThanOnce.has(id)) {
             c.installed = await c.install();
@@ -144,6 +146,16 @@ async function runCase(input, id, preflightIssue) {
     } catch (error) {
         receipt.result = error.kind ?? 'harness failure';
         receipt.detail = error.message;
+        if (c.ui) {
+            try { await checkBlockingDialog(c.ui, id); }
+            catch (diagnostic) {
+                if (diagnostic.code === 'editor_modal_blocked') {
+                    receipt.code = diagnostic.code;
+                    receipt.detail = diagnostic.message;
+                }
+            }
+        }
+        if (error.code) receipt.code ??= error.code;
         receipt.stack = error.stack;
         if (c.ui) {
             try {
@@ -205,6 +217,7 @@ async function main() {
     }
     const summary = { candidate: input.candidate?.version, service: input.version?.version, installId: input.installId,
         source: input.source, identity: input.identity, candidateSha256: input.vsixSha256,
+        installedCliSha256: input.version?.executable_sha256,
         allowVersionSkew: input.allowVersionSkew, versionSkew: input.versionSkew, final, result };
     await write(path.join(input.run, 'summary.json'), summary);
     const lines = result.map(row => '| ' + row.id + ' | ' + row.result + ' | ' + row.elapsed_ms + ' | ' +

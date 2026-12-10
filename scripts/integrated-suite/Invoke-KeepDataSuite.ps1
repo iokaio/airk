@@ -5,6 +5,7 @@ param(
     [ValidateSet(9, 15)][int[]]$Section = @(9, 15),
     [string[]]$Case,
     [switch]$DisplaceWorkingInstall,
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [string]$InstallerPath,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
     [string]$PortableZip,
@@ -160,6 +161,7 @@ try {
     # Take a full logical baseline, then copy data and state after Stop. The copy
     # is recovery evidence only. Native adoption must read the original roots.
     $workingVersion = Read-Installation 'working' $working 'inno'
+    Require ($DisposableInstallId -and $workingVersion.installation.install_id -ceq $DisposableInstallId) 'disposable_install_id_mismatch: supply the predecessor ID from the isolated fixture setup receipt.'
     $workingUninstaller = Get-Uninstaller $working
     Require ((Get-FileHash -LiteralPath ([IO.Path]::ChangeExtension($workingUninstaller, '.dat'))).Hash -eq $WorkingUninstallerDatSha256) 'Working uninstall DAT differs from the reviewed build already qualified for default keep.'
     $workingBaseline = Capture-Index 'working-before' $workingCli $Munarium 'munarium' $workingQueries

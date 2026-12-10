@@ -8,6 +8,8 @@ const { promisify } = require('node:util');
 const { editorUi, until, privateEditorEnvironment, privateClientEnvironment } = require('../editor-ui.cjs');
 const { publishMailbox, readMailbox } = require('../editor-mailbox.cjs');
 
+const { restrictedCase, trustArguments, checkBlockingDialog } = require('./unattended-editor.cjs');
+
 const execute = promisify(execFile);
 const driver = path.join(__dirname, 'extension-driver');
 const appId = 'iokaio.airk';
@@ -52,7 +54,7 @@ async function electron(config) {
         // modal dialogs. Use the same private driver in an ordinary window
         // for reload and for the real Records confirmation.
         await new Promise((resolve, reject) => {
-            const child = spawn(config.editor, [...config.args, '--disable-workspace-trust',
+            const child = spawn(config.editor, [...config.args,
                 '--extensionDevelopmentPath=' + driver], { stdio: 'inherit' });
             child.once('error', reject);
             child.once('exit', (code, signal) => {
@@ -133,7 +135,7 @@ class EditorCase {
     }
 
     async code(args) {
-        return await this.process(this.input.editor, [this.input.editorCli, ...this.profileArgs, ...args],
+        return await this.process(this.input.editor, [this.input.editorCli, ...this.profileArgs, ...trustArguments(this.id === restrictedCase), ...args],
             { env: editorEnvironment(this.directory, { ELECTRON_RUN_AS_NODE: '1' }) });
     }
 
@@ -153,7 +155,7 @@ class EditorCase {
         const port = await availablePort();
         const args = [...(workspace ? [workspace] : []), ...this.profileArgs, '--new-window',
             '--disable-extension', 'vscode.git', '--disable-telemetry',
-            ...(installedOnly ? ['--disable-workspace-trust'] : []),
+            ...trustArguments(this.id === restrictedCase),
             '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port];
         const development = fixtureHome ? [driver, installed] : [driver];
         const launch = { editor: this.input.editor, args, development, persistent };
@@ -180,6 +182,12 @@ class EditorCase {
             this.child.once('error', error => resolve({ error: String(error) }));
         });
         this.ui = await editorUi(port, Date.now() + 180_000);
+        await this.ui.until(async () => {
+            const renderer = await this.ui.workbench('document.readyState === "complete"');
+            if (!renderer?.value) return false;
+            await checkBlockingDialog(this.ui, 'editor startup');
+            return true;
+        }, 'private editor startup', 30_000);
         if (installedOnly) return;
         const ready = await this.waitReady(this.driverPid);
         this.driverPid = ready.pid;
@@ -190,6 +198,7 @@ class EditorCase {
 
     async waitReady(previous) {
         const ready = until(async () => {
+            await checkBlockingDialog(this.ui, 'extension activation');
             const entries = await fs.readdir(this.directory);
             const name = entries.find(entry => {
                 const found = /^ready-(\d+)\.json$/.exec(entry);
@@ -208,7 +217,7 @@ class EditorCase {
         const seq = ++this.sequence;
         const request = { action, ...fields, seq };
         this.commands.push({ command: 'VS Code test driver', ...request });
-        await publishMailbox(path.join(this.directory, 'request.json'), request);
+        await publishMailbox(path.join(this.directory, 'request-' + seq + '.json'), request);
         if (action === 'quit') return;
         const result = await Promise.race([
             until(() => readMailbox(path.join(this.directory, 'reply-' + seq + '.json')), action, 60_000),

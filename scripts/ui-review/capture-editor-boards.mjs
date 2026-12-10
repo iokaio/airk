@@ -6,6 +6,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import uiHelpers from '../editor-ui.cjs';
+import unattended from '../integrated-suite/unattended-editor.cjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 import { captureEditorReview, reviewBoards } from './editor-review-journeys.mjs';
 import { projectFixtureLabels } from './projection.mjs';
@@ -70,7 +71,7 @@ async function run(id) {
     'window.dialogStyle':'custom', 'airk.runtime.nativeExecution':id==='04' || id==='07', 'update.mode':'none','telemetry.telemetryLevel':'off',
     'extensions.autoUpdate':false,'extensions.autoCheckUpdates':false,'workbench.startupEditor':'none',
     'workbench.tips.enabled':false,'workbench.activityBar.location':'hidden','workbench.statusBar.visible':false,
-    'chat.disableAIFeatures':true,'security.workspace.trust.enabled':true,
+    'chat.disableAIFeatures':true,...unattended.trustSettings(),
     'git.enabled':false,'git.openRepositoryInParentFolders':'never',
     'window.title':'AIRK Workbench','workbench.secondarySideBar.defaultVisibility':'hidden'
   }));
@@ -85,7 +86,7 @@ async function run(id) {
     // The isolated role child uses the registered working root from this existing fixture input.
     process.env.AIRK_TEST_SCOPE_BROWSER_FOLDER=roots[selected];
   } else {delete process.env.AIRK_TEST_UI_EDITOR_RECORDING;delete process.env.AIRK_TEST_SCOPE_BROWSER_FOLDER;}
-  const args=['--new-window','--user-data-dir',profile,'--extensions-dir',path.join(profile,'extensions'),
+  const args=[...unattended.trustArguments(),'--new-window','--user-data-dir',profile,'--extensions-dir',path.join(profile,'extensions'),
     '--shared-data-dir',path.join(profile,'shared'),'--extensionDevelopmentPath='+development,
     '--disable-updates','--disable-telemetry','--skip-welcome','--skip-release-notes',
     '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',workspace];
@@ -95,7 +96,12 @@ async function run(id) {
   let ui,host;
   async function eventually(test,label,ms=25000) {
     const end=Math.min(deadline,Date.now()+ms);
-    while(Date.now()<end){const value=await test();if(value)return value;await pause(100);}
+    while (Date.now() < end) {
+      if (ui) await unattended.checkBlockingDialog(ui, label);
+      const value = await test();
+      if (value) return value;
+      await pause(100);
+    }
     throw Error('Editor deadline waiting for '+label);
   }
   const panel='!!document.querySelector(".wk-shell")';
@@ -147,12 +153,7 @@ async function run(id) {
     const width=accepted.readUInt32BE(16),height=accepted.readUInt32BE(20);
     await host.client.call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     const liveProject='document.querySelector(".wk-breadcrumb")?.innerText.includes('+q(projectName)+')';
-    const trustButton='[...document.querySelectorAll(".monaco-dialog-box button,.monaco-dialog-box a,.workspace-trust-editor .monaco-button,.workspace-trust-editor button")].find(el=>el.getBoundingClientRect().height && /^(Yes, I trust the authors|Trust|Trust workspace)$/i.test(el.textContent.trim()))';
-    const ready=await eventually(async()=>await read(liveProject) ? 'scope' : (await ui.workbench('!!('+trustButton+')'))?.value ? 'trust' : undefined,'isolated workspace trust or live project',40000);
-    if(ready==='trust'){
-      await ui.dispatch('!!document.querySelector(".monaco-workbench")','!!('+trustButton+')','(()=>{('+trustButton+').click();return true;})()','page');
-      await until(liveProject);
-    }
+    await until(liveProject);
     await click(byText('summary','Client, folder and instructions'));
     await click(one('[data-action="composer.clients"]'));
     const {agent,activity}=board;

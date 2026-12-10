@@ -53,7 +53,7 @@ async function withRecordProject(c, dirs, exercise) {
     const name = 'records-suite-' + incarnation();
     const indexes = [];
     let setSubmitted = false;
-    const watchRetirement = c.id === '13.12' || c.receipt?.id === '6.15';
+    const watchRetirement = c.id === '13.12';
     const instance = watchRetirement ? (await c.cli(['service','health'])).observation : null;
     try {
         for (const { slot, fixtureName, directory } of dirs) {
@@ -253,6 +253,18 @@ async function transferFromEditor(c, fixture, note, run) {
         assert.equal(check.code,0,'archive_version_probe_failed');
         assert.deepEqual(JSON.parse(check.stdout),[[1,'airk.workbench.import-store/4']]);
         await c.record('private-import-marker',{archive,marker:JSON.parse(check.stdout)});
+        const reopened = await run('reopen-import', transferRequest(fixture, { operation: 'reopen_import', key }));
+        assert.equal(reopened.status, 'found', 'imported_item_missing');
+        assert.deepEqual(reopened.result.item, item, 'imported_portable_item_changed');
+        const reexport = path.join(c.directory, 'portable-reexport.json');
+        const retained = await run('reexport-v3', transferRequest(fixture, {
+            operation: 'export', classes: [reviewClass], output: reexport, archive_origin: item.origin_scope,
+        }));
+        assert.equal(retained.status, 'exported');
+        const roundTrip = JSON.parse(await fs.readFile(reexport, 'utf8'));
+        assertCompleteBundle(roundTrip, note);
+        assert.deepEqual(roundTrip.items, bundle.items, 'reexported_sender_item_changed');
+        assert.deepEqual(roundTrip.manifest.origins, bundle.manifest.origins, 'reexported_sender_origins_changed');
         assert.equal((await run('retry-import', narrowApply)).result.items[0].outcome, 'already_imported');
     } finally {
         const removed = await ownerRequest(c, 'remove-imported-fixture', { action: 'remove_import', key });

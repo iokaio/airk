@@ -8,11 +8,42 @@ const { retireFixtureIndex, createFixtureIndex } = require('./extension-fixture.
 const { cases, coveringWorkspace, settledSearchAfterBusy } = require('./extension-cases.cjs');
 const { withRecordProject } = require('./records-cases.cjs');
 
+const { restrictedCase, trustSettings, trustArguments, checkBlockingDialog } = require('./unattended-editor.cjs');
+
+test('the host publishes separate immutable requests for successive commands', async () => {
+    const { EditorCase } = require('./extension-window.cjs');
+    const directory = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'airk-requests-'));
+    const host = { directory, sequence: 0, commands: [] };
+    try {
+        await EditorCase.prototype.request.call(host, 'quit');
+        const first = await fs.readFile(path.join(directory, 'request-1.json'), 'utf8');
+        await EditorCase.prototype.request.call(host, 'quit');
+        assert.equal(await fs.readFile(path.join(directory, 'request-1.json'), 'utf8'), first);
+        assert.equal(JSON.parse(await fs.readFile(path.join(directory, 'request-2.json'), 'utf8')).seq, 2);
+        assert.deepEqual((await fs.readdir(directory)).sort(), ['request-1.json', 'request-2.json']);
+    } finally {
+        await fs.rm(directory, { recursive: true, force: true });
+    }
+});
+
+test('all editor cases use unattended trust settings and only 13.18 observes Restricted Mode', async () => {
+    assert.equal(restrictedCase, '13.18');
+    for (const id of Object.keys(cases)) {
+        const restricted = id === '13.18';
+        assert.equal(trustSettings(restricted)['security.workspace.trust.enabled'], restricted);
+        assert.equal(trustSettings(restricted)['security.workspace.trust.startupPrompt'], 'never');
+        assert.deepEqual(trustArguments(restricted), restricted ? [] : ['--disable-workspace-trust']);
+    }
+    await checkBlockingDialog({ workbench: async () => ({value:null}) }, 'startup');
+    await assert.rejects(checkBlockingDialog({ workbench: async () => ({value:'Workspace Trust'}) }, 'startup'),
+        { code: 'editor_modal_blocked' });
+});
+
 const currentSchema = 'airk-install-record/2';
 
 test('section 13 includes browsing and portable transfer in the installed editor', () => {
     assert.deepEqual(Object.keys(cases).filter(id => id.startsWith('13.')).sort(),
-        Array.from({ length: 17 }, (_, i) => '13.' + (i + 1)).sort());
+        Array.from({ length: 18 }, (_, i) => '13.' + (i + 1)).sort());
 });
 
 test('a live version mismatch requires an explicit diagnostic override', () => {

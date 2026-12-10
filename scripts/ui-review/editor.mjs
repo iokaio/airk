@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import uiHelpers from '../editor-ui.cjs';
+import unattended from '../integrated-suite/unattended-editor.cjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
 const [editor, output, fixtureFolder] = process.argv.slice(2);
@@ -15,6 +16,7 @@ const profile = path.join(folder, 'profile');
 const user = path.join(profile, 'User');
 await mkdir(user, { recursive: true });
 await writeFile(path.join(user, 'settings.json'), JSON.stringify({
+  ...unattended.trustSettings(),
   'airk.runtime.nativeExecution': false,
   'update.mode': 'none',
   'telemetry.telemetryLevel': 'off',
@@ -23,17 +25,19 @@ await writeFile(path.join(user, 'settings.json'), JSON.stringify({
   'workbench.startupEditor': 'none',
   'chat.disableAIFeatures': true,
 }));
-const args = ['--new-window', '--user-data-dir', profile, '--extensions-dir', path.join(folder, 'extensions'),
+const args = [...unattended.trustArguments(), '--new-window', '--user-data-dir', profile, '--extensions-dir', path.join(folder, 'extensions'),
   '--shared-data-dir', path.join(folder, 'shared'), '--extensionDevelopmentPath=' + path.resolve('artifacts/ui-review-editor/stage'),
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--skip-welcome', '--skip-release-notes',
   '--disable-updates', '--disable-telemetry'];
-// Open a file so the window has fixture context without granting workspace trust.
+// Open the reviewed fixture file in this window.
 args.push(path.join(fixtureFolder, 'api', 'policy.md'));
 const limits = Date.now() + 70000;
+Object.assign(process.env, uiHelpers.privateClientEnvironment(process.env, path.join(folder, 'client-home')));
 const job = launchWindowsBrowserJob(editor, args, {});
 let ui;
 async function wait(fn, label) {
   while (Date.now() < limits) {
+    if (ui) await unattended.checkBlockingDialog(ui, label);
     const value = await fn();
     if (value) return value;
     await pause(100);

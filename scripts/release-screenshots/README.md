@@ -15,10 +15,10 @@ These scripts capture the four product screenshots that the downloads page, the 
 The full capture runs on Windows. Rebuild and check the Admin bundle from the source being promoted before running it. The installed Workbench captures need
 
 - the installed `airk.exe`;
-- the matching test-support debug client used as `-SignInAirk` by the browser suite (gate runbook step P4);
+- the matching test-support debug client used as `-SignInAirk` by the browser suite;
 - the candidate VSIX and its SHA-256, and the `Code.exe` to drive;
-- the console Python from gate runbook step P3, with pywin32, pywinpty, pyte and Pillow;
-- `npm ci --prefix scripts/integrated-suite --ignore-scripts` (gate runbook step P2);
+- a console Python environment with pywin32, pywinpty, pyte and Pillow;
+- `npm ci --prefix scripts/integrated-suite --ignore-scripts`;
 - a new run folder **outside your user profile**, such as `D:\airk-screenshots\run-1`.
 
 The run folder holds the fixture source, its index data, private receipts, `summary.json` and the staged images. A failed web capture writes `web-failure.txt` and `web-failure.html` there with the page text and DOM. A timed-out capture identifies the step in `web.log`. The run folder and failure evidence stay private. On success the four PNGs are copied to `site/screenshots/`, replacing nothing unless you pass `--replace`. Commit all four PNGs to the exact source tree being promoted. The GitHub release checks them before signing and publishes them under the same names, with digests in `SHA256SUMS`. Pages and the Marketplace publication check fetch the published PNGs.

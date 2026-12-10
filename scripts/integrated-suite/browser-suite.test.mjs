@@ -15,6 +15,23 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { BrowserProfileProcessTimeout } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
+import { countLoadFailures, newExportRows, verifyReadWindows } from './combined-load.mjs';
+
+test('load receipts count each failure class and reject a lost interval or an absent reader', () => {
+  const codes = ['registry_busy','scoped_read_unavailable','scoped_connection_unavailable','worker_start_exhausted','frame_deadline'];
+  assert.deepEqual(countLoadFailures([]).counts, Object.fromEntries(codes.map(code => [code, 0])));
+  const rows = [...codes.slice(0,-1).map(code => ({code})), 'read frame deadline exceeded'];
+  const result = countLoadFailures(newExportRows(['prior'], ['prior', ...rows]));
+  assert.deepEqual(result.counts, Object.fromEntries(codes.map(code => [code, 1])));
+  assert.equal(result.offending.length, 5);
+  assert.throws(() => newExportRows(['prior'], rows), /load_log_window_lost/);
+  const stages = ['setup','retire','maintenance'].map((stage,i) => ({stage,start:10+i,end:20+i}));
+  const reads = ['records','search'].map(lane => ({lane,start:9,end:23}));
+  verifyReadWindows(stages, reads);
+  assert.throws(() => verifyReadWindows(stages, reads.slice(1)), /load_overlap_missing/);
+  assert.throws(() => verifyReadWindows(stages.slice(1), reads), /load_stage_missing/);
+});
+
 const origin = 'http://127.0.0.1:18080';
 const proof = 'a'.repeat(64);
 const entry = origin + '/admin/enter?l=' + proof;

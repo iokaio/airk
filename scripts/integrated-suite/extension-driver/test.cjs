@@ -127,8 +127,13 @@ exports.run = async function run() {
     const api = await extension.activate();
     if (typeof api?.whenReady !== 'function') throw Error('The installed AIRK activation API does not expose readiness');
     await api.whenReady();
-    const requestPath = path.join(directory, 'request.json');
-    let previous = (await readMailbox(requestPath))?.seq ?? 0;
+    // A replacement host starts after the previous host's last request. The parent
+    // waits for ready before publishing the first request for this host.
+    const entries = await require('node:fs/promises').readdir(directory);
+    let previous = entries.reduce((latest, name) => {
+        const match = /^request-(\d+)\.json$/.exec(name);
+        return match ? Math.max(latest, Number(match[1])) : latest;
+    }, 0);
 
     let wake;
     const observer = watch(directory, () => wake?.());
@@ -139,7 +144,7 @@ exports.run = async function run() {
                 const timer = setTimeout(() => reject(Error('Suite request deadline expired')), 180_000);
                 let reading = false;
                 let changed = false;
-                const file = path.join(directory, 'request.json');
+                const file = path.join(directory, 'request-' + (previous + 1) + '.json');
                 async function observe() {
                     changed = true;
                     if (reading) return;
@@ -148,7 +153,8 @@ exports.run = async function run() {
                         while (changed) {
                             changed = false;
                             const value = await readMailbox(file);
-                            if (value && value.seq > previous) {
+                            if (value) {
+                                if (value.seq !== previous + 1) throw Error('editor_request_sequence_mismatch');
                                 clearTimeout(timer);
                                 resolve(value);
                                 return;

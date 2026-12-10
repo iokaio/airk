@@ -154,6 +154,26 @@ async function download(c, fixture, note) {
   await c.capture('records-transfer');
 }
 
+async function consoleSetRead(c, fixture, phase, notes) {
+  const index = fixture.indexes[1];
+  const directory = join(c.directory,'console-' + phase);
+  const slot = c.input.recordFixtures['6.12'].find(s => s.fixtureName === index.name);
+  assert.ok(slot, 'console_fixture_source_missing');
+  const descriptor = await c.record('console-input-' + phase, {
+    cli:c.input.airk, root:join(c.input.tmp,'6.12',slot.slot,'fixture',index.name),
+    project:fixture.project, phase, directory, index,
+    review:{action:'project_transfer',scope:{project:fixture.project,selection:fixture.selection},
+      request:{operation:'preview_export',class:reviewClass}},
+  });
+  const result = await c.run(c.input.python,['-B',join(c.input.root,'scripts/integrated-suite/console-set.py'),descriptor],
+    {cwd:directory,name:'console-driver-' + phase,timeout:180_000});
+  assert.equal(result.code,0,'console_set_journey_failed: ' + result.stderr.slice(-2048));
+  const receipt = JSON.parse(await readFile(join(directory,'result.json'),'utf8'));
+  const page = browsePage(receipt.records,fixture.project,50,'full_text');
+  assert.equal(page.next_cursor,null,'console_records_incomplete');
+  assertBrowsedNotes(page.records.filter(row => row.status === 'found'),notes);
+}
+
 export const browserRecordCases = {
   '6.10': async (c, fixture) => browse(c, fixture, await seedRecords(c, fixture)),
   '6.11': async (c, fixture) => download(c, fixture, (await seedRecords(c, fixture))[0]),
@@ -166,7 +186,8 @@ export const browserRecordCases = {
     const initial = browsePage(await read(setOnly),fixture.project,50);
     assertBrowsedNotes(initial.records,notes);
     const detail = await c.cli(['library','show','--set',fixture.project]);
-    const deleted = fixture.indexes[1].id;
+    await consoleSetRead(c,fixture,'before',notes);
+    const deleted = fixture.indexes[0].id;
     const members = await c.cli(['library','list','--kind','memberships','--set',fixture.project,'--all']);
     const link = catalogRows(members,'membership').find(row => row.index_id === deleted);
     assert.equal(link?.project_id,fixture.project,'unknown_fixture_membership');
@@ -189,6 +210,7 @@ export const browserRecordCases = {
     assertBrowsedNotes(current.records.filter(row => row.status === 'found' && row.ref.class === reviewClass),retained);
     for (const note of retained) await c.page.locator('a[href$="/' + note.id + '"]').first().waitFor();
     assert.equal(await c.page.locator('a[href$="/' + notes.find(note => note.index_id === deleted).id + '"]').count(),0);
+    await consoleSetRead(c,fixture,'after',retained);
     await c.capture('refreshed-records-scope');
   },
 };

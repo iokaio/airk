@@ -17,7 +17,7 @@ param(
     [switch]$AllowServiceRemoval
 )
 $ErrorActionPreference = 'Stop'
-$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..17 | ForEach-Object {"13.$_"}))
+$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..18 | ForEach-Object {"13.$_"}))
 if ($PSBoundParameters.ContainsKey('Case')) {
     if (!$Case.Count) { throw 'empty_case_selection: select at least one editor case.' }
     foreach ($id in $Case) {
@@ -105,6 +105,7 @@ foreach ($id in $cases) {
             }
         }
     }
+    if ($id -eq '13.18') { Add-OwnedDirectory (Join-Path $folder 'untrusted-folder') }
     if ($id -eq '12.5') {
         foreach ($relative in @('home/AppData/Local/AIRK', 'home/AppData/Local/AIRK/install-pointer')) {
             Add-OwnedDirectory (Join-Path $folder $relative)
