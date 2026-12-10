@@ -10,6 +10,8 @@ import sqlite3
 from types import SimpleNamespace
 import tempfile
 import unittest
+
+from scripts.tests.fixture_environment import private_census_base
 from unittest.mock import Mock
 from unittest.mock import patch
 
@@ -59,7 +61,7 @@ class NativeScriptAuthorityTests(unittest.TestCase):
     def test_usage_fixture_honors_private_base_and_retains_uncertain_stop_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve(); original = base/'preserve'; original.write_bytes(b'original')
-            with patch.dict(usage.clients.os.environ, {'AIRK_PRIVATE_CENSUS_BASE': str(base)}), \
+            with private_census_base(base), \
                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 with usage.retained_usage_fixture() as completed:
                     self.assertEqual(Path(completed).parent,base)

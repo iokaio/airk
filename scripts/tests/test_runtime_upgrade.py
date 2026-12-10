@@ -18,6 +18,8 @@ from types import SimpleNamespace
 from unittest import mock
 import unittest
 
+from scripts.tests.fixture_environment import private_census_base
+
 sys.path.insert(0, str(Path(__file__).parents[1]))
 SPEC = importlib.util.spec_from_file_location("runtime_upgrade", Path(__file__).parents[1] / "check-runtime-upgrade.py")
 UPGRADE = importlib.util.module_from_spec(SPEC)
@@ -433,7 +435,7 @@ class UpgradeFixtureOwnershipTests(unittest.TestCase):
             selected = root / "short"
             selected.mkdir()
             before = selected.stat()
-            with mock.patch.dict(UPGRADE.os.environ, {"AIRK_PRIVATE_CENSUS_BASE": str(root / "missing-long-base")}):
+            with private_census_base(root / "missing-long-base"):
                 self.assertEqual(UPGRADE.fixture_parent(selected), selected.resolve())
             self.assertEqual(selected.stat().st_mode, before.st_mode)
             owner = UPGRADE.owned_temporary(selected)

@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from scripts.tests.fixture_environment import private_census_base
 from unittest.mock import call, Mock, patch
 
 SPEC = importlib.util.spec_from_file_location("service_clients", Path(__file__).parents[1] / "check-service-clients.py")
@@ -866,7 +868,7 @@ class ServiceClientTests(unittest.TestCase):
             base = Path(temporary).resolve()
             marker = base/"preexisting"; marker.write_text("preserved")
             original_mode = base.stat().st_mode
-            with patch.dict(CLIENTS.os.environ,{"AIRK_PRIVATE_CENSUS_BASE":str(base)}):
+            with private_census_base(base):
                 with CLIENTS.owned_client_fixture() as selected:
                     child = Path(selected)
                     self.assertEqual(child.parent,base)
@@ -874,7 +876,7 @@ class ServiceClientTests(unittest.TestCase):
             self.assertFalse(child.exists())
             self.assertEqual(base.stat().st_mode,original_mode)
             self.assertEqual(marker.read_text(),"preserved")
-            with patch.dict(CLIENTS.os.environ,{"AIRK_PRIVATE_CENSUS_BASE":"relative/unknown"}):
+            with private_census_base("relative/unknown"):
                 with self.assertRaisesRegex(RuntimeError,"absolute"):
                     with CLIENTS.owned_client_fixture():
                         self.fail("invalid base created a fixture")
