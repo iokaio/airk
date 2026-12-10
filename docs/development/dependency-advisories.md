@@ -143,6 +143,10 @@ The dependency audit gate first reported this advisory on the 1.7.6 pull request
 
 By default the script fetches the advisory database, and cargo-audit then also checks for yanked packages. A `--no-fetch` run uses the cached database and skips the yanked check.
 
+### 1.9.0 dependency repair
+
+The 1.9.0 lock moves VSCE to 4.1.2-0 and minimatch to 11.0.12, which clears both minimatch advisories and retires the October exception. The Rust changes patch Serde JSON and URL, replace four yanked crate versions, and remove Chrono through the MCP SDK update. Paste and ttf-parser remain under their existing 2027-01-31 expiry. [Dependency paths and source review](../../supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md)
+
 ### Publishing credential assessment
 
 `@vscode/vsce` uses `@azure/identity` and MSAL only in the Marketplace publish job of [extension-release.yml](../../.github/workflows/extension-release.yml), through `packages/vscode/scripts/publish.cjs`. That job:

@@ -12200,3 +12200,38 @@ Cleanup reclaimed 468,020,857 logical bytes. Actual C: free space was
 450,784,665,600 bytes after cleanup.
 Receipts are under `temp/ci-190-win/receipt/`. The commit is local for the
 coordinator to integrate and rerun hosted Windows and Intel Contracts.
+
+### 9 December 2026 — Dependency audit repair for 1.9.0
+
+Local `fix/audit-190` starts at `e95d6a165` on the dispatch worktree.
+`TYAI\tdotn`, the interactive Explorer owner and the default file owner
+matched SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was
+unavailable. The [source review](../../../supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md)
+records each advisory, dependency path, lock change and limited cargo-vet
+exemption for independent coordinator review.
+
+The workflow's RustSec database commit `94bf588e60c2b4779286058de56a44d65725d6ec`
+reproduced all nine Cargo Deny errors and the additional npm failure.
+The fresh check after the review changes passed all seven checks with zero
+advisory errors, zero npm findings and two existing, unexpired Rust
+unmaintained notices. Cargo Deny reported 19 duplicate-version warnings
+and one license warning. Cargo Vet covered 404 locked packages with 43
+fully vetted, one partially vetted and 360 exact-version exemptions.
+The policy unit tests recorded 25 passes and one Windows symlink skip.
+`python -B scripts/license-notices.py --output artifacts/dependency-policy/license-notices --release`
+bundled 404 third-party packages and the Cargo SBOM.
+
+Receipts live under the worktree's ignored `artifacts/dependency-policy/`.
+`baseline.json` SHA-256 is `0e0513d64db3a7d2d17b9de873c50d95f488448a8dbd3f4b500df0796ef84a64`.
+`qualified.json` SHA-256 is `53c7165b8df17eb24d5345e6ddd1b325f1c6119a9b1d010880de860935cf282e`.
+Both used `python -B scripts/dependency-audit.py --require-fresh --output`
+with Cargo Audit 0.22.2, Cargo Deny 0.20.2, Cargo Vet 0.10.3, Rust 1.100.1,
+Node 24.15.0, npm 11.12.1 and local Windows Python 3.13.7.
+
+The final-commit gates use the Windows slot 1 landing recipe and this worktree's
+exclusive `target/`, incremental compilation, at most 16 Cargo jobs and
+one full Nextest run with three test threads and zero retries. The
+`landing/` receipt contains exact commands, the tested commit, timings,
+test counts and ownership and disk observations. Run release packaging and
+container-input tests, the VS Code, shared UI and Admin suites, check-repo,
+whitespace and module boundaries on the same commit. The commit stays local.

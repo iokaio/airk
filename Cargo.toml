@@ -32,7 +32,7 @@ airk-host = { path = "crates/airk-host" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 ignore = "0.4.33"
-rmcp = { version = "=3.9.0", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
+rmcp = { version = "=3.12.1", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 bytes = "=1.12.1"
 http = "=1.5.0"
 http-body = "=1.1.0"
@@ -45,7 +45,7 @@ ring = "=0.17.14"
 subtle = "=2.6.1"
 time = "=0.3.55"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
 toml = { version = "=1.1.6", default-features = false, features = ["std", "serde", "parse"] }
 # SQLite 3.53.3 includes a4691489f21b: extended local Windows paths must not
 # use UNC shared-memory locking. Registry 0.40.2 still bundles SQLite 3.53.2.
@@ -53,7 +53,7 @@ toml = { version = "=1.1.6", default-features = false, features = ["std", "serde
 rusqlite = { git = "https://github.com/rusqlite/rusqlite", rev = "2a71e35d94b2a02f7dd4a0c4cfd59c339370e747", features = ["bundled", "hooks", "limits", "blob"] }
 scip = "=0.10.0"
 protobuf = "=3.7.2"
-url = "2"
+url = "2.5.9"
 # Existing MSVC toolchain discovery for the shipped Windows executables.
 find-msvc-tools = "=0.1.14"
 sha2 = "0.10"

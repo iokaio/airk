@@ -176,6 +176,8 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 
 ## Fixes
 
+- **Dependency security.** Updates the JSON and URL parsers and the VS Code packaging tools. The MCP SDK no longer brings in the unmaintained Chrono library. [Dependency advisory dispositions](../development/dependency-advisories.md#190-dependency-repair)
+
 - **Index sets.** Reads respect the selected memberships, including when a direct index and an index set overlap. A failed set creation clears the incomplete registration.
 - **VS Code.** Search can recover after a saved selection becomes unavailable. Management accepts a reviewed selection containing only index sets and asks you to refresh if the catalog changes while it resolves the members. Workbench labels the actual read scope separately from the history project.
 - **Agent turns and Trail.** Claude Stop can interrupt a turn while its prompt awaits acknowledgment and preserves the first terminal outcome in a race. The gate observes the selected process and its descendants, recognizes Copilot's streamed read-only refusal, and checks browser and Trail behavior against the installed service.

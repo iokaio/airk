@@ -41,11 +41,6 @@ version = "1.1.5"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
-[[exemptions.android_system_properties]]
-version = "0.1.6"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
 [[exemptions.anstream]]
 version = "1.0.0"
 criteria = "safe-to-deploy"
@@ -198,11 +193,6 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 
 [[exemptions.chacha20]]
 version = "0.10.2"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
-[[exemptions.chrono]]
-version = "0.4.45"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
@@ -456,6 +446,11 @@ version = "1.1.10"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.form_urlencoded]]
+version = "1.2.3"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Required by the URL advisory fix. Reviewed the form encoder source delta and archive legal files. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
 [[exemptions.fsevent-sys]]
 version = "4.1.0"
 criteria = "safe-to-deploy"
@@ -586,11 +581,6 @@ version = "0.1.21"
 criteria = "safe-to-deploy"
 notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Tokio I/O adapter with unsafe ReadBuf projection. Optional legacy DNS/socket/proxy-environment paths exist; direct declaration selects tokio. Unified feature graph not executed. Not a full security audit or current advisory clearance."
 
-[[exemptions.iana-time-zone]]
-version = "0.1.65"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
 [[exemptions.icu_collections]]
 version = "2.3.0"
 criteria = "safe-to-deploy"
@@ -680,6 +670,21 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "1.0.18"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.jiff]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. RMCP enables std for timestamp formatting with default timezone features disabled. Reviewed the selected features and archive notices. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.jiff-core]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Timestamp implementation backing Jiff. Reviewed the dependency boundary and archive notices. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.jiff-static]]
+version = "1.1.1"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. Locked through Jiff cfg(any()). Static timezone macros are outside the enabled feature graph. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.js-sys]]
 version = "0.3.106"
@@ -862,9 +867,9 @@ criteria = "safe-to-deploy"
 notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Owned CA PEM armor; pure parse/encode, no unsafe/external I/O/process found in inspected source. Decoding is not certificate trust validation. Not a full security audit or current advisory clearance."
 
 [[exemptions.pin-project-lite]]
-version = "0.2.17"
+version = "0.2.19"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement for the Tokio and Hyper macro dependency. Reviewed the macro and its archive build surface. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.pom]]
 version = "1.1.0"
@@ -1027,14 +1032,14 @@ criteria = "safe-to-deploy"
 notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. TLS cryptography and OS entropy via Rust/C/ASM FFI and CPU dispatch. Build script executes compiler/assembler, can consume shipped pregenerated objects, optional regeneration Perl/NASM; no download found. Packaged dirty VCS metadata and nested Apache/ISC notices retained; no crypto/prebuilt reproducibility audit. Not a full security audit or current advisory clearance."
 
 [[exemptions.rmcp]]
-version = "3.9.0"
+version = "3.12.1"
 criteria = "safe-to-deploy"
-notes = "Reviewed limited exact-version exception for SDK security update; source review supply-chain/reviews/rmcp-2026-11-09.md. Server schema cache removed; bounded existing AIRK authentication/session/admission remains required. OAuth and built-in HTTP client features disabled. Unchanged build hook invokes git only when package grandparent has .git and .githooks. Not a full audit, publisher authentication or fresh advisory clearance."
+notes = "Limited exact-version source review, 2026-12-09. Makes Chrono optional. Reviewed selected features, HTTP changes, clock formatting and the registry build guard. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.rmcp-macros]]
-version = "3.9.0"
+version = "3.12.1"
 criteria = "safe-to-deploy"
-notes = "Reviewed limited exact-version exception for SDK procedural macros; source review supply-chain/reviews/rmcp-2026-11-09.md. Host compile-time token/schema generation via syn/quote; no filesystem/network/process access found in inspected macro sources. No build script. Not a full macro expansion or security audit."
+notes = "Limited exact-version source review, 2026-12-09. Matching SDK macro release. Reviewed tool and prompt code generation changes. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.rsqlite-vfs]]
 version = "0.1.1"
@@ -1107,19 +1112,19 @@ criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
 [[exemptions.serde]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement. Reviewed the shared Serde versions, feature boundary and build output. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.serde_core]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement. Reviewed shared core, private module generation and resolved dependency constraints. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.serde_derive]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "Limited exact-version source review, 2026-12-09. Unyanked replacement. Reviewed source changes in the serialization and deserialization macros. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.serde_derive_internals]]
 version = "0.30.0"
@@ -1127,9 +1132,9 @@ criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
 [[exemptions.serde_json]]
-version = "1.0.151"
+version = "1.0.157"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "Limited exact-version source review, 2026-12-09. Fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. Reviewed parser and raw-value changes. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.serde_spanned]]
 version = "1.1.3"
@@ -1641,6 +1646,11 @@ version = "2.10.0"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.unicode-general-category]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Limited exact-version source review, 2026-12-09. RMCP validates skill names with this generated category table. Reviewed the local table generator and its archive license. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
 [[exemptions.unicode-ident]]
 version = "1.0.26"
 criteria = "safe-to-deploy"
@@ -1667,9 +1677,9 @@ criteria = "safe-to-deploy"
 notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Checked bounded input reader/read_all rejects trailing input; no unsafe/build script/autonomous I/O/process found. Does not validate higher-level certificate semantics. Not a full security audit or current advisory clearance."
 
 [[exemptions.url]]
-version = "2.5.8"
+version = "2.5.9"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "Limited exact-version source review, 2026-12-09. Fixes RUSTSEC-2026-0592. Reviewed the blob-origin termination change and the form encoder dependency. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
 
 [[exemptions.uuid]]
 version = "1.26.1"
@@ -1731,33 +1741,8 @@ version = "0.1.11"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
-[[exemptions.windows-core]]
-version = "0.62.2"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
-[[exemptions.windows-implement]]
-version = "0.60.2"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
-[[exemptions.windows-interface]]
-version = "0.59.3"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
 [[exemptions.windows-link]]
 version = "0.2.1"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
-[[exemptions.windows-result]]
-version = "0.4.1"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
-[[exemptions.windows-strings]]
-version = "0.5.1"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
