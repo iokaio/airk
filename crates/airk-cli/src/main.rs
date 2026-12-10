@@ -198,7 +198,14 @@ fn run_cli() -> Result<()> {
         #[cfg(all(feature = "local-inference", feature = "bundled-model"))]
         {
             let mut report = airk_cli::bundled_assets::verify_model_smoke()?;
-            report["scorer"] = airk_service::scoring_qualification::verify_runtime(false)?;
+            let scorer = airk_service::scoring_qualification::verify_runtime(false)?;
+            report["scorer"] = serde_json::json!({
+                "model": scorer["model"],
+                "revision": scorer["revision"],
+                "catalog_sha256": scorer["catalog_sha256"],
+                "profile_sha256": scorer["profile_sha256"],
+                "logit": scorer["logit"],
+            });
             println!("{report}");
             return Ok(());
         }

@@ -1,19 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Consume the native-owned bundled model policy; never invent model pins."""
-from functools import cache
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import re
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = ROOT / "fixtures/models/model-policy.json"
 NATIVE_POLICY = json.loads(POLICY_PATH.read_bytes())
-if NATIVE_POLICY.get("schema") != "airk.minilm.native-policy/2":
+if NATIVE_POLICY.get("schema") != "airk.minilm.native-policy/3":
     raise ValueError("Native model policy capture is unsupported")
 REFERENCE = NATIVE_POLICY["catalog"]
-APPROVED = {profile["id"]: (profile["precision"], next(asset["bytes"] for asset in profile["assets"] if asset["name"] == "model.onnx"),
-                            profile["manifest"]["model_sha256"]) for profile in REFERENCE["profiles"]}
 
 
 def catalog():
@@ -36,33 +33,24 @@ def approved_profile(identifier):
     return profiles[0]
 
 
-@cache
-def _embedded_cpu_engine():
-    # The smoke records the authenticated static CPU runtime.
-    specification = importlib.util.spec_from_file_location(
-        "embedded_smoke_static_ort", ROOT / "scripts/provision-static-onnx-runtime.py")
-    static_ort = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(static_ort)
-    static_ort.validate_lock()
-    return "onnxruntime-cpu/" + static_ort.VERSION
-
-
 def approved_engine(identifier):
-    approved_profile(identifier)
-    return _embedded_cpu_engine()
+    return approved_profile(identifier)["runtime"].split("/", 1)[0]
 
 
 def verify_model_smoke(report):
-    profile = approved_profile(report.get("profile"))
-    if (type(report.get("schema")) is not int or report["schema"] != 1
-            or report.get("source") != "embedded"
-            or report.get("engine") != _embedded_cpu_engine()
-            or report.get("execution_providers") != ["CPUExecutionProvider"]
-            or type(report.get("dimensions")) is not int or report["dimensions"] != profile["manifest"]["dimensions"]
-            or report.get("repeat_equal") is not True
-            or any(not isinstance(report.get(field), str) or not re.fullmatch("[0-9a-f]{64}", report[field])
-                   for field in ("legacy_identity", "pipeline_digest"))):
-        raise ValueError("Approved embedded MiniLM pipeline receipt missing")
+    path = Path(__file__).with_name("split_receipts.py")
+    spec = importlib.util.spec_from_file_location("airk_split_receipts", path)
+    receipts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(receipts)
+    receipts.validate_model_smoke(report)
+    profile = approved_profile(report["profile"])
+    catalog_bytes = (ROOT / "scripts/workbench-scoring/gte-catalog.json").read_bytes()
+    scorer = json.loads(catalog_bytes)
+    if (report["engine"] + "/" + report["candle_version"] != profile["runtime"]
+            or report["weight_sha256"] != profile["manifest"]["model_sha256"]
+            or report["scorer"]["catalog_sha256"] != hashlib.sha256(catalog_bytes).hexdigest()
+            or report["scorer"]["model"] != scorer["model"] or report["scorer"]["revision"] != scorer["revision"]):
+        raise ValueError("Embedded smoke differs from the reviewed model catalogs")
     return report
 
 
@@ -70,8 +58,13 @@ def verify_embedded(report):
     expected = catalog()
     if report.get("schema") != 1 or report.get("fp32_included") is not False:
         raise ValueError("Helper did not verify its complete approved model inventory")
+    scorer = json.loads((ROOT / "scripts/workbench-scoring/gte-catalog.json").read_bytes())
+    expected_scorer = [{"name": row["path"], "bytes": row["bytes"], "sha256": row["sha256"]} for row in scorer["files"]]
+    if report.get("scorer_assets") != expected_scorer:
+        raise ValueError("Scorer inventory differs from the approved catalog")
     profiles = report.get("profiles", [])
-    if len(profiles) != len(APPROVED) or {p.get("id") for p in profiles} != set(APPROVED):
+    ids = {p["id"] for p in expected["profiles"]}
+    if len(profiles) != len(ids) or {p.get("id") for p in profiles} != ids:
         raise ValueError("Helper contains an unexpected model inventory")
     for profile in profiles:
         reference = next(p for p in expected["profiles"] if p["id"] == profile["id"])

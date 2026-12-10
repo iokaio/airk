@@ -27,7 +27,7 @@ clients = module("airk_load_clients", "check-service-clients.py")
 retrieval = module("airk_load_sessions", "check-retrieval-quality.py")
 http_fixture = module("airk_load_http", "http_fixture.py")
 processes = module("airk_load_processes", "owned-runtime-processes.py")
-int8_policy = module("airk_load_int8_policy", "int8-policy.py")
+model_policy = module("airk_load_model_policy", "model-policy.py")
 
 
 def error_observation(error):
@@ -277,7 +277,7 @@ def semantic_pipeline(runtime):
     smoke = json.loads((runtime / "airk-build.json").read_text()).get("embedded_model_smoke", {})
     pipeline = smoke.get("pipeline_digest")
     try:
-        int8_policy.verify_model_smoke(smoke)
+        model_policy.verify_model_smoke(smoke)
     except ValueError as error:
         raise AssertionError("Approved embedded MiniLM pipeline receipt missing") from error
     return pipeline

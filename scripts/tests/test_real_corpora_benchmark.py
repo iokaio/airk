@@ -751,12 +751,11 @@ for line in sys.stdin:
     def test_current_split_pair_uses_strict_receipt_owner_and_probes_both_images(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            fixture = Path(__file__).parents[2] / 'fixtures/split/receipts/build_receipt_2.json'
+            fixture = Path(__file__).parents[2] / 'fixtures/split/receipts/build_receipt_3.json'
             build = json.loads(fixture.read_bytes())['base']
             pair = build['runtime']
             pair.update(schema=4, version='1.8.207', os='windows', arch='x86_64')
             build['profile'] = 'release'
-            build['static_ort']['target'] = 'x86_64-pc-windows-msvc'
             for name, key in (('airksvc.exe','airk_sha256'), ('airk.exe','airkctl_sha256')):
                 image = root / name
                 image.write_bytes(('independent inert fixture ' + name).encode())

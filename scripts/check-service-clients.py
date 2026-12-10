@@ -623,7 +623,7 @@ def verify_inference_worker_result(result, version, identity, dimensions):
 
 
 def verify_model_smoke(report):
-    return runtime_builder().load_script("int8-policy").verify_model_smoke(report)
+    return runtime_builder().load_script("model-policy").verify_model_smoke(report)
 
 
 def inference_worker_clean_exit(fixture):

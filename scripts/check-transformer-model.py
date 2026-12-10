@@ -23,19 +23,16 @@ def embedded_custom_input(fixture, base):
     spec = importlib.util.spec_from_file_location("transformer_model_inputs", Path(__file__).with_name("provision-local-model.py"))
     provision = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(provision)
-    profiles = [profile for profile in provision.CATALOG["profiles"] if profile["manifest"] == manifest]
+    profiles = [(profile, rows) for model, profile, rows, pinned in provision.inventory()
+                if model == "minilm" and pinned == manifest]
     assert len(profiles) == 1, "Embedded selected model differs from the pinned input catalog"
-    profile = profiles[0]
-    source = Path(os.environ.get("AIRK_BUNDLED_MODEL_DIR", Path(__file__).resolve().parents[1] / "target/local-vector-model")) / profile["id"]
-    assert source.is_dir() and not source.is_symlink(), "Verified offline custom-test inputs are missing"
+    identifier, rows = profiles[0]
+    cache = Path(os.environ.get("AIRK_BUNDLED_MODEL_DIR", Path(__file__).resolve().parents[1] / "target/local-vector-model"))
+    source = cache / identifier
+    provision.verify(source, rows, manifest)
     destination = base / "custom-input"
-    destination.mkdir()
-    for asset in profile["assets"]:
-        path = source / asset["name"]
-        provision.verify(path, asset["bytes"], asset["sha256"])
-        shutil.copyfile(path, destination / asset["name"])
-        provision.verify(destination / asset["name"], asset["bytes"], asset["sha256"])
-    (destination / "model.json").write_text(json.dumps(manifest), encoding="utf-8")
+    shutil.copytree(source, destination)
+    provision.verify(destination, rows, manifest)
     return destination
 
 
@@ -119,7 +116,7 @@ def main():
                     installed = fixture.control / "model-files-1.4" / "sets" / identity
                     model_input = base / "custom-input"
                     model_input.mkdir()
-                    assert set(selected["assets"]) == {"model.json", "model.onnx", "tokenizer.json", "LICENSE"}
+                    assert set(selected["assets"]) == {"model.json", "model.fp16.safetensors", "tokenizer.json", "config.json", "LICENSE"}
                     for name, asset in selected["assets"].items():
                         source = installed / name
                         assert source.stat().st_size == asset["bytes"]
@@ -159,7 +156,7 @@ def main():
             manifest = json.loads((model_input / "model.json").read_bytes())
             manifest["max_tokens"] = 128
             (model_input / "model.json").write_text(json.dumps(manifest), encoding="utf-8")
-            # 1.6 deliberately accepts only the CPU-selected pinned INT8 profile.
+            # A custom input must match the pinned MiniLM preprocessing.
             # Refuse edited preprocessing before changing policy or publication;
             # never report success and silently substitute the default later.
             fixture.configure("transformer", {"operation": "install_model", "directory": str(model_input)}, expected="failed")

@@ -7,7 +7,7 @@ use std::{fs, process::Command};
 
 #[cfg(all(feature = "bundled-model", feature = "local-inference"))]
 #[test]
-fn model_smoke_reports_only_the_cpu_execution_provider() -> Result<()> {
+fn model_smoke_reports_both_embedded_cpu_models() -> Result<()> {
     let output = Command::new(env!("CARGO_BIN_EXE_airksvc"))
         .arg("--verify-model-smoke")
         .output()?;
@@ -17,9 +17,34 @@ fn model_smoke_reports_only_the_cpu_execution_provider() -> Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["schema"], 2);
+    assert_eq!(report["engine"], "candle-cpu");
+    assert_eq!(report["candle_version"], "0.11.1");
+    assert_eq!(report["dimensions"], 384);
+    assert_eq!(report["repeat_equal"], true);
     assert_eq!(
-        report["execution_providers"],
-        serde_json::json!(["CPUExecutionProvider"])
+        report["scorer"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([
+            "model",
+            "revision",
+            "catalog_sha256",
+            "profile_sha256",
+            "logit"
+        ]),
+    );
+    assert_eq!(
+        report["scorer"]["model"],
+        "Alibaba-NLP/gte-reranker-modernbert-base"
+    );
+    assert!(
+        report["scorer"]["logit"]
+            .as_f64()
+            .is_some_and(f64::is_finite)
     );
     Ok(())
 }
@@ -80,7 +105,9 @@ fn assert_no_extracted_default_assets(control: &std::path::Path) -> Result<()> {
         ensure!(
             !matches!(
                 entry.file_name().to_str(),
-                Some("model.json" | "model.onnx" | "vocabulary.json" | "tokenizer.json")
+                Some(
+                    "model.json" | "model.fp16.safetensors" | "vocabulary.json" | "tokenizer.json"
+                )
             ),
             "model asset was extracted into the ownership metadata directory"
         );

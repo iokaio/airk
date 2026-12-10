@@ -5,7 +5,6 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
-import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -21,59 +20,47 @@ def load(name):
     return module
 
 
-POLICY, CLIENTS, ORACLE = load('int8-policy'), load('check-service-clients'), load('qualify-local-model')
-NATIVE = json.loads((ROOT / 'fixtures/models/model-policy.json').read_bytes())['catalog']
-SMOKE_OBSERVATIONS = json.loads((ROOT / 'fixtures/models/native-smoke-observations.json').read_bytes())
-
-
-# Windows airksvc --verify-model-smoke, SHA-256 of the executable from f26af825d:
-# 999950cc70192a471fbcc60acdf1801b44f4baa92b6159cf95f0fd1027e87d07.
-CURRENT_SMOKE = {
-    'execution_providers': ['CPUExecutionProvider'],
-    'dimensions': 384, 'engine': 'onnxruntime-cpu/1.30.0',
-    'legacy_identity': '0191673c2073983f544cb136e5049f28a1759ed27d94b30a18fbec3c5856fe2b',
-    'pipeline_digest': 'f743d218623749f265f4cab713ea8a9e7ffc3cb308fa4e1f616b5fdf83d25ce4',
-    'profile': 'minilm-l6-v2-fp16-v1', 'repeat_equal': True, 'schema': 1, 'source': 'embedded',
-}
+POLICY, CLIENTS = load("model-policy"), load("check-service-clients")
+CURRENT_SMOKE = json.loads((ROOT / "fixtures/split/receipts/build_receipt_3.json").read_bytes())["base"]["embedded_model_smoke"]
+CURRENT_SMOKE["scorer"]["catalog_sha256"] = "11fda88493ae1529048e83772474879f99bdbe958d48e6c6ed1ac459e69123a7"
 
 
 class CurrentModelConsumers(unittest.TestCase):
-    def test_approved_fp16_profile_keeps_complete_cpu_smoke_and_future_fields(self):
-        report = {**CURRENT_SMOKE, 'future_observation': {'preserved': [1, 2, 3]}}
-        self.assertIs(POLICY.verify_model_smoke(report), report)
-        self.assertEqual(POLICY.approved_engine(report['profile']), 'onnxruntime-cpu/1.30.0')
+    def test_contract_fixture_is_bound_to_both_current_catalogs(self):
+        self.assertIs(POLICY.verify_model_smoke(CURRENT_SMOKE), CURRENT_SMOKE)
+        self.assertEqual(POLICY.approved_engine(CURRENT_SMOKE["profile"]), "candle-cpu")
 
-    def test_old_foreign_missing_or_malformed_smoke_never_substitutes_policy(self):
-        original = CURRENT_SMOKE
-        mutations = [('engine', 'onnxruntime-cpu/1.22.1'),  # historical engine is not current approval
-                     ('engine', 'onnxruntime-cpu/1.29.0'),
-                     ('engine', 'foreign-engine/1.30.0'),
-                     ('engine', 'onnxruntime/1.30.0/airk-minilm-fp16-shared'),
-                     ('engine', 'onnxruntime/1.30.0/airk-minilm-fp16-shared/1'),
-                     ('profile', 'minilm-l6-v2-u8-v1'), ('profile', 'foreign'),
-                     ('schema', True), ('dimensions', True), ('dimensions', 0),
-                     ('source', 'ambient'), ('repeat_equal', False),
-                     ('legacy_identity', None), ('pipeline_digest', 'bad')]
-        for field, value in mutations:
-            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                POLICY.verify_model_smoke({**original, field: value})
-        for field in original:
-            missing = {k: v for k, v in original.items() if k != field}
-            with self.subTest(missing=field), self.assertRaises(ValueError):
-                POLICY.verify_model_smoke(missing)
-
-    def test_smoke_consumers_require_the_exact_cpu_provider_roster(self):
-        builder = load('build-service-runtime')
-        missing = {key: value for key, value in CURRENT_SMOKE.items() if key != 'execution_providers'}
-        for roster in [None, [], ['CPUExecutionProvider', 'OtherExecutionProvider'],
-                       ['CPUExecutionProvider', 'CPUExecutionProvider'], ['OtherExecutionProvider']]:
-            candidate = missing if roster is None else {**missing, 'execution_providers': roster}
-            with self.subTest(roster=roster):
+    def test_failure_propagates_through_policy_and_the_packager(self):
+        builder = load("build-service-runtime")
+        mutations = {"engine": "foreign", "candle_version": "0.10.0", "dimensions": True,
+                     "schema": 1, "source": "ambient", "weight_sha256": "0" * 64,
+                     "profile": "unknown", "repeat_equal": False, "pipeline_digest": "bad"}
+        reports = [{**CURRENT_SMOKE, field: value} for field, value in mutations.items()]
+        reports.extend({k: v for k, v in CURRENT_SMOKE.items() if k != field} for field in CURRENT_SMOKE)
+        for field, value in {"model": "other", "revision": "0" * 40, "catalog_sha256": "0" * 64,
+                             "profile_sha256": "bad", "logit": True, "unexpected": None}.items():
+            report = copy.deepcopy(CURRENT_SMOKE)
+            report["scorer"][field] = value
+            reports.append(report)
+        for candidate in reports:
+            with self.subTest(candidate=candidate):
                 with self.assertRaises(ValueError):
                     POLICY.verify_model_smoke(candidate)
-                with patch.object(builder.subprocess, 'check_output', return_value=json.dumps(candidate)):
-                    with self.assertRaisesRegex(RuntimeError, 'smoke contract differs'):
-                        builder.verify_model_smoke(Path('owned'), 'linux', '1.9.0')
+                with patch.object(builder.subprocess, "check_output", return_value=json.dumps(candidate)):
+                    with self.assertRaisesRegex(RuntimeError, "smoke contract differs"):
+                        builder.verify_model_smoke(Path("owned"), "linux", "1.9.0")
+
+    def test_native_qualifier_checks_frozen_reference_before_running_both_cpu_cases(self):
+        qualifier = load("qualify-local-model")
+        with patch.object(qualifier.subprocess, "run") as execute:
+            qualifier.qualify(Path("cache"))
+        reference, verify_cache, forward = execute.call_args_list
+        self.assertIn("fixtures/inference-reference", reference.args[0])
+        self.assertIn("scripts/provision-local-model.py", verify_cache.args[0])
+        self.assertIn("minilm_fidelity_against_all_frozen_windows_vectors", forward.args[0][-1])
+        self.assertIn("bundled_minilm_is_normalized_bounded_and_batch_independent", forward.args[0][-1])
+        self.assertEqual(forward.kwargs["env"]["AIRK_BUNDLED_MODEL_DIR"], "cache")
+        self.assertTrue(all(call.kwargs["check"] for call in execute.call_args_list))
 
     def test_actual_client_consumer_uses_policy_without_changing_probe_or_timeout(self):
         binary = Mock()
@@ -90,50 +77,6 @@ class CurrentModelConsumers(unittest.TestCase):
         with self.assertRaises(AssertionError):
             CLIENTS.inference_worker_clean_exit(fixture)
         fixture.assert_alive.assert_not_called()
-
-    def test_oracle_identity_matches_actual_r2_native_smoke_literal_and_key_order(self):
-        # Retain this original test identity and actual historical R2 observation.
-        # Current admission and oracle/key-order comparison are separate below.
-        self.assertEqual(SMOKE_OBSERVATIONS['schema'], 'airk.retained-native-model-smoke-observations/1')
-        retained = SMOKE_OBSERVATIONS['historical_r2']
-        self.assertEqual(retained['build_receipt_sha256'], 'ed92c568dfc0b71a3093048005a077ab5b8b5349cb1406c7782c7a50fc903ba9')
-        self.assertEqual(retained['observation'], {
-            'dimensions': 384, 'engine': 'onnxruntime-cpu/1.30.0',
-            'legacy_identity': '3e97f788b02fb5a578dc106628ecc7e3791b576dd60ed334401018893f9d0784',
-            'pipeline_digest': '80aea601ebf0f8ec94d1df52bfb9a44df4bffbccc85dc4a22ec7522785efa065',
-            'profile': 'minilm-l6-v2-u8-v2', 'repeat_equal': True, 'schema': 1, 'source': 'embedded'})
-        with self.assertRaises(ValueError):
-            POLICY.approved_profile(retained['observation']['profile'])
-
-    def test_actual_r104_int8_smoke_remains_historical(self):
-        # Exact Rust output from the successful R104 matched-pair smoke, not
-        # Python-computed expectations or a historical profile relabeled current.
-        retained = SMOKE_OBSERVATIONS['current_r104']
-        self.assertEqual(retained['build_receipt_sha256'], 'c4f989d9e703fa44eeaff2b57588e93d4df4d8f4786fefd4e1ac764b741e4078')
-        self.assertEqual(retained['observation'], {
-            'dimensions': 384, 'engine': 'onnxruntime-cpu/1.30.0',
-            'legacy_identity': 'fdd2d44dffa5715eecdb78546870009abf78f1abac0ee5cca9a6f6b2fea8b64c',
-            'pipeline_digest': 'cb2166f2f648aa44cb4ee87f6b58b1e5c8007720d24fa4426234b65058e2b638',
-            'profile': 'minilm-l6-v2-u8-v3', 'repeat_equal': True, 'schema': 1, 'source': 'embedded'})
-        with self.assertRaises(ValueError):
-            POLICY.verify_model_smoke(retained['observation'])
-
-    def test_current_oracle_identity_matches_the_sealed_fp16_smoke_and_key_order(self):
-        catalog = POLICY.catalog()
-        profile = next(p for p in catalog['profiles'] if p['id'] == catalog['default_profile'])
-        manifest = profile['manifest']
-        self.assertEqual(profile['id'], CURRENT_SMOKE['profile'])
-        expected = CURRENT_SMOKE['legacy_identity']
-        self.assertEqual(ORACLE.expected_native_identity(profile['id'], manifest), expected)
-        reordered = dict(reversed(list(manifest.items())))
-        self.assertEqual(ORACLE.expected_native_identity(profile['id'], reordered), expected)
-        wrong = copy.deepcopy(manifest)
-        wrong['model_sha256'] = '00' * 32
-        with self.assertRaises(ValueError):
-            ORACLE.expected_native_identity(profile['id'], wrong)
-        with self.assertRaises(ValueError):
-            ORACLE.expected_native_identity('foreign', manifest)
-
 
 if __name__ == '__main__':
     unittest.main()

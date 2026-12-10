@@ -293,11 +293,9 @@ class ServiceClientTests(unittest.TestCase):
 
     def original_c7_pair(self, root, *, operating_system="windows"):
         runtime, metadata = self.split_pair(root, operating_system=operating_system)
-        retained = Path(__file__).parents[2] / "fixtures/split/receipts/build_receipt_2.json"
+        retained = Path(__file__).parents[2] / "fixtures/split/receipts/build_receipt_3.json"
         receipt = json.loads(retained.read_text(encoding="utf-8"))["base"]
         receipt["runtime"] = metadata
-        if operating_system == "macos":
-            receipt["static_ort"]["target"] = "x86_64-apple-darwin"
         receipt["admin_assets"]["inventory_sha256"] = metadata["admin_inventory_sha256"]
         (runtime / "airk-build.json").write_text(json.dumps(receipt), encoding="utf-8")
         manifest_path = runtime / "airk-install.json"
