@@ -1,23 +1,20 @@
 # Built-in Workbench scorer verification
 
-The packaged service embeds the five-file gte catalog. Run
-`airksvc --verify-workbench-scoring-runtime` from either signed layout.
-The service resolves the model beside its executable directory on Windows
-and Linux, and under Contents/Resources in the macOS bundle. It checks
-each file's exact length and SHA-256 fingerprint.
+Run `airksvc --verify-workbench-scoring-runtime` on the private service image.
+The command authenticates its embedded model and checks the token IDs and
+raw logit for frozen row zero. The JSON identifies the model, revision,
+catalog, scoring profile, engine, observed logit, reference and peak RSS.
 
-The command evaluates one frozen query and passage through the production
-INT8 tokenizer and CPU session. Its JSON includes the catalog identity,
-route, observed and expected logits, tolerance result, and peak resident
-bytes. A missing file, invalid fingerprint, numerical mismatch, memory
-overrun or elapsed deadline causes a nonzero exit code.
+Add `--timing` to measure one eight-pair request and grade all 30 rows.
+The receipt identifies zero-based panel rows and groups, reports each raw
+logit and public score, the largest errors with their row IDs, and every
+three-way order mismatch. A failed gate exits with an error. The per-row
+limits are 0.02 against the publisher logit, 0.005 against the publisher
+sigmoid and 0.000001 against the sigmoid of the observed logit. The
+platform-specific legacy bound equals its reference difference plus 0.02,
+capped at 1.217 on Windows and 1.431 on Darwin arm64. [Frozen panel](../../../../fixtures/inference-reference/)
 
-`--verify-workbench-scoring-threads` is a diagnostic. It times eight-pair
-requests under the thread policies named with `--policies` (for example
-`1x4,2x2`, sessions by threads) and checks every session against the INT8
-witness. It never gates packaging.
-
-The feature-enabled native model lane covers the complete panel of tokens,
-masks, independent INT8 logits, FP32 rankings and cold and warm deadlines.
-[Catalog pins](../../../../scripts/workbench-scoring/gte-catalog.json) ·
-[Scorer tests and custody](../service_runtime/workbench_scoring/README.md)
+Enable `gte-model-tests` for native scorer and tokenizer tests. Set
+`AIRK_BUNDLED_MODEL_DIR` to the cache containing both converted models and
+`AIRK_TEST_GTE_PAYLOAD` to its `gte-reranker-modernbert-base` directory.
+[Scorer ownership and admission](../service_runtime/workbench_scoring/README.md)

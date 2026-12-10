@@ -622,6 +622,14 @@ mod tests {
 
     #[test]
     fn scored_prefix_preserves_native_ties_and_rank_positions() {
+        let zeros = order(vec![-0.0, 0.0]);
+        assert_eq!(
+            zeros
+                .iter()
+                .map(|row| (row.ordinary_rank, row.score))
+                .collect::<Vec<_>>(),
+            [(1, 0.5), (2, 0.5)]
+        );
         let result = order(vec![-1.0, 1.0, 1.0]);
         assert_eq!(
             result
