@@ -1410,10 +1410,11 @@ fn manifest_metadata(root: &Path, approved: &str) -> Result<(Vec<u8>, InstallMan
                             | "airk-index.exe"
                             | "airk-source"
                             | "airk-source.exe"
-                            | "onnxruntime.dll"
-                            | "libonnxruntime.so"
-                            | "libonnxruntime.dylib"
                     )
+                ))
+                && !manifest.files.keys().any(|name| matches!(
+                    Path::new(name).extension().and_then(|ext| ext.to_str()),
+                    Some("dll" | "so" | "dylib")
                 )),
             "single executable payload contains a legacy runtime process or dynamic inference library"
         );

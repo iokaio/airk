@@ -1436,8 +1436,8 @@ async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
         return interrupted_wrapper(Path::new(&root));
     }
-    let old_notice = "notices/dependencies/static-onnx-runtime/abseil_cpp/LICENSE-old.txt";
-    let shared_notice = "notices/dependencies/static-onnx-runtime/onnxruntime/LICENSE.txt";
+    let old_notice = "notices/dependencies/previous-runtime/support/LICENSE-old.txt";
+    let shared_notice = "notices/dependencies/previous-runtime/core/LICENSE.txt";
     let journey = Journey::new(
         "1.8.216",
         OperationKind::Upgrade,
@@ -1499,7 +1499,7 @@ async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()
 
 #[tokio::test]
 async fn in_place_upgrade_refuses_unlisted_notice_at_candidate_destination() -> Result<()> {
-    let relative = "notices/dependencies/static-onnx-runtime/abseil_cpp/LICENSE-new.txt";
+    let relative = "notices/dependencies/previous-runtime/support/LICENSE-new.txt";
     let notice = b"candidate notice";
     let journey = Journey::new(
         "1.8.216",
@@ -1528,7 +1528,7 @@ async fn in_place_upgrade_refuses_unlisted_notice_at_candidate_destination() -> 
 
 #[tokio::test]
 async fn upgrade_chain_reuses_the_predecessors_retired_notice_path() -> Result<()> {
-    const CPU_NOTICE: &str = "notices/dependencies/static-onnx-runtime/abseil_cpp/LICENSE.txt";
+    const CPU_NOTICE: &str = "notices/dependencies/previous-runtime/support/LICENSE.txt";
     const INTERMEDIATE_NOTICE: &str = "notices/dependencies/intermediate/LICENSE.txt";
     let mut journey = Journey::new_with_version(
         "1.8.220",

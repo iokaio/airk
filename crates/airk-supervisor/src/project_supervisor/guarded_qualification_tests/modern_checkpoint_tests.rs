@@ -123,10 +123,10 @@ pub(super) fn verify_modern_fixture_inputs(
                         | "airk-index.exe"
                         | "airk-source"
                         | "airk-source.exe"
-                        | "onnxruntime.dll"
-                        | "libonnxruntime.so"
-                        | "libonnxruntime.dylib"
                 )
+            ) && !matches!(
+                Path::new(name).extension().and_then(|value| value.to_str()),
+                Some("dll" | "so" | "dylib")
             ),
             "modern fixture contains legacy process or dynamic inference image"
         );

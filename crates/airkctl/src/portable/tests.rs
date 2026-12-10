@@ -183,18 +183,14 @@ fn portable_full_candidate_proof_refuses_foreign_files_and_changed_images_before
             team_id: "5PX7D99PXA".into(),
         },
     };
-    let model = if cfg!(target_os = "macos") {
-        "runtime/AIRK.app/Contents/Resources/models/workbench-scoring/gte-fixture/model_int8.onnx"
-    } else {
-        "models/workbench-scoring/gte-fixture/model_int8.onnx"
-    };
-    let model_path = program.join(model);
-    std::fs::create_dir_all(model_path.parent().unwrap()).unwrap();
-    std::fs::write(&model_path, b"fixture model").unwrap();
+    let model = "runtime/notices/gte-reranker-modernbert-base/NOTICE.md";
+    let notice_path = program.join(model);
+    std::fs::create_dir_all(notice_path.parent().unwrap()).unwrap();
+    std::fs::write(&notice_path, b"model license").unwrap();
     let inventory = serde_json::json!({"schema":"airk-service-payload/1","version":env!("CARGO_PKG_VERSION"),"channel":"stable","target":target,
         "executables":{"airk":service,"airkctl":cli},"admin_assets":record.admin_assets,"signing":signing,
         "files":{(service):{"sha256":digest(b"service"),"bytes":7},(cli):{"sha256":digest(b"client"),"bytes":6},
-            (model):{"sha256":digest(b"fixture model"),"bytes":13},
+            (model):{"sha256":digest(b"model license"),"bytes":13},
             "runtime/airk-runtime.json":{"sha256":digest(&metadata_bytes),"bytes":metadata_bytes.len()}}});
     let inventory_path = program.join(INVENTORY_FILE);
     std::fs::write(&inventory_path, serde_json::to_vec(&inventory).unwrap()).unwrap();
@@ -206,12 +202,12 @@ fn portable_full_candidate_proof_refuses_foreign_files_and_changed_images_before
     };
     preflight_with(&program, &program.join(cli), &[], &inventory_path, verify).unwrap();
     assert_eq!(calls.get(), 1);
-    std::fs::write(&model_path, b"altered model").unwrap();
+    std::fs::write(&notice_path, b"edited notice").unwrap();
     let mismatch =
         preflight_with(&program, &program.join(cli), &[], &inventory_path, verify).unwrap_err();
     assert!(mismatch.to_string().contains(model));
     assert_eq!(calls.get(), 1);
-    std::fs::write(&model_path, b"fixture model").unwrap();
+    std::fs::write(&notice_path, b"model license").unwrap();
     std::fs::write(program.join("foreign"), b"preserve").unwrap();
     assert!(preflight_with(&program, &program.join(cli), &[], &inventory_path, verify).is_err());
     assert_eq!(calls.get(), 1);
