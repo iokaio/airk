@@ -1136,8 +1136,23 @@ impl AirkServer {
         )
     )]
     async fn status(&self, Parameters(args): Parameters<StatusArgs>) -> CallToolResult {
+        let observer = self
+            .read_attempt
+            .as_ref()
+            .and_then(|context| context.status_observer());
+        if let Some(observe) = &observer {
+            observe("status_tool_entered");
+        }
         self.execute_response_policy(UsageOperation::Status,args.response,false,move|kernel|{
-            let mut status = kernel.status_summary().or_else(|error| {
+            let mark = |phase| {
+                if let Some(observe) = &observer {
+                    observe(phase);
+                }
+            };
+            mark("status_summary_started");
+            let summary = kernel.status_summary_with_phases(mark);
+            mark("status_summary_finished");
+            let mut status = summary.or_else(|error| {
                 if error.downcast_ref::<airk_core::scoped_reads::ScopeReadRefused>().is_some()
                     || error.is::<airk_kernel::SourcePolicyReadUnavailable>() {
                     return Err(error);

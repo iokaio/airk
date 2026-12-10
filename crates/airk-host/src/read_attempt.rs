@@ -270,6 +270,39 @@ mod lexical_repair_tests {
     }
 
     #[test]
+    fn status_phases_are_correlated_to_one_exact_member_exchange() -> Result<()> {
+        use anyhow::Context as _;
+
+        let owner = consumer();
+        let channel = member::RedeemedChannel::from_token(Sha256Digest::from_bytes([84; 32]));
+        let context = ReadAttemptContext::for_transport(Default::default());
+        let wire = encode(&context, Incarnation::from_bytes([24; 16]))?;
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let offer = member::offer_status(
+            wire,
+            channel,
+            owner.worker,
+            owner.scope,
+            Arc::new(move |phase| {
+                let _ = send.try_send(phase);
+            }),
+        )
+        .context("private status offer")?;
+        let different = ReadAttemptBudget {
+            request_id: Incarnation::from_bytes([25; 16]),
+            ..wire
+        };
+        assert!(member::status_observer(different, channel, owner.worker, owner.scope).is_none());
+        let record = member::status_observer(wire, channel, owner.worker, owner.scope)
+            .context("worker could not find the status observer")?;
+        record("worker_status_admitted");
+        assert_eq!(receive.try_recv()?, "worker_status_admitted");
+        drop(offer);
+        assert!(member::status_observer(wire, channel, owner.worker, owner.scope).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn member_capture_only_returns_metadata_from_the_accepted_live_submission() -> Result<()> {
         use airk_mcp::read_attempt::MemberReadCapture;
         let expected = consumer();

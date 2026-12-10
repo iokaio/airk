@@ -16,8 +16,11 @@ apply at their respective boundaries. [Decision 89](../../../../docs/campaigns/w
 
 A failed combined status observation can retain bounded phase timestamps in
 the owner-private diagnostic ring. The timeline covers snapshot queueing and
-execution, each member's channel wait, grant, attachment and query, and the
-final delivery check. It uses the original observation cutoff and keeps
+execution, each member's channel wait, grant and attachment, the request
+and reply flushes, worker broker admission, and the status handler's
+source-policy, publication reader, and rebuild observations. In-process
+worker phases match the exact private channel, scoped authority and read
+attempt. The trace uses the original observation cutoff and keeps
 phase details outside the reply. After the full HTTP or native reply flushes,
 the transport submits the trace to the bounded diagnostic writer without
 waiting. A full or unavailable queue drops the trace.

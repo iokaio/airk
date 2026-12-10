@@ -179,6 +179,24 @@ fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
     }
 }
 
+enum WorkTurn {
+    Run(airk_core::service_resources::WorkAllowance),
+    ArmLexicalAudit,
+    Closed,
+}
+
+async fn next_work_turn(
+    receiver: &mut mpsc::Receiver<airk_core::service_resources::WorkAllowance>,
+    lexical_audit: &Notify,
+) -> WorkTurn {
+    tokio::select! {
+        biased;
+        work = receiver.recv() => work.map_or(WorkTurn::Closed, WorkTurn::Run),
+        _ = lexical_audit.notified() => WorkTurn::ArmLexicalAudit,
+        _ = tokio::time::sleep(Duration::from_millis(200)) => WorkTurn::ArmLexicalAudit,
+    }
+}
+
 fn verify_turn_bytes(blocked_large: bool, working_memory_bytes: u64) -> u64 {
     // Existing native work grants reserve at least 768 MiB. An indivisible
     // component may use the existing 512-MiB audit ceiling only after refusal
@@ -366,6 +384,17 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
             else {
                 return Ok(());
             };
+            let status = request.read_attempt.zip(grant.scope)
+                .filter(|_| request.native.is_none() && airk_core::tool_names::operation(&request.tool) == "status")
+                .and_then(|(wire, scope)| airk_host::read_attempt::member::status_observer(
+                    wire, member_channel, state.identity, scope
+                ));
+            let mark = |phase| {
+                if let Some(status) = &status {
+                    status(phase);
+                }
+            };
+            mark("worker_status_frame_received");
             ensure!(
                 !state.closing.load(Ordering::Acquire)
                     && !state.quarantined()
@@ -400,6 +429,7 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
             let admission_deadline = (received + Duration::from_secs(2))
                 .min(tokio::time::Instant::from_std(authorized_until))
                 .min(read_context.as_ref().map_or(query_deadline, |context| tokio::time::Instant::from_std(context.deadline())));
+            mark("worker_status_admission_started");
             let Some(admission) = state.admission.while_open(&mut stream, admission_deadline, || {
                 use airk_core::service::AdmissionError;
                 if state.closing.load(Ordering::Acquire) || state.quarantined() {
@@ -430,8 +460,12 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 Err(airk_core::service::AdmissionError::Expired)
             } else { admission };
             let request_id = match admission {
-                Ok(request) => request,
+                Ok(request) => {
+                    mark("worker_status_admitted");
+                    request
+                }
                 Err(error) => {
+                    mark("worker_status_admission_refused");
                     let mut reply = admission_rejection_observed(error, &response_kernel)?;
                     reply.status_receipt = tools.status_receipt();
                     deliver(&mut stream, &reply, &state, grant.scope, purpose, MAX_FRAME_BYTES).await?;
@@ -439,7 +473,10 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     continue;
                 }
             };
-            let read_context = read_context.map(|context| {
+            let read_context = read_context.map(|mut context| {
+                if let Some(observer) = &status {
+                    context = context.with_status_observer(observer.clone());
+                }
                 if state.execution.is_some()
                     && purpose == SessionPurpose::Evidence
                     && request.native.is_none()
@@ -483,10 +520,12 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                             tools.set_runtime((state.hooks.runtime_bundle)(&state.control, state.identity, request.frontend).await);
                             tools.set_work((state.hooks.runtime_work)(&state.control, state.identity).await);
                         }
+                        mark("worker_status_handler_started");
                         let result = match &read_context {
                             Some(context) => tools.call_with_read_context(request.tool, request.arguments, context.clone()).await?,
                             None => tools.call(request.tool, request.arguments).await?,
                         };
+                        mark("worker_status_handler_finished");
                         Ok(serde_json::to_value(result)?)
                     },
                 }
@@ -521,7 +560,9 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     request_id: budget.request_id, identity: state.identity, scope: protocol::reply_scope(grant.scope),
                 });
             let reply = protocol::QueryResult { read_admission, result: value, status_receipt: tools.status_receipt(), rebind: false };
+            mark("worker_status_reply_started");
             let result = deliver(&mut stream, &reply, &state, grant.scope, purpose, reply_frame).await;
+            mark(if result.is_ok() { "worker_status_reply_flushed" } else { "worker_status_reply_failed" });
             state
                 .broker
                 .lock()
@@ -1054,6 +1095,9 @@ pub(crate) async fn serve(
     let busy = Arc::new(AtomicBool::new(false));
     let maintenance_waiting = Arc::new(AtomicBool::new(false));
     let job_storage = storage.clone();
+    let lexical_audit = Arc::new(Notify::new());
+    let wake = lexical_audit.clone();
+    let kernel = kernel.with_lexical_audit_wake(move || wake.notify_one());
     let state = Arc::new(State {
         control: init.runtime.clone(),
         identity,
@@ -1098,8 +1142,8 @@ pub(crate) async fn serve(
     let job_activity = activity.clone();
     let job_busy = busy.clone();
     let job_lease = lease.clone();
-    let (work_sender, work_receiver) =
-        std::sync::mpsc::sync_channel::<airk_core::service_resources::WorkAllowance>(1);
+    let (work_sender, mut work_receiver) = mpsc::channel(1);
+    let work_runtime = tokio::runtime::Handle::current();
     let work_status = Arc::new(Mutex::new(WorkState {
         integrity_observation_failure: initial_integrity_failure.clone(),
         ..Default::default()
@@ -1109,14 +1153,15 @@ pub(crate) async fn serve(
     let jobs = tokio::task::spawn_blocking(move || -> Result<ServiceRegistry> {
         let mut last_integrity_failure = initial_integrity_failure;
         while !job_closing.load(Ordering::Acquire) {
-            let allowance = match work_receiver.recv_timeout(Duration::from_millis(200)) {
-                Ok(allowance) => allowance,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    let _ = kernel.arm_pending_lexical_audit(&mut registry, &job_lease);
-                    continue;
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            };
+            let allowance =
+                match work_runtime.block_on(next_work_turn(&mut work_receiver, &lexical_audit)) {
+                    WorkTurn::Run(allowance) => allowance,
+                    WorkTurn::ArmLexicalAudit => {
+                        let _ = kernel.arm_pending_lexical_audit(&mut registry, &job_lease);
+                        continue;
+                    }
+                    WorkTurn::Closed => break,
+                };
             // Unregister can commit between supervisor observation and dispatch.
             // Never claim inactive cleanup with a query/index owner.
             registry.get(identity.project)?;
@@ -2072,6 +2117,23 @@ mod source_configuration;
 
 #[cfg(test)]
 mod admission_tests {
+    #[tokio::test]
+    async fn lexical_nomination_wakes_the_idle_registry_owner_immediately() {
+        use std::future::Future as _;
+        use std::task::{Context, Poll, Waker};
+
+        let (_sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let wake = tokio::sync::Notify::new();
+        let mut work = std::pin::pin!(super::next_work_turn(&mut receiver, &wake));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(work.as_mut().poll(&mut cx).is_pending());
+        wake.notify_one();
+        assert!(matches!(
+            work.as_mut().poll(&mut cx),
+            Poll::Ready(super::WorkTurn::ArmLexicalAudit)
+        ));
+    }
+
     #[tokio::test]
     async fn delivery_rechecks_fence_after_backpressure_before_any_reply_byte() -> anyhow::Result<()>
     {

@@ -72,6 +72,15 @@ impl Kernel {
     /// A readiness check reads the published scalar metadata, never imported fact
     /// payloads, model files, source files, or the vector graph itself.
     pub fn status_summary(&self) -> Result<serde_json::Value> {
+        self.status_summary_with_phases(|_| {})
+    }
+
+    /// The internal member owner can observe phases without adding wire data.
+    pub fn status_summary_with_phases(
+        &self,
+        mark: impl Fn(&'static str),
+    ) -> Result<serde_json::Value> {
+        mark("status_source_policy_started");
         self.require_source_policy_scope()?;
         let source_policy = self.source_policy_observation()?;
         if self.source_policy_for_work().is_err() {
@@ -79,11 +88,14 @@ impl Kernel {
                 serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"needs_attention","index_state":"unavailable","collection":self.collection,"generation":null,"publication":null,"files":null,"chunks":null,"indexed_vectors":null,"source_policy":source_policy,"freshness":{"state":"blocked","live_source_verified":false},"discovery_readiness":{"state":"unknown"},"semantic_readiness":{"state":"unknown"},"error":crate::SourcePolicyReadUnavailable.receipt()["error"]}),
             );
         }
+        mark("status_publication_reader_started");
         let read = self.current_reader()?;
+        mark("status_publication_reader_finished");
         self.require_index_metadata(&read)?;
         let state = read
             .collection_state()?
             .context("current collection configuration missing")?;
+        mark("status_collection_metadata_finished");
         let policy = super::enrichment::read_policy(&read, &self.store)?;
         let mut semantic =
             super::enrichment::readiness_with_state(&read, &self.store, &state, policy)?;
@@ -140,7 +152,10 @@ impl Kernel {
             result["semantic_readiness"] = serde_json::to_value(&semantic)?;
             result["legacy_adoption"] = legacy.observation;
         }
-        self.attach_rebuild_observation(result)
+        mark("status_rebuild_observation_started");
+        let result = self.attach_rebuild_observation(result);
+        mark("status_rebuild_observation_finished");
+        result
     }
 
     pub fn maintain_current(&self) -> Result<airk_store::current::maintenance::ReclamationReport> {

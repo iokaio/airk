@@ -15,6 +15,7 @@ pub use lexical_repair::LexicalRepairOrigin;
 pub use member::MemberReadCapture;
 
 const SELECTION_WAIT: Duration = Duration::from_millis(50);
+pub type StatusPhaseObserver = Arc<dyn Fn(&'static str) + Send + Sync>;
 pub type WorkerReapObserver =
     Arc<dyn Fn(airk_core::service::WorkerIdentity) -> anyhow::Result<bool> + Send + Sync>;
 pub type WorkerSettlementRequester =
@@ -94,6 +95,7 @@ pub struct ReadAttemptContext {
     native_unsettled: Arc<AtomicBool>,
     read_ceiling: Duration,
     member_capture: Option<Arc<MemberReadCapture>>,
+    status_observer: Option<StatusPhaseObserver>,
     standalone_lexical_repair: Option<Arc<lexical_repair::StandaloneLexicalRepair>>,
     lexical_repair_selection: Option<(
         airk_core::scoped_reads::SelectionScopeRef,
@@ -126,6 +128,7 @@ impl ReadAttemptContext {
             native_unsettled: Arc::new(AtomicBool::new(false)),
             read_ceiling: airk_core::read_attempt::MAX_READ_BUDGET,
             member_capture: None,
+            status_observer: None,
             standalone_lexical_repair: None,
             lexical_repair_selection: None,
             claimed_lexical_repair: None,
@@ -177,6 +180,15 @@ impl ReadAttemptContext {
         if let Some(enqueue) = pending {
             enqueue();
         }
+    }
+
+    pub fn with_status_observer(mut self, observer: StatusPhaseObserver) -> Self {
+        self.status_observer = Some(observer);
+        self
+    }
+
+    pub(crate) fn status_observer(&self) -> Option<StatusPhaseObserver> {
+        self.status_observer.clone()
     }
 
     pub fn with_member_capture(mut self, capture: Arc<MemberReadCapture>) -> Self {

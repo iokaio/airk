@@ -1481,7 +1481,7 @@ fn window_repair_case(case: WindowRepairCase) -> anyhow::Result<()> {
     };
     let wait_for_verify = |mut cursor: EventCursor,
                            old: CurrentToken|
-     -> anyhow::Result<CurrentToken> {
+     -> anyhow::Result<(CurrentToken, airk_core::service::JobRecord)> {
         let deadline = Instant::now() + Duration::from_secs(90);
         let mut pending = None;
         loop {
@@ -1508,7 +1508,7 @@ fn window_repair_case(case: WindowRepairCase) -> anyhow::Result<()> {
                         assert_eq!(successor.sequence, old.sequence + 1);
                         let Some(JobOutcome::Succeeded {
                             revision: Some(revision),
-                        }) = job.outcome
+                        }) = &job.outcome
                         else {
                             anyhow::bail!("Verify completion did not retain a revision");
                         };
@@ -1521,7 +1521,7 @@ fn window_repair_case(case: WindowRepairCase) -> anyhow::Result<()> {
                         )?;
                         assert_eq!(fts_count(&connection, TARGET)?, 1);
                         assert_eq!(fts_count(&connection, CONTROL)?, 1);
-                        return Ok(successor);
+                        return Ok((successor, job));
                     }
                     _ => {}
                 }
@@ -1610,7 +1610,7 @@ fn window_repair_case(case: WindowRepairCase) -> anyhow::Result<()> {
     let (deferred, scope) = search("repairneedle", TARGET)?;
     assert_revision(&deferred, initial);
     assert!(deferred.hits.is_empty());
-    let warm = wait_for_verify(first_cursor, initial)?;
+    let (warm, _) = wait_for_verify(first_cursor, initial)?;
     let (sample, sample_scope) = search("repairneedle", TARGET)?;
     assert_eq!(sample_scope, scope);
     assert_revision(&sample, warm);
@@ -1626,15 +1626,21 @@ fn window_repair_case(case: WindowRepairCase) -> anyhow::Result<()> {
             let pinned = store.plain_read()?;
             assert_eq!(pinned.token(), warm);
             // This is the only request between fault injection and the verified reply.
+            let started = Instant::now();
             let (first_reply, actual_scope) = search("repairneedle", TARGET)?;
-            assert_eq!(actual_scope, scope);
+            let response_elapsed = started.elapsed();
             let physical = store.plain_read()?.token();
+            assert_eq!(pinned.token(), warm);
+            drop(pinned);
+            let verify = wait_for_verify(final_cursor, warm);
+            eprintln!(
+                "first FTS Search returned in {response_elapsed:?}: {first_reply:?}; warm={warm:?}; physical={physical:?}; second Verify={verify:#?}"
+            );
+            assert_eq!(actual_scope, scope);
             assert_eq!(physical.sequence, warm.sequence + 1);
             assert_revision(&first_reply, physical);
             assert_hit(&first_reply, TARGET, TARGET_TEXT);
-            assert_eq!(pinned.token(), warm);
-            drop(pinned);
-            assert_eq!(wait_for_verify(final_cursor, warm)?, physical);
+            assert_eq!(verify?.0, physical);
             physical
         }
         WindowRepairCase::Paused | WindowRepairCase::Concurrent => {
@@ -1710,7 +1716,7 @@ fn window_repair_case(case: WindowRepairCase) -> anyhow::Result<()> {
             assert_eq!(fts_count(&damaged, CONTROL)?, 1);
             drop(damaged);
             pause(false)?;
-            let repaired = wait_for_verify(final_cursor.clone(), warm)?;
+            let (repaired, _) = wait_for_verify(final_cursor.clone(), warm)?;
             assert_eq!(pinned.token(), warm);
             drop(pinned);
             quiesce()?;
@@ -1755,7 +1761,7 @@ fn window_repair_case(case: WindowRepairCase) -> anyhow::Result<()> {
                 let (reply, actual_scope) = result?;
                 assert_eq!(actual_scope, scope);
                 let old = publication;
-                publication = wait_for_verify(cursor, old)?;
+                publication = wait_for_verify(cursor, old)?.0;
                 let repaired_on_call = !reply.hits.is_empty();
                 if repaired_on_call {
                     assert_revision(&reply, publication);

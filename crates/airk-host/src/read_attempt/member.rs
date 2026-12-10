@@ -143,3 +143,67 @@ pub fn claim(
     offer.claimed.store(true, Ordering::Release);
     Some(offer.capture.clone())
 }
+
+/// Best-effort status observation for one in-process member exchange. The
+/// attachment, scope and complete attempt must match. No wire fields or
+/// execution authority are carried in this slot.
+pub use airk_mcp::read_attempt::StatusPhaseObserver;
+
+struct StatusSubmission {
+    channel: RedeemedChannel,
+    wire: ReadAttemptBudget,
+    worker: WorkerIdentity,
+    scope: ScopedReadRef,
+    observe: StatusPhaseObserver,
+}
+
+static STATUS_OFFERS: Mutex<BTreeMap<RedeemedChannel, Weak<StatusSubmission>>> =
+    Mutex::new(BTreeMap::new());
+
+pub struct StatusOffer(Arc<StatusSubmission>);
+
+impl Drop for StatusOffer {
+    fn drop(&mut self) {
+        if let Ok(mut offers) = STATUS_OFFERS.try_lock()
+            && offers
+                .get(&self.0.channel)
+                .is_some_and(|offer| offer.as_ptr() == Arc::as_ptr(&self.0))
+        {
+            offers.remove(&self.0.channel);
+        }
+    }
+}
+
+pub fn offer_status(
+    wire: ReadAttemptBudget,
+    channel: RedeemedChannel,
+    worker: WorkerIdentity,
+    scope: ScopedReadRef,
+    observe: StatusPhaseObserver,
+) -> Option<StatusOffer> {
+    let mut offers = STATUS_OFFERS.try_lock().ok()?;
+    offers.retain(|_, entry| entry.strong_count() > 0);
+    if offers.len() >= 256 || offers.contains_key(&channel) {
+        return None;
+    }
+    let submission = Arc::new(StatusSubmission {
+        channel,
+        wire,
+        worker,
+        scope,
+        observe,
+    });
+    offers.insert(channel, Arc::downgrade(&submission));
+    Some(StatusOffer(submission))
+}
+
+pub fn status_observer(
+    wire: ReadAttemptBudget,
+    channel: RedeemedChannel,
+    worker: WorkerIdentity,
+    scope: ScopedReadRef,
+) -> Option<StatusPhaseObserver> {
+    let offer = STATUS_OFFERS.try_lock().ok()?.get(&channel)?.upgrade()?;
+    (offer.worker == worker && offer.scope == scope && same_attempt(offer.wire, wire))
+        .then(|| offer.observe.clone())
+}

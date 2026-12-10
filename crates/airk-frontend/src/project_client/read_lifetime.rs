@@ -9,10 +9,17 @@ pub(super) async fn submit<S>(
     identity: airk_core::service::WorkerIdentity,
     scope: Option<airk_core::service::ScopedReadRef>,
     context: airk_mcp::read_attempt::ReadAttemptContext,
+    status: Option<airk_host::read_attempt::member::StatusPhaseObserver>,
 ) -> (Result<protocol::QueryResult>, Option<S>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let mark = |phase| {
+        if let Some(status) = &status {
+            status(phase);
+        }
+    };
+    mark("member_ipc_submit_started");
     // Serialization errors are provably before the first transport write.
     let mut frame = Vec::new();
     if let Err(error) = crate::service_ipc::write_frame(&mut frame, &query) {
@@ -42,6 +49,7 @@ where
     let response = match submitted {
         Err(error) => Err(error),
         Ok(()) => {
+            mark("member_ipc_request_flushed");
             // The complete frame may already be executing. A caller deadline or
             // canceled HTTP wait suppresses delivery, never the accepted owner.
             // The worker's existing hard-reap budget is the tool's ceiling (125 s,
@@ -76,8 +84,12 @@ where
         }
     };
     match response {
-        Ok(response) => (Ok(response), Some(stream)),
+        Ok(response) => {
+            mark("member_ipc_reply_read");
+            (Ok(response), Some(stream))
+        }
         Err(error) => {
+            mark("member_ipc_exchange_failed");
             // Drop BOTH directions before observing reap. Never resume a frame
             // after partial write/read or treat EOF/elapsed time as settlement.
             drop(stream);

@@ -64,6 +64,17 @@ impl CombinedStatusTiming {
         CURRENT.scope(self.0.clone(), observation).await
     }
 
+    pub(crate) fn member_observer(
+        self,
+        index: IndexId,
+    ) -> airk_host::read_attempt::member::StatusPhaseObserver {
+        Arc::new(move |phase| {
+            if let Ok(mut trace) = self.0.try_lock() {
+                trace.mark(phase, Some(index), None);
+            }
+        })
+    }
+
     pub(crate) fn finish_observation(&self) {
         if let Ok(mut trace) = self.0.try_lock() {
             trace.mark("frontend_observation_finished", None, None);

@@ -301,9 +301,13 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         .checked_add(1)
         .context("repair request clock overflow")?;
     assert!(registry.due_automatic_audits(request_time, 8)?.is_empty());
+    let (wake, nomination) = std::sync::mpsc::sync_channel(1);
     let selected = kernel
         .refresh_service_snapshot()?
-        .with_lexical_nomination_checkpoint(|| Ok(()));
+        .with_lexical_nomination_checkpoint(|| Ok(()))
+        .with_lexical_audit_wake(move || {
+            let _ = wake.try_send(());
+        });
     let query = |text: &str| SearchQuery {
         text: text.into(),
         path_prefix: Some(TARGET.into()),
@@ -319,6 +323,10 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         )
     };
     assert!(exact(&selected, "unmatchedneedle")?.hits.is_empty());
+    assert_eq!(
+        nomination.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    );
     assert!(
         kernel
             .lexical_audit
@@ -350,6 +358,9 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
         assert!(!reply.truncated && reply.hits.is_empty());
     }
     assert!(registry.due_automatic_audits(request_time, 8)?.is_empty());
+    nomination
+        .try_recv()
+        .context("exact lexical miss did not wake the Verify owner")?;
     kernel.arm_pending_lexical_audit_at(&mut registry, &lease, Some(request_time))?;
     let due = registry.due_automatic_audits(request_time, 8)?;
     let [(request_project, request_revision)] = due.as_slice() else {

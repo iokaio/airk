@@ -266,6 +266,13 @@ impl Kernel {
         self
     }
 
+    /// Wake the existing registry-owning Verify lane after a Search nomination.
+    /// The callback signals work only. It must never perform registry I/O.
+    pub fn with_lexical_audit_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        self.lexical_audit_wake = Some(std::sync::Arc::new(wake));
+        self
+    }
+
     /// Observed repair and canonical lookup times for this exact publication.
     pub fn observed_lexical_repair_times(
         &self,
@@ -449,16 +456,23 @@ impl Kernel {
             && let Ok(mut cursor) = self.lexical_audit.try_lock()
         {
             checkpoint()?;
-            if let Some(reservation) = self.lexical_repair_reservation.as_ref()
+            let accepted = if let Some(reservation) = self.lexical_repair_reservation.as_ref()
                 && let Ok(mut state) = reservation.0.try_lock()
                 && read.token()? == state.publication
                 && let Some(callback) = state.callback.take()
             {
                 state.waiter =
                     cursor.note_search_miss_with_waiter(candidate, state.deadline, callback);
-                return Ok(state.waiter.is_some());
+                state.waiter.is_some()
+            } else {
+                cursor.note_search_miss(candidate)
+            };
+            let pending = cursor.pending_search_arm().is_some();
+            drop(cursor);
+            if pending && let Some(wake) = &self.lexical_audit_wake {
+                wake();
             }
-            return Ok(cursor.note_search_miss(candidate));
+            return Ok(accepted);
         }
         Ok(false)
     }

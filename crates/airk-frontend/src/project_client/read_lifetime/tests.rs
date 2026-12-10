@@ -45,7 +45,7 @@ async fn cancellation_before_submission_returns_capacity_without_writing_a_frame
     context.cancellation().cancel();
     let (client, mut peer) = tokio::io::duplex(4096);
 
-    let (result, stream) = submit(client, query(), identity(), None, context).await;
+    let (result, stream) = submit(client, query(), identity(), None, context, None).await;
     assert_eq!(
         result.err().expect("canceled read").to_string(),
         "native read canceled before submission"
@@ -69,7 +69,7 @@ async fn complete_write_retains_capacity_after_cancellation_until_actual_reply()
     .with_lifetime_guard(Arc::new(permit));
     let cancellation = context.cancellation().clone();
     let (client, mut peer) = tokio::io::duplex(4096);
-    let task = tokio::spawn(submit(client, query(), identity(), None, context));
+    let task = tokio::spawn(submit(client, query(), identity(), None, context, None));
     let received: Option<Query> =
         local_ipc::read_message(&mut peer, Duration::from_secs(5)).await?;
     assert!(received.is_some());
@@ -125,7 +125,7 @@ async fn eof_retains_capacity_until_exact_supervisor_reap_and_cancellation_is_no
     }));
     let cancellation = context.cancellation().clone();
     let (client, mut peer) = tokio::io::duplex(4096);
-    let task = tokio::spawn(submit(client, query(), expected, None, context));
+    let task = tokio::spawn(submit(client, query(), expected, None, context, None));
     let _: Option<Query> = local_ipc::read_message(&mut peer, Duration::from_secs(5)).await?;
     drop(peer);
     observed(&polls).await?;
@@ -171,7 +171,7 @@ async fn actual_partial_frame_closes_socket_and_cannot_return_capacity_from_canc
         "fictional_payload".into(),
         serde_json::json!("x".repeat(4096)),
     );
-    let task = tokio::spawn(submit(client, request, identity(), None, context));
+    let task = tokio::spawn(submit(client, request, identity(), None, context, None));
     // Observe a real header before cancellation. The eight-byte capacity cannot
     // hold the remaining payload, so submission is genuinely partial.
     let mut header = [0; 4];

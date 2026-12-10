@@ -27,8 +27,9 @@ default filters, an empty complete reply and a bounded singleton file
 match for the literal path prefix. The check rejects ambiguous paths and
 confirms that one bounded FTS row identity is absent. The caller keeps its
 ordinary reply. Only fixed-size publication, policy and artifact
-identities reach the in-memory queue. The existing Verify owner
-independently authenticates the retained text and controls before
+identities reach the in-memory queue. Enqueuing a fault wakes the existing
+worker immediately to arm the nomination on its registry connection.
+The query performs no registry write. The Verify owner independently authenticates the retained text and controls before
 publishing. This path does not replay or extend the original read.
 
 ## One verified same-request replay

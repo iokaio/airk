@@ -647,6 +647,27 @@ impl Connection {
                 )?,
                 _ => None,
             };
+            let (status_observer, _status_offer) = match (
+                status_timing::current(),
+                query.read_attempt,
+                self.read_scope,
+            ) {
+                (Some(timing), Some(wire), Some(scope))
+                    if query.native.is_none()
+                        && airk_core::tool_names::operation(&query.tool) == "status" =>
+                {
+                    let observer = timing.member_observer(scope.index_id);
+                    let offer = airk_host::read_attempt::member::offer_status(
+                        wire,
+                        self.member_channel,
+                        self.identity,
+                        scope,
+                        observer.clone(),
+                    );
+                    (Some(observer), offer)
+                }
+                _ => (None, None),
+            };
             // A dropped async caller may leave an unread result on this stream. Mark
             // it unusable before the first write; restore only after a complete reply.
             self.healthy = false;
@@ -662,6 +683,7 @@ impl Connection {
                 self.identity,
                 self.read_scope,
                 context.clone(),
+                status_observer,
             ));
             let (result, stream) = exchange.await.context("native read owner failed")?;
             self.stream = stream;
