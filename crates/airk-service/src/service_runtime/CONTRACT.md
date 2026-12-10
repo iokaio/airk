@@ -297,7 +297,9 @@ at each write. Revocation, cancellation or expiry can stop delivery, including
 a partially written frame. Grant and worker authorization remain in force
 through the actual handoff.
 
-The Workbench scoring owner verifies the built-in gte files at load and reports the model, revision and file verification. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. 1.9 scoring uses the INT8 graph on CPU on every platform, and embeddings run on the CPU pool ([decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)).
+The Workbench scoring owner verifies the embedded gte files at load and reports the model, revision and verification status. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. MiniLM and gte each widen their embedded FP16 weights to FP32 once per admitted model and share the process-wide Candle 0.11.1 CPU pool configured at `airksvc` startup.
+
+Before loading gte, the service reserves 1,280 MiB for one scoring lane or 1,536 MiB for two lanes sharing the same weights. Admission checks the service limit and existing reservations and requires another 256 MiB of observed free host memory for the operating system. If two lanes are eligible, the service tries both, then one. If even one cannot be admitted, including when free host memory is unknown, the public reason is `insufficient_host_memory`. The service logs the required host headroom, requested charge, service limit, existing reservations and last observed available bytes, or `unknown`. It holds the reservation through synchronous scoring and teardown. [Workbench scoring contract](../../../../docs/campaigns/workbench-v2/scoring-contract.md#cpu-pool-and-memory-admission)
 
 An open full `find_code` read uses the same scoring presentation for CLI and MCP regardless of the usage client label. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The metadata reports scored positions or the ordinary retrieval reason under the admitted scope.
 
