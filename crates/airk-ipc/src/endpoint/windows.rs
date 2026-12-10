@@ -30,14 +30,15 @@ use windows_sys::Win32::{
             GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
         },
         DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_OWNER, TOKEN_QUERY,
+        TOKEN_USER, TokenElevation, TokenOwner, TokenUser,
     },
     Storage::FileSystem::CreateDirectoryW,
     System::{
         Pipes::GetNamedPipeServerProcessId,
         SystemServices::ACCESS_ALLOWED_ACE_TYPE,
         Threading::{
-            GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
 };
@@ -52,7 +53,7 @@ impl Drop for Allocation {
     }
 }
 
-fn sid_string(sid: *mut c_void) -> Result<String> {
+pub(super) fn sid_string(sid: *mut c_void) -> Result<String> {
     let mut text = std::ptr::null_mut();
     // SAFETY: caller passes a SID inside a live OS-returned token/security buffer.
     ensure!(
@@ -85,15 +86,27 @@ pub fn process_user(pid: u32) -> Result<String> {
     process_handle_user(process.as_handle())
 }
 
-/// Read the SID on an already retained process identity without reopening its PID.
-pub fn process_handle_user(process: BorrowedHandle<'_>) -> Result<String> {
+fn open_process_token(process: *mut c_void) -> Result<OwnedHandle> {
     let mut token = std::ptr::null_mut();
-    // SAFETY: process owns a valid handle; token points to writable output storage.
-    if unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &mut token) } == 0 {
+    // SAFETY: the caller retains a valid process handle and token is writable.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
     // SAFETY: successful OpenProcessToken transfers one owned handle.
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    Ok(unsafe { OwnedHandle::from_raw_handle(token) })
+}
+
+pub(super) fn current_process_token() -> Result<OwnedHandle> {
+    // SAFETY: the current process pseudo-handle is always valid for this query.
+    open_process_token(unsafe { GetCurrentProcess() })
+}
+
+/// Read the SID on an already retained process identity without reopening its PID.
+pub fn process_handle_user(process: BorrowedHandle<'_>) -> Result<String> {
+    token_user(&open_process_token(process.as_raw_handle())?)
+}
+
+pub(super) fn token_user(token: &OwnedHandle) -> Result<String> {
     let mut storage = [0usize; 64];
     let mut returned = 0;
     // SAFETY: aligned writable storage exceeds TOKEN_USER plus the maximum native SID.
@@ -118,9 +131,52 @@ pub fn process_handle_user(process: BorrowedHandle<'_>) -> Result<String> {
     sid_string(sid)
 }
 
+pub(super) fn token_elevation_and_owner(token: &OwnedHandle) -> Result<(bool, String)> {
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut returned = 0;
+    // SAFETY: the token is live and the fixed output matches TokenElevation.
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenElevation,
+            std::ptr::addr_of_mut!(elevation).cast(),
+            mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error().into());
+    }
+    ensure!(
+        returned as usize == mem::size_of::<TOKEN_ELEVATION>(),
+        "truncated native token elevation"
+    );
+
+    let mut storage = [0usize; 64];
+    // SAFETY: aligned writable storage exceeds TOKEN_OWNER plus the maximum native SID.
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenOwner,
+            storage.as_mut_ptr().cast(),
+            mem::size_of_val(&storage) as u32,
+            &mut returned,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error().into());
+    }
+    ensure!(
+        returned as usize >= mem::size_of::<TOKEN_OWNER>(),
+        "truncated native token owner"
+    );
+    // SAFETY: successful output supplies a SID within the live aligned buffer.
+    let sid = unsafe { (*(storage.as_ptr().cast::<TOKEN_OWNER>())).Owner };
+    Ok((elevation.TokenIsElevated != 0, sid_string(sid)?))
+}
+
 pub fn current_user() -> Result<String> {
-    // SAFETY: no pointer arguments or handle ownership transfer.
-    process_user(unsafe { GetCurrentProcessId() })
+    token_user(&current_process_token()?)
 }
 
 fn descriptor(sddl: &str) -> Result<Allocation> {
