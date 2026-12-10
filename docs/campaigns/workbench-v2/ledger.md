@@ -11979,3 +11979,47 @@ The Rust Help and schema emitters passed all four selected cases, with 703 filte
 The merged debug selection passed 92 of 93 cases, with 2,555 filtered. It covered all 53 selected console cases and the new member-verification and clean-exit cases. The remaining CLI/I3/MCP parity case refused setup because its isolated fixture client was unset. Building the matched debug client and supplying it on the private scratch root passed that case and the bearer scoring-status case, with 2,646 filtered. Across those runs 94 distinct debug cases passed. The merged Python 3.13.7 and Node 24.15.0 script suite passed all 1,356 applicable tests with 19 skipped. Scoring limits, generated outputs and verification inputs were checked before the optimized rerun.
 
 All five merged optimized cases passed with 1,316 filtered. The cases cover all 30 publisher FP32 logits and ten ranking orders, short and long private Screen-context requests, and the ten-pair qualification assertion with both models resident. The release-local build used the pinned offline cache, six Cargo jobs, four inference threads, incremental compilation disabled and debug assertions for the private fixture. Compilation took 20 minutes 52 seconds and the tests took 47.425 seconds. The receipt and JUnit report are under temp/scoring-budget, along with the Cargo timings and the merged transport receipt. The isolated Windows worktree retained the build outputs after validation.
+
+### 10 December 2026 — final 1.9 local corrections
+
+Branch `fix/final-local-190` starts at `bc9ef7663`. The native checks used
+`f16cf8e7d8b72374892c9e5e9fa471a84b2f2680`. Candle startup now distinguishes
+invalid stored resource contents from a refusal to open or read the policy.
+It sizes its CPU pools from defaults for invalid contents. The supervisor still
+reports the configuration error, fences admission and accepts explicit repair.
+The Windows upgrade fixture enters its private platform scope before closing
+the seeded predecessor. The vector fixture publishes its model identity and
+both lifecycle fixtures wait for their final service instance to exit.
+
+The read-only host audit found one owner-owned default VS Code shim whose
+timestamp predates the first validation. Its bytes matched neither shim that
+the cleanup recognizes. The other candidate shim paths were absent, and HKCU
+PATH had no matching entry. The corrected run produced the same observations.
+No pre-run registry snapshot was available for the first validation.
+
+The isolated unoptimized scoring case spent 1 ms queued and 114 ms compiling
+inputs. The two 512-token forwards were cancelled after 12.131 and 12.221 seconds.
+Optimized Candle and FP32 matrix kernels scored all ten passages in 9.601 and
+9.049 seconds at the original budget. Nextest reserves its test workers for
+the long real-inference case. Format, repository, boundary and warnings-denied
+Clippy checks passed.
+
+Windows selected 293 tests, including all 94 cases from the original failure
+roster. It passed 290 and filtered 3,070. Three tests required a pywin32-capable
+interpreter selection and all three passed in a focused rerun with that input.
+The startup, Inno, vector, lifecycle and long-scoring regressions passed.
+Windows used six Cargo jobs, incremental compilation, an owned warm target and
+its checkout's external `-source-scratch` sibling. The audit found zero writers
+and an empty scratch directory.
+
+Neo passed all eight requested cases with 82 filtered in 283.647 seconds of
+test execution. The native batch with compilation took 526 seconds. Cargo used
+two jobs with incremental compilation off. The scratch and target used the
+resolved per-user Darwin temporary directory. SSH and console both reported
+UID 501. The owned lane was removed after the writer census. Neo had
+106,731,376,640 bytes free before the batch and 106,448,318,464 after cleanup.
+
+Windows verified the effective account, default owner and Explorer SID as
+`TYAI\tdotn`, `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools
+were unavailable. Local receipts and the retained diagnostic diff record
+the commands, inputs, Cargo timings, test results and final disk observations.
