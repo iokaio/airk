@@ -85,6 +85,17 @@ impl MiniLmModel {
         workers: usize,
         memory_bytes: usize,
     ) -> Result<(Vec<Vec<f32>>, EmbeddingCacheStats)> {
+        model::remote_minilm_batch(texts, |bounded| {
+            self.forward(bounded, workers, memory_bytes)
+        })
+    }
+
+    fn forward(
+        &self,
+        texts: &[&str],
+        workers: usize,
+        memory_bytes: usize,
+    ) -> Result<(Vec<Vec<f32>>, EmbeddingCacheStats)> {
         ensure!(
             !texts.is_empty()
                 && texts.len() <= crate::embedding_batch::MAX_BATCH_CHUNKS
@@ -132,8 +143,7 @@ impl MiniLmModel {
         if model::minilm_input_is_blank(text) {
             return Ok((None, EmbeddingCacheStats::default()));
         }
-        let bounded = model::minilm_input_prefix(text);
-        let (mut vectors, execution) = self.embed_batch_measured(&[bounded], 1, memory)?;
+        let (mut vectors, execution) = self.embed_batch_measured(&[text], 1, memory)?;
         Ok((vectors.pop(), execution))
     }
 

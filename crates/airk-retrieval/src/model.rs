@@ -300,6 +300,38 @@ pub(crate) fn minilm_input_is_blank(text: &str) -> bool {
     minilm_input_prefix(text).trim().is_empty()
 }
 
+/// Keep worker messages bounded while counting byte and token truncation once per input.
+pub(crate) fn remote_minilm_batch<T>(
+    texts: &[&str],
+    mut forward: impl FnMut(&[&str]) -> Result<(Vec<T>, EmbeddingCacheStats)>,
+) -> Result<(Vec<T>, EmbeddingCacheStats)> {
+    ensure!(
+        !texts.is_empty() && texts.len() <= crate::embedding_batch::MAX_BATCH_CHUNKS,
+        "invalid remote MiniLM batch size"
+    );
+    if texts.iter().all(|text| text.len() <= MAX_INPUT_BYTES) {
+        return forward(texts);
+    }
+    // The worker reports an aggregate count. Keep byte-truncated inputs together so
+    // those which also exceed the token limit are counted exactly once.
+    let mut results = Vec::with_capacity(texts.len());
+    let mut stats = EmbeddingCacheStats::default();
+    for group in texts.chunk_by(|a, b| (a.len() > MAX_INPUT_BYTES) == (b.len() > MAX_INPUT_BYTES)) {
+        let (vectors, observed) = if group[0].len() > MAX_INPUT_BYTES {
+            let prefixes: Vec<_> = group.iter().map(|text| minilm_input_prefix(text)).collect();
+            let (vectors, mut observed) = forward(&prefixes)?;
+            observed.truncated_inputs = group.len() as u64;
+            (vectors, observed)
+        } else {
+            forward(group)?
+        };
+        stats.workers = stats.workers.max(observed.workers);
+        stats.add_execution(&observed);
+        results.extend(vectors);
+    }
+    Ok((results, stats))
+}
+
 pub(crate) fn minilm_input_prefix(text: &str) -> &str {
     let mut end = text.len().min(MAX_INPUT_BYTES);
     while !text.is_char_boundary(end) {
