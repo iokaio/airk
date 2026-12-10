@@ -1,8 +1,8 @@
 # VS Code retirement test register
 
-These names come from the pre-retirement checkout at `618cb98e1`. Each group gives the reason for removing those cases and the surviving owner where applicable. Cases whose assertions moved under a new name also appear here. Focused results are recorded in the [Workbench ledger](ledger.md).
+The initial case names come from the pre-retirement checkout at `618cb98e1`. The Strategy follow-up adds the remaining editor cases from after the browser cutover at `dfa878d60`. Each group gives the reason for removing those cases and the surviving owner where applicable. Cases whose assertions moved under a new name also appear here. Focused results are recorded in the [Workbench ledger](ledger.md).
 
-This register covers 494 removed or renamed case titles across 70 files. A parameterized title counts once, independently of how many cases it expands to.
+This register covers 511 removed or renamed case titles across 72 files. A parameterized title counts once, independently of how many cases it expands to.
 
 ## packages/ui/test/evidenceTools.dom.test.mjs
 
@@ -473,11 +473,38 @@ The case asserted the retired Explorer controller, view, messages, routes or emb
 - R02 Explorer blocks ${state} automatic scope before search and status admission
 - 13.9 a pre-resolved workspace default keeps a retryable Search through reconnect and re-resolution
 
+## packages/vscode/src/test/explorerPlanFiles.test.ts
+
+The editor no longer imports Explorer plan files. These cases exercised the retired parser and its draft format.
+
+- “JSON import preserves complete plan state and provenance without executing anything” checked imported Explorer plan metadata.
+- “AIRK Markdown reloads all task instructions and dependencies as explicitly unverified drafts” checked the retired Planner Markdown round trip.
+- “ambiguous Markdown, contradictory dependencies, invalid JSON and oversized plans fail instead of clipping or guessing” checked refusals at the retired plan import boundary.
+
+## packages/vscode/src/test/explorerStrategies.test.ts
+
+Workbench workflow guides and Management recipes use the native read and record owners. [Management recipe tests](../../../packages/vscode/src/test/workbenchRecipeScope.test.ts)
+
+- “the core pack has 25 versioned templates in 6 categories; exactly three are runnable and every other one says why” counted and validated the removed template pack.
+- “validation refuses unknown fields and operators, forward edges, cycles, bad bindings, paths and budgets” checked the retired strategy language validator.
+- “the prompt compiler is deterministic regardless of service result order” checked the removed Studio prompt compiler and its two text goldens.
+- “plans validate dependencies, derive Blocked and Stale, render front matter and hand off one task” checked Planner dependency state, Markdown export and the old task handoff.
+- “search recipes accept only the documented fields” parsed the old Explorer recipe schema. Current recipes use the native Management path.
+- “evidence and schema limits measure serialized UTF-8 bytes, including escaping” checked clipping and file size limits in the removed strategy and plan formats.
+
 ## packages/vscode/src/test/explorerStrategyRunner.test.ts
 
-The Explorer strategy dispatcher was removed. The same pure plan runner remains exercised with the browser adapter, and reviewed recipes use the native Management path.
+The editor dispatcher and the browser Strategy pages no longer call the pure runner. Current browser Review checks publication identity and retains native replies through its own adapter. Native recipe and explicit saved-source checks have their own tests. [Browser Review reads](../../../packages/admin/test/reviewRead.test.mjs), [Management recipes](../../../packages/vscode/src/test/workbenchRecipeScope.test.ts), [saved-source checks](../../../packages/vscode/src/test/sourceVerification.test.ts)
 
 - JSON message fields accept bounded plain objects only
+- “a runnable template pins one publication and is a verified snapshot only when every cited file matches” checked the retired template snapshot path.
+- “a republish during the run fails closed: later steps are skipped and the run is partial” checked publication fencing between old runner steps.
+- “live mismatches, budgets and unchecked files make the run partial with reasons” checked the runner's removed snapshot verdict.
+- “Preview templates, missing parameters and unsafe scopes are refused before any call” checked admission to the removed template pack and runner.
+- “a failing fan-out settles started siblings and stops admitting new items before finalizing” checked worker custody inside the retired strategy graph.
+- “explicit saved-source checks bypass cached locations and never fall back to host hashing after native refusal” checked source verification in the removed runner adapter.
+- “native source checks share remaining byte/time budgets and retain complete original replies” checked accounting and exports owned by the removed runner.
+- “missing native receipt accounting stops further capture and dirty buffers remain uncertain” checked the runner's receipt gate and dirty-buffer snapshot status.
 
 ## packages/vscode/src/test/explorerSuggestions.test.ts
 

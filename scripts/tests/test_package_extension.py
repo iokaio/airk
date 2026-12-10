@@ -170,9 +170,11 @@ class VsixContracts(unittest.TestCase):
                     package.stage_runtime_modules(compiled, root / "missing")
                 self.assertFalse((root / "missing").exists())
 
-    def test_retired_answer_host_modules_are_outside_the_update_inventory(self):
+    def test_retired_host_modules_are_outside_the_update_inventory(self):
         retired = {"answerDeadline.js", "answerPresentation.js",
-                   "workbenchAnswerClient.js", "workbenchAnswerNavigation.js"}
+                   "workbenchAnswerClient.js", "workbenchAnswerNavigation.js",
+                   "explorerPlanFiles.js", "explorerStrategies.js", "explorerStrategyDrafts.js",
+                   "explorerStrategyPlanner.js", "explorerStrategyRunnerCore.js"}
         self.assertTrue(retired.isdisjoint(package.MODULES))
         self.assertTrue({"out/" + name for name in retired}.isdisjoint(package.update_inventory_paths()))
 

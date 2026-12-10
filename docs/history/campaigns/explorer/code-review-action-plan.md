@@ -144,7 +144,7 @@ Search/Studio/Planner application mutates local state before resolving the propo
 
 ### F09 — P2: Adding a Studio snapshot silently truncates the agent instructions
 
-Introduced in `9561c2a`. Evidence: [planner.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/planner.tsx), `taskFromStudio`, lines 18–23; [explorerStrategies.ts](../../../../packages/vscode/src/explorerStrategies.ts), `compilePrompt` section order.
+Introduced in `9561c2a`. Evidence: [planner.tsx](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/planner.tsx), `taskFromStudio`, lines 18–23; [explorerStrategies.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerStrategies.ts), `compilePrompt` section order.
 
 The prompt is cut with `.slice(0, 8000)` when added as a Planner task. Normal evidence budgets exceed that size. Because evidence precedes Task instructions, Deliverables and Completion gates, the cut can discard the actual task and safety/completion constraints or leave an unclosed fence. The task still keeps the full run's digest/outcome, with no indication that its instructions were shortened. A Studio draft without a stored prompt falls back to the objective instead of compiling its strategy instructions.
 
@@ -154,7 +154,7 @@ The prompt is cut with `.slice(0, 8000)` when added as a Planner task. Normal ev
 
 ### F10 — P2: Declared byte budgets count JavaScript characters instead of UTF-8 bytes
 
-Introduced in `5f0f409`. Evidence: [explorerStrategies.ts](../../../../packages/vscode/src/explorerStrategies.ts), strategy/plan size checks at lines 112 and 409 and `clipRecords` at lines 334–342.
+Introduced in `5f0f409`. Evidence: [explorerStrategies.ts](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerStrategies.ts), strategy/plan size checks at lines 112 and 409 and `clipRecords` at lines 334–342.
 
 `record.text.length + record.path.length + 96` undercounts non-ASCII evidence and approximates metadata rather than measuring a defined serialized representation. Strategy and plan validators likewise call `JSON.stringify(...).length` while reporting KiB limits. A scripted reproduction kept an 800-character CJK excerpt containing 2,400 UTF-8 text bytes under a declared 1,024-byte budget. UTF-8 expansion and JSON escaping can exceed documented limits substantially.
 

@@ -36,7 +36,7 @@ The 25 rows follow the reachable commands, routes and session flows inventoried 
 
 ## Checks and remaining integration gates
 
-Signed implementation commits before the final probe and ledger commit are `49df676e3`, `e723b2dec` and `30d126ff0`. The final commit ID is in the worker handoff. The [test removal register](editor-retirement-tests.md) records 494 removed or renamed titles in 70 files, including parameterized title patterns. These are source inventory counts.
+Signed implementation commits before the final probe and ledger commit are `49df676e3`, `e723b2dec` and `30d126ff0`. The final commit ID is in the worker handoff. The [test removal register](editor-retirement-tests.md) initially recorded 494 removed or renamed titles in 70 files, including parameterized title patterns. These are source inventory counts.
 
 The pre-split `check-native-editor.cjs` depended on an unbuilt installed-editor test entry point. Its live Activity Bar, scope, source navigation and folder-free Help checks belong to the isolated editor driver. The pre-split `check-vsix-upgrade-editor.cjs` required signed native content in both VSIX archives. The final installed gate authenticates the separate native installer and universal VSIX. The owner ruled out 1.8.7 upgrade compatibility. The historical runners, their private helpers and the affected test reasons are listed in the register.
 
