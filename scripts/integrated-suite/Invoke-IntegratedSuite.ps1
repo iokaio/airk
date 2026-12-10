@@ -959,13 +959,21 @@ function Remove-SmokeSet([string]$Name, [string[]]$Indexes, [string]$Prefix = '4
     $found = Run-Native "$Prefix-find" $cli $arguments $empty {
         param($s)
         $pages = @(Read-CatalogPages $s)
-        $matches = @($pages.page.items | Where-Object { $_.kind -eq 'project' -and $_.value.name -ceq $Name })
-        Require ($matches.Count -le 1) 'Fixture set identity is ambiguous.'
-        if ($matches.Count) { @{ project = $matches[0].value; revision = $pages[0].page.revision } }
+        $projects = @(foreach ($entry in $pages) {
+            $page = $entry.page
+            Require ($page.items -is [array] -and $page.Contains('continuation')) 'smoke_set_catalog_incomplete: expected a project list and its continuation.'
+            foreach ($item in $page.items) {
+                Require ($item.kind -ceq 'project' -and $item.value.name -is [string] -and $item.value.name -and
+                    $item.value.id -cmatch '^prj_[a-f0-9]{32}$') 'smoke_set_catalog_incomplete: expected a named project with an ID.'
+                if ($item.value.name -ceq $Name) { $item.value }
+            }
+        })
+        Require ($projects.Count -le 1) 'Fixture set identity is ambiguous.'
+        @{ absent = $projects.Count -eq 0; project = if ($projects.Count) { $projects[0] }; revision = $pages[0].page.revision }
     }
     Need-Pass $found
-    if (!$WhatIf -and !$found.data.project) {
-        Skip-Step "$Prefix-delete" 'The run-owned set is absent.'
+    if (!$WhatIf -and $found.data.absent -eq $true) {
+        Record-Conditional "$Prefix-delete" "The complete project catalog at revision $($found.data.revision) contains no set named $Name."
         return
     }
     $project = $found.data.project

@@ -57,3 +57,52 @@ foreach ($pair in @(@('data','data/indexes'),@('state','state/service'),@('cache
 Assert-DisposableLocations $layout $fixture $id
 $layout.locations.state = Join-Path $local 'AIRK Service/state/service'
 Refuses { Assert-DisposableLocations $layout $fixture $id } 'disposable_layout_mismatch'
+
+# Exercise the cleanup entry point without running the installed-suite script body.
+& {
+    $runner = Join-Path $PSScriptRoot 'Invoke-IntegratedSuite.ps1'
+    $syntax = [Management.Automation.Language.Parser]::ParseFile($runner, [ref]$null, [ref]$null)
+    $functions = 'Remove-SmokeSet','Read-CatalogPages','Read-Json','Assert-Exit','Require','New-Step','Record-Conditional','Skip-Step'
+    foreach ($fn in $syntax.EndBlock.Statements | Where-Object { $_.Name -in $functions }) {
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+
+    $whatIf = $false
+    $receipts = [Collections.Generic.List[object]]::new()
+    function Record-Step($step, $verdict, $reason) {
+        $receipts.Add(@{ id=$step.id; verdict=$verdict; reason=$reason })
+    }
+    function Need-Pass($step) { if ($step.verdict -ne 'PASS') { throw 'Lookup did not pass' } }
+    function Run-Native($id, $exe, $words, $directory, $validate) {
+        if ($id -eq 'cleanup-members') { throw 'present_project_requires_membership_check' }
+        if ($id -ne 'cleanup-find' -or ($words -join ' ') -ne 'library list --kind projects --all --output json') {
+            throw "Unexpected cleanup command $id"
+        }
+        $data = & $validate @{ exit_code=$lookupExit; stdout=($catalog | ConvertTo-Json -Depth 10 -Compress) }
+        @{ verdict='PASS'; data=$data }
+    }
+
+    $lookupExit = 0
+    $page = @{ namespace='n'; revision=7; items=@(); continuation=$null }
+    $catalog = @{ status='catalog_list'; pages=@(@{ status='catalog_page'; page=$page }) }
+    Remove-SmokeSet 'run-owned' @('index') 'cleanup'
+    if ($receipts.Count -ne 1 -or $receipts[0].id -cne 'cleanup-delete' -or
+        $receipts[0].verdict -cne 'NOT_APPLICABLE' -or $receipts[0].reason -notlike '*revision 7*run-owned*') {
+        throw 'Proven absence must produce a conditional delete receipt.'
+    }
+
+    $receipts.Clear()
+    $project = @{kind='project'; value=@{id=('prj_' + 'a' * 32); name='run-owned'}}
+    $page.items = @($project)
+    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'present_project_requires_membership_check'
+    $page.items = @()
+    $page.continuation = 'more'
+    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'complete index catalog'
+    $page.continuation = $null
+    $page.Remove('items')
+    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'smoke_set_catalog_incomplete'
+    $lookupExit = 1
+    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'Expected exit 0'
+    if ($receipts.Count) { throw 'Present sets and unproven absence cannot produce a conditional delete receipt.' }
+    Write-Host 'Smoke-set cleanup controls passed.'
+}
