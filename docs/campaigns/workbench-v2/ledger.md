@@ -12162,3 +12162,41 @@ Intel hosted job log and the three ownership/cleanup records.
 The coordinator can integrate this local commit and rerun Contracts on the
 four hosted targets. The native build and installed checks still depend on
 that hosted run.
+
+### 9 December 2026 — Fix remaining Windows and Intel Contracts test failures
+
+`fix/ci-190-win` starts at `618cb98e1a6b61efb7c0bdc03a74281e397523c0`.
+In Windows job `148841107231`, the local VSIX installer rejected each stale
+fixture asset correctly. The test searched a rendered PowerShell diagnostic
+that split the message across lines. The mismatch cases now capture the raw
+exception and require a failing exit and the asset name in the mismatch
+message. The original test module passed all four cases in a clean local
+clone in 6.152 s. Every archive and installed asset comes from the fixture.
+
+The Intel macOS job reported a `TimeoutError` but observed no socket shutdown.
+The old test could leave its sleep and cancel the timer before the watchdog
+thread got scheduled. The revised test controls the clock and watchdog
+callback. It checks the original 20 ms interval, the socket shutdown and
+timeout, and the cancel/join order on expiry and normal completion.
+
+Windows verified the interactive `TYAI\tdotn` account and matching effective
+and default owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The Windows run cloned the base into an owned temporary directory with no
+ignored outputs, then copied and hash-verified the two patched test files.
+`python -B -m unittest discover -s scripts/tests -v` used Python 3.13.7,
+PowerShell 7.6.11 and Node 24.21.0.
+
+The full suite ran 1,837 tests in 451.143 s with 1,804 passes, 33 skips and
+zero failures. The three VSIX subtests and watchdog regression passed.
+Four skips came from the optional compiled extension and npm inputs absent
+from the clean checkout. Repository and whitespace checks and self-review
+covered the final change.
+
+The C: clone and test budget was 2 GiB with 48 GiB of headroom for concurrent
+writers and a 50 GiB operating floor. The destination had 461,418,549,248 free
+bytes before admission.
+After the writers settled, the owner audit covered 6,203 clone entries.
+Cleanup reclaimed 468,020,857 logical bytes. Actual C: free space was
+450,784,665,600 bytes after cleanup.
+Receipts are under `temp/ci-190-win/receipt/`. The commit is local for the
+coordinator to integrate and rerun hosted Windows and Intel Contracts.

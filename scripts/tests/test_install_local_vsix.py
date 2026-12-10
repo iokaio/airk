@@ -73,8 +73,19 @@ class InstallLocalVsixTests(unittest.TestCase):
             # The candidate files already exist; the fake CLI performs no install.
             cli = root / "code.ps1"
             cli.write_text("$global:LASTEXITCODE = 0\n")
+            # Read the raw exception message before PowerShell can wrap or color it.
+            harness = root / "verify.ps1"
+            harness.write_text("""param($Installer, $Vsix, $Code, $ExtensionsDir)
+try {
+    & $Installer -Vsix $Vsix -Code $Code -ExtensionsDir $ExtensionsDir
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+""", encoding="utf-8")
             return subprocess.run([
-                PWSH, "-NoProfile", "-File", str(ROOT / "scripts/install-local-vsix.ps1"),
+                PWSH, "-NoProfile", "-File", str(harness),
+                "-Installer", str(ROOT / "scripts/install-local-vsix.ps1"),
                 "-Vsix", str(archive_path), "-Code", str(cli), "-ExtensionsDir", str(extensions)
             ], capture_output=True, text=True)
 
@@ -98,5 +109,4 @@ class InstallLocalVsixTests(unittest.TestCase):
             with self.subTest(asset=name):
                 result = self.verify(name)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn(name, result.stdout + result.stderr)
-                self.assertIn("does not match the VSIX", result.stdout + result.stderr)
+                self.assertIn(f"{name} does not match the VSIX", result.stderr)

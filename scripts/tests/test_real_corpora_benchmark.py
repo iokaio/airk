@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 RUNNER = Path(__file__).with_name('benchmark-real-corpora.py')
 if not RUNNER.is_file():
@@ -908,17 +908,33 @@ for line in sys.stdin:
 
 
     def test_https_original_deadline_interrupts_trickle_and_joins_owned_watchdog(self):
-        import time
-        network=SimpleNamespace(connection=SimpleNamespace(sock=Mock()))
-        deadline=time.monotonic()+.02
-        with self.assertRaises(TimeoutError):
-            with BENCH.https_budget(network,deadline,5):time.sleep(.04)
-        network.connection.sock.shutdown.assert_called_once_with(BENCH.socket.SHUT_RDWR)
-        # No watchdog can interrupt a subsequent exchange after completion.
-        timer=Mock()
-        with patch.object(BENCH.threading,'Timer',return_value=timer):
-            with BENCH.https_budget(network,time.monotonic()+5,5):pass
-        timer.start.assert_called_once();timer.cancel.assert_called_once();timer.join.assert_called_once()
+        sock = Mock()
+        network = SimpleNamespace(connection=SimpleNamespace(sock=sock))
+        clock = Mock(return_value=0.0)
+        deadline = 0.02
+        watchdog, next_watchdog = Mock(), Mock()
+        with (
+            patch.object(BENCH, 'time', SimpleNamespace(monotonic=clock)),
+            patch.object(BENCH.threading, 'Timer', side_effect=[watchdog, next_watchdog]) as timers,
+        ):
+            with self.assertRaisesRegex(TimeoutError, 'HTTP campaign original deadline expired'):
+                with BENCH.https_budget(network, deadline, 5):
+                    delay, interrupt = timers.call_args.args
+                    self.assertEqual(delay, deadline)
+                    sock.settimeout.assert_called_once_with(deadline)
+                    clock.return_value = 0.01
+                    sock.shutdown.assert_not_called()
+                    clock.return_value = deadline
+                    interrupt()
+                    # As with a blocked receive, the interrupted exchange reports an I/O error.
+                    raise OSError('interrupted receive')
+            sock.shutdown.assert_called_once_with(BENCH.socket.SHUT_RDWR)
+            self.assertEqual(watchdog.mock_calls, [call.start(), call.cancel(), call.join()])
+
+            # A completed exchange still cancels and joins its own watchdog.
+            with BENCH.https_budget(network, clock() + 5, 5):
+                pass
+            self.assertEqual(next_watchdog.mock_calls, [call.start(), call.cancel(), call.join()])
 
 
 if __name__ == '__main__':
