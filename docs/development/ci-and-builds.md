@@ -148,9 +148,7 @@ campaign, with optional pinned public corpus and transformer checks. Its matrix
 records the exact native target and the split pair's images (`executable` is the
 `airksvc` service, `airkctl` the `airk` CLI). Before any native compilation it
 sets up Node 24.15.0 and runs the same Admin bundle check as CI
-(`build-admin-assets.py`), then acquires the model build inputs
-(`model-build-inputs.py acquire`, from the `model_inputs_asset_id` input or the
-`AIRK_MODEL_BUILD_INPUT_ASSET_ID` variable), provisions both embedded models and builds the split runtime pair. The scale, fault and transformer harnesses take `--binary` (the service) and `--airkctl` (the CLI).
+(`build-admin-assets.py`). It fetches the six pinned publisher files, verifies their lengths and SHA-256 digests, converts the two checkpoints to FP16 and builds the split runtime pair. The scale, fault and transformer harnesses take `--binary` (the service) and `--airkctl` (the CLI).
 
 On October 29, 2026, at the repository owner's request, main stopped rebuilding the targets that the merged PR had already tested. Measured runs for one change had built the full matrix twice: PR CI 40824252870 took 41 minutes and main CI 40828289966 took 38 minutes on the same tree. The releases that followed took 7 and 2 minutes. In the 16 failed CI runs from October 25 to 29, Windows failed most often (10 runs), so it stays in the PR gate. Every CI failure on macOS Intel coincided with an Apple Silicon failure, so Intel moved after merge, where it is also the slowest host. Main CI 40985769764 then failed on Windows in the pinned quick-status smoke, while PR CI 40980983335 passed on the identical tree. That fixture treated a documented typed read refusal as fatal. Shared retry helpers, repeated smoke passes and a local four-processor runner now target that class of failure; see [focused status regressions](#focused-status-and-mac-loader-regressions).
 
@@ -480,8 +478,6 @@ These measurements use an owned explicitly selected service, not the installed l
 
 ### Authenticated trained-model build inputs
 
-Native candidates carry the MiniLM publisher license and catalog, and the gte publisher license, attribution and catalog. Packaging and release verification check the exact bytes. CI reads the converted two-model cache from the authenticated release asset named by `model_inputs_asset_id` or `AIRK_MODEL_BUILD_INPUT_ASSET_ID`.
-
-Docker uses the same acquisition helper with a required BuildKit `github_token` secret and the nominated `AIRK_MODEL_INPUTS_ASSET_ID` build argument. Credentials are never image build arguments or copied inputs. A local Docker build therefore needs the authenticated official asset nomination and `--secret id=github_token,env=GH_TOKEN`. Staging that build-only asset is separate from publishing a product release.
+Native candidates carry both publisher licenses, their model catalogs and gte attribution. CI, Docker and the signing workflows fetch the original FP32 files over HTTPS from the pinned Hugging Face revisions. Each file must match its expected length and SHA-256. CPython 3.13.7 and NumPy 2.3.2 convert the weights to FP16. The provisioner checks the output digests before exposing the cache through `AIRK_BUNDLED_MODEL_DIR`. The downloads are public and require no token.
 
 Campaign publication first rehearses the signed assembly with publication disabled, then qualifies that exact retained bundle. The final manual release nominates both the exact source SHA and its earlier `signed_run_id`; it downloads and verifies the original assembly and preserves its original release run, attempt and asset bytes. Fresh signing, packaging and assembly jobs are skipped in this publication path. Actual GitHub API run/workflow/artifact provenance and the complete four-target extended CI producer remain mandatory.

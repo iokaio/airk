@@ -25,10 +25,13 @@ WORKDIR /build
 COPY scripts/model-build-inputs.py scripts/provision-local-model.py ./scripts/
 COPY crates/airk-retrieval/src/model_catalog.json ./crates/airk-retrieval/src/
 COPY scripts/workbench-scoring/gte-catalog.json ./scripts/workbench-scoring/
-ARG AIRK_MODEL_INPUTS_ASSET_ID
-RUN --mount=type=secret,id=github_token,required=true \
-    python -I -B scripts/model-build-inputs.py acquire --asset-id "$AIRK_MODEL_INPUTS_ASSET_ID" --destination /build/model-assets --token-file /run/secrets/github_token \
-    && python -I -B scripts/provision-local-model.py --destination /build/model-assets
+COPY scripts/indexing-plan/convert_checkpoints.py ./scripts/indexing-plan/
+COPY third_party/models/minilm-LICENSE.txt ./third_party/models/
+COPY scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
+RUN python -m pip install --no-cache-dir --only-binary=:all: numpy==2.3.2
+RUN python -I -B scripts/model-build-inputs.py fetch --destination /build/model-sources \
+    && python -I -B scripts/provision-local-model.py --source-directory /build/model-sources --destination /build/model-assets \
+    && rm -r /build/model-sources
 
 FROM toolchain AS source
 COPY --from=model-inputs /build/model-assets /build/model-assets
@@ -41,6 +44,7 @@ COPY packages/vscode/src/test/fixtures/httpAuthorityDigest.json ./packages/vscod
 COPY .config/nextest.toml ./.config/nextest.toml
 COPY scripts/ci-metrics.py scripts/ci-prune-target.py ./scripts/
 COPY scripts/license-notices.py scripts/provision-local-model.py scripts/model-build-inputs.py ./scripts/
+COPY scripts/indexing-plan/convert_checkpoints.py ./scripts/indexing-plan/convert_checkpoints.py
 COPY scripts/model-policy.py scripts/macho-identity.py ./scripts/
 COPY scripts/build-service-runtime.py scripts/build-service-container.py ./scripts/
 COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
@@ -453,7 +457,7 @@ RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,u
     cargo fetch --locked \
     && mkdir -p /build/ci-report \
     && case "$AIRK_QUALIFICATION" in \
-      true) export AIRK_TEST_GTE_PAYLOAD=/build/model-assets/gte-reranker-modernbert-base \
+      true) export AIRK_TEST_GTE_PAYLOAD="$AIRK_BUNDLED_MODEL_DIR/gte-reranker-modernbert-base" \
         && cpu_features=bundled-model,gte-model-tests,local-inference,parser-training,stage-timing,test-i4-fixture,test-support \
         && python3 scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --no-run \
         && python3 scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --ignore-default-filter \

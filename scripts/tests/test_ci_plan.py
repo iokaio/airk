@@ -35,14 +35,14 @@ class PlanTests(unittest.TestCase):
         # Reviewed literals: the same admin check, node pin and model input acquisition as
         # ci.yml, all before native compilation; the split pair's service and CLI images.
         admin = extended.index("run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json")
-        acquire = extended.index('python -I -B scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model')
-        model = extended.index("python -I -B scripts/provision-local-model.py --destination target/local-vector-model\n")
+        acquire = extended.index('python -I -B scripts/model-build-inputs.py fetch --destination target/model-sources')
+        model = extended.index("python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model\n")
         build = extended.index("python scripts/build-service-runtime.py")
         self.assertLess(extended.index("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38"), admin)
         self.assertIn("node-version: '24.15.0'", extended)
         self.assertTrue(admin < acquire < model < build)
         self.assertNotIn("provision-local-model.py --destination target/local-vector-model --download", extended)
-        self.assertIn("MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}", extended)
+        self.assertNotIn("model_inputs_asset_id", extended)
         for os_name, service, cli in (("ubuntu-24.04", "airksvc", "airk"), ("windows-2025", "airksvc.exe", "airk.exe")):
             self.assertIn(f"- os: {os_name}\n", extended)
             self.assertIn(f"executable: {service}\n            airkctl: {cli}\n", extended)

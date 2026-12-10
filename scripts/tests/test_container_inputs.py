@@ -310,20 +310,18 @@ class ContainerInputInventoryTests(unittest.TestCase):
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / copied[path], destination)
 
-    def test_official_asset_is_verified_in_the_same_cache_passed_to_cargo(self):
+    def test_publisher_conversion_inputs_are_available_before_the_offline_build(self):
         with tempfile.TemporaryDirectory() as temporary:
             stage = Path(temporary)
             self.copy_source_stage_inputs(stage, (
                 "scripts/model-build-inputs.py", "scripts/provision-local-model.py",
+                "scripts/indexing-plan/convert_checkpoints.py", "third_party/models/minilm-LICENSE.txt",
+                "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
                 "crates/airk-retrieval/src/model_catalog.json", "scripts/workbench-scoring/gte-catalog.json",
-            ), stage_name="model-inputs", before_run=(
-                "scripts/model-build-inputs.py acquire", "--destination /build/model-assets --token-file",
-                "scripts/provision-local-model.py --destination /build/model-assets",
-            ))
-            acquired = runpy.run_path(str(stage / "scripts/model-build-inputs.py"))["inventory"]()
-            self.assertEqual({key for key in acquired if key.endswith(".safetensors")}, {
-                "minilm-l6-v2-candle-fp16-v1/model.fp16.safetensors",
-                "gte-reranker-modernbert-base/model.fp16.safetensors",
+            ), stage_name="model-inputs", before_run=("scripts/model-build-inputs.py fetch", "--destination /build/model-sources"))
+            provision = runpy.run_path(str(stage / "scripts/provision-local-model.py"))
+            self.assertEqual({profile for _,profile,_,_ in provision["inventory"]()}, {
+                "minilm-l6-v2-candle-fp16-v1", "gte-reranker-modernbert-base",
             })
 
     def test_release_can_seal_distributed_model_notices_from_its_copy(self):

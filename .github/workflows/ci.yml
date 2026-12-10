@@ -6,10 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      model_inputs_asset_id:
-        description: Official authenticated build-only model asset ID (native catalog pins remain authoritative)
-        type: string
-        default: ''
       fresh_build:
         description: Disable native and container cache restores for a cold qualification build
         type: boolean
@@ -20,9 +16,6 @@ on:
         default: false
   workflow_call:
     inputs:
-      model_inputs_asset_id:
-        type: string
-        default: ''
       channel:
         type: string
         default: stable
@@ -243,13 +236,11 @@ jobs:
         run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-before.json
       - name: Prepare pinned bundled model build inputs
         if: steps.resume.outputs.restored != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}
         shell: bash
         run: |
-          python -I -B scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model
-          python -I -B scripts/provision-local-model.py --destination target/local-vector-model
+          python -m pip install --only-binary=:all: numpy==2.3.2
+          python -I -B scripts/model-build-inputs.py fetch --destination target/model-sources
+          python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model
           python -c "import os, pathlib; print('AIRK_BUNDLED_MODEL_DIR=' + str(pathlib.Path('target/local-vector-model').resolve()), file=open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8'))"
       - name: Verify native child ownership before workspace qualification
         if: steps.resume.outputs.restored != 'true'
@@ -527,9 +518,6 @@ jobs:
           target: smoke
           build-args: |
             AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }}
-            AIRK_MODEL_INPUTS_ASSET_ID=${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}
-          secrets: |
-            github_token=${{ github.token }}
           load: true
           tags: airk:dev
           cache-from: ${{ !inputs.fresh_build && 'type=gha,scope=airk-container-v2' || '' }}
@@ -537,10 +525,7 @@ jobs:
       - name: One-container collection smoke test
         run: python scripts/check-container.py --image airk:dev
       - name: Export container phase and test timings
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}
-        run: docker buildx build --secret id=github_token,env=GH_TOKEN --build-arg AIRK_MODEL_INPUTS_ASSET_ID="$MODEL_INPUTS_ASSET_ID" --build-arg AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }} --target report --output type=local,dest=artifacts/container-ci .
+        run: docker buildx build --build-arg AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }} --target report --output type=local,dest=artifacts/container-ci .
       - name: Summarize container measurements
         run: python scripts/ci-metrics.py summary --file artifacts/container-ci/timings.jsonl --junit artifacts/container-ci/junit.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

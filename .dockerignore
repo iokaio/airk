@@ -314,6 +314,9 @@ packages/vscode/src/test/fixtures/**
 !scripts/signing-identity.json
 !scripts/workbench-scoring/
 scripts/workbench-scoring/**
+!scripts/indexing-plan/
+scripts/indexing-plan/**
+!scripts/indexing-plan/convert_checkpoints.py
 !scripts/vector-engine-fixture/
 scripts/vector-engine-fixture/**
 !scripts/vector-engine-fixture/sample.md

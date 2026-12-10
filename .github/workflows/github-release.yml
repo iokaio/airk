@@ -44,6 +44,9 @@ on:
       - scripts/tests/test_retained_publication.py
       - scripts/tests/test_model_build_inputs.py
       - scripts/model-build-inputs.py
+      - scripts/provision-local-model.py
+      - scripts/indexing-plan/convert_checkpoints.py
+      - crates/airk-retrieval/src/model_catalog.json
       - scripts/tests/test_ci_candidates.py
       - scripts/tests/test_release_promotion.py
       - scripts/tests/test_release_version.py
@@ -228,7 +231,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: '3.11'
+          python-version: '3.13.7'
+      - name: Verify publisher model inputs before signing
+        shell: bash
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.3.2
+          python -I -B scripts/model-build-inputs.py fetch --destination target/model-sources
+          python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model
+          python -c "import os, pathlib; print('AIRK_BUNDLED_MODEL_DIR=' + str(pathlib.Path('target/local-vector-model').resolve()), file=open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8'))"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: airk-producer-${{ github.sha }}-${{ github.run_id }}

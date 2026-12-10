@@ -32,18 +32,17 @@ def valid_identities(*rows):
 class HostedSigningContracts(unittest.TestCase):
     def test_acquires_bundled_model_inputs_before_provisioning(self):
         workflow = (signing.ROOT / ".github/workflows/macos-signing.yml").read_text(encoding="utf-8")
-        self.assertIn("  workflow_dispatch:\n    inputs:\n      model_inputs_asset_id:\n", workflow)
+        self.assertNotIn("model_inputs_asset_id", workflow)
         steps = workflow.split("\n      - ")
         model_step = next(step for step in steps if step.startswith("name: Prepare pinned bundled model build inputs\n"))
-        self.assertIn("GH_TOKEN: ${{ github.token }}", model_step)
-        self.assertIn("MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}", model_step)
+        self.assertNotIn("GH_TOKEN", model_step)
         self.assertIn("shell: bash", model_step)
         commands = [line.strip() for line in model_step.split("run: |\n", 1)[1].splitlines()
                     if line.startswith("          ")]
         self.assertIn("AIRK_BUNDLED_MODEL_DIR=", commands[-1])
         self.assertEqual(commands[:-1], [
             "python -m pip install --only-binary=:all: numpy==2.3.2",
-            'python -I -B scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/model-sources',
+            'python -I -B scripts/model-build-inputs.py fetch --destination target/model-sources',
             "python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model",
         ])
 
