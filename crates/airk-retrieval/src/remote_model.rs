@@ -43,13 +43,13 @@ impl RemoteModel {
                     max_input_bytes: None,
                 }
             }
-            Some(2) => {
-                let (manifest, _) = model::onnx_manifest(&bytes)?;
+            Some(3) => {
+                let (manifest, _) = model::minilm_manifest(&bytes)?;
                 ModelInfo {
                     identity: objects.legacy_identity.clone(),
                     name: manifest.name,
                     license: manifest.license,
-                    backend: model::runtime_from_authenticated_onnx_descriptor(&descriptor)?,
+                    backend: model::runtime_from_authenticated_minilm_descriptor(&descriptor)?,
                     dimensions: manifest.dimensions,
                     max_tokens: Some(manifest.max_tokens),
                     max_input_bytes: Some(model::MAX_INPUT_BYTES),
@@ -64,7 +64,7 @@ impl RemoteModel {
             session: Mutex::new(None),
         })
     }
-    pub(crate) fn is_onnx(&self) -> bool {
+    pub(crate) fn is_minilm(&self) -> bool {
         self.info.max_tokens.is_some()
     }
     fn request(&self, request: Request) -> Result<Response> {
@@ -152,11 +152,12 @@ impl RemoteModel {
         workers: usize,
         memory: usize,
     ) -> Result<(Vec<Vec<f32>>, EmbeddingCacheStats)> {
-        let (vectors, stats) = self.batch(texts, workers, memory)?;
+        let (vectors, stats) =
+            model::remote_minilm_batch(texts, |bounded| self.batch(bounded, workers, memory))?;
         Ok((
             vectors
                 .into_iter()
-                .map(|v| v.context("shared ONNX model returned no vector"))
+                .map(|v| v.context("shared MiniLM model returned no vector"))
                 .collect::<Result<_>>()?,
             stats,
         ))
@@ -166,14 +167,13 @@ impl RemoteModel {
         text: &str,
         memory: usize,
     ) -> Result<(Option<Vec<f32>>, EmbeddingCacheStats)> {
-        let text = if self.is_onnx() {
-            if model::onnx_input_is_blank(text) {
+        if self.is_minilm() {
+            if model::minilm_input_is_blank(text) {
                 return Ok((None, EmbeddingCacheStats::default()));
             }
-            model::onnx_input_prefix(text)
-        } else {
-            text
-        };
+            let (mut vectors, stats) = self.embed_batch_measured(&[text], 1, memory)?;
+            return Ok((vectors.pop(), stats));
+        }
         let (mut vectors, stats) = self.batch(&[text], 1, memory)?;
         Ok((vectors.pop().flatten(), stats))
     }

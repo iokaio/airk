@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native feature observations and explicitly qualified automatic model profiles.
 //! Inspection is independent of collection state and never opens model assets.
-use crate::model::{ONNX_RUNTIME, OnnxManifest};
+use crate::model::MiniLmManifest;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -67,7 +67,7 @@ pub fn detect_capabilities() -> ModelCapabilities {
             "unavailable_for_architecture"
         },
         cpu_features: features,
-        runtime: ONNX_RUNTIME,
+        runtime: crate::model::minilm_runtime(),
     }
 }
 
@@ -95,74 +95,9 @@ pub struct ModelProfile {
     pub precision: String,
     pub runtime: String,
     pub qualification: Qualification,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quantization: Option<QuantizationPolicy>,
-    pub manifest: OnnxManifest,
+    pub manifest: MiniLmManifest,
     pub assets: Vec<ModelAsset>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct QuantizationPolicy {
-    pub schema: String,
-    pub activation_precision: String,
-    pub signed_lowering: Option<IntegerLowering>,
-    pub fp32_embeddings_retained: bool,
-    pub protected_fp32_nodes: Vec<String>,
-    pub constant_linear_parameters: u64,
-    pub quantized_linear_parameters: u64,
-    pub trained_checkpoint_sha256: String,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct IntegerLowering {
-    pub split_matmul_nodes: usize,
-    pub shared_activation_splits: usize,
-    pub maximum_inner_dimension: usize,
-    pub identity: String,
-    pub converted_weight_parameters: usize,
-    pub weight_identity: String,
-}
-#[cfg(test)]
-impl QuantizationPolicy {
-    fn validate(&self, signed: bool) -> Result<()> {
-        ensure!(
-            self.schema == "airk.minilm.quantization/2"
-                && self.activation_precision
-                    == if signed {
-                        "unsigned asymmetric8bit split into exact low7/high1 MatMulInteger passes"
-                    } else {
-                        "unsigned asymmetric INT8"
-                    }
-                && self.fp32_embeddings_retained
-                && self.constant_linear_parameters == 10_616_832
-                && self.quantized_linear_parameters == 7_077_888
-                && self.trained_checkpoint_sha256
-                    == "51517cd30b9318cfabfffcf844d6312486a4d84a5027ff88e32ce73da523b906"
-                && self.protected_fp32_nodes
-                    == (0..6)
-                        .map(|layer| format!("/inner/encoder/layer.{layer}/output/dense/MatMul"))
-                        .collect::<Vec<_>>(),
-            "unapproved trained mixed-precision policy"
-        );
-        match (&self.signed_lowering, signed) {
-            (None, false) => {}
-            (Some(lowering), true) => ensure!(
-                lowering.split_matmul_nodes == 30
-                    && lowering.shared_activation_splits == 18
-                    && lowering.maximum_inner_dimension == 32768
-                    && lowering.converted_weight_parameters == 60
-                    && lowering.identity
-                        == "(Alo-Zlo)(B-Zb)+128(Ahi-Zhi)(B-Zb)=(A-Za)(B-Zb); Alo,Zlo<=127, Ahi,Zhi<=1, signed weights/zero-points[-128,127]"
-                    && lowering.weight_identity
-                        == "Qs=Qu-128; Zs=Zu-128; identical scale bytes, so S(Qs-Zs)=S(Qu-Zu) exactly",
-                "unapproved signed integer lowering"
-            ),
-            _ => anyhow::bail!("mixed-precision signed lowering differs"),
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelCatalog {
@@ -171,130 +106,58 @@ pub struct ModelCatalog {
     pub profiles: Vec<ModelProfile>,
 }
 
-pub const FP16_PROFILE: &str = "minilm-l6-v2-fp16-v1";
-pub const FP16_MODEL_SHA256: &str =
-    "f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a";
+pub const FP16_PROFILE: &str = "minilm-l6-v2-candle-fp16-v1";
 
 impl ModelCatalog {
     fn validate_fp16(&self) -> Result<()> {
         ensure!(
-            self.schema == 2 && self.default_profile == FP16_PROFILE && self.profiles.len() == 1,
-            "invalid shared MiniLM catalog"
+            self.schema == 3 && self.default_profile == FP16_PROFILE && self.profiles.len() == 1,
+            "invalid MiniLM catalog"
         );
         let profile = &self.profiles[0];
-        let retained = legacy_catalog()?;
-        let mut expected = retained
-            .profiles
-            .iter()
-            .find(|old| old.precision == "uint8")
-            .context("original publisher ABI missing")?
-            .manifest
-            .clone();
-        expected.model_sha256 = FP16_MODEL_SHA256.into();
         ensure!(
             profile.id == FP16_PROFILE
-                && profile.runtime == crate::model::ONNX_FP16_RUNTIME
                 && profile.precision == "float16"
-                && profile.quantization.is_none()
-                && profile.manifest == expected
-                && profile.assets.len() == 3,
-            "invalid shared FP16 MiniLM profile"
+                && profile.runtime
+                    == format!(
+                        "{}/{}",
+                        airk_core::embedding::CANDLE_ENGINE_ID,
+                        airk_core::embedding::CANDLE_ENGINE_VERSION
+                    ),
+            "invalid MiniLM profile"
         );
+        let manifest = &profile.manifest;
+        let pins = [
+            (
+                "model.fp16.safetensors",
+                45_441_912,
+                manifest.model_sha256.as_str(),
+            ),
+            ("config.json", 612, manifest.config_sha256.as_str()),
+            (
+                "tokenizer.json",
+                466_247,
+                manifest.tokenizer_sha256.as_str(),
+            ),
+            ("LICENSE", 11_358, manifest.license_sha256.as_str()),
+        ];
         let mut names = BTreeSet::new();
-        for asset in &profile.assets {
-            let (digest, bytes) = match asset.name.as_str() {
-                "model.onnx" => (&expected.model_sha256, 45_469_884),
-                "tokenizer.json" => (&expected.tokenizer_sha256, 466_247),
-                "LICENSE" => (&expected.license_sha256, 11_358),
-                _ => anyhow::bail!("unexpected shared FP16 MiniLM asset"),
-            };
-            ensure!(
-                names.insert(&asset.name)
-                    && asset.url.is_none()
-                    && asset.sha256 == *digest
-                    && asset.bytes == bytes,
-                "shared FP16 MiniLM asset differs from its pin"
-            );
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn validate(&self) -> Result<()> {
         ensure!(
-            self.schema == 2
-                && self.profiles.len() == 2
-                && self.default_profile == "minilm-l6-v2-u8-v3",
-            "unsupported original baseline catalog"
+            profile.assets.len() == pins.len(),
+            "unexpected MiniLM asset count"
         );
-        let retained = legacy_catalog()?;
-        let mut ids = BTreeSet::new();
-        for profile in &self.profiles {
-            let (hash, size, precision) = match (profile.id.as_str(), profile.precision.as_str()) {
-                ("minilm-l6-v2-u8-v3", "uint8") => (
-                    "b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21",
-                    23046789,
-                    "uint8",
-                ),
-                ("minilm-l6-v2-s8-v3", "int8") => (
-                    "4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474",
-                    23026053,
-                    "int8",
-                ),
-                _ => anyhow::bail!("only exact original CPU profiles are active"),
-            };
+        for row in &profile.assets {
             ensure!(
-                ids.insert(&profile.id)
-                    && profile.runtime == ONNX_RUNTIME
-                    && profile.quantization.is_none(),
-                "invalid original baseline profile/policy"
+                names.insert(&row.name)
+                    && row.url.is_none()
+                    && pins.contains(&(row.name.as_str(), row.bytes, row.sha256.as_str())),
+                "invalid MiniLM asset binding"
             );
-            let original = retained
-                .profiles
-                .iter()
-                .find(|old| old.precision == precision)
-                .context("original baseline metadata missing")?;
-            ensure!(
-                profile.manifest == original.manifest && profile.manifest.model_sha256 == hash,
-                "original publisher manifest/ABI differs"
-            );
-            ensure!(
-                profile.assets.len() == 3,
-                "original asset inventory differs"
-            );
-            let mut names = BTreeSet::new();
-            for asset in &profile.assets {
-                let (pin, length) = match asset.name.as_str() {
-                    "model.onnx" => (&profile.manifest.model_sha256, size),
-                    "tokenizer.json" => (&profile.manifest.tokenizer_sha256, 466247),
-                    "LICENSE" => (&profile.manifest.license_sha256, 11358),
-                    _ => anyhow::bail!("unsupported original model asset"),
-                };
-                ensure!(
-                    names.insert(&asset.name)
-                        && asset.sha256 == *pin
-                        && asset.bytes == length
-                        && asset.url.is_none(),
-                    "original asset identity/length/download policy differs"
-                );
-            }
         }
         Ok(())
     }
 }
-fn legacy_catalog() -> Result<ModelCatalog> {
-    use sha2::{Digest, Sha256};
-    let bytes = include_bytes!("model_catalog_v1.json");
-    ensure!(
-        format!("{:x}", Sha256::digest(bytes))
-            == "5250cecb29775ac45d8d813f83403c011541d172f6829866e9c3ec76a9888a67",
-        "retained v1 catalog identity changed"
-    );
-    Ok(serde_json::from_slice(bytes)?)
-}
 
-#[cfg(test)]
-mod baseline_emitter;
 #[cfg(test)]
 mod policy_cases;
 
@@ -312,7 +175,6 @@ pub struct ModelCatalogReport {
     pub capabilities: ModelCapabilities,
     pub catalog: ModelCatalog,
     pub selection: ModelSelection,
-    pub automatic_int8: bool,
 }
 
 fn select_profile(catalog: &ModelCatalog, hardware: &ModelCapabilities) -> Result<ModelSelection> {
@@ -327,14 +189,13 @@ fn select_profile(catalog: &ModelCatalog, hardware: &ModelCapabilities) -> Resul
         profile_id: profile.id.clone(),
         reason: "shared_fp16_model",
         platform_qualified: profile.qualification.verified_platforms.contains(&platform),
-        // Dynamic activation quantization is sensitive to other rows in a batch.
         // Keep per-text cache keys independent of unrelated inputs on every CPU.
         short_input_batch_size: 1,
     })
 }
 
 /// Only these exact pinned exports can execute; arbitrary/FP32 graphs cannot.
-pub(crate) fn contains_active_manifest(manifest: &OnnxManifest) -> Result<bool> {
+pub(crate) fn contains_active_manifest(manifest: &MiniLmManifest) -> Result<bool> {
     let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
     catalog.validate_fp16()?;
     Ok(catalog
@@ -352,7 +213,11 @@ pub(crate) fn contains_active_asset_references(
     catalog.validate_fp16()?;
     Ok(catalog.profiles.iter().any(|profile| {
         [
-            (ModelAssetName::ModelOnnx, "model.onnx"),
+            (
+                ModelAssetName::ModelFp16Safetensors,
+                "model.fp16.safetensors",
+            ),
+            (ModelAssetName::ConfigJson, "config.json"),
             (ModelAssetName::TokenizerJson, "tokenizer.json"),
             (ModelAssetName::License, "LICENSE"),
         ]
@@ -370,7 +235,7 @@ pub(crate) fn contains_active_asset_references(
     }))
 }
 
-pub fn approved_manifest(manifest: &OnnxManifest) -> Result<()> {
+pub fn approved_manifest(manifest: &MiniLmManifest) -> Result<()> {
     let catalog: ModelCatalog = serde_json::from_str(include_str!("model_catalog.json"))?;
     catalog.validate_fp16()?;
     ensure!(
@@ -400,7 +265,6 @@ pub fn inspect_catalog() -> Result<ModelCatalogReport> {
         capabilities,
         catalog,
         selection,
-        automatic_int8: false,
     })
 }
 

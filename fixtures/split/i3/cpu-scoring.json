@@ -12,6 +12,7 @@
     "availability": "verified",
     "ordinary_retrieval": true
   },
+  "cpu_profile_sha256": "7e3745bcc5d0f94c18e1833f997c7b07404d49fb8d867ffcb666c20c96fcffc0",
   "readiness": [
     {
       "verification": "unchecked",

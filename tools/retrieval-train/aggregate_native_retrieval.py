@@ -8,13 +8,10 @@ import os
 from pathlib import Path
 import re
 
+from frozen_encoder_families import FAMILIES
+
 ROOT = Path(__file__).resolve().parents[2]
 QUERY = {'mode': 'vector', 'limit': 10, 'max_bytes': 32768, 'full_chunks': True}
-FAMILIES = {
-    'trained-v2-u8', 'trained-v2-s8',
-    'original-shipped-u8-ort130-evaluation', 'original-shipped-s8-ort130-evaluation',
-    'original-mixed-u8-ort130-evaluation', 'original-mixed-s8-ort130-evaluation',
-}
 LEGACY_CAPTURE = '5fb11c1a6d204bb46c6cc59cfecb5be1a7abe73efd882ef99772cc8fd2999b4b'
 LEGACY_BINARY = '2016caf851b93e7e1ec4267e1fa7fb2a965a4d9e0511c355e5e6a1badcf7f72c'
 

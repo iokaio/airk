@@ -1,108 +1,116 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Embed only explicitly prepared, pinned assets. Never fetch from a build script.
+//! Snapshot the authenticated offline service inputs.
 use sha2::{Digest, Sha256};
-use std::{env, fs, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+use serde_json::Value;
+
+fn json(path: &Path) -> Value {
+    println!("cargo:rerun-if-changed={}", path.display());
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// Pin the exact bytes seen by the compiler even when an external cache is updated.
+fn snapshot(source: &Path, destination: &Path, row: &Value) {
+    println!("cargo:rerun-if-changed={}", source.display());
+    let metadata =
+        fs::symlink_metadata(source).unwrap_or_else(|e| panic!("{}: {e}", source.display()));
+    assert!(metadata.is_file() && !metadata.file_type().is_symlink());
+    assert_eq!(Some(metadata.len()), row["bytes"].as_u64());
+    let bytes = fs::read(source).unwrap();
+    assert_eq!(Some(bytes.len() as u64), row["bytes"].as_u64());
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), row["sha256"]);
+    fs::write(destination, bytes).unwrap();
+}
+
+fn verified_files(
+    rows: &[Value],
+    key: &str,
+    names: &[&str],
+    source: &Path,
+    destination: &Path,
+) -> Vec<String> {
+    let mut remaining: BTreeSet<_> = names.iter().copied().collect();
+    let mut includes = Vec::new();
+    fs::create_dir_all(destination).unwrap();
+    for row in rows {
+        let name = row[key].as_str().unwrap();
+        assert!(
+            remaining.remove(name),
+            "unexpected or repeated model asset {name}"
+        );
+        let path = destination.join(name);
+        snapshot(&source.join(name), &path, row);
+        includes.push(format!("({name:?}, include_bytes!({path:?}))"));
+    }
+    assert!(remaining.is_empty(), "missing model assets");
+    includes
+}
 
 fn main() {
     println!("cargo:rerun-if-env-changed=AIRK_BUNDLED_MODEL_DIR");
     let workspace = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
-    let catalog = workspace.join("crates/airk-retrieval/src/model_catalog.json");
-    println!("cargo:rerun-if-changed={}", catalog.display());
-    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(catalog).unwrap()).unwrap();
-    assert_eq!(catalog["schema"], 2);
-    if env::var_os("CARGO_FEATURE_BUNDLED_MODEL").is_some() {
-        let capture = workspace.join("fixtures/models/model-policy.json");
-        println!("cargo:rerun-if-changed={}", capture.display());
-        let capture: serde_json::Value = serde_json::from_slice(
-            &fs::read(capture).expect("Capture reviewed native model policy before bundled builds"),
-        )
-        .unwrap();
-        assert_eq!(capture["schema"], "airk.minilm.native-policy/2");
-        assert_eq!(
-            capture["catalog"], catalog,
-            "bundled model inputs differ from native approved policy"
-        );
+    let catalog = json(&workspace.join("crates/airk-retrieval/src/model_catalog.json"));
+    assert_eq!(catalog["schema"], 3);
+    let profile = &catalog["profiles"]
+        .as_array()
+        .filter(|p| p.len() == 1)
+        .unwrap()[0];
+    let id = profile["id"].as_str().unwrap();
+    assert_eq!(id, "minilm-l6-v2-candle-fp16-v1");
+    assert_eq!(id, catalog["default_profile"]);
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let model_dir = out.join(id);
+    fs::create_dir_all(&model_dir).unwrap();
+    let manifest = model_dir.join("model.json");
+    fs::write(&manifest, serde_json::to_vec(&profile["manifest"]).unwrap()).unwrap();
+    if env::var_os("CARGO_FEATURE_BUNDLED_MODEL").is_none() {
+        return;
     }
-    let profiles = catalog["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 1);
-    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let directory = env::var_os("AIRK_BUNDLED_MODEL_DIR")
+    let policy = json(&workspace.join("fixtures/models/model-policy.json"));
+    assert_eq!(policy["schema"], "airk.minilm.native-policy/3");
+    assert_eq!(policy["catalog"], catalog);
+    let cache = env::var_os("AIRK_BUNDLED_MODEL_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace.join("target/local-vector-model"));
-    let mut generated = String::from(
-        "pub type EmbeddedProfileFiles = &'static [(&'static str, &'static [u8])];\npub static PROFILES: &[(&str, EmbeddedProfileFiles)] = &[\n",
+    let mut encoder = verified_files(
+        profile["assets"].as_array().unwrap(),
+        "name",
+        &[
+            "model.fp16.safetensors",
+            "config.json",
+            "tokenizer.json",
+            "LICENSE",
+        ],
+        &cache.join(id),
+        &model_dir,
     );
-    for profile in profiles {
-        let id = profile["id"].as_str().unwrap();
-        assert_eq!(id, "minilm-l6-v2-fp16-v1");
-        assert_eq!(profile["precision"], "float16");
-        let weight = profile["assets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["name"] == "model.onnx")
-            .unwrap();
-        assert_eq!(weight["sha256"], profile["manifest"]["model_sha256"]);
-        assert!(
-            profile
-                .get("quantization")
-                .is_none_or(|value| value.is_null()),
-            "original graph must not inherit trained mixed policy"
-        );
-        let destination = output.join(id);
-        fs::create_dir_all(&destination).unwrap();
-        fs::write(
-            destination.join("model.json"),
-            serde_json::to_vec(&profile["manifest"]).unwrap(),
-        )
-        .unwrap();
-        if env::var_os("CARGO_FEATURE_BUNDLED_MODEL").is_none() {
-            continue;
-        }
-        let prepared = directory.join(id);
-        let manifest_path = prepared.join("model.json");
-        println!("cargo:rerun-if-changed={}", manifest_path.display());
-        let manifest = fs::read(manifest_path).expect("Prepare the exact FP16 model from authenticated local inputs using scripts/provision-local-model.py, then set AIRK_BUNDLED_MODEL_DIR");
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&manifest).unwrap(),
-            profile["manifest"]
-        );
-        generated.push_str(&format!("({id:?}, &[\n"));
-        let mut names = std::collections::BTreeSet::new();
-        assert_eq!(profile["assets"].as_array().unwrap().len(), 3);
-        for asset in profile["assets"].as_array().unwrap() {
-            let name = asset["name"].as_str().unwrap();
-            assert!(names.insert(name));
-            let field = match name {
-                "model.onnx" => "model_sha256",
-                "tokenizer.json" => "tokenizer_sha256",
-                "LICENSE" => "license_sha256",
-                _ => panic!("unexpected bundled asset"),
-            };
-            assert_eq!(asset["sha256"], profile["manifest"][field]);
-            let file = prepared.join(name);
-            println!("cargo:rerun-if-changed={}", file.display());
-            let metadata = fs::symlink_metadata(&file).unwrap();
-            assert!(metadata.is_file() && !metadata.file_type().is_symlink());
-            assert_eq!(metadata.len(), asset["bytes"].as_u64().unwrap());
-            let bytes = fs::read(file).unwrap();
-            assert_eq!(bytes.len() as u64, asset["bytes"].as_u64().unwrap());
-            assert_eq!(
-                format!("{:x}", Sha256::digest(&bytes)),
-                asset["sha256"].as_str().unwrap()
-            );
-            // Snapshot verified bytes: later cache edits cannot change the payload.
-            fs::write(destination.join(name), bytes).unwrap();
-            generated.push_str(&format!(
-                "({name:?}, include_bytes!({:?})),\n",
-                destination.join(name).to_str().unwrap()
-            ));
-        }
-        generated.push_str(&format!(
-            "(\"model.json\", include_bytes!({:?})),\n]),\n",
-            destination.join("model.json").to_str().unwrap()
-        ));
-    }
-    generated.push_str("];\n");
-    fs::write(output.join("bundled_model.rs"), generated).unwrap();
+    encoder.push(format!("(\"model.json\", include_bytes!({manifest:?}))"));
+    let gte = json(&workspace.join("scripts/workbench-scoring/gte-catalog.json"));
+    assert_eq!(gte["schema"], "airk.workbench.gte-catalog/2");
+    let scorer = verified_files(
+        gte["files"].as_array().unwrap(),
+        "path",
+        &[
+            "model.fp16.safetensors",
+            "config.json",
+            "tokenizer.json",
+            "LICENSE-Apache-2.0.txt",
+            "NOTICE.md",
+        ],
+        &cache.join("gte-reranker-modernbert-base"),
+        &out.join("gte"),
+    );
+    let generated = format!(
+        "pub type EmbeddedProfileFiles = &'static [(&'static str, &'static [u8])];\n\
+         pub static PROFILES: &[(&str, EmbeddedProfileFiles)] = &[({id:?}, &[{}])];\n\
+         static GTE: EmbeddedProfileFiles = &[{}];\n",
+        encoder.join(",\n"),
+        scorer.join(",\n"),
+    );
+    fs::write(out.join("bundled_model.rs"), generated).unwrap();
 }

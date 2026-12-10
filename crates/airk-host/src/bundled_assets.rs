@@ -1,37 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit offline extraction of verified embedded model assets.
-/// The linked runtime's available provider roster violates the shipped model contract.
-#[derive(Debug)]
-pub struct UnexpectedExecutionProviders {
-    pub execution_providers: Vec<String>,
-}
-
-impl std::fmt::Display for UnexpectedExecutionProviders {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "expected only CPUExecutionProvider, linked ONNX Runtime reported {:?}",
-            self.execution_providers
-        )
-    }
-}
-
-impl std::error::Error for UnexpectedExecutionProviders {}
-
-#[cfg(all(feature = "bundled-model", feature = "local-inference"))]
-fn verify_execution_providers(
-    providers: Vec<String>,
-) -> Result<Vec<String>, UnexpectedExecutionProviders> {
-    if providers == ["CPUExecutionProvider"] {
-        Ok(providers)
-    } else {
-        Err(UnexpectedExecutionProviders {
-            execution_providers: providers,
-        })
-    }
-}
-
-/// Exercise the embedded graph inside an exact private native service fixture.
+/// Exercise the embedded encoder inside a private native service fixture.
 /// This does not register projects, publish an index, or touch the user's runtime.
 #[cfg(all(feature = "bundled-model", feature = "local-inference"))]
 pub fn verify_model_smoke() -> Result<serde_json::Value> {
@@ -50,8 +19,6 @@ pub fn verify_model_smoke() -> Result<serde_json::Value> {
     let report = airk_kernel::inference_owner::run_service_inference(
         ownership,
         || -> Result<serde_json::Value> {
-            let execution_providers =
-                verify_execution_providers(airk_retrieval::available_execution_providers()?)?;
             let plan = EmbeddedAssets::plan()?;
             let model =
                 airk_retrieval::model::EmbeddingModel::open_native_assets(&EmbeddedAssets, &plan)?;
@@ -69,12 +36,12 @@ pub fn verify_model_smoke() -> Result<serde_json::Value> {
                 "embedded model smoke output differs from approved contract"
             );
             Ok(serde_json::json!({
-                "schema": 1,
+                "schema": 2,
                 "source": "embedded",
-                "engine": airk_retrieval::model::ONNX_RUNTIME_ENGINE,
-                "execution_providers": execution_providers,
+                "engine": airk_core::embedding::CANDLE_ENGINE_ID,
+                "candle_version": airk_core::embedding::CANDLE_ENGINE_VERSION,
                 "profile": airk_retrieval::model_catalog::selected_profile()?.id,
-                "legacy_identity": plan.legacy_identity,
+                "weight_sha256": plan.assets[&airk_core::model_objects::ModelAssetName::ModelFp16Safetensors].sha256,
                 "pipeline_digest": plan.pipeline_digest,
                 "dimensions": first.len(),
                 "repeat_equal": true,
@@ -94,10 +61,36 @@ use std::{fs, io::Write};
 #[cfg(feature = "bundled-model")]
 include!(concat!(env!("OUT_DIR"), "/bundled_model.rs"));
 
+/// Return a borrowed scorer asset after checking its signed catalog binding.
+#[cfg(feature = "bundled-model")]
+pub fn gte_asset(name: &str) -> Result<&'static [u8]> {
+    use anyhow::Context;
+    let catalog = airk_core::workbench_scoring::GteCatalog::decode(include_bytes!(
+        "../../../scripts/workbench-scoring/gte-catalog.json"
+    ))?;
+    let row = catalog
+        .files
+        .iter()
+        .find(|r| r.path == name)
+        .context("unknown gte asset")?;
+    let bytes = GTE
+        .iter()
+        .find(|(key, _)| *key == name)
+        .context("missing embedded gte asset")?
+        .1;
+    ensure!(
+        bytes.len() as u64 == row.bytes
+            && airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(bytes).into())
+                == row.sha256,
+        "embedded gte asset differs from its catalog: {name}"
+    );
+    Ok(bytes)
+}
+
 fn manifest_bytes() -> Result<&'static [u8]> {
     Ok(include_bytes!(concat!(
         env!("OUT_DIR"),
-        "/minilm-l6-v2-fp16-v1/model.json"
+        "/minilm-l6-v2-candle-fp16-v1/model.json"
     )))
 }
 pub fn manifest() -> Result<serde_json::Value> {
@@ -313,9 +306,20 @@ pub fn verify_inventory() -> Result<serde_json::Value> {
             == serde_json::to_value(&profile.manifest)?,
         "embedded manifest differs"
     );
+    let scorer = airk_core::workbench_scoring::GteCatalog::decode(include_bytes!(
+        "../../../scripts/workbench-scoring/gte-catalog.json"
+    ))?;
+    ensure!(
+        GTE.len() == scorer.files.len(),
+        "unexpected embedded scorer inventory"
+    );
+    for row in &scorer.files {
+        gte_asset(&row.path)?;
+    }
     Ok(serde_json::json!({
         "schema": 1,
         "fp32_included": false,
+        "scorer_assets": scorer.files.iter().map(|row| serde_json::json!({"name":row.path, "bytes":row.bytes, "sha256":row.sha256})).collect::<Vec<_>>(),
         "profiles": [{
             "id": profile.id,
             "precision": profile.precision,
@@ -330,16 +334,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_smoke_refuses_unexpected_execution_providers() {
-        for names in [
-            vec!["CPUExecutionProvider", "OtherExecutionProvider"],
-            vec!["OtherExecutionProvider"],
-            vec!["CPUExecutionProvider", "CPUExecutionProvider"],
-            vec![],
-        ] {
-            let providers: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-            let refusal = verify_execution_providers(providers).unwrap_err();
-            assert_eq!(refusal.execution_providers, names);
-        }
+    fn bundled_checkpoint_runs_through_the_native_service_owner() -> Result<()> {
+        let report = verify_model_smoke()?;
+        ensure!(report["engine"] == "candle-cpu" && report["candle_version"] == "0.11.1");
+        ensure!(report["dimensions"] == 384 && report["repeat_equal"] == true);
+        ensure!(
+            report["weight_sha256"]
+                == "e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_scorer_asset_is_refused() {
+        assert!(gte_asset("unknown").is_err());
     }
 }

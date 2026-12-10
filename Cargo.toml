@@ -65,7 +65,9 @@ diskann-vector = "=0.59.0"
 flate2 = "=1.1.10"
 futures = "0.3"
 notify = "=8.2.0"
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std"] }
+candle-core = { version = "=0.11.1", default-features = false }
+candle-nn = { version = "=0.11.1", default-features = false }
+candle-transformers = { version = "=0.11.1", default-features = false }
 tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"] }
 libc = "=0.2.190"
 windows-sys = "=0.61.2"

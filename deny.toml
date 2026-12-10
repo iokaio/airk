@@ -27,7 +27,7 @@ unused-ignored-advisory = "deny"
 # cargo-deny matches advisory IDs; dependency-audit.py remains responsible for
 # the exact package/version, review_by date and stale-exception checks.
 ignore = [
-    { id = "RUSTSEC-2024-0436", reason = "Existing audit-exceptions.json: paste 1.0.15 is a tokenizers compile-time proc-macro; unmaintained notice, reviewed 2026-10-30, review_by 2027-01-31." },
+    { id = "RUSTSEC-2024-0436", reason = "Existing audit-exceptions.json: paste 1.0.15 is a compile-time proc macro for tokenizers, gemm and its kernels, and pulp; unmaintained notice, reviewed 2026-10-30, review_by 2027-01-31." },
     { id = "RUSTSEC-2026-0192", reason = "Existing audit-exceptions.json: ttf-parser 0.25.1 is reached through pinned pdf-extract/lopdf in the bounded PDF subprocess; unmaintained notice, reviewed 2026-10-30, review_by 2027-01-31." },
 ]
 

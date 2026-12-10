@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deliberately provisioned local embedding adapters; no runtime asset downloads.
-use crate::{onnx::OnnxModel, vector::LocalModel};
+use crate::{minilm::MiniLmModel, vector::LocalModel};
 use airk_core::{
     embedding::{EmbeddingCache, EmbeddingDescriptor, lookup_embedding, store_embedding},
     identity::{Sha256Digest, framed_digest},
@@ -15,6 +15,28 @@ use std::{
     io::Read,
     path::Path,
 };
+
+/// Materialize a catalog-authenticated safetensors envelope once on the CPU.
+/// Learned tensors widen one at a time. MiniLM position IDs retain integer precision.
+#[cfg(feature = "local-inference")]
+pub fn materialize_fp32(
+    verified_weights: &[u8],
+) -> Result<std::collections::HashMap<String, candle_core::Tensor>> {
+    use candle_core::{DType, Device, safetensors::SliceSafetensors};
+    let input = SliceSafetensors::new(verified_weights)?;
+    let mut weights = std::collections::HashMap::new();
+    for (name, _) in input.tensors() {
+        let tensor = input.load(&name, &Device::Cpu)?;
+        let value = match tensor.dtype() {
+            DType::F16 => tensor.to_dtype(DType::F32)?,
+            DType::I64 if name == "embeddings.position_ids" && tensor.dims() == [1, 512] => tensor,
+            _ => anyhow::bail!("unexpected tensor type or dimensions for {name}"),
+        };
+        weights.insert(name, value);
+    }
+    ensure!(!weights.is_empty(), "empty checkpoint");
+    Ok(weights)
+}
 
 pub(crate) struct DirectoryAssets<'a>(pub &'a Path);
 impl ModelAssetSource for DirectoryAssets<'_> {
@@ -101,22 +123,31 @@ pub(crate) fn verified_source_bytes<'a>(
 #[cfg(all(test, feature = "local-inference"))]
 mod borrowed_asset_tests;
 
-pub const ONNX_RUNTIME_VERSION: &str = "1.30.0";
-pub const ONNX_RUNTIME_ENGINE: &str = "onnxruntime-cpu/1.30.0";
-pub const ONNX_RUNTIME: &str = "onnxruntime-cpu/1.30.0/airk-trained-mixed-int8-b1-v2";
+/// CPU pipeline identity used by collection metadata and the native worker.
+pub fn minilm_runtime() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        format!(
+            "{}/{}/airk-minilm-fp16-f32/1",
+            airk_core::embedding::CANDLE_ENGINE_ID,
+            airk_core::embedding::CANDLE_ENGINE_VERSION
+        )
+    })
+}
 pub const MAX_MODEL_BYTES: u64 = 268_435_456;
 pub const MAX_TOKENIZER_BYTES: u64 = 4_194_304;
 pub const MAX_INPUT_BYTES: usize = 16_384;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct OnnxManifest {
+pub struct MiniLmManifest {
     pub schema: u32,
     pub name: String,
     pub license: String,
     pub source: String,
     pub revision: String,
     pub model_sha256: String,
+    pub config_sha256: String,
     pub tokenizer_sha256: String,
     pub license_sha256: String,
     pub dimensions: usize,
@@ -142,7 +173,7 @@ pub struct ModelInfo {
 pub enum EmbeddingModel {
     Remote(Box<crate::remote_model::RemoteModel>),
     WordVectors(LocalModel),
-    Onnx(Box<OnnxModel>),
+    MiniLm(Box<MiniLmModel>),
 }
 
 /// Untruncated token offsets for one bounded planning slice. Special tokens have
@@ -204,9 +235,9 @@ pub struct EmbeddingCacheStats {
     pub inputs: u64,
     /// Inputs whose effective model text is whitespace-only.
     pub blank_inputs: u64,
-    /// Repeated nonblank exact inputs within bounded ONNX batches.
+    /// Repeated nonblank exact inputs within bounded MiniLM batches.
     pub duplicate_inputs: u64,
-    /// Successful ONNX plan executions, excluding cache hits and blank inputs.
+    /// Successful MiniLM plan executions, excluding cache hits and blank inputs.
     pub actual_forwards: u64,
     /// Distinct executed inputs; cache hits and blanks are not tokenized again.
     pub tokenized_inputs: u64,
@@ -264,12 +295,44 @@ pub struct EmbeddingCacheContext<'a> {
     pub working_memory_bytes: usize,
 }
 
-/// Match the ONNX adapter's bounded UTF-8 prefix before its early blank return.
-pub(crate) fn onnx_input_is_blank(text: &str) -> bool {
-    onnx_input_prefix(text).trim().is_empty()
+/// Match the MiniLM adapter's bounded UTF-8 prefix before its early blank return.
+pub(crate) fn minilm_input_is_blank(text: &str) -> bool {
+    minilm_input_prefix(text).trim().is_empty()
 }
 
-pub(crate) fn onnx_input_prefix(text: &str) -> &str {
+/// Keep worker messages bounded while counting byte and token truncation once per input.
+pub(crate) fn remote_minilm_batch<T>(
+    texts: &[&str],
+    mut forward: impl FnMut(&[&str]) -> Result<(Vec<T>, EmbeddingCacheStats)>,
+) -> Result<(Vec<T>, EmbeddingCacheStats)> {
+    ensure!(
+        !texts.is_empty() && texts.len() <= crate::embedding_batch::MAX_BATCH_CHUNKS,
+        "invalid remote MiniLM batch size"
+    );
+    if texts.iter().all(|text| text.len() <= MAX_INPUT_BYTES) {
+        return forward(texts);
+    }
+    // The worker reports an aggregate count. Keep byte-truncated inputs together so
+    // those which also exceed the token limit are counted exactly once.
+    let mut results = Vec::with_capacity(texts.len());
+    let mut stats = EmbeddingCacheStats::default();
+    for group in texts.chunk_by(|a, b| (a.len() > MAX_INPUT_BYTES) == (b.len() > MAX_INPUT_BYTES)) {
+        let (vectors, observed) = if group[0].len() > MAX_INPUT_BYTES {
+            let prefixes: Vec<_> = group.iter().map(|text| minilm_input_prefix(text)).collect();
+            let (vectors, mut observed) = forward(&prefixes)?;
+            observed.truncated_inputs = group.len() as u64;
+            (vectors, observed)
+        } else {
+            forward(group)?
+        };
+        stats.workers = stats.workers.max(observed.workers);
+        stats.add_execution(&observed);
+        results.extend(vectors);
+    }
+    Ok((results, stats))
+}
+
+pub(crate) fn minilm_input_prefix(text: &str) -> &str {
     let mut end = text.len().min(MAX_INPUT_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -313,18 +376,18 @@ fn valid_digest(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub(crate) fn onnx_manifest(bytes: &[u8]) -> Result<(OnnxManifest, String)> {
-    let manifest: OnnxManifest =
-        serde_json::from_slice(bytes).context("invalid ONNX model manifest")?;
+pub(crate) fn minilm_manifest(bytes: &[u8]) -> Result<(MiniLmManifest, String)> {
+    let manifest: MiniLmManifest =
+        serde_json::from_slice(bytes).context("invalid MiniLM model manifest")?;
     ensure!(
-        manifest.schema == 2
+        manifest.schema == 3
             && (1..=2048).contains(&manifest.dimensions)
             && (8..=512).contains(&manifest.max_tokens),
-        "unsupported ONNX embedding dimensions or context size"
+        "unsupported MiniLM embedding dimensions or context size"
     );
     ensure!(
         manifest.pooling == "attention-mask-mean-l2",
-        "unsupported ONNX pooling specification"
+        "unsupported MiniLM pooling specification"
     );
     for value in [
         &manifest.name,
@@ -339,6 +402,7 @@ pub(crate) fn onnx_manifest(bytes: &[u8]) -> Result<(OnnxManifest, String)> {
     }
     for digest in [
         &manifest.model_sha256,
+        &manifest.config_sha256,
         &manifest.tokenizer_sha256,
         &manifest.license_sha256,
     ] {
@@ -351,78 +415,65 @@ pub(crate) fn onnx_manifest(bytes: &[u8]) -> Result<(OnnxManifest, String)> {
     {
         ensure!(
             !name.is_empty() && name.len() <= 128 && names.insert(name),
-            "invalid or duplicate ONNX input name"
+            "invalid or duplicate MiniLM input name"
         );
     }
     ensure!(
         !manifest.output.is_empty() && manifest.output.len() <= 128,
-        "invalid ONNX output name"
+        "invalid MiniLM output name"
     );
-    let identity = onnx_identity(&manifest, onnx_runtime(&manifest))?;
+    let identity = minilm_identity(&manifest, minilm_runtime())?;
     Ok((manifest, identity))
 }
 
-pub const ONNX_FP16_RUNTIME: &str = "onnxruntime/1.30.0/airk-minilm-fp16-shared/1";
-
-fn onnx_runtime(manifest: &OnnxManifest) -> &'static str {
-    if manifest.model_sha256 == crate::model_catalog::FP16_MODEL_SHA256 {
-        ONNX_FP16_RUNTIME
-    } else {
-        ONNX_RUNTIME
-    }
-}
-
-const RETAINED_ONNX_RUNTIME_V1: &str = "onnxruntime-cpu/1.22.1/airk-int8-b1-1";
-const ONNX_METADATA_PLATFORMS: [(&str, &str); 4] = [
+const MINILM_METADATA_PLATFORMS: [(&str, &str); 4] = [
     ("x86_64", "windows"),
     ("aarch64", "macos"),
     ("x86_64", "macos"),
     ("x86_64", "linux"),
 ];
 /// Metadata-only runtime recognition AFTER complete descriptor/set admission.
-pub(crate) fn runtime_from_authenticated_onnx_descriptor(
+pub(crate) fn runtime_from_authenticated_minilm_descriptor(
     descriptor: &EmbeddingDescriptor,
 ) -> Result<&'static str> {
-    for runtime in [RETAINED_ONNX_RUNTIME_V1, ONNX_RUNTIME, ONNX_FP16_RUNTIME] {
-        for (arch, os) in ONNX_METADATA_PLATFORMS {
-            if descriptor.inference
-                == framed_digest(
-                    b"airk-inference/1",
-                    &[runtime.as_bytes(), arch.as_bytes(), os.as_bytes()],
-                )
-            {
-                return Ok(runtime);
-            }
+    let runtime = minilm_runtime();
+    for (arch, os) in MINILM_METADATA_PLATFORMS {
+        if descriptor.inference
+            == framed_digest(
+                b"airk-inference/1",
+                &[runtime.as_bytes(), arch.as_bytes(), os.as_bytes()],
+            )
+        {
+            return Ok(runtime);
         }
     }
-    anyhow::bail!("authenticated ONNX metadata runtime is unrecognized")
+    anyhow::bail!("authenticated MiniLM metadata runtime is unrecognized")
 }
 
-fn onnx_identity(manifest: &OnnxManifest, runtime: &str) -> Result<String> {
+fn minilm_identity(manifest: &MiniLmManifest, runtime: &str) -> Result<String> {
     let mut digest = Sha256::new();
     digest.update(runtime.as_bytes());
     digest.update(serde_json::to_vec(manifest)?);
     Ok(format!("{:x}", digest.finalize()))
 }
-fn authenticated_onnx_descriptor(
-    manifest: &OnnxManifest,
+fn authenticated_minilm_descriptor(
+    manifest: &MiniLmManifest,
     set: &ModelObjectSet,
 ) -> Result<(EmbeddingDescriptor, String)> {
-    let current = descriptor_from_manifest(DescriptorManifest::Onnx(manifest))?;
-    let identity = onnx_identity(manifest, onnx_runtime(manifest))?;
+    let current = descriptor_from_manifest(DescriptorManifest::MiniLm(manifest))?;
+    let identity = minilm_identity(manifest, minilm_runtime())?;
     if current.identity()? == set.pipeline_digest && identity == set.legacy_identity {
         return Ok((current, identity));
     }
     // Read-only compatibility metadata only. These exact historical/current
     // platform identities never authorize opening a model or relabel old vectors.
-    for runtime in [RETAINED_ONNX_RUNTIME_V1, ONNX_RUNTIME, ONNX_FP16_RUNTIME] {
-        let identity = onnx_identity(manifest, runtime)?;
-        if identity != set.legacy_identity {
-            continue;
-        }
-        for (arch, os) in ONNX_METADATA_PLATFORMS {
+    let runtime = minilm_runtime();
+    {
+        let identity = minilm_identity(manifest, runtime)?;
+        ensure!(identity == set.legacy_identity, "model identity differs");
+        for (arch, os) in MINILM_METADATA_PLATFORMS {
             let descriptor =
-                descriptor_for_platform(DescriptorManifest::Onnx(manifest), runtime, arch, os)?;
+                descriptor_for_platform(DescriptorManifest::MiniLm(manifest), runtime, arch, os)?;
             if descriptor.identity()? == set.pipeline_digest {
                 return Ok((descriptor, identity));
             }
@@ -433,25 +484,21 @@ fn authenticated_onnx_descriptor(
     )
 }
 /// Metadata comparison only; opening still requires the strict active catalog.
-pub fn onnx_descriptor_uses_current_runtime(descriptor: &EmbeddingDescriptor) -> bool {
-    [ONNX_RUNTIME, ONNX_FP16_RUNTIME]
-        .into_iter()
-        .any(|runtime| {
-            descriptor.inference
-                == framed_digest(
-                    b"airk-inference/1",
-                    &[
-                        runtime.as_bytes(),
-                        std::env::consts::ARCH.as_bytes(),
-                        std::env::consts::OS.as_bytes(),
-                    ],
-                )
-        })
+pub fn minilm_descriptor_uses_current_runtime(descriptor: &EmbeddingDescriptor) -> bool {
+    descriptor.inference
+        == framed_digest(
+            b"airk-inference/1",
+            &[
+                minilm_runtime().as_bytes(),
+                std::env::consts::ARCH.as_bytes(),
+                std::env::consts::OS.as_bytes(),
+            ],
+        )
 }
 
 enum VerifiedManifest {
     Word(crate::vector::ModelManifest),
-    Onnx(Box<OnnxManifest>, String),
+    MiniLm(Box<MiniLmManifest>, String),
 }
 
 fn inspect_assets(directory: &Path) -> Result<VerifiedManifest> {
@@ -465,10 +512,16 @@ fn inspect_source_assets(source: &dyn ModelAssetSource) -> Result<VerifiedManife
         let model = LocalModel::open_assets(source)?;
         return Ok(VerifiedManifest::Word(model.manifest));
     }
-    let (manifest, identity) = onnx_manifest(&bytes)?;
+    let (manifest, identity) = minilm_manifest(&bytes)?;
     verified_source_asset(
         source,
-        ModelAssetName::ModelOnnx,
+        ModelAssetName::ConfigJson,
+        ModelAssetName::ConfigJson.maximum_bytes(),
+        &manifest.config_sha256,
+    )?;
+    verified_source_asset(
+        source,
+        ModelAssetName::ModelFp16Safetensors,
         MAX_MODEL_BYTES,
         &manifest.model_sha256,
     )?;
@@ -484,7 +537,7 @@ fn inspect_source_assets(source: &dyn ModelAssetSource) -> Result<VerifiedManife
         65_536,
         &manifest.license_sha256,
     )?;
-    Ok(VerifiedManifest::Onnx(Box::new(manifest), identity))
+    Ok(VerifiedManifest::MiniLm(Box::new(manifest), identity))
 }
 
 /// Inspect and verify all assets without compiling an inference plan.
@@ -499,9 +552,9 @@ pub fn inspect(directory: &Path) -> Result<ModelInfo> {
             max_tokens: None,
             max_input_bytes: None,
         },
-        VerifiedManifest::Onnx(manifest, identity) => ModelInfo {
+        VerifiedManifest::MiniLm(manifest, identity) => ModelInfo {
             identity,
-            backend: onnx_runtime(&manifest),
+            backend: minilm_runtime(),
             name: manifest.name,
             license: manifest.license,
             dimensions: manifest.dimensions,
@@ -511,15 +564,15 @@ pub fn inspect(directory: &Path) -> Result<ModelInfo> {
     })
 }
 
-/// Verify the complete cache pipeline without compiling ONNX inference.
+/// Verify the complete cache pipeline without compiling MiniLM inference.
 /// Returns the same descriptor as an opened model with these verified assets.
 pub fn inspect_cache_descriptor(directory: &Path) -> Result<EmbeddingDescriptor> {
     match inspect_assets(directory)? {
         VerifiedManifest::Word(manifest) => {
             descriptor_from_manifest(DescriptorManifest::Word(&manifest))
         }
-        VerifiedManifest::Onnx(manifest, _) => {
-            descriptor_from_manifest(DescriptorManifest::Onnx(&manifest))
+        VerifiedManifest::MiniLm(manifest, _) => {
+            descriptor_from_manifest(DescriptorManifest::MiniLm(&manifest))
         }
     }
 }
@@ -543,17 +596,23 @@ pub fn plan_from_asset_references(
                 manifest.sha256,
             )
         }
-        Some(2) => {
-            let (manifest, identity) = onnx_manifest(bytes)?;
+        Some(3) => {
+            let (manifest, identity) = minilm_manifest(bytes)?;
             (
-                descriptor_from_manifest(DescriptorManifest::Onnx(&manifest))?,
+                descriptor_from_manifest(DescriptorManifest::MiniLm(&manifest))?,
                 identity,
             )
         }
         _ => anyhow::bail!("unsupported model metadata schema"),
     };
     let set = ModelObjectSet {
-        version: 1,
+        version: 2,
+        engine_id: if assets.contains_key(&ModelAssetName::VocabularyJson) {
+            airk_core::embedding::WORD_ENGINE_ID
+        } else {
+            airk_core::embedding::CANDLE_ENGINE_ID
+        }
+        .to_owned(),
         shared: None,
         pipeline_digest: descriptor.identity()?,
         legacy_identity,
@@ -584,12 +643,13 @@ pub fn inspect_asset_plan(source: &dyn ModelAssetSource) -> Result<ModelObjectSe
             manifest.sha256,
             vec![ModelAssetName::ModelJson, ModelAssetName::VocabularyJson],
         ),
-        VerifiedManifest::Onnx(manifest, identity) => (
-            descriptor_from_manifest(DescriptorManifest::Onnx(&manifest))?,
+        VerifiedManifest::MiniLm(manifest, identity) => (
+            descriptor_from_manifest(DescriptorManifest::MiniLm(&manifest))?,
             identity,
             vec![
                 ModelAssetName::ModelJson,
-                ModelAssetName::ModelOnnx,
+                ModelAssetName::ModelFp16Safetensors,
+                ModelAssetName::ConfigJson,
                 ModelAssetName::TokenizerJson,
                 ModelAssetName::License,
             ],
@@ -611,7 +671,13 @@ pub fn inspect_asset_plan(source: &dyn ModelAssetSource) -> Result<ModelObjectSe
         );
     }
     let set = ModelObjectSet {
-        version: 1,
+        version: 2,
+        engine_id: if assets.contains_key(&ModelAssetName::VocabularyJson) {
+            airk_core::embedding::WORD_ENGINE_ID
+        } else {
+            airk_core::embedding::CANDLE_ENGINE_ID
+        }
+        .to_owned(),
         shared: None,
         pipeline_digest: descriptor.identity()?,
         legacy_identity,
@@ -628,8 +694,12 @@ pub fn inspect_asset_plan(source: &dyn ModelAssetSource) -> Result<ModelObjectSe
 /// evaluation owner may admit another exact sealed manifest for comparison.
 pub fn require_selected_model_manifest(manifest: &[u8]) -> Result<()> {
     let schema = serde_json::from_slice::<serde_json::Value>(manifest)?["schema"].as_u64();
-    if schema == Some(2) {
-        let (definition, _) = onnx_manifest(manifest)?;
+    ensure!(
+        matches!(schema, Some(1 | 3)),
+        "unsupported model metadata schema"
+    );
+    if schema == Some(3) {
+        let (definition, _) = minilm_manifest(manifest)?;
         #[cfg(all(feature = "local-inference", feature = "test-support"))]
         if crate::native_inference::evaluation_model_lease(manifest).is_some() {
             return Ok(());
@@ -637,7 +707,7 @@ pub fn require_selected_model_manifest(manifest: &[u8]) -> Result<()> {
         crate::model_catalog::approved_manifest(&definition)?;
         ensure!(
             definition == crate::model_catalog::selected_profile()?.manifest,
-            "model selection differs from the bundled INT8 profile for this CPU; use bundled model setup"
+            "model selection differs from the bundled MiniLM profile for this CPU; use bundled model setup"
         );
     }
     Ok(())
@@ -655,7 +725,7 @@ pub fn inspect_object_plan(directory: &Path) -> Result<ModelObjectSet> {
     }
     // New installations must use the same CPU-selected pipeline as automatic
     // setup. Retained metadata remains readable for upgrade/retirement, but an
-    // obsolete or edited ONNX manifest must never be acknowledged as installed
+    // obsolete or edited MiniLM manifest must never be acknowledged as installed
     // and then silently replaced by the bundled default at the next index.
     let manifest = read_asset(directory, "model.json", 16_384)?;
     let schema = serde_json::from_slice::<serde_json::Value>(&manifest)?["schema"].as_u64();
@@ -664,9 +734,10 @@ pub fn inspect_object_plan(directory: &Path) -> Result<ModelObjectSet> {
     let info = inspect(directory)?;
     let names: &[ModelAssetName] = match schema {
         Some(1) => &[ModelAssetName::ModelJson, ModelAssetName::VocabularyJson],
-        Some(2) => &[
+        Some(3) => &[
             ModelAssetName::ModelJson,
-            ModelAssetName::ModelOnnx,
+            ModelAssetName::ModelFp16Safetensors,
+            ModelAssetName::ConfigJson,
             ModelAssetName::TokenizerJson,
             ModelAssetName::License,
         ],
@@ -689,7 +760,13 @@ pub fn inspect_object_plan(directory: &Path) -> Result<ModelObjectSet> {
         "model changed during object planning"
     );
     let set = ModelObjectSet {
-        version: 1,
+        version: 2,
+        engine_id: if assets.contains_key(&ModelAssetName::VocabularyJson) {
+            airk_core::embedding::WORD_ENGINE_ID
+        } else {
+            airk_core::embedding::CANDLE_ENGINE_ID
+        }
+        .to_owned(),
         shared: None,
         pipeline_digest: descriptor.identity()?,
         legacy_identity: info.identity,
@@ -710,7 +787,7 @@ pub fn inspect_objects_cache_descriptor(
             descriptor_from_manifest(DescriptorManifest::Word(&manifest))?,
             manifest.sha256,
         ),
-        VerifiedManifest::Onnx(manifest, _) => authenticated_onnx_descriptor(&manifest, set)?,
+        VerifiedManifest::MiniLm(manifest, _) => authenticated_minilm_descriptor(&manifest, set)?,
     };
     ensure!(
         descriptor.identity()? == set.pipeline_digest && identity == set.legacy_identity,
@@ -774,13 +851,14 @@ pub fn descriptor_from_asset_metadata(
                 manifest.sha256,
             )
         }
-        Some(2) => {
-            ensure!(set.assets.len() == 4, "model metadata asset set mismatch");
-            let (manifest, _) = onnx_manifest(&bytes)?;
-            check_asset(ModelAssetName::ModelOnnx, &manifest.model_sha256)?;
+        Some(3) => {
+            ensure!(set.assets.len() == 5, "model metadata asset set mismatch");
+            let (manifest, _) = minilm_manifest(&bytes)?;
+            check_asset(ModelAssetName::ConfigJson, &manifest.config_sha256)?;
+            check_asset(ModelAssetName::ModelFp16Safetensors, &manifest.model_sha256)?;
             check_asset(ModelAssetName::TokenizerJson, &manifest.tokenizer_sha256)?;
             check_asset(ModelAssetName::License, &manifest.license_sha256)?;
-            authenticated_onnx_descriptor(&manifest, set)?
+            authenticated_minilm_descriptor(&manifest, set)?
         }
         _ => anyhow::bail!("unsupported model metadata schema"),
     };
@@ -803,7 +881,7 @@ impl EmbeddingModel {
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
         let model = match value["schema"].as_u64() {
             Some(1) => Self::WordVectors(LocalModel::open_assets(source)?),
-            Some(2) => Self::Onnx(Box::new(OnnxModel::open_assets(source, &bytes)?)),
+            Some(3) => Self::MiniLm(Box::new(MiniLmModel::open_assets(source, &bytes)?)),
             _ => anyhow::bail!("unsupported local embedding model schema"),
         };
         ensure!(
@@ -822,7 +900,7 @@ impl EmbeddingModel {
         match self {
             Self::Remote(model) => model.info.max_tokens,
             Self::WordVectors(_) => None,
-            Self::Onnx(model) => Some(model.manifest.max_tokens),
+            Self::MiniLm(model) => Some(model.manifest.max_tokens),
         }
     }
 
@@ -833,7 +911,7 @@ impl EmbeddingModel {
         );
         match self {
             Self::Remote(model) => model.planning_tokens(text),
-            Self::Onnx(model) => model.planning_tokens(text),
+            Self::MiniLm(model) => model.planning_tokens(text),
             Self::WordVectors(_) => {
                 let mut offsets = Vec::new();
                 let mut start = None;
@@ -862,7 +940,9 @@ impl EmbeddingModel {
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
         let model = match value["schema"].as_u64() {
             Some(1) => Self::WordVectors(LocalModel::open_assets(&source)?),
-            Some(2) => Self::Onnx(Box::new(OnnxModel::open_retained(collection, set, &bytes)?)),
+            Some(3) => Self::MiniLm(Box::new(MiniLmModel::open_retained(
+                collection, set, &bytes,
+            )?)),
             _ => anyhow::bail!("unsupported local embedding model schema"),
         };
         ensure!(
@@ -877,7 +957,9 @@ impl EmbeddingModel {
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
         match value["schema"].as_u64() {
             Some(1) => Ok(Self::WordVectors(LocalModel::open(directory)?)),
-            Some(2) => Ok(Self::Onnx(Box::new(OnnxModel::open(directory, &bytes)?))),
+            Some(3) => Ok(Self::MiniLm(Box::new(MiniLmModel::open(
+                directory, &bytes,
+            )?))),
             _ => anyhow::bail!("unsupported local embedding model schema"),
         }
     }
@@ -885,45 +967,55 @@ impl EmbeddingModel {
         match self {
             Self::Remote(model) => &model.info.identity,
             Self::WordVectors(model) => &model.manifest.sha256,
-            Self::Onnx(model) => &model.identity,
+            Self::MiniLm(model) => &model.identity,
         }
     }
     pub fn dimensions(&self) -> usize {
         match self {
             Self::Remote(model) => model.info.dimensions,
             Self::WordVectors(model) => model.manifest.dimensions,
-            Self::Onnx(model) => model.manifest.dimensions,
+            Self::MiniLm(model) => model.manifest.dimensions,
         }
     }
     pub fn specification(&self) -> &'static str {
         match self {
             Self::Remote(model) => model.info.backend,
             Self::WordVectors(_) => "local-word-vectors/mean/l2-normalized",
-            Self::Onnx(model) => onnx_runtime(&model.manifest),
+            Self::MiniLm(_) => minilm_runtime(),
         }
     }
     pub fn asset_names(&self) -> &'static [&'static str] {
         match self {
-            Self::Remote(model) if model.is_onnx() => {
-                &["model.json", "model.onnx", "tokenizer.json", "LICENSE"]
-            }
+            Self::Remote(model) if model.is_minilm() => &[
+                "model.json",
+                "model.fp16.safetensors",
+                "config.json",
+                "tokenizer.json",
+                "LICENSE",
+            ],
             Self::Remote(_) => &["model.json", "vocabulary.json"],
             Self::WordVectors(_) => &["model.json", "vocabulary.json"],
-            Self::Onnx(_) => &["model.json", "model.onnx", "tokenizer.json", "LICENSE"],
+            Self::MiniLm(_) => &[
+                "model.json",
+                "model.fp16.safetensors",
+                "config.json",
+                "tokenizer.json",
+                "LICENSE",
+            ],
         }
     }
     #[cfg(all(feature = "local-inference", feature = "test-support"))]
     pub fn evaluation_inputs(&self, text: &str) -> Result<serde_json::Value> {
         match self {
-            Self::Onnx(model) => model.evaluation_inputs(text),
-            _ => anyhow::bail!("native encoder input capture requires the actual ONNX adapter"),
+            Self::MiniLm(model) => model.evaluation_inputs(text),
+            _ => anyhow::bail!("native encoder input capture requires the actual MiniLM adapter"),
         }
     }
     pub fn embed_text(&self, text: &str) -> Result<Option<Vec<f32>>> {
         match self {
             Self::Remote(model) => model.embed_text(text),
             Self::WordVectors(model) => model.embed_text(text),
-            Self::Onnx(model) => model.embed_text(text),
+            Self::MiniLm(model) => model.embed_text(text),
         }
     }
 
@@ -954,7 +1046,7 @@ impl EmbeddingModel {
         descriptor_from_manifest(match self {
             Self::Remote(_) => unreachable!("shared descriptor handled above"),
             Self::WordVectors(model) => DescriptorManifest::Word(&model.manifest),
-            Self::Onnx(model) => DescriptorManifest::Onnx(&model.manifest),
+            Self::MiniLm(model) => DescriptorManifest::MiniLm(&model.manifest),
         })
     }
 
@@ -962,7 +1054,7 @@ impl EmbeddingModel {
         match self {
             Self::Remote(model) => model.plan_cache_peak_bytes(),
             Self::WordVectors(_) => Ok(0),
-            Self::Onnx(model) => model.plan_cache_peak_bytes(),
+            Self::MiniLm(model) => model.plan_cache_peak_bytes(),
         }
     }
 
@@ -980,15 +1072,15 @@ impl EmbeddingModel {
             .plan_cache_peak_bytes
             .max(self.plan_cache_peak_bytes()?);
         stats.inputs += 1;
-        let is_onnx =
-            matches!(self, Self::Onnx(_)) || matches!(self, Self::Remote(model) if model.is_onnx());
-        let blank = if is_onnx {
-            onnx_input_is_blank(text)
+        let is_minilm = matches!(self, Self::MiniLm(_))
+            || matches!(self, Self::Remote(model) if model.is_minilm());
+        let blank = if is_minilm {
+            minilm_input_is_blank(text)
         } else {
             text.trim().is_empty()
         };
         stats.blank_inputs += u64::from(blank);
-        if is_onnx && blank {
+        if is_minilm && blank {
             stats.inferences += 1;
             stats.no_vector += 1;
             return Ok(None);
@@ -1011,7 +1103,7 @@ impl EmbeddingModel {
                 vector
             }
             Self::WordVectors(model) => model.embed_text(text)?,
-            Self::Onnx(model) => {
+            Self::MiniLm(model) => {
                 let (vector, execution) = model.embed_text_measured(text, 1 << 30)?;
                 stats.add_execution(&execution);
                 vector
@@ -1034,31 +1126,20 @@ impl EmbeddingModel {
 #[derive(Clone, Copy)]
 enum DescriptorManifest<'a> {
     Word(&'a crate::vector::ModelManifest),
-    Onnx(&'a OnnxManifest),
+    MiniLm(&'a MiniLmManifest),
 }
 
 fn descriptor_from_manifest(source: DescriptorManifest<'_>) -> Result<EmbeddingDescriptor> {
     descriptor_for_platform(
         source,
-        match source {
-            DescriptorManifest::Word(_) => ONNX_RUNTIME,
-            DescriptorManifest::Onnx(manifest) => onnx_runtime(manifest),
-        },
+        minilm_runtime(),
         std::env::consts::ARCH,
         std::env::consts::OS,
     )
 }
 /// The shipped preprocessing identity is part of every MiniLM vector and cache key.
-fn onnx_preprocessing(runtime: &str, max_tokens: usize) -> Result<Sha256Digest> {
-    if runtime == ONNX_FP16_RUNTIME && (MAX_INPUT_BYTES, max_tokens) == (16_384, 256) {
-        // Fixed digest of the released tokenizer policy for this exact input budget and context.
-        return "1fd562af0de01bdd7dd0efaed23888848c73162ae52d3226b0aa76c08fc1c7eb".parse();
-    }
-    let policy = if runtime == ONNX_FP16_RUNTIME {
-        "tokenizers-0.23.2/fancy-regex/utf8-boundary-prefix/trim-empty-none/raw-single-encoding/right-truncation-reserve-specials-stride0/right-PAD-type0/smallest-32-64-128-256-512-or-context/shared-fp16-cpu-f32/1"
-    } else {
-        "tokenizers-0.23.2/fancy-regex/utf8-boundary-prefix/trim-empty-none/raw-single-encoding/right-truncation-reserve-specials-stride0/right-PAD-type0/smallest-32-64-128-256-512-or-context/int8-per-text-batch1/3"
-    };
+fn minilm_preprocessing(max_tokens: usize) -> Result<Sha256Digest> {
+    let policy = "tokenizers-0.23.2/fancy-regex/utf8-boundary-prefix/trim-empty-none/raw-wordpiece/right-truncate-reserve-specials/template-once/right-pad-type0/buckets-32-64-128-256/1";
     Ok(framed_digest(
         b"airk-preprocessing/1",
         &[&serde_json::to_vec(&(MAX_INPUT_BYTES, max_tokens, policy))?],
@@ -1067,7 +1148,7 @@ fn onnx_preprocessing(runtime: &str, max_tokens: usize) -> Result<Sha256Digest> 
 
 fn descriptor_for_platform(
     source: DescriptorManifest<'_>,
-    onnx_runtime: &str,
+    minilm_runtime: &str,
     arch: &str,
     os: &str,
 ) -> Result<EmbeddingDescriptor> {
@@ -1086,12 +1167,12 @@ fn descriptor_for_platform(
             b"airk-local-word-vectors/1".to_vec(),
             manifest.dimensions,
         ),
-        DescriptorManifest::Onnx(manifest) => (
+        DescriptorManifest::MiniLm(manifest) => (
             serde_json::to_vec(manifest)?,
             manifest.tokenizer_sha256.as_bytes().to_vec(),
-            onnx_preprocessing(onnx_runtime, manifest.max_tokens)?,
+            minilm_preprocessing(manifest.max_tokens)?,
             manifest.pooling.as_bytes().to_vec(),
-            onnx_runtime.as_bytes().to_vec(),
+            minilm_runtime.as_bytes().to_vec(),
             manifest.dimensions,
         ),
     };
@@ -1106,7 +1187,7 @@ fn descriptor_for_platform(
             b"airk-normalization/1",
             match source {
                 DescriptorManifest::Word(_) => b"l2-f64-to-f32/zero-norm-none/1",
-                DescriptorManifest::Onnx(_) => b"l2-f64-to-f32/zero-norm-error/1",
+                DescriptorManifest::MiniLm(_) => b"l2-f64-to-f32/zero-norm-error/1",
             },
         ),
         inference: framed_digest(
@@ -1135,13 +1216,13 @@ impl airk_core::EmbeddingProvider for EmbeddingModel {
 }
 
 /// Metadata-only active-catalog fence. Historical descriptors stay readable but
-/// cannot advertise usable vectors merely because their ORT version is current.
-pub fn onnx_asset_metadata_uses_active_catalog(
+/// cannot advertise usable vectors merely because their engine version is current.
+pub fn minilm_asset_metadata_uses_active_catalog(
     source: &dyn ModelAssetSource,
     set: &ModelObjectSet,
 ) -> Result<bool> {
     let descriptor = descriptor_from_asset_metadata(source, set)?;
-    if !onnx_descriptor_uses_current_runtime(&descriptor) {
+    if !minilm_descriptor_uses_current_runtime(&descriptor) {
         return Ok(false);
     }
     let bytes = source.read_asset(ModelAssetName::ModelJson, 16384)?;
@@ -1151,7 +1232,7 @@ pub fn onnx_asset_metadata_uses_active_catalog(
             && Sha256Digest::from_bytes(Sha256::digest(&bytes).into()) == reference.sha256,
         "active model metadata changed after descriptor authentication"
     );
-    let (manifest, _) = onnx_manifest(&bytes)?;
+    let (manifest, _) = minilm_manifest(&bytes)?;
     #[cfg(all(feature = "local-inference", feature = "test-support"))]
     if crate::native_inference::evaluation_model_lease(&bytes).is_some() {
         // Only the existing actual owner/thread-local exact-manifest scope;
@@ -1168,16 +1249,16 @@ pub fn onnx_asset_metadata_uses_active_catalog(
     Ok(active)
 }
 
-pub fn onnx_object_metadata_uses_active_catalog(
+pub fn minilm_object_metadata_uses_active_catalog(
     collection: &Path,
     set: &ModelObjectSet,
 ) -> Result<bool> {
-    onnx_asset_metadata_uses_active_catalog(&ObjectAssets { collection, set }, set)
+    minilm_asset_metadata_uses_active_catalog(&ObjectAssets { collection, set }, set)
 }
 
 /// Refusal-only metadata classification after a genuine missing shared model.
 /// True is never admission: full authenticated model.json remains required.
-pub fn onnx_asset_references_may_be_active(set: &ModelObjectSet) -> Result<bool> {
+pub fn minilm_asset_references_may_be_active(set: &ModelObjectSet) -> Result<bool> {
     crate::model_catalog::contains_active_asset_references(set)
 }
 
@@ -1194,7 +1275,7 @@ mod tests {
     }
 
     #[test]
-    fn new_model_install_rejects_obsolete_or_edited_onnx_before_reading_weights() -> Result<()> {
+    fn new_model_install_rejects_obsolete_or_edited_minilm_before_reading_weights() -> Result<()> {
         let directory = unlinked_tempdir()?;
         for obsolete_weights in [false, true] {
             let mut manifest = crate::model_catalog::selected_profile()?.manifest;
@@ -1366,7 +1447,7 @@ mod tests {
         assert_eq!(stats.inputs, 6);
         assert_eq!(
             stats.actual_forwards, 0,
-            "word vectors execute no ONNX plan"
+            "word vectors execute no MiniLM plan"
         );
         assert_eq!(stats.blank_inputs, 0);
         assert_eq!(stats.duplicate_inputs, 0);
@@ -1414,9 +1495,10 @@ mod tests {
         );
         Ok(())
     }
-    fn manifest() -> OnnxManifest {
-        OnnxManifest {
-            schema: 2,
+    fn manifest() -> MiniLmManifest {
+        MiniLmManifest {
+            schema: 3,
+            config_sha256: "f".repeat(64),
             name: "original fixture".into(),
             license: "Apache-2.0".into(),
             source: "https://example.invalid/original-fixture".into(),
@@ -1436,46 +1518,51 @@ mod tests {
     #[test]
     fn model_identity_binds_tokenizer_context_pooling_provenance_and_runtime() -> Result<()> {
         let mut spec = manifest();
-        let (_, original) = onnx_manifest(&serde_json::to_vec(&spec)?)?;
+        let (_, original) = minilm_manifest(&serde_json::to_vec(&spec)?)?;
         spec.tokenizer_sha256 = "d".repeat(64);
-        assert_ne!(onnx_manifest(&serde_json::to_vec(&spec)?)?.1, original);
+        assert_ne!(minilm_manifest(&serde_json::to_vec(&spec)?)?.1, original);
         spec = manifest();
         spec.max_tokens = 16;
-        assert_ne!(onnx_manifest(&serde_json::to_vec(&spec)?)?.1, original);
+        assert_ne!(minilm_manifest(&serde_json::to_vec(&spec)?)?.1, original);
         spec = manifest();
         spec.license = "different license declaration".into();
-        assert_ne!(onnx_manifest(&serde_json::to_vec(&spec)?)?.1, original);
+        assert_ne!(minilm_manifest(&serde_json::to_vec(&spec)?)?.1, original);
         spec.pooling = "unqualified pooling".into();
-        assert!(onnx_manifest(&serde_json::to_vec(&spec)?).is_err());
+        assert!(minilm_manifest(&serde_json::to_vec(&spec)?).is_err());
         spec = manifest();
         spec.max_tokens = 513;
-        assert!(onnx_manifest(&serde_json::to_vec(&spec)?).is_err());
+        assert!(minilm_manifest(&serde_json::to_vec(&spec)?).is_err());
         spec = manifest();
         spec.attention_mask = spec.input_ids.clone();
-        assert!(onnx_manifest(&serde_json::to_vec(&spec)?).is_err());
+        assert!(minilm_manifest(&serde_json::to_vec(&spec)?).is_err());
         Ok(())
     }
 
     #[test]
-    fn onnx_pipeline_inspection_verifies_assets_without_compiling_fake_model() -> Result<()> {
+    fn minilm_pipeline_inspection_verifies_assets_without_compiling_fake_model() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        // Original opaque assets exercise inspection only, not ONNX execution.
-        let assets: [(&str, &[u8]); 3] = [
-            ("model.onnx", b"original non-ONNX inspection fixture"),
+        // Original opaque assets exercise inspection only, not MiniLM execution.
+        let assets: [(&str, &[u8]); 4] = [
+            (
+                "model.fp16.safetensors",
+                b"original non-MiniLM inspection fixture",
+            ),
             (
                 "tokenizer.json",
                 b"original non-tokenizer inspection fixture",
             ),
             ("LICENSE", b"original fixture license"),
+            ("config.json", b"original config"),
         ];
         for (name, bytes) in assets {
             fs::write(directory.path().join(name), bytes)?;
         }
         let mut spec = manifest();
+        spec.config_sha256 = format!("{:x}", Sha256::digest(assets[3].1));
         spec.model_sha256 = format!("{:x}", Sha256::digest(assets[0].1));
         spec.tokenizer_sha256 = format!("{:x}", Sha256::digest(assets[1].1));
         spec.license_sha256 = format!("{:x}", Sha256::digest(assets[2].1));
-        let write = |value: &OnnxManifest| -> Result<()> {
+        let write = |value: &MiniLmManifest| -> Result<()> {
             fs::write(
                 directory.path().join("model.json"),
                 serde_json::to_vec(value)?,
@@ -1486,11 +1573,11 @@ mod tests {
         let original = inspect_cache_descriptor(directory.path())?;
         assert_eq!(
             original,
-            descriptor_from_manifest(DescriptorManifest::Onnx(&spec))?
+            descriptor_from_manifest(DescriptorManifest::MiniLm(&spec))?
         );
         assert_eq!(
             inspect(directory.path())?.identity,
-            onnx_manifest(&serde_json::to_vec(&spec)?)?.1
+            minilm_manifest(&serde_json::to_vec(&spec)?)?.1
         );
         let mut changed = spec.clone();
         changed.max_tokens = 16;
@@ -1499,23 +1586,23 @@ mod tests {
         assert_ne!(context.preprocessing, original.preprocessing);
         assert_eq!(context.tokenizer, original.tokenizer);
         for changed in [
-            OnnxManifest {
+            MiniLmManifest {
                 name: "changed name".into(),
                 ..spec.clone()
             },
-            OnnxManifest {
+            MiniLmManifest {
                 revision: "changed revision".into(),
                 ..spec.clone()
             },
-            OnnxManifest {
+            MiniLmManifest {
                 source: "https://example.invalid/changed".into(),
                 ..spec.clone()
             },
-            OnnxManifest {
+            MiniLmManifest {
                 token_type_ids: Some("token_types".into()),
                 ..spec.clone()
             },
-            OnnxManifest {
+            MiniLmManifest {
                 output: "different_output".into(),
                 ..spec.clone()
             },
@@ -1524,7 +1611,7 @@ mod tests {
             assert_ne!(inspect_cache_descriptor(directory.path())?, original);
             assert_eq!(
                 inspect_cache_descriptor(directory.path())?,
-                descriptor_from_manifest(DescriptorManifest::Onnx(&changed))?
+                descriptor_from_manifest(DescriptorManifest::MiniLm(&changed))?
             );
         }
         write(&spec)?;
@@ -1541,12 +1628,15 @@ mod tests {
     #[test]
     fn asset_verification_is_bounded_and_does_not_accept_changed_bytes() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        fs::write(directory.path().join("model.onnx"), b"original fixture")?;
+        fs::write(
+            directory.path().join("model.fp16.safetensors"),
+            b"original fixture",
+        )?;
         let hash = format!("{:x}", Sha256::digest(b"original fixture"));
         assert!(
             verified_source_asset(
                 &DirectoryAssets(directory.path()),
-                ModelAssetName::ModelOnnx,
+                ModelAssetName::ModelFp16Safetensors,
                 15,
                 &hash
             )
@@ -1555,17 +1645,20 @@ mod tests {
         assert_eq!(
             verified_source_asset(
                 &DirectoryAssets(directory.path()),
-                ModelAssetName::ModelOnnx,
+                ModelAssetName::ModelFp16Safetensors,
                 16,
                 &hash
             )?,
             b"original fixture"
         );
-        fs::write(directory.path().join("model.onnx"), b"altered fixture!")?;
+        fs::write(
+            directory.path().join("model.fp16.safetensors"),
+            b"altered fixture!",
+        )?;
         assert!(
             verified_source_asset(
                 &DirectoryAssets(directory.path()),
-                ModelAssetName::ModelOnnx,
+                ModelAssetName::ModelFp16Safetensors,
                 16,
                 &hash
             )
