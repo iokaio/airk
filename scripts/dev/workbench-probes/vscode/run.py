@@ -170,7 +170,7 @@ exports.run=async()=>{{
     args = [str(editor), str(workspace), '--new-window', '--user-data-dir', str(profile), '--extensions-dir', str(extensions),
             '--shared-data-dir', str(run / 'editor-shared'), '--extensionDevelopmentPath=' + str(driver),
             '--extensionTestsPath=' + str(driver / 'test.js'), '--skip-welcome', '--skip-release-notes',
-            '--disable-updates', '--disable-telemetry', '--disable-gpu']
+            '--disable-updates', '--disable-telemetry']
     process = subprocess.Popen(args, cwd=ROOT,
                                stdout=log, stderr=log, env=environment,
                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)

@@ -152,7 +152,7 @@ class EditorCase {
         this.installedOnly = installedOnly;
         const port = await availablePort();
         const args = [...(workspace ? [workspace] : []), ...this.profileArgs, '--new-window',
-            '--disable-extension', 'vscode.git', '--disable-telemetry', '--disable-gpu',
+            '--disable-extension', 'vscode.git', '--disable-telemetry',
             ...(installedOnly ? ['--disable-workspace-trust'] : []),
             '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port];
         const development = fixtureHome ? [driver, installed] : [driver];

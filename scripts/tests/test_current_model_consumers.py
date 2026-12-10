@@ -46,7 +46,7 @@ class CurrentModelConsumers(unittest.TestCase):
         original = CURRENT_SMOKE
         mutations = [('engine', 'onnxruntime-cpu/1.22.1'),  # historical engine is not current approval
                      ('engine', 'onnxruntime-cpu/1.29.0'),
-                     ('engine', 'onnxruntime-cuda/1.30.0'),
+                     ('engine', 'foreign-engine/1.30.0'),
                      ('engine', 'onnxruntime/1.30.0/airk-minilm-fp16-shared'),
                      ('engine', 'onnxruntime/1.30.0/airk-minilm-fp16-shared/1'),
                      ('profile', 'minilm-l6-v2-u8-v1'), ('profile', 'foreign'),

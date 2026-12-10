@@ -60,16 +60,6 @@ static void load_batch(Batch *batch, int max_pairs) {
     }
 }
 
-static void attach_cuda(OrtSessionOptions *options) {
-    OrtCUDAProviderOptionsV2 *cuda;
-    const char *keys[] = {"device_id", "use_tf32"};
-    const char *values[] = {"0", "0"};
-    check(ort->CreateCUDAProviderOptions(&cuda));
-    check(ort->UpdateCUDAProviderOptions(cuda, keys, values, 2));
-    check(ort->SessionOptionsAppendExecutionProvider_CUDA_V2(options, cuda));
-    ort->ReleaseCUDAProviderOptions(cuda);
-}
-
 static void read_scores(OrtValue *output, int64_t pairs, int print) {
     OrtTensorTypeAndShapeInfo *info;
     ONNXTensorElementDataType type;
@@ -122,17 +112,14 @@ static void measure(OrtSession *session, OrtMemoryInfo *memory, Batch *batch,
 }
 
 int main(int argc, char **argv) {
-    require(argc == 4, "usage: linux-gte-probe MODEL ROUTE PROFILE_PREFIX_OR_DASH");
-    int cuda = strcmp(argv[2], "cuda") == 0;
-    require(cuda || strcmp(argv[2], "cpu") == 0, "unknown route");
-    int trace = strcmp(argv[3], "-") != 0;
+    require(argc == 2, "usage: linux-gte-probe MODEL");
     int count;
     int repetitions;
     require(scanf("%d %d", &count, &repetitions) == 2 && count > 0 &&
                 count <= MAX_BATCHES && repetitions > 0 && repetitions <= 25,
             "invalid number of batches or repetitions");
     for (int i = 0; i < count; ++i) {
-        load_batch(&batches[i], cuda ? MAX_PAIRS : 4);
+        load_batch(&batches[i], 4);
     }
     const OrtApiBase *base = OrtGetApiBase();
     require(strcmp(base->GetVersionString(), "1.30.0") == 0, "ORT version differs");
@@ -151,12 +138,6 @@ int main(int argc, char **argv) {
     check(ort->SetInterOpNumThreads(options, 1));
     check(ort->SetSessionExecutionMode(options, ORT_SEQUENTIAL));
     check(ort->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"));
-    if (trace) {
-        check(ort->EnableProfiling(options, argv[3]));
-    }
-    if (cuda) {
-        attach_cuda(options);
-    }
 
     double start = milliseconds();
     check(ort->CreateSession(env, argv[1], options, &session));
@@ -166,14 +147,6 @@ int main(int argc, char **argv) {
         for (int index = 0; index < count; ++index) {
             measure(session, memory, &batches[index], pass, index);
         }
-    }
-    if (trace) {
-        OrtAllocator *allocator;
-        char *profile;
-        check(ort->GetAllocatorWithDefaultOptions(&allocator));
-        check(ort->SessionEndProfiling(session, allocator, &profile));
-        printf("profile %s\n", profile);
-        check(ort->AllocatorFree(allocator, profile));
     }
 
     ort->ReleaseMemoryInfo(memory);

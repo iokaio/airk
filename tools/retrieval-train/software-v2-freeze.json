@@ -189,7 +189,6 @@
       1909,
       1910
     ],
-    "one_gpu_heavy_experiment_at_a_time": true,
     "gradient_release": "Blocked until all actual data/input/probe caps above are bound; drafts have no executable max-step/compute authorization.",
     "failed_adaptation": "retain exact original weights and continue independent components; original optional weights still require qualification",
     "forbidden": [

@@ -50,7 +50,7 @@ xcrun clang++ -std=c++20 -O2 -fobjc-arc -mmacosx-version-min=13.3 \
   -I "$ort/source/include/onnxruntime/core/session" \
   -I "$ort/b/Release/_deps/nlohmann_json-src/include" \
   scripts/workbench-scoring/gte-mac/probe.mm "$ort/aggregate/libonnxruntime.a" \
-  -framework Foundation -framework Metal -o "$run/gte-mac-cpu"
+  -framework Foundation -o "$run/gte-mac-cpu"
 "$run/gte-mac-cpu" cpu "$model/model_int8.onnx" \
   scripts/workbench-scoring/gte-panel-tensors.json > "$run/cpu-serial.json"
 python3 -B - "$run/cpu-serial.json" scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json <<'PY'
@@ -88,32 +88,10 @@ load and busiest processes observed before it. It changes no setting.
 pwsh -NoProfile -File scripts/workbench-scoring/measure-threads.ps1 -Service target/release-local/airksvc.exe -Out temp/cpu-only/threads -Affinity @('all','0xFFFF','0xFF')
 ```
 
-## Native Windows provider build
-
-Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
-
-
-`provision_windows.py` configures the maintained static ORT source for CUDA
-or Dawn D3D12. `seal_windows.py` records the resulting core and provider
-assets. These build tools take a verified environment, use a checked private
-output directory and record the native toolchain and source fingerprints.
-`windows-provider-lock.json` pins the additional source and build inputs.
-
-```powershell
-python -B scripts/workbench-scoring/provision_windows.py cuda configure --base-env $base --output $cudaBuild --cuda $cuda --cudnn $cudnn --frontend $frontend
-python -B scripts/workbench-scoring/provision_windows.py cuda build --base-env $base --output $cudaBuild --cuda $cuda --cudnn $cudnn --frontend $frontend
-python -B scripts/workbench-scoring/seal_windows.py --base-env $base --output $cudaBuild
-```
-
-Preflight a fresh `aggregate` directory under the provider output before
-sealing. A provider build receipt records compilation. Model qualification
-uses the packaged service's `--verify-workbench-scoring-runtime` command
-and the [native model lane](../../CONTRIBUTING.md#built-in-workbench-scoring).
-
 ## Build cache
 
 The native build bundles the pinned Alibaba-NLP gte INT8 graph,
-tokenizer and configuration (decision 86 removed the FP16 graph). The service and package validators use the same
+tokenizer and configuration. The service and package validators use the same
 [catalog](gte-catalog.json). The package includes the adjacent Apache
 license and attribution.
 
@@ -127,18 +105,3 @@ offline use. [Build and release commands](../../docs/development/ci-and-builds.m
 The Windows-only Qwen producer, its hosted signing transfer and its
 ephemeral scoring runner were retired by Decision 74. Earlier tool and
 qualification records are available at `36196d255`.
-
-## Windows CUDA candidate (decision 76)
-
-Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
-
-These steps build the Windows service pair with the gte CUDA route. They use the verified R7 base environment, a private patched ORT source copy and the user-local cuDNN 9.10.2.21 archive extraction for headers and import libraries. Run them as the verified human, with every output parent checked by `scripts/dev/assert-human-execution.ps1`.
-
-1. `provision_windows.py cuda prepare-source`, then `configure` and `build` (8 workers, NVCC threads 2). `prepare-source` copies the base source and applies the loader, final-placement and R12 initialization patches with `core.autocrlf=false`. `verify-source` unwinds the patches on a scratch copy and records `source-patches.json`. Use `--attempt <label>` to resume a build after a fix.
-2. `seal_windows.py --build-receipt build[-<label>].json` writes the static archive under `aggregate/` and `sealed-provider.json`.
-3. Sign both provider DLLs with `scripts/local_signing.py sign` (C10 Artifact Signing).
-4. Build the producer example: `cargo build --release -p airk-retrieval --features gpu-cuda,test-support --example windows_cuda_descriptor`, with the sealed environment.
-5. `windows_cuda_package.py produce` hashes the signed providers, the CUDA 12.8.1 toolkit images and the cuDNN archive images. It writes the descriptor, provenance and notices, and the receipt for the runtime builder. It never copies an NVIDIA image.
-6. `build-service-runtime.py --cuda-decision76 <receipt> --cuda-decision76-sha256 <sha>` compiles `airk-cli/gpu-cuda,airk-cli/gte-cuda` with the sealed static core and the two compile pins, then stages the roster. Packaging then follows the CPU release steps.
-
-`airksvc --verify-workbench-scoring-runtime --gpu --timing` checks the packaged FP16 route on the admitted GPU. Without `--gpu` it checks the INT8 CPU route of the same binary.

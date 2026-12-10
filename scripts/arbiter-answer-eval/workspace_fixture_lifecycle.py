@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Ownership proof for writable experimental scopes beside a frozen CUDA fixture."""
+"""Ownership proof for writable experimental scopes beside a frozen study fixture."""
 import hashlib
 import json
 from pathlib import Path

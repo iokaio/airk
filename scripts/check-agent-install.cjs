@@ -144,7 +144,7 @@ exports.activate=()=>{let reloading=false;void (async()=>{
  })().catch(error=>{if(reloading&&String(error)==='Canceled: Canceled')return;return fs.writeFile(${JSON.stringify(path.join(run,'error.json'))},JSON.stringify({error:String(error),stack:error.stack}));}).finally(()=>{if(!reloading)return vscode.commands.executeCommand('workbench.action.quit');});};`);
     const log=await fs.open(path.join(run,'editor.log'),'w');
     const child=spawn(editor,[workspace,'--new-window','--user-data-dir',profile,'--extensions-dir',extensions,'--shared-data-dir',path.join(run,'shared'),
-        `--extensionDevelopmentPath=${driver}`,`--remote-debugging-port=${port}`,'--remote-debugging-address=127.0.0.1','--disable-workspace-trust','--skip-welcome','--skip-release-notes','--disable-updates','--disable-telemetry','--disable-gpu'],
+        `--extensionDevelopmentPath=${driver}`,`--remote-debugging-port=${port}`,'--remote-debugging-address=127.0.0.1','--disable-workspace-trust','--skip-welcome','--skip-release-notes','--disable-updates','--disable-telemetry'],
         {windowsHide:true,env,stdio:['ignore',log.fd,log.fd]});
     let failure;
     const retained=[];

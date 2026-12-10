@@ -56,9 +56,9 @@ Preview any step first with its `-WhatIf` form: `-WhatIf` on the integrated runn
 
 Each runner writes `summary.md`, `summary.json` and its case receipts under `temp/integrated-suite/` (`<time>/`, `editor-<time>/`, `browser-<time>/`, `agents/`, `keep-data-<id>/`). Keep them private. Add one Workbench ledger entry with the candidate version and installer digest, the verified identity, C: and D: free space at start and end, and a table of every test with its result, elapsed time and receipt path. Give each new failure an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason. The gate passes only when sections 5, 6 (with 6A), 12, 13 and 15 pass and every other section passes or has an accepted known issue.
 
-## Gate rerun for 1.8.221 (GPU candidate)
+## Installed candidate gate
 
-The user decided on 6 December 2026 that the next candidate, expected to be 1.8.221, gets a full installed gate again once Windows CUDA is confirmed on the A6000, to prove it has no regressions against 1.8.220. Do not start until the coordinator sends the candidate's installer, VSIX and digests. The working installation is then 1.8.220 with a ready munarium index. Run from a checkout of the candidate's source commit, with the preparation steps P1–P6 repeated for it. P4 rebuilds the debug sign-in client at the candidate commit, in its own target.
+Run the installed gate from the candidate source commit using the installer, VSIX and digests supplied by the coordinator.
 
 Decision 86 later made scoring CPU-only.
 
@@ -72,9 +72,6 @@ Decision 86 later made scoring CPU-only.
 | R2 | Immediately after R1, without restarting the service and before any other command: from munarium, `airk search pin_matrix_root --mode vector --limit 8 --output json`. Then `airk service health --output json` and `airk service logs --raw --output-file <receipt dir>\R2-job-errors.jsonl --output json`. | The vector search succeeds on the first service instance after the upgrade. On 1.8.220 that instance refused every embedding request (`read_failed`, "embedding pool rejected request: pool request rejected or verified model unavailable") until a restart. Record the instance ID, any error and reason code, and the raw job errors, even when the search passes. |
 | R3 | F1, then G2, F2 and F3 around G4, as in the 1.8.220 runbook. | As before. F1 retires nothing unless both of its checks pass. |
 | R4 | G3, G4, G5, G6, G7 and G8, as in the 1.8.220 runbook. | As before. Case 12.6 must pass on a clean session history under the current scope; on 1.8.220 it was not applicable as a test-machine upgrade artifact (user decision, 6 December 2026). G6 runs only on a service whose default search succeeds. |
-| R5 | Retired by decision 86 (7 December 2026): 1.9 scoring is CPU-only, so there is no GPU route, timing or off switch to check. | Not run. |
-| R6 | Retired by decision 86 (7 December 2026): 1.9 scoring is CPU-only, so there is no GPU route, timing or off switch to check. | Not run. |
-| R7 | Retired by decision 86 (7 December 2026): 1.9 scoring is CPU-only, so there is no GPU route, timing or off switch to check. | Not run. |
 | R8 | The Records cases from decision 82, as the candidate's [integrated test plan](../../docs/development/testing/integrated-suite.md) defines them, using the browser and extension runners' `-Case` selectors. | Every decision 82 Records case passes. These were excluded from 1.8.220 because that build lacks decision 82. |
 
 **Comparison with 1.8.220.** Report each section side by side with the 1.8.220 result. Use these columns: section, case, 1.8.220 verdict and receipt, 1.8.221 verdict and receipt, and change. Mark every case that passed on 1.8.220 and does not pass on 1.8.221 as a regression, and list regressions first. A case that failed on 1.8.220 and passes now is a fix; cite the change that fixed it. The 1.8.220 results are in the Workbench ledger entry for that gate run.

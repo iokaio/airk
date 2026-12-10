@@ -97,14 +97,6 @@ def summarize(rows, ranked_panel):
     return result
 
 
-def compare(cpu_path, gpu_path, ranked_panel):
-    cpu, gpu = read(cpu_path), read(gpu_path)
-    if cpu.get("route") != "cpu" or gpu.get("route") not in ("webgpu", "coreml") or gpu.get("refused"):
-        raise ValueError("Parity needs successful CPU and provider receipts")
-    result = summarize(list(zip(scores(cpu), scores(gpu), strict=True)), ranked_panel)
-    print(json.dumps(result, indent=2))
-
-
 def compare_reference(reference_path, candidate_path):
     reference = read(reference_path)["scores_in_panel_order"]
     candidate = read(candidate_path)
@@ -121,18 +113,12 @@ def main():
     prep = commands.add_parser("prepare")
     prep.add_argument("inputs", type=Path)
     prep.add_argument("output", type=Path)
-    parity = commands.add_parser("compare")
-    parity.add_argument("cpu", type=Path)
-    parity.add_argument("gpu", type=Path)
-    parity.add_argument("--ranked-panel", action="store_true")
     reference = commands.add_parser("compare-reference")
     reference.add_argument("fp32", type=Path)
     reference.add_argument("candidate", type=Path)
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.inputs, args.output)
-    elif args.command == "compare":
-        compare(args.cpu, args.gpu, args.ranked_panel)
     else:
         compare_reference(args.fp32, args.candidate)
 

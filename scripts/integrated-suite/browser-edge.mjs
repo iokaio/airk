@@ -32,7 +32,7 @@ export async function openPrivateEdge({ profile, edge = browserPath, verifyListe
   assert.deepEqual(await readdir(profile), [], 'Private Edge needs a fresh, checked directory');
   const observation = { private_profile: profile };
   const job = launchWindowsBrowserJob(edge, [
-    '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--headless', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-extensions',
     '--disable-component-extensions-with-background-pages', '--remote-debugging-port=0',
     '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile, 'about:blank',

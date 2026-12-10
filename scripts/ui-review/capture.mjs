@@ -115,7 +115,7 @@ async function captureScoring() {
   const facts = await browser.evaluate('Object.fromEntries([...document.querySelectorAll("dl.admin-scoring dt")].map(node=>[node.innerText,node.nextElementSibling.innerText]))');
   assert.equal(facts['Built-in model'], 'Alibaba-NLP/gte-reranker-modernbert-base');
   assert.equal(facts.Revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
-  assert.equal(facts['Active route'], 'CPU');
+  assert.equal(facts['CPU scorer'], 'Ready');
   assert.equal(facts['Search reranking'], 'on (default on)');
   assert.equal(facts['Screen context selection'], 'on (default on)');
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + search + '#local-scoring"]') + ').click()');

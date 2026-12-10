@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 
-import qwen_export
+from consolidate_onnx import ROOT, digest
 
 
 def annotate_recurrence_outputs(model):
@@ -37,12 +37,12 @@ def main():
     parser.add_argument('--precision',choices=('signed7','unsigned8','weight8'),default='signed7')
     parser.add_argument('--protect-ffn-output',action='store_true')
     args=parser.parse_args();output=args.output.resolve()
-    if output.exists() or not output.is_relative_to(qwen_export.ROOT/'artifacts'):parser.error('fresh private output required')
+    if output.exists() or not output.is_relative_to(ROOT/'artifacts'):parser.error('fresh private output required')
     source=Path(__file__).read_bytes();fixture_bytes=args.fixtures.read_bytes();receipt_bytes=(args.input/'receipt.json').read_bytes()
     upstream=json.loads(receipt_bytes);seals={}
     for asset in upstream['assets']:
         path=args.input/asset['name']
-        if path.stat().st_size!=asset['bytes'] or qwen_export.digest(path)!=asset['sha256']:raise ValueError('FP32 source profile changed')
+        if path.stat().st_size!=asset['bytes'] or digest(path)!=asset['sha256']:raise ValueError('FP32 source profile changed')
         seals[str(path)]=asset['sha256']
     output.mkdir(parents=True);started=time.monotonic()
     prepared=output/'preprocessed-private';prepared.mkdir()
@@ -86,8 +86,8 @@ def main():
         results.append({'name':case['name'],'reference_scores':gold.tolist(),'int8_scores':scores.tolist(),
             'maximum_raw_score_error':float(np.max(np.abs(scores-gold))),'maximum_softmax_error':float(np.max(np.abs(softmax(scores)-softmax(gold)))),
             'argmax_matches':np.argmax(scores).item()==np.argmax(gold).item()})
-    assets=[{'name':p.name,'bytes':p.stat().st_size,'sha256':qwen_export.digest(p)} for p in sorted(output.iterdir()) if p.is_file()]
-    if Path(__file__).read_bytes()!=source or args.fixtures.read_bytes()!=fixture_bytes or (args.input/'receipt.json').read_bytes()!=receipt_bytes or any(qwen_export.digest(p)!=sha for p,sha in seals.items()):raise ValueError('quantization input drift')
+    assets=[{'name':p.name,'bytes':p.stat().st_size,'sha256':digest(p)} for p in sorted(output.iterdir()) if p.is_file()]
+    if Path(__file__).read_bytes()!=source or args.fixtures.read_bytes()!=fixture_bytes or (args.input/'receipt.json').read_bytes()!=receipt_bytes or any(digest(p)!=sha for p,sha in seals.items()):raise ValueError('quantization input drift')
     precision='FP32 embeddings/norms/GDN with symmetric block32 INT8 constant MatMul weights, FP32 activations and built-in MatMulNBits accuracy_level0' if args.precision=='weight8' else 'FP32 embeddings/norms/GDN with '+('reduced-range signed7bit values stored asINT8' if args.precision=='signed7' else 'full-range unsigned8bit')+' per-output-channel constant MatMul weights and dynamic unsigned8bit activation quantization; explicit non-VNNI CPUprofile'
     report={'schema':'airk.development-int8-optional-profile/1','precision':precision,
         'source_sha256':hashlib.sha256(source).hexdigest(),'source_profile_receipt_sha256':hashlib.sha256(receipt_bytes).hexdigest(),'source_seals':seals,

@@ -46,7 +46,7 @@ $sidType = [Security.Principal.SecurityIdentifier]
 $owner = $acl.GetOwner($sidType).Value
 $trusted = @($owner, 'S-1-5-18', 'S-1-5-32-544',
     'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-# Match the write, delete and ACL/owner authority mask used by CUDA custody.
+# Include write, delete and owner/ACL authority in the mask.
 $writeMask = 0x500d0156
 $access = [Security.AccessControl.AccessControlSections]::Access
 $inherited = [Security.AccessControl.AceFlags]::Inherited

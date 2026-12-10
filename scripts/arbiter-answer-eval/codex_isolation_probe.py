@@ -20,7 +20,22 @@ if str(HERE) not in sys.path:
 
 import common
 import mcp_wrapper
-import search_focus_ab as search
+
+def digest(value) -> str:
+    return common.sha256_bytes(common.canonical_json(value))
+
+
+def pinned(path: Path, expected: str) -> bytes:
+    raw = path.read_bytes()
+    common.require(common.sha256_bytes(raw) == expected, f"{path.name}: SHA-256 differs")
+    return raw
+
+
+def write_new(path: Path, document: dict) -> None:
+    with path.open("x", encoding="utf-8", newline="\n") as output:
+        json.dump(document, output, ensure_ascii=False, indent=2)
+        output.write("\n")
+
 
 
 CANARY = "AIRK_SYNTHETIC_UNEXPECTED_PROJECT_INSTRUCTIONS"
@@ -61,7 +76,7 @@ def dispatch_tool(message, thread_id, turn_id, dispatch, allowed, attempts):
     result = {"success": not reply.get("isError", False),
               "contentItems": [{"type": "inputText", "text": block["text"]} for block in content]}
     attempts.append({"call_id": call_id, "rpc_id": rpc_id, "tool": tool, "arguments": arguments,
-                     "success": result["success"], "output_sha256": search.digest(result["contentItems"])})
+                     "success": result["success"], "output_sha256": digest(result["contentItems"])})
     return {"id": rpc_id, "result": result}
 
 
@@ -85,7 +100,7 @@ def offered_tools(request):
                 if namespace and name and tool is not definition:
                     name = f"{namespace}__{name}"
                 tools.append({"carrier": carrier, "type": tool.get("type"), "name": name,
-                              "schema_sha256": search.digest(tool)})
+                              "schema_sha256": digest(tool)})
     return tools
 
 
@@ -346,7 +361,7 @@ def matches_wrapper(server, status, rows):
         elif isinstance(content, list):
             content = [{**block, "type": "inputText"} if block.get("type") == "input_text" else block
                        for block in content]
-        if search.digest(content) != attempt["output_sha256"]:
+        if digest(content) != attempt["output_sha256"]:
             return False
     return True
 
@@ -530,7 +545,7 @@ def main():
     if args.codex_sha256:
         common.require(common.sha256_file(args.codex) == args.codex_sha256, "Codex executable SHA-256 differs")
     if args.model_catalog:
-        search.pinned(args.model_catalog, args.model_catalog_sha256)
+        pinned(args.model_catalog, args.model_catalog_sha256)
     report = probe(args)
     namespace = DYNAMIC_NAMESPACE if args.app_server else "mcp__airk"
     expected_tools = sorted(f"{namespace}__{name}" for name in common.PATH_TOOLS[args.path]) if args.path else []
@@ -547,7 +562,7 @@ def main():
                 and all(item["type"] == "function" and item["name"] for item in offer["tools"])
                 and sorted(item["name"] for item in offer["tools"]) == expected_tools for offer in offers)
     )
-    search.write_new(args.output, report)
+    write_new(args.output, report)
     print(json.dumps(report))
     return 0 if report["matched"] else 1
 

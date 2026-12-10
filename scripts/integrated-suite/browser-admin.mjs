@@ -381,7 +381,7 @@ export const adminCases = {
     const original = await c.cli(['scoring', 'status'], {name:'scoring-initial'});
     assert.equal(typeof original.search_enabled, 'boolean');
     await open(c, 'scoring');
-    for (const term of [original.model, original.model_revision, new RegExp(original.verification.replaceAll('_', ' '), 'i'), /CPU|CUDA|Vulkan|D3D12/i]) await show(c.page, term);
+    for (const term of [original.model, original.model_revision, new RegExp(original.verification.replaceAll('_', ' '), 'i'), /CPU/i]) await show(c.page, term);
     await c.capture('scoring');
     const actual = successful(await i3(c.page, 'workbench.scoring_status', {})).scoring;
     await c.compare('same', await c.record('cli-scoring', original), await c.record('i3-scoring', actual));

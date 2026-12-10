@@ -16,7 +16,7 @@ MODEL_COMPANIONS = {
 
 # Maintained legal texts only. This is not a Cargo dependency/data inventory.
 RESEARCH_COMPANIONS = {
-    'third_party/research/ARBITER-RESEARCH-NOTICES.md': ('research/ARBITER-RESEARCH-NOTICES.md', '5fdfc53e09b8d11306371ddb1697481a4a8060dc6008aa0b22e3d5beb39956e3'),
+    'third_party/research/ARBITER-RESEARCH-NOTICES.md': ('research/ARBITER-RESEARCH-NOTICES.md', '05fe76dee3d9bbb93b4cdfa0c632ca20e629e803b00241b3b70095267e7bb23b'),
     'third_party/research/CoCLR-MIT-LICENSE.txt': ('research/CoCLR-MIT-LICENSE.txt', '5f1ce9c03c594b38df127d923515ae50c5999076e376f01cb94d1b369c54d243'),
     'third_party/research/C-UDA-1.0.md': ('research/C-UDA-1.0.md', '69aeb2c407f2ffce7f31c3aba0f1eeffac248009ec2070fcd989586ac8229c82'),
     'third_party/research/CodeSearchNet-MIT-LICENSE.txt': ('research/CodeSearchNet-MIT-LICENSE.txt', '5ba1fd8a344040f2698ed3234aeb8f4b3e85211aa54a37048021f3eb0043be22'),

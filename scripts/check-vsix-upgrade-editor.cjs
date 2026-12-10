@@ -233,7 +233,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     async function startPhase(version,extensions,shared,source,driver,install){
         const folder=path.join(run,'phase-'+version);await fs.mkdir(folder);await fs.writeFile(path.join(folder,'config.json'),JSON.stringify({version,extensions,install,source,deadline,helper:path.join(root,'packages/vscode/out/serviceBootstrap.js'),contracts:__filename,httpHelper:path.join(root,'packages/vscode/out/test/installedEditorHttp.js')}));
         const server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve));
-        const task=await processCode([source,'--new-window','--user-data-dir',profile,'--extensions-dir',extensions,'--shared-data-dir',shared,'--remote-debugging-port',String(port),'--remote-debugging-address','127.0.0.1','--skip-welcome','--skip-release-notes','--disable-updates','--disable-telemetry','--disable-gpu','--disable-workspace-trust','--extensionDevelopmentPath='+driver],'editor-'+version,{AIRK_UPGRADE_PHASE:folder});
+        const task=await processCode([source,'--new-window','--user-data-dir',profile,'--extensions-dir',extensions,'--shared-data-dir',shared,'--remote-debugging-port',String(port),'--remote-debugging-address','127.0.0.1','--skip-welcome','--skip-release-notes','--disable-updates','--disable-telemetry','--disable-workspace-trust','--extensionDevelopmentPath='+driver],'editor-'+version,{AIRK_UPGRADE_PHASE:folder});
         ui=await editorUi(port,deadline);phaseSequence=0;
         async function rpc(action,fields={}){
             if(['open','search','index','quit'].includes(action))assert(++uiCount<=256,'256 UI action budget exhausted');

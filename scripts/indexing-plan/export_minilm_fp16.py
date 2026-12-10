@@ -213,7 +213,6 @@ def main():
         "cpu_proof_cases": witnesses,
         "cpu_graph_optimization": "ORT_ENABLE_ALL",
         "batch_width": 1,
-        "gpu_run": False,
         "native_product_run": False,
         "wall_seconds": perf_counter() - started,
         "assets": {

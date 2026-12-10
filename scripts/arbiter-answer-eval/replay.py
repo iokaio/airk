@@ -18,7 +18,7 @@ Two modes:
   (the instruction verbatim as question/query/text, the wrapper's forced
   arguments) and record coverage and digest. run_pass uses this for the
   session-reuse rule (identical evidence in identical order => reuse) and for
-  the CPU/GPU device-pair check.
+  the device identity check.
 
 Writes ``replay.json`` and raw results under ``--out``.
 """

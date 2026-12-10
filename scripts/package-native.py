@@ -126,12 +126,7 @@ def write_archive(stage, archive, expected, executable):
     verify_archive(archive, expected, executable)
 
 
-def write_runtime_archive(runtime, output, archive, files, executables, *, cuda):
-    if cuda is not None:
-        # The producer already verified this immutable runtime. ZIP modes come from
-        # the executable roster, and write_archive reopens and verifies every entry.
-        write_archive(runtime, archive, files, executables)
-        return
+def write_runtime_archive(runtime, output, archive, files, executables):
     stage = output / "stage"
     stage.mkdir()
     for name in files:
@@ -145,53 +140,12 @@ def write_runtime_archive(runtime, output, archive, files, executables, *, cuda)
     write_archive(stage, archive, files, executables)
 
 
-def add_cuda_arguments(parser):
-    for name in ("cuda-environment", "cuda-projection", "cuda-native-execution-receipt", "cuda-decision76"):
-        parser.add_argument("--" + name, type=Path)
-        parser.add_argument("--" + name + "-sha256")
-
-
-def cuda_from_args(args, builder):
-    values = tuple(getattr(args, name, None) for name in (
-        "cuda_environment", "cuda_environment_sha256", "cuda_projection", "cuda_projection_sha256",
-        "cuda_native_execution_receipt", "cuda_native_execution_receipt_sha256"))
-    decision76 = (getattr(args, "cuda_decision76", None), getattr(args, "cuda_decision76_sha256", None))
-    if any(value is not None for value in decision76):
-        if not all(value is not None for value in decision76) or any(value is not None for value in values):
-            raise ValueError("--cuda-decision76 needs its SHA-256 and excludes the other CUDA inputs")
-        if getattr(args, "target", "x86_64-pc-windows-msvc") != "x86_64-pc-windows-msvc":
-            raise ValueError("The Decision 76 receipt is a Windows x86_64 input")
-        return builder.prepare_decision76_inputs(*decision76)
-    if any(value is not None for value in values) and not all(value is not None for value in values):
-        raise ValueError("All six explicit CUDA input pins are required")
-    if not any(value is not None for value in values):
-        return None
-    target = getattr(args, "target", "x86_64-pc-windows-msvc")
-    if target not in ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"):
-        raise ValueError("Optional CUDA package context requires a supported native x86_64 target")
-    cuda = builder.prepare_cuda_inputs(*values)
-    if cuda["static_ort"]["target"] != target:
-        raise ValueError("Optional CUDA source and requested package target differ")
-    return cuda
-
-
-def validate_cuda_payload(builder, cuda, runtime, target, build, files):
-    if target not in ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu") or cuda["static_ort"]["target"] != target:
-        raise ValueError("Optional CUDA package target differs")
-    if builder.reverify_cuda_inputs(cuda) != build["static_ort"]:
-        raise ValueError("Packaged native static/source proof differs from the same CUDA inputs")
-    builder.verify_cuda_staged(cuda, runtime)
-    for name, digest in cuda["projection"]["files"].items():
-        if files.get(name) != digest:
-            raise ValueError("Exact native optional payload differs: " + name)
-
-
 def validate_install_manifest(install):
     if not isinstance(install, dict) or set(install) != {"schema", "version", "os", "arch", "files"}:
         raise ValueError("Runtime install manifest fields differ from the current package contract")
 
 
-def validate_runtime(runtime, version, target, source, *, cuda=None):
+def validate_runtime(runtime, version, target, source):
     files = inventory(runtime)
     install = bounded_json(runtime / "airk-install.json")
     validate_install_manifest(install)
@@ -253,10 +207,7 @@ def validate_runtime(runtime, version, target, source, *, cuda=None):
     if not required.issubset(files):
         raise ValueError("Runtime pair legal/notice inventory is incomplete")
     allowed = set(required)
-    if cuda is not None:
-        validate_cuda_payload(builder, cuda, runtime, target, build, files)
-        allowed.update(cuda["projection"]["files"])
-    elif builder.single_image_version(version):
+    if builder.single_image_version(version):
         static_notices = bounded_json(runtime / "notices/static-onnx-runtime/inventory.json")
         allowed.update(builder.static_notice_inventory(static_notices, target, files))
     embedded_scorer = builder.load_script("package-workbench-model")
@@ -346,7 +297,6 @@ def main():
     parser.add_argument("--local-artifact-signing", action="store_true", help="Explicitly consume a Windows local-signing pair; never hosted release provenance")
     parser.add_argument("--source-manifest", type=Path, help="Reuse verified CI compiler metadata for signed repackaging")
     parser.add_argument("--signtool", default="signtool")
-    add_cuda_arguments(parser)
     args = parser.parse_args()
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/dev/check-workbench-help.py"),
                     "--check"], cwd=ROOT, check=True)
@@ -365,11 +315,10 @@ def main():
     builder = runtime_builder()
     if not builder.split_pair_version(version):
         parser.error("Native candidate packaging requires the current service and CLI pair")
-    cuda = cuda_from_args(args, builder)
     runtime = args.runtime_dir.resolve(strict=True)
     if runtime.is_symlink() or not runtime.is_dir():
         raise SystemExit("Expected an immutable tested runtime pair directory")
-    files, executables = validate_runtime(runtime, version, args.target, builder.source_identity(), **({"cuda": cuda} if cuda is not None else {}))
+    files, executables = validate_runtime(runtime, version, args.target, builder.source_identity())
     signing = None
     if args.signed_dir:
         specification = importlib.util.spec_from_file_location("airk_signing", ROOT / "scripts/sign-native.py")
@@ -377,9 +326,9 @@ def main():
         specification.loader.exec_module(signer)
         arguments = (args.signed_dir.resolve(strict=True), runtime, args.target,
                      capture("git", "rev-parse", "HEAD"), sha256(ROOT / "Cargo.lock"), args.signtool)
-        runtime, signing = (signer.read_verified_pair(*arguments, allow_local=True, **({"cuda": cuda} if cuda is not None else {})) if args.local_artifact_signing
-                            else signer.read_verified_pair(*arguments, **({"cuda": cuda} if cuda is not None else {})))
-        files, executables = validate_runtime(runtime, version, args.target, builder.source_identity(), **({"cuda": cuda} if cuda is not None else {}))
+        runtime, signing = (signer.read_verified_pair(*arguments, allow_local=True) if args.local_artifact_signing
+                            else signer.read_verified_pair(*arguments))
+        files, executables = validate_runtime(runtime, version, args.target, builder.source_identity())
     output = (args.output or ROOT / "artifacts" / "native" / args.target).resolve()
     if not output.is_relative_to((ROOT / "artifacts").resolve()) or output == (ROOT / "artifacts").resolve():
         raise SystemExit("Candidate output must be a fresh subdirectory of artifacts/")
@@ -388,7 +337,7 @@ def main():
     publish = output / "publish"
     publish.mkdir()
     archive = publish / ("airk-" + version + "-" + args.target + ".zip")
-    write_runtime_archive(runtime, output, archive, files, executables, cuda=cuda)
+    write_runtime_archive(runtime, output, archive, files, executables)
     smoke = output / "smoke"
     smoke.mkdir()
     with zipfile.ZipFile(archive) as zipped:
@@ -417,10 +366,6 @@ def main():
     if profile is None:
         raise SystemExit("Archived inference probe selected a profile outside the source catalog")
     bundled_model = {"manifest": profile["manifest"]}
-    if cuda is not None:
-        builder.reverify_cuda_inputs(cuda)
-        builder.verify_cuda_staged(cuda, runtime)
-        builder.verify_cuda_staged(cuda, smoke)
     common = {
         "version": version, "target": args.target,
         "commit": capture("git", "rev-parse", "HEAD"),

@@ -71,8 +71,8 @@ AI, IBM Watson, and IBM Finance and Operations; source questions came from IBM
 Developer/DeveloperWorks forums with accepted answers in IBM Technotes.
 
 AIRK audited original publisher TRAIN source/split/rights lineage only. This is
-not native admission, model training or neural scoring. NVIDIA's transformed
-records and the PrimeQA archive mirror retain their own provenance; an
+a review of source data. Transformed records and the PrimeQA archive mirror retain
+their own provenance. An
 Apache-2.0 wrapper declaration does not replace the original data license.
 
 The original archive README licenses both the question/answer dataset and the

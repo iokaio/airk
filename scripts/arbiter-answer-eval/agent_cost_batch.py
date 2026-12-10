@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import os
 import pathlib
 import statistics
 import subprocess
@@ -35,15 +36,15 @@ HERE = pathlib.Path(__file__).resolve().parent
 BROAD = {"bookbuilder": ("C3", "A1", "T1"), "munarium": ("C2", "A1", "T1")}
 NARROW = ("N-C1", "N-C2", "N-C3", "N-C4", "N-A1", "N-A2", "N-W1")
 SNAPSHOT = {"bookbuilder": ("bookbuilder-v2-238b22a722ce", "bookbuilder-v2"), "munarium": ("munarium-9948345d1d14", "munarium")}
-FIXTURE = "fixture-win-minilm-cuda-l7-cs1-bundle-cuda-r2"
 NARROW_WEIGHT = 4
 
 
 def working_set(campaign: pathlib.Path) -> list[dict]:
+    sources = pathlib.Path(os.environ["AIRK_STUDY_SOURCES"]).resolve(strict=True)
     rows = []
     for repository in sorted(BROAD):
         folder, index = SNAPSHOT[repository]
-        snapshot = campaign / FIXTURE / "sources" / folder
+        snapshot = sources / folder
         for slot in BROAD[repository]:
             rows.append({"id": f"{repository}-{slot}", "set": "broad", "repository": repository, "index": index,
                          "task": campaign / "scenarios" / repository / f"{slot}.json", "snapshot": snapshot})
@@ -83,8 +84,6 @@ def run(args) -> int:
                         command += ["--instructions-file", str(args.instructions_file)]
                     if args.description_file:
                         command += ["--description-file", str(args.description_file)]
-                    if args.dose > 0 or (arm == "live" and args.live_layout.startswith("qwen-")):
-                        command += ["--judge", str(args.judge), "--dose", str(args.dose)]
                 if arm == "oracle":
                     command += ["--oracle-layout", args.oracle_layout] + (["--oracle-trust"] if args.oracle_trust else [])
                     command += ["--oracle-complete"] if args.oracle_complete else []
@@ -259,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="a saved tool listing (name, description, inputSchema), so the oracle and live arms need no fixture")
     parser.add_argument("--tasks", nargs="*")
     parser.add_argument("--maps", type=pathlib.Path, help="folder of <snapshot>.map.json topical maps, for the live arm")
-    parser.add_argument("--live-layout", choices=("full", "focus", "qwen-focus"), default="full")
+    parser.add_argument("--live-layout", choices=("full", "focus"), default="full")
     parser.add_argument("--live-decline", action="store_true", help="live arm: apply the decline rule first")
     parser.add_argument("--oracle-layout", default="passages", help="oracle arm: passages or ranges")
     parser.add_argument("--oracle-trust", action="store_true", help="oracle arm: add the line saying what need not be read again")
@@ -267,8 +266,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline", help="report: take the plain arm from this series when this one has none")
     parser.add_argument("--max-round-trips", type=int, default=0,
                         help="stop each session after this many round trips (to collect first calls cheaply)")
-    parser.add_argument("--judge", type=pathlib.Path, help="state file of a running arbiter_judge_service.py")
-    parser.add_argument("--dose", type=int, default=0, help="judgments a call the model spends choosing passages")
     parser.add_argument("--checked-windows", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "report":
@@ -276,8 +273,6 @@ def main(argv: list[str] | None = None) -> int:
     if not args.model or ("tool" in args.arms and args.handle is None) or (
             set(args.arms) & {"oracle", "live"} and args.handle is None and args.tool_file is None):
         parser.error("run needs --model, and --handle for the tool arm")
-    if (args.dose > 0 or ("live" in args.arms and args.live_layout == "qwen-focus")) and args.judge is None:
-        parser.error("model scoring needs --judge")
     return run(args)
 
 

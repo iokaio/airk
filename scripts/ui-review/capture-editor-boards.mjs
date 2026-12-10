@@ -87,7 +87,7 @@ async function run(id) {
   } else {delete process.env.AIRK_TEST_UI_EDITOR_RECORDING;delete process.env.AIRK_TEST_SCOPE_BROWSER_FOLDER;}
   const args=['--new-window','--user-data-dir',profile,'--extensions-dir',path.join(profile,'extensions'),
     '--shared-data-dir',path.join(profile,'shared'),'--extensionDevelopmentPath='+development,
-    '--disable-updates','--disable-telemetry','--disable-gpu','--skip-welcome','--skip-release-notes',
+    '--disable-updates','--disable-telemetry','--skip-welcome','--skip-release-notes',
     '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',workspace];
   Object.assign(process.env, uiHelpers.privateClientEnvironment(process.env,path.join(profile,'client-home')));
   const deadline=Date.now()+125000;

@@ -2,7 +2,7 @@
 
 Alibaba-NLP published `gte-reranker-modernbert-base` at revision
 `f7481e6055501a30fb19d090657df9ec1f79ab2c`. AIRK distributes the publisher's
-INT8 and FP16 ONNX graphs, tokenizer and configuration byte for byte.
+INT8 ONNX graph, tokenizer and configuration byte for byte.
 [gte model card](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/blob/f7481e6055501a30fb19d090657df9ec1f79ab2c/README.md)
 
 The reranker is based on ModernBERT, developed by Answer.AI, LightOn and their

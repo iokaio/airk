@@ -584,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--series", required=True)
     parser.add_argument("--sessions-root", type=Path, default=common.DEFAULT_R / "sessions")
     parser.add_argument("--configuration", help="result name when it differs from the path (e.g. focus)")
-    parser.add_argument("--device", default="none", choices=["none", "cpu", "gpu"])
+    parser.add_argument("--device", default="none", choices=["none", "cpu"])
     parser.add_argument("--sample", type=int, default=1)
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--answer-defaults", help="JSON object forced into airk_answer calls")

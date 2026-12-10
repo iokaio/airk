@@ -59,19 +59,16 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def native_inputs(runtime_dir, signed_dir, *, cuda=None):
+def native_inputs(runtime_dir, signed_dir):
     commit = signer.run(["git", "rev-parse", "HEAD"]).strip()
     lock = signer.digest(ROOT / "Cargo.lock")
-    options = {"cuda": cuda} if cuda is not None else {}
-    runtime, signing = signer.read_verified_pair(signed_dir, runtime_dir, TARGET, commit, lock, **options)
+    runtime, signing = signer.read_verified_pair(signed_dir, runtime_dir, TARGET, commit, lock)
     install = package.bounded_json(runtime / "airk-install.json")
     build = package.bounded_json(runtime / "airk-build.json", 65_536)
     receipts = layouts.split_receipts()
     if (not receipts.split_version(install["version"]) or build.get("schema") != receipts.BUILD_RECEIPT):
         raise ValueError("Standalone installer requires a current AIRK Service pair")
-    if cuda is not None and cuda["static_ort"]["target"] != TARGET:
-        raise ValueError("Windows CUDA requires the pinned AIRK Service pair")
-    payload, _executables = package.validate_runtime(runtime, install["version"], TARGET, build["source"], **options)
+    payload, _executables = package.validate_runtime(runtime, install["version"], TARGET, build["source"])
     if any(name.lower().endswith(".vsix") or "vscode" in name.lower() for name in payload):
         raise ValueError("Standalone installer must contain native CLI/MCP payload only")
     native = {"version": install["version"], "target": TARGET, "commit": commit,
@@ -82,12 +79,11 @@ def native_inputs(runtime_dir, signed_dir, *, cuda=None):
     return runtime, native
 
 
-def stage_service(runtime, native, license_file, layout, *, cuda=None):
+def stage_service(runtime, native, license_file, layout):
     """The section 9.5 layout from the verified signed pair, the Inno Setup license notice and
     payload-inventory.json over every placed file; returns the layout inventory."""
     layout.mkdir(parents=True, exist_ok=False)
-    cuda_files = cuda["projection"]["files"] if cuda is not None else None
-    for placed, name in sorted(layouts.layout_names(native["payload"], "windows", cuda_files=cuda_files).items()):
+    for placed, name in sorted(layouts.layout_names(native["payload"], "windows").items()):
         path = layout / placed
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(plain(runtime / name), path)
@@ -171,11 +167,10 @@ def compile_installer(context, work, *, first):
     return result.returncode
 
 
-def prepare(runtime_dir, signed_dir, output, iscc, *, cuda=None):
+def prepare(runtime_dir, signed_dir, output, iscc):
     if sys.platform != "win32":
         raise ValueError("Windows host required for installer compilation and trust verification")
-    options = {"cuda": cuda} if cuda is not None else {}
-    runtime, native = native_inputs(runtime_dir, signed_dir, **options)
+    runtime, native = native_inputs(runtime_dir, signed_dir)
     compiler = compiler_identity(iscc)
     license_file = plain(iscc.parent / "license.txt", 65_536)
     output.mkdir(parents=True, exist_ok=False)
@@ -188,7 +183,7 @@ def prepare(runtime_dir, signed_dir, output, iscc, *, cuda=None):
                "inno_license": str(license_file.resolve()), "inno_license_sha256": signer.digest(license_file),
                "installer_source_sha256": signer.digest(SERVICE_SCRIPT), "native": native, "artifact": artifact}
     layout = output / "layout"
-    context.update(layout=str(layout.resolve()), layout_files=stage_service(runtime, native, license_file, layout, **options))
+    context.update(layout=str(layout.resolve()), layout_files=stage_service(runtime, native, license_file, layout))
     save(output / "inputs.json", context)
     result = compile_installer(context, work, first=True)
     # ISCC's documented manual-signing first pass stops after writing the exact
@@ -207,7 +202,7 @@ def prepare(runtime_dir, signed_dir, output, iscc, *, cuda=None):
     print("Prepared unsigned uninstaller; Azure signing and final EXE verification remain required")
 
 
-def load_context(output, *, cuda=None):
+def load_context(output):
     context = package.bounded_json(output / "inputs.json", 512 << 10)
     prepared = package.bounded_json(output / "prepared.json", 4096)
     if (context.get("schema") != 1 or prepared.get("schema") != 1
@@ -223,8 +218,7 @@ def load_context(output, *, cuda=None):
         raise ValueError("Installer source/compiler changed after preparation")
     if context["inno_license_sha256"] != signer.digest(plain(Path(context["inno_license"]), 65_536)):
         raise ValueError("Inno Setup license changed after preparation")
-    options = {"cuda": cuda} if cuda is not None else {}
-    runtime, native = native_inputs(Path(context["original"]), Path(context["signed"]), **options)
+    runtime, native = native_inputs(Path(context["original"]), Path(context["signed"]))
     if native != context["native"] or str(runtime.resolve()) != context["runtime"]:
         raise ValueError("Signed runtime changed after installer preparation")
     if package.inventory(Path(context["layout"])) != context["layout_files"]:
@@ -244,8 +238,8 @@ def verified_signature(binary):
     return receipt
 
 
-def build(output, *, cuda=None):
-    context, prepared = load_context(output, **({"cuda": cuda} if cuda is not None else {}))
+def build(output):
+    context, prepared = load_context(output)
     signed = verified_signature(output / "uninstaller.exe")
     if signed["binary_sha256"] == prepared["unsigned_sha256"]:
         raise ValueError("Uninstaller has not acquired a signature")
@@ -267,8 +261,8 @@ def build(output, *, cuda=None):
     print("Prepared installer with verified signed uninstaller; outer EXE still requires Azure signing")
 
 
-def record(output, *, cuda=None):
-    context, prepared = load_context(output, **({"cuda": cuda} if cuda is not None else {}))
+def record(output):
+    context, prepared = load_context(output)
     built = package.bounded_json(output / "built.json", 65_536)
     if (built.get("schema") != 1 or built.get("phase") != "unsigned_installer"
             or built.get("inputs_sha256") != signer.digest(output / "inputs.json")):
@@ -307,18 +301,15 @@ def main():
     parser.add_argument("--signed-dir", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/standalone" / TARGET)
     parser.add_argument("--iscc", type=Path, help="Explicit toolchain/ISCC.exe from inno_setup.py provision")
-    package.add_cuda_arguments(parser)
     args = parser.parse_args()
-    cuda = package.cuda_from_args(args, package.runtime_builder())
-    options = {"cuda": cuda} if cuda is not None else {}
     if args.stage == "prepare":
         if args.runtime_dir is None or args.signed_dir is None or args.iscc is None:
             parser.error("prepare requires --runtime-dir, --signed-dir and --iscc")
-        prepare(args.runtime_dir, args.signed_dir, args.output, args.iscc, **options)
+        prepare(args.runtime_dir, args.signed_dir, args.output, args.iscc)
     elif args.stage == "build":
-        build(args.output, **options)
+        build(args.output)
     else:
-        record(args.output, **options)
+        record(args.output)
 
 
 if __name__ == "__main__":

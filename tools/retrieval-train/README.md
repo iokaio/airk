@@ -54,17 +54,6 @@ is not the human evaluation corpus. The subsequent authorized campaign uses
 the separately reviewed licensed human annotations and frozen acceptance rules
 in `a0-freeze.json`. Private inputs, weights and reports remain under artifacts.
 
-`train_encoder.py` keeps the original `paragraph-prefix-v1` recipe by default.
-The explicit `--training-recipe visible-prefix-mining-v1` development ablation
-mines unjudged lexical distractors from the exact query/passage prefixes visible
-to its configured256-token tokenizer. It preserves positive annotations, the
-licensed TRAIN-only pool, tokenizer state, loss and optimizer. This mode filters
-TRAIN task/document scope before deserializing text; it never admits Hotpot,
-development or held-out text for gradients or mining. Its version2 private
-receipt names the changed recipe. Existing checkpoints and receipts stay intact.
-TRAIN token/crop audits and synthetic regression passes do not establish model
-quality. A candidate needs a sealed recipe, actual training/export, matched native
-DEV measurements and the unchanged independently reserved final gates.
 
 An isolated development runtime can exercise Qwen3.5's built-in CPU operator
 path without changing AIRK's production runtime or downloading candidate weights:
@@ -100,19 +89,15 @@ The subsequent developer tools implement the actual training/export path:
   mappings and pre-score goal IDs. `goal_rubric.py` projects original answers and
   evidence to exact source spans; its utility labels are mechanical projections,
   not human judgments of AIRK actions, authority, gaps or sufficiency.
-- `train_encoder.py` trains the MiniLM encoder using only approved train rows;
-  `encoder_development.py` selects the checkpoint on development rows.
 - `export_encoder.py` creates explicit mixed U8/S8 weight profiles with six
   protected FP32 FFN output projections and FP32 embeddings. `safe_int8.py`
   preserves U8 quantization exactly in S8 storage and lowers saturating AVX2
   products to standard ONNX low/high integer products. This is mixed precision.
 - `verify_encoder_inputs.py` compares the trained FP32 and INT8 vectors using the
-  live native B1 padding buckets. `qwen_export.py`, `verify_export.py` and
-  `consolidate_onnx.py` export and independently compare all four actual optional
-  trained readouts, including full pointer heads and adapters.
+  live native B1 padding buckets. `consolidate_onnx.py` compares the consolidated graph with its original.
 - `compile_reference.py` retains original hostile caller inputs alongside exact
   expected compiler vectors. `resource_probe.py` records developer CPU prefill
-  observations; `eval_agent_smoke.py` checks the fixed local answering model.
+  observations.
 - `prepare_encoder_baselines.py` preserves exact shipped v1 assets for controlled
   ORT1.30 evaluation. `export_encoder.py --baseline-original` applies the identical
   new mixed recipe to exact original untrained weights. These separate training
@@ -140,15 +125,6 @@ The subsequent developer tools implement the actual training/export path:
   paired controls. The primary turns gate uses the baseline selected only by
   baseline completion, then its own completed-task turns, then the frozen
   deterministic tie break; an empty common-success set cannot pass.
-- `run_goal_condition.py` runs one fixed development/final condition with a
-  persistent local answering model. It consumes actual native fixture Ready,
-  native-emitted index bindings and a Rust-emitted Core request instance; it
-  never invents setup, index IDs or model readiness. It retains full raw calls,
-  all model turns, actual shown/cited byte ranges and complete source/input
-  seals, stops infrastructure failures and requires a fresh private output.
-  `--profile-manifest` is the native manifest digest, not a profile display ID.
-  Configure the actual resident fixture through native management before each
-  condition. A passing driver test or smoke does not qualify the full comparison.
 
 `context_action_facts.py --protocol <private-protocol.json> --protocol-sha256 <sha256> --output <fresh-private-output>`
 prepares data-only publisher facts from pinned inputs. Its protocol supplies input

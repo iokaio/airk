@@ -64,7 +64,7 @@ function html(scene,dark){
 }
 async function main(){
     await fs.mkdir(output,{recursive:true});const scratch=await fs.mkdtemp(path.join(output,'browser-'));
-    const browser=spawn(process.env.AIRK_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',['--headless','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',`--user-data-dir=${path.join(scratch,'profile')}`,'about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe']});
+    const browser=spawn(process.env.AIRK_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',['--headless','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',`--user-data-dir=${path.join(scratch,'profile')}`,'about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe']});
     let browserErrors='';browser.stderr.on('data',data=>{browserErrors=(browserErrors+data.toString()).slice(-4096);});
     const pending=new Map();let socket,startupError,sequence=0;browser.on('error',error=>{startupError=error;});
     try{

@@ -8,7 +8,6 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 
 - Arbiter research and reproduction (`git show 609d3ae1e:scripts/arbiter/README.md`): training, export,
   evaluation, analysis, versioned recipes and source provenance.
-- [CUDA static runtime](cuda-static-runtime/README.md), [incremental CUDA producer](cuda-static-incremental/README.md) and [native process helpers](cuda-native-execution/README.md): unused by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
 - [Local build workflow](local-build-README.md): application build and packaging.
   The Windows standalone packager extracts the compiled installer and checks
   its placed model, images and C7 receipts. The extracted service image reports

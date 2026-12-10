@@ -465,11 +465,11 @@ def summarize(rows: list[dict], series: str, second_jobs=None) -> dict:
     def rows_of(configuration, device):
         return results.get((configuration, device))
 
-    no_model = next((rows_of("noModel", d) for d in ("none", "cpu", "gpu") if rows_of("noModel", d)), None)
+    no_model = next((rows_of("noModel", d) for d in ("none", "cpu") if rows_of("noModel", d)), None)
     best_rows = {s: r for s, r in best.items() if r is not None}
     if no_model:
         steps.append({"step": "noModel vs better of Parse and Search", **step_comparison(no_model, best_rows)})
-    for device in ("cpu", "gpu"):
+    for device in ("cpu",):
         for a, b, b_rows in (("focus", "noModel", no_model), ("compact", "focus", rows_of("focus", device)),
                              ("large", "compact", rows_of("compact", device))):
             a_rows = rows_of(a, device)

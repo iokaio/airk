@@ -80,7 +80,7 @@ def run(clients, runtime, out):
                                                 "scoring", "status").stdout)
                 retain(out, "scoring-status.json", status)
                 if (status["verification"] != "verified" or status["search_enabled"] is not True
-                        or (status["active_route"] or {}).get("backend") != "cpu"):
+                        or status["availability"] != "verified"):
                     raise ValueError("The active service did not report verified CPU scoring")
         finally:
             if fixture.managed_stop is not None:

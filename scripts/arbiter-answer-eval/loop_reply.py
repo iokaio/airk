@@ -21,7 +21,7 @@ harness reads what it measures and reports what it cannot read.
 
 ``check_arm`` states what a gate arm (12.7.1, 12.7.2, 12.7.3) requires of a
 reply: Focus only (no Context model decides anything), or one Context model
-on CUDA at one precision taking every model decision by top score with no
+at the required precision taking every model decision by top score with no
 abstention.
 """
 
@@ -49,7 +49,6 @@ COVERAGE_KINDS = ("covered", "partial", "missing")
 # ``arbiter`` is the Context model value since step LH (change-log entry 62). The LG series replies name the
 # values before it (``context_compact``, ``context_large``) and stay checkable.
 CONTEXT_MODELS = ("arbiter", "context_compact", "context_large")
-PRECISIONS = ("float16", "float32")
 
 
 def is_v3(body: Any) -> bool:
@@ -370,21 +369,19 @@ def summary(body: Any) -> dict | None:
 
 
 def arm_requirement(arm: dict) -> dict:
-    """Normalize a spec's ``arm_check``: ``{"context": null}`` (arm F) or
-    ``{"context": "arbiter"|"context_compact"|"context_large", "device": "cuda", "precision": "float16"|"float32",
-    "mode": "top_score"}`` (arms C and L, and the precision arms)."""
+    """Normalize the required model and decision mode for comparison with observed replies."""
     context = arm.get("context")
     if context is not None and context not in CONTEXT_MODELS:
         raise ValueError(f"unknown Context model {context!r}")
     precision = arm.get("precision")
-    if precision is not None and precision not in PRECISIONS:
+    if precision is not None and precision != "float32":
         raise ValueError(f"unknown precision {precision!r}")
     # ``focus``: True when the arm stages Focus (it must take part), False when the arm runs without Focus (arm A,
     # Arbiter only: Focus must be absent), absent when the arm does not say (older specs; not checked).
     focus = arm.get("focus")
     if focus not in (True, False, None):
         raise ValueError(f"the arm's focus requirement is true, false or absent, not {focus!r}")
-    return {"context": context, "device": arm.get("device", "cuda"), "precision": precision,
+    return {"context": context, "device": "cpu", "precision": precision,
             "mode": arm.get("mode", "top_score"), "focus": focus}
 
 

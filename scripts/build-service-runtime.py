@@ -91,184 +91,6 @@ def cargo_binary(name, profile, features, package="airk-cli", environment=None):
 
 
 PAIR_FEATURES = "airk-cli/local-inference"
-CUDA_PAIR_FEATURES = "airk-cli/gpu-cuda"
-CUDA_TARGET = "x86_64-pc-windows-msvc"
-CUDA_STATIC_KEYS = {"LIBONNXRUNTIME_NO_PKG_CONFIG", "ORT_SKIP_DOWNLOAD", "ORT_PREFER_DYNAMIC_LINK",
-                    "ORT_LIB_LOCATION", "ORT_LIB_PROFILE"}
-
-
-def cuda_host_target():
-    if platform.machine().lower() not in ("amd64", "x86_64"):
-        return None
-    if platform.system() == "Windows":
-        return CUDA_TARGET
-    if platform.system() == "Linux" and platform.libc_ver()[0] == "glibc":
-        return "x86_64-unknown-linux-gnu"
-    return None
-
-
-def cuda_projection_owner(handoff):
-    if handoff["static_ort"]["target"] == "x86_64-unknown-linux-gnu":
-        return load_script("cuda-linux-package")
-    return load_script("cuda-package-provenance")
-
-
-def cuda_handoff(path, expected_sha256, verification_seconds=None):
-    """Reopen the maintained genuine GPU build+aggregate proof; no activation grant."""
-    target = cuda_host_target()
-    if target is None:
-        raise RuntimeError("CUDA shipping requires a supported native Windows or GNU/Linux x86_64 host")
-    if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
-        raise RuntimeError("An explicit reviewed CUDA environment SHA-256 is required")
-    verification = {}
-    if verification_seconds is not None:
-        if type(verification_seconds) is not int or not 1 <= verification_seconds <= 600:
-            raise RuntimeError("CUDA handoff verification must be bounded to 1 through 600 seconds")
-        verification["deadline"] = time.monotonic() + verification_seconds
-    verifier = "cuda-runtime-environment" if target == CUDA_TARGET else "cuda-linux-package"
-    verified = load_script(verifier).verify_handoff(path, expected_sha256, ROOT, **verification)
-    environment = verified["environment"]
-    if (set(environment) != CUDA_STATIC_KEYS
-            or environment["LIBONNXRUNTIME_NO_PKG_CONFIG"] != "1"
-            or environment["ORT_SKIP_DOWNLOAD"] != "1"
-            or environment["ORT_PREFER_DYNAMIC_LINK"] != "0"
-            or environment["ORT_LIB_PROFILE"] != "Release"
-            or not Path(environment["ORT_LIB_LOCATION"]).is_absolute()
-            or verified["static_ort"]["target"] != target):
-        raise RuntimeError("Verified CUDA child environment or target differs")
-    # Do not mutate the human's environment or adopt ambient activation pins.
-    child = dict(os.environ)
-    child.update(environment)
-    child.pop("AIRK_APPROVED_CUDA_MANIFEST_SHA256", None)
-    child.pop("AIRK_STATIC_CUDA_BUILD_SHA256", None)
-    child.pop("AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256", None)
-    child.pop("AIRK_STATIC_LINUX_CUDA_BUILD_SHA256", None)
-    return verified, child
-
-
-def prepare_cuda_inputs(environment_path, environment_sha256, projection_path, projection_sha256,
-                        native_execution_receipt, native_execution_sha256, *, verification_seconds=None):
-    """Consume genuine native-output custody through its maintained owner, never a manifest mirror."""
-    for pin in (projection_sha256, native_execution_sha256):
-        if not isinstance(pin, str) or not re.fullmatch(r"[0-9a-f]{64}", pin):
-            raise RuntimeError("Explicit native CUDA projection/execution SHA-256 pins are required")
-    request = (environment_path, environment_sha256)
-    if verification_seconds is not None:
-        request += (verification_seconds,)
-    verified, child = cuda_handoff(*request)
-    owner = cuda_projection_owner(verified)
-    native = owner.require_native_activation_projection(
-        projection_path, projection_sha256, verified,
-        native_execution_receipt=(native_execution_receipt, native_execution_sha256), repo_root=ROOT)
-    if (native["activation"] is not False or native["qualification"] is not False
-            or native["native_projection"]["sha256"] != projection_sha256
-            or native["native_execution_receipt"]["sha256"] != native_execution_sha256
-            or native["static_core_build"] != verified["static_ort"]["build_receipt_sha256"]
-            or native["descriptor"]["name"] != "airk-cuda-runtime.json"
-            or native["files"].get("airk-cuda-runtime.json") != native["descriptor"]["sha256"]):
-        raise RuntimeError("Native CUDA projection differs from exact same-build input pins")
-    # These are compile input identities, not a qualification or approval boolean.
-    # Only this explicit caller-pinned native-output route supplies them to Cargo.
-    if verified["static_ort"]["target"] == CUDA_TARGET:
-        child["AIRK_APPROVED_CUDA_MANIFEST_SHA256"] = native["descriptor"]["sha256"]
-        child["AIRK_STATIC_CUDA_BUILD_SHA256"] = native["static_core_build"]
-    else:
-        child["AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256"] = native["descriptor"]["sha256"]
-        child["AIRK_STATIC_LINUX_CUDA_BUILD_SHA256"] = native["static_core_build"]
-    static = dict(verified["static_ort"])
-    witness = cuda_build_witness(verified["static_ort"], native)
-    static["verified_inputs_sha256"] = cuda_witness_digest(witness)
-    return {"request": request, "handoff": verified,
-            "projection": native, "static_ort": static, "environment": child}
-
-
-def decision76_owner():
-    spec = importlib.util.spec_from_file_location(
-        "airk_windows_cuda_package", ROOT / "scripts/workbench-scoring/windows_cuda_package.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def prepare_decision76_inputs(receipt_path, receipt_sha256):
-    """Consume the Decision 76 Windows producer receipt: static core, descriptor and roster."""
-    if cuda_host_target() != CUDA_TARGET:
-        raise RuntimeError("The Decision 76 Windows CUDA route requires a native Windows x86_64 host")
-    if not isinstance(receipt_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", receipt_sha256):
-        raise RuntimeError("An explicit Decision 76 receipt SHA-256 is required")
-    receipt = decision76_owner().verify_receipt(receipt_path, receipt_sha256)
-    child = dict(os.environ)
-    for name in ("AIRK_APPROVED_CUDA_MANIFEST_SHA256", "AIRK_STATIC_CUDA_BUILD_SHA256",
-                 "AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256", "AIRK_STATIC_LINUX_CUDA_BUILD_SHA256"):
-        child.pop(name, None)
-    child.update(receipt["environment"])
-    # Compile input identities only: the loader still authenticates every image at run time.
-    child["AIRK_APPROVED_CUDA_MANIFEST_SHA256"] = receipt["descriptor"]["sha256"]
-    child["AIRK_STATIC_CUDA_BUILD_SHA256"] = receipt["static_core_build"]
-    static = {"build_receipt_sha256": receipt["static_core_build"], "target": CUDA_TARGET,
-              "static_link_closure_sha256": hashlib.sha256(json.dumps(
-                  receipt["static_archive"], sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
-              "static_link_supplement_sha256": None, "static_link_recovery_sha256": None,
-              "verified_inputs_sha256": cuda_witness_digest(json.dumps(
-                  {"decision76_receipt_sha256": receipt_sha256, "files": receipt["files"]},
-                  sort_keys=True, separators=(",", ":")).encode("utf-8"))}
-    return {"decision76": True, "request": (receipt_path, receipt_sha256),
-            "handoff": {"static_ort": {"target": CUDA_TARGET}},
-            "projection": receipt, "static_ort": static, "environment": child}
-
-
-def cuda_build_witness(static_inputs, native):
-    """Original public projection commitment bytes, reproducible from verified native inputs."""
-    return json.dumps({"gpu_static_inputs": static_inputs,
-        "native_projection_sha256": native["native_projection"]["sha256"],
-        "native_execution_receipt_sha256": native["native_execution_receipt"]["sha256"],
-        "descriptor_sha256": native["descriptor"]["sha256"], "files": native["files"]},
-        sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-
-
-def cuda_witness_digest(witness):
-    if len(witness) > 4 << 20:
-        raise ValueError("Verified CUDA consumer identity exceeds its bound")
-    return hashlib.sha256(b"airk.gpu-runtime-build-inputs/1\0" + witness).hexdigest()
-
-
-def reverify_cuda_inputs(cuda):
-    if cuda.get("decision76"):
-        observed = decision76_owner().verify_receipt(*cuda["request"])
-        if observed != cuda["projection"]:
-            raise RuntimeError("Decision 76 inputs changed during runtime build")
-        return cuda["static_ort"]
-    verified, _ = cuda_handoff(*cuda["request"])
-    if verified != cuda["handoff"]:
-        raise RuntimeError("Genuine CUDA build/aggregate inputs changed during runtime build")
-    observed = cuda_projection_owner(verified).reverify_native_projection(
-        cuda["projection"], verified)
-    if observed != cuda["projection"]:
-        raise RuntimeError("Native CUDA projection changed during runtime build")
-    return cuda["static_ort"]
-
-
-def verify_cuda_staged(cuda, staging):
-    """The owner chooses the exact public roster; this boundary checks consumed bytes only."""
-    for name, expected in cuda["projection"]["files"].items():
-        path = staging / name
-        metadata = path.lstat()
-        if (path.is_symlink() or not path.is_file() or getattr(metadata, "st_file_attributes", 0) & 0x400
-                or not path.resolve().is_relative_to(staging.resolve()) or digest(path) != expected):
-            raise RuntimeError("Staged native CUDA bytes changed: " + name)
-
-
-def stage_cuda_projection(cuda, staging):
-    if cuda.get("decision76"):
-        if decision76_owner().stage(cuda["projection"], staging) != cuda["projection"]["files"]:
-            raise RuntimeError("Decision 76 staging roster differs")
-        verify_cuda_staged(cuda, staging)
-        return
-    files = cuda_projection_owner(cuda["handoff"]).stage_native_projection(
-        cuda["projection"], staging, cuda["handoff"])
-    if files != cuda["projection"]["files"]:
-        raise RuntimeError("Native CUDA staging roster differs")
-    verify_cuda_staged(cuda, staging)
 
 
 def cargo_pair(profile, features=PAIR_FEATURES, environment=None):
@@ -330,9 +152,7 @@ def check_lightweight_dependencies(unified=False, features=PAIR_FEATURES, enviro
         raise RuntimeError(f"airk includes inference dependencies: {forbidden}")
 
 
-def verify_static_inputs(cuda=None):
-    if cuda is not None:
-        return reverify_cuda_inputs(cuda)
+def verify_static_inputs():
     location = os.environ.get("ORT_LIB_LOCATION")
     if not location or not Path(location).is_absolute():
         raise RuntimeError("Modern builds require verified static ORT inputs and ORT_LIB_LOCATION")
@@ -556,18 +376,6 @@ def digest(path):
 # codec browser alias, generated Node/declaration bytes and their canonical producer.
 # The sealed bundle crates/airk-cli/admin-assets is already under "crates". No Node toolchain pin file
 # exists (the pin is the workflow node-version); receipts record the Node/npm actually used.
-CUDA_SOURCE_INPUTS = ("scripts/cuda-runtime-environment.py", "scripts/cuda-package-provenance.py",
-                      "scripts/cuda-native-execution.py", "scripts/cuda-component-execution.py",
-                      "scripts/cuda-native-execution/windows_product_projection.py",
-                      "scripts/cuda-native-execution/windows_product_observation.py", "scripts/cuda-static-runtime.py",
-                      "scripts/cuda-static-archive.py", "scripts/cuda-static-aggregate.py",
-                      "scripts/cuda-static-continuation.py", "scripts/cuda-static-continuation-r12.py",
-                      "scripts/cuda-static-checkpointed.py", "scripts/cuda-linux-package.py",
-                      "scripts/cuda-native-execution/linux_package_projection.py",
-                      "scripts/cuda-native-execution/fp16_process.py",
-                      "scripts/workbench-scoring/windows_cuda_package.py")
-
-
 FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
                    "packages/vscode/package-lock.json",
                    "packages/vscode/package.json",
@@ -672,7 +480,7 @@ def source_identity():
         "scripts/package-workbench-model.py", "scripts/workbench-scoring/gte-catalog.json",
         "scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json",
         "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
-        *CUDA_SOURCE_INPUTS, *FRONTEND_INPUTS], cwd=ROOT)
+        *FRONTEND_INPUTS], cwd=ROOT)
     result = hashlib.sha256()
     files = set(name for name in names.split(b"\0") if name)
     files.update(compiled_literal_inputs(files))
@@ -959,7 +767,7 @@ def sign_development_macos_bundle(staging):
 
 def qualify_staged_runtime(staging, version, operating_system, architecture, profile,
                            source, static_inputs, admin_inventory=None, admin_block=None,
-                           observe_source=None, development_macos_signing=False, before_seal=None, cuda=None,
+                           observe_source=None, development_macos_signing=False, before_seal=None,
                            gte_cache=None):
     """Qualify and seal the actual staged images, without invoking Cargo.
 
@@ -972,14 +780,6 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     split = split_pair_version(version)
     if split and (admin_inventory is None or admin_block is None):
         raise RuntimeError("Split staging requires the checked Admin inventory")
-    if cuda is not None:
-        expected = {"windows": CUDA_TARGET, "linux": "x86_64-unknown-linux-gnu"}.get(operating_system)
-        if (expected is None or architecture != "x86_64" or not split
-                or cuda["handoff"]["static_ort"]["target"] != expected):
-            raise RuntimeError("CUDA requires the matching split x86_64 native runtime and handoff")
-        if verify_static_inputs(cuda) != static_inputs:
-            raise RuntimeError("CUDA static inputs differ before staging")
-        stage_cuda_projection(cuda, staging)
     embedded_scorer = load_script("package-workbench-model")
     if embedded_scorer.required(version):
         embedded_scorer.stage(staging, operating_system, cache=gte_cache)
@@ -998,16 +798,9 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     imports = verify_static_imports(staging / service_executable(operating_system, version), operating_system)
     cli_imports = (verify_cli_imports(staging / runtime_executables(operating_system, version)[1], operating_system)
                    if split else None)
-    if cuda is not None:
-        verified = functools.partial(verify_static_inputs, cuda)
-    else:
-        verified = verify_static_inputs
-    if verified() != static_inputs:
+    if verify_static_inputs() != static_inputs:
         raise RuntimeError("Static ORT compiled inputs changed during the build")
-    if cuda is None:
-        stage_static_notices(staging, static_inputs)
-    else:
-        verify_cuda_staged(cuda, staging)
+    stage_static_notices(staging, static_inputs)
     if any(digest(staging / name) != expected for name, expected in images.items()):
         raise RuntimeError("Staged runtime images changed during qualification")
     if split:
@@ -1042,13 +835,11 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     seal_install_payload(staging, version, operating_system, architecture)
     if observe_source() != source:
         raise RuntimeError("Native source changed during offline payload staging")
-    if (verified() != static_inputs
+    if (verify_static_inputs() != static_inputs
             or split and load_script("build-admin-assets").block_from_inventory(admin_inventory) != admin_block):
         raise RuntimeError("Static ORT or Admin inputs changed during offline payload staging")
     if any(digest(staging / name) != expected for name, expected in images.items()):
         raise RuntimeError("Staged runtime images changed during offline payload staging")
-    if cuda is not None:
-        verify_cuda_staged(cuda, staging)
     return receipt
 
 
@@ -1060,35 +851,7 @@ def main():
     parser.add_argument("--profile", choices=["debug", "release", "release-local"], default="debug")
     parser.add_argument("--admin-inventory", type=Path, default=ROOT / "artifacts/admin/admin-assets.json",
                         help="Split versions: the inventory scripts/build-admin-assets.py wrote after its checks")
-    parser.add_argument("--cuda-environment", type=Path,
-                        help="Opt in to shipping gpu-cuda with a genuine same-build static environment")
-    parser.add_argument("--cuda-environment-sha256")
-    parser.add_argument("--cuda-verification-seconds", type=int, choices=range(1, 601), metavar="SECONDS",
-                        help="Required for a fresh environment/6 handoff (1 through 600 per verification)")
-    parser.add_argument("--cuda-projection", type=Path, help="Actual Rust-emitted complete native public file projection")
-    parser.add_argument("--cuda-projection-sha256")
-    parser.add_argument("--cuda-native-execution-receipt", type=Path,
-                        help="Genuine source/image/input/output/settlement owner receipt for that native emission")
-    parser.add_argument("--cuda-native-execution-receipt-sha256")
-    parser.add_argument("--cuda-decision76", type=Path,
-                        help="Decision 76 Windows producer receipt (scripts/workbench-scoring/windows_cuda_package.py)")
-    parser.add_argument("--cuda-decision76-sha256")
     args = parser.parse_args()
-    cuda_values = (args.cuda_environment, args.cuda_environment_sha256, args.cuda_projection,
-                   args.cuda_projection_sha256, args.cuda_native_execution_receipt,
-                   args.cuda_native_execution_receipt_sha256)
-    decision76 = (args.cuda_decision76, args.cuda_decision76_sha256)
-    decision76_requested = any(value is not None for value in decision76)
-    if decision76_requested and (not all(value is not None for value in decision76)
-                                 or any(value is not None for value in cuda_values)):
-        raise SystemExit("--cuda-decision76 needs its SHA-256 and excludes the other CUDA inputs")
-    cuda_requested = any(value is not None for value in cuda_values) or decision76_requested
-    if args.cuda_verification_seconds is not None and not cuda_requested:
-        raise SystemExit("--cuda-verification-seconds requires explicit CUDA inputs")
-    if cuda_requested and not decision76_requested and not all(value is not None for value in cuda_values):
-        raise SystemExit("All six explicit CUDA environment/projection/native-execution path+SHA inputs are required")
-    if cuda_requested and cuda_host_target() is None:
-        raise SystemExit("CUDA shipping requires a supported native Windows or GNU/Linux x86_64 host")
     if platform.system() == "Darwin":
         configured = os.environ.get("MACOSX_DEPLOYMENT_TARGET", "13.3")
         if configured != "13.3":
@@ -1104,8 +867,6 @@ def main():
         # pair payloads are built from their tagged sources and build scripts.
         raise SystemExit(f"Version {version} needs a historical runtime pair; build it from its tagged source")
     split = split_pair_version(version)
-    if cuda_requested and not split:
-        raise SystemExit("CUDA shipping runtime requires the current split native pair")
     admin_block = None
     if split:
         # The sealed admin bundle is verified before compiling: the checked inventory must
@@ -1115,40 +876,19 @@ def main():
         admin = load_script("build-admin-assets")
         admin_inventory = json.loads(args.admin_inventory.read_text(encoding="utf-8"))
         admin_block = admin.block_from_inventory(admin_inventory)
-        if not cuda_requested:
-            check_lightweight_dependencies()
+        check_lightweight_dependencies()
     embedded_scorer = load_script("package-workbench-model")
     if embedded_scorer.required(version) and os.environ.get("GITHUB_ACTIONS") == "true":
         embedded_scorer.provision(embedded_scorer.cache_directory())
     source = source_identity()
     load_script("int8-policy").catalog()
-    verification = {}
-    if args.cuda_verification_seconds is not None:
-        verification["verification_seconds"] = args.cuda_verification_seconds
-    if decision76_requested:
-        cuda = prepare_decision76_inputs(*decision76)
-    else:
-        cuda = prepare_cuda_inputs(*cuda_values, **verification) if cuda_requested else None
-    if cuda is not None:
-        static_inputs = cuda["static_ort"]
-        check_lightweight_dependencies(unified=True, features=CUDA_PAIR_FEATURES,
-                                       environment=cuda["environment"])
-    else:
-        static_inputs = verify_static_inputs()
+    static_inputs = verify_static_inputs()
     with runtime_staging(destination, args.staging_parent) as staging:
-        if cuda is not None:
-            main_binary, cli_binary = cargo_pair(args.profile, features=CUDA_PAIR_FEATURES,
-                                               environment=cuda["environment"])
-            if cuda["handoff"]["static_ort"]["target"] == "x86_64-unknown-linux-gnu":
-                load_script("cuda-linux-package").verify_linked_image(main_binary)
-            shutil.copy2(main_binary, staging / main_binary.name)
+        main_binary = cargo_binary("airksvc", args.profile, "local-inference")
+        shutil.copy2(main_binary, staging / main_binary.name)
+        if split:
+            cli_binary = cargo_binary("airk", args.profile, None, package="airkctl")
             shutil.copy2(cli_binary, staging / cli_binary.name)
-        else:
-            main_binary = cargo_binary("airksvc", args.profile, "local-inference")
-            shutil.copy2(main_binary, staging / main_binary.name)
-            if split:
-                cli_binary = cargo_binary("airk", args.profile, None, package="airkctl")
-                shutil.copy2(cli_binary, staging / cli_binary.name)
         operating_system = {"Windows": "windows", "Darwin": "macos", "Linux": "linux"}.get(platform.system())
         architecture = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}.get(platform.machine().lower())
         if not operating_system or not architecture:
@@ -1157,7 +897,7 @@ def main():
             arrange_macos_bundle(staging, version)
         qualify_staged_runtime(staging, version, operating_system, architecture, args.profile,
                                source, static_inputs, admin_inventory if split else None, admin_block,
-                               development_macos_signing=True, **({"cuda": cuda} if cuda is not None else {}))
+                               development_macos_signing=True)
         # The final directory is created only after both artifacts and identities verify.
         publish_staging(staging, destination)
     print(f"Staged {version} {args.profile} runtime: {destination}")

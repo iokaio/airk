@@ -391,7 +391,7 @@ function Check-ScoringSettings($Body, [bool]$Enabled) {
 function Check-Scoring($Body) {
     Check-ScoringSettings $Body $true
     Require ($Body.verification -eq 'verified') "Expected loaded scorer verification 'verified', got '$($Body.verification)'. The cold status read does not load the scorer."
-    Require ($Body.active_route.backend -eq 'cpu' -and $Body.active_route.availability -eq 'verified') 'Scoring does not report a verified CPU route.'
+    Require ($Body.availability -eq 'verified') 'Scoring does not report a ready CPU scorer.'
 }
 
 function Refusal($Step, [string]$Expected) {

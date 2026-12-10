@@ -129,8 +129,6 @@ stores each of the 101 FP16 initializers once and adds Cast nodes back to
 FP32 before the original encoder operations. A Python ORT check compares
 it with explicit FP32 widening at four token widths and reports drift
 against the original FP32 graph. The fixed source batch size is one.
-Native runtime admission, a batched CUDA view and retrieval quality require
-their own checks.
 
 - **Input:** publisher acquisition folder, pinned original FP32 export and
   receipt, and the original Apache-2.0 license. Use the provisioned Python
@@ -142,27 +140,9 @@ their own checks.
 python -I -B scripts/indexing-plan/export_minilm_fp16.py --source <publisher-inputs> --reference <original-fp32-export> --license third_party/models/minilm-v2-LICENSE.txt --output <empty-private-folder>
 ```
 
-## `export_minilm_fp16_dual.py`
-
-Builds a diagnostic single-ONNX MiniLM asset from the pinned original FP32
-export and the weight-only CPU proof. The top-level graph widens embedded
-FP16 initializers to FP32. The `airk.cuda_graph.onnx.base64` metadata entry
-holds a small ONNX graph with FP16 matrix inputs. Its external
-`minilm-fp16.bin` ranges point into the complete top-level ONNX byte buffer,
-so both views consume the same half values with one stored weight copy.
-
-The dense graph views use dynamic batches. The proof checks exact CPU
-widening and compares in-memory external weight binding against an inline
-half view through Python ORT, including 32 inputs at 256 tokens. It does not
-run a CUDA provider. Keep this diagnostic separate from catalog admission.
-
-```console
-python -I -B scripts/indexing-plan/export_minilm_fp16_dual.py --source <publisher-inputs> --reference <original-fp32-export> --cpu-bundle <prior-cpu-proof-bundle> --output <empty-private-folder>
-```
-
 ## Provisioning the reviewed FP16 build input
 
-The dual-view export proof remains immutable. The local build input carries
+Provisioning uses the authenticated export retained with the model. The local build input carries
 its exact graph and tokenizer plus the Apache-2.0 `LICENSE` from the shipped
 publisher MiniLM profile. The license bytes and tokenizer match that profile,
 and `model.json` changes only the model digest from the shipped schema-2 ABI.
@@ -173,7 +153,7 @@ Create and ownership-check a fresh private build-input root and its
 `minilm-l6-v2-fp16-v1` subdirectory, then run:
 
 ```console
-python -I -B scripts/indexing-plan/provision_minilm_fp16.py --export-bundle <dual-view-proof-bundle> --shipped-license <original-profile-LICENSE> --destination <private-build-input-root>
+python -I -B scripts/indexing-plan/provision_minilm_fp16.py --export-bundle <reviewed-export-bundle> --shipped-license <original-profile-LICENSE> --destination <private-build-input-root>
 ```
 
 Set `AIRK_BUNDLED_MODEL_DIR` to the parent build-input root. Once the native

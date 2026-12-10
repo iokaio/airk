@@ -1,31 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prototype of the single-stage Arbiter loop, outside the AIRK runtime.
 
-Evaluation tooling for a development diagnostic, never product and never a
-judged pass. It answers one question before the loop is built in the kernel:
-with one judge model doing every model job, do the fixture's own read tools
-reach the passages a task needs?
+The study retrieves passages using weighted word overlap with each stated need.
 
 For each chosen case it takes the task and the ``needs`` and ``anchors`` a
 calling agent wrote, and runs, against a ready fixture lifetime:
 
 1. **Fetch.** One hybrid search per need, one per anchor, and one for the
    whole task. Anchor and task hits are offered to every need.
-2. **Judge.** The model scores every (need, candidate) pair.
+2. Rank each passage by its overlap with the need.
 3. **Follow up**, for ``--rounds`` rounds, on each need's best passages:
-   read the lines around them and judge the windows; and let the model
+   read the lines around them and score the windows, then
    choose which names found in them are worth a lookup, then search those
    names and judge the hits.
 4. **Deliver.** Each need keeps its best-scored passages above ``--keep``,
    inside one byte budget shared in need order.
 
-The judge is Qwen3-Reranker-4B in FP16 through PyTorch, the same prompt as
-``arbiter_pair_probe.py``. The scenario's notes are never read here; scoring
-the delivered passages against them is ``gather_context_loss_stage.py``'s
-job, on the ``<case>.reply.json`` files this script writes.
+The caller supplies the scenarios and passages. The evaluator grades delivered passages separately.
 
     python -B arbiter_loop_prototype.py --handle <lifetime>/handle.json --scenarios <dir> \
-        --needs <caller-needs.json> --model <checkpoint dir> --output <new dir> --cases munarium-C3 ...
+        --needs <caller-needs.json> --output <new dir> --cases munarium-C3 ...
 
 ``--arm task`` drops the caller inputs and uses the task as its only need.
 """
@@ -43,8 +37,8 @@ import time
 import common
 import evidence
 import tool_names
-from arbiter_pair_probe import PREFIX, SUFFIX, apply_block_quantization, pair_text
-from arbiter_probe_cases import ACTION, PASSAGE
+ACTION = "Given a software development task, judge whether reading the source location described in the Document would help carry out the task."
+PASSAGE = "Given a software development task, judge whether the Document holds source evidence needed to carry out the task."
 
 SCHEMA = "airk.private.arbiter-loop-prototype/1"
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
@@ -214,51 +208,6 @@ def deliver(per_need: list[list[dict]], keep: float, per_need_limit: int, budget
             chosen.append({"path": item["path"], "start": item["start"], "end": item["end"], "text": item["text"],
                            "score": item["score"], "needs": [index]})
     return merge(chosen)
-
-
-class Judge:
-    """Qwen3-Reranker yes/no pair scoring, FP16 on CUDA. With ``bits`` the linear weights are first rounded
-    to that many bits in blocks and expanded back to FP16, which stands in for 8-bit stored weights
-    computed in FP16 (user decision, 26 November 2026)."""
-
-    def __init__(self, model_dir: pathlib.Path, max_tokens: int, batch: int, bits: int = 0):
-        import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-        if not torch.cuda.is_available():
-            raise RuntimeError("CUDA is not available; the prototype does not fall back to CPU")
-        self.torch = torch
-        self.tokenizer = AutoTokenizer.from_pretrained(model_dir, padding_side="left", local_files_only=True)
-        self.model = AutoModelForCausalLM.from_pretrained(
-            model_dir, local_files_only=True, device_map={"": 0}, torch_dtype=torch.float16).eval()
-        self.weights = apply_block_quantization(self.model, bits, 32, False) if bits else None
-        self.yes = self.tokenizer.convert_tokens_to_ids("yes")
-        self.no = self.tokenizer.convert_tokens_to_ids("no")
-        self.prefix = self.tokenizer.encode(PREFIX, add_special_tokens=False)
-        self.suffix = self.tokenizer.encode(SUFFIX, add_special_tokens=False)
-        self.room = max_tokens - len(self.prefix) - len(self.suffix)
-        self.batch, self.pairs, self.seconds, self.clipped = batch, 0, 0.0, 0
-
-    def score(self, instruction: str, pairs: list[tuple[str, str]]) -> list[float]:
-        torch, started = self.torch, time.monotonic()
-        encoded = []
-        for query, document in pairs:
-            ids = self.tokenizer.encode(pair_text(instruction, query, document), add_special_tokens=False)
-            self.clipped += len(ids) > self.room
-            encoded.append(self.prefix + ids[:self.room] + self.suffix)
-        order = sorted(range(len(encoded)), key=lambda index: len(encoded[index]))
-        scores = [0.0] * len(encoded)
-        for offset in range(0, len(order), self.batch):
-            chunk = order[offset:offset + self.batch]
-            inputs = self.tokenizer.pad([{"input_ids": encoded[index]} for index in chunk], padding=True,
-                                        return_tensors="pt").to(self.model.device)
-            with torch.no_grad():
-                logits = self.model(**inputs).logits[:, -1, :]
-            both = torch.stack([logits[:, self.no], logits[:, self.yes]], dim=1).float()
-            for index, value in zip(chunk, torch.nn.functional.softmax(both, dim=1)[:, 1].tolist()):
-                scores[index] = round(float(value), 6)
-        self.pairs += len(pairs)
-        self.seconds += time.monotonic() - started
-        return scores
 
 
 class CheapJudge:
@@ -438,7 +387,7 @@ def add(pool: dict, items: list[dict]) -> list[tuple]:
     return keys
 
 
-def run_case(tools: Tools, judge, task: str, needs: list[str], anchors: list[str], args, finisher=None) -> dict:
+def run_case(tools: Tools, judge, task: str, needs: list[str], anchors: list[str], args) -> dict:
     pool: dict[tuple, dict] = {}
     scores: list[dict[tuple, float]] = [{} for _ in needs]
     trace = []
@@ -663,15 +612,6 @@ def run_case(tools: Tools, judge, task: str, needs: list[str], anchors: list[str
             return "best passage is off the task"
         return None
 
-    if finisher is not None:
-        # Minimal use of the model: the cheap ranking chooses each need's few best passages, and the model
-        # judges only those, once, to order them and cut the ones not worth delivering.
-        heads = [ranked(index)[:args.final_judge] for index in range(len(needs))]
-        values = iter(finisher.score(MUST_READ, [(needs[index], pool[key]["text"])
-                                               for index, keys in enumerate(heads) for key in keys]))
-        for index, keys in enumerate(heads):
-            judged = {key: next(values) for key in keys}
-            scores[index] = {key: judged.get(key, 0.0) for key in scores[index]}
     weak_before = [weakness(index) for index in range(len(needs))]
     if args.rescue and any(weak_before):
         # A weak need gets a second, different fetch: itself joined to the task, its clauses one by one,
@@ -728,7 +668,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--handle", required=True, type=pathlib.Path)
     parser.add_argument("--scenarios", required=True, type=pathlib.Path)
     parser.add_argument("--needs", required=True, type=pathlib.Path)
-    parser.add_argument("--model", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--cases", required=True, nargs="+")
     parser.add_argument("--arm", choices=("needs", "task"), default="needs")
@@ -752,12 +691,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--first", type=int, default=0,
                         help="most new passages one need has judged per step; a cheap first cut picks them "
                              "(0: judge every offered passage)")
-    parser.add_argument("--cheap", action="store_true",
-                        help="no model in the loop: word overlap with the need ranks every passage")
-    parser.add_argument("--final-judge", type=int, default=0,
-                        help="with --cheap: the model judges only each need's best N passages, once, at the end")
-    parser.add_argument("--bits", type=int, default=0,
-                        help="round the model's linear weights to this many bits, expanded to FP16 (0: FP16 as published)")
     parser.add_argument("--single", action="store_true",
                         help="one judgment per pair, the strict one, in place of relevance then strict")
     parser.add_argument("--cross", type=int, default=0,
@@ -780,22 +713,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="a need whose best passage scores below this for the whole task is weak")
     parser.add_argument("--rescue", action="store_true",
                         help="give weak needs a second, different fetch and a larger share of the reply")
-    parser.add_argument("--second-pass", type=int, default=0,
-                        help="best candidates per need given the stricter second judgment (0 turns it off)")
     parser.add_argument("--budget", type=int, default=100_000, help="delivered passage bytes per case")
-    parser.add_argument("--max-tokens", type=int, default=2048)
-    parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args(argv)
     written = json.loads(args.needs.read_text(encoding="utf-8"))["cases"]
     handle = common.load_handle(args.handle.resolve(strict=True))
     args.output.mkdir()
-    if args.single or args.cheap:
-        args.second_pass = 0
-    model = None if args.cheap and not args.final_judge else Judge(args.model, args.max_tokens, args.batch, args.bits)
-    judge = CheapJudge() if args.cheap else model
-    finisher = model if args.cheap and args.final_judge else None
+    args.second_pass = 0
+    judge = CheapJudge()
     rows = []
     for case_id in args.cases:
         repository, slot = case_id.split("-", 1)
@@ -809,14 +735,13 @@ def main(argv: list[str] | None = None) -> int:
         anchors = list(written[case_id].get("anchors") or []) if args.arm == "needs" else []
         tools = Tools(handle, repository, args.timeout, args.workers)
         started = time.monotonic()
-        counted = finisher or judge
-        pairs, seconds = counted.pairs, counted.seconds
-        result = run_case(tools, judge, task, needs, anchors, args, finisher)
+        pairs, seconds = judge.pairs, judge.seconds
+        result = run_case(tools, judge, task, needs, anchors, args)
         delivered = result["delivered"]
         row = {"case": case_id, "needs": len(needs), "stated": len(stated), "standing": list(chosen),
                "anchors": len(anchors), "tool_calls": tools.calls,
-               "tool_failures": tools.failed, "busy_retries": tools.busy, "plan_steps": tools.plan_steps, "pairs": counted.pairs - pairs,
-               "judge_seconds": round(counted.seconds - seconds, 1),
+               "tool_failures": tools.failed, "busy_retries": tools.busy, "plan_steps": tools.plan_steps, "pairs": judge.pairs - pairs,
+               "judge_seconds": round(judge.seconds - seconds, 1),
                "seconds": round(time.monotonic() - started, 1), "passages": len(delivered),
                "delivered_bytes": sum(len(item["text"].encode()) for item in delivered)}
         rows.append(row)
@@ -825,8 +750,7 @@ def main(argv: list[str] | None = None) -> int:
                 file.write(json.dumps(value, indent=1, sort_keys=True) + "\n")
         print(" ".join(f"{key}={value}" for key, value in row.items()), flush=True)
     run = {"schema": SCHEMA, "handle_sha256": handle.sha256, "stages": handle.live_stages(),
-           "model": str(args.model), "precision": "none" if model is None else "float16", "weight_bits": args.bits or 16,
-           "weights": None if model is None else model.weights, "clipped_inputs": (model or judge).clipped,
+           "clipped_inputs": judge.clipped,
            "settings": {key: value for key, value in vars(args).items()
                         if isinstance(value, (int, float, str)) and key not in ("arm",)},
            "arm": args.arm, "rows": rows}

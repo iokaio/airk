@@ -105,7 +105,7 @@ async function main() {
     await fs.mkdir(output, { recursive: true });
     await fs.mkdir(path.join(root, 'artifacts'), { recursive: true });
     const scratch = await fs.mkdtemp(path.join(root, 'artifacts/usage-render-'));
-    const browser = spawn(browserPath, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    const browser = spawn(browserPath, ['--headless', '--no-first-run', '--no-default-browser-check',
         '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${path.join(scratch, 'profile')}`, 'about:blank'],
         { windowsHide: true, stdio: 'ignore' });
     let socket, startError;

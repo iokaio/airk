@@ -88,7 +88,7 @@ def main():
     result = {"selected_cases": len(cases), "cases": cases, "elapsed_seconds": time.monotonic()-started,
         "runner_sha256": hashlib.sha256(runner).hexdigest(), "helper_sha256": hashlib.sha256(helper).hexdigest(),
         "versions": {n:importlib.metadata.version(n) for n in ("onnxruntime","onnx","numpy")},
-        "scope": "Candidate-config FP32 GDN recurrence shapes only; no complete architecture, trained weights/head, BF16/FP16 recurrence, export or native product qualification."}
+        "scope": "Candidate-config FP32 GDN recurrence shapes only; no complete architecture, trained weights/head, export or native product qualification."}
     (output / "receipt.json").write_text(json.dumps(result, indent=2)+"\n")
     print(json.dumps(result))
 

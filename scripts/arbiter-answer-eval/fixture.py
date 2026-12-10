@@ -99,7 +99,6 @@ DEFAULT_REPOSITORIES = ("bookbuilder-v2", "munarium")
 # Benchmark paths denied through the airk index's own source policy (formats.md).
 EXCLUSIONS = {
     "airk": [
-        ("exact", "docs/history/campaigns/arbiter/final-plan-fp16.md"),
         ("subtree", "docs/history/campaigns/arbiter/answer-evaluation"),
         ("exact", "docs/history/campaigns/simplify/one-process-ledger.md"),
         ("exact", "docs/campaigns/agent-current-work.md"),
@@ -122,7 +121,7 @@ EXCLUSIONS = {
 }
 # The fresh bookbuilder index carries every bookbuilder deny from its setup, before its first index pass.
 EXCLUSIONS["bookbuilder-v2"] = list(EXCLUSIONS["bookbuilder"])
-# Named profiles. Only CPU rows run today; a GPU row names what it still needs.
+# Named CPU profiles.
 PROFILES = {
     "focus-static1024-cpu": {"stage": "focus", "device": "cpu",
                              "manifest": "94c65d0c598b0b110cd25ddeb1c167ae730430197c0d5e6a59d79ee226c17c64"},
@@ -153,12 +152,6 @@ PROFILES = {
                                           "manifest": "c393cac2c6d7785143b92784f16e4d4e55600efed14eec9c9f19f2549a012504"},
     "context-large-cpu-cs2-context-b": {"stage": "context", "device": "cpu",
                                         "manifest": "4fd52d861dcbd11e9b5ab2a4f9d072c34e13ef0fc97f09e224fe017a1f0dbef1"},
-    "focus-static1024-cuda": {"stage": "focus", "device": "cuda", "manifest": None,
-                              "missing": "no CUDA Focus selector or launcher exists (plan section 7)"},
-    "context-compact-cuda": {"stage": "context", "device": "cuda", "manifest": None,
-                             "missing": "cuda_answer.rs selector: Compact only, fresh lifetime, gpu-cuda image"},
-    "context-large-cuda": {"stage": "context", "device": "cuda", "manifest": None,
-                           "missing": "cuda_answer.rs selector must be extended to Large (plan section 7)"},
 }
 ENVIRONMENT = {
     "AIRK_ARBITER_EVALUATION_RESOURCE_CONSENT": "throughput64gib4threads",
@@ -1537,7 +1530,7 @@ def restart_request(fixtures, previous, folder, accept_unidle_close=None, *, reu
                                   ("status", status))}
     if reuse_settled:
         require(accept_unidle_close is None, "settled reuse has no close exception")
-        request["cuda_lineage"] = reuse_restart_lineage(fixtures, previous, prior["control_owner"])
+        request["restart_lineage"] = reuse_restart_lineage(fixtures, previous, prior["control_owner"])
     pinned = write_json(folder / "restart-request.json", request)
     return prior, pinned
 

@@ -87,7 +87,7 @@ class PortablePackage(unittest.TestCase):
                 command.return_value.stdout = json.dumps({**report, "catalog_sha256": "0" * 64}).encode("utf-8")
                 with self.assertRaisesRegex(ValueError, "model identity differs"):
                     scorer.verify_runtime(root, "windows")
-                for fields in ({"backend": "cuda"}, {"tolerance_passed": 1}, {"tolerance_passed": False}):
+                for fields in ({"backend": "unknown"}, {"tolerance_passed": 1}, {"tolerance_passed": False}):
                     command.return_value.stdout = json.dumps({**report, **fields}).encode("utf-8")
                     with self.assertRaisesRegex(ValueError, "gte CPU tolerance check"):
                         scorer.verify_runtime(root, "windows")
@@ -208,7 +208,7 @@ class PortablePackage(unittest.TestCase):
         self.assertEqual(set(pins), expected)
         self.assertEqual(pins["model_int8.onnx"], (150871837,
                          "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d"))
-        self.assertEqual(sum(size for size, _ in pins.values()), 154468777)
+        self.assertEqual(sum(size for size, _ in pins.values()), 154468767)
         for os_name, prefix in (("windows", ""), ("linux", ""), ("macos", "AIRK.app/Contents/Resources/")):
             with self.subTest(os_name=os_name):
                 directory = prefix + "models/workbench-scoring/gte-reranker-modernbert-base/"

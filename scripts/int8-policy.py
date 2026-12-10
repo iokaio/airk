@@ -38,8 +38,7 @@ def approved_profile(identifier):
 
 @cache
 def _embedded_cpu_engine():
-    # The smoke reports the static CPU provider, independent of the shared
-    # CPU/CUDA pipeline ABI stored in the model catalog.
+    # The smoke records the authenticated static CPU runtime.
     specification = importlib.util.spec_from_file_location(
         "embedded_smoke_static_ort", ROOT / "scripts/provision-static-onnx-runtime.py")
     static_ort = importlib.util.module_from_spec(specification)

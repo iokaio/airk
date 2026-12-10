@@ -262,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="oracle: the tool answers with the task's truth (gather_context_oracle.py); "
                              "live: it answers from the live files and --live-map (live_gather.py)")
     parser.add_argument("--live-map", type=Path, help="topical map of the snapshot, for the live arm")
-    parser.add_argument("--live-layout", choices=("full", "focus", "qwen-focus", "qwen-finalist"), default="full")
+    parser.add_argument("--live-layout", choices=("full", "focus"), default="full")
     parser.add_argument("--live-decline", action="store_true", help="live arm: apply the decline rule first")
     parser.add_argument("--oracle-layout", default="passages", help="oracle arm: passages or ranges")
     parser.add_argument("--oracle-trust", action="store_true", help="oracle arm: add the line saying what need not be read again")
@@ -274,8 +274,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--instructions-file", type=Path, help="server guidance the build gives an MCP client")
     parser.add_argument("--description-file", type=Path, help="serve this tool description in place of the build's own")
     parser.add_argument("--tool-file", type=Path, help="a saved tool listing, in place of asking a running fixture")
-    parser.add_argument("--judge", type=Path, help="state file of a running arbiter_judge_service.py (model-dose experiment)")
-    parser.add_argument("--dose", type=int, default=0, help="judgments a call the model spends choosing passages")
     parser.add_argument("--max-round-trips", type=int, default=80)
     parser.add_argument("--max-budget-usd", type=positive_dollars, help="hard USD cap passed to this actor invocation")
     parser.add_argument("--timeout", type=float, default=2400.0)
@@ -296,8 +294,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--study-hooks", type=Path,
                         help="Gecko hook config (study_hook.py): session-start map and/or covering tests after an edit")
     parser.add_argument("--research-frozen-index", type=Path, help="eligible-source receipt for four frozen final-text tasks")
-    parser.add_argument("--finalist-freeze", type=Path, help="selected policy source and prompt/frame parity freeze")
-    parser.add_argument("--companion-admission", type=Path, help="lifetime and native dispatch proof for the finalist")
     args = parser.parse_args(argv)
     if args.output_root and not (args.checked_windows and args.output_root.is_absolute()):
         parser.error("--output-root needs --checked-windows and an absolute approved path")
@@ -307,8 +303,6 @@ def main(argv: list[str] | None = None) -> int:
     native = args.native_mcp_index
     product = common.read_json(args.product_hooks) if args.product_hooks else None
     guard_scope = ["-OutputRoot", str(args.output_root)] if args.output_root else []
-    if args.live_layout == "qwen-finalist" and not (args.arm == "live" and args.product_http and args.product_tools and args.prepared_work and args.skill_mode == "natural" and args.companion_admission and args.finalist_freeze and not args.live_decline and args.dose == 0):
-        parser.error("finalist requires natural shipping skill, live prepared work and pure scoped HTTP companion surface")
     if args.research_frozen_index and not (args.checked_windows and args.prepared_work and args.product_http and
                                            args.product_tools and args.skill_mode == "natural" and
                                            args.arm in ("tool", "live")):
@@ -321,8 +315,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--product-http needs --product-tools and a tool, live or oracle Gather arm")
     if args.product_tools and (args.arm not in ("tool", "oracle", "live") or not args.handle or args.skill_mode == "explicit"):
         parser.error("--product-tools requires a scoped fixture and a tool arm, with natural discovery or no skill")
-    if (args.dose > 0 or (args.arm == "live" and args.live_layout.startswith("qwen-"))) and args.judge is None:
-        parser.error("model scoring needs --judge")
     task = json.loads(args.task.read_text(encoding="utf-8"))
     snapshot = args.snapshot.resolve(strict=True)
     args.output = args.output.resolve()
@@ -334,16 +326,6 @@ def main(argv: list[str] | None = None) -> int:
     test_profile = session_verify.profile(args.verification.resolve(strict=True)) if args.verification else None
     if args.product_tools:
         handle = common.load_handle(args.handle.resolve(strict=True))
-        if args.live_layout == "qwen-finalist":
-            import arbiter_judge_service
-            import companion_admission
-            import finalist_route
-            finalist_route.check_policy(args.finalist_freeze.resolve(strict=True))
-            scorer_path = args.judge.resolve(strict=True)
-            arbiter_judge_service.verified_client(scorer_path)
-            scorer_hash = common.sha256_file(scorer_path)
-            scorer_record = common.read_json(scorer_path)
-            companion_before = companion_admission.observe(handle, args.companion_admission.resolve(strict=True))
         index = handle.index_id(args.repo)
         records = common.read_json(handle.path)["indexes"]
         selected = [row for row in records.values() if row["index_id"] == index]
@@ -368,9 +350,6 @@ def main(argv: list[str] | None = None) -> int:
             product_catalog = product_skill.catalog(handle)
             product_instructions = product_skill.guidance()
     guard = HERE / "checked_cost_fixture.ps1"
-    if args.live_layout == "qwen-finalist":
-        subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "PrepareGatherReceipts",
-                        "-Session", str(args.output)], check=True)
     if args.prepared_work:
         common.require(not any((args.output / name).exists() for name in ("stream.jsonl", "mcp-config.json", "session.json")),
                        "prepared session already contains a model run")
@@ -422,8 +401,6 @@ def main(argv: list[str] | None = None) -> int:
             args.instructions_file.write_text(product_instructions, encoding="utf-8")
         if args.instructions_file:
             server += ["--instructions-file", str(args.instructions_file.resolve(strict=True))]
-        if args.dose > 0 or (args.arm == "live" and args.live_layout.startswith("qwen-")):
-            server += ["--judge", str(args.judge.resolve(strict=True)), "--dose", str(args.dose)]
         if args.arm == "oracle":
             server += ["--oracle-task", str(args.task.resolve()), "--oracle-snapshot", str(snapshot),
                        "--oracle-layout", args.oracle_layout] + (["--oracle-trust"] if args.oracle_trust else [])
@@ -432,8 +409,6 @@ def main(argv: list[str] | None = None) -> int:
             map_args = ["--workspace-map"] if args.prepared_work else ["--live-map", str(args.live_map.resolve(strict=True))]
             server += ["--live-source", str(work if args.prepared_work else snapshot), *map_args,
                        "--live-layout", args.live_layout] + (["--live-decline"] if args.live_decline else [])
-        if args.live_layout == "qwen-finalist":
-            server += ["--finalist-freeze", str(args.finalist_freeze.resolve(strict=True))]
         if args.product_http:
             surface_file = args.output / "native-surface.json"
             surface_file.write_text(json.dumps(surface, sort_keys=True), encoding="utf-8")
@@ -565,9 +540,6 @@ def main(argv: list[str] | None = None) -> int:
                "gather_context": {"calls": len(calls), "seconds": round(sum(row["seconds"] for row in calls), 3),
                                   "reply_bytes": sum(row["reply_bytes"] for row in calls),
                                   "errors": sum(bool(row["is_error"]) for row in calls),
-                                  "dose": args.dose,
-                                  "judgments": sum((row.get("dose") or {}).get("judgments") or 0 for row in calls),
-                                  "dose_applied": sum(bool((row.get("dose") or {}).get("applied")) for row in calls),
                                   "advertised": None if tool is None else {"listed_name": tool["listed_name"],
                                                                            "description_bytes": len(tool["description"]),
                                                                            "description_source": tool["description_source"],
@@ -612,21 +584,6 @@ def main(argv: list[str] | None = None) -> int:
         init = next((e for e in events if e.get("subtype") == "init"), {})
         session["product_surface_valid"] = (expected_mcp == offered_mcp and set(init.get("skills") or []) ==
                                             ({product_skill.QUALIFIED_NAME} if args.skill_mode else set()))
-    if args.live_layout == "qwen-finalist":
-        session["single_arbiter"] = {"instance": scorer_record["instance"], "state_sha256": scorer_hash,
-                                     "verified_model": scorer_record["verified_model"]}
-        proof = {"valid": False, "before": companion_before}
-        session["companion_admission"] = proof
-        try:
-            proof["policy_sha256"] = finalist_route.check_policy(args.finalist_freeze.resolve(strict=True))
-            proof["after"] = companion_admission.observe(handle, args.companion_admission.resolve(strict=True))
-            proof["valid"] = proof["before"] == proof["after"] and scorer_hash == common.sha256_file(scorer_path)
-            arbiter_judge_service.verified_client(scorer_path)
-        except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
-            proof["valid"] = False
-            proof["failure"] = str(error)
-        reports = args.output / "gather" / "companion-calls.jsonl"
-        session["companion_calls"] = common.read_jsonl(reports) if reports.is_file() else []
     if args.research_frozen_index:
         proof = {"valid": False, "before": before, "design_sha256": common.sha256_file(args.task.parent.parent / "freeze.json"), "task": frozen_task["id"]}
         session["research_frozen_index"] = proof
@@ -654,8 +611,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.product_tools or test_profile or args.prepared_work or args.max_budget_usd:
         valid = (offered_mcp == expected_mcp and session.get("product_surface_valid", True)
                  and session.get("hook_delivery", {}).get("valid", True))
-        if args.live_layout == "qwen-finalist":
-            valid = valid and session["companion_admission"]["valid"]
         if args.research_frozen_index:
             valid = valid and session["research_frozen_index"]["valid"]
         return int(not (valid and session["completed"] and session["exit_code"] == 0))

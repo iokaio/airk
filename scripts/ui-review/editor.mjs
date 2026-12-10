@@ -26,7 +26,7 @@ await writeFile(path.join(user, 'settings.json'), JSON.stringify({
 const args = ['--new-window', '--user-data-dir', profile, '--extensions-dir', path.join(folder, 'extensions'),
   '--shared-data-dir', path.join(folder, 'shared'), '--extensionDevelopmentPath=' + path.resolve('artifacts/ui-review-editor/stage'),
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--skip-welcome', '--skip-release-notes',
-  '--disable-updates', '--disable-telemetry', '--disable-gpu'];
+  '--disable-updates', '--disable-telemetry'];
 // Open a file so the window has fixture context without granting workspace trust.
 args.push(path.join(fixtureFolder, 'api', 'policy.md'));
 const limits = Date.now() + 70000;

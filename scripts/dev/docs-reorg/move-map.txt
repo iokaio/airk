@@ -112,7 +112,6 @@ docs/v2-model-objects.md => docs/architecture/extraction/v2-model-objects.md
 docs/v2-project-profiles.md => docs/architecture/extraction/v2-project-profiles.md
 docs/v2-repository-profiles.md => docs/architecture/extraction/v2-repository-profiles.md
 docs/v2-specialist-business.md => docs/architecture/extraction/v2-specialist-business.md
-docs/v2-specialist-gpu.md => docs/architecture/extraction/v2-specialist-gpu.md
 docs/v2-specialist-hardware.md => docs/architecture/extraction/v2-specialist-hardware.md
 docs/v2-specialist-vendor.md => docs/architecture/extraction/v2-specialist-vendor.md
 

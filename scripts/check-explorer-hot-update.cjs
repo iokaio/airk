@@ -103,7 +103,7 @@ async function main(args=process.argv.slice(2)){
         await install(baselineFile,'install-baseline');
         const server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve));
         const log=await fs.open(path.join(run,'owned-editor.log'),'wx');
-        child=spawn(editor,[source,'--new-window','--wait','--user-data-dir',profile,'--extensions-dir',extensions,'--extensionDevelopmentPath='+driver,'--remote-debugging-port='+port,'--remote-debugging-address','127.0.0.1','--skip-welcome','--skip-release-notes','--disable-updates','--disable-telemetry','--disable-gpu','--disable-workspace-trust'],{env:{...env,AIRK_HOT_UI_RUN:run},stdio:['ignore',log.fd,log.fd]});
+        child=spawn(editor,[source,'--new-window','--wait','--user-data-dir',profile,'--extensions-dir',extensions,'--extensionDevelopmentPath='+driver,'--remote-debugging-port='+port,'--remote-debugging-address','127.0.0.1','--skip-welcome','--skip-release-notes','--disable-updates','--disable-telemetry','--disable-workspace-trust'],{env:{...env,AIRK_HOT_UI_RUN:run},stdio:['ignore',log.fd,log.fd]});
         closed=new Promise(resolve=>{child.once('error',error=>{launchFailure=error;});child.once('close',(code,signal)=>{void log.close();ownedExit={code,signal};resolve(ownedExit);});});
         await poll(()=>readMailbox(path.join(run,'driver-ready.json')),'Actual installed extension activation');
         ui=await editorUi(port,deadline);await rpc('open',{route:'#indexing/window'});
