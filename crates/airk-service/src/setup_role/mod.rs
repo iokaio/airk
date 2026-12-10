@@ -126,7 +126,7 @@ fn own_image() -> Result<(PathBuf, Sha256Digest)> {
     Ok((path, digest))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn retire_old_editor_shim() -> Result<()> {
     use airk_host::native_command::{Invocation, execute, windows_tool};
     let mut request = Invocation::new(
@@ -2317,12 +2317,12 @@ impl Setup {
             "inno" | "airkctl-portable"
         ) {
             #[cfg(test)]
-            let fixture = in_place_journey::pointer().is_some();
+            ensure!(
+                in_place_journey::pointer().is_some(),
+                "editor shim cleanup requires a private setup test scope"
+            );
             #[cfg(not(test))]
-            let fixture = false;
-            if !fixture {
-                retire_old_editor_shim()?;
-            }
+            retire_old_editor_shim()?;
         }
         if self.operation.options.skip_path_alias_check {
             return Ok(());

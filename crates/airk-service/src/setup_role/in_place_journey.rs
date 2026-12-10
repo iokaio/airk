@@ -296,6 +296,10 @@ fn seed_installed(
     ] {
         seeded.record(phase, outcome, "")?;
     }
+    let _scope = scoped_platform(
+        fixture,
+        program.join(&original.record.executables.airk.path),
+    );
     seeded.close()?;
     Ok(original)
 }

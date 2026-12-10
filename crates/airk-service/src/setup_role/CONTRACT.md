@@ -228,7 +228,8 @@ The Windows repair and interrupted-upgrade regressions use a private I4
 pointer and an activated catalog with a searchable index. They run native
 plan, prepare, recovery projections, completion, sealing and startup
 admission. The interrupted wrapper exits after replacing one executable.
-The fixture models Authenticode and the CLI launch with inert images.
+The fixture models Authenticode and the CLI launch with inert images. Its
+private platform scope also applies when closing the seeded predecessor setup.
 Signed installer and service process qualification use integrated suite
 section 10. [Installed suite](../../../../docs/development/testing/integrated-suite.md#10-in-place-upgrade)
 
