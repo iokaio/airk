@@ -127,7 +127,8 @@ Hosted builds fetch the original FP32 checkpoints from the two pinned Hugging Fa
 revisions. The fetch command uses the Python standard library and public HTTPS.
 It checks the size and SHA-256 of each publisher's `model.safetensors`,
 `tokenizer.json` and `config.json` before placing them under `<inputs>/minilm/`
-and `<inputs>/gte/`. A rerun verifies and reuses existing files. The converter
+and `<inputs>/gte/`. Use a destination whose path contains no symbolic links
+or Windows reparse points. A rerun verifies and reuses existing files. The converter
 takes both license texts from the repository.
 
 ```console
