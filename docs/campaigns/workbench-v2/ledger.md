@@ -12407,12 +12407,16 @@ explicit API paths. [Provider bridge](https://github.com/microsoft/onnxruntime/b
 
 The supported bridge exclusion is part of ORT's minimal build, which removes
 ONNX-format loading. Removing fixed C API table slots would break the ABI
-AIRK uses. A narrower future projection could retain the slots and use
-typed fail-closed stubs, with a separate decision about explicit plugin
-registration. It would need symbol, ABI, negative load and model checks.
-The discovery projection changes no provider-bridge source.
+AIRK uses.
 [Session build selection](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/cmake/onnxruntime_session.cmake) ·
 [C API table](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/onnxruntime_c_api.cc)
+
+The owner decided to retain the provider bridge and explicit plugin
+execution-provider registration for 1.9. AIRK 1.9 never calls those entry
+points, ships no provider libraries and registers only `CPUExecutionProvider`.
+On 10 December 2026 the owner approved a 1.9.1 follow-up to make the bridge
+refuse before attempting to load a provider library while preserving the C API
+ABI. The follow-up needs symbol, ABI, negative load and model checks.
 
 Decision 91 is untouched. The diff from `db7dd9b4826129bf5f9b49ca09c9db73ef82005e`
 under `crates/airk-store` is empty, including `live_wal*`,

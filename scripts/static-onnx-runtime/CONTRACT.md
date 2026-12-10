@@ -28,5 +28,15 @@ archive member and linked-symbol checks, plus the MiniLM and gte CPU probes.
 The Windows probe must have no DXGI, D3D12, DXCore or SetupAPI imports. On Linux,
 the common archive must use the fallback object and omit the platform
 discovery implementation. Retain actual commands, archive and probe digests,
-and observed output with the build records. Provider-bridge ABI entry points
-belong to a separate policy decision.
+and observed output with the build records.
+
+## Provider entry points in AIRK 1.9
+
+The owner kept ORT's provider-bridge C API entry points and explicit plugin
+execution-provider registration in 1.9. The pinned ORT source retains
+library-loading paths behind these APIs. AIRK 1.9 never calls those entry
+points, ships no provider libraries and registers only `CPUExecutionProvider`.
+
+On 10 December 2026 the owner approved the 1.9.1 follow-up to make the
+provider bridge refuse before attempting to load a provider library while
+preserving the C API ABI.
