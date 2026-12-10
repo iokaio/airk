@@ -67,7 +67,7 @@ Registry contract 13 requires in-process-provider/embedded-source semantics
 regardless of schema-12 physical DDL compatibility; target capability checks,
 checkpoint recovery and old-process ownership must be exercised by native tests.
 
-CI and qualification acquire the pinned publisher files and convert them offline with CPython 3.13.7 and NumPy 2.3.2. The container runs the same conversion in its model-inputs stage and copies the verified cache to `/build/model-assets`. Both Cargo stages inherit `AIRK_BUNDLED_MODEL_DIR`.
+CI and qualification acquire the authenticated build cache containing both converted checkpoints and verify it against the model catalogs. The container verifies the same cache in its model-inputs stage and copies it to `/build/model-assets`. To produce that cache from publisher files, run `scripts/provision-local-model.py --source-directory <inputs> --destination <cache>` with CPython 3.13.7 and NumPy 2.3.2. Both Cargo stages inherit `AIRK_BUNDLED_MODEL_DIR`.
 
 Only the test/smoke target installs Python for its HTTP checks under
 `--network none`. Its public-copy input receipt is
@@ -480,7 +480,7 @@ These measurements use an owned explicitly selected service, not the installed l
 
 ### Authenticated trained-model build inputs
 
-Native candidates carry the MiniLM publisher license and catalog, and the gte publisher license, attribution and catalog. Packaging and release verification check the exact bytes. CI reads the publisher inputs from the authenticated release asset named by `model_inputs_asset_id` or `AIRK_MODEL_BUILD_INPUT_ASSET_ID`.
+Native candidates carry the MiniLM publisher license and catalog, and the gte publisher license, attribution and catalog. Packaging and release verification check the exact bytes. CI reads the converted two-model cache from the authenticated release asset named by `model_inputs_asset_id` or `AIRK_MODEL_BUILD_INPUT_ASSET_ID`.
 
 Docker uses the same acquisition helper with a required BuildKit `github_token` secret and the nominated `AIRK_MODEL_INPUTS_ASSET_ID` build argument. Credentials are never image build arguments or copied inputs. A local Docker build therefore needs the authenticated official asset nomination and `--secret id=github_token,env=GH_TOKEN`. Staging that build-only asset is separate from publishing a product release.
 

@@ -35,8 +35,8 @@ class PlanTests(unittest.TestCase):
         # Reviewed literals: the same admin check, node pin and model input acquisition as
         # ci.yml, all before native compilation; the split pair's service and CLI images.
         admin = extended.index("run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json")
-        acquire = extended.index('python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model')
-        model = extended.index("python scripts/provision-local-model.py --destination target/local-vector-model\n")
+        acquire = extended.index('python -I -B scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model')
+        model = extended.index("python -I -B scripts/provision-local-model.py --destination target/local-vector-model\n")
         build = extended.index("python scripts/build-service-runtime.py")
         self.assertLess(extended.index("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38"), admin)
         self.assertIn("node-version: '24.15.0'", extended)

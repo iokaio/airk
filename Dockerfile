@@ -20,27 +20,18 @@ RUN case "$(uname -m)" in \
     && echo "${nextest_sha}  /tmp/nextest.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/nextest.tar.gz -C /usr/local/cargo/bin cargo-nextest \
     && rm /tmp/nextest.tar.gz
-FROM toolchain AS static-inference
-COPY scripts/provision-static-onnx-runtime.py scripts/static-onnx-runtime-lock.json ./scripts/
-COPY scripts/provision-static-onnx-tools.py scripts/static-onnx-tools-lock.json ./scripts/
-COPY scripts/provision-static-cmake-source.py scripts/static-cmake-source-lock.json ./scripts/
-COPY scripts/static-onnx-link-closure.py ./scripts/
-COPY scripts/static-onnx-aggregate.py ./scripts/
-RUN destination=/build/static-onnx-runtime; \
-    python3 scripts/provision-static-onnx-runtime.py --destination "$destination" --download --download-tools --build --parallel 2 \
-      --environment-file "$destination/static-runtime-environment.json" \
-    || { status=$?; \
-        for evidence in build-attempt.json logs/configure.log logs/build.log; do \
-          if [ -f "$destination/$evidence" ]; then \
-            printf '\n--- Static ORT %s (tail) ---\n' "$evidence" >&2; \
-            tail -c 32768 "$destination/$evidence" >&2; \
-          fi; \
-        done; \
-        exit "$status"; \
-      }
+FROM python:3.13.7-slim-bookworm AS model-inputs
+WORKDIR /build
+COPY scripts/model-build-inputs.py scripts/provision-local-model.py ./scripts/
+COPY crates/airk-retrieval/src/model_catalog.json ./crates/airk-retrieval/src/
+COPY scripts/workbench-scoring/gte-catalog.json ./scripts/workbench-scoring/
+ARG AIRK_MODEL_INPUTS_ASSET_ID
+RUN --mount=type=secret,id=github_token,required=true \
+    python -I -B scripts/model-build-inputs.py acquire --asset-id "$AIRK_MODEL_INPUTS_ASSET_ID" --destination /build/model-assets --token-file /run/secrets/github_token \
+    && python -I -B scripts/provision-local-model.py --destination /build/model-assets
 
 FROM toolchain AS source
-COPY --from=static-inference /build/static-onnx-runtime /build/static-onnx-runtime
+COPY --from=model-inputs /build/model-assets /build/model-assets
 COPY Dockerfile .dockerignore ./
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo/config.toml ./.cargo/config.toml
@@ -50,40 +41,26 @@ COPY packages/vscode/src/test/fixtures/httpAuthorityDigest.json ./packages/vscod
 COPY .config/nextest.toml ./.config/nextest.toml
 COPY scripts/ci-metrics.py scripts/ci-prune-target.py ./scripts/
 COPY scripts/license-notices.py scripts/provision-local-model.py scripts/model-build-inputs.py ./scripts/
-COPY scripts/provision-onnx-runtime.py scripts/int8-policy.py scripts/macho-identity.py ./scripts/
-COPY scripts/provision-static-onnx-runtime.py scripts/static-onnx-runtime-lock.json ./scripts/
-COPY scripts/provision-static-onnx-tools.py scripts/static-onnx-tools-lock.json ./scripts/
-COPY scripts/provision-static-cmake-source.py scripts/static-cmake-source-lock.json ./scripts/
-COPY scripts/static-onnx-link-closure.py ./scripts/
-COPY scripts/static-onnx-aggregate.py scripts/static-runtime-environment.py ./scripts/
-COPY scripts/build-service-runtime.py scripts/build-service-container.py scripts/package-workbench-model.py ./scripts/
+COPY scripts/model-policy.py scripts/macho-identity.py ./scripts/
+COPY scripts/build-service-runtime.py scripts/build-service-container.py ./scripts/
 COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
-COPY scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json ./scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json
 COPY scripts/workbench-scoring/gte-panel-fp32.json ./scripts/workbench-scoring/gte-panel-fp32.json
-COPY scripts/workbench-scoring/gte-panel-int8.json ./scripts/workbench-scoring/gte-panel-int8.json
 COPY scripts/workbench-scoring/gte-panel-tensors.json ./scripts/workbench-scoring/gte-panel-tensors.json
-COPY scripts/workbench-scoring/gte-panel.tsv ./scripts/workbench-scoring/gte-panel.tsv
 COPY scripts/workbench-scoring/gte-reference.json ./scripts/workbench-scoring/gte-reference.json
 COPY scripts/container-build-user.sh ./scripts/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY third_party/models ./third_party/models
-# Both model scripts load this policy before acquiring or provisioning assets.
+# Verify the service smoke against the native catalog before packaging.
 COPY fixtures/models/model-policy.json ./fixtures/models/model-policy.json
-ARG AIRK_MODEL_INPUTS_ASSET_ID
-RUN --mount=type=secret,id=github_token,required=true \
-    python3 scripts/model-build-inputs.py acquire --asset-id "$AIRK_MODEL_INPUTS_ASSET_ID" --destination /build/model-assets --token-file /run/secrets/github_token \
-    && python3 scripts/provision-local-model.py --destination /build/model-assets
 ENV AIRK_BUNDLED_MODEL_DIR=/build/model-assets
 
 COPY third_party/licenses ./third_party/licenses
-# Runtime sealing authenticates these exact research and licensing records.
-COPY third_party/research/ARBITER-RESEARCH-NOTICES.md ./third_party/research/ARBITER-RESEARCH-NOTICES.md
-COPY third_party/research/C-UDA-1.0.md ./third_party/research/C-UDA-1.0.md
-COPY third_party/research/CoCLR-MIT-LICENSE.txt ./third_party/research/CoCLR-MIT-LICENSE.txt
-COPY third_party/research/CodeSearchNet-MIT-LICENSE.txt ./third_party/research/CodeSearchNet-MIT-LICENSE.txt
-COPY third_party/research/ContextBench-Apache-2.0-LICENSE.txt ./third_party/research/ContextBench-Apache-2.0-LICENSE.txt
-COPY third_party/research/TechQA-CDLA-Permissive-1.0.pdf ./third_party/research/TechQA-CDLA-Permissive-1.0.pdf
-COPY third_party/research/provenance.json ./third_party/research/provenance.json
+COPY fixtures/inference-reference/gte-inputs.json ./fixtures/inference-reference/gte-inputs.json
+COPY fixtures/inference-reference/gte-panel-fp32.json ./fixtures/inference-reference/gte-panel-fp32.json
+COPY fixtures/inference-reference/gte-precision-controls.json ./fixtures/inference-reference/gte-precision-controls.json
+COPY fixtures/inference-reference/gte-scores.json ./fixtures/inference-reference/gte-scores.json
+COPY fixtures/inference-reference/minilm.f32le ./fixtures/inference-reference/minilm.f32le
+COPY fixtures/inference-reference/minilm-inputs.json ./fixtures/inference-reference/minilm-inputs.json
 
 # Exact transitive Admin and generated metadata inputs.
 COPY packages/admin/src/ReviewScreen.tsx ./packages/admin/src/ReviewScreen.tsx
@@ -251,6 +228,7 @@ COPY packages/ui/src/pilotProjection.ts ./packages/ui/src/pilotProjection.ts
 COPY packages/vscode/src/generated/i2.ts ./packages/vscode/src/generated/i2.ts
 COPY packages/vscode/src/uiPilotContract.ts ./packages/vscode/src/uiPilotContract.ts
 COPY packages/vscode/src/serviceLifecycle.ts ./packages/vscode/src/serviceLifecycle.ts
+COPY packages/contracts-gen/vector_engine.schema.json ./packages/contracts-gen/vector_engine.schema.json
 COPY packages/contracts-gen/i3.schema.json ./packages/contracts-gen/i3.schema.json
 COPY packages/vscode/src/generated/i2.schema.json ./packages/vscode/src/generated/i2.schema.json
 COPY scripts/check-container.py ./scripts/check-container.py
@@ -338,7 +316,7 @@ COPY fixtures/split/i4/inno_handoff_2.json ./fixtures/split/i4/inno_handoff_2.js
 COPY fixtures/split/i4/portable_records_2.json ./fixtures/split/i4/portable_records_2.json
 COPY fixtures/split/i4/setup_active_2.json ./fixtures/split/i4/setup_active_2.json
 COPY fixtures/split/i4/setup_recovery_2.json ./fixtures/split/i4/setup_recovery_2.json
-COPY fixtures/split/receipts/build_receipt_2.json ./fixtures/split/receipts/build_receipt_2.json
+COPY fixtures/split/receipts/build_receipt_3.json ./fixtures/split/receipts/build_receipt_3.json
 COPY fixtures/split/receipts/pair_metadata_4.json ./fixtures/split/receipts/pair_metadata_4.json
 COPY fixtures/split/workbench_help/no-project.json ./fixtures/split/workbench_help/no-project.json
 COPY fixtures/split/workbench_help/ranking.json ./fixtures/split/workbench_help/ranking.json
@@ -465,20 +443,15 @@ ARG AIRK_QUALIFICATION=false
 RUN rustup show active-toolchain \
     && useradd --create-home --uid 10001 airkbuild \
     && chown -R airkbuild:airkbuild /build /usr/local/cargo /usr/local/rustup
-# Model staging needs the build user but runs before the Cargo cache mounts.
-RUN runuser --user airkbuild -- python3 scripts/package-workbench-model.py
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \
-    sh scripts/container-build-user.sh python3 scripts/static-runtime-environment.py \
-    --environment-file /build/static-onnx-runtime/static-runtime-environment.json \
-    --destination /build/static-onnx-runtime -- sh -ec '\
+    sh scripts/container-build-user.sh sh -ec '\
     cargo fetch --locked \
     && mkdir -p /build/ci-report \
     && case "$AIRK_QUALIFICATION" in \
-      true) export AIRK_TEST_GTE_PAYLOAD=/build/temp/gte-embedded \
+      true) export AIRK_TEST_GTE_PAYLOAD=/build/model-assets/gte-reranker-modernbert-base \
         && cpu_features=bundled-model,gte-model-tests,local-inference,parser-training,stage-timing,test-i4-fixture,test-support \
-        && cp scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md "$AIRK_TEST_GTE_PAYLOAD/" \
         && python3 scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --no-run \
         && python3 scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --ignore-default-filter \
         && python3 scripts/ci-metrics.py run --name doctests -- cargo test --doc --workspace --locked --offline \
@@ -494,9 +467,7 @@ USER 0:0
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \
-    sh scripts/container-build-user.sh python3 scripts/static-runtime-environment.py \
-    --environment-file /build/static-onnx-runtime/static-runtime-environment.json \
-    --destination /build/static-onnx-runtime -- sh -ec '\
+    sh scripts/container-build-user.sh sh -ec '\
     python3 scripts/ci-metrics.py run --name release-runtime -- python3 scripts/build-service-container.py --destination /build/out \
     && cp artifacts/ci/timings.jsonl /build/ci-report/ \
     && python3 scripts/ci-prune-target.py'

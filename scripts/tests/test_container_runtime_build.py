@@ -46,7 +46,7 @@ class ContainerSourceSealTests(unittest.TestCase):
                 shutil.copyfile(root / name, destination)
             program = ("import importlib.util; from pathlib import Path; "
                        "root=Path.cwd(); "
-                       "paths=['build-service-container.py','check-container.py','static-runtime-environment.py']; "
+                       "paths=['build-service-container.py','check-container.py','model-policy.py']; "
                        "[(lambda spec: spec.loader.exec_module(importlib.util.module_from_spec(spec)))"
                        "(importlib.util.spec_from_file_location(p.replace('-','_'),root/'scripts'/p)) for p in paths]; "
                        "spec=importlib.util.spec_from_file_location('builder',root/'scripts/build-service-runtime.py'); "
@@ -176,15 +176,15 @@ class ContainerSourceSealTests(unittest.TestCase):
             (root / "Cargo.lock").write_text("changed continued input")
             self.assertNotEqual(BUILD.container_source_identity(root), observed)
 
-    def test_only_exact_static_stage_copy_is_excluded_and_unknown_forms_fail_closed(self):
+    def test_only_exact_model_cache_copy_is_excluded_and_unknown_forms_fail_closed(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.fixture(root)
             original = (root / "Dockerfile").read_text()
-            known = "COPY --from=static-inference /build/static-onnx-runtime /build/static-onnx-runtime\n"
+            known = "COPY --from=model-inputs /build/model-assets /build/model-assets\n"
             (root / "Dockerfile").write_text(original.replace("COPY crates", known + "COPY crates"))
             BUILD.container_source_identity(root)
-            unsupported = [known.replace("static-inference", "other-stage", 1),
+            unsupported = [known.replace("model-inputs", "other-stage", 1),
                            "COPY --chown=1000 crates ./crates\n", 'COPY ["crates", "./crates"]\n',
                            "COPY crates/$SELECTED ./crates\n", "COPY crates/*.rs ./crates\n",
                            "ADD crates ./crates\n", "COPY crates ./crates # not-a-Docker-comment\n"]
