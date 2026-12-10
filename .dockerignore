@@ -330,6 +330,7 @@ scripts/workbench-scoring/**
 !scripts/static-onnx-aggregate.py
 !scripts/static-onnx-link-closure.py
 !scripts/static-onnx-runtime-lock.json
+!scripts/static-runtime-environment.py
 !scripts/static-onnx-tools-lock.json
 !tools/parser-train/conversational-regression-v4.json
 !tools/parser-train/evaluation.json

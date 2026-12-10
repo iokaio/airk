@@ -80,6 +80,12 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 with mock.patch.dict(builder.os.environ,environment), \
                      mock.patch.object(builder,'load_script',return_value=provisioner), \
                      mock.patch.object(builder.subprocess,'check_output',return_value='host: '+target+'\n'):
+                    # The container used the old component directory under the
+                    # same receipt owner. Only the verified aggregate path passes.
+                    with mock.patch.dict(builder.os.environ, {"ORT_LIB_LOCATION": str(root / "b")}):
+                        with self.assertRaisesRegex(RuntimeError, "verified build receipt: ORT_LIB_LOCATION"):
+                            builder.verify_static_inputs()
+                    provisioner.verify_build.assert_called_once_with(root, target)
                     observed = builder.verify_static_inputs()
                     self.assertEqual(observed['static_link_closure_sha256'],expected_digest(descriptor))
                     self.assertNotEqual(observed['static_link_closure_sha256'],expected_digest(receipt['plan']))

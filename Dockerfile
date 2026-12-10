@@ -28,6 +28,7 @@ COPY scripts/static-onnx-link-closure.py ./scripts/
 COPY scripts/static-onnx-aggregate.py ./scripts/
 RUN destination=/build/static-onnx-runtime; \
     python3 scripts/provision-static-onnx-runtime.py --destination "$destination" --download --download-tools --build --parallel 2 \
+      --environment-file "$destination/static-runtime-environment.json" \
     || { status=$?; \
         for evidence in build-attempt.json logs/configure.log logs/build.log; do \
           if [ -f "$destination/$evidence" ]; then \
@@ -54,7 +55,7 @@ COPY scripts/provision-static-onnx-runtime.py scripts/static-onnx-runtime-lock.j
 COPY scripts/provision-static-onnx-tools.py scripts/static-onnx-tools-lock.json ./scripts/
 COPY scripts/provision-static-cmake-source.py scripts/static-cmake-source-lock.json ./scripts/
 COPY scripts/static-onnx-link-closure.py ./scripts/
-COPY scripts/static-onnx-aggregate.py ./scripts/
+COPY scripts/static-onnx-aggregate.py scripts/static-runtime-environment.py ./scripts/
 COPY scripts/build-service-runtime.py scripts/build-service-container.py scripts/package-workbench-model.py ./scripts/
 COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
 COPY scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json ./scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json
@@ -73,8 +74,7 @@ RUN --mount=type=secret,id=github_token,required=true \
     python3 scripts/model-build-inputs.py acquire --asset-id "$AIRK_MODEL_INPUTS_ASSET_ID" --destination /build/model-assets --token-file /run/secrets/github_token \
     && python3 scripts/provision-local-model.py --destination /build/model-assets
 ENV AIRK_BUNDLED_MODEL_DIR=/build/model-assets
-ENV LIBONNXRUNTIME_NO_PKG_CONFIG=1 ORT_SKIP_DOWNLOAD=1 ORT_PREFER_DYNAMIC_LINK=0 \
-    ORT_LIB_LOCATION=/build/static-onnx-runtime/b ORT_LIB_PROFILE=Release
+
 COPY third_party/licenses ./third_party/licenses
 # Runtime sealing authenticates these exact research and licensing records.
 COPY third_party/research/ARBITER-RESEARCH-NOTICES.md ./third_party/research/ARBITER-RESEARCH-NOTICES.md
@@ -470,7 +470,9 @@ RUN runuser --user airkbuild -- python3 scripts/package-workbench-model.py
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \
-    sh scripts/container-build-user.sh sh -ec '\
+    sh scripts/container-build-user.sh python3 scripts/static-runtime-environment.py \
+    --environment-file /build/static-onnx-runtime/static-runtime-environment.json \
+    --destination /build/static-onnx-runtime -- sh -ec '\
     cargo fetch --locked \
     && mkdir -p /build/ci-report \
     && case "$AIRK_QUALIFICATION" in \
@@ -492,7 +494,9 @@ USER 0:0
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \
-    sh scripts/container-build-user.sh sh -ec '\
+    sh scripts/container-build-user.sh python3 scripts/static-runtime-environment.py \
+    --environment-file /build/static-onnx-runtime/static-runtime-environment.json \
+    --destination /build/static-onnx-runtime -- sh -ec '\
     python3 scripts/ci-metrics.py run --name release-runtime -- python3 scripts/build-service-container.py --destination /build/out \
     && cp artifacts/ci/timings.jsonl /build/ci-report/ \
     && python3 scripts/ci-prune-target.py'

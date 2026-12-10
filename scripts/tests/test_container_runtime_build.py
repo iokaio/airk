@@ -46,7 +46,7 @@ class ContainerSourceSealTests(unittest.TestCase):
                 shutil.copyfile(root / name, destination)
             program = ("import importlib.util; from pathlib import Path; "
                        "root=Path.cwd(); "
-                       "paths=['build-service-container.py','check-container.py']; "
+                       "paths=['build-service-container.py','check-container.py','static-runtime-environment.py']; "
                        "[(lambda spec: spec.loader.exec_module(importlib.util.module_from_spec(spec)))"
                        "(importlib.util.spec_from_file_location(p.replace('-','_'),root/'scripts'/p)) for p in paths]; "
                        "spec=importlib.util.spec_from_file_location('builder',root/'scripts/build-service-runtime.py'); "

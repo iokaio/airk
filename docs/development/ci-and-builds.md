@@ -147,7 +147,10 @@ invented. `verified_inputs_sha256` continues to bind the complete verified resul
 This is a consumer adaptation within the existing receipt shape, not a claim of
 final symbol-link or model qualification.
 
-The container uses a dedicated cached static-inference build stage. If static
+The container uses a dedicated cached static-inference build stage. It exports
+the complete static ORT handoff alongside the build receipts. The Cargo test
+and release stages reverify the handoff before applying its five settings to
+their non-root build commands. If static
 ORT provisioning fails, the build prints bounded tails from the available
 configure log, build log and attempt receipt before returning the original
 failure status.

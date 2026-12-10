@@ -42,9 +42,9 @@ def load_environment_file(path, destination=None, target=None):
                 "ORT_PREFER_DYNAMIC_LINK": "0", "ORT_LIB_PROFILE": "Release"}
     if any(exported[name] != value for name, value in expected.items()):
         raise ValueError("Static ORT handoff does not select the pinned static release libraries")
-    # Both the regular recipe and reviewed Neo adoption place their library
-    # tree directly under its receipt owner (b or b2). Only the canonical
-    # validator decides which exact tree that completed build actually owns.
+    # The component, adopted and aggregate layouts put their library
+    # directory directly below the receipt owner. The canonical validator
+    # selects the exact directory for each completed build.
     derived = destination_from_location(exported["ORT_LIB_LOCATION"], owner)
     selected = owner.plain(destination) if destination is not None else derived
     if selected != derived:

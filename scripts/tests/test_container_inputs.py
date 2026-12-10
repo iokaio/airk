@@ -365,6 +365,27 @@ class ContainerInputInventoryTests(unittest.TestCase):
                 copied.update(words[:-1])
         self.assertEqual(copied,expected)
 
+    def test_container_cargo_and_release_use_the_exact_verified_ort_handoff(self):
+        instructions = list(BUILD.docker_instructions((ROOT / "Dockerfile").read_text()))
+        [producer] = [args for opcode, args in instructions
+                      if opcode == "RUN" and "scripts/provision-static-onnx-runtime.py" in args]
+        self.assertIn('--environment-file "$destination/static-runtime-environment.json"', producer)
+        for opcode, args in instructions:
+            if opcode == "ENV":
+                self.assertNotRegex(args, r"\b(?:LIBONNXRUNTIME_NO_PKG_CONFIG|ORT_[A-Z_]+)=")
+        domains = ("cargo nextest run", "--name release-runtime")
+        for command in domains:
+            [consumer] = [args for opcode, args in instructions if opcode == "RUN" and command in args]
+            with self.subTest(command=command):
+                words = shlex.split(consumer)
+                start = words.index("sh")
+                self.assertEqual(words[start:-1], [
+                    "sh", "scripts/container-build-user.sh", "python3", "scripts/static-runtime-environment.py",
+                    "--environment-file", "/build/static-onnx-runtime/static-runtime-environment.json",
+                    "--destination", "/build/static-onnx-runtime", "--", "sh", "-ec",
+                ])
+                self.assertIn(command, words[-1])
+
     def test_only_cargo_cache_mount_runs_use_the_cache_ownership_wrapper(self):
         instructions = BUILD.docker_instructions((ROOT / "Dockerfile").read_text())
         runs = [args for opcode, args in instructions if opcode == "RUN"]
