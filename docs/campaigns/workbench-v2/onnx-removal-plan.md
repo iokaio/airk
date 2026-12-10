@@ -89,7 +89,7 @@ The owner's 10 December decision retired ONNX Runtime, INT8 inference and the gr
 | `test_centered_correction_extrema_at_k32768` | Checked per-token zero-point correction at the int32 accumulation limit. The per-token quantizer retired. |
 | `test_outlier_negative_and_zero_rows_match_independent_centered_integer_algebra` | Checked per-row scales, zero points and centered products for outlier, negative and zero rows. The per-token quantizer retired. |
 | `test_session_uses_retained_approved_bytes_and_reports_all_model_drift` | The Python evaluator stopped creating inference sessions and sealing their on-disk inputs. `test_retained_ranking_binds_original_source_bytes` checks the retained evaluator's source binding. `borrowed_weights_stay_bounded_and_digest_checked_without_fallback_copy` checks length and digest on the bytes supplied to native inference. |
-| `test_reserved_marker_and_control_ids_are_refused_before_tokenization` | The deleted module also held a runtime-independent check. The retained compiler still rejects reserved decision markers and control characters in option IDs before tokenization. The original test at `8db39ccf2` passed on replay against the current compiler for all three candidate families. The current suite has no equivalent case. |
+| `test_reserved_marker_and_control_ids_are_refused_before_tokenization` | The deleted module also held a runtime-independent check. The retained compiler still rejects reserved decision markers and control characters in option IDs before tokenization. The [restored compiler test](../../../tools/retrieval-train/test_compile_reference.py) exercises both refusals for all three original candidate families. |
 
 ## Four Astra packages
 
