@@ -302,9 +302,7 @@ under correction and review; no new crash/platform qualification is claimed.
 POSIX directory synchronization and atomic file publication do not establish
 equivalent Windows directory-entry power-loss guarantees.
 
-Installation/control/state/index data remain separately bound. Modern runtime
-schema 2 distributes one main image with embedded default model assets/static
-ORT. Inference status displays the in-service owner/generation, admission,
+Installation/control/state/index data remain separately bound. The current runtime distributes `airksvc` with both embedded CPU models and a separate `airk` client. Inference status displays the in-service owner/generation, admission,
 queued/running/callback/delivery/reference counters and failure. Null inference
 PID is expected for this owner. Historical Helpers receipts remain distinct;
 force-stop cannot be described as killing an in-process FFI thread.

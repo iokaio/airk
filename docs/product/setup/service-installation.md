@@ -351,8 +351,7 @@ Modern `airk-runtime.json` is **schema 2** and binds only `airk`/`airk.exe`.
 The separate complete `airk-install.json` file inventory remains schema 1; that
 inventory schema is not the historical two-role runtime contract. On macOS the
 main stays at `AIRK.app/Contents/MacOS/airk`, inside its sealed signed bundle.
-Modern payloads contain no separate embedding executable, launcher image/copy,
-dynamic ORT runtime or external default model assets. Legal files, signed app
+Current payloads embed both CPU models in the service executable and include a separate CLI. Legal files, signed app
 resources and build/inventory receipts remain fully inventoried. Historical
 schema-1 main/helper payloads are decoded strictly for predecessor handling;
 they are not rebuilt or republished as modern packages.

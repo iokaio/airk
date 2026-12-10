@@ -14,8 +14,7 @@ and source-verification receipts remain separate observations.
 Default searches can retain their already-collected lexical results after a
 typed embedding-helper availability failure when the saved PartialHybrid or
 LexicalWhilePending policy permits it. RequireComplete and explicit vector or
-hybrid requests fail strictly for that outage. The existing explicit Hybrid
-lexical exception during an ONNX semantic upgrade remains separately disclosed.
+hybrid requests fail strictly for that outage. An index with vectors from a previous engine returns `vector_engine_reindex_required`. Open Management and reindex it to resume searching.
 Saved semantic opt-out preserves the original Default request and does not imply
 an outage. Invalid protocol, permissions and model errors do not become lexical
 successes merely because they happened during embedding.

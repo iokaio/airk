@@ -274,5 +274,4 @@ separate cancellation or newly reviewed action.
 
 See the [P12 ledger](../../research/implementation-v190.md#p12--local-phase-checkpoint-6-november-2026)
 for exact source identities, historical failures, accepted local qualification
-and remaining installed/platform checks. The tiny shared-helper fixture does not qualify ONNX/default-provider
-costs, physical power loss or all remote-source behavior.
+and remaining installed/platform checks. Model performance, physical power loss and remote-source behavior have separate qualification workloads.

@@ -11,7 +11,7 @@ Windows foreground cases require the debug `airk-cli/test-i4-fixture`
 feature and an absolute `AIRK_ISOLATED_FIXTURE_CLIENT` path to the checked
 debug I4 client from this worktree. The fixture holds the service, CLI and
 I2 reads to its private install pointer and control root. Inference cases
-also need the provisioned static ONNX Runtime and model inputs and enable
+also use the verified two-model cache and enable
 `airk-cli/local-inference`.
 
 Source fixtures use an owner-only directory outside every Git checkout.

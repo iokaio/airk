@@ -155,5 +155,4 @@ zero-test command failure and resource limits remain in the
 [ledger](../../research/implementation-v190.md#p11b--local-phase-checkpoint-6-november-2026).
 P11b is accepted for unpublished local development.
 Migration requires an already published baseline; this does not add a
-first-publication picker for an empty index. No general speedup, default ONNX
-cost, Linux/Intel or broad format qualification is claimed.
+first-publication picker for an empty index. The measurements describe only the tested platform and extraction workload.

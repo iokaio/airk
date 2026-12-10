@@ -163,7 +163,7 @@ Run 5.13 and 13.17 immediately after each of 8.5 and 8.6. The final exit gate re
 node scripts/integrated-suite/previous-exit.cjs $cleanBrowser $cleanEditor $forcedBrowser $forcedEditor
 ```
 
-Section 1 requires separate passing module, INT8 scorer and MiniLM checks. The installed diagnostic at 1ca340f76 returns execution_providers. Case 1.10 checks its exact array and retains the runtime’s typed provider rejection and roster on failure.
+Section 1 checks modules, the gte scorer and MiniLM. Case 1.10 runs `airksvc --verify-model-smoke` and checks the Candle CPU engine and version, model identities, repeatable 384-dimensional embedding and finite scorer logit.
 
 ## Harness validation and remaining qualification
 

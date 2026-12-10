@@ -297,7 +297,7 @@ at each write. Revocation, cancellation or expiry can stop delivery, including
 a partially written frame. Grant and worker authorization remain in force
 through the actual handoff.
 
-The Workbench scoring owner verifies the built-in gte files at load and reports the model, revision and file verification. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. 1.9 scoring uses the INT8 graph on CPU on every platform, and embeddings run on the CPU pool ([decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)).
+The Workbench scoring owner verifies the built-in gte files at load and reports the model, revision and file verification. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. The service widens the embedded FP16 checkpoints to FP32 at load. The MiniLM encoder and the gte scorer run on the CPU ([decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)).
 
 An open full `find_code` read uses the same scoring presentation for CLI and MCP regardless of the usage client label. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The metadata reports scored positions or the ordinary retrieval reason under the admitted scope.
 

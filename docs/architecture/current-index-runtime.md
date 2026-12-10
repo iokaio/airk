@@ -67,9 +67,7 @@ lexical evidence on a typed shared-helper availability failure when the saved
 policy is `partial_hybrid` or `lexical_while_pending`. Explicit vector/hybrid and
 `require_complete` remain errors for helper outages. Corruption, permission,
 configuration and malformed-protocol errors do not become lexical fallback.
-The existing explicit Hybrid lexical behavior during an incompatible ONNX
-publication upgrade remains separate and is disclosed as
-`semantic_upgrade_pending`.
+A publication containing vectors from a previous engine returns `vector_engine_reindex_required`. Management can reindex it explicitly.
 
 Search `execution` records requested and served modes, semantic incompleteness
 and its reason. Indexed `semantic_readiness` still describes saved coverage;

@@ -11,8 +11,7 @@ the rendered addition returned by `AgentHook` and its reason code.
 
 ## Run the suite
 
-Run this from the repository root with the approved model inputs and static
-ONNX Runtime prepared for the native build. The shared reviewed fixture
+Run this from the repository root with `AIRK_BUNDLED_MODEL_DIR` set to the verified two-model cache. The shared reviewed fixture
 requires embedded inference to pass the installed runtime self-test.
 [Native development preflight](../../../../CONTRIBUTING.md)
 
@@ -192,7 +191,7 @@ grading of the actor's edits are separate study steps.
 
 ## Run a native evaluator batch
 
-Use the approved native model and ORT inputs. Set `CARGO_TARGET_DIR` to
+Use the verified model cache. Set `CARGO_TARGET_DIR` to
 an existing evaluator-owned directory outside the checkout, and set
 `CARGO_HOME` to a populated cache inside that target. The script uses
 that cache offline and keeps build outputs, temporary fixtures, and the

@@ -13,7 +13,7 @@ do not add an evidence mutation alias to make surfaces appear equivalent.
 
 Run from the repository root. Native commands use pinned Rust/Nextest and the
 `ci` profile; add the existing persistent `--target-dir` when applicable. The
-`combined_reads` process fixtures require provisioned static ORT/model inputs
+`combined_reads` process fixtures require the verified two-model build cache
 for `local-inference`, a supported native host and owner-controlled temporary
 storage (`AIRK_PRIVATE_CENSUS_BASE` where needed). Follow CONTRIBUTING.md for
 those prerequisites. Keep any supplied immutable runtime's original identity.

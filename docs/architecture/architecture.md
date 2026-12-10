@@ -28,7 +28,7 @@ Release state and qualification evidence are in the
 | airk-process | Native owned-process containment and confirmed descendant cleanup, bounded native commands, per-user folders, detached spawn and the remove-only OS certificate-trust adapter that retires the CA an HTTPS build installed (local trust plan C), so `airk` and the service share one implementation; no indexing or service policy | None |
 | airk-ingest | Ignore-aware discovery, hashing, native grammars, document extraction and chunking | core, process |
 | airk-store | Content-addressed sources and extractions; authenticated SQLite catalogs, FTS5, postings and graph records; the service registry and index catalog; usage ledgers, durable intents, locks, quotas, relocation and current-object cleanup; Windows optional-asset deletion reuses Process opened-object mutation and default-stream proof | core, process (Windows raw cleanup only) |
-| airk-retrieval | Local ONNX and word-vector inference, the embedded qualified model catalog, mutable DiskANN algorithms and retrieval primitives; process supplies the host's usable physical-core observation for explicit execution fits | core, process |
+| airk-retrieval | Local Candle CPU and word-vector inference, the embedded qualified model catalog, mutable DiskANN algorithms and retrieval primitives; process supplies the host's usable physical-core observation for explicit execution fits | core, process |
 | airk-kernel | Collection-scoped publication, retrieval and rank fusion, response budgets, coverage, scheduling, usage and maintenance services, and the Workbench plan runner | core, ingest, store, retrieval |
 | airk-mcp | MCP schemas, the official SDK transport, canonical read handlers and result conversion | core, kernel |
 | airk-ipc | Same-user local transport: owner-only endpoints and peer checks, the length-prefixed JSON frame codec and the I1 control request ([contract](../../crates/airk-ipc/CONTRACT.md)); process owns descriptor-relative private record publication | core, process |
@@ -123,8 +123,7 @@ flowchart TD
   retried once within its original budget. Uncertain executions and
   management mutations are never replayed.
 - **Inference.** MiniLM inference runs inside the service through one shared,
-  bounded model owner. Retrieval owns the model catalog and the ONNX
-  environment lifetime. See [service embedding](service/service-embedding.md).
+  bounded model owner. Retrieval owns the model catalog and shares one CPU encoder across embedding requests. See [service embedding](service/service-embedding.md).
 
 ## Read parity
 
