@@ -28,6 +28,9 @@ LOCK_PATH = ROOT / "scripts/static-onnx-runtime-lock.json"
 LOCK = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
 VERSION = "1.30.0"
 COMMIT = "f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7"
+WINDOWS_MSVC_TOOLSET = "14.44.35207"
+WINDOWS_SDK_VERSION = "10.0.26100.0"
+WINDOWS_VCVARS = Path("VC/Auxiliary/Build/vcvars64.bat")
 TARGETS = {
     "x86_64-pc-windows-msvc": ("Windows", "x86_64"),
     "x86_64-unknown-linux-gnu": ("Linux", "x86_64"),
@@ -954,18 +957,49 @@ def probe_version(path, expected, destination, name):
     return {**tool_record(path), "version": expected, "probe": result}
 
 
+def windows_vs_roots():
+    traditional = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Microsoft Visual Studio/2022"
+    for edition in ("Enterprise", "Professional", "Community", "BuildTools"):
+        yield traditional / edition
+    installer = (Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
+                 / "Microsoft Visual Studio/Installer/vswhere.exe")
+    if not installer.is_file():
+        return
+    try:
+        result = subprocess.run([str(installer), "-products", "*", "-utf8", "-property", "installationPath"],
+                                capture_output=True, encoding="utf-8", check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("Visual Studio discovery failed in vswhere; supply --vs-root") from error
+    for line in result.stdout.splitlines():
+        root = Path(line.strip())
+        if root.is_absolute():
+            yield root
+
+
+def windows_msvc(vs_root, toolset, *additional_programs):
+    """Find the exact x64 toolset, independent of the owning IDE version."""
+    required = ("cl.exe", *additional_programs)
+    observed = []
+    for candidate in (Path(vs_root),) if vs_root else windows_vs_roots():
+        if not (candidate / WINDOWS_VCVARS).is_file():
+            continue
+        root = candidate.resolve()
+        observed.append(str(root))
+        compiler_bin = root / "VC/Tools/MSVC" / toolset / "bin/Hostx64/x64"
+        if all((compiler_bin / program).is_file() for program in required):
+            return root, compiler_bin
+    locations = str(vs_root) if vs_root else ", ".join(observed) or "no Visual Studio C++ installations found"
+    raise ValueError(f"Pinned x64 MSVC {toolset} ({', '.join(required)}) unavailable: {locations}. "
+                     "Supply --vs-root for a custom installation with the pinned tools.")
+
+
 def toolchain(args, destination, target):
     if target != host_target():
         raise ValueError("Static ORT recipe supports native host builds only; no implicit cross compiler")
     operating_system = TARGETS[target][0]
     vs = None
     if operating_system == "Windows":
-        candidates = [args.vs_root] if args.vs_root else [
-            Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Microsoft Visual Studio/2022" / edition
-            for edition in ("Enterprise", "Professional", "Community", "BuildTools")]
-        vs = next((Path(path).resolve() for path in candidates if path and (Path(path) / "VC/Auxiliary/Build/vcvars64.bat").is_file()), None)
-        if vs is None:
-            raise ValueError("Static ORT requires VS2022 C++ x64 tools; supply --vs-root")
+        vs, compiler_bin = windows_msvc(args.vs_root, args.msvc_toolset)
         cmake_default = vs / "Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
         ninja_default = vs / "Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe"
     else:
@@ -979,10 +1013,8 @@ def toolchain(args, destination, target):
         raise ValueError("Static ORT provisioning requires Python3.9 or later")
     result["python"]["version"] = platform.python_version()
     if vs:
-        vcvars = vs / "VC/Auxiliary/Build/vcvars64.bat"
-        compiler = vs / "VC/Tools/MSVC" / args.msvc_toolset / "bin/Hostx64/x64/cl.exe"
-        if not compiler.is_file():
-            raise ValueError("Pinned MSVC toolset missing: " + args.msvc_toolset)
+        vcvars = vs / WINDOWS_VCVARS
+        compiler = compiler_bin / "cl.exe"
         patch_default = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/usr/bin/patch.exe"
         patch = program_path(args.patch or (patch_default if patch_default.is_file() else None), "patch")
         result.update({"vcvars": tool_record(vcvars), "compiler": tool_record(compiler),
@@ -1599,8 +1631,8 @@ def main(argv=None):
     parser.add_argument("--adopt-neo-receipt", type=Path, help="Import only the exact reviewed completed Neo ARM64 campaign; never rebuild it")
     for name in ("cmake", "ninja", "patch", "cc", "cxx", "vs-root"):
         parser.add_argument("--" + name, type=Path)
-    parser.add_argument("--windows-sdk", default="10.0.26100.0", choices=["10.0.26100.0"])
-    parser.add_argument("--msvc-toolset", default="14.44.35207", choices=["14.44.35207"])
+    parser.add_argument("--windows-sdk", default=WINDOWS_SDK_VERSION, choices=[WINDOWS_SDK_VERSION])
+    parser.add_argument("--msvc-toolset", default=WINDOWS_MSVC_TOOLSET, choices=[WINDOWS_MSVC_TOOLSET])
     args = parser.parse_args(argv)
     target = args.target or host_target()
     destination = args.destination or ROOT / "target/static-onnx-runtime" / target

@@ -37,6 +37,50 @@ class StaticToolTests(unittest.TestCase):
         return archive, {"archive_root": "tool", "program": "CMake.app/Contents/bin/cmake",
                          "bytes": archive.stat().st_size, "sha256": CORE.digest(archive)}
 
+    def test_ninja_and_ort_find_the_older_toolset_inside_visual_studio_2026(self):
+        target = "x86_64-pc-windows-msvc"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            program_files = root / "Program Files"
+            program_files_x86 = root / "Program Files (x86)"
+            latest = program_files / "Microsoft Visual Studio/19/Enterprise"
+            pinned = program_files / "Microsoft Visual Studio/18/Enterprise"
+            vswhere = program_files_x86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+            compiler_bin = pinned / "VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64"
+            vcvars_path = "VC/Auxiliary/Build/vcvars64.bat"
+            for file in (
+                vswhere, latest / vcvars_path, pinned / vcvars_path,
+                latest / "VC/Tools/MSVC/14.52.37029/bin/Hostx64/x64/cl.exe",
+                compiler_bin / "cl.exe", compiler_bin / "nmake.exe",
+                root / "cmake.exe", root / "ninja.exe", root / "patch.exe",
+            ):
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            options = SimpleNamespace(vs_root=None, msvc_toolset="14.44.35207", windows_sdk="10.0.26100.0",
+                                      cmake=root / "cmake.exe", ninja=root / "ninja.exe", patch=root / "patch.exe")
+            observed = SimpleNamespace(stdout=f"{latest}\n{pinned}\n", returncode=0)
+            with patch.dict(os.environ, {"ProgramFiles": str(program_files), "ProgramFiles(x86)": str(program_files_x86)}), \
+                 patch.object(CORE.subprocess, "run", return_value=observed) as locate, \
+                 patch.object(CORE, "host_target", return_value=target), \
+                 patch.object(CORE, "probe_version", return_value={}):
+                configure, _, ninja_tools = MODULE.ninja_commands(root, target, options.cmake, options, CORE)
+                ort_tools = CORE.toolchain(options, root, target)
+                self.assertIn("-DCMAKE_MAKE_PROGRAM=" + str(compiler_bin / "nmake.exe"), configure)
+                self.assertEqual(ninja_tools, {
+                    "vcvars": {"path": str(pinned / vcvars_path)},
+                    "windows_sdk": "10.0.26100.0", "msvc_toolset": "14.44.35207",
+                })
+                self.assertEqual(ort_tools["vcvars"]["path"], str(pinned / vcvars_path))
+                self.assertEqual(ort_tools["compiler"]["path"], str(compiler_bin / "cl.exe"))
+                self.assertEqual(ort_tools["windows_sdk"], "10.0.26100.0")
+                self.assertEqual(locate.call_count, 2)
+                self.assertTrue(all(call.args[0][0] == str(vswhere) for call in locate.call_args_list))
+
+                options.vs_root = latest
+                with self.assertRaisesRegex(ValueError, "14.44.35207"):
+                    MODULE.ninja_commands(root, target, options.cmake, options, CORE)
+                self.assertEqual(locate.call_count, 2)
+
     @unittest.skipIf(os.name == 'nt', 'Darwin vendor frameworks require POSIX directory symlink semantics')
     def test_vendor_framework_links_complete_additively_without_changing_regular_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:

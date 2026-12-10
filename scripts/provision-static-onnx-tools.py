@@ -306,14 +306,8 @@ def ninja_commands(root, target, cmake, options, core):
     tools = None
     if windows:
         command.extend(core.WINDOWS_CMAKE_DEBUG_FLAGS)
-        candidates = [options.vs_root] if options.vs_root else [Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Microsoft Visual Studio/2022" / edition for edition in ("Enterprise", "Professional", "Community", "BuildTools")]
-        vs = next((Path(value).resolve() for value in candidates if value and (Path(value) / "VC/Auxiliary/Build/vcvars64.bat").is_file()), None)
-        if vs is None:
-            raise ValueError("Ninja source build needs existing pinned VS2022 tools")
-        compiler_root = vs / "VC/Tools/MSVC" / options.msvc_toolset / "bin/Hostx64/x64"
-        if not (compiler_root / "nmake.exe").is_file() or not (compiler_root / "cl.exe").is_file():
-            raise ValueError("Ninja source build needs pinned MSVC toolset")
-        tools = {"vcvars": {"path": str(vs / "VC/Auxiliary/Build/vcvars64.bat")}, "windows_sdk": options.windows_sdk, "msvc_toolset": options.msvc_toolset}
+        vs, compiler_root = core.windows_msvc(options.vs_root, options.msvc_toolset, "nmake.exe")
+        tools = {"vcvars": {"path": str(vs / core.WINDOWS_VCVARS)}, "windows_sdk": options.windows_sdk, "msvc_toolset": options.msvc_toolset}
         command += ["-DCMAKE_MAKE_PROGRAM=" + str(compiler_root / "nmake.exe")]
     else:
         make = core.program_path(None, "make")
@@ -515,8 +509,8 @@ def main():
     parser.add_argument("--build-cmake-source", action="store_true", help="Use the separately pinned Mac arm64 source-tool provenance")
     parser.add_argument("--vs-root", type=Path)
     parser.add_argument("--cxx", type=Path)
-    parser.add_argument("--msvc-toolset", default="14.44.35207", choices=["14.44.35207"])
-    parser.add_argument("--windows-sdk", default="10.0.26100.0", choices=["10.0.26100.0"])
+    parser.add_argument("--msvc-toolset", default=core.WINDOWS_MSVC_TOOLSET, choices=[core.WINDOWS_MSVC_TOOLSET])
+    parser.add_argument("--windows-sdk", default=core.WINDOWS_SDK_VERSION, choices=[core.WINDOWS_SDK_VERSION])
     args = parser.parse_args()
     if args.verify and (args.download or args.build_cmake_source):
         parser.error("--verify cannot download or select a source build")

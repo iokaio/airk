@@ -179,6 +179,30 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                     self.assertEqual(builder.verify_model_smoke(Path("owned"), "linux", "1.9.0"), report)
                 self.assertEqual(probe.call_args.args[0], [str(Path("owned/airksvc")), "--verify-model-smoke"])
 
+    def test_windows_import_inspector_selects_the_pinned_dumpbin_from_side_by_side_tools(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            program_files = root / "Program Files"
+            program_files_x86 = root / "Program Files (x86)"
+            vs = program_files / "Microsoft Visual Studio/18/Enterprise"
+            vswhere = program_files_x86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+            tools = vs / "VC/Tools/MSVC"
+            pinned = tools / "14.44.35207/bin/Hostx64/x64"
+            newer = tools / "14.52.37029/bin/Hostx64/x64"
+            for file in (vswhere, vs / "VC/Auxiliary/Build/vcvars64.bat", pinned / "cl.exe",
+                         pinned / "dumpbin.exe", newer / "dumpbin.exe"):
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            builder = runpy.run_path(str(Path(__file__).resolve().parents[1] / "build-service-runtime.py"))
+            with mock.patch.dict(os.environ, {"ProgramFiles": str(program_files),
+                                              "ProgramFiles(x86)": str(program_files_x86)}), \
+                 mock.patch.object(shutil, "which", return_value=None), \
+                 mock.patch.object(subprocess, "run", return_value=mock.Mock(stdout=str(vs) + "\n")):
+                self.assertEqual(builder["windows_import_tool"](), str(pinned / "dumpbin.exe"))
+                (pinned / "dumpbin.exe").unlink()
+                with self.assertRaisesRegex(ValueError, "14.44.35207.*dumpbin.exe"):
+                    builder["windows_import_tool"]()
+
     def test_static_import_inspection_fails_for_external_ort_and_requires_native_tool_success(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"
         specification = importlib.util.spec_from_file_location("static_import_builder", script)

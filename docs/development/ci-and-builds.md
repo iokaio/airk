@@ -89,6 +89,12 @@ diagnostic in the build log and stops treating that diagnostic as an error.
 The workaround covers the inlined ORT string concatenation that fails under
 Bookworm's Release compiler. Other warnings remain subject to ORT's checks.
 
+On Windows, Ninja and static ORT use MSVC `14.44.35207` and Windows SDK
+`10.0.26100.0`. The provisioners check the conventional VS2022 locations and
+then consult the installed Visual Studio locator for side-by-side or newer IDE
+installations that contain the exact toolset. An explicit `--vs-root` selects
+one installation. The build receipts identify the selected compiler and tools.
+
 Windows pinned Ninja and static ORT configure commands explicitly disable MSVC
 debug information for these Release-only builds with
 `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=` and policies CMP0141/CMP0137 set to NEW.

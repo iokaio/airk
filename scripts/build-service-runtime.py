@@ -291,14 +291,9 @@ def windows_import_tool():
     available = shutil.which("dumpbin")
     if available:
         return available
-    installer = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Microsoft Visual Studio/Installer/vswhere.exe"
-    found = subprocess.check_output([str(installer), "-latest", "-products", "*", "-requires",
-        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-find",
-        "VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe"], text=True, encoding="utf-8", timeout=30)
-    paths = [Path(line.strip()) for line in found.splitlines() if line.strip()]
-    if len(paths) != 1 or not paths[0].is_absolute() or not paths[0].is_file():
-        raise RuntimeError("Exactly one installed native MSVC import inspector is required")
-    return str(paths[0])
+    provisioner = load_script("provision-static-onnx-runtime")
+    _, compiler_bin = provisioner.windows_msvc(None, provisioner.WINDOWS_MSVC_TOOLSET, "dumpbin.exe")
+    return str(compiler_bin / "dumpbin.exe")
 
 
 def verify_static_imports(executable, operating_system):
