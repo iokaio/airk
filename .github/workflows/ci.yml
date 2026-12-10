@@ -213,7 +213,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         timeout-minutes: 8
         with:
-          shared-key: native-${{ matrix.target }}-debug0
+          shared-key: native-${{ matrix.target }}-debug0-${{ hashFiles('crates/airk-retrieval/src/model_catalog.json', 'scripts/workbench-scoring/gte-catalog.json', 'scripts/model-build-inputs.py', 'scripts/provision-local-model.py', 'scripts/indexing-plan/convert_checkpoints.py') }}
           cache-workspace-crates: false
           cache-on-failure: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -478,23 +478,28 @@ jobs:
       - name: Create isolated BuildKit builder
         id: buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Fingerprint the model inputs for container caches
+        id: model-inputs
+        env:
+          MODEL_INPUT_HASH: ${{ hashFiles('crates/airk-retrieval/src/model_catalog.json', 'scripts/workbench-scoring/gte-catalog.json', 'scripts/model-build-inputs.py', 'scripts/provision-local-model.py', 'scripts/indexing-plan/convert_checkpoints.py') }}
+        run: echo "digest=$MODEL_INPUT_HASH" >> "$GITHUB_OUTPUT"
       - name: Restore and save trusted dependency mounts
         if: ${{ !inputs.fresh_build && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         id: docker-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: artifacts/docker-cache
-          key: airk-docker-deps-v3-linux-x64-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          key: airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
-            airk-docker-deps-v3-linux-x64-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-
+            airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-
       - name: Restore dependency mounts without writing PR caches
         if: ${{ !inputs.fresh_build && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: artifacts/docker-cache
-          key: airk-docker-deps-v3-linux-x64-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          key: airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
-            airk-docker-deps-v3-linux-x64-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-
+            airk-docker-deps-v3-linux-x64-${{ steps.model-inputs.outputs.digest }}-${{ hashFiles('Dockerfile', 'rust-toolchain.toml', 'scripts/ci-prune-target.py') }}-
       - name: Persist the actual Cargo cache mounts
         if: ${{ !inputs.fresh_build }}
         uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3
@@ -520,8 +525,8 @@ jobs:
             AIRK_QUALIFICATION=${{ inputs.qualification && 'true' || 'false' }}
           load: true
           tags: airk:dev
-          cache-from: ${{ !inputs.fresh_build && 'type=gha,scope=airk-container-v2' || '' }}
-          cache-to: ${{ !inputs.fresh_build && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=airk-container-v2' || '' }}
+          cache-from: ${{ !inputs.fresh_build && format('type=gha,scope=airk-container-v2-{0}', steps.model-inputs.outputs.digest) || '' }}
+          cache-to: ${{ !inputs.fresh_build && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=airk-container-v2-{0}', steps.model-inputs.outputs.digest) || '' }}
       - name: One-container collection smoke test
         run: python scripts/check-container.py --image airk:dev
       - name: Export container phase and test timings
