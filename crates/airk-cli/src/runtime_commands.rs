@@ -3,7 +3,7 @@
 //! Moved from `runtime_install::commands` (split step 2b): the dispatcher
 //! serves the runtime and reaches the frontend and HTTP setup, which sit above
 //! the installer.
-use crate::install_files::{launcher_path, main_name, read_bounded};
+use crate::install_files::{launcher_path, read_bounded};
 use crate::runtime_http_commands as http_commands;
 use crate::runtime_install::*;
 use crate::{local_ipc, runtime_pair, service_runtime};
@@ -174,11 +174,11 @@ async fn run_with_owned(command: &RuntimeCommand, io: &crate::cli_io::CliIo) -> 
                 "container host requires Linux; native desktop operation uses the installed runtime"
             );
             let source = source.canonicalize()?;
-            ensure!(
-                std::env::current_exe()?.canonicalize()?
-                    == source.join(main_name()).canonicalize()?,
-                "container host must run the approved image's own main executable"
-            );
+            managed::require_container_entrypoint(
+                &source,
+                approved_sha256,
+                &std::env::current_exe()?,
+            )?;
             let paths = crate::runtime_install::discover_user_paths(*channel)?;
             managed::configure(
                 &source,
@@ -1070,7 +1070,8 @@ mod connection_observation_tests {
             let approval: serde_json::Value =
                 serde_json::from_slice(&fs::read(provider.join("approval.json"))?)?;
             fs::remove_file(provider.join("approval.json"))?;
-            let executable = runtime_pair::digest_file(&provider.join(main_name()))?;
+            let executable =
+                runtime_pair::digest_file(&provider.join(crate::install_files::main_name()))?;
             let mut policy = serde_json::json!({"schema":1,"install":root,"source":provider,
                 "approval":approval,"executable_sha256":executable,"lifecycle":lifecycle});
             replace_json(&root, "managed-runtime.json", &policy)?;

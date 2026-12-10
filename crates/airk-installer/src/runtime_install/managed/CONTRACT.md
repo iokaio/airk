@@ -15,7 +15,10 @@ Core `runtime_metadata`; managed catalog origin formats stay owned by Store.
 - Schema-4 admission requires the approved inventory's CLI entry at the
   Core-owned relative path to match the metadata digest. The actual CLI bytes
   are checked by Host engine identity verification, alongside the service.
-  Modified or missing images are refused. The approved install manifest selects the service path for the managed origin.
+  Modified or missing images are refused. The approved install manifest selects
+  the service path for the managed origin and the container host's own image
+  check. Managed configuration then verifies the provider inventory and bytes
+  before service startup.
 - Catalog predecessor qualification remains version-independent from the
   current installer image, but validates the native metadata target and hashes
   both declared service/CLI images (or the legacy helper for schema 1) before

@@ -78,6 +78,30 @@ fn fixture_with_origin(
 }
 
 #[test]
+fn container_entrypoint_requires_the_pinned_service_image() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let split = owner.path().join("split");
+    fs::create_dir(&split)?;
+    let approved = super::super::tests::split_pair_fixture(&split)?;
+    let service = split.join(super::super::tests::split_fixture_service_name());
+    require_container_entrypoint(&split, &approved, &service)?;
+    assert!(
+        require_container_entrypoint(&split, &approved, &split.join(main_name()))
+            .unwrap_err()
+            .to_string()
+            .contains("own service executable")
+    );
+    assert!(require_container_entrypoint(&split, &"0".repeat(64), &service).is_err());
+
+    let legacy = owner.path().join("legacy");
+    fs::create_dir(&legacy)?;
+    let approved = super::super::tests::fixture(&legacy)?;
+    require_container_entrypoint(&legacy, &approved, &legacy.join(main_name()))?;
+    assert!(require_container_entrypoint(&legacy, &approved, &service).is_err());
+    Ok(())
+}
+
+#[test]
 fn pinned_provider_files_are_verified_without_copying_into_user_installation() -> Result<()> {
     let (_owner, root, policy) = fixture(ManagedLifecycle::UserOnDemand)?;
     let original = fs::read(policy.source.join(main_name()))?;
