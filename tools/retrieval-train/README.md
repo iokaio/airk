@@ -1,76 +1,27 @@
 # Developer model preparation and evaluation
 
-These tools prepare the reviewed licensed human corpus, train MiniLM, export
-the four actual optional trained readouts, and support native and downstream
-goal evaluation. Raw sources, weights, fixtures and results stay private under
-`artifacts/advanced-split/models/`. They never automatically install or promote
-a production model. Native service, human held-out quality, resource, recovery,
-platform and package qualification remain separate gates.
+AIRK loads its two embedded CPU models in the native service. To prepare or
+verify their offline cache, use [the checkpoint converter](../../scripts/indexing-plan/README.md#offline-model-cache).
+Run the MiniLM numerical panel with the retrieval crate's
+`minilm_fidelity_against_all_frozen_windows_vectors` Nextest case and the
+verified cache in `AIRK_BUNDLED_MODEL_DIR`. The independent reference files
+and their original hashes are in [fixtures/inference-reference](../../fixtures/inference-reference/).
+For one gte CPU measurement run `python -B tools/retrieval-train/resource_probe.py --service <airksvc>`.
+The service emits its own timing receipt.
 
-The original diagnostic pilot below measures the existing verified MiniLM INT8
-profiles on public AIRK source bytes. Its labels do not qualify as human gold.
+The remaining developer tools prepare source data and grade retained studies.
+Original observations and weights stay under `artifacts/`. The 24 questions in
+`pilot.json` carry the original author, retrieved source revision and evidence
+anchors. To recheck an existing pilot report, run
+`python -B tools/retrieval-train/baseline.py --receipt <report> --receipt-sha256 <original-hash>`.
+This reads the source at the frozen Git revision and recomputes both ranking cutoffs.
 
-`pilot.json` contains 24 original agent-authored questions and manually inspected
-evidence anchors over eight files at commit
-`f43511506b0bed6436f97aaf35482da8a331da1e`. Source hashes, Apache-2.0 provenance,
-authorship and pending human adjudication are explicit. Agent-authored labels
-are model/teacher labels; source review by another agent does not turn them into
-human gold. They are unadjudicated diagnostics, ineligible for training,
-evaluation or final model promotion. The three task groups
-are developmental train/development/calibration labels within one repository.
-They provide no repository-disjoint final holdout and must not be promoted as
-the plan's final A0 corpus. Two questions require complementary evidence roles.
-Expected roles/anchors were authored before seeing retrieval scores.
-
-The pinned Windows x64/Python 3.13 environment reuses existing approved package
-versions and installs only into ignored `artifacts/`. Wheel hashes and retained
-rights artifacts are written to its environment receipt; installs use an offline
-wheel directory, generated exact hash lock and `pip check`. Tokenizers 0.21.4's
-wheel omits its license file; `license-supplements.json` binds the retained
-Apache license from the exact upstream release commit. No product package
-includes this environment. Other hosts need their own wheel-closure qualification.
-
-```powershell
-python tools/retrieval-train/provision.py --destination artifacts/advanced-split/models/baseline-env --download
-# Later runs install/verify from retained wheels without network:
-python tools/retrieval-train/provision.py --destination artifacts/advanced-split/models/baseline-env
-python -m unittest discover -s tools/retrieval-train -p 'test_*.py'
-artifacts/advanced-split/models/baseline-env/venv/Scripts/python.exe tools/retrieval-train/baseline.py --model-dir target/local-vector-model/minilm-l6-v2-u8-v1 --output artifacts/advanced-split/models/pilot-u8-r1.json
-```
-
-The baseline reads source only through the pinned Git revision and refuses hash
-drift or missing evidence anchors. Its fixed line chunks differ from native
-extraction. Every inference is batch-one, CPU-only, one thread, 256 tokens and
-384 normalized dimensions; per-chunk truncation is disclosed. Stable source
-location/hash and complete selected top-ten hit identities/scores are retained.
-Tokenizer and inference sessions load retained, verified bytes, and reports
-seal the manifest and every model asset through completion. Provisioning seals
-its source, requirements and license supplements, and rejects extra or changed
-packages in a reused environment. Reports preserve selected task count, exact model metadata and package versions.
-Output paths are private fresh artifacts; existing reports are never overwritten.
-
-The original pilot remains a diagnostic with unadjudicated expected labels; it
-is not the human evaluation corpus. The subsequent authorized campaign uses
-the separately reviewed licensed human annotations and frozen acceptance rules
-in `a0-freeze.json`. Private inputs, weights and reports remain under artifacts.
-
-
-An isolated development runtime can exercise Qwen3.5's built-in CPU operator
-path without changing AIRK's production runtime or downloading candidate weights:
-
-```powershell
-python tools/retrieval-train/provision.py --profile ort130 --destination artifacts/advanced-split/models/ort130-env --download
-artifacts/advanced-split/models/ort130-env/venv/Scripts/python.exe tools/retrieval-train/ort130_probe.py --output artifacts/advanced-split/models/ort130-operators-fresh
-artifacts/advanced-split/models/ort130-env/venv/Scripts/python.exe tools/retrieval-train/ort130_shapes.py --output artifacts/advanced-split/models/ort130-candidate-shapes-fresh
-```
-
-The first probe checks eight small gate, convolution, recurrent carry and toy
-pointer cases against independent NumPy expectations. The second checks FP32
-recurrence at the four retained publisher configuration shapes, including the
-16-key/32-value-head grouping. It requires the pinned public metadata snapshots
-under private `artifacts/advanced-split/models/publisher/`. Both retain their
-inputs/results and refuse source drift. These are operator checks, not complete
-hybrid architecture, real trained head, BF16, model export or service qualification.
+For historical development encoder inputs, `verify_encoder_inputs.py` checks
+the twelve recorded cases and the digest of their source receipt.
+`verify_encoder_fp32.py` compares the separately retained eager and reference
+vectors. Both require the original receipt hashes as arguments.
+`compile_reference.py` verifies archived candidate tokenization and prompt
+positions using its pinned local tokenizer. Its `--help` lists the inputs.
 
 `development-adoptions.json` records exact reviewed paper hashes, attribution,
 license/version and permitted scope. `qasper_development.py` materializes the one
@@ -81,7 +32,7 @@ and reports unresolved alignment and disagreement. It does not invent consensus,
 training permission or final evaluation gold. Its output and original annotations
 remain private under `artifacts/`.
 
-The subsequent developer tools implement the actual training/export path:
+The following tools preserve the development corpus and its evaluation procedures.
 
 - `human_corpus.py` retains original QASPER/Hotpot human alternatives and exact
   rights decisions. Hotpot is evaluation-only and never feeds weight training.
@@ -89,19 +40,6 @@ The subsequent developer tools implement the actual training/export path:
   mappings and pre-score goal IDs. `goal_rubric.py` projects original answers and
   evidence to exact source spans; its utility labels are mechanical projections,
   not human judgments of AIRK actions, authority, gaps or sufficiency.
-- `export_encoder.py` creates explicit mixed U8/S8 weight profiles with six
-  protected FP32 FFN output projections and FP32 embeddings. `safe_int8.py`
-  preserves U8 quantization exactly in S8 storage and lowers saturating AVX2
-  products to standard ONNX low/high integer products. This is mixed precision.
-- `verify_encoder_inputs.py` compares the trained FP32 and INT8 vectors using the
-  live native B1 padding buckets. `consolidate_onnx.py` compares the consolidated graph with its original.
-- `compile_reference.py` retains original hostile caller inputs alongside exact
-  expected compiler vectors. `resource_probe.py` records developer CPU prefill
-  observations.
-- `prepare_encoder_baselines.py` preserves exact shipped v1 assets for controlled
-  ORT1.30 evaluation. `export_encoder.py --baseline-original` applies the identical
-  new mixed recipe to exact original untrained weights. These separate training
-  effects from precision/runtime changes; neither enables production v1 execution.
 - `native_goal_client.py` retains complete native requests/results through the
   original-instance persistent W4/I2 session and checks actual helper/child exit.
   `goal_sources.py` authenticates original source/citation bytes and publication;
@@ -150,12 +88,4 @@ split, annotation, rights/source and structural-predicate controls.
 The baseline, goal, source-presentation and resource freeze JSON files preserve
 the approved before-score rules. The additional CPU8 proposal is a distinct
 hardware profile; it does not waive failed CPU1 measurements or transfer
-qualification. `row_quant.py` and `signed_dynamic.py` remain explicitly
-experimental alternatives, with no admitted-profile or production claim.
-
-These tools produce development evidence. They do not establish native service,
-human held-out quality, resource, recovery, platform, package or release
-qualification. Candidate catalog changes and actual native qualification have
-their existing Rust owners. Preserve failed reports and never replace a failed
-candidate silently. Run the focused tool tests in the pinned training environment
-so ONNX-dependent integer extrema checks execute rather than skip.
+qualification.

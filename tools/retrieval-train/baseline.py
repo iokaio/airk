@@ -1,18 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Deterministic, development-only MiniLM retrieval baseline over pinned Git bytes.
+"""Regrade a retained MiniLM pilot receipt against its pinned Git bytes.
 
 This is a CPU embedding/retrieval component experiment, not canonical AIRK,
 Workbench, MCP, sufficiency or downstream-agent qualification.
 """
 import argparse
 import hashlib
-import importlib.metadata
 import json
 import math
 from pathlib import Path
 import re
 import subprocess
-import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -20,20 +18,6 @@ ROOT = HERE.parents[1]
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def retain_inputs(paths):
-    return {str(path.resolve()): path.read_bytes() for path in paths}
-
-
-def check_seals(seals):
-    for path, expected in seals.items():
-        try:
-            actual = sha256(Path(path).read_bytes())
-        except OSError as error:
-            raise ValueError("baseline consumed input became unavailable") from error
-        if actual != expected:
-            raise ValueError("baseline consumed inputs changed during the run")
 
 
 def git_bytes(revision, path):
@@ -93,113 +77,50 @@ def assess(ranked, groups, top_k):
             "ndcg": sum(gains) / ideal, "roles_hit": hit}
 
 
-def model_session(model_dir, catalog_bytes):
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-    catalog = json.loads(catalog_bytes)
-    manifest_path = model_dir / "model.json"
-    retained = retain_inputs([manifest_path])
-    manifest = json.loads(retained[str(manifest_path.resolve())])
-    profile = next((p for p in catalog["profiles"] if p["manifest"] == manifest), None)
-    if profile is None:
-        raise ValueError("baseline needs an exact existing approved MiniLM profile")
-    for asset in profile["assets"]:
-        asset_path = model_dir / asset["name"]
-        data = asset_path.read_bytes()
-        if len(data) != asset["bytes"] or sha256(data) != asset["sha256"]:
-            raise ValueError(f"baseline model asset differs: {asset['name']}")
-        retained[str(asset_path.resolve())] = data
-    tokenizer = Tokenizer.from_str(retained[str((model_dir / "tokenizer.json").resolve())].decode("utf-8"))
-    tokenizer.no_padding()
-    tokenizer.no_truncation()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 1
-    options.inter_op_num_threads = 1
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    session = ort.InferenceSession(retained[str((model_dir / "model.onnx").resolve())], sess_options=options,
-                                   providers=["CPUExecutionProvider"])
-    return profile, tokenizer, session, {path: sha256(data) for path, data in retained.items()}
 
-
-def embed(texts, tokenizer, session):
-    import numpy as np
-    vectors, observations = [], []
-    for text in texts:
-        tokenizer.no_truncation()
-        original = len(tokenizer.encode(text).ids)
-        tokenizer.enable_truncation(max_length=256, stride=0)
-        encoding = tokenizer.encode(text)
-        length = next(n for n in (32, 64, 128, 256) if n >= len(encoding.ids))
-        encoding.pad(length, pad_id=tokenizer.token_to_id("[PAD]"), pad_token="[PAD]")
-        mask = np.asarray([encoding.attention_mask], dtype=np.int64)
-        started = time.monotonic()
-        output = session.run(["last_hidden_state"], {
-            "input_ids": np.asarray([encoding.ids], dtype=np.int64), "attention_mask": mask,
-            "token_type_ids": np.asarray([encoding.type_ids], dtype=np.int64),
-        })[0]
-        pooled = (output.astype(np.float64) * mask[..., None]).sum(axis=1)[0]
-        norm = np.linalg.norm(pooled)
-        if pooled.shape != (384,) or not np.isfinite(pooled).all() or norm == 0:
-            raise ValueError("invalid native-oracle embedding")
-        vectors.append(pooled / norm)
-        observations.append({"input_tokens": original, "truncated": original > 256,
-                             "shape": length, "elapsed_seconds": time.monotonic() - started})
-    return np.asarray(vectors), observations
+def regrade(corpus, receipt):
+    """Recompute both cutoffs from the retained hits and original source bytes."""
+    docs = documents(corpus)
+    by_id = {doc["id"]: index for index, doc in enumerate(docs)}
+    gold = gold_sets(corpus["tasks"], docs)
+    if receipt["source_revision"] != corpus["revision"] or receipt["sources"] != corpus["sources"]:
+        raise ValueError("Pilot source identity differs")
+    if len(receipt["tasks"]) != len(corpus["tasks"]) or receipt["documents"] != len(docs):
+        raise ValueError("Pilot population differs")
+    for task, ranked in zip(corpus["tasks"], receipt["tasks"], strict=True):
+        if any(task[name] != ranked[name] for name in ("id", "question", "required_evidence", "split")):
+            raise ValueError("Pilot task identity differs")
+        order = []
+        for hit in ranked["hits"]:
+            doc = docs[by_id[hit["id"]]]
+            if any(hit[name] != value for name, value in doc.items() if name != "text"):
+                raise ValueError("Pilot hit source location differs")
+            if hit["text_sha256"] != sha256(doc["text"].encode()):
+                raise ValueError("Pilot hit source bytes differ")
+            order.append(by_id[hit["id"]])
+        if len(order) != min(10, len(docs)) or len(set(order)) != len(order):
+            raise ValueError("Pilot ranking is incomplete or duplicated")
+        for cutoff in (5, 10):
+            if assess(order, gold[task["id"]], cutoff) != ranked[f"at_{cutoff}"]:
+                raise ValueError(f"Pilot grade differs for {task['id']} at {cutoff}")
+    return len(gold)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, default=HERE / "pilot.json")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--receipt-sha256", required=True)
     args = parser.parse_args()
-    destination = args.output.resolve()
-    if not destination.is_relative_to(ROOT / "artifacts"):
-        parser.error("output must be private campaign evidence under artifacts")
-    if destination.exists():
-        parser.error("output already exists; retain each run under a fresh identity")
-    started = time.monotonic()
-    input_paths = [Path(__file__), args.corpus, ROOT / "crates/airk-retrieval/src/model_catalog.json"]
-    retained = retain_inputs(input_paths)
-    seals = {path: sha256(data) for path, data in retained.items()}
-    corpus_bytes = retained[str(args.corpus.resolve())]
-    corpus = json.loads(corpus_bytes)
-    docs = documents(corpus)
-    gold = gold_sets(corpus["tasks"], docs)
-    profile, tokenizer, session, model_seals = model_session(
-        args.model_dir, retained[str((ROOT / "crates/airk-retrieval/src/model_catalog.json").resolve())])
-    seals.update(model_seals)
-    vectors, doc_observations = embed([row["text"] for row in docs], tokenizer, session)
-    queries, query_observations = embed([row["question"] for row in corpus["tasks"]], tokenizer, session)
-    rows = []
-    for task, query, observation in zip(corpus["tasks"], queries, query_observations):
-        scores = vectors @ query
-        ranked = sorted(range(len(docs)), key=lambda i: (-float(scores[i]), docs[i]["id"]))
-        rows.append({"id": task["id"], "split": task["split"], "question": task["question"],
-                     "required_evidence": task["required_evidence"], "query_observation": observation,
-                     "at_5": assess(ranked, gold[task["id"]], 5),
-                     "at_10": assess(ranked, gold[task["id"]], 10),
-                     "hits": [{**{key: value for key, value in docs[i].items() if key != "text"},
-                               "score": float(scores[i]), "text_sha256": sha256(docs[i]["text"].encode())}
-                              for i in ranked[:10]]})
-    report = {"schema": "airk.development-retrieval-baseline/1", "corpus_sha256": sha256(corpus_bytes),
-              "source_revision": corpus["revision"], "sources": corpus["sources"],
-              "author": corpus["author"], "review": corpus["review"],
-              "recipe": {"lines": 24, "stride": 20, "max_tokens": 256, "batch": 1, "threads": 1},
-              "model": profile, "documents": len(docs), "document_observations": doc_observations,
-              "versions": {name: importlib.metadata.version(name) for name in ("numpy", "onnxruntime", "tokenizers")},
-              "tasks": rows, "selected_tasks": len(rows),
-              "all_roles_at_10": sum(row["at_10"]["all_roles"] for row in rows),
-              "mean_role_recall_at_10": sum(row["at_10"]["role_recall"] for row in rows) / len(rows),
-              "mean_ndcg_at_10": sum(row["at_10"]["ndcg"] for row in rows) / len(rows),
-              "elapsed_seconds": time.monotonic() - started,
-              "input_seals": seals,
-              "scope": "Development-only fixed-corpus CPU retrieval pilot. Not native extraction, canonical transport, context sufficiency, downstream goal or final model qualification."}
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    check_seals(seals)
-    with destination.open("x", encoding="utf-8") as output:
-        output.write(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({key: report[key] for key in ("selected_tasks", "documents", "all_roles_at_10", "mean_role_recall_at_10", "mean_ndcg_at_10", "elapsed_seconds")}))
+    raw = args.receipt.read_bytes()
+    if sha256(raw) != args.receipt_sha256:
+        parser.error("Retained pilot receipt hash differs")
+    receipt = json.loads(raw)
+    corpus = args.corpus.read_bytes()
+    if receipt["schema"] != "airk.development-retrieval-baseline/1" or receipt["corpus_sha256"] != sha256(corpus):
+        parser.error("Pilot corpus or receipt schema differs")
+    count = regrade(json.loads(corpus), receipt)
+    print(f"Reproduced both retrieval cutoffs for {count} retained pilot tasks")
 
 
 if __name__ == "__main__":
