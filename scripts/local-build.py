@@ -39,7 +39,8 @@ SUPPORT_FILES = {
     "scripts/standalone-installer-contract.py": "tools/standalone-installer-contract.py",
     "scripts/build-service-runtime.py": "tools/build-service-runtime.py",
     "scripts/dev/assert-human-execution.ps1": "tools/dev/assert-human-execution.ps1",
-    "scripts/int8-policy.py": "tools/int8-policy.py",
+    "scripts/workbench-scoring/gte-catalog.json": "scripts/workbench-scoring/gte-catalog.json",
+    "scripts/model-policy.py": "tools/model-policy.py",
     "fixtures/models/model-policy.json": "fixtures/models/model-policy.json",
     "scripts/http_fixture.py": "tools/http_fixture.py",
     "scripts/owned-runtime-processes.py": "tools/owned-runtime-processes.py",
@@ -79,25 +80,16 @@ def stage_support(output):
     return recorded
 
 
-def build_environment(args,target,output):
+def build_environment(args):
     environment = dict(os.environ)
     models = Path(environment.get("AIRK_BUNDLED_MODEL_DIR",ROOT / "target/local-vector-model"))
     if not models.is_absolute():
         raise RuntimeError("AIRK_BUNDLED_MODEL_DIR must be absolute")
-    model_command = [sys.executable,str(ROOT / "scripts/provision-local-model.py"),"--destination",str(models)]
-    if args.download_inputs:
-        model_command.append("--download")
+    model_command = [sys.executable, "-I", "-B", str(ROOT / "scripts/provision-local-model.py"),"--destination",str(models)]
+    if args.source_directory:
+        model_command.extend(["--source-directory", str(args.source_directory.resolve(strict=True))])
     subprocess.run(model_command,cwd=ROOT,env=environment,check=True)
     environment["AIRK_BUNDLED_MODEL_DIR"] = str(models)
-    handoff = args.static_environment_file
-    if handoff is None:
-        handoff = output / "static-environment.json"
-        destination = args.static_ort or ROOT / "target/static-onnx-runtime" / target
-        command = [sys.executable,str(ROOT / "scripts/provision-static-onnx-runtime.py"),"--destination",str(destination),"--target",target,"--environment-file",str(handoff)]
-        command += ["--download","--download-tools","--build","--parallel","2"] if args.download_inputs else ["--verify"]
-        subprocess.run(command,cwd=ROOT,env=environment,check=True)
-    verified = load_script("static-runtime-environment").load_environment_file(handoff,args.static_ort,target)
-    environment.update(verified)
     return environment
 
 
@@ -111,16 +103,8 @@ def git(*args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--profile", choices=["release", "debug"], default="release")
-    parser.add_argument("--static-ort",type=Path,help="Verified native static ORT destination (default target/static-onnx-runtime/<target>)")
-    parser.add_argument("--static-environment-file",type=Path,help="Existing complete verified static input handoff")
-    parser.add_argument("--download-inputs",action="store_true",help="Explicitly download pinned models/tools/source and build static ORT")
+    parser.add_argument("--source-directory", type=Path, help="Pinned publisher checkpoints and tokenizers for offline conversion")
     args = parser.parse_args()
-    if args.download_inputs and args.static_environment_file:
-        parser.error("Choose an existing static handoff or explicit input provisioning")
-    if args.static_ort is not None:
-        args.static_ort = args.static_ort.absolute()
-    if args.static_environment_file is not None:
-        args.static_environment_file = args.static_environment_file.absolute()
     operating_system = OPERATING_SYSTEMS.get(platform.system())
     architecture = ARCHITECTURES.get(platform.machine().lower())
     target = TARGETS.get((operating_system,architecture))
@@ -133,22 +117,23 @@ def main():
         raise SystemExit(f"Build folder already exists: {output}")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     builder = load_script("build-service-runtime")
-    if not builder.single_image_version(version):
-        raise SystemExit("Use the version-matched historical local-build script for schema-1 runtimes")
+    if not builder.split_pair_version(version):
+        raise SystemExit("Use the version-matched build script for predecessor runtimes")
     output.mkdir(parents=True)
-    environment = build_environment(args,target,output)
+    environment = build_environment(args)
     # The runtime builder stages, verifies and seals the complete offline payload.
     subprocess.run([sys.executable, str(ROOT / "scripts" / "build-service-runtime.py"),
                     "--destination", str(output / "runtime"), "--profile", args.profile], cwd=ROOT, env=environment, check=True)
-    relative_binary = builder.runtime_executables(operating_system,version)[0]
+    relative_binary, relative_cli = builder.runtime_executables(operating_system, version)
     runtime = output / "runtime"
     manifest = json.loads((runtime / "airk-install.json").read_text(encoding="utf-8"))
     metadata = json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))
-    if (any(manifest.get(name) != value for name,value in (("schema",1),("version",version),("os",operating_system),("arch",architecture)))
+    if (any(manifest.get(name) != value for name,value in (("schema",builder.split_receipts().INSTALL_MANIFEST),("version",version),("os",operating_system),("arch",architecture)))
             or not builder.runtime_metadata_matches(metadata,version,operating_system,architecture,manifest["files"])
-            or metadata["schema"] != 2 or digest(runtime / relative_binary) != metadata["airk_sha256"]):
-        raise SystemExit("The runtime builder did not produce the exact current single-main inventory")
-    forbidden = {"airk-embed","airk-embed.exe","airk-launcher","airk-launcher.exe","airk-service","airk-service.exe","airk-index","airk-index.exe","airk-source","airk-source.exe","onnxruntime.dll","libonnxruntime.so","libonnxruntime.dylib"}
+            or metadata["schema"] != builder.split_receipts().PAIR_METADATA or digest(runtime / relative_binary) != metadata["airk_sha256"]
+            or digest(runtime / relative_cli) != metadata["airkctl_sha256"]):
+        raise SystemExit("The runtime builder did not produce the current service and CLI inventory")
+    forbidden = {"airk-embed","airk-embed.exe","airk-launcher","airk-launcher.exe","airk-service","airk-service.exe","airk-index","airk-index.exe","airk-source","airk-source.exe"}
     if any(Path(name).name in forbidden for name in manifest["files"]):
         raise SystemExit("Current runtime inventory contains a retired sidecar or alias")
     stage_support(output)

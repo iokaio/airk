@@ -20,8 +20,7 @@ param(
     [ValidateRange(0, 64)][int]$Load = 0,
     [switch]$SkipBuild,
     [string]$RuntimeDir,
-    [switch]$DownloadInputs,
-    [string]$StaticOrtDirectory
+    [string]$ModelSourceDirectory
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Suites.Count) { throw 'At least one suite is required.' }
@@ -50,19 +49,14 @@ function Invoke-AirkTool {
 if (-not $SkipBuild) {
     # The build runs on all processors; only the measured checks are restricted.
     $airkModelDirectory = if ($env:AIRK_BUNDLED_MODEL_DIR) { $env:AIRK_BUNDLED_MODEL_DIR } else { Join-Path $airkRoot 'target/local-vector-model' }
-    $airkModelArgs = @('scripts/provision-local-model.py', '--destination', $airkModelDirectory)
-    if ($DownloadInputs) { $airkModelArgs += '--download' }
+    $airkModelArgs = @('-I', '-B', 'scripts/provision-local-model.py', '--destination', $airkModelDirectory)
+    if ($ModelSourceDirectory) { $airkModelArgs += @('--source-directory', (Resolve-Path -LiteralPath $ModelSourceDirectory).Path) }
     if ((Invoke-AirkTool python $airkModelArgs (Join-Path $airkOutput 'model-inputs.log')) -ne 0) { throw 'Model input verification failed.' }
-    $airkStaticRoot = if ($StaticOrtDirectory) { [IO.Path]::GetFullPath($StaticOrtDirectory, $airkRoot) } else { Join-Path $airkRoot "target/static-onnx-runtime/$airkTarget" }
-    $airkStaticReport = Join-Path $airkOutput 'static-onnx-environment.json'
-    $airkStaticArgs = @('scripts/provision-static-onnx-runtime.py', '--target', $airkTarget, '--destination', $airkStaticRoot, '--environment-file', $airkStaticReport)
-    if ($DownloadInputs) { $airkStaticArgs += @('--download', '--download-tools', '--build', '--parallel', '2') }
-    else { $airkStaticArgs += '--verify' }
-    if ((Invoke-AirkTool python $airkStaticArgs (Join-Path $airkOutput 'static-onnx.log')) -ne 0) { throw 'Static ONNX Runtime input verification failed.' }
+    $env:AIRK_BUNDLED_MODEL_DIR = $airkModelDirectory
     # Use a fresh owned output; never delete an existing runtime to start a build.
     $airkRuntime = Join-Path $airkOutput 'runtime'
 
-    if ((Invoke-AirkTool python @('scripts/static-runtime-environment.py', '--environment-file', $airkStaticReport, '--', 'python', 'scripts/build-service-runtime.py', '--profile', 'release', '--destination', $airkRuntime) (Join-Path $airkOutput 'build.log')) -ne 0) {
+    if ((Invoke-AirkTool python @('scripts/build-service-runtime.py', '--profile', 'release', '--destination', $airkRuntime) (Join-Path $airkOutput 'build.log')) -ne 0) {
         throw "Release runtime build failed; see $airkOutput/build.log"
     }
 }

@@ -217,10 +217,6 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
 
         class Runtime:
             @staticmethod
-            def verify_static_inputs():
-                calls.append("static-ort")
-
-            @staticmethod
             def cargo_binary(*args, **kwargs):
                 calls.append("cargo")
 
@@ -265,10 +261,6 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
                 return {"sha256": "b" * 64, "files": 1}
 
             @staticmethod
-            def verify_static_inputs():
-                calls.append("static-ort")
-
-            @staticmethod
             def cargo_pair(profile):
                 calls.append("cargo-pair-" + profile)
                 return Path("/fictional/airk.exe"), Path("/fictional/airk.exe")
@@ -283,10 +275,9 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
                 calls.append("provision")
                 raise RuntimeError("Azure CLI sign-in required")
 
-        scorer = load("local_workbench_model", ROOT / "scripts/package-workbench-model.py")
         scripts = {"build-admin-assets": Admin, "build-service-runtime": Runtime,
                    "local_signing": LocalSigning, "split_receipts": fixtures.package.receipts,
-                   "package-native": native_options, "package-workbench-model": scorer, "inno_setup": self.inno}
+                   "package-native": native_options, "inno_setup": self.inno}
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.object(service, "OUTPUT", Path(temporary)), \
                 patch.object(service, "prerequisites", lambda iscc: None), \
@@ -300,7 +291,7 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
             self.assertEqual(service.main(), 1)
             receipt, = Path(temporary).glob("*/receipt.json")
             record = json.loads(receipt.read_text())
-        self.assertEqual(calls, ["admin", "static-ort", "airkctl-proof-unified",
+        self.assertEqual(calls, ["admin", "airkctl-proof-unified",
                                  "cargo-pair-release-local", "provision"])
         self.assertNotIn("stage", calls)
         self.assertNotIn("iscc", calls)

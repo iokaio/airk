@@ -5,8 +5,7 @@ param(
     [switch]$SkipChecks,
     [switch]$OpenReview,
     [switch]$RunEditorTests,
-    [switch]$DownloadInputs,
-    [string]$StaticOrtDirectory,
+    [string]$ModelSourceDirectory,
     [string]$Airk,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId
 )
@@ -22,35 +21,24 @@ $airkOutput = Join-Path $airkRoot "artifacts/local/$airkRun"
 New-Item -ItemType Directory -Path $airkOutput | Out-Null
 function Invoke-AirkTool {
     param([string]$Tool, [string[]]$Arguments)
-    if ($airkStaticEnvironment -and ($Tool -eq 'cargo' -or ($Arguments.Count -gt 0 -and $Arguments[0] -eq 'scripts/build-service-runtime.py'))) {
-        $airkWrappedArgs = @('scripts/static-runtime-environment.py', '--environment-file', $airkStaticEnvironment, '--', $Tool) + $Arguments
-        & $airkPython @airkWrappedArgs
-    } else {
-        & $Tool @Arguments
-    }
+    & $Tool @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Tool failed with exit code $LASTEXITCODE" }
 }
 $airkPython = if (Get-Command py -ErrorAction SilentlyContinue) { 'py' } else { 'python' }
 foreach ($airkTool in @('git', 'cargo', 'rustup', 'node', 'npm.cmd', $airkPython)) { Get-Command $airkTool -ErrorAction Stop | Out-Null }
 Push-Location $airkRoot
 $airkPreviousBinary = $env:AIRK_TEST_BINARY
-$airkStaticEnvironment = $null
+$airkPreviousModels = $env:AIRK_BUNDLED_MODEL_DIR
 try {
     Start-Transcript -LiteralPath (Join-Path $airkOutput 'build.log') | Out-Null
     Invoke-AirkTool rustup @('show')
     Invoke-AirkTool node @('--version')
     Invoke-AirkTool npm.cmd @('ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', 'packages/vscode')
     $airkModelDirectory = if ($env:AIRK_BUNDLED_MODEL_DIR) { $env:AIRK_BUNDLED_MODEL_DIR } else { Join-Path $airkRoot 'target/local-vector-model' }
-    $airkModelArgs = @('scripts/provision-local-model.py', '--destination', $airkModelDirectory)
-    if ($DownloadInputs) { $airkModelArgs += '--download' }
+    $airkModelArgs = @('-I', '-B', 'scripts/provision-local-model.py', '--destination', $airkModelDirectory)
+    if ($ModelSourceDirectory) { $airkModelArgs += @('--source-directory', (Resolve-Path -LiteralPath $ModelSourceDirectory).Path) }
     Invoke-AirkTool $airkPython $airkModelArgs
-    $airkStaticRoot = if ($StaticOrtDirectory) { [IO.Path]::GetFullPath($StaticOrtDirectory, $airkRoot) } else { Join-Path $airkRoot "target/static-onnx-runtime/$airkTarget" }
-    $airkStaticReport = Join-Path $airkOutput 'static-onnx-environment.json'
-    $airkStaticArgs = @('scripts/provision-static-onnx-runtime.py', '--target', $airkTarget, '--destination', $airkStaticRoot, '--environment-file', $airkStaticReport)
-    if ($DownloadInputs) { $airkStaticArgs += @('--download', '--download-tools', '--build', '--parallel', '2') }
-    else { $airkStaticArgs += '--verify' }
-    Invoke-AirkTool $airkPython $airkStaticArgs
-    $airkStaticEnvironment = $airkStaticReport
+    $env:AIRK_BUNDLED_MODEL_DIR = $airkModelDirectory
     if (-not $SkipChecks) {
         Invoke-AirkTool cargo @('fmt', '--all', '--check')
         Invoke-AirkTool cargo @('clippy', '--timings', '--workspace', '--all-targets', '--all-features', '--locked', '--target', $airkTarget, '--', '-D', 'warnings')
@@ -108,6 +96,7 @@ try {
     Write-Output "Review VSIX: $airkVsix"
     Write-Output "Build record: $airkOutput"
 } finally {
+    $env:AIRK_BUNDLED_MODEL_DIR = $airkPreviousModels
     $env:AIRK_TEST_BINARY = $airkPreviousBinary
     Stop-Transcript -ErrorAction SilentlyContinue | Out-Null
     Pop-Location

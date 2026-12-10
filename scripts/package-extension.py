@@ -59,8 +59,9 @@ MODULES = (
 )
 # esbuild outputs; referenced by URI or path from host modules, never require()d.
 BUNDLES = ("workbenchHelpWebview.js", "help-manifest.json")
-MODEL_NOTICE_FILES = tuple("notices/all-MiniLM-L6-v2/" + name for name in (
-    "LICENSE", "provenance.json"))
+MODEL_NOTICE_FILES = ("notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json",
+                      "notices/gte-reranker-modernbert-base/LICENSE-Apache-2.0.txt",
+                      "notices/gte-reranker-modernbert-base/NOTICE.md", "notices/gte-reranker-modernbert-base/provenance.json")
 # Host-only implementations that must never ship a second bundled copy.
 HOST_MARKERS = ("class ServiceClient", "class NativeControlTransport", "class NativeSession", "class IntentJournal", "class PrivateIntentStore", "function probeMcp",
                 "class ServiceConsoleController", "class RuntimeHost")
@@ -401,12 +402,20 @@ def native_content(name, data, mode):
         return "native subtree"
     if lowered.endswith(receipts.NATIVE_SUFFIXES):
         return "native library or executable suffix"
-    if lowered.endswith(".onnx") or lowered.startswith(("models/workbench-scoring/", "extension/models/workbench-scoring/")):
+    if lowered.endswith(".safetensors") or (len(data) >= 10 and data[8:10] == b'{"'
+            and 0 < int.from_bytes(data[:8], "little") <= 1 << 20):
         return "service model payload"
+    if data.startswith(b"PK\x03\x04"):
+        return "nested archive"
     if mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
         return "executable permission"
     if data.startswith(NATIVE_MAGIC):
         return "executable image header"
+    client_files = {"package.json", "README.md", "readme.md", "LICENSE", "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md",
+                    "airk-update.json", *MODEL_NOTICE_FILES, *("out/" + n for n in (*MODULES, *BUNDLES)),
+                    *("images/" + n for n in (*ILLUSTRATIONS, *ICONS)), *("node_modules/jsonc-parser/" + n for n in JSONC_FILES)}
+    if name not in client_files and name not in ("extension.vsixmanifest", "[Content_Types].xml"):
+        return "outside the reviewed client file inventory"
     return None
 
 
@@ -419,7 +428,7 @@ def check_stage_content(stage):
             continue
         name = file.relative_to(stage).as_posix()
         with file.open("rb") as stream:
-            head = stream.read(8)
+            head = stream.read(16)
         # Staged files are freshly written (no mode carried over); the archive check covers modes.
         reason = native_content(name, head, 0)
         if reason:
@@ -441,7 +450,7 @@ def verify_vsix(archive, expected, *, version=None, pre_release=None, display_na
                 raise ValueError("VSIX links are forbidden")
         for item in files:
             with zipped.open(item) as stream:
-                head = stream.read(8)
+                head = stream.read(16)
             reason = native_content(item.filename.removeprefix("extension/"), head, item.external_attr >> 16)
             if reason:
                 raise ValueError(f"Universal VSIX contains forbidden content ({reason}): {item.filename}")

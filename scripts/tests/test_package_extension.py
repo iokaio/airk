@@ -383,6 +383,9 @@ class VsixContracts(unittest.TestCase):
                     elif mutation == "native_entry":
                         with self.assertRaisesRegex(ValueError, r"forbidden content \(native subtree\)"):
                             package.verify_vsix(archive, expected, version=SPLIT)
+                    elif mutation == "outside_rule":
+                        with self.assertRaisesRegex(ValueError, "outside the reviewed client file inventory"):
+                            package.verify_vsix(archive, expected, version=SPLIT)
                     else:
                         with self.assertRaisesRegex(ValueError, "update inventory|Reviewed extension"):
                             package.verify_vsix(archive, expected, version=SPLIT)
@@ -390,9 +393,12 @@ class VsixContracts(unittest.TestCase):
     def test_universal_vsix_refuses_native_and_executable_content(self):
         cases = {
             "native/runtime/airk.exe": (b"fictional", 0o100644, "native subtree"),
+            "out/payload.safetensors": (b"weights", 0o100644, "service model payload"),
+            "out/extension.js": ((304).to_bytes(8, "little") + b'{"embedding":{}', 0o100644, "service model payload"),
+            "out/disguised.js": (b"PK\x03\x04archive", 0o100644, "nested archive"),
             "out/helper.dll": (b"fictional", 0o100644, "suffix"),
             "out/addon.node": (b"fictional", 0o100644, "suffix"),
-            "out/libort.so": (b"fictional", 0o100644, "suffix"),
+            "out/libfixture.so": (b"fictional", 0o100644, "suffix"),
             "out/tool.js": (b"console.log(1)", 0o100755, "executable permission"),
             "images/disguised.png": (b"MZ\x90\x00fictional PE", 0o100644, "executable image header"),
             "images/elf.png": (b"\x7fELF fictional", 0o100644, "executable image header"),
@@ -442,7 +448,7 @@ class VsixContracts(unittest.TestCase):
                 zipped.writestr("extension/private.env", "fixture must fail")
                 zipped.writestr("[Content_Types].xml", "<Types/>")
                 zipped.writestr("extension.vsixmanifest", vsix_manifest(SPLIT))
-            with self.assertRaisesRegex(ValueError, "payload differs"):
+            with self.assertRaisesRegex(ValueError, "outside the reviewed client file inventory"):
                 package.verify_vsix(archive, expected)
 
     def test_universal_receipt_is_the_validated_c7_shape(self):

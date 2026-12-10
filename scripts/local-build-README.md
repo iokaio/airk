@@ -6,15 +6,13 @@ Building this folder changes no PATH, shell profile, login startup, default per-
 
 ## Rebuild from the checkout
 
-The default entrypoint verifies previously prepared pinned model/static-ORT inputs without downloading them. From the original checkout, run `python scripts/local-build.py --profile debug` (or select `release`). Add `--static-environment-file <complete-verified-handoff.json>` to use an existing host-matched static build, or `--static-ort <absolute-owned-static-destination>` to select its persistent cache. The handoff is reverified before its five compiler variables enter the build child; it does not change your shell's environment.
-
-For a new cache, `python scripts/local-build.py --profile release --download-inputs` explicitly permits the pinned model, tool and ORT source downloads plus the bounded two-job static C++ build. It does not install tools globally. An existing invalid cache is refused rather than replaced. Missing offline inputs fail before Cargo. `build.ps1` and `build.sh` forward the profile and retain that offline default; use the Python entrypoint for these input options.
+Set `AIRK_BUNDLED_MODEL_DIR` to the absolute directory containing both verified model profiles. From the checkout, run `python scripts/local-build.py --profile debug` (or choose `release`). For a new cache, pass `--source-directory <inputs>` with the pinned publisher files under `minilm/` and `gte/`. The converter checks both checkpoints before Cargo builds the service and CLI.
 
 ## Contents
 
 | Path | Purpose |
 |---|---|
-| `{{BIN}}` | The single main image, including the pinned offline MiniLM model and statically linked CPU ORT. |
+| `{{BIN}}` | The service executable with embedded MiniLM and gte checkpoints. |
 | `runtime/` | Complete sealed payload, native inventory, build/input receipts and license notices. Keep these files together. |
 | `tools/check-service-clients.py` | Explicit disposable canonical experiment using the actual native setup, indexing, loopback HTTP and lifecycle paths. |
 | `tools/input-manifest.json` | Exact hashes and original public paths of copied support files. |

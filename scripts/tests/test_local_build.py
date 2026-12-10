@@ -20,69 +20,45 @@ SPEC.loader.exec_module(BUILD)
 
 
 class LocalBuildTests(unittest.TestCase):
-    def test_main_accepts_exact_schema2_main_only_and_records_unknown_git_state(self):
+    def test_main_accepts_the_current_pair_and_records_unknown_git_state(self):
         builder = BUILD.load_script("build-service-runtime")
         guide = (BUILD.ROOT/"scripts/local-build-README.md").read_text()
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             (root/"scripts").mkdir()
             (root/"scripts/local-build-README.md").write_text(guide)
-            (root/"Cargo.toml").write_text('[workspace.package]\nversion="1.8.14"\n')
+            (root/"Cargo.toml").write_text('[workspace.package]\nversion="1.9.0"\n')
             child_environment = {"VERIFIED_CHILD_ONLY":"yes"}
             def build(command,**options):
                 self.assertEqual(options["env"],child_environment)
                 output = Path(command[command.index("--destination")+1]); output.mkdir()
-                main = output/"airk.exe"; main.write_bytes(b"inert schema2 main fixture")
-                metadata = {"schema":2,"version":"1.8.14","os":"windows","arch":"x86_64","airk_sha256":BUILD.digest(main)}
-                (output/"airk-runtime.json").write_text(json.dumps(metadata))
-                (output/"airk-install.json").write_text(json.dumps({"schema":1,"version":"1.8.14","os":"windows","arch":"x86_64","files":{"airk.exe":metadata["airk_sha256"]}}))
+                from scripts.tests.test_package_native import split_runtime
+                split_runtime(output, "x86_64-pc-windows-msvc", {"sha256": "1" * 64, "files": 1}, version="1.9.0")
             fixed = datetime(2026,11,7,12,0,tzinfo=timezone.utc)
             with patch.object(BUILD,"ROOT",root), patch.object(BUILD,"load_script",return_value=builder), patch.object(BUILD,"build_environment",return_value=child_environment), patch.object(BUILD,"stage_support") as support, patch.object(BUILD,"git",return_value=None), patch.object(BUILD.platform,"system",return_value="Windows"), patch.object(BUILD.platform,"machine",return_value="AMD64"), patch.object(BUILD.subprocess,"run",side_effect=build), patch.object(BUILD,"datetime",Mock(now=Mock(return_value=fixed))), patch.object(sys,"argv",["local-build.py","--profile","debug"]), redirect_stdout(io.StringIO()):
                 BUILD.main()
             output = root/"builds/20261107-120000-windows-x86_64"
             text = (output/"README.md").read_text()
-            self.assertIn("runtime/airk.exe",text)
+            self.assertIn("runtime/airksvc.exe",text)
             self.assertIn("working-tree state unavailable",text)
             self.assertFalse((output/"runtime/airk-embed.exe").exists())
             support.assert_called_once_with(output)
 
-    def test_offline_preparation_uses_verified_child_environment_and_preserves_caller(self):
-        target = "x86_64-pc-windows-msvc"
+    def test_source_conversion_and_cache_verification_share_one_child_environment(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            args = SimpleNamespace(download_inputs=False,static_environment_file=root/"existing.json",static_ort=None)
-            original = dict(os.environ)
-            approved = {"LIBONNXRUNTIME_NO_PKG_CONFIG":"1","ORT_SKIP_DOWNLOAD":"1","ORT_PREFER_DYNAMIC_LINK":"0","ORT_LIB_LOCATION":str(root/"b"),"ORT_LIB_PROFILE":"Release"}
-            owner = Mock(); owner.load_environment_file.return_value = approved
-            with patch.object(BUILD,"ROOT",root), patch.object(BUILD,"load_script",return_value=owner), patch.object(BUILD.subprocess,"run") as run:
-                child = BUILD.build_environment(args,target,root)
-            self.assertEqual(dict(os.environ),original)
-            self.assertEqual({key:child[key] for key in approved},approved)
-            self.assertEqual(run.call_count,1)
-            self.assertNotIn("--download",run.call_args.args[0])
-            owner.load_environment_file.assert_called_once_with(args.static_environment_file,None,target)
-            self.assertTrue(Path(child["AIRK_BUNDLED_MODEL_DIR"]).is_absolute())
-            owner.load_environment_file.side_effect = ValueError("tampered input handoff")
-            with patch.object(BUILD,"ROOT",root), patch.object(BUILD,"load_script",return_value=owner), patch.object(BUILD.subprocess,"run"):
-                with self.assertRaisesRegex(ValueError,"tampered"):
-                    BUILD.build_environment(args,target,root)
-
-    def test_only_explicit_download_prepares_pinned_static_tools_and_models(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            owner = Mock(); owner.load_environment_file.return_value = {}
-            for online in (False,True):
-                args = SimpleNamespace(download_inputs=online,static_environment_file=None,static_ort=root/"static")
-                with self.subTest(online=online), patch.object(BUILD,"ROOT",root), patch.object(BUILD,"load_script",return_value=owner), patch.object(BUILD.subprocess,"run") as run:
-                    BUILD.build_environment(args,"x86_64-pc-windows-msvc",root)
-                commands = [call.args[0] for call in run.call_args_list]
-                self.assertEqual(len(commands),2)
-                self.assertEqual("--download" in commands[0],online)
-                self.assertEqual("--download-tools" in commands[1],online)
-                self.assertEqual("--verify" in commands[1],not online)
-                if online:
-                    self.assertIn("--build",commands[1])
-                    self.assertEqual(commands[1][-2:],["--parallel","2"])
+            for source in (None, root):
+                args = SimpleNamespace(source_directory=source)
+                with self.subTest(source=source), patch.object(BUILD, "ROOT", root), patch.dict(BUILD.os.environ), patch.object(BUILD.subprocess, "run") as run:
+                    BUILD.os.environ.pop("AIRK_BUNDLED_MODEL_DIR", None)
+                    env = BUILD.build_environment(args)
+                    cache = root / "target/local-vector-model"
+                    command = [sys.executable, "-I", "-B", str(root / "scripts/provision-local-model.py"), "--destination", str(cache)]
+                    if source:
+                        command += ["--source-directory", str(source)]
+                    self.assertEqual(run.call_args.args[0], command)
+                    self.assertEqual(env["AIRK_BUNDLED_MODEL_DIR"], str(cache))
+                    self.assertNotIn("AIRK_BUNDLED_MODEL_DIR", BUILD.os.environ)
 
     def test_public_experiment_closure_imports_without_the_original_checkout(self):
         with tempfile.TemporaryDirectory() as temporary:
