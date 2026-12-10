@@ -58,6 +58,44 @@ async fn accepted_lifecycle_survives_failed_delivery(action: LifecycleAction) ->
 }
 
 #[tokio::test]
+async fn native_delivery_diagnostics_follow_the_final_admin_chunk() -> Result<()> {
+    let context = airk_mcp::read_attempt::ReadAttemptContext::for_transport(Default::default());
+    let (enqueued, mut observed) = tokio::sync::oneshot::channel();
+    context.defer_delivery_diagnostic(move || {
+        let _ = enqueued.send(());
+    });
+    let (mut writer, mut reader) = tokio::io::duplex(1024);
+    for (offset, done) in [(0, false), (1, true)] {
+        let response = airk_core::service::ControlResponse::AdminNativeChunk {
+            chunk: airk_core::native_admin::NativeAdminChunk {
+                http_status: 200,
+                total_bytes: 2,
+                offset,
+                data: vec![if done { b'b' } else { b'a' }],
+                done,
+            },
+        };
+        super::policy_writer::write_response(&mut writer, &context, None, &response, 1024).await?;
+        if done {
+            observed.try_recv()?;
+        } else {
+            assert_eq!(
+                observed.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            );
+        }
+        let actual: airk_core::service::ControlResponse =
+            crate::local_ipc::read_message(&mut reader, std::time::Duration::from_secs(1))
+                .await?
+                .expect("missing native Admin frame");
+        assert!(
+            matches!(actual, airk_core::service::ControlResponse::AdminNativeChunk {chunk} if chunk.offset == offset && chunk.done == done)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn accepted_stop_notifies_drain_after_response_writer_failure() -> Result<()> {
     accepted_lifecycle_survives_failed_delivery(LifecycleAction::Stop).await
 }

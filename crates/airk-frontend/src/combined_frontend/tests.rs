@@ -301,12 +301,65 @@ async fn combined_status_observation_has_one_two_second_window_and_unknown_evide
     });
     let logs = tempfile::tempdir()?;
     let control = logs.path().canonicalize()?.join("control");
-    let backend = crate::unified_mcp::with_runtime_readiness(None, control.clone(), owner.clone());
-    let result = tokio::time::timeout(
-        Duration::from_secs(5),
-        backend.call_with_capacity("airk_status".into(), Map::new(), 16),
+    airk_host::service_logs::record_service_error(
+        &control,
+        "test_setup",
+        "diagnostic_ring_seed",
+        &anyhow::anyhow!("seed the private timing ring"),
+    )?;
+    let (log, log_guard) = airk_host::service_logs::Log::start(
+        control.clone(),
+        airk_core::identity::Incarnation::from_bytes([7; 16]),
+    );
+    let writer_lock = std::fs::OpenOptions::new().read(true).write(true).open(
+        log.log_folder()?
+            .join(airk_core::service_logs::RAW_LOG_DIRECTORY)
+            .join("writer.lock"),
+    )?;
+    writer_lock.try_lock()?;
+    let backend =
+        crate::unified_mcp::with_runtime_readiness(None, control.clone(), owner.clone(), log);
+    let context = airk_mcp::read_attempt::ReadAttemptContext::new(
+        Instant::now() + Duration::from_secs(5),
+        Default::default(),
+    );
+    let (mut transport, mut client) = tokio::io::duplex(16 * 1024);
+    let started = Instant::now();
+    let reply = tokio::time::timeout_at(
+        tokio::time::Instant::from_std(context.deadline()),
+        backend.call_with_read_context("airk_status".into(), Map::new(), 16, context.clone()),
     )
     .await??;
+    airk_ipc::endpoint::write_message_limited(
+        &mut transport,
+        &reply,
+        Duration::from_secs(1),
+        16 * 1024,
+    )
+    .await?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed <= Duration::from_millis(2_400),
+        "timeout reply took {elapsed:?} while the private ring was locked"
+    );
+    let before_delivery = String::from_utf8(airk_host::service_logs::export_raw(&control)?)?;
+    assert!(!before_delivery.contains("combined_status_timing"));
+
+    let completed = Instant::now();
+    context.complete_delivery();
+    assert!(
+        completed.elapsed() <= Duration::from_millis(400),
+        "diagnostic enqueue waited on the private ring"
+    );
+    let result: Value = airk_ipc::endpoint::read_message_limited(
+        &mut client,
+        Duration::from_millis(400),
+        16 * 1024,
+    )
+    .await?
+    .context("missing combined status reply frame")?;
+    writer_lock.unlock()?;
+    drop(log_guard);
     let body = canonical_body(&result);
     assert_eq!(body["error"]["code"], "combined_status_timeout");
     assert_eq!(body["error"]["query_submitted"], Value::Null);
@@ -317,8 +370,12 @@ async fn combined_status_observation_has_one_two_second_window_and_unknown_evide
     assert_eq!(owner.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(!result.to_string().contains("member_grant_started"));
     let private = String::from_utf8(airk_host::service_logs::export_raw(&control)?)?;
-    let trace: Value =
-        serde_json::from_str(private.lines().next().context("status timing record")?)?;
+    let trace: Value = serde_json::from_str(
+        private
+            .lines()
+            .find(|line| line.contains("combined_status_timing"))
+            .context("status timing record")?,
+    )?;
     assert_eq!(trace["operation"], "combined_status_timing");
     assert_eq!(trace["failure"]["code"], "combined_status_timeout");
     let detail = trace["failure"]["detail"]["chain"]

@@ -5,7 +5,6 @@ use std::{
     collections::VecDeque,
     fmt::Write,
     future::Future,
-    path::Path,
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -65,9 +64,19 @@ impl CombinedStatusTiming {
         CURRENT.scope(self.0.clone(), observation).await
     }
 
-    pub(crate) fn record_failure(&self, root: &Path, deadline: Instant, code: &str) {
-        self.mark("frontend_observation_finished");
-        let Ok(trace) = self.0.lock() else { return };
+    pub(crate) fn finish_observation(&self) {
+        if let Ok(mut trace) = self.0.try_lock() {
+            trace.mark("frontend_observation_finished", None, None);
+        }
+    }
+
+    pub(crate) fn enqueue_failure(
+        self,
+        log: &airk_host::service_logs::Log,
+        deadline: Instant,
+        code: &'static str,
+    ) {
+        let Ok(trace) = self.0.try_lock() else { return };
         let deadline_us = deadline
             .saturating_duration_since(trace.started)
             .as_micros();
@@ -86,12 +95,7 @@ impl CombinedStatusTiming {
             detail.push('\n');
         }
         drop(trace);
-        let _ = airk_host::service_logs::record_service_error(
-            root,
-            "combined_status_timing",
-            code,
-            &anyhow::Error::msg(detail),
-        );
+        log.try_record_service_error("combined_status_timing", code, detail);
     }
 }
 

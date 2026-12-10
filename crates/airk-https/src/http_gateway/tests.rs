@@ -1443,6 +1443,44 @@ async fn native_policy_fences_unsent_bytes_at_actual_write_poll() -> anyhow::Res
 }
 
 #[tokio::test]
+async fn http_delivery_diagnostics_follow_only_the_complete_flush() -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let f = fixture(57428)?;
+    let delivery = ConnectionFence::new(f.gateway.0.native_gate.clone());
+    let (server, mut client) = tokio::io::duplex(128);
+    let mut io = FlushTrackedIo {
+        inner: server,
+        delivery: delivery.clone(),
+    };
+    let context = ReadAttemptContext::for_transport(CancellationToken::new());
+    let (enqueued, mut observed) = tokio::sync::oneshot::channel();
+    context.defer_delivery_diagnostic(move || {
+        let _ = enqueued.send(());
+    });
+    delivery.bind_request(context).await?;
+
+    io.write_all(b"partial").await?;
+    io.flush().await?;
+    assert_eq!(
+        observed.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    );
+    io.write_all(b"reply").await?;
+    delivery.body_complete();
+    assert_eq!(
+        observed.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    );
+    io.flush().await?;
+    observed.try_recv()?;
+    let mut bytes = [0; 12];
+    client.read_exact(&mut bytes).await?;
+    assert_eq!(&bytes, b"partialreply");
+    Ok(())
+}
+
+#[tokio::test]
 async fn policy_lock_covers_actual_http_effect_and_rechecks_after_partial_write()
 -> anyhow::Result<()> {
     let f = fixture(57428)?;

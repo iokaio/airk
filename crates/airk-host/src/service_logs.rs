@@ -330,6 +330,11 @@ fn make_record(
 enum Message {
     Record(LogRecord),
     Failure(LogRecord, JobFailure),
+    PrivateServiceError {
+        operation: &'static str,
+        code: &'static str,
+        detail: String,
+    },
     /// U100: list or delete closed ring files between appends.
     Closed(closed::Request, SyncSender<Result<closed::Reply>>),
     Stop,
@@ -470,6 +475,23 @@ impl Log {
                             let _ = reply.send(closed::serve(&root, request));
                             continue;
                         }
+                        Message::PrivateServiceError {
+                            operation,
+                            code,
+                            detail,
+                        } => {
+                            if record_service_error(
+                                &root,
+                                operation,
+                                code,
+                                &anyhow::Error::msg(detail),
+                            )
+                            .is_err()
+                            {
+                                observed.failures.fetch_add(1, Ordering::Relaxed);
+                            }
+                            continue;
+                        }
                         Message::Record(record) => record,
                         Message::Failure(record, failure) => {
                             let saved = raw::append(&root, &mut raw_sink, &record, &failure);
@@ -557,6 +579,27 @@ impl Log {
             self.counters.lose();
         }
     }
+    /// Submit owner-private evidence to the bounded writer. A full or closed
+    /// queue drops the diagnostic without waiting for I/O or the ring lock.
+    pub fn try_record_service_error(
+        &self,
+        operation: &'static str,
+        code: &'static str,
+        detail: String,
+    ) {
+        if self.sender.as_ref().is_none_or(|sender| {
+            sender
+                .try_send(Message::PrivateServiceError {
+                    operation,
+                    code,
+                    detail,
+                })
+                .is_err()
+        }) {
+            self.counters.lose();
+        }
+    }
+
     /// U100: the folder holding this writer's rings (the `logs` location
     /// of an adopted installation).
     pub fn log_folder(&self) -> Result<PathBuf> {

@@ -57,7 +57,12 @@ pub(super) async fn write_response<S: AsyncWrite + Unpin>(
             context,
             window,
         };
-        crate::local_ipc::write_message_limited(&mut writer, response, write_timeout, limit).await
+        crate::local_ipc::write_message_limited(&mut writer, response, write_timeout, limit)
+            .await?;
+        if !matches!(response, ControlResponse::AdminNativeChunk { chunk } if !chunk.done) {
+            context.complete_delivery();
+        }
+        Ok(())
     })
     .await
     .context("original native delivery deadline exhausted")?

@@ -713,10 +713,13 @@ pub(super) async fn combined_selection_backend(
         connect: selection_connect(state),
         issue: selection_issue(gate, state.instance),
     };
-    let inner =
-        airk_frontend::combined_frontend::resolve_selection(state.control_root.clone(), scope)
-            .await
-            .map_err(setup_refusal)?;
+    let inner = airk_frontend::combined_frontend::resolve_selection(
+        state.control_root.clone(),
+        scope,
+        state.log.clone(),
+    )
+    .await
+    .map_err(setup_refusal)?;
     inner.client(client);
     match airk_mcp::unified::Unified::combined(Arc::clone(&inner)) {
         Ok(backend) => Ok(Arc::new(backend)),
@@ -763,9 +766,13 @@ pub(super) async fn open_combined_backend(
         ),
         issue: selection_issue(gate, state.instance),
     };
-    let inner = airk_frontend::combined_frontend::resolve_open(state.control_root.clone(), scope)
-        .await
-        .map_err(setup_refusal)?;
+    let inner = airk_frontend::combined_frontend::resolve_open(
+        state.control_root.clone(),
+        scope,
+        state.log.clone(),
+    )
+    .await
+    .map_err(setup_refusal)?;
     inner.client(client);
     match airk_mcp::unified::Unified::combined(Arc::clone(&inner)) {
         Ok(backend) => Ok(Arc::new(backend)),

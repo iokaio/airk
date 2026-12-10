@@ -710,6 +710,7 @@ struct Native {
     ready: Arc<RuntimeReadiness>,
     backend: Arc<dyn RemoteTools>,
     owns_readiness: bool,
+    log: Option<airk_host::service_logs::Log>,
 }
 impl RemoteTools for Native {
     fn local_help(&self) -> bool {
@@ -836,17 +837,16 @@ impl RemoteTools for Native {
                         } else {
                             "combined_status_observation_unavailable"
                         };
-                        timing.record_failure(
-                            &self.control,
-                            deadline.min(context.deadline()),
-                            code,
-                        );
-                        Ok(combined_status_unavailable(
-                            &selection,
-                            code,
-                            "observation",
-                            None,
-                        ))
+                        timing.finish_observation();
+                        let reply =
+                            combined_status_unavailable(&selection, code, "observation", None);
+                        if let Some(log) = self.log.clone() {
+                            let deadline = deadline.min(context.deadline());
+                            context.defer_delivery_diagnostic(move || {
+                                timing.enqueue_failure(&log, deadline, code);
+                            });
+                        }
+                        Ok(reply)
                     }
                 };
             }
@@ -884,6 +884,7 @@ pub(crate) fn with_runtime_readiness(
     install: Option<PathBuf>,
     control: PathBuf,
     backend: Arc<dyn RemoteTools>,
+    log: airk_host::service_logs::Log,
 ) -> Arc<dyn RemoteTools> {
     Arc::new(Native {
         install,
@@ -891,6 +892,7 @@ pub(crate) fn with_runtime_readiness(
         ready: Arc::new(RuntimeReadiness::default()),
         backend,
         owns_readiness: true,
+        log: Some(log),
     })
 }
 
@@ -973,6 +975,7 @@ pub async fn serve(
                     control: control.clone(),
                     ready: ready.clone(),
                     owns_readiness: false,
+                    log: None,
                     backend: crate::project_client::tools(control.clone(), p.binding),
                 }),
             })

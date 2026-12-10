@@ -534,6 +534,7 @@ fn now_ms() -> u64 {
 pub async fn resolve_selection(
     control: PathBuf,
     scope: SelectionScope,
+    log: airk_host::service_logs::Log,
 ) -> Result<Arc<dyn RemoteTools>> {
     let backend = Backend {
         control: control.clone(),
@@ -549,6 +550,7 @@ pub async fn resolve_selection(
         None,
         control,
         Arc::new(backend),
+        log,
     ))
 }
 
@@ -570,7 +572,11 @@ pub fn observe_selection(
 /// index, for the service's own M3 handler. Its current snapshot is checked
 /// first; every member connects through `scope.connect` and every result is
 /// delivered through `scope.issue`.
-pub async fn resolve_open(control: PathBuf, scope: OpenScope) -> Result<Arc<dyn RemoteTools>> {
+pub async fn resolve_open(
+    control: PathBuf,
+    scope: OpenScope,
+    log: airk_host::service_logs::Log,
+) -> Result<Arc<dyn RemoteTools>> {
     let backend = Backend {
         control: control.clone(),
         selection: scope,
@@ -585,6 +591,7 @@ pub async fn resolve_open(control: PathBuf, scope: OpenScope) -> Result<Arc<dyn 
         None,
         control,
         Arc::new(backend),
+        log,
     ))
 }
 

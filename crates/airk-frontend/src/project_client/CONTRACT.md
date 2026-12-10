@@ -14,11 +14,13 @@ the worker after acquiring its publication reader. Count and byte limits,
 admission capacity, cancellation, settlement and source-policy fences still
 apply at their respective boundaries. [Decision 89](../../../../docs/campaigns/workbench-v2/combined-read-rework.md)
 
-A failed combined status observation records bounded phase timestamps in the
-owner-private diagnostic ring. The timeline covers snapshot queueing and
+A failed combined status observation can retain bounded phase timestamps in
+the owner-private diagnostic ring. The timeline covers snapshot queueing and
 execution, each member's channel wait, grant, attachment and query, and the
 final delivery check. It uses the original observation cutoff and keeps
-phase details outside the reply.
+phase details outside the reply. After the full HTTP or native reply flushes,
+the transport submits the trace to the bounded diagnostic writer without
+waiting. A full or unavailable queue drops the trace.
 
 ## D06 accepted read and connection admission are separate clocks
 

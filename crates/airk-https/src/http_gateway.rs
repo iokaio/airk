@@ -733,14 +733,22 @@ impl ConnectionFence {
         }
     }
     fn complete_flush(&self) {
-        let mut state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
-        if state
-            .active
-            .as_ref()
-            .is_some_and(|active| active.body_complete)
-        {
-            state.active.take();
-            self.flushed.notify_waiters();
+        let completed = {
+            let mut state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+            if state
+                .active
+                .as_ref()
+                .is_some_and(|active| active.body_complete)
+            {
+                let completed = state.active.take();
+                self.flushed.notify_waiters();
+                completed
+            } else {
+                None
+            }
+        };
+        if let Some(completed) = completed {
+            completed.context.complete_delivery();
         }
     }
     fn close_requests(&self) {

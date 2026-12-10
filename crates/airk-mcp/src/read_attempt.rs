@@ -58,6 +58,10 @@ struct SourceCustody(std::sync::Mutex<Vec<Arc<dyn ReadSourceDeliveryGuard>>>);
 #[derive(Default)]
 struct LifetimeGuards(std::sync::Mutex<Vec<Arc<dyn std::any::Any + Send + Sync>>>);
 
+type DeliveryDiagnostic = Box<dyn FnOnce() + Send>;
+#[derive(Default)]
+struct DeliveryDiagnostics(std::sync::Mutex<Option<DeliveryDiagnostic>>);
+
 #[derive(Debug)]
 pub(crate) struct ReadAttemptClosed;
 impl std::fmt::Display for ReadAttemptClosed {
@@ -81,6 +85,7 @@ pub struct ReadAttemptContext {
     handler_started: Arc<AtomicBool>,
     native_retry_deadline: Option<Instant>,
     lifetime_guards: Arc<LifetimeGuards>,
+    delivery_diagnostics: Arc<DeliveryDiagnostics>,
     delivery_custody: Arc<DeliveryCustody>,
     delivery_factory: Option<ReadDeliveryGuardFactory>,
     source_custody: Arc<SourceCustody>,
@@ -112,6 +117,7 @@ impl ReadAttemptContext {
             handler_started: Arc::new(AtomicBool::new(false)),
             native_retry_deadline: None,
             lifetime_guards: Arc::new(LifetimeGuards::default()),
+            delivery_diagnostics: Arc::new(DeliveryDiagnostics::default()),
             delivery_custody: Arc::new(DeliveryCustody::default()),
             delivery_factory: None,
             source_custody: Arc::new(SourceCustody::default()),
@@ -148,6 +154,29 @@ impl ReadAttemptContext {
             ));
         }
         context
+    }
+
+    /// Retain at most one best-effort diagnostic until the transport flushes the
+    /// response. The action may only enqueue diagnostic work without waiting.
+    pub fn defer_delivery_diagnostic(&self, enqueue: impl FnOnce() + Send + 'static) {
+        if let Ok(mut pending) = self.delivery_diagnostics.0.try_lock()
+            && pending.is_none()
+        {
+            *pending = Some(Box::new(enqueue));
+        }
+    }
+
+    /// Called by the transport after the complete response flush succeeds.
+    pub fn complete_delivery(&self) {
+        let pending = self
+            .delivery_diagnostics
+            .0
+            .try_lock()
+            .ok()
+            .and_then(|mut pending| pending.take());
+        if let Some(enqueue) = pending {
+            enqueue();
+        }
     }
 
     pub fn with_member_capture(mut self, capture: Arc<MemberReadCapture>) -> Self {
