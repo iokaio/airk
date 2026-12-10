@@ -5780,43 +5780,13 @@
       ],
       "type": "string"
     },
-    "WorkbenchScoringBackend": {
-      "enum": [
-        "cpu",
-        "cuda",
-        "d3d12",
-        "vulkan",
-        "metal"
-      ],
-      "type": "string"
-    },
-    "WorkbenchScoringRouteStatus": {
-      "additionalProperties": false,
-      "properties": {
-        "availability": {
-          "$ref": "#/$defs/WorkbenchScoringAvailability"
-        },
-        "backend": {
-          "$ref": "#/$defs/WorkbenchScoringBackend"
-        },
-        "vendor": {
-          "$ref": "#/$defs/WorkbenchScoringVendor"
-        }
-      },
-      "required": [
-        "vendor",
-        "backend",
-        "availability"
-      ],
-      "type": "object"
-    },
     "WorkbenchScoringStatus": {
       "additionalProperties": false,
       "properties": {
-        "active_route": {
+        "availability": {
           "anyOf": [
             {
-              "$ref": "#/$defs/WorkbenchScoringRouteStatus"
+              "$ref": "#/$defs/WorkbenchScoringAvailability"
             },
             {
               "type": "null"
@@ -5871,7 +5841,7 @@
         "model_revision",
         "catalog_sha256",
         "verification",
-        "active_route",
+        "availability",
         "ordinary_retrieval"
       ],
       "type": "object"
@@ -5882,16 +5852,6 @@
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
         "x86_64-apple-darwin"
-      ],
-      "type": "string"
-    },
-    "WorkbenchScoringVendor": {
-      "enum": [
-        "nvidia",
-        "radeon",
-        "intel",
-        "apple",
-        "other"
       ],
       "type": "string"
     },

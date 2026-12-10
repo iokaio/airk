@@ -269,7 +269,7 @@ export type ErrorLine = {
     retryable: boolean;
 };
 
-export type EventTopic = "status" | "jobs" | "assistance";
+export type EventTopic = "status" | "jobs";
 
 export type EvidenceDraft = {
     edit: EvidenceEdit;
@@ -684,10 +684,6 @@ export type SessionEvent = {
     job: unknown;
     kind: "job";
 } | {
-    cursor: SessionCursor;
-    draft: unknown;
-    kind: "assistance_draft";
-} | {
     kind: "resync";
     reason: ResyncReason;
 } | {
@@ -762,15 +758,6 @@ export type SessionMethod = {
 } | {
     scope_release: {
     };
-} | {
-    assistance_ack: {
-        through: number;
-    };
-} | {
-    handoff_publish: {
-        handoff: unknown;
-        ttl_ms: number;
-    };
 };
 
 export type SessionOutcome = {
@@ -812,12 +799,6 @@ export type SessionOutcome = {
     status: "scope";
 } | {
     status: "scope_released";
-} | {
-    status: "acknowledged";
-} | {
-    expires_at_ms: number;
-    handoff_id: string;
-    status: "handoff";
 } | {
     code: string;
     retryable: boolean;

@@ -1525,16 +1525,8 @@ export type WorkbenchReplayStart = "retained" | "current";
 
 export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "verified";
 
-export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
-
-export type WorkbenchScoringRouteStatus = {
-    availability: WorkbenchScoringAvailability;
-    backend: WorkbenchScoringBackend;
-    vendor: WorkbenchScoringVendor;
-};
-
 export type WorkbenchScoringStatus = {
-    active_route: WorkbenchScoringRouteStatus | null;
+    availability: WorkbenchScoringAvailability | null;
     catalog_sha256: string;
     configuration_revision: string;
     model: string;
@@ -1548,8 +1540,6 @@ export type WorkbenchScoringStatus = {
 };
 
 export type WorkbenchScoringTarget = "x86_64-pc-windows-msvc" | "x86_64-unknown-linux-gnu" | "aarch64-apple-darwin" | "x86_64-apple-darwin";
-
-export type WorkbenchScoringVendor = "nvidia" | "radeon" | "intel" | "apple" | "other";
 
 export type WorkbenchScoringVerification = "unchecked" | "verified" | "missing" | "integrity_failed";
 
