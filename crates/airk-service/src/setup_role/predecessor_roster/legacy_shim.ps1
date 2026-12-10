@@ -1,6 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Restrict module autoload in this short-lived verifier to the native PowerShell installation.
 $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+function Test-AirkLegacyShimOwner {
+    param(
+        [Security.Principal.SecurityIdentifier]$FileOwner,
+        [Security.Principal.SecurityIdentifier]$TokenUser,
+        [Security.Principal.SecurityIdentifier]$TokenDefaultOwner
+    )
+    # Elevated tokens can assign the built-in Administrators group as the default owner.
+    return $FileOwner -eq $TokenUser -or
+        ($null -ne $TokenDefaultOwner -and $FileOwner -eq $TokenDefaultOwner -and
+            $TokenDefaultOwner.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid))
+}
+
 # Called only with the extension's storage directory, from native discovery or VS Code.
 function Remove-AirkLegacyShim {
     param(
@@ -61,9 +73,15 @@ public static class AirkLegacyShimFile {
     public static bool OnlyDefaultStream(SafeFileHandle file) {
         byte[] info = new byte[1024];
         // FILE_STREAM_INFO starts with next-offset, name-byte-length, size and allocation size.
-        return GetFileInformationByHandleEx(file, 7, info, (uint)info.Length) &&
-            BitConverter.ToInt32(info, 0) == 0 && BitConverter.ToInt32(info, 4) == 14 &&
-            System.Text.Encoding.Unicode.GetString(info, 24, 14) == "::$DATA";
+        return GetFileInformationByHandleEx(file, 7, info, (uint)info.Length) && IsOnlyDefaultStream(info);
+    }
+
+    static bool IsOnlyDefaultStream(byte[] info) {
+        if (BitConverter.ToInt32(info, 0) != 0) return false;
+        // A single unnamed stream can have an empty name or the explicit NTFS name.
+        int nameLength = BitConverter.ToInt32(info, 4);
+        return nameLength == 0 || (nameLength == 14 &&
+            System.Text.Encoding.Unicode.GetString(info, 24, 14) == "::$DATA");
     }
     public static void Remove(SafeFileHandle file) {
         byte remove = 1; // FILE_DISPOSITION_INFO.DeleteFile
@@ -89,7 +107,13 @@ public static class AirkLegacyShimFile {
         $exclusiveBin = @([IO.Directory]::EnumerateFileSystemEntries($bin) | Select-Object -First 2).Count -eq 1
         $stream = [IO.FileStream]::new($pin, [IO.FileAccess]::Read)
         $pins.Push($stream)
-        if ($stream.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]) -ne [Security.Principal.WindowsIdentity]::GetCurrent().User) { return $false }
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        try {
+            $fileOwner = $stream.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier])
+            if (!(Test-AirkLegacyShimOwner $fileOwner $identity.User $identity.Owner)) { return $false }
+        } finally {
+            $identity.Dispose()
+        }
         $reader = [IO.BinaryReader]::new($stream)
         $pins.Push($reader)
         $actual = [Convert]::ToBase64String($reader.ReadBytes(8193))

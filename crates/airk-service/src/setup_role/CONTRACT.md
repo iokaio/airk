@@ -831,10 +831,14 @@ or edit shell profiles. Shell aliases/functions may still shadow executables.
 On successful Inno and copy-only setup, inspect the default Code, Code - Insiders
 and VSCodium user and named-profile storage locations. Retire only a regular,
 single-linked `iokaio.airk/service-cli/bin/airk.cmd` whose exact UTF-8 command
-bytes invoke the historical stable or preview AIRK launcher. Preserve redirected
-paths, extra streams and modified files. If the directory also contains another
-command, retain its PATH entry. Otherwise remove exact matching user PATH entries
-while preserving their registry value kind and all other entries. Copy-only setup adds no PATH registration.
+bytes invoke the historical stable or preview AIRK launcher. The pinned file must
+be owned by the current user or by the built-in Administrators group when the
+current token uses that group as its default owner. The file must have a single
+unnamed data stream. Preserve redirected paths, extra streams and modified files.
+If the directory also contains another command, retain its PATH entry. Otherwise
+remove exact matching user PATH entries while preserving their registry value kind
+and all other entries. Copy-only setup adds no PATH registration. The VS Code
+extension uses the same checks in its own storage.
 
 ### Windows PATH entries blocked by the OS (1 December 2026)
 

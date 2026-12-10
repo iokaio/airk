@@ -39,21 +39,37 @@ class LegacyShimTests(unittest.TestCase):
         target = target or self.local / "AIRK/launcher/airk-launcher.exe"
         return f'@echo off\r\n"{target}" %*\r\nexit /b %errorlevel%\r\n'.encode()
 
-    def cleanup_shim(self, *, extension=False):
+    def cleanup_shim(self, *, extension=False, observed_owners=None):
         mode = ("Remove-AirkLegacyShim -Storage $env:AIRK_STORAGE" if extension
                 else "Invoke-AirkLegacyShimSetup -RoamingData $env:AIRK_SHIM_TEST_BASE")
-        code = (
-            "$ErrorActionPreference='Stop'; . $env:AIRK_SCRIPT; "
-            "$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:AIRK_TEST_KEY,$true); "
+        setup = ""
+        extra_env = {}
+        if observed_owners:
+            extra_env["AIRK_TEST_FILE_OWNER"], extra_env["AIRK_TEST_TOKEN_OWNER"] = observed_owners
+            # Substitute SID observations without changing the actual token or fixture ACL.
+            setup = """
+$ownerPolicy = ${function:Test-AirkLegacyShimOwner}
+function Test-AirkLegacyShimOwner($FileOwner, $TokenUser, $TokenDefaultOwner) {
+    & $ownerPolicy ([Security.Principal.SecurityIdentifier]::new($env:AIRK_TEST_FILE_OWNER)) `
+        $TokenUser ([Security.Principal.SecurityIdentifier]::new($env:AIRK_TEST_TOKEN_OWNER))
+}
+"""
+        self.run_powershell(
+            setup + "$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:AIRK_TEST_KEY,$true); "
             "if ($null -eq $k) { throw 'missing fixture registry key' }; try { "
-            + mode + " -LocalData $env:AIRK_LOCAL -EnvironmentKey $k } finally { $k.Dispose() }"
+            + mode + " -LocalData $env:AIRK_LOCAL -EnvironmentKey $k } finally { $k.Dispose() }",
+            **extra_env,
         )
+
+    def run_powershell(self, code, **extra_env):
+        code = "$ErrorActionPreference='Stop'; . $env:AIRK_SCRIPT; " + code
         result = subprocess.run(
             [str(self.ps), "-NoProfile", "-NonInteractive", "-EncodedCommand",
              base64.b64encode(code.encode("utf-16le")).decode()],
             capture_output=True, timeout=30, text=True, cwd=self.root,
             env={**os.environ, "AIRK_SCRIPT": str(SCRIPT), "AIRK_SHIM_TEST_BASE": str(self.roaming),
-                 "AIRK_LOCAL": str(self.local), "AIRK_TEST_KEY": self.reg_path, "AIRK_STORAGE": str(self.storage)},
+                 "AIRK_LOCAL": str(self.local), "AIRK_TEST_KEY": self.reg_path, "AIRK_STORAGE": str(self.storage),
+                 **extra_env},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -75,6 +91,53 @@ class LegacyShimTests(unittest.TestCase):
         self.assertEqual(self.resolution(), self.installed / "airk.exe")
         self.assertEqual(winreg.QueryValueEx(self.key, "Path"), (f"{self.installed};;%OTHER%", winreg.REG_EXPAND_SZ))
         self.cleanup_shim()
+
+    def test_administrator_default_owner_requires_the_exact_marker_in_setup_and_extension(self):
+        import winreg
+
+        administrators = "S-1-5-32-544"
+        other_group = "S-1-5-32-545"
+        for extension in (False, True):
+            with self.subTest(extension=extension):
+                for owners, marker in (
+                    ((administrators, administrators), self.marker() + b"rem modified"),
+                    ((other_group, administrators), self.marker()),
+                    ((other_group, other_group), self.marker()),
+                    ((administrators, other_group), self.marker()),
+                ):
+                    self.wrapper.write_bytes(marker)
+                    self.cleanup_shim(extension=extension, observed_owners=owners)
+                    self.assertEqual(self.wrapper.read_bytes(), marker)
+                    self.assertEqual(winreg.QueryValueEx(self.key, "Path"), (self.before, winreg.REG_EXPAND_SZ))
+
+                self.wrapper.write_bytes(self.marker())
+                self.cleanup_shim(extension=extension, observed_owners=(administrators, administrators))
+                self.assertFalse(self.wrapper.exists())
+                self.assertEqual(winreg.QueryValueEx(self.key, "Path"), (f"{self.installed};;%OTHER%", winreg.REG_EXPAND_SZ))
+                winreg.SetValueEx(self.key, "Path", 0, winreg.REG_EXPAND_SZ, self.before)
+
+    def test_stream_record_accepts_both_default_names_and_rejects_extra_streams(self):
+        # An unrecognized wrapper loads the native verifier without retiring a file.
+        self.wrapper.write_bytes(b"unrecognized wrapper")
+        self.run_powershell("""
+$null = Remove-AirkLegacyShim -Storage $env:AIRK_STORAGE -LocalData $env:AIRK_LOCAL
+$policy = [AirkLegacyShimFile].GetMethod('IsOnlyDefaultStream', [Reflection.BindingFlags]'Static, NonPublic')
+function Assert-StreamRecord($name, $next, $expected) {
+    $bytes = [Text.Encoding]::Unicode.GetBytes($name)
+    $record = [byte[]]::new(64)
+    [BitConverter]::GetBytes([int]$next).CopyTo($record, 0)
+    [BitConverter]::GetBytes([int]$bytes.Length).CopyTo($record, 4)
+    $bytes.CopyTo($record, 24)
+    if ($policy.Invoke($null, @(,$record)) -ne $expected) {
+        throw "Unexpected result for stream name '$name' and next offset $next"
+    }
+}
+Assert-StreamRecord '::$DATA' 0 $true
+Assert-StreamRecord '' 0 $true
+Assert-StreamRecord ':foreign:$DATA' 0 $false
+Assert-StreamRecord '::$DATA' 40 $false
+Assert-StreamRecord '' 24 $false
+""")
 
     def test_empty_modified_and_foreign_target_wrappers_are_preserved(self):
         import winreg
