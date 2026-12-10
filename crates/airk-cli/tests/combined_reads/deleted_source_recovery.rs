@@ -1306,6 +1306,16 @@ async fn union_loss_observations(
                 a["outcome"] == "failed" && a["is_error"] == true,
                 "missing-storage A was omitted, unqueried or invented as complete: {value}"
             );
+            assert_eq!(
+                a_body["error"],
+                json!({
+                    "code": "worker_start_exhausted",
+                    "message": "Review the project worker startup log, then use Restart project to retry.",
+                    "query_submitted": false,
+                    "retryable": false,
+                }),
+                "the preconditioned missing-storage circuit must refuse before submission"
+            );
             ensure!(
                 value["partial"] == true,
                 "missing A failure not disclosed: {value}"
@@ -1375,6 +1385,18 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
         drop(mcp);
         stop_deletion_service(&f, &mut service).await?;
         delete_owned_source_parent(&f, true)?;
+        // Reads through separate transports can advance the missing backing's
+        // start circuit between observations. Compare full replies with both
+        // transports observing the same durable terminal state. The dedicated
+        // missing-storage case still exercises live failed startup accounting.
+        let backing = f.registrations[2].binding.to_string();
+        let engine = airk_cli::runtime_pair::engine_identity_at(&f.candidate)?;
+        let mut registry = ServiceRegistry::open_saved(&f.control)?;
+        assert_eq!(registry.recovery_budget(&backing, engine)?.failures, 0);
+        for attempt in 1..=3 {
+            let budget = registry.recovery_failed(&backing, engine, attempt)?;
+            assert_eq!(budget.failures, attempt as u32);
+        }
     } else {
         delete_owned_source_parent(&f, false)?;
         union_loss_observations(&f, &mut mcp, &expected_b, false, 210).await?;
