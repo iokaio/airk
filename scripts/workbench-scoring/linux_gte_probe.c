@@ -73,13 +73,9 @@ static void read_scores(OrtValue *output, int64_t pairs, int print) {
     require(shape[0] == pairs && shape[1] == 1, "logits shape differs");
     check(ort->GetTensorElementType(info, &type));
     check(ort->GetTensorMutableData(output, &values));
-    require(type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-                type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16,
-            "logits dtype differs");
+    require(type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "logits dtype differs");
     for (int64_t i = 0; i < pairs; ++i) {
-        float score = type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
-                          ? ((const float *)values)[i]
-                          : (float)((const _Float16 *)values)[i];
+        float score = ((const float *)values)[i];
         require(isfinite(score), "non-finite logit");
         if (print) {
             printf(" %.9g", score);

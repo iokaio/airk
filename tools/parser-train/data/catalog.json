@@ -1,7 +1,7 @@
 {
   "attribution": {
     "path": "tools/parser-train/data/licenses/attribution.json",
-    "sha256": "9b39e9e68e318b596ed702f77c893340016494f7ef6cc6cd20c001dbb0c0e4d3"
+    "sha256": "61e441c5939d96dca8f214240ad8e9a61d4e84b244c1a8d65d3f05f3ad275afe"
   },
   "compression": {
     "embedded_filename": "",
@@ -1587,9 +1587,9 @@
       "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     },
     {
-      "bytes": 13164,
+      "bytes": 12600,
       "path": "tools/parser-train/data/licenses/attribution.json",
-      "sha256": "9b39e9e68e318b596ed702f77c893340016494f7ef6cc6cd20c001dbb0c0e4d3"
+      "sha256": "61e441c5939d96dca8f214240ad8e9a61d4e84b244c1a8d65d3f05f3ad275afe"
     },
     {
       "bytes": 19467,
@@ -1608,14 +1608,6 @@
       "bytes": 1063,
       "path": "tools/parser-train/data/licenses/online-codesearchnet-queries-106e827405c9-LICENSE.txt",
       "sha256": "5ba1fd8a344040f2698ed3234aeb8f4b3e85211aa54a37048021f3eb0043be22"
-    },
-    {
-      "bytes": 7348,
-      "encoding": "gzip",
-      "path": "tools/parser-train/data/licenses/online-codesearchnet-queries-106e827405c9-README-md.txt.gz",
-      "raw_bytes": 20988,
-      "raw_sha256": "1d4794ab520121b37c903bfa890a7c73ad2387a2f6b57a96372f74882faca5c6",
-      "sha256": "cda0f20d536b744ef740a603401a63f886fd518afb3fb04cc90798ca1b511c30"
     },
     {
       "bytes": 1092,
@@ -1727,9 +1719,9 @@
       "sha256": "8ce306e1d8a9ffbba89e146ec78e917c2f9fdc712026fa7eb84faba65b425e21"
     },
     {
-      "bytes": 39697,
+      "bytes": 39958,
       "path": "tools/parser-train/export_datasets.py",
-      "sha256": "3d8605f673351cf20aec439e9db604d7274e22afc8f59aeee3bcb3ffb6d81431"
+      "sha256": "a5d046ae1a2c6873dfdd28946fc8b23ec791acc4f7f3727bb987fab487b1946b"
     },
     {
       "bytes": 5683,

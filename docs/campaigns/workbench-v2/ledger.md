@@ -232,21 +232,11 @@ WB-2-CODEX (wb-codexfix ctx_db9c0debd984): the Codex 0.171.0 app-server hang was
 
 User direction, 2 December 2026: Workbench always uses each agent CLI's logged-in profile; the person signs in through the CLI first (decision 22).
 
-Decision 23 (user): scoring targets are CUDA on Windows and Linux and WebGPU elsewhere, each separately qualified, with plain search as the fallback. Antigravity approved the scoring contract (WB-REV-SCORING-2, ctx_5c9bc8d6c8b6) for its owner-channel boundary, offline Sigstore v0.3 proof against the pinned trust root and workflow identity, running-image binding, stale-proof refusal and 12-input checkpoint; wb-scoring is revising its target matrix for decision 23. Codex review approved the installer clean-break and rename plans (WB-REV-INSTALL-2, ctx_b40e4664f778).
-
-AMD Radeon support is built through the WebGPU profile but marked unverified in the product and release record until qualified; no Radeon hardware is available locally. After every other target is verified, a prepared, scripted test will provision an hourly-rented Azure VM with an AMD Radeon PRO V620 GPU (NGads V620 series), run the Radeon qualification, and shut the VM down to minimize cost; that run needs its own spending authorization when scheduled. Radeon uses only the WebGPU profile; the Azure Radeon test qualifies that WebGPU profile. WinML (DirectML) and ROCm native paths are not built or attempted.
-
 Decision 20 and 21 trust steps 1 to 4 accepted (wb-native ctx_04091c0186f7): Host and Origin admission on every served route, fail-closed same-account peer check with retained Windows process proof, project-space routes, explicit non-owner Admin web caller with titles-only reads and one-record workbench.record.details, policy settings refused on the web route at dispatch and effect boundary; legacy sign-in unchanged pending step 6. 146 tests including real Windows loopback. Grok WB-REV-TRUST and WB-REV-TRUST-21 APPROVE on the design, WB-REV-TRUST-CODE APPROVE (ctx_df78cd667247). Step 5 (browser preview through the host) follows INT-10.
 
 Settings refusal at the browser boundary returns 409 settings_owner_required with a CLI or VS Code hint (coordinator decision resolving the INT-11 and INT-12 conflict).
 
 rustfmt applied to two files during integration.
-
-Scoring contract adopted (wb-scoring ctx_2427873e6d9b and follow-ups): service-owned Qwen3-Reranker-4B scoring with owner-channel-only settings, acquisition and cache management (decisions 20 and 21); a pinned Sigstore bundle v0.3 proof verified offline against the pinned trust root and release workflow identity; kernel-backed running-image binding; per-target package proof; separate CUDA W8/FP16 profiles for Windows and Linux x64 and native ONNX Runtime and Dawn WebGPU W4/FP16 profiles elsewhere (decision 23), the WebGPU profile qualified only after its own frozen-suite quality run and a head-to-head comparison against CUDA W8/FP16 within a frozen degradation ceiling; Radeon through WebGPU only and unverified until the deferred, separately authorized Azure NGads V620 run; WinML, DirectML and ROCm never built or admitted; plain search as the fallback. Antigravity WB-REV-SCORING REVISE, -2 APPROVE, -3 REVISE; the two -3 amendments were confirmed by the coordinator. Numeric limits must be frozen before results are collected.
-
-User direction, 2 December 2026: WebGPU 4-bit results below the CUDA comparison do not block the release; the measured gap is recorded and shown, and native per-platform solutions follow in a later release. The profile still must not make search or context worse than plain search to be offered.
-
-User note, 2 December 2026: WebGPU can be tested on this Windows machine (RTX A6000), which serves as the D3D12 WebGPU qualification host and runs the W4 quality and CUDA comparison runs through a test-only forced profile selection; production selection on NVIDIA stays CUDA.
 
 Terminal owner accepted (wb-host ctx_275ac565608f): terminal_console on workbench-lifecycle/1, accepted only for a retained same-user pipe-server launcher sharing the host's interactive console in a nonzero Windows session, same 30-second lease and one-use claim checks, status-only claim replies; Copilot allow_all off and mai-code-2 rechecked after every mode change; a refused Prepare drops the prior preview; non-Windows refuses. 37 focused tests, no paid calls. Grok WB-REV-TERMINAL APPROVE (ctx_aeee9ed7eb6b).
 
@@ -267,8 +257,6 @@ INT-22 validation: the full Explorer bundle check reproduced the existing embedd
 Hooks Step B partial accepted (wb-hooks ctx_e8ddaaabf927): Codex context-limit helper removal; default-off gates for the session map, covering tests and related locations in canonical MCP, CLI and I2 dispatch with Help regenerated; retirement document updates with three shared Arbiter paths handed to wb-scoring and the historical private_4b_actor_host pinned. Source deletions remain pending verified static ONNX Runtime, the FP16 MiniLM profile and wb-host's bound hook appends. Codex WB-REV-HOOKS-B and -2 (ctx_7177db2085f0).
 
 Change reports and v2 transfer accepted (wb-records ctx_56ea611dc670): change report class with link kinds and provenance; origin-scoped selected-class export and bounded import refusing predecessor stores, unknown versions and altered bytes, retrying exact bytes without duplicates, labelling imported witnesses unverified and omitting conversation text from outline export; owner operations on I1 and the CLI; one VS Code owner command; a browser Records tab with one explicit full-text snapshot per record. 28 native and 4 browser tests. Grok WB-REV-RECORDS-CODE APPROVE (ctx_ed32ed174c98). Installed-pair and non-Windows qualification pending. Boundary-check findings matched the integration parent exactly.
-
-Scoring foundation accepted (wb-scoring ctx_59baf0b65f00): model-free profile catalog and proof validation, owner-only scoring settings and acquisition on private I1 refused on web, MCP and I2, adapter probe without model loading, NVIDIA routed only to CUDA, test-only forced profile, unverified Radeon, plain-search fallback, predecessor and unqualified package refusals. Antigravity WB-REV-SCORING-CODE APPROVE (ctx_63b6c2248a33). Pending: real adapter and provider fit, offline signature and exact-image verification, acquisition and presentation, and the legacy Focus and Context retirement (needs static ONNX Runtime; wb-build verifying the retained inputs). Integration applied rustfmt to crates/airk-service/src/service_runtime.rs only.
 
 Settings digest correction (wb-scoring ctx_fefc5d810f59) applies agent-assist contract rule A14: both scoring defaults appended to the digest input; 90 digest assertions updated from 46 independently reproduced vectors; Codex WB-REV-DIGEST APPROVE (ctx_2cde3d87f38b).
 
@@ -343,8 +331,6 @@ INT-47 recording issuer clients and INT-49 feedback Stop are held for one revise
 
 Decision 26, browser turn recording (user, 2 December 2026, Antigravity review ctx_a65f9e5186d1): record browser-started turns like VS Code and terminal turns. Bind the recording internally to the OS-attested user-started helper and retained live Admin selection, within the HTTP authority of decisions 24 and 25. Sub-agents stay off for browser turns. Implementation is assigned to wb-native and remains pending.
 
-Scoring follow-up accepted (wb-scoring, Antigravity APPROVE ctx_61a728a81faa). The owner CLI exposes scoring status and sends revision- and profile-bound acquisition commands through private I1. I2 refuses owner scoring commands and preserves ordinary searches for scoring, and the browser scoring route is read-only. The hook-only Focus ranking and receipt-identity corridor was removed with no remaining callers. Existing explicit Focus, Context and Answer paths retain their predecessor owners. Full-feature Clippy and 21 proof and owner tests passed with the verified static ORT and MiniLM inputs. All five private-service scoring and hook journeys and 37 packaging tests passed. The merged CLI reference, native and shared Help and sealed Admin assets were regenerated, and coverage checked 287 mappings with zero errors and five tracked gaps. Review hygiene follow-ups: stage and verify only the 12 pinned export inputs and reject substituted or unexpected files. Regenerate Help from the merged sources when Help changes land together, verified for this integration. Real scoring acquisition and Windows CUDA W8 and D3D12 WebGPU W4 qualification remain pending the exact exports, provider builds and a signed candidate.
-
 User request, 2 December 2026 (msg_9a59d04924f1): after all UI surfaces are integrated and before Phase 5 builds the installer candidate for manual testing, a Codex gpt-6.2-astra seat will review browser Workbench and Admin, VS Code Workbench and management, and terminal chat against the Workbench mocks and design recommendations v2. It will commit a feature, control, layout and state inventory with source references and screenshots, then have the visual fixes reviewed under decision 18 parity and the recorded design decisions.
 
 Browser feedback accepted (wb-browser, Grok APPROVE ctx_d379320d6542, coordinator wire-shape approval for workbench.feedback recorded in msg_2546d9f42a09). The project-scoped HTTP operation supports form, prepare, request_review and status against the retained helper generation. The helper console shows the exact public preview, checks its foreground ownership, and requires a fresh typed challenge and F8. Duplicate confirmation stays inside the console and uses the existing owner-private digest record. The tracker remains pinned and every delivery test used fake gh. I2, I3, semantic cases, Help and the Admin bundle were regenerated and checked. All 30 native tests passed. The full Admin suite passed 338 tests with 2 skips. The shared UI suite had 221 passes. The Plus-menu test fails identically on the signed base 815697786 because its expected list omits Agent facts…. Owner: shared UI. The packaged foreground-console journey remains pending for Phase 5.
@@ -357,9 +343,6 @@ Browser turn recording accepted under Decision 26 (wb-native, Grok APPROVE ctx_f
 
 Scoring signing authorized (user, 2 December 2026): the user authorized pushing to GitHub and running the release workflow that signs the scoring qualification package so the manual-test installer includes signed scoring. Preparation: wb-build WB-5-SCORING-SIGN; the coordinator runs the push after confirming the exact ref. No release, Marketplace or package publication is authorized.
 
-wb-build WB-5-SCORING-BUILD built both pinned Windows ONNX Runtime providers (CUDA SM 86 and Dawn D3D12), exported the Qwen CUDA W8/FP16 and WebGPU W4/FP16 profiles, and passed both unsigned service-only smoke tests on the RTX A6000. Evidence: temp/wb5-scoring-build/REPORT.md in wb-build. Antigravity review is pending.
-
-Windows scoring build tools accepted (INT-54, wb-build WB-5-SCORING-BUILD, Antigravity APPROVE ctx_993ad59da747). The committed sources include the maintained provider and export tooling, pinned lockfiles and frozen smoke fixtures, and the ignored, opt-in Windows service smoke selector. Cargo regenerated the reviewed lockfile additions on top of the current branch. All four exporter tests and scoped Clippy with workbench-scoring-smoke passed. Git status and the ignore check verified the staged roster contained only the 23 reviewed paths. The provider build and unsigned smoke evidence remains in wb-build temp/wb5-scoring-build/REPORT.md. Follow-ups from review: automate the post-configure Dawn archive SHA-256, DEPS digest and 19 dependency commit checks in provision_windows.py. For an intentional re-export, update smoke-profile-inputs.json with the new expected digests alongside independent output verification. Signed installed-image qualification is pending. rustfmt applied to crates/airk-service/src/service_runtime/workbench_scoring/mod.rs. The smoke module uses a standalone test attribute plus the same Windows, architecture and feature conditions, so the repository scanner recognizes the test-only scope after formatting.
 
 Workbench surface closure accepted (INT-55, wb-cli WB-4-SURFACE-CLOSURE, Antigravity APPROVE ctx_5f5c71c8b8ae). The direct owner CLI project command returns the authenticated browser project description and typed refusals. The full-draft preview preserves the Core packet, edits, history, skill and omissions without acquiring Send authority. The one-shot picker discloses that child control is unavailable. The live loopback fixture checks exact CLI, I2, browser and MCP reads, the five advertised MCP tools and their native aliases, and scoped record disclosure. Fifteen CLI tests and eight combined-read tests passed, covering both reviewed read selections. CLI catalog and reference, native and shared Help, and the Admin bundle were regenerated and checked. Help coverage has 293 mappings, zero errors and five tracked gaps. Review follow-ups: assess a separate project-description read deadline if the shared two-second deadline truncates large or slow catalogs. Preserve every field if a compact human output is added alongside the current pretty JSON. Phase 4 remains open for interactive CLI draft and skill controls, source-open witnesses, exact subset export, and per-action installed and mutation qualification.
 
@@ -371,19 +354,13 @@ Decision 28, signed scoring in the manual-test installer (user, 2 December 2026)
 
 Combined Answer parity baseline cleared (INT-57, wb-scoring, coordinator self-review msg_2a11341a821d). The comparator normalizes only typed gathering stage elapsed_ms after Core validation. The regression varies elapsed time and independently changes a passage count to prove that the count is still compared. The live journey compares complete CLI and native-pipe replies for both combined reads. Its public MCP leg checks the airk_answer UNKNOWN_TOOL refusal under decision 8 instead of calling the removed gather_context name. Both the live combined Answer journey and the timing regression passed, closing the accepted INT-56 baseline failure. rustfmt applied to crates/airk-cli/tests/common/parity/context.rs.
 
-Decision 29, scoring qualification runner (user, 2 December 2026). The user's RTX A6000 PC runs the staging GPU qualification in an ephemeral self-hosted runner restricted to github-release.yml@refs/heads/staging. The user starts it interactively under their own account and removes it after use. Public forks and pull request jobs cannot reach it. wb-build owns this step.
-
 Installer clean break accepted (INT-58, wb-install WB-4-CLEAN-BREAK, Grok REVISE ctx_2fffe455e991 and APPROVE ctx_e06d999355b1). Fresh setup requires predecessor removal to settle and starts with empty catalog Genesis. The first index requires explicit review. Editor sessions, saved scope and local history use the verified installation identity even when binary paths and bytes match. The hardened installer fixture uses a verified private desktop and a kill-on-close job. All eight isolation cases passed, including the missing-desktop and missing-kill-on-close negative controls. All eight native cases and 131 packaging and installer-source tests passed. The editor selection ran through the same private-desktop job runner with 90 passes and 2 skips. Follow-ups remain with wb-install. Add JOB_OBJECT_UILIMIT restrictions to the fixture job and replace path-based remove_dir_all after the Windows purge root pin with handle-relative deletion. The signed installed-pair qualification journey is pending.
 
 Management parity foundation accepted (INT-59, wb-help, Antigravity APPROVE ctx_7ee7ef5c433b). The reviewed audit tracks 84 surfaces across 14 dependency-ordered packets. Rows 61 (live recovery), 94 and 114 (native browser launch and installed editor command), 166 (clipboard and save interaction), and 244 (window owner-watch loss and installed editor delivery) retain separate qualification requirements alongside those packets. Explorer retirement remains open. CLI and I2 preserve paired browser custody and native usage responses. Browser and VS Code management retain native observations, retry state and complete or selected JSON and Markdown exports. The VS Code merge also retains scoring action receipts in the in-memory management journal and refreshes scoring authority from the native status read. Both reviewed embedded-inference Windows loopback journeys passed with verified static ORT and MiniLM. Five CLI/I2 semantic checks, one I3 check, 71 Admin tests and 32 focused VS Code tests passed. Native semantic fixtures and the sealed Admin bundle were regenerated and verified. The audit's Markdown hard breaks use equivalent backslash syntax.
 
-30 · Shared-memory GPUs. 2 December 2026, user. Windows GPUs that share system memory (unified memory) are supported for Qwen scoring through the WebGPU profile, with a memory fit against the shared budget and a safety margin and plain-search fallback when it does not fit. Marked unverified until qualified on such hardware. Owner: wb-scoring.
-
 Management runtime parity accepted (INT-60, wb-trust WB-MGMT-RUNTIME, Grok APPROVE ctx_48ba26d237b7). Windows evidence covers rows 129, 240, 241, 242, 243 and 246: explicit and default MCP detail against native and framed editor responses, resident election and restart, setup resume custody, the distributed PDF worker and original page citations, finite one-shot and silent hook operations, and exact tool-shell bytes. Eleven live runtime and five owner tests passed with the verified static ORT and MiniLM in build children. The existing authenticated Admin Answer comparison reproduced the same assertion on the signed baseline, which contained every non-timing candidate difference. The base-only record-use cause mismatch came from ordering by different record digests. All four responses retained the same uses when bound to the original record slots. The original equality assertion is unchanged. Raw evidence and the order comparison are at temp/INT-60/answer-comparison.json and temp/INT-60/answer-record-use-order.json. It predates INT-51 (641ae6875) and wb-scoring owns the fix. The shared UI Plus-menu assertion still omits Agent facts; its failure text is identical on the signed base. Admin passed 264 tests. The VS Code diagnostics on this historical baseline were closed by INT-70. Prior evidence remains in temp/INT-60/editor-baseline-comparison.json.test.ts and workbenchFormDraftHost.test.ts. Both runs stalled after the matching timeout. Only the owning test child was stopped in each run, and the other selected cases reported normally. Both logs and the exact failing names are in temp/INT-60/editor-baseline-comparison.json; the affected owners are the VS Code Workbench client lifetime and draft host. Admin assets were rebuilt and verified with no tracked change. The earlier hardened setup fixture and the new native tests cover disposable Windows state. Signed installed journeys and macOS and Linux qualification remain open.
 
 31 · Interactive console. 3 December 2026, user. airk workbench with no subcommand opens the interactive terminal console (explicit form --console); airk workbench --web opens the browser Workbench; the console replaces airk workbench chat; one-shot airk workbench subcommands remain. The console uses the existing host, adapters and records with explicit human Send and permissions under the decision 2 rule, and ships before the manual-test installer. Plan: docs/campaigns/workbench-v2/design/alt-airk.md. Owner: wb-cli.
-
-GitHub staging setup (coordinator, 3 December 2026, under decisions 27 and 29, user-granted admin:org gh scope): created repository rulesets 28636932 (AIRK staging admin access: creation and update, repository-admin bypass) and 28636936 (AIRK staging integrity: deletion, non_fast_forward, required_linear_history, no bypass) for refs/heads/staging, verified by readback including effective rules; added deployment branch policy 69312337 (staging, branch) to the native-signing environment beside main 63071296, with the environment policy and protection rules unchanged on readback. The A6000 runner group creation was refused by GitHub (HTTP 400) because refs/heads/staging does not exist yet; nothing was created; it follows the first staging push. No code was pushed.
 
 Workbench console design accepted (INT-64, wb-cli; coordinator reviewed the images and options, and the user decided the opening commands). The maintained renderer and README accompany the seven reviewed 1360 × 820 mocks. CheckOnly rendering, image hashes, dimensions and local links passed. The reviewed detail extends Decision 31 and reconciles the earlier CLI parity and binary-name decisions. Implementation and manual installer qualification remain pending.
 
@@ -393,21 +370,13 @@ Clean-break hardening accepted (INT-61, wb-install WB-4-CLEAN-BREAK follow-up, G
 
 Realistic Workbench terminal mocks accepted (INT-72, wb-help, coordinator full-size review). The nine reviewed PNGs show seven dark terminal states, a light outgoing preview and an 80-column narrow view. The maintained PowerShell renderer reproduced all nine files byte for byte on Windows. The design links the images and includes palette and rerendering instructions.
 
-33 · Scoring build runner. 3 December 2026, user. The staging signing workflow's Windows scoring build also runs on the user's RTX A6000 PC, as a second one-job self-hosted runner label (airk-wb5-a6000-build) in the same staging-only group as decision 29, started by the user, with the same restrictions and cleanup. Standard hosted Windows runners lack the disk (14 GB) for the dual-provider build. Windows code signing stays on GitHub-hosted runners. Owner: wb-build.
-
 34 · CLI output and names. 3 December 2026, user. With the one-tree cutover (decision 32): merged commands emit the full native tool envelope and --json becomes --output json (one clean break); airk settings show and airk settings project <view>; airk records show <class> <id>, with raw read and trace kept; project-wide index pause and resume and cross-index record listing refuse with a typed message asking for --index in the first release, with project-wide support tracked as follow-up. Coordinator, from the map review: --project means the catalog project ID only and --service-project keeps the registration binding. Review: Codex ctx_eabbdaa11b70. Owner: wb-install.
 
 Shared Workbench exports accepted (INT-62, wb-cli WB-MGMT-EXPORTS and surface follow-up, Grok REVISE ctx_6bd30b12575c then APPROVE ctx_f420ca3df191). One bounded Rust projector renders retained evidence, records and catalog pages as JSON or Markdown, preserving typed refusals, cursor chains, ordered row provenance and disclosed omissions. The browser feeds the reviewed INT-59 original page envelopes into the projector and retains the earlier loaded-page and filtered-row exports for legacy sessions. VS Code keeps management retry and formatted observation exports alongside native shared exports. Twelve complete and selected cases compared exact bytes across live browser HTTP, framed VS Code Invoke and CLI. The CLI edits the current draft through native revision checks, reads shipped release skills, binds citations to their dated source witness and gives project describe a five-second reply deadline. Three live journeys, 12 CLI, two Core, 264 Admin, and 50 focused VS Code tests passed. CLI reference and catalog, native and shared Help, I3, and sealed Admin assets were regenerated and verified. The validated overlay was preserved across the prioritized terminal mock commit and restored byte-identically on that disjoint parent. Installed and cross-platform qualification remains open.
 
-Scoring staging signing chain accepted (INT-63, wb-build, Antigravity APPROVE ctx_83dcb4c108bb and Grok APPROVE ctx_6a34ecf2176d). Decisions 27 and 29 bind the verifier to the protected staging workflow and exact hosted signing invocation. The bundle-only workflow retains the hosted Windows Authenticode signing job and funnels the admitted A6000 qualification job through same-attempt artifacts, a pre-job receipt and a 200 GiB D-volume floor. The local DCO gate, seven Python regressions, seven synthetic verifier tests, workflow and runbook checks passed. The operator runbook checked locally is the reviewed revision in wb-build temp/wb5-scoring-sign/PLAN.md (SHA-256 96F69082CDCA63E4431CE369A2F600F533679A4435D1BC5F88C853532FB5F687). Follow-ups cover the revision for decision 33's build runner label and group, success-gating the qualification job after signing, the reviewed production build and qualification entry points, and live organization runner-group readback. This local commit changed no GitHub settings or refs.
-
 Workbench export command roster corrected (INT-62 follow-up, test-only self-review). The full editor baseline at signed INT-63 exposed a stale independent expected roster after INT-62 added airk.workbench2.exportRecords. The expected list now includes the reviewed registered command. The focused Explorer parity suite passes, and this failure is excluded from the remaining Workbench history and draft fixture diagnostics.
 
 Management scope accepted (INT-65, wb-native, Codex REVISE ctx_7478edf43798 then APPROVE ctx_ebac7eb3e095). Rows 54, 80, 109 and 113 preserve the confirmed WindowScope, complete native and browser scope reads, exact live write-folder custody, actual owner-exit cleanup and ordered workspace defaults. Stored defaults are whole indexes and index sets. Subtree restrictions apply per window. Eleven native Windows cases passed with matched test-owned images, 266 Admin and 222 shared UI tests passed. The Plus-menu expectation now includes Agent facts and closes the earlier shared UI failure. The VS Code diagnostics on this historical baseline were closed by INT-70. The Admin bundle, CLI Help and I3 were regenerated and verified. The native test merge keeps the management runtime and the Windows scope fixture under one combined_reads module. Installed journeys, repeated helper teardown and installer qualification remain open.
-
-User decision 35 (3 December 2026): NVIDIA CUDA and cuDNN and Windows SDK (DXIL) libraries never go into GitHub Actions artifacts. Only AIRK's own service and client binaries are transferred to GitHub for Windows code signing; the vendor libraries stay on the A6000 PC and are added back locally by the qualification job and the installer build. Model weights are downloaded from AIRK's Hugging Face account as the primary source, with GitHub Releases as the backup. Developers who clone or fork the repository provide their own build tooling. Owners: wb-build (workflow and transfer), wb-scoring (acquisition sources).
-
-User decision 36 (3 December 2026): scoring ships unverified on macOS, Radeon (WebGPU) and shared-memory GPUs and is allowed to run there, working or not, as best effort; fuller testing on Mac and Radeon comes only after a full release. No macOS qualification lane or Mac runner is built now. Scoring on those targets runs labeled unverified; model files must still match the signed pinned digests from the approved sources. Supersedes the per-target refusal for unqualified profiles in the scoring contract. Owner: wb-scoring.
 
 Clarified 3 December 2026 (user): scoring is never disabled, hidden or put behind an extra opt-in because a target is unverified; unverified targets get the same defaults as verified ones and differ only by the unverified label. Fallback to plain search happens only for real failures (digest mismatch, model absent, memory fit, runtime error). The same applies on Windows: decision 28 is superseded, and the manual-test installer no longer waits for signed scoring; it ships with scoring enabled and labeled unverified on Windows too, and the signed staging run follows later.
 
@@ -421,8 +390,6 @@ Decision 39 · C: disk floor. 3 December 2026, coordinator under the user's over
 
 VS Code baseline repair accepted (INT-70, coordinator test-only review). INT-58's verified-installation history boundary invalidated the two old Workbench fixture setups. The fixtures now use an admitted installation and the once-unbounded test wait has a deadline. The full default npm VS Code run passed 1095 cases, with zero failures or cancellations and the two existing skips. This closes the known Workbench lifetime and draft fixture failures. From INT-70 onward, every VS Code failure blocks acceptance.
 
-Decision 40 · Scoring batch and priorities. 3 December 2026, coordinator under the user's overnight authorization. The A6000 resident run showed CUDA arena exhaustion at maximum batch (fixed by capping batch to the measured fit and chunking larger requests) and D3D12 WebGPU above its latency and memory limits at maximum batch (recorded as a noted gap under decisions 23 and 36; WebGPU still runs labeled unverified). Installer order: acquisition from Hugging Face with GitHub Release fallback, offer without signed proof, then scored-result presentation. Owner: wb-scoring.
-
 Workbench interactive console accepted (INT-78, wb-cli, Grok REVISE ctx_6451bdc958b6 and ctx_dc4ac67cae23, coordinator revision review). Decision 31 opens the console with airk workbench or --console, retains --web and removes the old chat command. It preserves human Send, permission choices, records, dated citation witnesses, exports and exact window scope through canonical operations. Foreground POSIX terminal support includes scoped reads and inert previews. The revised feedback process test exercises the typed non-TTY refusal, and the stopped-service and empty-catalog paths show the service start command. All 41 CLI and four native parity cases passed, and the full VS Code suite passed 1095 with zero failures. Windows and both cross-target Clippy scopes passed. Installed terminal qualification and POSIX live agent ownership remain pending, with WB-2-POSIX-HOST owned by wb-native.
 
 Management service accepted (INT-67, wb-records, Codex REVISE ctx_5994f319dd8f then APPROVE ctx_ec053c1e5775). The editor retains the original retry preparation and result across Refresh and navigation and refuses a replacement while its outcome is unresolved. Browser and editor both preserve native refusal and delay fields. The packager and update loader admit the two exact management modules. The live receipt regression and seven native storage cases passed. The rebuilt Admin suite passed 267 and focused VS Code passed 45. Row 57 remains open with wb-records for native project or job log scope and a positive native management retry delay. The separately signed I4 fixture from INT-68 provided the isolated test state and has no changes in this commit. The merged retry-history test now supplies the WindowScope subscription required by INT-65. The packaging suite reproduced the existing Workbench export allow-list error on the signed parent and no other errors, with INT-83 owning the fix.
@@ -433,8 +400,6 @@ Management AGENTS accepted (INT-69, wb-hooks, Grok APPROVE ctx_68ac7e7b0296). Th
 
 Disk cleanup, 3 December 2026 (coordinator): removed five verified, user-owned, unused disposable copies under wb-build (target/wb5/dual, two unsealed scoring runtimes, two dry-run node_modules), reclaiming 5,599,903,744 bytes on C:; C: free 849,458,032,640 bytes, above the 100 GiB floor.
 
-Decision 42 · Scoring host memory admission. 3 December 2026, coordinator under the user's overnight authorization. CUDA scoring host memory peaked at 11.73 GiB on the A6000. Fixed host-memory caps (6 GiB, 8 GiB gate) must not disable scoring (decision 36): host memory is reduced where cheap and admission checks currently available physical memory with a safety margin, falling back to plain search only when it does not fit; the measured peak is a noted gap. Owner: wb-scoring.
-
 Management Evidence accepted (INT-82, wb-trust, Antigravity REVISE ctx_25dc17010e51 then APPROVE ctx_e3d913e769f3). Browser and VS Code carry the cited source bounds and original publication through the retained WindowScope, and refuse stale or crossed-project reads. Decision 38 supplies the immediate scoped_read_unavailable refusal for partial corpus Status and Diagnostics on every transport. All 32 I4 cases were compared across owner I1, CLI, editor I2 and authenticated browser I3 on the diagnostic run. The first run expired before sending a native read and returned no full receipt. With backtraces enabled, the full comparison passed with the same scope, assertions and deadlines. The initial deadline failure did not recur and its cause remains unconfirmed. The 373 native unit cases and three UI suites passed (268 Admin, 1102 editor, 223 shared UI). Rebuilt Admin assets matched their sealed inventory. Adding only export.js reproduces a VSIX staging refusal for the new evidenceReads import. Evidence packaging requires exact allow-list entries for evidenceReads.js, evidencePanel.js and evidenceWebview.js before installer staging.
 
 Decision 43 · v1 import archives. 3 December 2026, coordinator under the user's overnight authorization, applying the no-backward-compatibility rule. An existing v1 imports.sqlite3 archive is not migrated: it is refused for writing with a typed reason and recreated as an empty v2 archive; the user re-imports from the original bundle. Owner: wb-install (WB-MGMT-RECIPES).
@@ -444,8 +409,6 @@ Management Recipes prepared (INT-93, wb-install, Antigravity ctx_9015463fe277 an
 Decision 44 · Rename layout and scope. 3 December 2026, coordinator under the user's overnight authorization, applying the no-backward-compatibility rule. The airk and airksvc rename is a new installation-layout version (the existing layout version field in the I4 record and C7 manifest, bumped); old-name layouts are predecessors handled only by the INT-58 clean-break path. The mechanical rename covers live code, scripts, tests, fixtures, installers, current docs, Help and README, and excludes dated history (ledgers, closed campaign records, dated analysis, decision rows) by an explicit, reasoned exclusion list. Owner: wb-trust (WB-RENAME-PREP).
 
 Management Impact accepted (INT-92, wb-hooks, Antigravity REVISE ctx_56dc9835c4bf and ctx_82fa3f340323, coordinator revision review). Decision 41 adds the closed screen_context origin for rows 50 and 184 and binds it to the reviewed read_scope_id through preparation and Send. The verbatim display-path test, new-file regression, browser origin labels and fixed native packet budget are retained. The I4 receipt has 25 comparisons, including 16 full native transport comparisons and four byte-identical exports. Six packet vectors, three owner checks and all three UI suites passed (268 Admin, 1110 VS Code, 223 shared UI). Existing Service and Agents module allowances remain intact alongside the exact Evidence, export and Impact module names. The first I4 command was rejected before test selection because this Nextest version treats -j as a second test-thread count. The verified run used --build-jobs with one test thread. The standalone TurnRequest and TurnResult schema and its TypeScript binding matched the merged Rust owner. I2 and I3 were regenerated. The dedicated INT-83 VSIX closure and stage check follows.
-
-Decision 45 · Scoring catalog inputs. 3 December 2026, coordinator under the user's overnight authorization. The manual-test scoring catalog pins each model part by length and SHA-256 with its planned Hugging Face location (iokaio/airk-arbiter-models) and GitHub Release fallback name; local import verifies by length and digest; later publication must upload exactly those bytes and names. The D3D12 WebGPU profile is eligible and labeled unverified, with measured noted gaps (decisions 23, 36, 40). ABI and policy pins come from the reviewed INT-54, INT-66 and INT-73 inputs. Owner: wb-build.
 
 Decision 46 · Linux peer attestation without SO_PEERPIDFD (amended). 3 December 2026, coordinator under the user's overnight authorization, after wb-native found that SO_PEERCRED pids can be recycled before procfs reads. Without SO_PEERPIDFD, a peer is accepted only where AIRK holds independent kernel-backed custody of the process (a pidfd held from spawn, or verified direct-parent custody of inherited console stdio); all other endpoints fail closed with a typed reason. Recording refusals surface as typed gaps and never block Send; children route or helper refusals report the feature unavailable. SO_PEERPIDFD is used when available. Owner: wb-native.
 
@@ -461,17 +424,9 @@ Management scoped logs and retry delay accepted (INT-76, wb-records, Codex REVIS
 
 Impact lint correction. The INT-66 Clippy selection first exposed an items_after_test_module warning in signed INT-92 at 6aacd49f03ad18dd0a9cef931b053c909ad14794. Moved the unchanged test module below the existing helper, preserving the test and production code. Scoped Clippy and the mirrored-response-budget regression passed. The exact producer overlay was preserved as d047202af67763f3d580003a71d711306c28d31f for replay after this correction.
 
-Scoring proof producer accepted (INT-66, wb-scoring, Antigravity REVISE ctx_525c1946765b then APPROVE ctx_ef50a28adcd4). The producer requires separate hosted signing and final build digests, reviewed catalog and release-lock pins, a complete release export input roster and exact measured comparison evidence. Decision 30 keeps unified Windows memory on WebGPU, binds memory class in proof, and requires 6 GiB before reservation, at most a 4 GiB peak and at least 2 GiB headroom. Shared-memory profiles remain labeled unverified. The scoring contract now separates unverified offers under decision 36 from these signed-proof qualification requirements. The unverified acquisition path remains with its reviewed follow-up. All 23 synthetic producer, verifier and core cases passed, along with the container inventory check. The staging signer pin remains intact. Scoped Clippy passed after the separately signed Impact lint correction, and every staged producer blob matched the preserved reviewed overlay. Follow-ups cover the four independent digests and release lock in the workflow, live budget observation and plain-search fallback status, the stale smoke-profile container input, and further producer coverage. Offer work and live signed-model qualification remain separate.
-
-Windows scoring candidate pipeline accepted (INT-73, wb-build, Grok APPROVE ctx_d9fabe3a43c0). Decisions 27, 29 and 33 govern the protected staging flow, one-job A6000 Windows build and qualification labels, and hosted Windows signing. The reviewed adapters build the dual-provider release pair and fence signed-image qualification. The staging workflow passes four independent proof pins alongside the native admission digest. The obsolete smoke-profile container input was removed from the maintained container inventory. All 24 focused Python cases, compile-only Clippy and local syntax and policy checks passed. The review base lacked both native entry points. The resident qualification command and its live frozen-suite evidence remain with wb-scoring, and the workflow fails closed until they exist. NVIDIA, ORT and DXC notices are hash-pinned and need comparison with upstream license text by wb-build. The scoring contract retains the signed Admin successor link after the older path was retired. Decision 35 requires the vendor-free transfer in INT-79 before using this staging flow. No GitHub setting or ref changed. INT-66 now supplies the hosted scoring_qualification example on the integration branch.
-
-Windows scoring dependency notices accepted (INT-75, wb-build, Codex APPROVE ctx_dacf9dc7963b). The 30-pin vendor roster, two independent ONNX Runtime notice pins and SDK-listed x64 DXIL redistributable replace staging-manifest-only notice checks and the tools-directory DXIL. Staging and hosted package verification compare notice and binary bytes against independent pins. All four focused payload tests passed. Both Windows scoring profiles must be requalified against the replacement DXIL. The pinned ORT upstream URLs returned HTTP 404 in review, and the retained pinned source and notice bytes matched. Decision 35 resolves the public Actions transfer question. The vendor libraries must remain on the A6000 PC, and the workflow and acquisition changes are separate follow-ups.
-
 Windows scoring native entry accepted (INT-77, wb-scoring, Antigravity APPROVE ctx_839fb121e540). The hosted producer binds the INT-73 four-field provider receipt to the signed runtime manifest and reviewed inputs. The resident preflight holds the exact mapped image, verifies both signatures offline, authenticates provider and notice files, and checks the compiled catalog before it probes providers. Seventeen native cases, both Clippy scopes and the hosted command help passed. The resident still refuses to produce evidence without the signed-image quality and resource suite. C7 remains open with wb-build: scripts/split_receipts.py rejects the four-field static_ort dictionary from windows_payload.py. Decision 36 lets the manual-test installer proceed with scoring labeled unverified while signed qualification remains pending.
 
 CLI command map accepted (INT-71, wb-install, Codex REVISE ctx_eabbdaa11b70 and coordinator revision review). The command map distinguishes catalog --project from native registration --service-project, keeps the five public MCP names and six private airk-child tools mapped to their owners, and retains workbench child-mcp as a private route. The map and rename plan incorporate decision 34, including full native envelopes, --output json and typed --index guidance where project-wide operations remain open. Parser changes and the rename follow the console.
-
-Decision 35 Windows signing transfer accepted (INT-79, wb-build, Grok APPROVE ctx_8897cda86642). GitHub-hosted signing receives only the exact AIRK executable pair. Qualification and installer assembly restore the pinned vendor libraries and notices locally on the A6000 PC. Model weights remain outside Actions artifacts. The C7 companion closes the static_ort dictionary mismatch recorded in INT-77 by binding the two unused link fields to null in the shared receipt and producer. All 50 focused tests and scoped Rust Clippy passed. This commit changed no GitHub state. The signed qualification run and its proof remain pending.
 
 Management Recording accepted (INT-81, wb-records, Codex REVISE ctx_3976b7fdd794 and ctx_6b612e4bb65b, coordinator acceptance of the revision). Both the submitted and resolved directory may decline recording, and the event opt-out is rechecked across the host exchange. The integration preserves the signed receipt-enabled helper, refuses recording if the settings store is absent, and retains the Agents owner and Help paths. All six policy regressions and the isolated I4 witness comparison passed with canonical reads. The merged Admin (269), shared UI (224) and selected VS Code (78) suites passed. Rows 228 and 232 remain open for installed vendor journeys and bound silence evidence. The separately tracked ancestor-Cargo fixture failure predates the packet and is assigned to wb-records for INT-84.
 
@@ -485,17 +440,11 @@ CATALOG accepted (INT-87, 3 December 2026). Grok REVISE ctx_6afadb968473 and APP
 
 The merged Admin bundle was rebuilt and resealed. Scoped Windows Clippy, 122 Nextest cases, two isolated catalog journeys, one separately framed recovery case and one isolated three-transport native export comparison passed. The export receipt compares both original and moved-source revisions across each export format and selection. Admin 269, shared UI 224 and VS Code 1120 passed with zero failures. Receipts, exact commands, disk observations and the verified same-human Windows identity are under temp/INT-87. The local fixture ran on the hardened desktop. Installed qualification remains open.
 
-Decision 47 · Publish scoring model parts. 3 December 2026, user. The pinned Qwen scoring model parts (CUDA W8/FP16 and D3D12 WebGPU W4/FP16, about 7.7 GB) are uploaded to Hugging Face iokaio/airk-arbiter-models and attached to a prerelease GitHub Release (tag scoring-models-wb2-r1, not latest, tag on remote main, no code push) as the backup, each verified by downloading back and checking length and SHA-256; the catalog is re-emitted with the Hugging Face revision. No other publication. Owner: wb-build.
-
 Decision 48 · Scoring model is Qwen3-Reranker-0.6B. User decision 48 (3 December 2026): this release ships Qwen3-Reranker-0.6B for scoring instead of Qwen3-Reranker-4B, because scoring now only re-orders already-found results and the 4B download (about 7.7 GB) and host memory (11.7 GiB) are too large. The 4B work stays on disk for a possible later optional profile. Decision 47's upload authorization now applies to the 0.6B parts instead of the 4B parts. Amends decision 23 and the scoring contract model choice; supersedes the 26 November 4B single-stage choice for this release. Owners: wb-build (export, smoke, catalog, publication), wb-scoring (contract, fits, strings).
-
-Decision 49 · Scoring off by default. User decision 49 (3 December 2026): scoring is off by default on every target, and a fresh install downloads no model. The model (Qwen3-Reranker-0.6B, decision 48) is downloaded only after the user opts in, and the opt-in shows a warning that it is a download of about 1.1 GB (show the exact total from the catalog for the user's profile) and may use their GPU. This applies equally to verified and unverified targets, so decision 36's rule still holds: verification status never changes availability; the default is simply off for everyone. Amends decision 36 (defaults) and decision 4-era scoring defaults. Owner: wb-scoring.
 
 Decision 50 · Prepared integration and batched validation. 3 December 2026, user. wb-integ2 (dispatch ctx_70c376cd5bef) prepares approved items as signed, rebased, scoped-checked commits on local prep/INT-n branches. wb-integ is the sole lander and cherry-picks them in order. Each pick gets scoped Clippy, focused tests, check-repo and git diff --check. A batch of three or four commits gets the full VS Code, Admin and shared UI suites, the Rust selections for that batch and I4 where touched. If a batch fails, bisect and fix or revert the cause. A commit that does not apply cleanly goes back to its preparer. INT-82, INT-92, INT-83 and INT-85 are already signed ancestors. INT-94 waits for the 0.6B re-emission. Revised POSIX host precedes the cutover, which lands last.
 
 Pinned crate notices accepted (INT-88, 3 December 2026, wb-build, coordinator review). Prepared source 905ac4cc16b9310d7e495333b0891e6b78a4bae8. The local release generator verified the nine archive and notice pins, using the Apache-2.0 option for CMS and Apache-2.0 for the eight Sigstore crates. Its private output lists 461 packages. Six declaration cases passed. The same inactive asn1-rs-impl test raises StopIteration on the candidate and signed base b2b36eb954ecb2f7f90d92c1283f4e704248974f. INT-89 replaces that test with an active locked crate.
-
-Active license declaration regression accepted (INT-89, 3 December 2026, wb-build, coordinator review). Prepared source 258f5517881726f57e7be5de04bf99456358fa71. The test-only patch verifies the locked DiskANN crate. All seven cases passed, closing the obsolete asn1-rs-impl fixture failure from INT-88. The optional WDDM observer is outside this packet.
 
 Disk, 3 December 2026 (coordinator): C: free fell to about 498 GiB as Cargo targets reached about 1.4 TB across seats (wb-integ 308 GB). Removed the targets of idle seats wb-host, wb-web, wb-records, wb-cli and wb-browser (wb-help partly; one DLL was locked), reclaiming 238 GiB; C: free about 735 GiB. Active C: writers are budgeted at 25 GiB growth each plus the 100 GiB floor. Seats rebuild their targets when reactivated.
 
@@ -509,11 +458,7 @@ Decision 51 · Browser scoring opt-in relay. 3 December 2026, coordinator under 
 
 Workbench PTY fixture accepted (INT-80-pty, 3 December 2026, wb-hooks, coordinator self-review). Prepared source 385d256bc661df8447c4184c30569659061c8ef5 keeps Linux pidfd polling and observes native Darwin process exit via kqueue. The fixture compares saved terminal modes through the PTY master on Darwin after the session exits. The landed fixture bytes match the prepared Mac Neo and WSL runtime receipts. Local Python syntax and Windows shared-console ownership passed. The preparation Windows library, lifecycle and children selection passed 331 cases with 14 skips.
 
-Scoring series, resident measurement (3 December 2026, wb-scoring). Prepared source 8083f685ce92b8486900f878cac28a4318af8cd8, Antigravity APPROVE ctx_6bae50ec8161. Integrates Windows resident qualification measurements and scoring offer labelling. Scoped Windows feature Clippy with the preparation's synthetic catalog, 22 portable qualification and scoring cases, I3 schema and type checks, staged whitespace and check-repo passed. Native GPU qualification and the signed staging run remain open.
-
 Disk cleanup, 3 December 2026 (coordinator, user request): removed 46 Bearing-era cache and scratch folders under the Orca workspace root (target, temp, tmp, cargo, build, scratch and runtime folders; none were Git worktrees, none held RETAINED-STUDY-DATA markers, all owned by TYAI\tdotn and unused), reclaiming 454.6 GiB; stopped a stale Bearing test service (PID 157772, running from temp-bearing-widen-4 since 1 December, not the user's installed service) and removed its folder (3.5 GiB). The ~600 GiB D: answer-eval-r1 study data and the Bearing worktrees were not touched. C: free about 1,171 GiB.
-
-Scoring series (3 December 2026, wb-scoring). Prepared source 6e45148921c6b5d229e19b5ad91c0ddb380048c0, Antigravity APPROVE ctx_c8d613f530de. Adds CUDA batch chunking and pinned Windows owner-channel acquisition under decision 40. Scoped Windows feature Clippy, 15 native tests, I3 schema and type checks, staged whitespace and check-repo passed. The test used the checked synthetic catalog.
 
 Scoring series (3 December 2026, wb-scoring). Prepared source db7cde70f29254521ccf9a17b95cdd3ecac2eacd, Antigravity APPROVE ctx_c8d613f530de. Checks available physical memory at admission under decision 42 and recovers invalid acquisition cache state. Scoped Windows feature Clippy, 9 native tests, I3 type check, staged whitespace and check-repo passed. The test used the checked synthetic catalog.
 
@@ -605,7 +550,6 @@ Workbench web, Workbench console and Workbench VS Code use the native recording 
 
 The isolated I4 test compared the same three located observations across the actual browser, CLI and editor transports. Removing one index withheld its citation and returned the expected refusal. The individual and bulk transfer regressions passed. This batch uses a test-created registry binding for the transport comparison. Decision 65 owns the separate production click, recording connection and process witnesses. Security review covers the private recording protocol and grant, native storage and transfer, scope-fenced reads, generated contracts, console turn status and browser activity projections. Per-commit receipts and counts are in the worktree’s private UI review report.
 
-
 The decision 63 security review found that an unreadable nested root could select an enclosing index, a trail read could reopen a publication between rows, and an explicit recording index could select an index with no enabled roots. Workbench web, VS Code and console now resolve candidate roots before choosing the owner, retain each evidence publication for the entire page, and require an enabled root for both implicit and explicit trail reads. The regression fixtures exercise a sharing-denied directory, canonical project ordering, recording disabled with an outside write folder, and a disabled owner on Open and direct-index reads. Admin's existing single-index transfer behavior is unchanged.
 
 The VS Code Explorer route inventory for integration base 889e03901 identifies the remaining saved-file, plan, recovery, answer and Assistance callers. The editor launch changes and lazy project tree are under development on prep/vscode-parity. Exact file search needs a contract decision because the canonical search applies a literal prefix before limiting results. A longer sibling path can consume that limit. See the [editor inventory](ui-review-inventory.md#explorer-capability-owners-in-the-editor-at-889e03901).
@@ -633,7 +577,6 @@ Windows scoped Clippy, 2 document kernel tests, 1 live I4 transport and PDF test
 Workbench web uses the same permission header, context summary, composer, search form and result rows as the VS Code Workbench. Each host supplies its native event handlers. The browser retains the decision 53 acknowledgement, decision 56 preview, scoped evidence and citation-opening behavior. The conversation scrolls above the composer and footer. Checking a turn brings its completed activity into view without moving the page.
 
 The browser shows Context sent for a confirmed click using source names from the frozen, digest-checked attachment. It checks the conversation, click, packet, digest and live read scope against the native turn. An uncertain delivery produces no such row. Later edits and results cannot change the labels in it. Tool activity carries the trail’s witness and any known publication. Unavailable revisions are summarized once while other gaps remain visible. The source and recording reads, local receipt projection and composer scope reset are marked for security review. [Visual comparisons](design/ui-review/parity/README.md)
-
 
 ### Workbench web header search with partial coverage
 
@@ -708,7 +651,6 @@ Windows passed all 74 selected console, native and I4 checks, including the real
 
 Decision 66 adds the opt-in native watch state to scoped index discovery. The complete 3,234-byte unflagged envelope from d70f7875d matched the candidate for both absent and false flags. A whole-root registration test covered watching, paused, not watching, missing or failed observation, stale revision and foreign index. The first I4 run exposed an incorrect frozen-single-index route. After correcting that route, the live I4 fixture passed 75 observations across CLI, I2, I3 and native dispatch, including a changed-window refusal. The Rust schema and Help generators, their TypeScript outputs and scoped Clippy with warnings denied passed. The private report records the golden bytes, receipts and the coordinator’s increase to a 35 GiB C: reservation. The first independent review required a closed pre-query refusal for malformed watch flags. The revised I4 run passed all 87 observations, including null, zero, string and blank flags and the wrong view on one-index and three-index windows. Each CLI, I2, I3 and native result reported invalid_input, query_submitted false and no items. The isolated capture is d66-i4-transport-r3.json. Independent re-review is pending.
 
-
 ### Workbench web exporter and QA evidence
 
 Board 07 uses an indexed log of the actual Python unittest command. The fixture client runs the six exporter checks on the v1 writer and records the command, exit, output and SHA-256 of the tested file. It identifies the separate candidate and leaves the importer check open. Native typed test receipts cover Cargo, dotnet and pytest. Python unittest and successful pytest counts still need qualification. The coordinator approved indexed logs for this case. [Known issues](known-issues.md)
@@ -721,7 +663,6 @@ The isolated web journeys saved and reopened the patch offer with three citation
 
 Board 11 runs the fixture's patched Manuscript DOCX writer under the installed Windows I4 case witness. The browser refuses an unknown run and a different executable, qualifies both sentinel checks against that run's output, saves the Decision and reopens its note and linked receipt separately. The reviewer accepted the web comparison. Security review covers the project disposition adapter, case view, receipt display and isolated installed producer fixture. [Comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png) · [Decisions 21, 59 and 60](decisions.md)
 
-
 The earlier QA worksheet now distinguishes a failed assertion with a red status chip. Compact agent and indexed-log SHA-256 values retain the full digest in a focusable tooltip. The report projection admits only a completed non-Help click in the same scope, and long turn activity keeps its header and disclosure notices in view.
 
 ### VS Code Workbench tree and editor selection review, 4 December 2026
@@ -732,11 +673,9 @@ The shared UI test harness owner tracks an Edge job-drain follow-up in packages/
 
 One-index source discovery uses an existing scoped read plan with a single query_scope step. The native step, publication and live WindowScope each retain their own identities. The four-transport suite with the added real editor check passed one test with 97 filtered. Index readiness, search coverage, focused Management and this source-read path are security-review files. The seat retains its 42 GiB reservation and the 100 GiB C: free-space floor.
 
-
 ### Workbench web · shared project tree
 
 The browser rail uses the shared project tree for index, root and file actions. Its watch observation comes from the project-scoped decision 66 read. File search binds the native request to the selected root, path and publication. Add to context verifies the source and publication before retaining the first indexed line. The board 01 fixture exercises both actions and opens the cited file through the running browser. Security review covers the browser tree projection, read adapter, Workbench and search screen. [Inventory](ui-review-inventory.md)
-
 
 ### Admin · Records and Local scoring bookmarks
 
@@ -772,16 +711,13 @@ The foreground console now uses the accepted dark terminal palette for the proje
 
 The isolated I4 capture observes the Windows console glyphs and the ConPTY colors independently at both widths. Only the capture tool projects the verified fixture folder for publication. [Reproduce the console frames](../../../scripts/ui-review/README.md#foreground-console-role-boards)
 
-
 ### Foreground console · short terminal displays
 
 The rich renderer reserves space for every permission, recording, coverage, destination, byte and omission disclosure before drawing the composer. At 80×12 the ordinary Draft evidence view switches to the compact presentation. When the physical terminal cannot fit the disclosure rows alone, Page Up and Page Down move through those rows. Resizing restores the full view as soon as it fits. Regression cases cover both widths, scrolling and the transition heights.
 
-
 ### Foreground console · scoped role searches and outgoing preview
 
 Boards 04, 05, 06 and 12 use the installed console in isolated Payout CSV and Manuscript exports projects. The outgoing preview now draws the destination, write folder, mode, skill, history and prompt from the bound turn and lists the native receipt's included items and local omissions. F3 opens the full packet with its exact post-redaction attachment bytes. The I4 capture checks the retained workbook and trimmed writer bytes, the omitted consumer test and the byte count. The console's partial Search view reports an unpublished index; the subsequent web index-setup action has no in-view console control. [Console frames](design/ui-review/parity/README.md#console-search-and-outgoing-packet)
-
 
 ### Foreground console · publication check at Send
 
@@ -821,18 +757,15 @@ The disposable Windows console I4 case passed with 98 filtered. A fixture-only C
 
 The editor retains the complete native preview binding and echoes it with the claim. Send uses the live Window grant only for a local scope check. The native broker takes the current publication observation for admission and again before handoff. The editor tests check the complete claim and exact packet as well as a native publication refusal with zero Send frames. Serialized Edge suites passed 1,150 VS Code, 284 Admin and 245 shared UI tests, with 2, 2 and 1 skips. Packaging passed 100 with 9 platform skips. Security review covers the editor preview projection, submission binding and refusal path.
 
-
 ### Foreground console · index management and write boundaries
 
 The partial Search view names each eligible unpublished member. Its setup action revalidates the live grant and hands off to the ordinary installed index CLI for the selected backing registration. Resume and Queue are separate human actions. The W4 client refuses direct Pause, Enqueue and journal mutations. Board 04 opens management for Payments spec, observes the original and replacement windows through the existing native window list, and verifies that the rerun of “settlement date” gains a Payments.xlsx passage. Named project roots and client display names appear in the terminal. The intended write folder carries the client confinement warning in the preview and at Send.
 
 The existing Edge harness job-drain follow-up also covers the serialized Admin failure in `packages/admin/test/guidedSearch.dom.test.mjs:16` on the four-board read batch. All 284 Admin tests passed their bodies. The file teardown timed out with two processes still in its browser job after Edge acknowledged close. The receipt recorded 16 processes at the start of close, the Edge PID 142732 and job-owner PID 163660. It did not identify the final two process IDs. The post-run process query found no survivor for that profile. The five-test guided Search diagnostic passed and drained its independent job. The original full-suite failure remains recorded. [Shared browser job harness](../../../packages/ui/test/windowsBrowserJob.mjs)
 
-
 ### Foreground index management return
 
 Back, Escape and a completed job share the same return path. The console reads the original window grant before looking up the project and again before opening its replacement. It binds that lookup and the replacement grant to the original catalog revision. The original grant must still be live before query replay. Index publication can advance during a successful job. A released or narrowed selection returns `workbench_scope_changed`. Resume and Queue each require F2. Text-bearing Enter stays in the management form. The Search panel shows “read failed” while the exact native reason remains in the full result.
-
 
 ### Management disclosures in a compact console
 
@@ -872,7 +805,6 @@ A required member with a confirmed empty publication now refuses as changed. A f
 
 On Windows under the verified human identity, scoped Clippy took 61 seconds and the matched disposable build took 85 seconds. Nextest passed 277 selected tests with 4,012 filtered in 35.729 seconds, including live I4 Send. Rust emitted the member states for 48 independently specified retry cases. The Python consumer suites passed 74 tests. Admin, shared UI and VS Code passed 286, 246 and 1,157 tests under serialized Edge, with 2, 1 and 2 skipped. The sealed Admin rebuild check, repository checks on 12,472 public files and whitespace passed. The optional container-smoke suite has two independently reproduced baseline failures on 7c19cc763. Its fixture requests an absent `symbols` entry and supplies an unsupported runtime schema. Neither container implementation nor its test changed.
 
-
 ## 4 December 2026 · Workbench compatibility sweep, I4 placement and removal
 
 The approved I4 batch removes retained-state re-admission, install-ID reuse, and the keep-data receipt writer and reader from the setup role. Fresh setup still requires the original removal to settle and the chosen locations to be empty of application data. New removal requires explicit purge consent. Existing admitted removals use their exact request and custody evidence. Windows standalone uninstaller launches require interactive consent or `/ACKNOWLEDGE-RESET=1`. Linux, macOS and Windows CLI all require `airk service uninstall --yes --purge-indexes`. The user keeps original source files and rebuilds indexes from them after installation.
@@ -892,10 +824,7 @@ The dependency source guard refuses 45 locked registry identities. Integration c
 | Work | Owner | Evidence to collect |
 | --- | --- | --- |
 | Frozen Arbiter lifecycle sources | Arbiter lifecycle harness owner | Include the live `tool_names.py` import and its catalog fixture at their relative paths in the frozen helper closure. Verify the relocated split-pair test from the isolated copy. Frozen-source producer at `git show 3b6a545a1:scripts/check-arbiter-lifecycle.py` |
-| Compact CUDA source resealing | Compact CUDA execution and qualification owner | Review the changed producer and host rewrite sites before resealing. Re-run the context binding and 32 GiB graph loader controls using the reviewed source identity. Context binding at `git show 3b6a545a1:scripts/cuda-component-execution/fresh_context.py` · Graph loader at `git show 3b6a545a1:scripts/cuda-component-execution/compact_graph_host.py` |
 | Real-corpora receipt decoding | Benchmark harness owner | Verify current C7 pair and install receipts through the owning validators. Exercise both executable probes, digest refusal and the semantic benchmark's current split receipt admission. [Corpus harness](../../../scripts/benchmark-real-corpora.py) · [Semantic benchmark](../../../scripts/benchmark-service.py) |
-
-Full Windows discovery on `b3a32a6dd91434563a507bb045ccd351fa8f118f` reported 2,396 tests, six failures, five errors and 48 skips in 328 seconds wall time. The six classifier, three installed-image and one raw campaign failure instances from the approved baseline cleared. The remaining 11 instances all reproduce earlier dependency, research, CUDA or container/support closure findings. The producer receipt is `temp/prebuild-tests/qualification-python-full.log`. The script checks establish fixture behavior. Live I4 qualification requires a reviewed installer.
 
 ## 4 December 2026 · Windows executable version resources
 
@@ -914,8 +843,6 @@ Security review covers the build inputs, origin and cache verification, status p
 Windows scoring Clippy passed with warnings denied. The native and console selection passed 104 cases with two failures in unchanged settings-digest and legacy Arbiter Focus-policy tests. The isolated I4 run downloaded 571,843,209 exact bytes through each origin, observed zero pre-opt-in requests and reported Verified after each download. Shared UI passed 250, VS Code passed 1,157, and packaging passed 100. The Admin scoring regression passed. The full Admin run passed 286 cases and recorded one Edge cache-removal error in an Agent Settings teardown. The source guard still flags seven Windows resource dependency identities inherited from the integration head. Repository checks passed.
 
 ## 4 December 2026 · Retained source review after Decision 71
-
-The 4 December dependency review admits the exact `glob 0.3.3` crates.io checksum and a limited Cargo Vet exemption. `ort-sys 2.0.0-rc.10` uses `glob` for build-time WebGPU library lookup. The reviewer recorded the dual MIT and Apache-2.0 licensing, matching registry and archive digests, and the advisory result for the locked release.
 
 An isolated replay of Decision 71 commit `2bc2a92d3` on the version-resource commit `1c273818e`, followed by Cargo lockfile resolution, left `glob` as the only source requiring this review. The combined graph pruned `rustc_version` and `semver` after both originating dependency paths were removed. The scoring lander owns the lockfile refresh on the combined manifests. Retain the Windows resource commit, the refreshed scoring dependency removal, and this policy update together before qualification.
 
@@ -945,9 +872,6 @@ The second invocation stopped in its second Admin suite with 286 passed, 1 faile
 
 The active desktop, effective user and default owner matched `TYAI\tdotn` and `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. Both invocations used the same 275 input hashes. The C: reservation was 1 GiB above a 150 GiB floor, with 364,567,289,856 free bytes observed after the second invocation. Raw logs, commands, timings and checks are in `temp/edge-harness-reliability/`.
 
-
-
-
 ### Foreground QA case review
 
 Board 11 uses the installed native case producer and project disposition owner. Both width journeys refused a missing run and mismatched build, then qualified the selected fixture and the expected presence of BLUE HARBOR and absence of AMBER LANTERN. Each accepted its own decision and reopened the note and witness separately. The first case pilot rejected an inherited vendor profile selector. The producer now receives only Windows runtime folders and isolated temporary paths. Another pilot observed Contracts move from unavailable to published during a detail read and correctly invalidated the view. The fixture now proves the three required publications before starting the timed case journey. [Case frames](design/ui-review/parity/README.md#console-qa-case-decision)
@@ -958,9 +882,6 @@ The replacement case commit on `db36e785f` retains the reviewed Board 11 capture
 
 The mechanical replay on `a245106de` passed scoped Clippy, all 42 selected console tests (463 filtered), and the disposable Board 11 at both widths in 63.82 seconds. Serialized Edge passed 286 Admin, 246 shared and 1,157 editor tests. Repository checks covered 12,477 public files. The approved implementation and public frame bytes are identical to `25c78f403`.
 
-
-
-
 ### Board 11 acceptance action
 
 The qualified case shows both typed observation outcomes, the short run ID and the output basename. F3 retains the complete witness and native qualification result. A opens the decision note for a fresh decision ID under the visible Local QA attribution. Escape returns without saving. A text-bearing Enter leaves the note pending. F2 runs the same admission and save path as the typed `/case accept` command. The form rechecks the live grant and publications before admitting the save.
@@ -968,8 +889,6 @@ The qualified case shows both typed observation outcomes, the short run ID and t
 The signed replacement of the case action on `25c78f403` completed the disposable I4 Board 11 journey at 120 and 80 columns in 69.43 seconds. It qualified the native witness, confirmed the note and reopened the decision. Scoped Clippy passed in 31.93 seconds, the matched build in 11.46 seconds and 42 console cases in 24.387 seconds (462 filtered). Serialized Edge passed 285 Admin, 246 shared UI and 1,151 editor tests. Repository checks passed for 12,476 public files. Public frame bytes are the previously reviewed pair. Fresh private captures and the run receipt are in `temp/wb-console-visual/boards-case-pair-second`.
 
 The action replay on `dd055b74b` passed scoped Clippy, 42 selected console tests (463 filtered), Edge 286/246/1,157, and check-repo on 12,477 public files. Its overlapping Edge and Board 11 run stopped at 120 columns after two retryable `workbench_publication_unverified` refusals for Contracts. A dedicated Board 11 run after Edge exited passed at both widths in 70.66 seconds with the same native budgets and assertions. The earlier refused trace remains in `boards-case-reviewed-2/raw`. The implementation and published Board 11 assets preserve `3714589bc`.
-
-
 
 ### Console role decisions, recording and the remaining terminal frames
 
@@ -1311,8 +1230,6 @@ C: had 868,734,758,912 free bytes before the final batch and 860,630,212,608 aft
 
 The follow-up to `2674a0af1` validates the scratch base before creating files. Windows checks the native user's temporary area, rejects foreign mutation access, and retains the pinned parent. A Windows regression refuses a writable-by-others base before creating any child. The closed CLI argument checks pin the three new tools independently of catalog parity. The removal record names the retired owner subprocess.
 
-The private Windows I4 service signals the first native split acknowledgment turn before unlink. The fixture holds the released parent across that turn, checks sharing error 32, settles the parent once, and resumes with the original terminal and release digests. It compares the ordinary grant's original path and bytes across interruption, retirement, and reopen. The scoring cache tests retain full transport parity, and the separate supported-offer oracle pins CPU and CUDA digests from the Windows catalog fixture.
-
 All ten selected regressions passed across the focused runs. The first batch passed nine of ten and left a regular reservation after fixture shutdown. The follow-up waits for native process exit before inspecting quota. Four of five follow-up cases passed, including ordinary retirement and the three cache cases. The interrupted case stopped once during setup with `registry_response_unknown_retry_with_key` and then passed in isolation in 52.130 seconds at `1142b58b5`. Retained Nextest logs, JUnit files, Clippy receipts and disk measurements are under `wb-native-failures-b/temp/receipts/review-b-*`. Review covers the scratch boundary, private split observer and CLI schema assertions.
 
 ### 4 December 2026 — Shared native scratch custody
@@ -1439,47 +1356,6 @@ integrated signed pair and the approved debug-only fixture implementation
 before expansion, setup, service startup, a reranked search, replacement
 and removal can be exercised. Installed qualification, platform signing
 and notarization remain open. No publication ran.
-
-### GTE-S2 review corrections and FP16 amendment
-
-The coordinator restored the FP16 graph in Decision 74. The signed scorer
-catalog `afbc4945d` was applied as `1cb9b6409`. It pins the six files,
-including the 751-byte combined-graph attribution. The build-cache FP16
-copy was restored from the verified publisher reference under the same
-Windows SID. C: had 661,063,892,992 bytes free before reserving 299,592,530
-bytes for the copy and 660,767,748,096 bytes free afterward.
-
-Signed review corrections are `3b50a1329`, `ac9f70278` and `d2052c079`.
-The retired Windows-only Qwen packager, signing transfer and runner had
-no hosted caller after the release lane was removed. The sole remaining
-uses of those Python filenames in the cutover test and rule are archival
-literal examples. Docker input lists now name the new gte reference
-and panel fixtures. The separate scorer stack supplies those files and
-retires the compiled Qwen consumers.
-
-The six model files contribute 454,061,307 bytes before compression to
-each service payload. Model-only measurements for the new roster follow.
-
-| Artifact | Model contribution |
-| --- | ---: |
-| Windows Inno EXE | 374,393,436 bytes in the LZMA2 XZ compression proxy |
-| Linux x64 installer and portable tar.gz | 385,654,877 bytes under gzip |
-| Windows x64 and both macOS portable ZIPs | 385,686,289 bytes under ZIP deflate |
-| macOS app within each DMG | 454,061,307 bytes before disk-image compression |
-| Universal VSIX | 0 bytes |
-
-The Windows and Linux installer and the four portable numbers count
-compressed model streams without archive framing or the portable VSIX.
-Final signed artifact and DMG size differences remain unmeasured.
-
-The packaging lane selected 195 tests in 77.631 seconds, with 13 skipped.
-The skipped real Inno test subsequently ran with the guarded provisioned
-6.7.1 compiler and the pinned extractor. It exposed an unsupported
-`/NI` argument. After its removal, all 21 Windows packaging tests passed
-in 8.677 seconds. The real test extracted the six pinned inert members
-from the installer EXE and verified that omitting the notice made
-compilation fail with no EXE. Directory junction tests exercised both the
-model directory and an ancestor. The fixture ran no setup executable.
 
 ### GTE-S2 Decision 75 and private Windows verification
 
@@ -2016,7 +1892,6 @@ MiniLM inputs. Fixtures used private scratch and made zero paid calls.
   Cargo timing paths are under `temp/native-job-status-receipts/` in the
   follow-up worktree.
 
-
 ## 5 December 2026 · Agent-code transport parity clock
 
 The `prep/parity-clock` branch starts at `0ab96525f`. The private native
@@ -2076,7 +1951,6 @@ campaign floor and authorized only this ledger update and the signed commit.
 Copilot review is next. This validation covers the Windows debug fixture and
 selected native transports.
 
-
 ## 5 December 2026 · Fixture clock admission review
 
 The follow-up to `b233a5733` confines the frozen agent-code clock to a
@@ -2110,169 +1984,6 @@ The exact commands, input digests and Cargo timings are retained in
   the native scratch directory was empty after the test.
 - Repository checks and whitespace checks passed. This scope covers the
   Windows debug fixture and selected native transports.
-
-### 5 December 2026 — gte Mac Neo CPU baseline and Metal build
-
-The Neo ran the publisher INT8 gte graph against the frozen Workbench panel
-with ORT 1.30.0 at `f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7`. The
-ARM64 CPU archive was 74,383,216 bytes, SHA-256
-`d6bebed75eb18f83ce2eacb04fd150025a8d50f9c52268008dfa8a935798245a`.
-The pinned INT8 and FP16 graph digests and four frozen plan digests matched
-on both hosts. The [probe](../../../scripts/workbench-scoring/gte-mac/README.md)
-used four intra-op threads and 21 warm samples per batch plan. The 30-pair
-serial plan recorded one scalar logit per pair. All outputs were finite.
-
-| INT8 CPU plan | Positions per pair | Load ms | Warm p50 ms | Warm p95 ms | Peak physical footprint bytes |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Four natural pairs | 40–111 | 139.06 | 153.81 | 204.91 | 265,142,896 |
-| Eight natural pairs, diagnostic | 45–111 | 147.12 | 297.72 | 378.76 | 342,377,120 |
-| Four padded pairs | 512 | 148.93 | 1,259.85 | 1,274.78 | 779,486,216 |
-| One natural pair | 23–111 | 158.44 | 23.83 | 50.61 | 234,111,576 |
-
-Windows used interactive account `TYAI\tdotn`, with effective and default
-owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was
-unavailable. On the Neo, the SSH and logged-in console UID were both 501.
-The A18 Pro host ran macOS 26.5.1 (25F80), the CLT 26.5 SDK and 8 GiB of unified
-memory. Rust 1.100.1 and the x86_64 target were installed under the verified
-user. The CPU run root occupied 496,074,752 bytes before staging Dawn.
-The independent build and probe evidence is under
-`~/airk-builds/gte-mac-20261205/evidence`. The Neo checkout had unrelated
-edits and was not used for builds. No Cargo target or paid model call ran in
-this batch.
-
-The pinned macOS CPU archive disables Core ML and WebGPU. The recommendation
-is static WebGPU with Dawn's Metal backend as the only enabled backend. ORT
-can enumerate placement when the session opens. Core ML can assign work to
-the CPU within a provider partition, where ORT's report has no visibility.
-The macOS configuration reused the existing Dawn archive and patch pins.
-Dawn required the pinned SPIR-V headers during configuration with Vulkan
-disabled. The corrected configure passed. The link, FP16 placement, parity,
-packaging and installed journeys remain unqualified.
-
-The Neo has the pinned Developer ID certificate, but its signing keychain
-is locked and the SSH session cannot retrieve the unlock item without
-interaction. The private unsigned packaging adapter uses the existing DMG
-and portable validators. The signed Mac package owners still require Apple
-trust. The portable catalog requires a matching universal VSIX. Both Mac
-setup paths use the fixed passwd-home install pointer. The current private
-I4 setup seam is Windows-only.
-
-### 5 December 2026 — Metal WebGPU scores fail parity on Mac Neo
-
-Dawn `v20260818.211311` and ORT 1.30.0 linked in 1,282.42 seconds with two
-build jobs. The static configuration enabled Metal as Dawn's sole backend.
-The probe opened the publisher FP16 graph on the A18 Pro, reported a
-5,726,633,984-byte Metal working-set recommendation, and imported only Apple
-system frameworks and libraries. ORT's native adapter factory did not expose
-an explicit Metal selector or a public accessor for the internally created
-Dawn adapter.
-
-The dynamic session reported 27 CPU assignments, including operators outside
-the allowlist. Fixed dimensions alone reduced that count to eight and still
-refused. Fixed `batch_size` and `sequence_length` plus
-`ep.webgpuexecutionprovider.enableInt64=1` assigned every measured shape to
-WebGPU without a CPU assignment. Independent execution traces counted 39,210
-WebGPU kernel events at full optimization and 41,970 at basic optimization.
-Both traces had zero CPU events. The session assignment API reported 44
-WebGPU nodes for each tested fixed shape.
-
-| FP16 WebGPU geometry | Load ms | Warm p50 ms | Warm p95 ms | Peak physical footprint bytes | Peak Metal allocation bytes |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 4 × 111 | 151.17 | 146.88 | 148.15 | 853,214,360 | 331,399,168 |
-| 8 × 111 | 153.82 | 289.00 | 289.30 | 880,166,040 | 358,465,536 |
-| 4 × 512 | 140.40 | 726.27 | 763.67 | 997,262,512 | 469,549,056 |
-| 8 × 512 | 152.40 | 1,607.06 | 1,652.29 | 1,177,257,136 | 616,939,520 |
-
-Each WebGPU measurement returned the same scalar logit for every input,
-`-0.0025501251220703125`. Basic optimization, full WebGPU validation and
-disabled storage caching reproduced the constant output. On the 30-pair
-panel, absolute error against INT8 CPU was 3.2753 maximum and 1.4992 mean.
-Three of ten groups changed order and two changed top result. Against the
-same FP16 graph on CPU, maximum and mean absolute errors were 3.2710 and
-1.6241. The CPU FP16 logits agreed with the independent Windows FP32 reference
-to 0.00510 maximum and 0.00148 mean absolute difference, with zero group or
-top-result changes. The FP32 reference used the original per-pair widths.
-The fixed 111-position CPU and GPU plan preserved pair order and right-padded
-the frozen IDs and masks. The matched INT8 CPU p50/p95 was 214.40/215.32 ms
-at 4 × 111 and 356.94/375.35 ms at 8 × 111. The eight-pair CPU run was
-diagnostic.
-
-The coordinator kept WebGPU disabled and selected Core ML `CPUAndGPU` for an
-independent probe. A Metal selector patch would leave the observed WebGPU
-score failure in place. Core ML must preserve rank and logits against both
-references and improve on INT8 CPU timing. The public Core ML compute plan
-reports preferred devices. A qualifying route would carry the label
-“Core ML (GPU preferred).”
-
-The private run is `~/airk-builds/gte-mac-20261205`. The preserved timing probe
-`probe-build/gte-mac-metal-int64` is 39,747,632 bytes, SHA-256
-`fbc67a9efb35bcaa772dcb6bf23291adaa3762d54d896f195193e61e206633ca`.
-The preserved validation probe `probe-build/gte-mac-metal-validation` is
-39,748,896 bytes, SHA-256
-`e3005311f4efde73b9a04b010b9246737b20ee5f8d66822bff5fb5b237f0645e`.
-The compressed full and basic traces are 2,378,855 and 2,530,112 bytes,
-with SHA-256 `edffd787cd7ac3fe863b7d210384764c7e46e11d0daaab055366f2d973e8186f`
-and `121e6be34cb0a7c7fba5f856c394ff1cd9735b3cbd2203939442478bfad9952b`.
-The compressed traces reproduced both raw SHA-256 digests before the raw
-copies were removed. Cleanup also removed the settled Dawn build and source
-copies. The volume rose from 157,672,200 to 158,383,912 KiB free while the
-independent Core ML build was running. The private run retained 1,123,824 KiB
-of inputs, artifacts, receipts and active Core ML build work.
-
-### 5 December 2026 — Core ML diagnostic and macOS CPU decision
-
-Decision 74 now selects INT8 CPU for this macOS candidate and defers GPU
-support. Both published gte graph pins remain in the packaging input catalog.
-The Mac product build uses the existing CPU ORT receipt. The Core ML and
-WebGPU diagnostics are excluded from product packaging.
-
-The pinned ORT Core ML source fetched coremltools 7.1 and psimd through its
-SHA-1-checked dependencies. The coremltools archive was 20,043,908 bytes,
-SHA-256 `a9a95d3b3d1cbf9b9e00c145bcae4050f89042dc5b777635421dcdaf85010890`.
-The psimd archive was 8,327 bytes, SHA-256
-`dc615342bcbe51ca885323e51b68b90ed9bb9fa7df0f4419dbfa0297d5e837b7`.
-The first build stopped after 729.83 seconds because `model.mm` references
-unguarded macOS 14.4 and 15.0 APIs at the 13.3 deployment target. Syntax-only
-compilation passed with the target set to 15.0 and warnings denied. The
-198-step diagnostic rebuild took 181.36 seconds. The Mach-O checks confirmed
-arm64, minimum macOS 15.0 and SDK 26.5. The product retains its 13.3
-deployment floor and the pinned ORT source.
-
-Core ML requested `CPUAndGPU` with `MLProgram`. It preserved every order and
-top result in the ten groups with both baselines. Across the 30 logits,
-mean/max absolute difference was 0.31618/1.63031 against INT8 CPU and
-0.00207/0.01011 against FP32. The four- and eight-pair timers used the same
-frozen inputs and 21 warm samples per shape. For all four geometries, ORT
-assigned 1,334 nodes to 23 Core ML partitions and 47 to CPU. The CPU nodes
-were 44 `Neg` and one each `Expand`, `LessOrEqual` and `Unsqueeze`. The public
-Core ML compute plan at 4 × 111 preferred GPU for 1,315 MLProgram operations
-and CPU for 20, including one `MatMul` and one `Erf`. These are preferred
-internal devices. The 47 nodes are separate ORT CPU assignments.
-
-| Shape | Core ML warm p50 ms | Core ML warm p95 ms | Core ML peak unified process footprint bytes | INT8 CPU warm p50/p95 ms |
-| --- | ---: | ---: | ---: | --- |
-| 4 × 111 | 106.14 | 109.29 | 1,113,195,960 | 214.40 / 215.32 |
-| 8 × 111 | 199.54 | 200.72 | 1,364,051,552 | 356.94 / 375.35, diagnostic |
-| 4 × 512 | 565.53 | 599.90 | 2,109,753,432 | 1,259.85 / 1,274.78 |
-| 8 × 512 | 1,213.49 | 1,512.59 | 3,507,801,040 | Measured as two four-pair CPU calls for parity |
-
-Core ML met the observed correctness and short-input speed criteria. Its
-CPU assignments, CPU-preferred MatMul and Erf, availability gap and
-3.51 GB peak on an 8 GiB host motivated the deferral. The follow-up in
-[known issues](known-issues.md) calls for a reviewed ORT availability patch,
-a placement contract and a macOS 15 floor decision. The INT8 CPU route is
-the next native and installed validation lane.
-
-In `~/airk-builds/gte-mac-20261205`, the retained
-`probe-build/gte-mac-coreml-15` is 30,297,200 bytes, SHA-256
-`4fe3fedb852207640f812ea5956ef3a2b7b1433646da4fd39eedc86115e4d9ff`.
-`evidence/coreml-compute-plan.stderr` is 227,308 bytes, SHA-256
-`efd5c7a8da1f97d4c16d67dc00e705d4a63cdd555cd6d7531394e9baeacfe982`.
-The inspected build and the diagnostic's own E5RT cache were removed after
-verifying writer exit, birth time, containment and UID. Free volume space rose
-from 155,864,348 to 158,660,596 KiB. The retained private run used 801,832 KiB.
-The required native pair, DMG, portable ZIP and private installed flow await
-the integrated source. No Cargo target was used for these probes.
 
 ### 5 December 2026 — Intel ORT build and Rosetta scoring diagnostic
 
@@ -2641,7 +2352,6 @@ worktree with 9,218,959,699 bytes of audited outputs. C: had 547,718,180,864
 free bytes after the audit. Security review and the rebuilt candidate's
 installed Windows, macOS and Linux journeys remain pending.
 
-
 ## 5 December 2026 · Index setup Apply refusals
 
 The Windows reproduction on base `2bd9bdebdebf95f9d7772554a3e38f97e1742fda`
@@ -2705,7 +2415,6 @@ and npm cache. The ignored directories remain at `packages/admin/node_modules`
 and `temp/index-setup-refusal-npm`. AIRK MCP status tools were unavailable.
 No installed AIRK or paid calls were used. The commit awaits coordinator
 security review.
-
 
 ### 5 December 2026 · Index setup security and Clippy follow-up
 
@@ -3694,7 +3403,6 @@ without sending a turn. The five focused controls passed again. The next
 batch uses the same turn allowance and the documented native reviewed
 retirement path.
 
-
 ## 6 December 2026 — section 6A installed console results
 
 The corrected runner made six confirmed turns on the installed 1.8.219
@@ -3752,7 +3460,6 @@ The follow-up harness change blocks the real edit case for an adapter that
 changed the disposable fixture while read-only. A focused test verifies
 the refusal before any native catalog call or agent launch.
 
-
 ## 6 December 2026 — section 6A edit and Trail follow-up
 
 The coordinator directed the edit-permitting turn to the disposable payout
@@ -3769,7 +3476,6 @@ requests Haiku. Observed free space on C: was 276,781,412,352 bytes. The
 run reserves 512 MiB for the isolated fixture, existing driver and private
 evidence. No Cargo build is in scope.
 
-
 The coordinator directed the runner to admit every available adapter,
 including Copilot with its unverified picker label. It retains the native
 label and skips an admitted client only after a typed authentication
@@ -3779,7 +3485,6 @@ short subscription turns without an API key or extra paid budget. For
 the edit variant the harness selects Ask before editing and grants Allow
 once only for the confirmed parent request to edit the exact payout
 module in its fixture, when AIRK offers that scoped choice.
-
 
 The Claude and Codex run used the installed 1.8.219 service and
 Invoke-AgentTurnSuite.ps1 -Case 6A.6,6A.3-edit. Its private receipts are in
@@ -4476,7 +4181,6 @@ exact-session text disclosure. The next action is independent review, then
 requalification with a matched disposable installation and an exact
 recording ID in the reload harness. No paid requests ran.
 
-
 ### 6 December 2026 — Decision 78 turn-scoped MCP
 
 The worker used prep/turn-scoped-mcp at integration base
@@ -4794,7 +4498,6 @@ bytes matched their baseline. Input and output logs remain under
 `temp/d79-cargo` and `temp/d79-node`. The vendor profile audit covered 21
 recent Grok files and 53 Antigravity profile files. Each was owned by the
 verified human and had a checked output parent.
-
 
 `pwsh -NoProfile -File scripts/check-repo.ps1` passed in 42.700 s covering
 5,161 public files, including AGENTS and CLAUDE equality, and 367 Workbench
@@ -5495,7 +5198,6 @@ managed reservations are outside this allocation. The prior focused Windows
 batch reached about 3.0 GB of target output. The cold batch measures growth
 before scheduling wider work.
 
-
 ### Decision 81 validation
 
 The workbench host now projects screened agent feedback into the live turn,
@@ -5532,7 +5234,6 @@ versions overlap this work in the ACP startup path, the trail discriminator
 and the generated projections. The combined source needs to retain both
 Copilot codes and the trail schemas for both decisions, then regenerate the
 Help and contract projections before integration qualification.
-
 
 The repository check passed for 5,174 public files, including the identical
 AGENTS and CLAUDE instructions. The settlement audit found 13,323
@@ -5914,7 +5615,6 @@ review blocked deletion of the empty `target/debug/incremental`
 directory. C: ended at 1,324,599,463,936 bytes free and D: at
 1,954,161,315,840. The coordinator will decide whether the Edge
 deadline or merged export boundary needs a focused recheck.
-
 
 ### Focused direct-project bookmark comparison
 
@@ -6304,19 +6004,6 @@ Rust 1.100.1, retained Node 24.15.0, Python 3.13.18 and Nextest 0.9.148.
 The ambient Node 26.3.1 and Python 3.9.6 needed explicit PATH selection.
 The retained Python met the local 3.11+ floor. The hosted workflow selects 3.11.
 
-The Neo had 147,209,125,888 free bytes at discovery and 146,946,273,280 at
-admission. The batch reserved 45 GiB above a 25 GiB floor, with no other
-observed Cargo owners. The lowest sampled free space was 138,673,639,424
-bytes. Cleanup verified the owned targets and retained timing reports before
-reclaiming the release target and both test targets. The first target was
-precreated without `CACHEDIR.TAG`, so Cargo refused cleanup. After checking
-its resolved path, owner, descendants and idle writers, the worker removed
-that exact disposable directory. Cargo created and cleaned the later targets,
-removing 835.3 MiB in the final batch. Final free space was 139,738,394,624
-bytes, with no Cargo, compiler, packager or AIRK writer observed. Failed
-private smoke fixtures remain available for diagnosis. The coordinator
-received the Neo handoff for the Metal lane and directed no further Neo batch.
-
 The release profile used two Cargo jobs, incremental off, deployment target
 13.3 and the separate `cargo-arm64` target. Admin assets, MiniLM and the six
 Workbench scoring inputs verified. The static arm64 CPU ORT 1.30.0 handoff
@@ -6435,7 +6122,6 @@ HTTPS mapping case. combined_reads ran 102 cases: 95 passed and 7 failed.
 | Case | On base | Cause | Fix |
 | --- | --- | --- | --- |
 | `admin_plane::tests::rows_without_a_control_method_follow_the_reviewed_mapping` | Fails | `503f0e1d9` added the admin-only `workbench.client_inventory` row. Its method names no ControlMethod, and the reviewed mapping did not list it. `admission_cases.py --check` also reported drift. | `5187374d1` |
-| `workbench_settings_owner_pipe_preserves_admin_boundary` | Fails | Stale digest after `a47e4b5fd` added `workbench.scoring.gpu`. An independent hashlib reconstruction gives `3b0e843fe869ee12` on `a47e4b5fd^` and `b97e52421895190f` now. | `f3a358a62` |
 | `split::split_semantic_ready_destination_has_real_paid_vectors_and_complete_transports` | Fails | Approved known issue | None |
 | `split::post_p14_completed_plain_shared_root_destination_retires_without_changing_original` | Fails in batches only | `registry_response_unknown_retry_with_key` under three threads. Passed alone (`4703a55a`). | None |
 | `permanent_trim::permanent_trim_quota_failure_supports_exact_resume_or_retirement` | Fails in batches only | Same code. Passed alone. | None |
@@ -6677,14 +6363,6 @@ Two follow-ups need decisions, so none is applied here:
   is the same pattern in a product client.
 
 ## 6 December 2026 · Resident-project caps (user decision, `prep/memory-reservation`)
-
-Cause of the Neo refusal. On the 8 GiB Neo, the default Balanced preset gives a
-2 GiB limit. With six processors, one project running a job reserved 160 MiB for
-the service and watcher, 512 MiB for the shared model, 512 MiB for the resident
-and 768 MiB for the job. That sum is exactly the observed 2,046,820,352 bytes.
-The computed resident limit `(2048 − 512 − 160 − 768) / 512` is one, so the
-second project was refused with `project_capacity_busy`. Shared models were
-already charged once per service. GPU sessions were not charged.
 
 Superseded attempts. Commit `7b911f2f6` lowered the per-resident charge to
 256 MiB. Copilot's review found the charge unsupported by the measurement
@@ -7219,171 +6897,6 @@ Validation, self-reviewed: Clippy (`-D warnings`, `airkctl`, all targets,
 `test-support`) passed; Nextest selected both replay tests and both passed;
 the harness unit tests passed 16 of 16. No installed run.
 
-## 6 December 2026 · Windows CUDA gte route (decisions 76 and 83)
-
-Seat: Windows CUDA, branch `prep/gpu-windows-cuda` from `f323410b3`, worktree `wb-gpu-win`. Identity was verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002, session 1, before any write. Every output parent was checked with `scripts/dev/assert-human-execution.ps1`. Targets: `target/cargo`, `target/cargo-cuda`, `target/gpu-cuda`. CARGO_BUILD_JOBS was 16 and incremental mode was 1.
-
-**Base.** The decision 76 consumer from `prep/gte-scorer` was cherry-picked (97815d91a, 109cb7348, c944ccb8d, 936dfcb32 and 01738651a). So were the shared `fallback_reason` (ea0d839da) and `workbench.scoring.gpu` (5a6245816) commits, and the branch was rebased onto the Linux marker commit 1e9151482.
-
-**Static core and providers.** ONNX Runtime 1.30.0 (f2c39fe2) was built from a private copy of the verified R7 source. The copy carries the loader patch, the R8 final-placement export and the R12 initialization fix. Every patch was unwound and checked against the base before `source-patches.json` was recorded. Build options were `CMAKE_CUDA_ARCHITECTURES=86-real;86-virtual`, 8 workers and 2 NVCC threads. The build took 2,818.7 s and stopped at the missing R12 fix, then resumed in 36.7 s. The sealed static archive is 899,859,058 bytes, SHA-256 61e8c11cb732d449a02e82cf2f592e48665416ea2ddbd180a264dee0fb2fb5e4. The provider DLLs were signed with C10 local Artifact Signing (Ioka LLC):
-
-- `onnxruntime_providers_cuda.dll`: 268,256,512 bytes, e955c18213522f11cbbb2db2e4b8e55cb75e07a8b366211aeb395e450b11eb1f.
-- `onnxruntime_providers_shared.dll`: f9306b66028e928de4b059b0c6a712ffc6c9a48f2ec990a1f4adcaf20af3d13b.
-
-The Rust producer `windows_cuda_descriptor` emitted descriptor e23a1e90bfe06c0b1cae7b9e4ff2e14b95a2997d1eebf8808b0d6c3384250368 with static build identity 16b52f7d6422224bdb19717c5de597c14bd2e3b2be90b9994ab8dd51604cceda. It pins 17 images: the two providers, seven CUDA 12.8.1 images and eight cuDNN 9.10.2.21 images. The cuDNN hashes come from NVIDIA's cuda12 zip, whose published SHA-256 c1a4567d822ebda7373fa1f19255dff4942302de741f830160b6c7d1fb31af23 matches the local copy. The producer receipt `payload4-receipt.json` has SHA-256 aa34fbf654658b93501167f85f3b5c05b275b2f941436703125e9b903c2858c0. No NVIDIA image is staged.
-
-**Defects found and fixed.**
-
-1. The Windows loader hashed images through a 1 MiB stack array. `--verify-workbench-scoring-runtime --gpu` crashed with stack overflow 0xC00000FD (a713d554e).
-2. The gte CPU arena created the ORT environment before CUDA admission, so admission always refused with "initialized outside AIRK" (the ORT environment fix).
-3. Product custody refused every image that driver 597.06 maps after cuInit (337caaa7f, pending security review).
-4. The cherry-picked I3 types had lost the refusal values (bfdc80de5).
-
-**Candidate.** Version 1.8.219 from this tree, built from commit 337caaa7f with the docs uncommitted:
-
-- Installer `artifacts/local-service-installer/20261206-184806/airk-service-1.8.219-x86_64-pc-windows-msvc-installer.exe`: 548,172,864 bytes, ec67b8c62473a998c7793902c3b5406e55a1481645e809270f66adb00de5aa1f, Authenticode valid.
-- Portable `artifacts/gpu-cuda/portable5/publish/airk-1.8.219-x86_64-pc-windows-msvc-portable.zip`: 661,466,729 bytes, 4576a8c708c6127e19d16dd3e26aeb0bb55f9f08f6ab2ebd18016afaf36a33f0.
-- Native zip: 18a17aa85609a43c9398e7bc2170eeb2619610d8df257c3099ab7d1732718dc7.
-- VSIX: 1cdbf9be29f54ae31ee348834d20abed093035f1d7d7f0b926878458cc5854f5.
-
-The extracted portable holds no NVIDIA DLL.
-
-**CPU fallback evidence.** The extracted release portable on this A6000 has no system cuDNN. `--gpu` refuses with `PrerequisiteMissing (cudnn64_9.dll: GPU prerequisite is not installed in an admitted location)`. The same binary's CPU route scores 3.27062726 at the exact INT8 reference. Its warm batch of four ~440-token pairs takes 1,005 ms p50, against a session open of 617 ms.
-
-**GPU evidence.** The debug `airk-cli/test-i4-fixture` build, linked against the same sealed core and descriptor pins, supplied cuDNN through `AIRK_TEST_I4_CUDA_VENDOR_DIR` from the user-local copy of the NVIDIA zip. The result:
-
-- FP16 logit 3.263671875 against the reference 3.265836, within 0.01.
-- 960 CUDA nodes, with nine CPU shape helpers (Concat 1, Equal 1, Gather 4, Unsqueeze 2, Where 1).
-- Four ~440-token pairs: warm p50 65.4 ms, minimum 63.4 ms, maximum 67.6 ms.
-- Session open 8,845 ms, which includes the eight-by-512 warm allocation. Peak RSS 1,157,271,552 bytes.
-
-The release build has not run on the GPU: the elevated cuDNN 9.10.2 install was approved, but its UAC prompt was cancelled after 125 s, and nothing was installed. The installer is `target/gpu-cuda/cudnn-installer/cudnn_9.10.2_windows.exe`, 737,292,504 bytes, SHA-256 5c2222e0618eb893c35e0eba5f23bfa7ce8aa1b497e55142452b9ca27b9b1536, Authenticode NVIDIA Corporation with an Entrust timestamp. NVIDIA publishes no checksum for the exe.
-
-**Validation.**
-
-- Windows Clippy with `-D warnings` passes for airk-core, airk-retrieval, airk-service, airk-cli and airkctl across the default, local-inference, gte-cuda and gpu-cuda feature sets.
-- Focused Nextest lanes pass: 48 scoring and loader tests, 32 loader tests and the ORT environment test.
-- Script tests pass: test_service_runtime_build (44), test_windows_cuda_package (4), package-native (35) and installer (28).
-- The VS Code compile passes. The extension suite ran 1,145 tests: 1,142 passed, 2 were skipped and 1 failed. The failure is the help-topic test, which also fails on the base.
-- No Linux build ran here.
-
-**Unqualified.** These remain open:
-- the release build's GPU route after a real NVIDIA install;
-- installed-service status parity for `fallback_reason`;
-- the 10 s cold budget against the observed 8.8 s session open;
-- GPUs newer than 8.6 running through PTX;
-- the security review of 337caaa7f and the producer;
-- the version number for the next candidate.
-### 6 December 2026 · Release Windows CUDA route on the A6000
-
-The coordinator installed NVIDIA's cudnn_9.10.2_windows.exe elevated as TYAI\tdotn (SHA-256 5c2222e0...1536, NVIDIA Corporation signature valid, exit 0, the user approved UAC). The CUDA 12 images landed in `C:\Program Files\NVIDIA\CUDNN\v9.10\bin\12.9`, owned by BUILTIN\Administrators. All eight installed `cudnn*64_9.dll` files are byte-identical to the copies in NVIDIA's checksummed cuda12 zip (c1a4567d...af23) and match the descriptor pins in length and SHA-256. There were no mismatches.
-
-| File | Bytes | SHA-256 |
-| --- | ---: | --- |
-| cudnn64_9.dll | 266,288 | 9edbcdff73b0af070eb160b2ce66e59feca04aa017351d8eedcc5e8e149967d2 |
-| cudnn_adv64_9.dll | 282,445,872 | f202e8ff36209ac4292fe2ef79d4539487495b3b948f0c978cc63298f43a1850 |
-| cudnn_cnn64_9.dll | 4,618,272 | 3f03dec3b81f137f049e1d1c06ff469248eef54ff9424b3b9045fc0f69559d1a |
-| cudnn_engines_precompiled64_9.dll | 513,926,688 | ebc2c1f74366b029a4350f7f9a3b109ccd5aa9b4ae02527950793dd29f7b74fb |
-| cudnn_engines_runtime_compiled64_9.dll | 20,201,008 | 93ab6351ca0f2b6ca842f83d284e56c427525778c14657229801a13cf8121bd8 |
-| cudnn_graph64_9.dll | 2,420,256 | a933efeb280a3252297f92d79f7e83003bcbc6f665872d11645d1dbbab9cb598 |
-| cudnn_heuristic64_9.dll | 56,823,328 | 458175f12771a35de0ea39c04250d727c2424d42a7ffe0bc987ae81204748fba |
-| cudnn_ops64_9.dll | 126,508,576 | 851d8f4191a24b322b0be738d191a3159455f0da4db47a19f5cc7ad6e55edf61 |
-
-From the extracted release portable (4576a8c7...33f0), `runtime\airksvc.exe --verify-workbench-scoring-runtime --gpu --timing` ran twice on the RTX A6000 with driver 597.06, with no debug hook:
-
-| Measure | Run 1 | Run 2 |
-| --- | --- | --- |
-| Backend | cuda | cuda |
-| FP16 logit (reference 3.265836, tolerance 0.01) | 3.263671875, passed | 3.263671875, passed |
-| Placement | 960 CUDA nodes; nine CPU shape helpers (Concat 1, Equal 1, Gather 4, Unsqueeze 2, Where 1) | same |
-| Session open | 8,294 ms | 8,193 ms |
-| First batch | 45.0 ms | 52.0 ms |
-| Warm batch, 4 × ~440 tokens, p50 (min–max) | 43.8 ms (42.5–45.0) | 44.2 ms (42.8–45.0) |
-| Peak RSS | 1.151 GB | 1.152 GB |
-| Whole command, wall | 9.27 s | 9.17 s |
-
-The same binary's CPU route scored 3.27062726, the exact INT8 reference. Its warm p50 for the same batch was 909 ms and its session open 512 ms. The GPU route is about 20× faster on the warm batch.
-
-Cold budget: the session open of 8.2–8.3 s includes the warm allocation at the eight-by-512 maximum shape. The whole command, including the bundle read, finished in 9.2–9.3 s, inside the 10 s `GTE_COLD_MS` budget but with only 0.7–1.8 s of margin. A slower disk or a busier GPU could push the first GPU attempt past the deadline. The read would then time out and score on CPU, and the next read would use the resident GPU session. This risk is open and not yet qualified in the installed service.
-
-## 6 December 2026 · Linux CUDA gte scoring candidate (decision 76)
-
-Seat `prep/gpu-linux-cuda` (dispatch ctx_6662832deb88). It ran in WSL2 `Ubuntu` as `tyler` (UID 1000) on behalf of `TYAI\tdotn` (SID `S-1-5-21-3678370870-3858642417-826968105-1002`). The `Ubuntu` VHD is on C:. It grew from 87,555,047,424 to 145,469,997,056 bytes; C: ended with 942 GiB free and D: with 1,819 GiB. The build root is `/home/tyler/airk-builds/wb-gpu-linux-cuda`. Superseded runtimes, extractions, portable stages and the apt check were removed (51 GB to 26 GB). The [runbook](linux-cuda-release-runbook.md) gives commands and inputs.
-
-**Builds.** ORT 1.30.0 `f2c39fe2` with the restored protected Linux core projection (`linux_core_projection.py`: placement and graph collectors, provider lookup limited to images already mapped, sealed-memfd bootstrap). The static core took 519 s at 12 jobs: `static-core.json` `1737a5fcc4a60567948799939883f51470a336bee0cbf99b67490e96afb19fb4`, aggregate `7ae9b5666057d0c10194ce8685cb1deb23968efd33cee16ec8a383de7b8a385e`, all four exports present. The providers were then built in the same graph with `86-real;86-virtual` (user decision), taking 1,644 s at 12 jobs. The CUDA provider is 267,902,656 bytes, `568f7930deb05cb18a8ccab835d0f64b495ae6dcdd2badc1cc0545bc4a5f61ca`; the shared provider is unchanged at `17f7cf47…2be4`. The Rust producer emitted descriptor `928a750fdb5a1f9f37c6fe33d20cad5c07807c6be0183025c54ddf2002954368`. Projection `1e1775f6…c915`, execution receipt `10656dd1…81e0`.
-
-**Packages (version 1.8.219, head `39b077812`).**
-
-| Artifact | SHA-256 |
-| --- | --- |
-| `airk-1.8.219-x86_64-unknown-linux-gnu-installer.tar.gz` (656,402,710 bytes) | `26d5d5ca4c5f3a025d8d0651fcce0ab1d46511083f1563f6d0702884c2c4c50e` |
-| `airk-1.8.219-x86_64-unknown-linux-gnu-portable.tar.gz` (658,729,935 bytes) | `5d8ee5b225a49764cc9e1625caef9f6255434b5efb73bb22246c5f2dc57ec6ad` |
-| `airk-1.8.219-x86_64-unknown-linux-gnu.zip` (native) | `7ddd4eb5b5d80cab25590613736358d6bf9a561670d8cf78ecc85c658489d514` |
-| `airk-1.8.219.vsix` | `ea28b1c2fbe3586669ae6074bede8251e643cac2601b5f56a84293e75c6c0016` |
-
-Neither archive contains an NVIDIA library. Linux packages are unsigned locally; release provenance comes from GitHub artifact attestation.
-
-**Prerequisites.** NVIDIA's `ubuntu2404` apt packages (CUDA 12.8 Update 1, cuDNN 9.10.2.21) are byte-identical to the redistributable tarballs for all 20 libraries. After the user installed them, all 16 descriptor rows matched in size and SHA-256, root-owned with mode 0644.
-
-**CPU fallback.** Before the install, on the installer payload of `1711a4c1a`: the CPU check passed in 1.33 s (logit 3.27062726, the reference value). The GPU check was refused in 0.64 s with `PrerequisiteMissing`.
-
-**GPU (RTX A6000, WSL2, driver 597.06), packaged `39b077812`.** `--verify-workbench-scoring-runtime --gpu` passed in 8.64 s (6.45 s on `29e0cfbc1`). The FP16 logit was 3.26367 against reference 3.26584 (tolerance 0.01). Placement was 960 GPU nodes plus 9 CPU shape helpers (Concat 1, Equal 1, Gather 4, Unsqueeze 2, Where 1). Peak RSS 1.28 GB.
-
-`--timing`, four pairs of about 440 tokens:
-
-| Route | Warm batch p50 | Session open |
-| --- | --- | --- |
-| CUDA FP16 | 44.4 ms (34.1 ms on the previous build) | 3.6 to 8.4 s |
-| CPU INT8 | 1,176 to 1,294 ms | 0.44 s |
-
-Panel against FP32, 30 pairs in 10 groups:
-
-| Route | Groups in FP32 order | Max logit error | Mean logit error |
-| --- | --- | --- | --- |
-| CUDA FP16 | 10 of 10 | 0.0089 | 0.0022 |
-| CPU INT8 | 10 of 10 | 1.196 | 0.298 |
-
-Installed service (`install.sh --silent --no-login-startup --no-cli-alias` into private folders, then uninstalled): `airk scoring status` showed `gpu_warming` with no route at 0.2 s, CPU active with `gpu_warming` at 2.4 s, and `NVIDIA CUDA · shape helpers on CPU` with no fallback reason at 4.7 s.
-
-**Loader defects found in WSL and fixed.**
-- The WSL D3D12 libraries have an `$ORIGIN` RUNPATH; only `libdxcore` is admitted now (`c55b2f905`).
-- `cuInit` maps driver-store `libcuda.so.1.1` and `libnvdxgdmal.so.1`; NVIDIA driver images are now admitted by name, root-owned location and identity (`ad6c89d08`).
-- On the `/usr/lib/wsl/lib` overlayfs, fstat and maps report different devices; image identity now comes from a mapping (`5ea9eeea1`).
-- The ORT environment was created before admission; the Windows seat fixed this in `a6eaf0557`.
-- Copying 2.5 GB of NVIDIA libraries into memfds plus the session open missed the 10 s cold budget (coordinator decision C): the NVIDIA libraries are mapped from their held descriptors (`759869d3a`) and the GPU route warms in the background with a 30 s budget (`29e0cfbc1`).
-
-**Validation.**
-- Linux unit tests (clean environment): 16 loader, 9 descriptor and 14 shared CUDA tests passed.
-- `airk-service` workbench_scoring with `gpu-cuda,gte-cuda`: 20 tests passed, including 4 warm-up tests on an injected clock.
-- `airk-core` scoring status cases: 4 passed.
-- The I2 and I3 contract checks are clean.
-- Python: the Linux package tests (4), service runtime build tests (47) and portable package tests (10) passed.
-- Clippy with `-D warnings` still reports `cuda/provenance.rs` `EMPTY` (Windows shared code, not changed here).
-
-**Unqualified:** GPUs other than compute 8.6 (PTX JIT path), native non-WSL Linux, distributions other than Ubuntu 24.04, the `workbench.scoring.gpu` off path at service level (no CLI switch), and the paid or agent journeys.
-
-## 6 December 2026 · Core ML gte scoring on the Mac Neo
-
-Seat: macOS Metal, branch `prep/gpu-macos-metal` from `tylerje/wb-integ` at `f323410b3`. Windows identity `TYAI\tdotn`, SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. On the Neo, the SSH UID and the console UID were both 501 (`tylerjensen`). No paid model calls. No push.
-
-Route, as decided: ONNX Runtime's Core ML provider (decision 83). WebGPU on Metal was excluded by its 5 December constant-logit failure. The user amended decision 83 on 6 December 2026. Core ML is exempt from the nine-helper placement proof, on two conditions: it must match FP32 within 0.05, and it must be faster than INT8 CPU on the Neo. The user then chose the placement-rewritten graph with static buckets, and pinned its digest in a macOS catalog. The [scoring contract](scoring-contract.md#core-ml-route-on-apple-silicon) records the route and every measured variant.
-
-Shared contracts landed from this seat: the scoring status `fallback_reason` (`ea0d839da`), the `workbench.scoring.gpu` setting (`5a6245816`) and the shared GPU Help (`387172841`).
-
-Static ORT: `provision-static-onnx-runtime.py --provider coreml` built the pinned ORT 1.30.0 source with Core ML on the Neo in 979 s with two jobs. Aggregate `libonnxruntime.a` is 80,081,904 bytes, SHA-256 `ebd3abdf49939df9d97a3c0eb536dddc90a3f5ff3b3d3254f0b7c04b3f23a0db`. The environment file's SHA-256 is `4178f1c93bdf607613871893a8a1bdfad70d994b535859cbe0f2e6a5bd9dbac7`. The first attempt passed the availability flag through the Objective-C++ flags. ORT compiles `model.mm` as C++, so that attempt stopped on the eight unguarded-API errors. The C++ flag fixed it (`c5ae741b0`). The linked service binds `MLComputePlan` and `MLOptimizationHints` as weak imports. Its minimum OS is 13.3, built with SDK 26.5, and it links only the system CoreML framework.
-
-Runtime: release build at `1cb8f7b74` took 946 s (two jobs, incremental off). Service `airksvc` SHA-256 `6d60d67d60b5e398a6df4b754678988a873d803f36e8f7ac6da7a0f4a580f353`. The packager derived the rewritten graph on the Neo with the hash-pinned onnx 1.23.2 interpreter. Its SHA-256 equalled the Windows-generated pin, `3a6ba3ca…0f3f`. The CPU packaging gate passed, with the INT8 logit equal to the Darwin arm64 witness. The macOS catalog's SHA-256 is `634478eb607a3000b80fa8adf0e13c11db78191af18419ff8eeaa0ff3c571fba`.
-
-Measurements: see the contract table. Shipped route: 426.8 ms per 30-pair pass against 837.1 ms for INT8 CPU. Maximum error 0.0118 against FP32, all 10 groups in order. All 1,378 nodes ran in one Core ML partition. Admission took 8.0 s. The 256-token bucket took 1,551 ms per pass and the 512-token bucket 3,432 ms, both within the gate. The Neural Engine variant failed the gate (3.27 maximum error), and the rewritten graph under dynamic shapes aborted Core ML.
-
-Fallback evidence: `check-private-journey.py --expect-route metal` passed. The managed service reported Metal with vendor `apple` and no reason. After `workbench.scoring.gpu` was turned off through the owner channel, search still scored, and status reported CPU with `fallback_reason: disabled_by_setting`. Unit tests cover the macOS 15 gate with an injected OS version, the bucket choice and the reason mapping.
-
-Unsigned candidate: `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-installer.dmg`, 502,704,062 bytes, SHA-256 `5dbb97592e7403327b75422d0f14a6337b84e392d664041e00f34f6f0834eda3`. Native zip: `airk-1.8.219-aarch64-apple-darwin.zip`, 491,306,503 bytes, SHA-256 `b89151e94150ac1c533c761c425bab648bb66fd38abacfb762ff68b6bee8cdbd`. Both are under `~/airk-builds/gpu-coreml-20261206/src/artifacts/` on the Neo. The portable archive needs the universal VSIX that the release build will produce after the shared Help change.
-
-Cleanup: the Cargo target (3.3 GB) was removed after the batch, raising free space from 116.5 to 119.6 GB. Crash leftovers and the Core ML compiled-model cache from the measurement runs were removed (2.4 GB). Retained: the run root, the static ORT destination, receipts and the runtime.
-
-Unqualified: installed and signed macOS acceptance, Intel Macs, macOS 15 hardware other than the Neo, memory pressure on the 8 GB host during indexing, and the portable archive.
-
 ## 6 December 2026 · Decision 85 index split removal
 
 Windows work ran as `TYAI	dotn`, SID
@@ -7538,64 +7051,6 @@ skipped (`cargo-timing-20261207T065533259Z-719555f3e0ee951c.html`); the two
 failures are the same default-filtered campaigns as before, which stop with
 os error 3 in `agent_assist::python::commands`.
 
-## 7 December 2026 · Core ML branch rebased onto the combined CUDA stack
-
-Seat: Claude Code worker in worktree `wb-gpu-mac`, identity verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 (effective user, default owner and Explorer owner). `prep/gpu-macos-metal` (22 commits, `9df296a62..2273d15d4`) was replayed onto `679b7907e` (`tylerje/wb-integ` with decision 76 landed) as `prep/gpu-macos-metal-r2`. `2273d15d4` stays reachable on the old branch.
-
-**Shape.** The first two commits (the static ORT Core ML variant and its C++ availability flags) cherry-picked cleanly. The other 20 commits touch the same scoring files that the CUDA stack restructured, so they are one resolution commit against the CUDA owner. Their messages are listed in that commit.
-
-**One owner for the shared pieces.** The CUDA side is the base:
-
-- `FallbackReason` in `airk-core` keeps `gpu_warming` and its eleven codes.
-- `workbench.scoring.gpu` is read only by `gpu_setting`/`gpu_enabled` in `workbench_scoring/mod.rs` (default on). The Core ML branch's second reader, which defaulted off, is gone.
-- Route admission is one function, `admit_gpu` (build route, setting, OS floor), plus `gpu_admission`, which adds the Core ML cache-cleanup retirement. `fallback_reason` (status) and `preferred_route` (requests and warm-up) both use it. `built_gpu_route` replaces the CUDA-only `configured_gpu_route` and the Core ML `built_route`.
-- Background warm-up is the CUDA `warm_gpu` with its 30 s `GTE_GPU_COLD_MS` budget. Requests never open a GPU route; the Core ML branch's request-path open-with-fallback is removed. Core ML admission (about 8 s on the Neo) runs inside that warm-up.
-- Status uses the CUDA `Observation` fields (`gpu_refusal`, `gpu_warming`). The Core ML `gpu_failure` field is gone. Core ML opens return `ReadRefusal` values, which the shared `refusal_reason` maps: `Unsupported` to `no_gpu_route`, `InsufficientHostMemory` to `insufficient_memory`, `ProviderUnavailable` to `provider_load_failed`, `Integrity` (including the FP32 gate) to `model_verification_failed`, and `Runtime` to `session_failed`. `RouteStatus` takes `vendor()` from `GteRoute` (Apple for Core ML, NVIDIA for CUDA), and every GPU route discloses "shape helpers on CPU", as the scoring contract states for Core ML.
-- Scoring-local memory admission has one copy, `coreml::admit_bucket`, called before the first and every lazy bucket compile. In request scoring, a lazy bucket refused by it (`InsufficientHostMemory`) joins the CUDA list of GPU failures that rescore on CPU within the same deadline and record the reason.
-
-**Kept unchanged.** CUDA: the protected loader, lease, arena and headroom reservations, placement proof, eight-pair bound, FP16 reference qualification and fallback list. Core ML: the rewritten graph pinned in the macOS catalog (SHA-256 `3a6ba3ca…0f3f`), lazy buckets 32/64/128/256/512, CPUAndGPU, MLProgram, the four-row 0.05 FP32 admission gate, the E5RT cache purge under the process-wide lock with the cleanup-failure retirement, and `--verify-workbench-scoring-gpu`. `--verify-workbench-scoring-runtime --gpu` stays the CUDA FP16 qualification; on Core ML it refuses as before.
-
-**Coordinator rulings (7 December 2026).**
-
-1. `airk scoring status` prints one line on every platform, `CPU fallback: <code> (<plain text>)`. The CUDA `GPU fallback: <code>` line is replaced. `gpu_warming` reads "the GPU route is still loading". Every code has text, and the CLI test checks all eleven codes against independent expected lines. The codes stay the contract.
-2. Help topic `gpu-scoring-status` now says the route warms in the background after a start or settings change and lists `gpu_warming`. Its help case requires `gpu_warming`. `content.json`, the UI pilot Help payload, the shared Help manifest and the Admin bundle were regenerated. The Help content drift test, the pilot Help case, `check-workbench-help.py --check` (369 mappings, 0 errors) and `npm run check` in `packages/admin` pass.
-
-**Docs.** The Core ML runbook, the known-issues row and the scoring README now describe the shared owner and the background warm-up.
-
-**Tests moved or removed.** The Core ML admission tests moved from its `gpu.rs` to `workbench_scoring/mod.rs` against `admit_gpu`, plus a CUDA case that does not read the OS version. The version-parse and bucket-memory tests moved to `coreml.rs`. `refusals_map_to_typed_gpu_failures` was removed because its `failure()` mapping (which ignored deadline refusals) no longer exists. The shared `refusal_reason` replaces it, covered by `core_ml_failures_map_to_their_typed_reasons` and the existing CUDA mapping test.
-
-**Follow-up commits.** `8a43331da` makes the changed-source runtime build test set `ORT_LIB_LOCATION` itself. It had failed with `KeyError` on the Core ML tip unless the caller's environment set the variable. `112f6a08e` limits the Workbench recording relay fixtures in `airkctl` to `cfg(all(test, windows))`, which every caller already uses. Without that, macOS and Linux test builds failed Clippy's dead-code check; the failure dates from `69a8b6320`. Earlier Neo batches had left `airkctl` out of their Clippy scope.
-
-**Validation.** Receipts are in the worktree's ignored `temp/rebase-r2/`. The Windows Cargo target is the worktree's own `target`, with incremental on, at most 16 jobs, the lander's read-only MiniLM inputs and static ORT environment, and C: at about 819 GB free.
-
-- Windows at `8a43331da`: warnings-denied workspace Clippy passes with default features (55 s), with `airk-cli/gpu-cuda,airk-retrieval/test-support` (46 s) and with `airk-cli/gte-cuda,airk-retrieval/test-support` (39 s). `cargo fmt --all --check` passes. Nextest with `airk-service/gte-cuda`, scoped to airk-service `workbench_scoring`, airk-core `workbench_scoring` and the airkctl `cli::workbench` tests, ran 98 tests and all passed (airk-service 30, airk-core 5, airkctl 63). `test_service_runtime_build.py` passed 44 tests and skipped 3. Help checks are listed under the coordinator rulings.
-- Windows at `112f6a08e`: `airkctl` all-targets Clippy and `cargo fmt --all --check` pass.
-- Mac Neo: before each batch, the SSH UID and the console UID were both 501 (`tylerjensen`). The Neo runs macOS 26.5.1. At `8a43331da`, the Core ML scoring tests (`local-inference,gpu-coreml`, `workbench_scoring`) ran 40 tests and all passed. A debug `airksvc` from this head ran in a scratch app beside a copy of the packaged bundle's model files, with `model_fp16.onnx` SHA-256 `3a6ba3ca…0f3f`. The CPU gate passed, with logit 3.3065 equal to the Darwin INT8 witness. `--verify-workbench-scoring-gpu` admitted Core ML through the shared `Resident::open` path in 9.2 s (backend `metal`, vendor `apple`, CPUAndGPU, MLProgram, buckets 32 to 512). The FP32 maximum error was 0.0118 and the gate passed. All 10 groups kept FP32 order. The median panel pass took 433.7 ms against 796.3 ms on INT8 CPU. Peak RSS was 2.15 GB. The E5RT cache was absent after the run. Clippy for `aarch64-apple-darwin` with `airk-cli/gpu-coreml` (airk-service, airk-cli, airkctl, all targets) failed at `8a43331da` on the fixture dead code above, and passed at `112f6a08e` (136 s). The target lane was removed after each batch: 5.6 GB, then 1.0 GB, leaving 119.4 GB free.
-
-**Not run.** The background warm-up in a running service on the Neo (`gpu_warming` followed by Metal in `airk scoring status`) is covered only by the shared CUDA runtime tests. No installed or journey run used this head, no release runtime was built, and no Linux build ran.
-
-## 7 December 2026 · Core ML buckets open in the background, never on a request
-
-Copilot's review of the rebase found one blocker. `CoreMlBuckets::run` compiled a missing bucket synchronously on the request path. The warm-up opens only the buckets its gate pairs need (32, 64 and 128), so the first request with 129 to 512 tokens could wait several seconds on a Core ML compile. The coordinator chose the fix.
-
-**Fix (`594ba95fc`).**
-
-- A request never compiles. The Core ML resident now keeps an INT8 CPU session. A request whose bucket is closed scores on that session and reports the CPU route, and status shows `gpu_warming`.
-- The runtime queues the closed buckets on the background warm-up path. The opener applies the same scoring-local memory admission and compile lock, and checks the settings ticket between compiles. It installs the sessions into the parked resident under the lane. A settings change or shutdown discards them. A failure is recorded as the GPU refusal, which retires the route until the next settings change.
-- Only one bucket open is queued at a time. Later requests use an installed bucket. Buckets stay lazy: admission opens only its gate buckets. Compiled sessions and the resident share one cache purge guard.
-- The regression test `a_closed_core_ml_bucket_scores_on_cpu_and_opens_in_the_background` injects an opener that records whether it runs during a request attempt. It checks the CPU result, `gpu_warming`, a single queued open, and the Core ML route after installation.
-- The scoring contract, Core ML runbook, known-issues row, scoring README and Help topic `gpu-scoring-macos` describe the behavior. Help content, the UI pilot payload, the shared manifest and the Admin bundle were regenerated. The drift checks pass: Help content and pilot tests, 26 Help tests, `check-workbench-help.py --check` (369 mappings, 0 errors) and the Admin `npm run check`.
-
-**Probe (`5ab8d0c6b`).** After admission, `--verify-workbench-scoring-gpu` scores a pair of about 200 tokens through the shipped request path. It then opens the closed 256 bucket on another thread through the shipped opener, installs it, and scores the pair again.
-
-**Validation at `5ab8d0c6b`.**
-
-- Windows: warnings-denied workspace Clippy passes with default features (42 s) and with `airk-cli/gpu-cuda,airk-retrieval/test-support` (47 s). The airk-service `workbench_scoring` Nextest with `gte-cuda` ran 31 tests and all passed.
-- Mac Neo: SSH UID 501 matched the console UID 501. macOS Clippy with `gpu-coreml` passes (130 s). The Core ML scoring tests ran 41 and all passed.
-- Mac Neo probe, with this head's `airksvc` and the bundle's model files: admission took 8.4 s. The request on the 256 bucket scored on CPU in 113.7 ms and named bucket 256. The background open took 2.5 s. The same pair then scored on Metal in 96.8 ms with no pending bucket. The logits were INT8 CPU 0.653 and Core ML 0.297; INT8 differs from FP32 by up to 1.41 on the panel. The CPU gate passed and the E5RT cache was absent afterwards. The target lane was removed (5.6 GB), leaving 117.9 GB free.
-
-Not run: the Owner background open inside a running service on the Neo, which only the injected runtime test covers.
-
 ## 7 December 2026 · Kernel campaign tests read the plain index layout
 
 The lander found two airk-kernel tests failing alone with Windows error 3 on
@@ -7653,37 +7108,6 @@ The fix still needs a Copilot security review and installed confirmation.
 
 ## 7 December 2026 · Local installer staging fixture records the compiled-installer audit
 
-The lander found three `scripts.tests.test_runtime_staging` cases failing with
-WinError 2 on `5f92d9969`:
-`test_actual_local_driver_qualifies_staged_pair_with_one_cargo_invocation` and
-both signed variants of
-`test_existing_tested_pair_uses_canonical_validator_and_no_cargo_or_npm`.
-`ac6fb2524` (5 December, "Verify build health in standalone service installs")
-made the local driver pass `expected=` to `verify_compiled_model`. The retained
-1.8.35 fixture had returned early because it needs no model payload. Now the
-health files give it masks, so it resolves the fixture's `ISCC.exe` with
-`strict=True` to find `innounp.exe` and extract a fixture installer that is not
-an Inno archive. The fixture already replaced compilation and compiler identity.
-It now replaces this audit the same way and records what the driver asks it to
-prove: the receipt's installer path and SHA-256, the `--iscc` path, version
-1.8.35, and an expected map equal to the receipt's file digests plus
-`payload-inventory.json` that includes the service, CLI and inventory health
-files. The real validator stays covered by `test_standalone_windows`, and the
-product is unchanged. `ac6fb2524` validated with a chosen module list that left
-out `test_runtime_staging`, and the full suite never ran it. Decision 50 now
-names the packaging modules every packaging-touching batch runs.
-Validation on Windows (`TYAI	dotn`), branch `fix/runtime-staging-iscc-fixture`
-from `5f92d9969`: `scripts.tests.test_runtime_staging` passed (7 tests). The
-packaging suite named in decision 50 ran 241 tests in 115 s, with 14 skipped. The
-one error was the import of `test_windows_cuda_package`, which exists only on
-the CUDA candidate, and no test failed. A separate
-`unittest discover -s scripts/tests` run (1813 tests) showed 17 base failures
-outside packaging. Eleven results in `test_onnx_storage_paths`,
-`test_qwen_asset_acquisition_paths` and `test_qwen_export_paths` load deleted
-Arbiter export scripts. Five `test_release_version` cases hit a `download_tests`
-module name clash under discovery. `test_installer_cli_alias` needs
-`AIRK_INSTALLER_ALIAS_TEST_ROOT`. These are left to their owners.
-
 ## 7 December 2026 · Decision 85 integration-head rebase
 
 Replayed `aac104db6..92a5e16da` onto `679b7907e` on
@@ -7734,55 +7158,7 @@ companion copies were removed. The build target and local receipts remain.
 Free space after cleanup was 780,244,094,976 bytes on C: and
 1,953,647,616,000 bytes on D:. The branch is local.
 
-## 7 December 2026 · Decision 85 rebase onto the Core ML head
-
-Replayed `679b7907e..7eae26444` onto `7f8b24a37` on
-`prep/remove-index-split-r3`. The tested source was `1a845d12e`, and
-`prep/remove-index-split-r2` still points to `7eae26444`. The Admin generator
-sealed the merged Help and Admin sources as `app.5bf18e0b.js` with its
-three companion files. Both ledger histories are preserved in date order.
-
-Windows shell, default owner and interactive Explorer were verified as
-`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
-Cargo used Rust 1.100.1, the worktree's `target/`, the verified static ORT
-inputs, offline resolution, `CARGO_INCREMENTAL=1` and 16 build jobs.
-The exact commands, fixture and binary hashes, and output are retained in
-`temp/wb-remove-split-r3/`.
-
-- Warnings-denied workspace Clippy passed with default features in
-  49.306 s and with `airk-cli/gpu-cuda,airk-retrieval/test-support` in
-  74.886 s. The reports are
-  `cargo-timing-20261207T110314743Z-719555f3e0ee951c.html` and
-  `cargo-timing-20261207T110409290Z-719555f3e0ee951c.html`.
-- `cargo fmt --all --check`, TypeScript compilation, the four-file Admin
-  drift check and the I3 fixture check passed. Check-repo passed after
-  clearing the worker's Git literal-pathspec setting. It verified 5,186
-  public files, I2 and I3 TypeScript drift and 362 Help mappings with four
-  pending and zero errors. The whitespace check used `git diff --check 7f8b24a37`.
-- With Node 24.15.0 and Edge 158.0.4370.61, Admin passed 295, failed two
-  and skipped two. In `workbenchSearch.dom.test.mjs`,
-  `Evidence drops captures, cursors and late pages when its index or bookmark changes`
-  reached the DOM deadline while waiting for the refused watch observation.
-  `direct project bookmarks show approved metadata and fetch one record only on explicit expansion`
-  reached the same deadline waiting for the direct bookmark view. The
-  latter is tracked in [Known issues](known-issues.md). Shared UI passed
-  253 with one skip. All 22 Help tests passed.
-- The single Nextest run used profile `ci`, `--all-features`,
-  `--features airk-retrieval/test-support`, `--ignore-default-filter` and
-  packages `airk-cli`, `airk-mcp` and `airk-service`. It passed all 2,037
-  tests across 42 binaries with 19 skipped. That includes 668 CLI, 212 MCP
-  and 1,157 service passes. The run took 1,098.323 s after compilation,
-  1,379.332 s including compilation. The Cargo timing report is
-  `cargo-timing-20261207T110602287Z-719555f3e0ee951c.html`. The workspace-default
-  parity case passed in 9.518 s in the batch.
-
-The owned test processes settled. The test scratch, companion copies and UI
-compile cache were removed. Free space afterward was 735,891,632,128 bytes
-on C: and 1,953,641,394,176 bytes on D:.
-
 ## 7 December 2026 · macOS gte catalog admitted as a container input
-
-The full Python packaging run on the landed head `8cbf45786` failed `test_container_inputs.test_all_external_rust_test_inputs_are_exact_manifest_files`. The Core ML route added `include_bytes!("../../../../scripts/workbench-scoring/gte-catalog-macos.json")` in `airk-service/src/scoring_qualification/mod.rs`. The container manifest, the Dockerfile and `.dockerignore` did not list that file. The cause was the landing recipe: the macOS landing ran all 14 decision 50 packaging modules, but `test_container_inputs` is not one of them, so the omission went unnoticed. The fix, on `prep/coreml-container-input`, admits the exact file beside `gte-catalog.json` in `scripts/container-inputs.json`, the `.dockerignore` allow list and the Dockerfile `COPY`. The other `include_bytes!` and `include_str!` inputs added in `679b7907e..8cbf45786` were checked against the manifest: `build-service-runtime.py`, `gte-panel-tensors.json` and `gte-panel-fp32.json` were already listed. Decision 50 now runs `test_container_inputs` in any batch that changes Rust sources containing `include_bytes!` or `include_str!`, or the container manifest, Dockerfile or `.dockerignore` (coordinator, 7 December 2026).
 
 ## 7 December 2026 · Decision 85 rebase onto the container-input head
 
@@ -7805,58 +7181,6 @@ are retained in `temp/wb-remove-split-r4/`.
   whitespace check used `git diff --check bb3c23cde`.
 
 The test fixture directory was empty at teardown.
-
-## 7 December 2026 · 1.9 GPU and index split documentation
-
-`docs/final-1.9-gpu` starts at `39eca5fc8e0d04d951cb20550a73789da1c4990e` in the
-`wb-docs-final` child worktree. The Windows shell, token default owner and
-interactive Explorer matched `TYAI\tdotn`, SID
-`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were unavailable.
-Local sources and the verified same-user shell supplied the evidence. The
-announcement draft copied from the main checkout matched SHA-256
-`7f08981696847ddff50ec34f4ff3b09c5d23afcb47990d74a1e84b148f32331e` before editing.
-
-The READMEs, release notes and announcement describe CUDA prerequisites,
-Core ML, CPU fallback and background warm-up. The release records also
-describe the starting status, resident-project caps and removal of index split.
-The CUDA deferral is marked fixed at `f29c061ca`. The Neo comparison rounds
-the recorded 426.8 ms and 837.1 ms from the same run. The Linux CUDA figure
-comes from WSL2. Final package identities, qualification and timings are
-pending the release gate.
-
-Two native Help topics changed. The shared Help manifest and sealed Admin
-bundle were rebuilt. The native, CLI and I3 Help projection generators left
-the pilot fixtures byte-identical. Self-review compared the topic bodies and
-confirmed that the generated catalogs retain the same topic IDs and schemas.
-
-Windows Cargo validation used pinned Rust 1.100.1,
-`--lib --no-default-features --locked --offline --timings -j 8`,
-`CARGO_INCREMENTAL=1`, target `temp/docs-final-help/target` and Nextest's `ci`
-profile. Timing reports are retained in `temp/docs-final-help/timings/`.
-
-| Cargo selection with the common options above | Result |
-| --- | --- |
-| `cargo nextest run --profile ci -p airk-mcp -E 'test(help_content_manifest_matches_native_owners) \| test(ui_pilot_help_native_cases)'` with `AIRK_WRITE_HELP_CONTENT=1` and `AIRK_WRITE_UI_PILOT_HELP=1` | 2 passed, 210 filtered, 139.789 s. Nextest `0119a594-5b90-4a7e-8006-6bc4c2e0fa7e`. Timing `cargo-timing-20261207T125641636Z-ee1476d8c141e77e.html`. |
-| `cargo nextest run --profile ci -p airkctl -E 'test(ui_pilot_cli_semantic_cases) \| test(help_catalog)'` with `AIRK_WRITE_UI_PILOT_CLI=1` | 2 passed, 439 filtered, 96.975 s. Nextest `2b868ca8-1b1a-4878-80d9-86302837115a`. Timing `cargo-timing-20261207T130029637Z-ee1476d8c141e77e.html`. |
-| `cargo nextest run --profile ci -p airk-https -p airk-mcp -E 'test(ui_pilot_i3_semantic_cases) \| test(help::) \| test(ui_pilot_help_native_cases)'` with `AIRK_WRITE_UI_PILOT_I3=1` | 18 passed, 346 filtered, 105.050 s. Nextest `c9b20706-d94f-43ef-99c3-7e2b5f0ce172`. Timing `cargo-timing-20261207T130330004Z-ee1476d8c141e77e.html`. |
-
-Node 24.21.0 ran the existing TypeScript route prerequisite and
-`node packages/vscode/scripts/build-explorer.cjs --write-help-manifest`.
-`npm run build --prefix packages/admin`, `npm run check --prefix packages/admin`
-and `npm run compile --prefix packages/vscode` passed. The extension emitted
-the existing CSS `@import` warning. The frontend Help tests passed all 16
-cases with `node --test packages/ui/test/helpManifest.test.mjs packages/ui/test/helpPresentation.test.mjs packages/ui/test/helpRoute.test.mjs packages/ui/test/helpSearch.test.mjs packages/admin/test/helpSemantics.test.mjs`.
-The resulting sealed Admin JavaScript has SHA-256
-`bb7da90d6afe2eda501f4670a6cb61dc8847254a76b0f548c7b05031d18a93bd`.
-`pwsh -NoProfile -File scripts/check-repo.ps1` passed, including Markdown
-paths and Help coverage. `git diff --check HEAD` passed.
-
-The first Cargo reservation was 10 GiB on C: with 726,706,561,024 free bytes
-and a 50 GiB free-space floor. Node used a separate 1 GiB reservation.
-The I3 run reserved up to 10 GiB more with 714,089,299,968 free bytes.
-After the writers exited, the owner audit covered 14,143 entries. Cleanup
-removed 9,247,655,693 bytes of Cargo files and left 717,465,186,304 free bytes
-on C:. The three timing reports were retained with matching checksums.
 
 ## 7 December 2026 · Python release and CI test fixtures
 
@@ -8470,9 +7794,8 @@ decision 82 Records browsing.
 The isolated rehearsal uses source `88b73ac990a9d322e4c71cbbf6c1f8ef2be18e65`,
 tree `c2efc6de634982632e5a5965476388e93d6b002f`, on
 `prep/build-rehearsal`. Native, Admin, extension and lockfile versions agree at
-1.8.219. The CPU route on this source still packages the old gte FP16 slot and
-the separate pinned MiniLM FP16 weights. Repeat packaging from the final 1.9.0
-source after decision 86 lands.
+1.8.219. The rehearsal included the pinned MiniLM indexing weights. Repeat packaging
+from the final 1.9.0 source after decision 86 lands.
 
 **Linux x64 under WSL.** Windows effective account, default owner and active
 desktop were `TYAI\tdotn`, SID
@@ -8488,21 +7811,6 @@ with floors of 150 GiB on C: and 200 GiB on D:. The explicit Ubuntu launch
 returned UID 1000. The guest had 909,833,572,352 available bytes when the first
 source batch started.
 
-The sealed Admin inventory and both model-input checks passed. The official
-static-runtime verifier rejected the retained CPU ORT receipt because
-`/usr/bin/python3.12` now hashes to
-`6aadb2fdb67d93edade833a074619e6be6b060d25ef47b0cebb6f0aa952bd410`.
-The prior receipt pins
-`e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f`.
-A fresh CPU ORT build uses the checked source archive and dependency mirror,
-CMake 3.31.6 and Ninja 1.12.1 matched to their retained tool hashes, and the
-provisioned GCC 13.3 sysroot. The Git clone, npm and Cargo caches, temp,
-staging, targets and outputs are private to
-`/home/tyler/airk-builds/wb-rehearsal-88b73ac99`. Cargo is Rust 1.100.1,
-offline, incremental off and capped at eight jobs, with the runtime
-builder's timing reports enabled. Local receipts are under that lane's
-`evidence/`. [Linux build and packaging runbook](linux-cuda-release-runbook.md)
-
 The fresh ORT provision completed in 14m 10.774s. Its aggregate archive
 SHA-256 is `81d96f581fbdb5c5ab64895348f37fe871e94d37ed3cb60d1be6a914db9a1458`.
 `build-service-runtime.py --profile release` staged and checked the pair in
@@ -8517,17 +7825,6 @@ and 5m 15s for `airkctl --bin airk`, both with
 | --- | ---: | --- |
 | `airk-1.8.219-x86_64-unknown-linux-gnu-installer.tar.gz` | 495,006,804 | `8d77fd9ab3332c408626a31b3f0e5cde4ebc02b734c1aa32cccb5808c57e87d8` |
 | `airk-1.8.219-x86_64-unknown-linux-gnu-portable.tar.gz` | 497,340,049 | `9b8e360ab49c1fafae63f52a32919b394bc5723dd19be9744f85d5791ce25467` |
-
-The native ZIP packaged and verified in 41.190s, the installer in 68.849s,
-and the portable archive in 65.087s. The exact-source universal VSIX has
-SHA-256 `66008f03d65c2c04c29a615bf30af0eed3587b01a97551d1950c1f88a6b7b9d2`.
-The installer and portable tarballs passed their checksum rosters. The
-extracted installer, portable, and portable-derived installer layouts returned
-the same CPU logit as the Linux witness, 3.27062726020813. The archive rosters
-carried no CUDA provider files, and ELF linkage had no dynamic ORT or CUDA
-library dependency. The rehearsal covered the model gate and archive layouts.
-Installed I4 acceptance remains separate.
-
 
 The Linux packaging commands ran from the isolated checkout with `$lane`
 set to the Linux rehearsal directory above.
@@ -8582,14 +7879,6 @@ selections as Linux and passed in 20m 24.759s. Cargo took 16m 08s for
 | `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-installer.dmg` | 503,678,253 | `78f38fcd28fbbdfd7baf74bf9fec12801455fb71601ebb6ad857095585604932` |
 | `airk-1.8.219-aarch64-apple-darwin.zip` | 491,946,327 | `715aab0e27a6c78c1d7f18d3cfd5952465b2697804a6a584d7938b348cfd1275` |
 | `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-portable.zip` | 494,364,615 | `e3fb7b0a7f846dea31762ffea486b14ee9ea3048dcf27039bf7ac171308b8805` |
-
-The native ZIP verified in 28.349s. The unsigned DMG packaged, mounted and
-verified its payload in 39.371s. The unsigned portable ZIP with the exact
-universal VSIX verified in 25.087s. Both layout checks in the portable
-verification command matched the macOS CPU reference logit,
-3.306544065475464. The service had no dynamic ORT or Core ML dependency.
-The app had its development ad hoc seal. Developer ID signing,
-notarization and installed acceptance remain separate. [macOS known issue](known-issues.md)
 
 The Mac packaging commands ran from the matching checkout with `$lane` set
 to the Mac rehearsal directory and `$python` set to its pinned Python.
@@ -8648,7 +7937,6 @@ proceed. [CI](../../../.github/workflows/ci.yml) · [Extended qualification](../
 | Other release input | Evidence at this source |
 | --- | --- |
 | Standalone hosted macOS signing's MiniLM input | The workflow still invokes `provision-local-model.py --download`. The catalog's URLs are null and a fresh destination reproduces `Missing model.onnx; assets require explicit authenticated local inputs`. [Workflow](../../../.github/workflows/macos-signing.yml) |
-| Hosted macOS graph input before decision 86 | The builder stages the macOS FP16 slot even when static ORT is CPU-only. The cold-cache derivation requires `AIRK_GTE_COREML_PYTHON` with ONNX and NumPy. The hosted workflows supply neither this interpreter nor a pinned derived graph. The derivation refusal was reproduced locally. [Package owner](../../../scripts/package-workbench-model.py) |
 | 1.9.0 release media | The four required PNGs absent from `site/screenshots/` are `airk-admin-web.png`, `airk-workbench-web.png`, `airk-workbench-vscode.png` and `airk-workbench-console.png`. The release assembler's 1.9.0 screenshot preflight refused the missing Admin image. [Publication contract](../../../scripts/publication-contract.py) |
 | Hosted candidate for release | GitHub reported zero Actions runs for this exact SHA. Releases consume a successful candidate and the matching universal VSIX. Release authority accepts main or the explicitly qualified legacy `feat/advanced-split` campaign. A direct release dispatch on the Workbench or rehearsal branch cannot satisfy it. [Candidate owner](../../../scripts/ci-candidates.py) · [Source authority](../../../scripts/release-authority.py) |
 
@@ -8730,16 +8018,11 @@ checks.
 
 | Commit | Content |
 | --- | --- |
-| `299979f1f` | Removal only: the FP16 graph, the CUDA and Core ML scoring routes, the `gte-cuda` and `gpu-coreml` features, `workbench.scoring.gpu`, the status `fallback_reason` and its enum, `active_route.detail`, nine GPU-only read refusal values, the macOS catalog and Core ML graph rewrite, the Core ML variant of the static ORT provisioner, and the GPU Help topics. 68 files, 4,828 lines deleted. |
 | `0d2d15e3d` | Items 1 and 3: a pair over 512 tokens is scored on its leading passage tokens, the query on its first 256; eight pairs in rank order; the scored prefix is kept at the deadline; the disclosures on every surface. |
 | `8138e9dd2` | Item 4: the thread policy, the `--verify-workbench-scoring-threads` diagnostic, `measure-threads.ps1` and the private-service long-passage test. |
 | This commit | Decision 86, the scoring contract, the I2 and I3 change notes, known issues, the release text, the removed-test record and this entry. |
 
-`gpu-cuda`, the protected loader and the MiniLM embedding GPU settings stay as code (coordinator contract decision). The release builder stages CUDA providers only when `--cuda-environment` is given, so the 1.9 build ships none. `package-workbench-model.py` stages only `model_int8.onnx` and no longer derives a Core ML graph, so packaging needs no Python ONNX. The [removed tests](native-test-removals.md#decision-86--gpu-scoring-routes-removed-7-december-2026) are recorded with their reasons.
-
 **Callers traced.** Neither caller shortens text before scoring. Search passes each hit's whole text, and Screen context passes each eligible item's whole original text with the whole prompt as the query. Before this change one long pair returned the whole request in ordinary order with `budget`.
-
-**Finding reported, not changed.** Admin's Resources page and the VS Code Management view still show "Service-wide GPU use" and "Embedding GPU use" and offer "Allow this service to use an eligible GPU?". These are the MiniLM embedding settings and behave as in 1.8.220. The wording is conditional, but a build without `gpu-cuda` can never use a GPU and the surface does not say so.
 
 **Thread measurements.** The tables are in the [scoring contract](scoring-contract.md#cpu-only-scoring-in-19-decision-86). Windows used the `release-local` `airksvc` on the Threadripper PRO 5975WX; the reports and the load observed before each run are in the worktree's ignored `temp/cpu-only/threads-r3/`. The other builders were paused for the window. The mean load in the 60 seconds before each run was 8.4, 6.4 and 5.7 percent with no build running; the first quiet check required every one-second sample below 10 percent and was changed to the 60-second mean after single samples spiked with nothing running. Eight 512-token pairs: 2,031 ms with the earlier single four-thread session, 1,239 ms with two sessions of four threads; limited to 4 cores, 1,867 ms with two sessions of two threads against 2,046 ms. Every policy matched the INT8 witness exactly.
 
@@ -8751,7 +8034,6 @@ checks.
 | --- | --- |
 | `cargo fmt --all --check` | Passed |
 | Warnings-denied workspace Clippy, default features | Passed, 13.6 s |
-| The same with `airk-cli/gpu-cuda,airk-retrieval/test-support` | Passed, 60 s |
 | The same with `local-inference`, `gte-model-tests` and `test-i4-fixture` | Passed, 66.5 s |
 | Nextest `ci`, `--all-features --features airk-retrieval/test-support --ignore-default-filter`, `airk-cli`, `airk-mcp`, `airk-service` | 2,023 run, 19 skipped. 2,012 passed in the full run (1,003 s). The other 11 stopped at setup asking for `AIRK_TEST_I4_AIRKCTL` or a Python with pywin32; with those set, all 11 passed (83 s). An earlier run without `AIRK_ISOLATED_FIXTURE_CLIENT` and the scratch `TEMP` failed 162 cases at setup and is an environment error, not a result. |
 | Nextest `ci`, `airk-core`, `airkctl`, `airk-retrieval`, `airk-endpoint`, `airk-https`, `airk-frontend` with `gte-model-tests` | 1,339 passed, 25 skipped |
@@ -8777,50 +8059,6 @@ checks.
 **Evidence limits.** No installer was built, so the size estimate of about 187 MiB is still unconfirmed. Thread timings come from one x64 workstation, with affinity masks standing in for smaller machines, and from the Neo. No VNNI laptop was measured. Linux was not built. The installed service was not exercised.
 
 **Disk.** C: had 702.6 GB free at the start and 544.3 GB after the checks; the worktree's Cargo target holds the difference. D: was unchanged. Both stayed above their floors.
-
-## 7 December 2026 · Decision 86 follow-up: no GPU options, scoring memory charge, rebase
-
-**Rebase.** `prep/cpu-only-scoring` was rebased onto `b80c2b3bb`. Four files conflicted: the two scoring module roots, where the base had moved the gte catalog constant into the service runtime, and the decisions and ledger documents. Decision 86 keeps its number, before decision 87. Generated files were regenerated from their owners, not merged. The commits are now `0a3ce8414`, `a6d6958f5`, `5c908fc00` and `042d17c69`, followed by the ones below.
-
-| Commit | Content |
-| --- | --- |
-| `d77486f14` | The `airk-store` collection tests qualify their one use of the plain map, which was an unused import on macOS. |
-| `4bfa5ee1d` | Copilot review finding (high): scoring sessions are charged to the service resource reservation before they open. |
-| `7b47ebaf2` | Decision 86, point 7: every GPU option is removed. Also the FP16 line the Windows installer script still carried, and the CPU-only wording in the README, Marketplace README, Help, explorer help, release notes, announcement and PR description (review finding, medium). |
-| `531e6ebdc` and the format commit after it | The `airkctl` feedback tests gate two imports that only a Windows helper uses. The first lint had hidden this one on macOS. |
-
-**No GPU options (point 7).** The resource configuration lost `allow_gpu`, `gpu_opt_in` and `allow_embedding_gpu`. The `GpuOptIn` and `SetGpuAllowed` types, the `set_gpu_allowed` control method and the `service.allow_gpu` Admin operation are gone, with the Admin and VS Code rows, buttons and reset notice. Embeddings always run on CPU in 1.9. The CUDA embedding code stays behind the internal `gpu-cuda` feature: warnings-denied Clippy with that feature still passes, so it is compiled and has callers. A build with the feature uses a GPU without a setting; 1.9 does not ship it. The supervisor's `GpuPolicyChange` hook was deleted: its only caller passed none.
-
-A resource configuration file from an earlier build is still read. The three removed keys are dropped on reading and the other settings are kept, so an upgrade does not report a configuration error. This is a tolerant read, not a migration, and the next save writes the current shape.
-
-**Scoring memory (point 8).** Scoring reserves 512 MiB for the first session and 256 MiB for the second through the supervisor's optional reservation, which also checks freshly observed free memory, and holds the charge until the sessions close. A test drives the real accounting with injected free memory on a 16 GiB machine: two sessions at 8 GiB free, one session with all four threads at 800 MiB, and `insufficient_host_memory` at 600 MiB. Both private-service scoring tests pass with the reservation in place.
-
-**Windows checks** on the rebased head, same identity, toolchain and inputs as the entry above, with `TEMP` in the checkout's `-source-scratch` sibling. Logs are in `temp/cpu-only/final/`.
-
-| Check | Result |
-| --- | --- |
-| `cargo fmt --all --check` | Passed at the final head |
-| Warnings-denied Clippy: default; `airk-cli/gpu-cuda,airk-retrieval/test-support`; `local-inference` with `gte-model-tests` and `test-i4-fixture` | All three passed at `531e6ebdc`; the commit after it only reformats one import |
-| Nextest `ci`, all features, `airk-cli`, `airk-mcp`, `airk-service` | 2,025 run, 19 skipped, all passed. 1,949 passed in the full run. The other 76, all in `combined_reads`, stopped at setup because the runner had set `TEMP` outside the scratch sibling; that is an environment error. Rerun with the right `TEMP`, 98 of that binary's 100 passed. The last two, `explicit_retirement_allows_fresh_subset_index` (a service lock still held) and `post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss` (`window_unknown`, already in known issues), passed when run alone. |
-| Nextest `ci`, `airk-core`, `airkctl`, `airk-retrieval`, `airk-endpoint`, `airk-https`, `airk-frontend` | 1,332 passed, 25 skipped |
-| Admin, shared UI, Help, VS Code | Admin 291 passed, 2 skipped. Shared UI 255 passed, 1 skipped. Help 22 passed. VS Code 1,127 passed, 2 skipped. |
-| Drift: I2, I3, packet and reads types, I3 fixtures, Admin assets, Help mappings | All passed |
-| Decision 50 packaging modules; `test_container_inputs` | 248 passed, 18 skipped; 10 passed |
-| check-repo; `git diff --check b80c2b3bb HEAD` | Passed |
-| `scripts/dev/boundary_check.py`; `scripts/dev/d6_archive_docs.py --check` | Both passed |
-
-The Clippy, Nextest and suite runs used `7b47ebaf2`. The two later commits touch only the imports of one `airkctl` test file; format and the three Clippy runs were repeated after them.
-
-**Mac Neo**, at `7b47ebaf2`, then with the feedback-test fix applied. SSH UID and console UID were both 501. The target was removed after each run; 114.5 GB were free afterwards. Evidence is in `~/airk-builds/cpu-only-20261207/evidence-r2/`.
-
-| Check | Result |
-| --- | --- |
-| Warnings-denied Clippy with `local-inference`, `gte-model-tests`, `test-support` | Passed with `--keep-going` after the second import fix. Before it, the run stopped on the `airkctl` feedback tests. |
-| Scoring tests, `airk-retrieval` and `airk-service` | 21 passed, including the Darwin arm64 INT8 witness and the injected-memory session test |
-| `airkctl` scoring tests; `airk-core` wire tests | 4 passed; 4 passed |
-| `--verify-workbench-scoring-runtime --timing`; `--verify-workbench-scoring-threads` | Both passed |
-
-**Still open.** No installer was built. The worktree's Cargo target on C: is to be deleted after the branch lands.
 
 ## 7 December 2026 · Unknown registry outcomes for CLI watch and configuration
 
@@ -8981,7 +8219,6 @@ isolated target with six Cargo jobs and incremental compilation. The
 commands, timings, source hashes and JUnit are retained in
 `temp/registry-register-decode/`.
 
-
 ## 7 December 2026 · Decision 82 Records browsing on the integration head
 
 `prep/record-browse-r2` replays the five signed-off commits from
@@ -9136,22 +8373,6 @@ wait) and ruled that the index never supplies a before hash. The service
 reaches the ingest witness through `airk_kernel::change_witness`, because
 `airk-ingest` is only a dev-dependency of `airk-service`. No dependency
 edge, store layout or `airk-state/1` format changed.
-
-The Windows shell, token owner and edit tool ran as `TYAI\tdotn`, SID
-`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was not used. No
-paid calls ran, and the installed AIRK was untouched. Cargo used Rust
-1.100.1, the worktree's `target/`, incremental builds and 8 jobs. `TEMP`
-and `TMP` were the `wb-change-witness-source-scratch` sibling. Inputs, read
-only: static ORT environment
-`D:/code/Github/airk/artifacts/workbench-v2/static-ort/x86_64-pc-windows-msvc.env`
-(SHA-256 `FB6C130B3C84C4FFB1591BA9AB1585326E923B7209EC66BE3370468C488637EA`),
-the MiniLM profile in `wb-gte-packaging/temp/gte-portable-model-inputs`,
-and the gte cache in
-`wb-gte-scorer/temp/gte-release-layout/models/workbench-scoring/gte-reranker-modernbert-base`.
-File hashes are in `temp/wb-change-witness/native-inputs.log`. The first
-wrapper run refused the ORT source because a WebGPU experiment build had
-added ten files; the coordinator removed exactly those files before the
-recorded runs.
 
 - Warnings-denied workspace Clippy passed in 148 s. All-features Clippy for
   the twelve changed crates passed in 113 s after `7952bcc94` fixed two
@@ -9669,7 +8890,6 @@ Warnings-denied all-targets Clippy passed for Core, catalog control, frontend an
 
 The JUnit SHA-256 is `d0382d596645699f1aec196713375c127c45f7553e850ae5fa03d24b9a45c01b`. The full receipts are under `temp/combined-reads-phase3-d88/`. After all owned writers exited, the target and fixture ownership audits passed. The matching Cargo outputs, MiniLM observation and native wire bytes were retained. Removing verified temporary duplicates and scratch reclaimed 85,902,529 bytes. C: and D: stayed above their floors. Phase 3 used **1.87 elapsed hours** through verified results and cleanup, including 0.78 hours waiting for the decision 88 head and slot. Work and validation used 1.09 hours excluding that wait.
 
-
 ### Phase 3 landing correction on the Records Help replay
 
 The quiet integration run of `b51a03672` stopped the family matrix at its 66.795-second partial Status comparison. The saved pair compared the test's native Window route (left) with CLI (right). MCP used a separate whole-index Open selection. Seventeen earlier family receipts from the same run show the native fixture returning `direct_observation_unavailable` while CLI and the Open comparison returned member results. The partial CLI receipt included the expected `scoped_read_unavailable`, the unconfirmed requested selection, and `query_submitted: false`. The lander retained the pair in `artifacts/testing/combined-reads/1ab99ab0a166c6cd65d7fcae7c8c2a8b.json` and the run in `temp/decision-89-phase-3-landing/native-full.log`.
@@ -9680,7 +8900,6 @@ The family, discovery, recommendations and capabilities comparisons now select o
 
 The new regression and the four affected matrices passed together, five of five in 102.219 seconds at one test thread, four Cargo jobs and zero Nextest retries. The original matrix took 37.771 seconds. An intermediate build caught two references to the former test backend before any test ran. Repository and schema checks passed for 5,200 public files and 361 Help mappings. The red run, final command, environment, timing and JUnit receipts are under `temp/combined-reads-phase3-window/`. The lander's full landing run and phase 4 gate remain separate.
 
-
 ### Window renewal evidence and phase 6 delivery
 
 The shared Window fixture now saves each failed W2 to `artifacts/testing/combined-reads/window-renewals/<window-id>/<event-id>.json`. Each receipt retains the service refusal or transport error, original service instance, catalog revision, test thread, process, time, advertised TTL, elapsed W2 time and time since the last W1, W2 or W4 acknowledgement this fixture observed. The lease is omitted. A single Health observation after `window_unknown` records the then-visible service instance if available. This observation is diagnostic and cannot change the W2 outcome.
@@ -9688,7 +8907,6 @@ The shared Window fixture now saves each failed W2 to `artifacts/testing/combine
 Two focused cases passed in 63.247 seconds without Nextest retries. The explicit-close case recorded an invalid lease, a same-instance `window_unknown` and a transport failure. The passing `post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss` case recorded `window_unknown` only 2,893 ms after the acknowledged lease against a 30,000 ms TTL. Its Health response identified a different service instance. The fixture deliberately stops and starts the service in that journey. Receipt `5b0f426f13e51d491e7062960408cfbc.json` establishes the cause of this occurrence. The older quiet-landing receipt and the earlier failing retirement run did not record an instance pair. Phase 8 will investigate those failures separately and determine whether either reproduces under the same lifecycle transition.
 
 The Window contract treats expiry as close. A successful read renews a live, matching grant. The service checks the grant before dispatch, then discards the final renewal result when returning a successful tool response. Phase 6 owns the delivery fix and injected-clock regressions for expiry at the boundary, independent W2 renewal, explicit close, release and regrant during a read. Use the existing typed refusals. Phase 8 owns instrumented fixture lifetime and root-cause investigation. [Window contract](../../split/contracts.md) · [Selection authority](../../split/selection-authority-spec.md)
-
 
 ### Phase 3 rebase onto the registry fixture sweep
 
@@ -9712,7 +8930,6 @@ One focused batch ran 13 tests in 50.007 seconds with 13 passes, zero retries an
 
 The retained phase 3 frontend and the phase 4 frontend produced identical 3,234-byte native discovery responses from one saved catalog, including the delivery receipt. SHA-256 was `34747c3f52b81f40ce78fa10baf26197a232058d2e35d8857681867617b31945`. Repository and Help checks passed with 361 mappings. The I2 and I3 generator checks, module boundary check and whitespace check passed. Local receipts are in `temp/combined-reads-phase4/`. The stopped run had no surviving writers. Its 539,517,904-byte fixture retains one installed GTE duplicate. All five files matched the approved retained original and manifest. Automatic execution review blocked its recursive removal, including the literal-path command after ownership verification.
 
-
 ### Phase 4 gate after the registry fixture sweep · 8 December 2026
 
 Phase 4 ran on `60b3d09fd5bb143f0984236fede16d3a6ae6cd1d`, directly above the phase 3 fixture handoff `a8402b7ff` and integration base `4e1d2013d`. All 31 non-ledger paths match the files reviewed by Grok on `2b4f2f5f9` (review `ctx_4960aed0c5ac`). The patch over all 32 paths has zero-context patch ID `b16f788e38f46e44e451d80ba93d56fa708d6a7a`.
@@ -9723,13 +8940,11 @@ Warnings-denied Clippy passed across 13 crates. Formatting, module boundaries, g
 
 The phase took 2.63 wall hours from the initial start at 21:31:47 on 7 December to gate settlement at 00:09:46 on 8 December (Mountain). This counts 0.76 hours through the initial slot request, 1.08 hours through the intervening lander window and phase 3 registry rebase, and 0.79 hours in the final gate window. The minimum observed free space was 770,858,033,152 bytes on C and 1,952,520,609,792 bytes on D. No gate writer remained. The separate 539,517,904-byte interrupted fixture remains with the coordinator for cleanup. Automatic execution review blocked recursive cleanup of the gate's verified 21,873,175-byte offline npm cache and 4,846,351-byte scratch directory. Both paths are recorded in `retained-after-gate.json`. Commands, exact fixture hashes, ownership, timings, JUnit and TAP receipts are in `temp/combined-reads-phase4-registry/`. This is the phase 4 Windows gate. The three full-batch release runs and the 1.8.222 installed gate remain later milestones.
 
-
 ### Phase 4 landing correction · Container input inventory
 
 The lander's decision 50 packaging run on `61cdfc821` identified one extra input in `test_all_external_rust_test_inputs_are_exact_manifest_files`. The renewal fixture joined a diagnostics directory directly to `CARGO_MANIFEST_DIR`. Parity replies and Window renewals now share the existing workspace-relative output calculation in `common::combined_read_output_root`. Replies remain directly under `artifacts/testing/combined-reads`. Renewal receipts remain under its `window-renewals/<window-id>/` subdirectory. The change touches only fixture code and this ledger.
 
 On the corrected files, the same 15 decision 50 Python modules ran 258 cases in 126.933 seconds. Of these, 240 passed and 18 were skipped. All ten `test_container_inputs` cases passed, including the landing failure. Six focused native tests passed in 91.860 seconds with no retries. They exercised the forced Window replacement, post-P14 ancestor loss, the CLI/MCP parity receipt and three registry fixture settlement cases. The run produced one new parity reply and six renewal reports in the expected directories. JUnit SHA-256 was `6e863beda9caf343eb60683bed1b6c03434c83e1ef834765c9353baf843a06a6`. The scratch directory was empty after the runs. The exact tested file hashes, commands, results and output locations are under `temp/combined-reads-phase4-packaging/`. Subsequent decision 89 phase gates include the full decision 50 packaging selection and all container input checks.
-
 
 ### 8 December 2026 · Decision 89 phase 5 · Native management observations
 
@@ -9739,11 +8954,9 @@ The mechanical dispatch extraction in `c9d0cba1f` passed 14 management tests. Th
 
 Four real CLI/MCP cases then ran once, serially. The helper-outage, native-handler and two-member ranked set cases passed. The workspace-default comparison failed. Both replies had identical selections and per-member allocations of 1,667 ms. Members 1 and 2 on MCP expired at 1,681 ms. CLI reported one unavailable member in 41 ms and completed the other in 75 ms. The first difference was `/agent_evidence/members/1/reasons/0`. The full replies are in `artifacts/testing/combined-reads/0c2bd8c0e472a464f40831426ed6bb1c.json`. The [known issues](known-issues.md) record this same workspace-default comparison before phase 5 and the same deadline versus unavailable distinction on its sibling transport test. The earlier workspace-default receipt is `wb-integ/temp/UI-gte-clean-follow-up-landing/airk-cli-combined-and-runtime.log`. Phase 6 owns the per-member deadline change. This focused run remains 3/4; its JUnit SHA-256 is `6a2c5ae3a781ccc69729ed850760696afc4f762dc6a44f4f7463a5a9876a52b3`. Commands, identity, clocks, fixture inputs, original totals and duration are in `temp/combined-reads-phase5/`. The full phase 5 gate is pending.
 
-
 The identical held-maintenance test also ran against the serialized owner in `c9d0cba1f`. Evidence commit `a8e2e704b` adds only that test and the phase 1 test-only entry barrier. The test body has LF-normalized SHA-256 `d2024f405fecaef9a89788740336ee5555fc7f91e36ff6d5263ea32f94da003c` on both commits. On the serialized owner the independent Store reader returned the committed Job, then the request actor returned `registry_busy` at the same assertion. That single execution failed in 16.199 seconds. The full JUnit SHA-256 is `cb17eb32c93afab5ba184de6178694ff0e6236a9c2e85789f3d353f5d9e1477d`. The same case passed in 3.617 seconds on `cd1a30fc3`, including its real lock and settlement checks. The historical witness stays on the evidence branch. The feature branch contains the green regression with its fix.
 
 At 01:02 Mountain the phase had used 0.84 wall hours since 00:11:36, including approximately 0.16 hours for the phase 4 packaging correction. The full gate and its elapsed time remain outstanding. The owner audit covered 52,733 target files (63,130,739,085 bytes). The focused scratch directory was empty after the historical run.
-
 
 ### Decision 89 phase 5 gate · 8 December 2026
 
@@ -9793,7 +9006,6 @@ The new CLI journey plants the original 14 bytes under a published reservation n
 
 The Windows shell matched the logged-in human and default owner. The run used Rust 1.100.1, incremental compilation, four Cargo jobs, the warm `target/` and its `rust-1.100.1` build directory. CLI replacement cases ran serially. Minimum observed C: free space was 730,402,603,008 bytes, above the 150 GiB floor. The build, test and fixture process owners settled. Output ownership was audited, and automatic execution review blocked removal of the remaining 789,515 bytes of generated scratch in `temp/q2`. Exact commands, source hashes, timings and JUnit are in `temp/quota-torn-legacy/`. CLI replacement JUnit SHA-256 is `825BE286D22384F2492B745C2F03C6DF3C8F39A5F75AE392BD851ECF9F093F3D`.
 
-
 ### 8 December 2026 · Decision 89 phase 6 · Runnable member deadlines
 
 Core apportions the original execution time among members with both a positive count and a positive byte allowance. Their canonical index order determines quotient remainders. Each zero-work member receives zero execution time. A short parent deadline still bounds every launch, and verification retains its own budget. Native Help and the generated CLI reference explain the public meaning of `members[].allocation.deadline_ms`. The CLI parity comparison independently checks that distribution before normalizing timing.
@@ -9802,13 +9014,11 @@ The original phase 1 case 3 failed at 157 ms on `8cc900775` when the sole runnab
 
 The workspace-default parity fixture now opts into the existing I4-only agent member clock for its real browser, native, CLI and MCP calls. The service request keeps its outside deadline. The test and its three-member sibling passed in 39.175 seconds with no retries. The exclusive Nextest override was removed. The command used one test thread during the lander's quiet window. The parallel phase gate and three release batches remain pending. The first focused build used a different feature graph and reached its 5 GiB local reservation margin before running a test. The corrected build reused the shipping feature graph. The original run, disk samples, exact test commands, JUnit and fixture inputs are in `temp/combined-reads-phase6/`. No test was removed.
 
-
 ### Phase 6 Window lifetime · 8 December 2026
 
 A Window read now holds the original grant through delivery. Each request has its own deadline on the injected Window clock. Dropping the last hold restarts the 30-second idle period. Cancellation releases a hold even if the worker has not settled. A late worker cannot extend it beyond the original deadline. Each evidence write takes the Window owner before the existing source-delivery fences. If the original authority has already gone before the first byte, the authenticated connection can carry a fixed typed refusal. Revocation after a partial write still closes the exchange.
 
 The Windows focused run passed 29 Window and source-delivery cases in 1.266 seconds with one test thread, four Cargo jobs and zero retries. It covered two overlapping reads past 30 seconds without W2, exact expiry after completion, cancellation and late settlement, close, release, regrant, a fenced source mutation, the real framed refusal and revocation during a partial write. The previous successful-read renewal test mixed a W2 into the observation. The replacement checks the full idle interval after completion with no intervening renewal, and a separate case checks changed grants. One earlier test build reported two test decoder type errors before execution. The corrected JUnit SHA-256 is `91b4344b1429bc46a3df85d27828c2704636a16b6deded7a283faad90118fc35`. Service Clippy with warnings denied passed after moving ownership of the hold to the outer response. Receipts are in `temp/combined-reads-phase6/`. Client renewal, member readiness and the full phase gate remain in progress.
-
 
 ### Phase 6 member readiness and execution · 8 December 2026
 
@@ -9816,14 +9026,11 @@ The original two-member Find witness from `4ba9f30c9` now passes with its test b
 
 The earlier pending-member test asserted a 100 ms cutoff before any publication observation on a 3,200 ms request. It now checks the original 3,200 ms watchdog at that same boundary. Separate tests check the 100 ms execution cutoff after readiness and clipping to the parent. The focused 10-test Windows selection passed once in 1.000 seconds. It includes capacities 1, 2, 3 and 8, a slow first and fast later member, report and require disclosures, the two original red witnesses and the post-readiness execution cutoff. JUnit SHA-256 is `45f53f5f215d1cbeaf38413ca171f3b4d7741b36d7365597eca984e53be274e5`. The full phase gate remains outstanding.
 
-
 ### Phase 6 physical Window owners · 8 December 2026
 
 The I2 session now renews W2 on a thread independent of both reads and subscription polling. Its injected-clock test holds the original Window read and an Assistance drain open across the same ten-second tick. Four focused session cases passed in 0.376 seconds, including scope selection, renew and close, and draft acknowledgements. The native terminal owner and live console chat now start their own W2 timer as soon as they open a Window. The Case command uses that timer throughout witness preparation, execution and finish. The removed Case-only loop covered the witness body and would have duplicated W2 on the same lease.
 
 Two native pipe tests held real M3 requests open, advanced the physical owner's timer, observed W2 on a second connection for the same Window and instance, then completed the read and W3. Both passed in 0.058 seconds. An earlier fixture build attempted to share a non-thread-safe test broker. Its corrected run exposed the synchronous W3 teardown on the test runtime thread. The final harness drives teardown from the native owner's thread and verifies its W3 frame. Receipts are in `temp/combined-reads-phase6/`; the final session and native-pipe JUnit hashes are `8fa25469a8923a568fc0b5135528b1d7319108cb687d5cdc8c4d796718f4abad` and `c132bccd1ed654e8f21e65b9288732ac7e6d6506c4dac11d4a780014d797763f`. The delegated MCP paths and separate Workbench owner lease remain under examination.
-
-
 
 ### Phase 6 Workbench and MCP client renewal · 8 December 2026
 
@@ -9833,12 +9040,9 @@ The Windows editor test held a framed I2 Workbench call open until the same sess
 
 Scoped warnings-denied Clippy passed for the service, kernel, frontend and airkctl. Repository, boundary, generated I2/I3 and whitespace checks passed. Commands, counts, timings and source identities are in `temp/combined-reads-phase6/`. At 02:51 Mountain, 1.79 wall hours had elapsed since phase 6 began at 01:03:44. This interval overlaps the phase 5 gate and its handoff. The phase 6 full native, packaging and surface gate and independent review remain outstanding.
 
-
 ### Phase 6 packaged Help · 8 December 2026
 
 A clean build of the Admin bundle on `445cb757d` found that the shipped asset still described every set as granting whole indexes. The Help source and generated manifest already described membership predicates and the runnable-member deadline allocation. Rebuilding from that phase 6 source brings those words into the packaged Admin JavaScript and updates its content-addressed reference and integrity manifest. The sealed check matched all four files and six bundled Help tests passed. The JavaScript SHA-256 is `f39806894aa1706bbe2f1580be9ba6819dbed7e4224412cb56fc0257e39d2513`. Receipts are under `temp/combined-reads-phase6/phase6-packaged-help-*`. The full phase 6 gate still awaits the integration base with phase 5 and both separately assigned fixes.
-
-
 
 ### 8 December 2026 · Decision 89 phase 7 · Transport and Workbench selection parity
 
@@ -9849,7 +9053,6 @@ The browser and both editor result lists now use one presentation of the native 
 Five native cases passed in 70.765 seconds using source-matched client and console images, four Cargo jobs, one test thread and zero retries. They exercised the nine CLI expectations, I2/I3/CLI/MCP Find including scoring settings, a ranked set with overlapping memberships, project record browsing, and the v3 project transfer. The transfer fixture reopened a retained decision 88 file-change event in the second index, matched its portable bytes through the owner and Admin, and checked that a narrower selection omitted the event. The JUnit SHA-256 is `76a9b62e2b9cb092f21f53e8d5a9bb8a4406a7cd01e26950ad5e287190a0a70c`.
 
 The browser and shipped editor DOM order comparisons passed 2/2. The focused host and projection selection passed 70/70. The final editor selection passed 49/49, including refusal of a crossed member pointer and the complete raw receipt through both order changes. These selections overlap. An intermediate editor check loaded TypeScript output before the ship bundler had embedded the webview constants. The original failure reported `EDITOR_STYLE is not defined`; the final run loaded the shipped bundle. Admin and editor type checks, the sealed Admin asset check, all ten container input checks, repository and boundary checks passed. The individual receipts and red runs are in `temp/combined-reads-phase7/`. The full phase 6 gate has priority, and the full phase 7 gate and external review remain pending.
-
 
 Warnings-denied Clippy passed for the native combined-read test target in 50.95 seconds. Focused work through 03:14 Mountain took 0.34 wall hours from 02:53:51, while the lander held the phase 6 base. Time for the independent review and full gates is still outstanding.
 
@@ -9873,7 +9076,6 @@ The three focused CLI recovery cases passed in 104.789 seconds with four Cargo j
 
 On the final source the three service owner cases passed in 4.924 seconds, including the new case in 1.412 seconds. JUnit SHA-256 is `3b1c8690a1b9f82b568baf126e2067aa4ab6661efca0a07fc17fc6f2d1305cd0`. The focused validation window from 05:18:52 through 05:30 Mountain took 0.19 hours. A fresh grouped landing, the three unchanged load runs and the installed candidate remain outstanding.
 
-
 ### Decision 89 phase 8 focused evidence, 8 December 2026
 
 The quiet phase 3 family run started at 22:15:56.921 Mountain on 7 December. Its first saved CLI mismatch was Code Facts at 22:16:49.335. All 17 successful CLI deliveries with a corresponding native refusal named the same service incarnation, `674d488094bd55dbc4877b9d65daf596`. The final partial Status comparison at 22:17:03.556 carried two error envelopes. The native adapter had retained its original Window across the matrix. The CLI could replace its Window after any W2 error. Neither the original W2 refusal nor the original Window's issuer was saved. Closing that Window reproduces the divergence. Its actual first invalidating event cannot be recovered from the artifacts. The integration receipt is `wb-integ/temp/decision-89-phase-3-landing/native-full.log`.
@@ -9891,7 +9093,6 @@ Fourteen focused tests passed in 163.361 s with four Cargo jobs, one test thread
 Following Grok review `ctx_9d35a816d2c7`, four more source-retirement loops now subscribe to the fixture control directory before applying the retirement. Each notification wakes the loop to check the exact binding's durable Store removal record. Each loop retains its original 90-second deadline. The ancestor-loss, individual-file and shared-root cases still read the healthy member during cleanup. This removes the four 25 ms and 100 ms sleep polls in `deleted_source_recovery.rs`. All original cases and assertions remain.
 
 Six affected Nextest identities passed in 210.871 seconds with four Cargo jobs, one test thread and zero retries. They covered fresh-subset retirement, individual-file loss, missing storage on a shared root and all three ancestor-loss variants. The selection skipped 112 other identities. Warnings-denied Clippy passed for the changed test target in 42.48 seconds. Receipts under `temp/combined-reads-phase8/retirement-events-*` identify base `1f8080303`, tested file blob `4ebf986e7c1e6ec447d15802f3bb7faf1774ad07` and JUnit SHA-256 `b891b7fa39255eb69b7e0559948b30ae5ea2749074947b68bd0141bb1143b939`. The follow-up through focused validation took 0.10 wall hours. The full phase 8 gate and three phase 9 load runs remain outstanding.
-
 
 ### 8 December 2026 · Decision 89 phases 8 and 9 · Three full-workspace Windows runs
 
@@ -9971,16 +9172,6 @@ The portable packager bound that VSIX by commit, tree and digest.
 | `airk-1.8.219-aarch64-apple-darwin.zip` | 217,673,437 | `3eec1b68b5a11d9a47f9695aef42abfcf5fac19fb31f2f1b32b49bfd6edd855d` | 17.660s |
 | `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-portable.zip` | 220,079,576 | `079b422bbe6b46fec2815c410b6489b28a57b82bce372b6e411652d630b856a7` | 13.714s |
 
-The DMG mounted and matched the verified payload. The native and portable
-ZIP inventories matched their manifests. The DMG and portable receipts
-set `signed_distribution` and `notarized` to false, and inspection found
-the development ad hoc app seal. The service carried exactly the five gte
-files, with the INT8 graph as its only Workbench scoring graph, and had
-no dynamic ORT or Core ML link. Both CPU checks from the extracted portable
-ZIP matched the reference logit, 3.306544065475464. The new DMG is 54.7%
-smaller than the 7 December rehearsal DMG. The two ZIPs are 55.8% and
-55.5% smaller, respectively.
-
 No package check failed. The known `rust-objcopy` lookup warning for
 `@rpath/libLLVM.dylib` recurred. Both shipped arm64 executables had no
 DWARF segment. VS Code compilation retained its CSS `@import` warning.
@@ -9998,17 +9189,6 @@ model and signature checks, timings and cleanup receipt are under
 are under `~/airk-builds/wb-rehearsal-f17a06107/src/artifacts/rehearsal-*/`.
 
 ## 8 December 2026 — Retire obsolete files during Inno upgrades
-
-R1 refused the 1.8.221 CUDA to 1.8.222 CPU upgrade before placement
-with exit 7, `in_place_payload_unverified`. Native setup checked existing
-candidate paths against the current install's settled inventory. The
-1.8.221 inventory sealed 781 files and omitted 33 static ONNX Runtime
-notice files that the previous CPU installation had left in the program
-root. All 33 match the 1.8.220 packaging inventory in length and SHA-256.
-That inventory's digest,
-`cc2ebb3a97f2189240dad7d04cd1b52b10f79fc92a7a8b0b0fd9b31676995e90`,
-matches the settled 1.8.220 operation named by the 1.8.221 operation's prior
-I4 image. Both images name the same installation and program root.
 
 The worker recorded each path, byte count and hash in
 `temp/upgrade-notice-recovery-before.json` under the `wb-upgrade-verify`
@@ -10093,11 +9273,6 @@ identities used by the incoming inventory, and removes an empty directory
 only through the pinned program root. An absent directory or a directory
 with remaining content is left alone. The Windows handle checks refuse
 reparse points and prevent a directory rebind from authorizing deletion.
-
-The new native fixtures exercise a CPU-to-CUDA-to-CPU sequence
-(`1.8.220 → 1.8.221 → 1.8.223`), modification of an obsolete notice
-before Prepare and after candidate placement, and directory retirement
-with incoming, occupied and unlisted directory controls.
 
 The follow-up uses the same verified Windows human SID, the child
 worktree's existing Cargo target, at most eight build jobs, and
@@ -10647,7 +9822,6 @@ mappings, with four existing pending entries. Changed Rust formatting,
 whitespace and the dependency boundary check passed. The latter
 reported the existing stale-exception and reduced-cycle warnings.
 
-
 ### 8 December 2026 · Shared editor appearance and lifecycle feedback
 
 The candidate starts at `f95927ae0204c1a4c9de1f981f4e64c80dc53cb0` on
@@ -10936,20 +10110,6 @@ release integration.
 | Pages platform cards, VSIX and Product Help | GitHub release `downloads` calls Downloads page `build`, **Verify the exact published tag and its tested producer** and **Generate direct downloads from published AIRK releases**, then `deploy`, **Publish AIRK's downloads page** | The reusable call supplies the exact tag and requires it in the verified catalog. It runs the tag verifier directly for releases created by the workflow token. All four platform cards include the record links. Step 2 includes the VS Code menu and CLI instructions, the step headings have spacing, and Product Help has its own link outside the release block. Help comes from the verified VSIX. |
 | Four product screenshots on GitHub, Pages and Marketplace | GitHub release `preflight` and `assemble` validate and publish the PNGs, Downloads page `build` stages them, and Extension release `publish` verifies them | This base has no `site/screenshots` PNGs. Preflight enumerates each missing or invalid file before signing. Pages and Marketplace consume the public release bytes. The capture tool currently covers browser Admin and Workbench on three clients. A separate Management image would need a new capture and review, so the listing uses the four existing surfaces. |
 
-The GitHub variable `AIRK_MODEL_BUILD_INPUT_ASSET_ID` returned `847347420` and
-the read-only asset API returned `airk-model-build-inputs.zip`, uploaded,
-45,947,927 bytes with SHA-256
-`5a26b93f7b5aa1ccc5d4ed527075f9a1bca605786b9eee14705f91661af07379`.
-CI, hosted macOS signing and extended qualification already consume that
-variable. The release build uses static CPU ORT and the INT8 gte graph.
-The FP16 dependency named in the static ORT lock is an upstream build
-dependency. The package path stages the approved five-file INT8 payload.
-Previously the all-feature tests ran before that payload was available. CI
-now passes the staged directory to those tests and optional container
-qualification receives the same five pinned files from its cache. Intel
-keeps the existing hosted package checks without a separate scoring
-qualification run.
-
 On this host the interactive session, shell, Orca app and new outputs matched
 `TYAI\tdotn`, SID and default owner
 `S-1-5-21-3678370870-3858642417-826968105-1002`. The worktree audit covered
@@ -11067,7 +10227,6 @@ The updated editor fixture returns a native Health result and checks the rendere
 
 Windows validation ran as `TYAI\tdotn` with effective and default owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`, using Node 24.15.0. The focused editor regression passed after reproducing the baseline failure. The full shared UI command `node --test --test-concurrency=1 packages/ui/test/*.test.mjs` passed 257 tests with one skipped. `npm test --prefix packages/admin` passed 293 with two skipped. `npm test --prefix packages/vscode` passed 1,146 with two skipped. The repository check covered 5,245 public files, and the whitespace check passed. Receipts are in `temp/service-exit-validation/` under the `management-open-` prefix.
 
-
 ### 9 December 2026 · Worker start circuit after registry contention
 
 The 1.8.226 single-window control had the same revision 316, WindowScope
@@ -11105,7 +10264,6 @@ does not charge the circuit. Startup, activation and accounting errors
 retain their private chains. A confirmed exhausted circuit directs the user
 to the worker log and project restart. The Store returns the recovery
 count that it committed in the accounting transaction.
-
 
 Windows validation used `TYAI\tdotn` with effective and owner SID
 `S-1-5-21-3678370870-3858642417-826968105-1002`, the worktree's incremental
@@ -11734,7 +10892,6 @@ shell execution policy rejected recursive deletion of the 5,086,717,179-byte
 isolated Cargo target. Its writers have exited and the target remains available
 in the worker worktree.
 
-
 #### Indexes sidebar review follow-up, 9 December 2026
 
 Grok found that the Indexes sidebar link opened the installation-wide picker
@@ -11755,7 +10912,6 @@ The verified same-user shell removed the idle
 `temp/browser-shell/cargo-target/` after checking that its writers had exited.
 Free space on C: increased from 540,327,206,912 to 545,139,777,536 bytes.
 The native timing and test receipts remain in the worktree.
-
 
 #### Release web capture region wait on the combined shell, 9 December 2026
 
@@ -11964,7 +11120,6 @@ used `node --test --test-reporter=tap --test-concurrency=1`. The receipts
 are `edge-unit-final.tap`, `edge-integrated-final.tap` and
 `edge-release-fixtures.tap` under `temp/browser-shell/scratch/`.
 
-
 ### 9 December 2026 — AIRK 1.9.0 release preparation
 
 The `release/1.9.0` branch uses the fresh Orca dispatch worktree at
@@ -12037,7 +11192,6 @@ workflow provides the published source and artifact digests through
 The two commits are local. Hosted signing, publication and installed
 cross-platform qualification are outside the scope of these checks.
 
-
 ### 9 December 2026 — Reconcile Workbench release preparation with main
 
 Local branch `workbench2-main-merge` merges PR #84's Workbench tip
@@ -12079,15 +11233,6 @@ build jobs were skipped after Contracts failed.
   failures used signed-session fixtures with Windows paths on POSIX. The
   path, receipt and digest now describe the same fictional host installation.
   The 1.9 version pin was compatible with the expected installer metadata.
-- Checkpoint command receipts preserve the original Windows path syntax and
-  the real token case checks the recorded campaign account. Their host or
-  account prerequisites now give explicit skips. The actual token case
-  still compares the production observer against an independent owner probe.
-  The remaining CUDA cases run with native absolute paths for the handoff,
-  rebuild manifest and preservation fixture and with a stat mock scoped to
-  the input being exercised. Python 3.11 lacks `Path.is_junction()`. The
-  Windows D guard uses `lstat()` and refuses symlinks and Windows reparse
-  points, with a new regression covering files, links and missing paths.
 - Contracts now sets `TMPDIR`, `TMP` and `TEMP` to the canonical runner temp
   directory before starting Python discovery. The original Mac `/var` and
   Windows short-name aliases disagreed with resolved keys in macOS installer
@@ -12109,16 +11254,6 @@ build jobs were skipped after Contracts failed.
   retaining its zombie, PID, group, owner and completeness checks. Its
   regression exercises the status grammar and the integration tests print
   the specific cleanup refusal on failure.
-
-No tests or scripts were removed. Decision 86 keeps the internal MiniLM
-`gpu-cuda` build feature. The documented `provision-cuda-static.py` and
-`cuda-runtime-environment.py` CLI and handoff owners still call the checkpoint,
-fresh Windows D and incremental verification owners. The archived-input
-`build/rebuild.py` CLI validates the historical manifest structure without
-executing it, and the documented `preserve-cuda-test-images.py` CLI
-authenticates the retained Cargo test-image roster. The repository and
-release workflows contain no opt-in to CUDA. The release still stages the
-CPU runtime.
 
 Validation used clean copies of the PR source without ignored inputs. The
 Windows account and default owner were `TYAI\tdotn`, SID
@@ -12457,3 +11592,25 @@ and verifying the model originals. Cleanup reclaimed 1,007,359,424 apparent
 bytes in WSL and 242,767,253 bytes of Windows model duplicates. WSL reported
 905,207,074,816 free bytes after cleanup. C: and D: had 444,987,498,496 and
 1,952,201,764,864 free bytes.
+## 9 December 2026 — CPU indexing and scoring on all platforms
+
+Indexing uses the CPU on every platform. Search reranking and screen-context scoring use the built-in INT8 gte model on the CPU. MiniLM keeps its pinned weights, revision and 384 dimensions. The CPU format parsers still read kernel, shader and assembly files. The UI reads the native scoring status: a verified scorer is ready, and a null availability is idle.
+
+| Path | What it was | Why removed or changed | Evidence |
+| --- | --- | --- | --- |
+| `scripts/` | Separate compiler, static-archive, checkpoint, incremental-consumer and fresh Windows build commands | Their sole product and its packaging route were retired. The static CPU engine still has its own build. | No caller in the owned sources after removal. One container copy instruction at baseline line 447 belongs to the container seat. |
+| `scripts/tests/` and the retired build trees | Tests for alternate producer, rebuild, provenance, staging, platform packaging and image-preservation commands | Each asserted the behavior of a deleted command. Existing CPU installer, portable, signing and notice checks still exercise their owners. | Compared named tests and checked removed path references from baseline `618cb98e1`. The per-test receipt records the original file, line and reason. |
+| `scripts/workbench-scoring/`, `scripts/indexing-plan/` and `scripts/container-inputs.json` | Alternate platform probes, environment inputs, graph exporter and staging locks | None produces a shipped CPU model or runtime. | No caller in owned sources after removal. The same frozen input projects 804 installer and 804 portable entries before and after. |
+| `tools/retrieval-train/` and `scripts/arbiter-answer-eval/` | Separate training, export, agent evaluation and study runners, freeze files and tests | These producers were tied to the retired experiments. CPU numerical and lexical study utilities survive. | No caller in owned sources after removal. The evidence-selection and study-admission tests passed. |
+| `supply-chain/`, `.gitattributes` and `third_party/` | An unused package exemption, stale archived-source rules and producer wording in a research notice | The dependency is absent from both lockfile revisions. Existing CPU grammar and license policy still applies. | Compared lockfiles and old path references. The notice and supply-chain focused tests passed. |
+| `tools/parser-train/data/licenses/` | A compressed upstream setup guide mirrored beside the license | The guide documented the retired setup. The upstream URL, content digest and standalone MIT license remain. | The exporter verified 23 files and 495,280 rows. Its 18 tests selected 17 passes and one skip. |
+| `docs/`, `notes.md` and the release-image inventory | Current guidance, historical experiments, CSV results, a status capture and retired script links | The records referred to removed tools. Kept the existing CPU results and the written-source parser guide. | The Markdown link scan found zero missing targets. Reviewed 530 distinct images from 541 paths. The revised Word tutorial and its PDF have 59 rendered PDF pages. |
+| `packages/`, `site/` and the MCP Help sources | Scoring status presentation, browser test fixtures and product guidance | The service returns a required nullable availability field. Indexing and scoring both use the CPU on every platform. | VS Code and Admin compiled with the native I3 projection. Focused UI, Edge and release-capture tests passed against the new fixture. |
+
+The frozen 1.8.229 package receipt identifies source `5804aa8398faa23d740a51b37447d52bda6707d7`. All 804 installer paths matched the published inventory after normalizing its historical notice prefix. The portable archive had 813 entries including its packaging extras. Both projections retained 796 notice or license paths. The 162-entry VSIX was hash-verified and the two VSIX packaging sources were unchanged. Final cross-platform package and per-file content comparisons belong to integrated qualification.
+
+The work ran as the logged-in `TYAI\tdotn`, with SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. Actionlint, four generated contract checks and whitespace passed. The source-level Help edit requires one shared regeneration after merge. The final standalone repository check reaches Help and reports that the shipping projection is stale. The coordinator owns that regeneration, the integrated test suites and packaged smoke checks.
+
+Decision 91 is unchanged. Comparing the branch with `618cb98e1` gives an empty diff for the registry `live_wal*` sources, `private_storage.rs`, `stopped_recovery.rs` and the backup and data relocation modules. The decision row itself is byte-identical. WAL sidecars, checkpoints, single-file DELETE-mode backups and the one-time 1.8.x conversion retain their existing owners.
+
+The detailed baseline dispositions, named tests and caller check are retained in this worktree's `temp/cpu-only/` alongside the frozen roster and validation receipts.

@@ -1,6 +1,6 @@
 # AIRK
 
-> AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes a user's code and documents on their own machine and returns bounded, cited evidence to people and coding agents over MCP, a command line, a browser Workbench and a VS Code extension. Source files are read-only inputs. AIRK runs no planning loop, starts no agent on its own and routes no model.
+> AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes a user's code and documents on their own machine and returns bounded, cited evidence to people and coding agents over MCP, a command line, a browser Workbench and a VS Code extension. AIRK 1.9 runs indexing and scoring on the CPU on every platform. Source files are read-only inputs. AIRK runs no planning loop, starts no agent on its own and routes no model.
 
 Read `docs/ai/README.md` first. The pages under `docs/ai/` are written for AI agents: they are short, mark each claim as current, plan or historical, and link to the authoritative contracts, decisions and code. Many other documents in this repository are dated records of past work; `docs/ai/current-and-historical.md` says which.
 

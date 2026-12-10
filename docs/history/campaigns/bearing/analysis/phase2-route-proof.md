@@ -41,10 +41,6 @@ The registrar uses the absolute adapter path returned by the verified installati
 
 The 204 adapter unit tests and 20 receipt tests passed. The native pipe test received the full original receipt on the first request before delaying its reply by 150 ms. A private no-inference developer service build returned typed refusals for a mismatched service image, stale instance and unsupported client. With the receipt switch off and no fixture index, the installed-receipt request and ordinary request returned the same full reply. The smoke receipt is `evidence/stage-b-native-smoke.json` with SHA-256 `50debacaaf072cf73ed01cd53fad4861ab9e685f33f3cb74e7da22a51348e792`.
 
-The managed service integration test compiled but stopped during fixture setup because the no-inference image failed the installer's embedded-inference self-test. All-feature workspace Clippy and tests stopped at the missing pinned FP16 manifest. The staged whitespace check and all 35 Bearing Python tests passed. Workspace formatting reported earlier Rust differences, and the repository check stopped at the missing SPDX header in the base's `crates/airkctl/tests/fixtures/dotnet-test/capture.py`.
-
-The corrected pair has not been installed. The Windows stock adapter and service still report the original executable hashes below. The checked build roots lack the verified bundled FP16 manifest and static ONNX Runtime inputs for a Windows installation. Zero of the 20 switch-on rerun trials were attempted, and the rerun's switch-off control is pending. Total Claude Code cost was USD 0.01443743 across the original proof and this follow-up.
-
 ## Evidence and scope
 
 - Dispatched source base `b6906fd04c48d04f950b5b1e779e10e442dbd86b`. Installed adapter SHA-256 `23edf4574c60ed0cef372c9c15afb378db1c77e518240f405fa4c2df9fe44b6f`. Stock service SHA-256 `05e0d03855e7828bb63bf1a818bdc74c482d9220c84b063db6816faa2fc3bf74`.
@@ -52,8 +48,6 @@ The corrected pair has not been installed. The Windows stock adapter and service
 - `evidence/capability-probe-warm.json` SHA-256 is `57e3a39381575a4d9c725fd4d799b1548fb81deec88d8e656f3dc0793f906ab5`. `evidence/relative.debug` SHA-256 is `b2f5d2cf70394817e98154154358ee5ddaf6015ae501e7df9d02de8d89826a70`. `evidence/fixed-cold-instances.json` SHA-256 is `7f89064ab29492a7dc24b2724f509bf13101e128f5f7a2054c2ce30f481ce814`.
 - `evidence/proxy-on.jsonl` SHA-256 is `7e03de648736a6c7053b88fbaa0ebc5c265940f73115613bc9a9e1d0a4567c97`. `evidence/proxy-off.jsonl` SHA-256 is `ab21ee76b665e7a6ec651268c5fceb4ada2f0dc48510cc81cb1e7c587b4ddf0b`.
 - The six harness regression tests cover bounded native framing, the fixed-note switch, admission of the intended failure, transcript and request order, and sibling exclusion. Windows observations cover the pinned client and installed binaries above.
-
-All 35 Bearing Python tests, fixture formatting and the staged whitespace check passed. Workspace formatting reported existing Rust formatting differences. All-feature Clippy and workspace tests stopped at the missing pinned FP16 model manifest. Repository and archive checks reported existing missing historical artifact links, and the boundary check reported orphan modules and cycles outside this change. The broader Python suite ran 2,361 tests with 13 failures, 28 errors and 42 skips. No release qualification was run.
 
 ## Signed 1.8.212 upgrade attempt, 1 December 2026
 

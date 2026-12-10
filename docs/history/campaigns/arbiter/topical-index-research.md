@@ -15,15 +15,11 @@ of the gates below.
 
 ### 1. Establish the model and input identities
 
-Use one inference stage, Arbiter, with the pinned Qwen3-Reranker-4B revision, 8-bit block-rounded weights expanded at load for FP16 computation on CUDA. Deterministic code finds candidates and assembles replies. Sonnet is the external calling agent in a later end-to-end trial. Keep the seven-tool shipping skill naturally available in the AIRK conditions.
-
 Before scoring, verify checkpoint shard and tokenizer hashes, actual loaded model class, precision, device, quantization census, yes/no tokens and the publisher's system prefix and assistant suffix. Reject a mock, CPU fallback or superseded model. In end-to-end work, record the model behind every routed tool, including ordinary search, and distinguish offered tools, actual invocations, model judgments, failures and evidence delivered to the caller. An unknown submission retains its original error and replay status.
 
 Freeze caller inputs, source revisions, exclusions, candidate paths, tie order, budgets and independent grading inputs. Exclude denied paths before any source read or map build. All arms use the same 40 eligible file identities per task. Retain raw sanitized extraction differences separately. Removing two denied Bookbuilder files shifted two C3 pool positions and a deep reference rank from 853 to 851. Pinning allowed file identities isolates the scoring experiment; report any remaining divergence from historical rankings or evidence. Grading notes never enter candidate selection or a model input.
 
 ### 2. Test the scoring question at a fixed output budget
-
-On the 20 development tasks, compare the existing bundled task/needs/anchors file query against one need per judgment with task context and the same cards. Preserve the trained wrapper. Give each need a turn to nominate a file and deduplicate the result. This tests scoring and the aggregation needed to turn multiple scores into one reply. Run both a full 40 files per need and a fixed 40 total judgments per call. The latter uses a reproducible allocation by pool position for this experiment; its result is specific to that allocation. Report actual GPU invocations separately from identical pairs reused from cache. Retain standalone timing checks for both preselected A1 tasks.
 
 At the fixed pair count, compare labeled task/need/anchor fields, removal of anchors from reranking while preserving retrieval anchors, a direct-evidence instruction that admits useful partial evidence, and line-complete excerpts with a verified declaration or heading when available. Keep the full task for the first comparison. Consider shortening it only if measured token allocation or clipping warrants it. The trial uses 1,024 input tokens and caps each scoring excerpt at 480 characters. A prior reconstructed input used 586 tokens and fit. A later evidence-kind prompt or score threshold needs its own justification and held-out calibration.
 
@@ -37,21 +33,13 @@ The product hard limit is the caller's budget for the **whole serialized MCP rep
 
 ### 4. Judge delivered evidence and decide
 
-An independent checker reconstructs scorer inputs and verifies the bytes actually returned at their cited paths and ranges. Report full and partial reference delivery, per-need coverage, omissions, unsupported coverage claims, file-only pointers, pair counts, clipping, GPU time and bytes. Count eligible needs separately: of 98 caller needs, 86 have positive located references, 11 lack a positive mapping and one has only absence evidence. Report these limitations and per-task gains and losses, including broad and narrow strata. A location or a range that was merely proposed receives no delivered-text credit.
-
-Prefer the least expensive variant that maintains evidence quality. Advance a change that adds verified evidence at a justified cost, or holds quality while reducing work. Review consequential per-task regressions explicitly. If a larger cap or a new prompt only adds bytes or GPU work, keep the simpler control. These are development results. Preserve the sealed checkpoint for independent confirmation and bring the paired evidence to the user before spending on agent sessions.
-
 ### 5. Validate the agent workflow before a Rust decision
 
 After review, compare ordinary tools with the selected single-Arbiter prototype on matched tasks. If comparing two Gather implementations, require both to serve the approved single-stage model, or label them explicitly as two prototype implementations. A qualifying native 4B implementation is currently unavailable. Reuse historical controls only when inputs, environment, pricing and grading remain comparable. Any fresh evaluation should use unseen tasks for its generalization claim.
 
-Use the same acting model, permissions, test access and stopping rules. Use genuine indexed editable workspaces for changes, verify publication after edits, and let the agent run tests, inspect failures and repair in the same session. Run independent final checks. Preserve bypass and typed failures as observations. Primary outcomes are independently verified final correctness and total caller spend through completion. Report first-pass results, cache pricing, round trips, local GPU time and startup costs separately. The existing aspiration is about 30% lower average caller cost with correctness held. A Rust port decision follows review of those results, including source isolation, freshness, budgets and error semantics.
-
 **Resume after approval.** Verify the partial receipt and exact source, harness, scorer and grading identities. Continue missing tasks into a fresh receipt and require unique coverage. If an input or behavior changed, rerun the affected cases under a new identity and explain why. Then run the budget replay and bring the paired report to review. The saved pilot is never silently counted twice.
 
 ## Single-Arbiter development results on 28 November 2026
-
-The completed replay contains 20 unique tasks and preserves the two original pilot rows byte for byte. The authenticated Qwen3-Reranker-4B model reproduced all 800 original bundled control scores exactly on CUDA. The independent grader verified the scored prompt hashes and the delivered text against source. The development set contains 98 caller needs, of which 86 have an independently mapped positive reference. A need with a complete reference received at least one whole acceptable source range. It may still require additional facts to answer. The stricter full-range metric differs from the historical five-line overlap measure.
 
 | Task/need and file treatment at 14,000 passage bytes | Judgments requested | Needs receiving a whole reference / 86 |
 |---|---:|---:|
@@ -539,8 +527,6 @@ Seventeen notes gained qualifying passages and five lost them. On the full-passa
 
 Munarium-T1 stayed at two fully qualifying notes out of five. Its N5 file fell from sixth to thirteenth and lost its pointer. The largest regression was munarium-N-W1, from three qualifying notes to zero. Two notes in reports_api.rs became file pointers as it moved from first to fifth. The API-types lib.rs fell from fifth to twenty-fifth and its note disappeared. Bookbuilder-N-C2 lost a passage when its file moved from second to eighth. Munarium-N-A1 lost a passage as its file moved from first to second. A file making the shortlist does not guarantee that its essential range fits the reply.
 
-The A6000 loaded and block-rounded the local weights in 15.16 s. Warm scoring of 40 pairs took a median 3.31 s per task (2.27–4.26 s), 66.04 s total across the 20 calls. Three of 800 pairs hit the 1,024-token limit. The timing covers tokenization and scoring. The replay shared deterministic scans between arms and provides no independent end-to-end candidate latency. Keep this as the stronger replay candidate. The regression cases and paired agent cost and correctness remain open before a port decision.
-
 **Qwen passage budget, 27 November 2026.** Replayed all 20 saved top-40 orders at passage caps of 14,000 and 20,000 bytes. The 14,000-byte controls reproduced every note and byte count. Fully covered notes rose from 40 to 46 of 113 across five tasks, with no note regressing. Three additional missed notes gained a file pointer. Actual passage bytes rose from 254,878 to 330,032 across the calls (29.5 percent). Bookbuilder-T1, Munarium-A1, C2 and N-W1 gained one qualifying passage each, and Munarium-N-A1 gained two. Munarium-T1 stayed at two fully covered notes while passage bytes rose from 13,984 to 19,965. Retain the 14,000-byte default for Aardvark. The larger cap is a candidate for measuring actual model spending and correctness on a task where it changes coverage.
 
 **Protected leader and Aardvark live parity.** Using the original deterministic leader first and Qwen for the remaining order produced 41 fully covered notes against plain Qwen at 40. Five tasks changed. Bookbuilder-N-A2, Munarium-N-C4 and Munarium-N-W1 each gained one fully covered note. Bookbuilder-N-W1 and Munarium-N-C2 each lost one. The rule recovered Munarium-N-W1 N4 but failed the no-new-task-regression criterion. Keep plain Qwen and the 14,000-byte limit.
@@ -624,8 +610,6 @@ All 50 original and final grade records were checked against 300 artifact digest
 
 ### Six-task end-to-end checkpoint disposition
 
-The user confirmed the single-stage Arbiter design during the checkpoint. The historical native fixture had enrolled two superseded models. This invalidates the intended comparison with current Arbiter. Paid launches stopped after 14 of 18 sessions. None of the four candidate research sessions invoked Gather, so no paid observation in this panel measures Qwen3-Reranker-4B file scoring. The correct [working model decision](retrieval-strategy-combined.md#strategy-from-27-november-2026) specifies Qwen3-Reranker-4B with 8-bit weights and FP16 computation. The prototype approximates storage quantization by rounding in blocks and expanding at load.
-
 | Actual condition | Sessions | Full passes | Reported actor spend |
 |---|---:|---:|---:|
 | Ordinary file tools and public verification | 6 | 4 | $0.3705207 |
@@ -697,17 +681,6 @@ Work can be picked up from here by another session.
   focused layout is at break-even because its ranking puts only two of
   five truth items in the reply.
 - *Next actions, in order.* (1) Improve the prototype's ranking of files
-  and ranges, deterministic rules first, then the Qwen 4B reranker
-  through `arbiter_judge_service.py` and `gather_context_dose.py`; check
-  each change with `live_gather.py replay --layout focus` before paying
-  for a series. (2) Add the trust line to the focused layout's `use` text
-  only once the content justifies it. (3) Fix the decline rule as above,
-  re-run the free check, then serve it on munarium-N-C2 and
-  bookbuilder-N-C4. (4) Run `d1-selective` on the same two tasks and on
-  munarium-T1, recording how often the tool is called. (5) Run the
-  round's spot checks (bookbuilder-N-C3, munarium-N-C2) with the kept
-  condition. (6) Judge correctness of every kept condition's sessions
-  with `agent_cost_judge.py`. (7) Move to bookbuilder-N-C3.
 - *How to run a condition.* The private helper
   `passes/arbiter-brief-image-r1/series.ps1` under the campaign folder:
   `-Series <name> -Arm plain|oracle|live -Tasks <id> -Repeats 5 -Variant

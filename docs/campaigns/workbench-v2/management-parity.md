@@ -84,7 +84,7 @@ that the route is reachable. It does not establish the complete task workflow.
 | [135. Review test path pattern](phase0/surface-inventory.md#L135) | Legacy Review input | Explorer-only setting | Native test tool filters | Gap | Move the user-controlled classifier to a shared owner and qualify malformed regex. |
 | [143. Profile and tracing](phase0/surface-inventory.md#L143) | Agent policy display | Management › Agents native settings | agents settings | Partial | Tie exact revision check and digest to one safe test settings root. |
 | [144. Hook event and timeout settings](phase0/surface-inventory.md#L144) | Agent policy display | Management › Agents native settings | agents hooks and settings | Partial | Exercise muted event recording and a client-specific bounded timeout. |
-| [150. Local model settings and GPU policy](phase0/surface-inventory.md#L150) | Service and Local scoring controls | Management › Scoring and Service | workbench settings scoring and arbiter | Partial | Validate independent toggles, status, device denial and missing model behavior. |
+| [150. Local model settings and CPU resources](phase0/surface-inventory.md#L150) | Service and Local scoring controls | Management › Scoring and Service | workbench settings scoring and arbiter | Partial | Validate independent toggles, status, resource limits and missing model behavior. |
 | [151. Session map settings](phase0/surface-inventory.md#L151) | Legacy agent tool settings | Management › Agents and legacy Agent facts | map and agents settings | Partial | Add v2 map entry and test per-field budget and parts behavior. |
 | [152. Retrieval and Help settings](phase0/surface-inventory.md#L152) | Read-only Agent policy plus Help | Management › Agents | agents settings and tool commands | Partial | Compare actual settings stamps and native reads after revision-checked edit. |
 | [154. Project settings](phase0/surface-inventory.md#L154) | Index Library policy panes | Management › Indexes native policy actions | settings and configure | Partial | Check all project configuration views and native apply receipts. |
@@ -333,7 +333,7 @@ forms. [Silent hooks and Bearing retirement decisions](decisions.md)
 
 From each replacement, read the default off state, change Search and Screen
 context scoring independently, and exercise absent and unsupported model
-states. Compare the complete model status, policy, resources, GPU refusal,
+states. Compare the complete model status, policy, resources, scoring refusal,
 and readiness details. Use the sealed runtime for installed model and device
 qualification. Keep removal and recovery behind their established review and
 receipt operations. [Workbench scoring decisions](decisions.md)

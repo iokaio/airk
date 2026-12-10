@@ -269,7 +269,7 @@ and migration; **NOT-PRED** = not predecessor handling despite its name.
 | kernel `historical.rs` | none | **NOT-PRED** | Removed-API boundary. `HistoryAvailability` is referenced only by kernel tests [V by `rg`] |
 | core `catalog_legacy_adoption.rs`, `catalog_legacy_authority.rs`, `legacy_adoption.rs` | P2 | SUPERSEDED / format question | `ArtifactRef.legacy_origin` is a persisted optional field (Q2) |
 | core `catalog_upgrade_recovery.rs` | P8 | SUPERSEDED, pending Q3 | |
-| ingest `adapters/legacy.rs` | none | **NOT-PRED** | Current extraction path: `extraction_jobs.rs:87`, `composite.rs:3`, `continuity/*`, `specialist_gpu.rs:251`, `lib.rs:1024` |
+| ingest `adapters/legacy.rs` | none | **NOT-PRED** | Current extraction path: `extraction_jobs.rs:87`, `composite.rs:3`, `continuity/*`, `shader_and_kernel_sources.rs:251`, `lib.rs:1024` |
 | extension `runtimeRebuild.ts`, `agentMigration.ts` clean-break functions, `extensionUninstall.ts` clean-break receipts, `serviceHttp.ts` predecessor proof, `serviceExtension.ts:1731-1980` | P4–P12 | **LIVE** (C3, C4, D1) | Keep clean-break capture (plan Appendix A) |
 | extension `serviceBootstrap.ts` legacy-cache/adoption, `agentConfig.ts` legacy JSON review, `indexingCatalog.ts:131` | P2 | SUPERSEDED | Adoption is gated by `clean_break_does_not_migrate_legacy_grants` only when a reset is required (`serviceBootstrap.ts:716,727`) |
 | extension legacy-startup console actions | P1 | LIVE (explicit) | `serviceConsoleController.ts:915,1092` |

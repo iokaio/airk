@@ -929,7 +929,6 @@ comparisons use it.
   second sessions. Section 6 shows that a Focus reply can vary between runs.
 - Haiku agents, with a Sonnet reference on three paths of airk only; none on
   bookbuilder-v2.
-- CPU only. No GPU cell ran; Large ran on two scenarios as a measurement.
 - Coverage is the mechanical rule 2 of [rubrics.md](rubrics.md). Outline and
   symbol rows never count, so a session that found the right function by
   name and did not read it gets no credit.

@@ -15,7 +15,7 @@ Each cell links to the owning presentation or route at the reviewed revision. **
 | Workbench VS Code | 94 | 172 | 35 | 5 | 30 | 336 |
 | Workbench console | 92 | 195 | 31 | 2 | 16 | 336 |
 
-Decision 67 closes both missing Admin bookmarks. With those two rows updated, Admin has 23 implemented, 22 partial and 291 inapplicable rows. [Records chooser](design/ui-review/admin-records.png) · [Local scoring](design/ui-review/admin-local-scoring.png)
+Decision 67 closes both missing Admin bookmarks. With those two rows updated, Admin has 23 implemented, 22 partial and 291 inapplicable rows. [Records chooser](design/ui-review/admin-records.png) · [Local scoring](design/ui-review/parity/admin-local-scoring.png)
 
 ## Captures from the running surfaces
 
@@ -118,7 +118,7 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [Frame](design/mockups/build.py) · Open service logs — The project browser can open logs. The terminal has service log one-shots. | [implemented][pages] | [implemented][app] | [implemented][vr] | [partial][cl] |
 | [Frame](design/mockups/build.py) · Usage reports and export — The full Usage page is in Admin. The other entry points expose native reads or route to their owners. | [implemented][au] | [partial][app] | [partial][mg] | [partial][cl] |
 | [Frame](design/mockups/build.py) · Agent policy settings and connection repair — The browser is read-only for policy changes. Owner-channel actions remain in the editor and CLI. | [partial][set] | [partial][app] | [implemented][mg] | [partial][cl] |
-| [Frame](design/mockups/build.py) · Optional local scoring off, explicit download consent — Decisions 48, 49, 51 and 52 specify the 0.6B optional model, exact bytes, GPU wording and browser owner relay. | [partial][set] | [intentionally changed by decision 48, 49, 51 and 52][aw] | [implemented][mg] | [implemented][cl] |
+| [Frame](design/mockups/build.py) · Optional local scoring off, explicit download consent — Decisions 48, 49, 51 and 52 specify the 0.6B optional model, exact bytes, status wording and browser owner relay. | [partial][set] | [intentionally changed by decision 48, 49, 51 and 52][aw] | [implemented][mg] | [implemented][cl] |
 | [Frame](design/mockups/build.py) · Compare ordinary and reranked result order — The graphical result lists can switch order. The terminal keeps native output. | [not applicable (project work belongs in Workbench)][ar] | [implemented][aw] | [implemented][vs] | [partial][cs] |
 | [Frame](design/mockups/build.py) · Title-only browser record listing and explicit expand — Decision 21 requires a separate click to release one record’s detail in the browser. | [not applicable (project work belongs in Workbench)][ar] | [intentionally changed by decision 21][rec] | [implemented][mg] | [partial][cl] |
 | [Frame](design/mockups/build.py) · Status bar bound to the replacement — The VS Code status item still names airk.explorer.open. | [not applicable (VS Code contribution)][ar] | [not applicable (VS Code contribution)][ar] | [missing][status] | [not applicable (VS Code contribution)][term] |

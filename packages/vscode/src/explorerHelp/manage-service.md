@@ -16,4 +16,4 @@ Start at sign-in and restart/stop are separate task sections.
 
 ## Local scoring
 
-Open Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active execution route. The built-in INT8 model works offline. Scoring runs the built-in INT8 model on the CPU. Search reranking and Screen context selection both default on. Turn either setting off independently here.
+Open Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and CPU scoring readiness. The built-in INT8 model works offline. Indexing and scoring run on the CPU on every platform. Scoring uses the built-in INT8 model. Search reranking and Screen context selection both default on. Turn either setting off independently here.

@@ -714,67 +714,6 @@ silent mode, an end-to-end Provision of the three models, loading them in the
 service, doctests, the full Nextest remainder, real-transport parity suites,
 macOS and Linux.
 
-
-## Resolved execution hold — 17 November 2026: CUDA compiler child lifetime
-
-The current checkpointed Flash section has completed its compiler work, but its
-owned process tree remains open. Read-only observations at09:37Z and09:43Z find
-only the pinned MSVC VCTIP telemetry child (PID42204); no nvcc/cicc/ptxas/cl/Ninja
-process remains. This census is not original parent HANDLE exit proof and does
-not qualify the section. The original cutoff and complete-tree requirement stay
-unchanged; no helper exemption, forced-success cleanup, registry/IDE policy or
-tool-binary mutation is introduced. The prior R12 cutoff failure remains failed.
-
-The bounded investigation finds no verified invocation-local control for the
-installed MSVC toolset. Embedded upload/timeout options do not establish a
-supported graceful shutdown of the running child. This blocks a successful
-CUDA producer/composition and actual GPU model execution while it persists.
-Preserve warm outputs and continue independent product, metadata and platform
-work. Current evidence: artifacts/v190/final-plan/exec-20261116T052942Z/
-gpu-flash-lifetime-observation-r1/observation.json; the actual section/outer
-receipts remain under the approved human-owned cu8-checkpoint roots.
-
-### Resolution of the first Flash lifetime hold — 17 November 2026
-
-The child settled naturally within the original cutoff; Flash completes09:45Z
-with48 verified outputs, no timeout/force and finalJob0. This was observed10:07Z;
-the receipt SHA is12e9054e6a39f96585cb49ec33c3000ce47998ab0c50275a78a7e34332affb8d.
-No registry/tool/ACL change or descendant exemption was used. LLM then passes
-43 outputs (da0eda4c) and final provider closure passes1860 outputs (5bf52327),
-both naturally. Final composition passes with explicit checkpointed-warm scope
-(f9fac8eb). The original R12 failure remains failed; model qualification is pending.
-
-## Open execution input — 17 November 2026: protected GPU proof metadata closure
-
-First actual native assembly refuses GPU custody, exits101 naturally, and leaves
-an empty owned Job. The error is masked as an owner mismatch by the parent-policy
-fallback; no unsupported runtime or model is admitted. Exact source tracing finds
-the historical warm baseline under the writable D: campaign directory missing
-from the9-entry protected metadata-copy map. The unchanged Source correctly refuses
-that original parent. Complete the exact read-closure audit and use the existing
-Rust-owned metadata-copy mechanism in fresh inputs; preserve prior native outputs
-and this failed attempt. No ACL/owner change or loader/proof-policy broadening is
-used. Actual receipt: approved human C anchor/gpu-first-fp32-assembly-owned-r1/
-execution.json, SHA70b85630acc8b3a2e9e6b9b535b164cc09b578c806ff81514a6dfc6e04ba065d.
-First FP32 neural execution remains pending while this input correction proceeds.
-
-### Metadata assembly resolution — 17 November 2026
-
-R2 closes the valid warm-baseline custody refusal through the existing protected
-copy mechanism, without security changes. It then refuses checkpoint composition
-timing (receiptcaa02366): overall first-attempt04:08:52Z was incorrectly compared
-to later R12 start05:27:32Z. Native now authenticates the original first-start
-FilePin and retains overall <=R12 <=first section, all original clocks/limits and
-settlement requirements. Scoped Clippy and81/81 regressions pass, including actual
-unaltered raw timing arithmetic. No receipt, threshold or clock is reset.
-
-Fresh corrected-image R3 assembly passes12.868392s, PID3848 exit0 naturally,
-original Job0/no drift; receiptb0d3dbbd. Native manifestaf6d1ec5 authenticates13 DLLs
-and static buildf9fac8eb, retaining fits=[] and unapproved status. This resolves
-metadata assembly only. First FP32 inference and GPU qualification remain open.
-Automatic approval review separately blocks new component-runner file creation;
-the clarification request remains pending.
-
 ## Focus pilot preflight — 17 November 2026
 
 The compiler-only F1/F2 census passes all original1955 publisher full-view/refusal
@@ -798,11 +737,3 @@ numeric/resource/CAL verdict transfers. No-score/no-gradient status remains.
 The original reference runner also used a fresh Python cache prefix; the new
 scorer must retain that protection because -B alone still reads old unsealed
 bytecode. A sealed absent prefix is being added before any further score run.
-
-Independent G5 review finds and corrects Context reference nonprojection names
-from scorer.* to authentic scorer.text.* plus strict Focus int/bool ABI checks.
-Private R2 passes28 CPU controls, with CUDA uninitialized. No selected half model
-or precision-loss result exists; whole graph/cast and efficient-backend proof
-remain separate unpassed gates. The native GPU component-runner private-file
-creation rejection remains pending user clarification; this CPU pilot does not
-resolve that authorization blocker or establish ONNX GPU qualification.

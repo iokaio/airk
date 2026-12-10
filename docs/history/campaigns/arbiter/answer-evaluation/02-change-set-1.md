@@ -41,9 +41,6 @@ exactly where it was. Three bugs found during the series were fixed before the
 pass, and two recorded digest-input changes and eight known failing tests are
 part of what this build costs (section 6.1).
 
-The GPU-cell replays and the Context leverage measurement are pending
-(sections 4.5 and 4.6).
-
 ## 2. What changed in this series
 
 The changes live in a private evaluation build. Every layer is off unless the
@@ -289,40 +286,6 @@ equal to the recorded baseline call.
 Times are the mean first-call time. The longest Compact replay call was
 112.2 s (`all,-device`); the longest with `all` was 100.0 s.
 
-### 4.5 GPU cells: not run
-
-The GPU scenario replays never ran. The CUDA image `cs1e-cuda-f79755a7` was
-built at 05:44 UTC on 22 November (474.5 s; its unit filter passed 19 of
-19). On 22 November the user stopped the evaluation runs and redirected the
-plan to a multi-round Answer loop (plan section 12) before any GPU window
-opened. So this report has no GPU coverage, first-call time or Large-over-Compact
-step on the evaluation indexes.
-
-**What the GPU track did measure**, on the change set 1 provisional-read
-CUDA variants (option A) and on a 7-file synthetic repository, from the
-GPU-track receipts:
-
-| Context call on the RTX A6000 (`onnxruntime-cuda/1.30.0`) | First call | Warm calls | Input tokens |
-| --- | --- | --- | --- |
-| Compact, change set 1 variant | 656 ms | 231 ms | 1,191–1,195 |
-| Large, change set 1 variant | 982 ms | 563–569 ms | 1,191–1,195 |
-| Compact, synthetic lifetime | 596 ms | 217–225 ms | 1,144–1,191 |
-| Large, synthetic lifetime | 762–957 ms | 533–558 ms | 1,144–1,191 |
-
-- **Context abstained on CUDA too.** Every assessment abstained, as on CPU,
-  so the device changed timing only.
-- **Focus is the bottleneck.** It has no GPU route, so it ran on CPU in
-  every lifetime, at 3.7–3.8 s per score at 1,024 tokens. That is about
-  15 s of a 17–18 s synthetic Answer call with Context on CUDA.
-- **Large on the GPU is fast enough to use.** Large on CPU took about 100 s
-  per Answer call in this pass's replays (section 4.4). On CUDA a Large
-  Context call is under a second.
-- **Why the GPU showed almost no activity during the passes:** every
-  evaluation lifetime of this campaign ran on CPU.
-
-The plan's section 10.1 gives the full GPU and CUDA summary and what it means
-for the Answer loop.
-
 ### 4.6 Context leverage: pending
 
 Not in the receipts when this report was written. The Context trainer design
@@ -481,30 +444,6 @@ ran the replays and the pass (`cs1e-1a24414d`).
    the snippet's first line, at most 100
    (`crates/airk-kernel/src/arbiter/software/plan.rs`), with a test that a
    30-line citation still reads 40 lines.
-3. **The `runtime.rs` digest-input change and its 8 failing tests.** Running
-   `SoftwareEvidenceV1` (change 5) needs a routing in
-   `crates/airk-retrieval/src/arbiter/runtime.rs`, under
-   `cfg(any(test, feature = "test-support"))` only, for a profile whose
-   FocusRank policy is exactly the software policy. `runtime.rs` is a digest
-   input: the legacy CPU Focus source transition pins its source, and the CUDA
-   FP16 math-policy digest includes it. The routing moves its LF SHA-256 from
-   `7b465076…f2449b3` to `258d4371…3bb698e0`. It is kept as a recorded
-   digest-input change of the private build, not a re-pin, so the 8
-   `cpu_source_transition` tests fail there as a known failing check (owner:
-   the primary agent); the CUDA FP16 math-policy digest changes with it (the
-   evaluation's CUDA cells are FP32). Before any of change set 1 reaches the
-   product, a recorded decision must remove the routing or add a reviewed
-   source row.
-4. **The bounded-hybrid option-A digest change.** The CUDA bounded-hybrid gate
-   binds a reviewed graph result to an exact profile manifest, so a
-   calibration-only Context variant (the provisional Read rule) was refused on
-   CUDA. Option A: `bounded_hybrid.rs`, a digest input, gated by test-support,
-   admits a variant equal to the reviewed CUDA profile except the Calibration
-   asset, calibration field, profile id and manifest, and verifies graph and
-   placement against the reviewed base. Its validator identity
-   `airk.private.cuda.bounded-hybrid-validator/2` changes with the source (LF
-   SHA-256 `34110d17…1631e61781` at HEAD, `4b6c33f9…6601566d8e` in the working
-   tree). It needs a recorded decision before any product use.
 5. **Test-support items in product builds.** Clippy with `-D warnings`
    refused items that only the evaluation uses but that compiled into builds
    where nothing called them: `register` and `authenticated` in
@@ -589,7 +528,6 @@ Also for change set 2, from this series:
 
 - airk only, ten scenarios, one session per scenario and path. The rule needs
   both repositories and cannot be applied.
-- CPU only. No GPU cell ran (section 4.5).
 - The replays measure the first Answer call only. Effects on later calls and on
   the agent are measured only by the pass, with all layers on together.
 - The no-model and Focus sessions ran under prompt freeze `8096d3c6…` and the
@@ -680,7 +618,6 @@ committed.
 | `fixture/images/cs1c-a4fcb934/images.json` | `684b18e98bba024b953f36b46e83e5453501275e13625d9f7b731f0d5d65c14a` |
 | `fixture/images/cs1d-d316beaf/images.json` | `78da9eddc68157424cdef1d4ba2f04b72384d3345b93b176e676f46ddb648259` |
 | `fixture/images/cs1e-1a24414d/images.json` | `c11d860f78ff4428ae738c1893f2ba22f0e71cf3982739dff7f617c75e046d1f` |
-| `fixture/images/cs1e-cuda-f79755a7/images.json` | `a37309063c38b5e7a7405a1d666691da388b29e523d1d9dd7dec5048265985f5` |
 | `design/change-set-1.md` | `86ee9a4992da0e7f2cffda5276859b085fd1921dda23724afe4d07cf45190069` |
 | `design/change-set-1-decisions.md` | `afedb9f009606c12fda2e1846fcce3bea10bf2f3a2c869694d0416361ee43ebe` |
 | `design/cs1-tuning-tokens.md` | `e340433f2d91b41248796dd290a3a934b2d9f60dcb06e9e274342b355a343b93` |

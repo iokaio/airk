@@ -1833,7 +1833,6 @@ automatic index generation. Installations through **1.9.0 inclusive** must
 discard predecessor indexes and wait for explicit index setup. Source folders
 remain read-only. Ordinary window activation is not another installation.
 
-
 ### Bounded Windows installer handoff (10 November 2026)
 
 Final VSIX: `artifacts/one-process/bounded-extension-1823-final/publish/airk-1.8.23-win32-x64.vsix`
@@ -2693,13 +2692,11 @@ Open for the user: the Explorer Assistance start (`explorer_assistance::command`
 | I. Documentation | primary | pending | |
 | J. CLI outside VS Code | native | implemented | `StartRoute`/`start_route()` at both election sites. With login startup registered, the CLI starts the service through the OS manager and never spawns `serve` itself. A second `serve`/`managed-serve`/`foreground`/`host` fails with a `service_already_running:` message; the JSON `code` is still `operation_failed`. The OS-manager start still needs the T2 topology check. |
 
-
 ### Advanced split P7/P8 original-operation wrapper recovery
 
 Standalone Linux/macOS wrappers now accept `--resume <absolute original operation-request.json>` without option or location overrides. Inno placing recovery uses `/AIRKOPERATION`; native-success finalization recovery skips native replay but still completes PATH and EXE/DAT sealing. Inno removal also accepts its verified retained image and resumes outer tracked-file/registry cleanup even after native removal completed and the placed service image disappeared. Native-owned scalar projection (`--recovery-field`) is coordinated with the setup owner; shells/Pascal do not decode or rewrite I4. The native projection/admission/reconciliation tests remain the native owner's responsibility; wrapper fixture passes do not qualify actual installed journeys. Portable instructions now document the existing portable-only public CLI `service setup --resume ... --portable`.
 
 Validation: compiled inert Inno fixture `artifacts/advanced-split/installer-wrapper-r25/receipt.json`: 8 selected/8 pass in 33.924 seconds, binding actual source and compiler identities. Shell serializer/recovery plus portable scripts: 7 selected/7 pass. Standalone packaging scripts: 43 selected, 37 pass, 6 unavailable Linux-host cases; explicit Git Bash was used for the Mac syntax test after the default Windows WSL bash launcher failed without diagnostics. Review source/input hashes and exact seams: `artifacts/advanced-split/p7-recovery-review.json`. Actual native installed recovery and cross-platform signing/journeys remain required.
-
 
 ### Advanced split A5 original object custody and Windows cleanup boundary
 
@@ -2710,7 +2707,6 @@ A cheap real Win32 probe established that READ|DELETE/shareREAD blocks default w
 The primary's first cheap three raw tests failed because the postpending native link count was zero; that diagnostic led to the typed proof correction. New refusal/recovery fixtures cover original final identity before publication, same-byte foreign replacement, real ADS preservation, blocked new ADS/default mutation, predicate error/false and panic unwinding. Revised source is frozen for primary Cargo validation; no child native pass is claimed. Review identities: `artifacts/advanced-split/p10-a5-review.json`.
 
 P7 follow-up: independent placement/completion observations cover all three recovery states; native producer leases prevent concurrent wrapper placement and survive actual producers. Compiled inert Inno `installer-wrapper-r28/receipt.json`: 9 selected/9 pass, 41.501 seconds (includes actual transferred test mutex handle, not native transfer authority qualification). Shell/portable 8 selected/8 pass. Updated source hashes/limitations: `artifacts/advanced-split/p7-recovery-review.json`. Native helper authority, Unix process leases and installed platform journeys remain primary qualification.
-
 
 ### 2026-11-14 â€” native encoder capture isolation and retained-family proof
 
@@ -2818,7 +2814,6 @@ aggregate verifier's own relative destination before receipt reads; all nine
 focused aggregate cases passed on Mac. This reused the unchanged completed
 original and aggregate receipts and performed no C++ rebuild.
 
-
 ### 2026-11-14 â€” retained-memory large-initializer correction prepared
 
 The actual four-model raw parity attempt stopped at native model loading after
@@ -2845,7 +2840,6 @@ mismatch/duplicate/missing controls. The final native dispatch boundary also
 rechecks the original deadline and cancellation after compiled-receipt delivery;
 an injected-clock/actual-oneshot regression preserves the receipt while proving
 no score dispatch after expiration/cancellation. No new budget or retry applies.
-
 
 ### 2026-11-14 â€” single resident peak and native hybrid calibration prepared
 
@@ -2883,7 +2877,6 @@ and original profile/weight bytes are unchanged. These are source checkpoints;
 primary compilation, focused regressions, actual hybrid capture/scoring and all
 final quality/resource/platform outcomes remain outstanding.
 
-
 ### 2026-11-14 â€” actual complete raw-model native parity observed
 
 The corrected loader's retained R3 campaign passed its one selected native test
@@ -2907,7 +2900,6 @@ FP32-graph parity, human quality, task calibration, resources, transport, other
 platforms or product release readiness. Later resident-memory
 and hybrid/calibration fixture source changes require their own validation.
 
-
 The old-model sibling audit found lazy shared RemoteModel metadata recomputed
 current-runtime identity/backend after authenticating a historical descriptor.
 A metadata-only regression now requires the exact retained legacy identity and
@@ -2917,11 +2909,9 @@ runtime/platform digest and uses the original ModelObjectSet identity. No model
 bytes, pipeline/digest domains, product catalog admission or historical execution
 rules change. Primary focused validation remains queued after the resource window.
 
-
 2026-11-14 09:38 UTC — P10 A5/A6 source handoff: corrected resident-memory double charging through the owning native resident permit (Kernel/Inference/Supervisor owner), plus Service exact-resident configuration reuse, drain-to-fit with the actual final-charge observer, verified old disk pins and exact-CAS cached rollback rewarm. Configure now retains one latest cached activation intent while a prior accepted job drains; off/cancel/drop supersede it, and missing assets never trigger automatic download. A focused source regression covers latest-only A→B→C, old-completion refusal and off/unenrolled/missing/failed-cache controls. Independent source review also found the native lane dropped its Store asset source after warm; the Inference owner now retains that exact source alongside the scorer until scorer destruction. Source identities refreshed in artifacts/advanced-split/p10-a5-review.json; primary owns compiler/tests, so these are implementation/self-review facts rather than observed native passes.
 
 A6 actual-fixture runner source is frozen in service_runtime/evaluation_fixture_tests.rs: explicit SHA-pinned four-profile private inputs, actual protected fresh control root, ordinary Genesis/startup/lease/workers/listener, descriptor seeding while default off, and Ready only after matching real Health. Its companion emitter observes actual canonical catalog/status/publication and writes native Core Configure plus complete immutable index bindings/window selection, preserving raw status outputs. The context template preserves independently asserted Core defaults and merges owning MCP Full/include_status response policy, validated through actual AnswerArgs. Relevance-only mechanics remain explicitly unqualified and are not a ContextNextRead goal arm. Ordinary setup must be followed by an actual keyed index job and observed publication; semantic trained-v2/hybrid readiness is not inferred from setup. Actual compile, listener/model/indexed-source journeys and goal qualification remain pending primary validation.
-
 
 ### 2026-11-14 — explicit CPU16 candidate tier recorded before consumption
 
@@ -3006,7 +2996,6 @@ shipping inference, model/resource checks, final ORT linking, installed journeys
 other platforms and full release gates remain separate. No further retry of this
 passed scope is required; target cleanup remains the primary Cargo owner's duty.
 
-
 ### 2026-11-14 — CPU16 full resource refusal; distinct CPU24 candidate recorded
 
 Actual CPU16 Intern-4B full twenty-sample p95 was 30,576,960us (maximum
@@ -3020,7 +3009,6 @@ Core closed-tier controls and native metadata-only 16→24 retiering are prepare
 original CPU8/16 profiles, model/oracle bytes and failure evidence remain intact.
 A three-sample developer probe cannot qualify the tier. User-requested Cargo
 cleanup is owned by the primary; no native build or model run is performed here.
-
 
 2026-11-14 — P7 exact Unix recovery scalar qualification: Linux and Mac wrappers preserve trailing LF, repeated LF, an existing suffix dot, empty transport values and authentic Unicode without JSON parsing/eval. A success-only appended suffix is removed exactly once through explicit POSIX assignments; native failure73 after partial stdout propagates before changing any selected root. The focused9-case run first produced7 passes/2 errors because shared fictional static notice fixtures still stamped1.22.1 with the current1.30 lock/hash/roster. Three fixture stamps now use the already loaded lock owner version, preserving production validation and every assertion. Rerun9/9 passed9.400s with all11 consumed source hashes unchanged; exact command/hash/timing/log receipts: artifacts/advanced-split/receipts/p7-unix-recovery-lf{,-after}.{json,log}. This proves exercised shell/portable fixture behavior, not actual Linux/Mac installation.
 
@@ -3048,7 +3036,6 @@ expectation: missing schema is correctly an `isError` tool result, rather than
 a transport error. The corrected test requires full native refusal preservation,
 `isError: true` and exact missing-field diagnostics for schema and budget.
 Strict advertised inputs and all successful full-result comparisons remain.
-
 
 ### 2026-11-14 — private asset producer matches strict no-alias consumer
 
@@ -3497,16 +3484,6 @@ capture. All 291 Core tests pass, zero skipped, in 7.178s (8.602s command).
 Receipts: `receipts/native-context-r16/`; intentional schema-drift failure remains.
 These passes establish Core behavior, not current real-transport qualification.
 
-One independently reviewed visible-prefix-mining candidate training trial passed
-naturally in 104.725s, under the unchanged 600s/8GiB host/4GiB CUDA/two-process
-limits. Peak host commitment was 4,022,853,632 bytes. Both retained interpreter
-handles exited zero; fresh job census/accounting were empty/zero, with no forced
-cleanup. Full execution seal `57124cb5ca8321729318e60d234a0a19b56fea2f4b18705bad7daabbecbb5cff`
-binds 49,244 runtime/input files and the pre-gradient 315-row master. Receipt:
-`models/a1-visible-prefix-training-execution-r1/training-run/execution-receipt.json`.
-Epoch 1 alone was preselected before training. Native export/admission and quality
-are not yet qualified; the original 205-question absolute-quality failure stands.
-
 Opaque fresh-FINAL materializer R4 hit its original 60s deadline and was forcibly
 closed with no active owned processes. All 159 input pins were unchanged; no gold
 was opened by the observer and no quality result was produced. R1–R4 failures
@@ -3925,7 +3902,6 @@ Semantic role/Sufficient/Clarify/NoJustifiedRead authority, independent
 calibration and complete A6 goal/Workbench evidence remain unresolved. None of
 these source, execution or runtime passes establishes release/model qualification.
 
-
 ### 2026-11-15 — R47 interruption, CLI fixture closure and native graph regeneration
 
 R47 full-workspace Nextest selected 4,373 tests and was interrupted after
@@ -3979,16 +3955,6 @@ cleanup evidence remain retained. Revised R4 mirrors the working fixture and
 native layout owner: harness creates source/data only; native staging alone
 creates/claims state/control. Two pure precondition/refusal controls pass; its
 actual capture is currently running, without a claimed transport pass.
-
-The original205 quality failure and all four unsupported native CAL results
-remain release/model blockers. The first visible-prefix ablation remains failed
-DEV. New native-bag preparation retains 315 rows/99 admitted (96QASPER/3Requests),
-216 explicit refusals, fixed negative IDs and epoch1 precommit; synthetic CPU
-loss/gradient/tie/RNG controls pass, but CUDA/resource/execution prerequisites and
-ANN review still hold actual training. No new training, FINAL consumption,
-profile activation, model promotion or publication follows these checks. Public
-history is pushed through `b5f9a946`; latest working-tree changes are uncommitted.
-
 
 ### 2026-11-15 — actual I3 scope packets and conditional-stop handoff
 
@@ -4308,24 +4274,6 @@ Packaging still requires a genuinely qualified publication_catalog bootstrap
 capture. Its absence is a real prerequisite; no release proof was fabricated,
 no qualifier was mocked in an actual package run, and no VSIX pass is claimed.
 
-Encoder recovery prerequisites are separate from actual TRAIN. First tiny CUDA
-attempt refuses before Torch because the old runtime closure has one added and
-three changed current files; original failure/seal remain. After independent
-review of the exact additive amendment (no removed pins, unchanged execution
-owner/algorithm), CUDA R2 passes6/6 bit-exact loss/gradient/None/tie/RNG controls.
-Natural two-process closure82.804s, peak host2,392,625,152bytes and CUDA allocator
-69,251,584bytes, no forced/remaining process. Proof SHA
-`dee5b2378ca8206b66f8b0a39a02e6611fa94df0870fa13753cbd53592919136` in
-`models/encoder-recovery-preparation-r1/`; no encoder weights/task data or actual
-TRAIN gradients used. Separate synthetic BERT resource proof and actual TRAIN
-remain unreleased at this entry. Optional no-gradient TRAIN feature recovery
-preparation has23pure controls and independent current49,137-file/8.26GB runtime
-verification291.829s under `models/context-action-feature-pilot-sid1012-r1/`.
-No optional-model feature/gradient/refit, new CAL or FINAL execution occurred.
-Original four unsupported CAL results and independent semantic-annotation needs
-remain explicit blockers. Full workspace remainder/doctests, new artifact/client,
-installed/platform/model and publication gates remain unfinished.
-
 ### 15 November 2026: extended execution window and reviewed catalog recovery
 
 User extended the delivery deadline by12hours to15November15:05UTC. Earlier
@@ -4342,20 +4290,6 @@ stale19-native expectation; its original failure is retained. After reviewing
 all affected assertions, R69 scoped CLI Clippy passes8.443s and both actual tools/
 HTTPS catalog regressions pass2/2 (35.662scommand/22.211stest), inputs unchanged.
 Receipts: `artifacts/advanced-split/receipts/mcp-catalog-r68/` and `mcp-catalog-r69/`.
-
-Separate synthetic BERT resource proof passes two random-initialized AdamW
-steps, no pretrained/task text: natural two-process94.142s, peak host3,803,541,504
-bytes, CUDA allocated1,089,251,840/reserved1,189,085,184bytes, no forced/remaining
-process. Proof `models/encoder-recovery-preparation-r1/resource-pilot-r2.json`.
-Root subsequently released one epoch1 TRAIN attempt under the reviewed private
-ACL/output/finite guards. It refuses before BERT/gradients/output creation on
-exact token admission: Python omitted native padding. Receipt44273dd8ac77d9d8
-e09aa63d0b15586ddcb443a014a5a4558378432f8fa23982 records48.692s and two nonzero
-exits, both naturally settled, zero active/forced/timeout; generic owner wording
-does not imply cleanup failed. No checkpoint exists. Tokenizer-only diagnosis
-finds all180native units match after tokenizer-native padding,169already exact;
-11differ only in trailing padding. All99queries need no cropping. Correction
-and independent refusal controls are under review; no unchanged retry.
 
 Fresh FINAL205 remains unconsumed. Current R54 numeric24cases plus mixed order
 pass2.526s. Root recorded pre-outcome dynamic-quantization CAL provenance scope
@@ -4448,19 +4382,6 @@ e4e528c236564a492a7fed2a6c5cd3bf17cfca3e remains private, ungraded. Other five
 families never ran. This holdout is partially consumed, not fresh/unconsumed, and
 cannot be reused to select new models. No question/evidence/gold was inspected.
 
-New MiniLM R3 TRAIN completes13/13finite steps, natural2process95.059s, host
-3,776,368,640bytes/CUDA826,648,064allocated912,261,120reserved. Checkpoint
-e4d2c66590e830cc9fedde5061e86a5195891db490a7eb967e3ec9c52c566d29.
-CPU export separately released/sealed45432d22c62659747efe0baf3d6ae9173d9987ae
-9924b887fdcff3ba3c83e46c,49,306pins; actual natural55.308s, host1,935,474,688
-bytes, two total processes/job empty, no input drift. Both mixedINT8 profiles
-pass12independent cases: minimumcosine.995255/maxL2.097416; independent eager
-FP32 vsONNX maximum componenterror1.25873e-7. U8graph1d9ca474df1025a006f0b8f
-dfc6372d2bcb78502f6c8f46ee7c72a588fbb248b; S8d918cfad34439a7258ddd403e1dbba
-cf44109a228be50985407dcbdd01151ccd. Native typed emission/quality and promotion
-remain pending. Required DEV preparation is2newprofiles+2unsignedcontrols, not
-superseded six-role diagnostics. Receipt `models/native-parent-bag-export-execution-r1/execution.json`.
-
 R71 current mixedcatalog assertion repair passes CLIClippy10.031s and actual
 1selectedtest(.988stest/11.611scommand). Containerclosure fix adds exact two
 Admin imports acrossmanifest/Dockerfile/dockerignore,7controls pass. Python
@@ -4543,13 +4464,6 @@ two natural exit0 processes, empty job and unchanged sealed inputs. Seal
 consolidation, actual native/compiler quality and hardware qualification remain
 pending; these reference measurements are not end-user requirements.
 
-Full pretrained Qwen3-1.7B synthetic reference separately released after root
-self-review of strict assets, resource-profile diffs and owner/worker chain.
-Release1ce0fe21d3374f636a2b1b959fc8d4dc2959d588413a2c1a075bbc42c9394b00,
-seal147c7f39a6e010ecce58cb2443a8779f49eb13847502d41ce92dc2fdd21b0c9d,
-49,323 retained pins,900s/32GiB host/16GiB CUDA caps. Execution is underway;
-no full-reference, quality or release pass is claimed yet.
-
 New selected Context metadata-only reservation passed naturally1.263s, exit0,
 empty job/no input drift. Only original unopened CAL components were split;
 entire prior EXPOSED/DEV/FINAL and all QASPER excluded. Reserved CAL367questions/
@@ -4562,7 +4476,6 @@ CAL/A6 gates remain; human semantic gold remains0. Offline recovery decision
 recorded: removal reconciliation or verified cached activation only; incomplete
 acquisition requires explicit Provision or owner-only Import and cannot silently
 switch local import into network acquisition.
-
 
 15 November 2026 05:28 UTC: native stage-service implementation batch frozen
 for root integration checks. Applied explicit configuration/3 initialization
@@ -4604,7 +4517,6 @@ Focus differs only in empty Context ordinals and known-zero Context remains
 valid. Review receipt: `focus-contract-preparation-r1/focus-only-fixture-self-review-r1.json`.
 This proves the exercised Core structural contract; Host/Kernel/service consumers
 and real transport/runtime/package qualification remain separate.
-
 
 15 November 2026: Core nested-stage allocation and initialization status R77.
 Root's scoped all-target/all-feature Core Clippy passes25.772s; all4 focused
@@ -4708,8 +4620,6 @@ R122 scoped Service/Supervisor/Kernel all-target/all-feature Clippy passed40.439
 Root approved fresh native fixture packeta79396b0...6a96b/launcher7ef62665...42c9e/decision54a16540...27bab, same10800/11400-second bounds, unchanged raw3assets/CAL753sources/original-U8pipeline and genuine warm journal enabled. The entire unchanged R104 pair remains the client distribution; the separately identified new test Service image is the actual server. No mixed-pair or source relabel is claimed. Native ownership refuses adoption of the old namespace's nonempty index storage, so the fresh namespace uses canonical semantic regeneration while old control/index/cache data remains retained. Session33216 started; actual Ready/setup/model quality outcomes remain pending. No installers have yet been produced and no public publication is authorized. D free451GB; no clean is needed yet.
 
 ### 2026-11-15 15:33 UTC — verification framing and same-owner restart; qualification incomplete
-
-Reviewed milestones were committed and pushed as 45aa9f5d (exact webpki-roots exception) and 8fa1a2d0 (independent Focus/Context implementation, explicitly pending qualification), using the configured human identity and verified DCO trailers. The delivery deadline passed; the user directed continued work and acceleration. Windows installers remain unproduced. No release, publication, installed journey or final quality pass is claimed.
 
 CAL R129 exposed insufficient saved-source-verification metadata space after genuine Focus work. The reviewed R132 correction derives the closed Answer reserve from native typed verification metadata, retains the public frame/work budgets and Off behavior, and repacks after final application/deadline changes. A private same-owner restart now checks genuine closure, exact saved configuration/catalog and native idle state under the reacquired ServiceLease before supervisors start; it preserves index/cache/control identity rather than reseeding. The Windows journal writer syncs completed records outside callbacks so actual directory notifications observe warm completion. Two Mac-only type corrections preserve existing ownership/filesystem rules. Initial whole-workspace Clippy R134 failed on one existing test call missing the new reserve argument; its assertion was unchanged when corrected.
 
@@ -4874,7 +4784,6 @@ The VSIX receipt says `dirty: true` only because another session created the unt
 matched pair, the raw example qualification, installed journeys, real Claude Code/Codex/VS Code
 connections (no token, roots fill), macOS/Linux. Follow-ups: known-issues §11.
 
-
 ### 2026-11-15 — Consolidated Arbiter final execution plan
 
 Created [docs/history/campaigns/arbiter/final-plan.md](../arbiter/final-plan.md) from the live
@@ -4904,7 +4813,6 @@ scripts/check-repo.ps1 stops at the pre-existing AGENTS.md/CLAUDE.md mismatch;
 later repository checks remain unrun. No builds, model runs or runtime tests.
 Shell work used the verified logged-in identity after correcting the initial
 default sandbox-account observation; no ACL or Git trust setting was changed.
-
 
 ### 2026-11-15 - Arbiter final branch and agent identity rules
 
@@ -5151,7 +5059,6 @@ original census; original C: sources were rehashed and unchanged. Exact seals:
 postfix-lifecycle-preparation-r1/sealed-asset-copy.json and copy receipt. No
 network, model score, hardlink, ACL change or qualification is implied.
 
-
 ### Workspace integration and preserved negative evidence (16 November 2026 UTC)
 
 Full workspace/all-target/all-feature Clippy with warnings denied passed in
@@ -5182,7 +5089,6 @@ native8192/120s inputs; an additive resource-policy-aware validator is required,
 with historical populations preserved. Dependent source/qualification work
 continues; neither discovery is relabeled as a passed product gate.
 
-
 Grouped native library run native-libraries-lifecycle-policy-r1 selected759:
 751pass/8fail/74skip,281.522s command/202.275s tests. The exact selected source
 scopes stayed unchanged. A concurrent narrow airkctl dependency edit occurred
@@ -5194,7 +5100,6 @@ add8192/120 controls; never regenerate old golden bytes to hide their drift.
 New asset-owner/shutdown/private-resource/promotion refusal cases in this grouped
 selection passed. Repository check passed for3476 public files; no runtime or
 cross-platform outcome is implied. Native source correction/review continues.
-
 
 ### Current integration freeze and Windows wrapper evidence
 
@@ -5233,7 +5138,6 @@ verified tested native pair instead of rebuilding;86 focused script cases pass.
 Hosted release admission remains unchanged. Candidate packaging and actual
 installed qualification still remain separate unclaimed milestones.
 
-
 Focused history-link diagnostic compiled successfully in63.096s; its wrapper
 correctly failed zero-selection because --allow-no-tests was omitted on this
 intentional --no-run command. No test pass or successful wrapper receipt is
@@ -5255,7 +5159,6 @@ service-vs-project boundary must be traced before another expensive attempt.
 The original startup exit remains unexplained; no blanket acceptance of both
 outcomes, retries, deadline relaxation or state masking is authorized by this
 finding. New full raw diagnostics are integration-corrections-r2-failures.json.
-
 
 ### Current storage and transport failure classes closed in targeted evidence
 
@@ -5288,7 +5191,6 @@ fixture failure occurs after folder status/files/read parity succeeds: read-only
 ResolveProject returns Failure/project_not_registered, while the test expected
 write-owner RegistrationRefused. Exact native and complete I2 literal projection
 will be corrected; the full workspace gate remains unclaimed.
-
 
 ### Restored workspace gate, retained config refusal and independent references
 
@@ -5330,7 +5232,6 @@ Actual Mac inputs, silent native admission and genuine process/receipt evidence
 remain required. The canonical Admin C7 prebuild verifier passes the unchanged
 451-input bundle; admin-c7-prebuild-verification-r1 retains exact hashes.
 
-
 ### Final-plan workspace completion and tool provenance, 16 November 2026 11:12 UTC
 
 - Execution remains TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. Read-only process census after workspace r2 found no remaining Cargo, rustc, Nextest or target-test descendants. The installed user service and editor client were preserved.
@@ -5341,7 +5242,6 @@ remain required. The canonical Admin C7 prebuild verifier passes the unchanged
 - Private independent Torch-reference source review found and corrected parent settlement, original-deadline admission and failure-expiry evidence gaps. The frozen r2 packet records 26 cheap controls passing; independent review remains required before model execution. Focus's independent W8/block32 adapter separately passed seven controls and review against the official pinned ORT operator specification. No selected-model forward, real candidate weight decode, training, promotion or native resource acceptance has occurred.
 - Fresh R154 inspection confirms the original canonical question, corpus, manifest and all 753 source files are available with unchanged hashes. Only the exact failed native observer is inaccessible because its protected DACL grants a different SID; no ACL/account workaround was attempted. An accessible same-question sibling has a different attempt/authorization/budget and cannot replace it. A separate fresh-runtime attribution diagnostic is being prepared; the historical unknown call remains unknown and is never retried under its original authority.
 
-
 ### Final-plan source milestone gates, 16 November 2026 11:29 UTC
 
 - The completion batch passed all1,379 selected tests in1,025.622seconds (test elapsed1,023.354s), including the140.807s manual-backlog campaign. `workspace-completion-result-r1.json` verifies the exact union:3,397 source-bound prior passes +1,379 completion passes -28 repeats =4,748 distinct nonignored identities, with no missing/failing identity. All restored routine-excluded campaigns are covered. The original failed r1/r2 receipts remain nonpassing; no single-run all-pass claim is made.
@@ -5349,7 +5249,6 @@ remain required. The canonical Admin C7 prebuild verifier passes the unchanged
 - The readiness runner timing-attribution defect is fixed after the active full-run owner exited. It now requires a maintained Cargo-producing command and the actual fresh saved-report path from that command's log, within its selected target, rather than a concurrent latest alias. Unknown/inline/nonbuilding commands cannot adopt another process's report. In-place application preserved both owners, SDDLs and native file IDs. New runnerSHA b1792e240ffa40c70abfa64d0478d8587f9d5137ed2dc8dd0e2d269e98212e80. All70 combined receipt/retrieval harness controls pass in3.482s. Earlier incidental copied timing is still disclosed and is not relabeled.
 - Primary review of the independent reference r2/r3 sources closes all settlement/deadline/native-pin findings. Exact17-file source closure and bounded inference-only cards are recorded in `artifacts/advanced-split/models/weights-v2/software-v2-independent-numeric-r1/primary-review-r3.json`. Actual immutable Rust outputs and resource/identity checks remain prerequisites; selected model executions at review remain zero.
 - Public Focus lifecycle preparation remains isolated actual public control under the retained U93 fixture, not a modern I4 installed journey. Primary review caught U110 combined-result assumptions before execution; all search/diagnostic siblings are being corrected against the canonical owner with full result preservation. Current public Context and actual16GB finalization proof remain explicitly blocked/pending, independently of private current-metadata qualification.
-
 
 ### Final-plan native model fixture qualification, 16 November 2026 11:53 UTC
 
@@ -5360,7 +5259,6 @@ remain required. The canonical Admin C7 prebuild verifier passes the unchanged
 - `native-vector-owner-qualification-r2` passes8/8 (137.353s command;71.154s tests): three actual Kernel vector/cache/retrieval campaigns, three actual Retrieval native model campaigns, the component entry and existing thread-local authority control. Kernel component runs used the explicitly provided original U8 profile; the all-profile normalization case exercised both original catalog profiles from the verified provisioned root. This is Windows component evidence, not cross-platform/installed/task-quality qualification.
 - The existing quarantined projection quota test passes its single selected observation (`quarantined-projection-observation-r1`,16.435s command;6.338s tests). Its prior intermittent-failure record, owner and expiry remain unchanged; one pass does not resolve flakiness.
 - Independent reference source is reviewed/frozen and selected Qwen forwards remain zero. The fresh same-query/vector baseline proposal is retained privately and unapplied while the Windows candidate inputs freeze. Final publication-input qualification still lacks the genuine three-profile qualified publication catalog; the pre1.9 provisional candidate path does not waive that gate.
-
 
 ### Arbiter final execution — first candidate milestone and actual transport/artifacts
 
@@ -5438,7 +5336,6 @@ Missing human software labels, current published Context metadata, final
 qualified catalog, unavailable Linux human identity and occupied Windows native
 installation remain explicit dependent blockers.
 
-
 ### Arbiter final execution — live UI, signed ZIP and new gate findings
 
 Recorded 2026-11-16T13:04:19.049004+00:00. Canonical unsigned provenance
@@ -5486,16 +5383,6 @@ overlays do not relabel them; provisional packages are not final qualification.
   The complete original response is retained; StopComplete/PID45808 absence and
   indexed/outside bytes are verified. A source-reviewed narrow correction and
   19/19 cheap controls precede a fresh r3. Original r1/r2 remain failed.
-- First independent Torch reference attempt refuses a global pywin32 startup
-  source outside the frozen runtime before scoring. Child naturally exits1, Job
-  empty/handles settled. Cheap actual startup probes isolate the base interpreter
-  with only -S, retaining explicit pinned dependencies and all tensors/cards.
-  Additive parent/plans are separately primary-reviewed; originals preserved.
-  Fresh original Focus and W8-reference runs each pass12 full scoring cases with
-  natural child exit0. Compact original passes all17/128/8192-token rows, including
-  all-live8192/8 on GPU. These are independent reference arrays, not native CPU,
-  p95 or model acceptance. Full reference receipts/assembly remain under
-  `weights-v2/software-v2-independent-numeric-r1/runs-native-r1/revision-r2/`.
 - Actual isolated public Focus first attempt stops before optional status/index/NN
   on Health.build=null. Original U93 fixture intentionally omits build metadata;
   independent source review also finds a real Supervisor decoder accepting only
@@ -5517,7 +5404,6 @@ synchronous FFI; after-return timing alone cannot enforce that bound. The new
 test-only seam is under review. Suitable existing human labels and current
 qualified public Context sources/catalog remain unavailable. No gradients,
 terminal promotion, synthetic approval, publication or installed206 changes.
-
 
 ### Arbiter final execution — source corrections and frozen reference closure
 
@@ -5571,7 +5457,6 @@ private receipt/state/training source is copied. Immutable delivery census
 `e2f50750b38a32a7ce02a7093f5c235e235e2c39eed691a5c5510b3caca7ddc1`.
 These remain provisional1933 artifacts while the new metadata/title source is
 being completed; no local install or public upload occurred.
-
 
 ### Final-plan current repair milestone (16 November, 14:20 UTC)
 
@@ -5677,7 +5562,6 @@ checks cannot inherit B2 frontend evidence. Public human-label source audit is
 expanded beyond retained inputs; no claim of global label unavailability or
 new human adjudication is made.
 
-
 ### Component measurements, platform diagnosis and public human sources (16 November)
 
 The user's reporting cadence is every two hours; the next substantive report
@@ -5746,7 +5630,6 @@ are claimed. The new native visibility seam retains every original row/refusal
 and distinguishes complete positive-span visibility from whole-unit label
 transfer; model-forward counters remain explicitly unobserved/null.
 
-
 B3 follow-through: scoped diagnostic controls pass11/11 (sixANN/fivevisibility),
 67.516s including build/0.127s tests. Genuine Kernel Cargo-JSON no-run receipt
 passes1.122s, source group3f65d079... unchanged. Preserved Kernel image
@@ -5785,7 +5668,6 @@ ready private stages are still prerequisites; no actual R154 Answer replay is
 claimed. The requested Plus-menu operator guide is updated without generated
 asset changes. TechQA notice addition is underway for the fresh legal payload.
 
-
 Final attribution follow-through adds the exact original TechQA92209-byte CDLA
 PDF (e12775d6b5bfdba0bb33fd691dab386f0c7573853fdc4785c40b39739f120d5f),
 all21canonical authors and original publisher archive/README provenance. Fresh
@@ -5798,7 +5680,6 @@ Earlier candidate artifacts retain their old notices; fresh runtime/package
 qualification is still required. All source work for the next DCO milestone is
 reviewed and frozen; follow-on diagnostic implementation waits until the matched
 build/source transfer consumes this snapshot.
-
 
 ### Refreshed Windows candidate and measured native data admission boundary
 
@@ -5913,7 +5794,6 @@ The user receives the two-hour progress report about16:35UTC; next report is due
 18:35UTC (11:35Denver). T0 remains05:29:42UTC;24h target/48h cap unchanged.
 All work remains TYAI\tdotn and Mac UID501, without ACL/ownership/account changes.
 
-
 ### 2026-11-16 — Critical-path review after the user challenged progress
 
 At about18:11UTC (roughly12h42m from the unchanged05:29:42T0), Root reports
@@ -5971,7 +5851,6 @@ replay and an executable frozen experiment card. Missing terminal/N8labels do no
 invalidate those binary labels. No new adaptation, calibration, held-out selection
 or qualified catalog is claimed. Requirements are recorded rather than waived.
 
-
 ### 2026-11-16 — 18:35UTC critical-path self-check
 
 Still behind the24h target: training, final model/calibration and delivery gates
@@ -6007,7 +5886,6 @@ gates still precede the single8192diagnostic. No new model qualification follows
 
 The next two-hour report/self-check is due20:35UTC (13:35Denver).
 
-
 ### 2026-11-16 — Current bootstrap/attention source milestone passes
 
 Current kernel/retrieval/inference/service regressions pass1102/1102 selected,
@@ -6025,7 +5903,6 @@ separate parallel review. Genuine image capture, runtime rebuild and Neo bridge
 follow this milestone. Documentation exact-text attempts failed before writing;
 the scoped Section10 update is included in the same unpublished local milestone.
 No user206 change, push, PR, publication or deployment.
-
 
 ### 2026-11-16 — R3 Windows candidate acceptance and bounded Compact diagnosis
 
@@ -6084,7 +5961,6 @@ review and the short model source freeze. No full workspace/platform/I4 pass.
 No new data-intake/replay branch or training admission is started. The next
 critical-path self-check/report remains20:35UTC/13:35Denver.
 
-
 ### 2026-11-16 — Bounded model R2 refusal; Mac correction ready for native qualification
 
 The new a469/Inference44f788 synthetic17/8192 controls pass1.044s/2.653s;
@@ -6127,7 +6003,6 @@ An exact-text release-doc attempt failed after completing the two README edits;
 no later mutation ran. Newline-aware validation corrects the release paragraph
 before committing. The failed operation is not a passing validation receipt.
 
-
 The bounded follow-up allocation diagnosis finds a material probe difference:
 Scorer::open_profiled sets optimized_model_path; ordinary Scorer::open does not.
 Pinned ORT1.30 InferenceSession uses saving_model to retain Graph initializers
@@ -6150,7 +6025,6 @@ pins unchanged. Ten complete200responses of48issued support their comparisons;
 census finds0native/browser/Node descendants, no forcedcleanup. Evidence:
 ui-native-r3-cards/observed-review.json SHA27aaa374d24005e034eaa63fde1bbf78a05021e6e9faf440658c787678a255d6.
 The injected Workbench host is real native I2 coverage, not installed editor DOM.
-
 
 ### 2026-11-16 — 20:35UTC critical-path self-check and full8192 milestone
 
@@ -6217,7 +6091,6 @@ row explicitly skipped. It remains failed; no whole-workspace or installed pass.
 Root is the single Cargo owner on independent Windows/Mac targets; no delegated
 Cargo or shared-target race. Linux same-human execution remains unavailable.
 
-
 ### 2026-11-16 21:33UTC — grouped regression disposition and next critical-path section
 
 The user requests the same anti-drift question every two hours; next checkpoint
@@ -6261,7 +6134,6 @@ path: current image/control success; Large native metadata/tiny/full diagnostic;
 Compact20sample resources and exact same-artifact references; fresh composed
 Answer; exact Mac diagnostics then causal repairs; current integrated gates.
 
-
 ### 2026-11-16 — 21:38UTC current native section closes grouped checks
 
 Native198f wholeworkspace/allfeature CargoJSON no-run PASS372.090793s with
@@ -6277,7 +6149,6 @@ Root explicitly self-reviews combined contracts/implementation/diagnostics;
 no independent-review claim is made for that primary review. Delegated reviews
 are retained separately. Repository check3509files and whitespace pass.
 Next actual work is owned native Large metadata/template, then model execution.
-
 
 ### 2026-11-16 — current Large numerical refusal and independent continuation
 
@@ -6304,14 +6175,6 @@ P/large-native-profiled-execution-r1/execution.json SHAbd9ab0634491570cfb1be02b0
 Owner top-level cleanup wording is generic; the actual failure is numerical
 refusal, not timeout or unsettled descendants. No passing Large qualification.
 
-Bounded source review finds no concrete semantic graph bug. Actual36CPU GQA
-shapes/grouping/scale and original initializers/readout hold. Tiled FP32 running
-softmax/GEMM ordering differs from eager originalCUDA; accumulated rounding is
-plausible, not established. Existing CPU disable-flash setting1 selects dense
-FP32 with8GiB attention buffer, not FP64; current native/card explicitly freeze0.
-No threshold, assertion, artifact or runtime configuration is changed/retried.
-Large remains blocked; independent Compact and product/platform work continues.
-
 R154 independent flat23asset copies actually complete, each source/destination
 hash and original owner/ACL/file identity verified; no original mutation.
 Staging receipt037919617d9cd3e59b72ef295ad91361a9179ebb8d9640ef643287ac014450d0;
@@ -6328,14 +6191,6 @@ remain in progress. Source/helper result files under
 E/neo-current-diagnostics-preparation-r1/bridge-59580fa6-r1/ retain original
 stdin/source/config identities. Full workspace success is not claimed.
 
-Current Compact original-source roster NN0 emission actually passes, bound to
-a9c5cc62 current-input/198f build. Fresh six-reference plans are staged with
-original600s/48GiB host/20GiB CUDA/2threads limits, not yet executed.
-Current Compact Resource20 is running with original1warmup+20samples, full8192/N8,
-120s each/3600s whole/16GiB RSS+commit/32GiB containment. Original1699inputseals
-and source freeze remain in force; no other Windows model/Cargo work competes.
-
-
 ### 2026-11-16 — user36-hour deadline and actual Compact Resource20 pass
 
 The user explicitly extends the campaign to36hours TOTAL and prioritizes quality
@@ -6344,20 +6199,6 @@ for morning review. This supersedes old24/48 timing; T0 is NOT reset. Newdeadlin
 per-operation/experiment/qualification limits and acceptance thresholds stand.
 User status:3/18stepspassed,9inprogress,6blocked; about17h elapsed. Estimated
 remaining independent product work4–8h is a forecast, not completed evidence.
-
-Current198f Compact Resource20 actually PASS1857.379232s whole:1warmup plus
-20measured full8192/N8 samples, all22load/warm/sample operations and44markers
-complete. Native nearest-rank p95=86.049136s/max86.297421s; Root independently
-recomputes entire20samplepopulation. Actual peakRSS15,093,575,680B and persistent
-Jobcommit15,103,381,504B below16GiB; original120soperation/3600swhole/32GiBJob
-unchanged. PID48124naturalexit0/emptyJob/noforce/all1699sealsunchanged. Receipt
-P/compact-resource20-execution-r2/execution.json
-SHA5f6f5b802c00a1d40364f1ba8801ccb75d6a754578e7f37bd399a8b416228413.
-Root arithmetic/custody review retained beside it; no numerical/task/CAL/composed
-qualification follows. Plan/ledger are outside measurement seals; no consumed
-native input was edited during the quiet run. Fresh current originalFP32
-three-shape reference capture actually passes96.152459s; same-artifact3rows
-remain running in their own original600s/48GiBhost/20GiBCUDA/2CPU owner.
 
 Mac actual final raw732B record matches failedjobdc966.../project5703... and
 untruncated chain scan_sources ->workspace discovery failed ->native naming
@@ -6371,7 +6212,6 @@ Actual OSerror/path remain unknown; /etc redirect is a source-based hypothesis,
 not an established cause. Root reviews a four-file private-only diagnostic
 proposal preserving exact publicDisplay/Debug/source/downcasts, refusal and
 no-follow/case/absence behavior; it remains unapplied during model sourcefreeze.
-
 
 ### 2026-11-16 — 22:35 UTC critical-path update: component passes and remaining Answer/platform gates
 
@@ -6434,7 +6274,6 @@ SHA256 `a57adf217774cd614c59fe494ffe683374be4a37f505cf4c9ca7a762806efd96`.
 No new Rust tests or native/model executions of those changes are claimed.
 Model measurements retain baseline native 198f and original f5 build ancestry.
 
-
 ### 2026-11-16 — Dense build/controls, retained timeout and real Explorer artifact checks
 
 Later evidence supersedes the previous pending-check statements without changing
@@ -6490,122 +6329,9 @@ controls PASS 2.725886s (0.187s tests),
 Corrected actual R154 warm/Answer has not run. No current full test-suite,
 composed, task/CAL, model promotion or new step-completion claim follows.
 
-### D08 — Automatic GPU execution and CPU fallback plan expansion
-
-17 November 2026 UTC. The user explicitly expands final-plan.md to local ONNX
-GPU use and requires automatic per-user GPU capability/fit selection with CPU
-fallback. Section 11 and D08 record contract-first G1–G4, CUDA-first Context work,
-DirectML/CoreML compatibility and applicable Linux CUDA evidence, device-specific
-qualification, native status/parity and authenticated package requirements.
-This is planning, not GPU implementation or a model/platform pass.
-
-Human execution reverified as TYAI\tdotn, SID
-S-1-5-21-3678370870-3858642417-826968105-1002, matching active quser tdotn.
-Read-only NVIDIA inventory: RTX A6000, CC8.6, driver597.06,
-49,140MiB total/38,400MiB free VRAM; CUDA_PATH12.8 is only an environment
-observation. It does not verify cuDNN compatibility or reserve free memory.
-The attached guidance is reviewed against live native owners, pinned ORT1.30.0,
-ort2.0.0-rc.10 and official provider documentation. The ignored outside analysis
-documents are not implementation authority.
-
-Corrections to the proposed approach: FP16 is not universally required by CUDA,
-but the pinned CUDA GQA kernel accepts F16/BF16 rather than the retained FP32
-activation graph. Strict no-CPU-fallback sessions cannot also explicitly register
-CPU EP in the pinned runtime. GPU provider registration does not prove placement.
-Existing CPU numerics/resources do not qualify a new device, precision or graph.
-Keep numerical/deadline gates unchanged; GPU support does not fix data/CAL gold.
-
-Auto chooses a qualified fitting GPU variant, otherwise a qualified fitting CPU
-variant of the same selected model, with native typed status/reason. No hidden
-model/precision changes, unqualified Large CPU fallback, unknown-work replay,
-budget reset or early resource release. Missing optional GPU dependencies must
-leave a working CPU service. No global DLL/driver/configuration mutation,
-co-loaded incompatible ORT, new process/cloud service or actual user-install
-change is authorized.
-
-Ongoing Windows c9fe full Clippy and4,825/4,825 regressions pass; provisioned
-vector controls3/3 pass; doctests19suites/0cases are compilation evidence.
-These retain their exact E/final-integrated-* receipts. R154's R4 post-score
-publication refusal is legitimate: semantic indexing advanced the source
-publication. R5 stopped before warm/Answer on typed publication_busy after the
-observer incorrectly required zero process exit before handling retryable
-envelopes; genuine runtime workload fields are unavailable on the scoped route.
-R6 private observer proposal has34 cheap controls but still awaits primary
-review and actual launch. No corrected composed Answer or exact old replay.
-
-Mac059a scoped Clippy and name/log controls pass; exact refresh still fails
-at ancestor_open native20 on /etc. Live private error export and final ring
-bytes match SHA3a2c551e6ebb72b356fd5940d9cbe832677d7fbdb30af27191e2b643e7ea547a;
-target cleanup passes. Read-only metadata confirms the root-owned protected
-/etc -> private/etc alias. A control-only capability proposal is not an applied
-fix; generic source no-follow boundaries remain strict.
-
-Linux same-human user-space toolchain/source custody is provisioned. Actual ORT
-CMake configuration and C++ compilation pass, producing99 archives. Whole
-provisioning remains FAILED at aggregation because /usr/bin/ar is a symlink.
-The outer collector's passed=true label is not acceptance; its correction
-sidecar and authoritative guest exit1 are retained. A private canonical-tool
-proposal passes11 cheap controls and actual read-only archive closure checks;
-no aggregation retry or Linux application Cargo gate has run.
-
-C4 frozen059a source/compiled overlay transfer passes; no new runtime,
-signature, package or GPU evidence follows. R3 remains the delivered CPU
-candidate. User-original document commit61003cf9 and Markdown/assets commit
-c3e0bb02 are separate from app059a and ignored as implementation input.
-
-The36-hour deadline remains2026-11-17T17:29:42Z; it is not extended by D08.
-Critical path: G1 and cheap CUDA dependency/graph compatibility, then reviewed
-runtime/device changes and grouped native qualification, alongside independent
-composed/platform/candidate work. No further CPU Large attention research,
-data fishing, relaxed tolerances or universal GPU speed claims. Retain a final
-four-hour gate/settlement/handoff reserve and report remaining unmet criteria.
-
 ### D08 amendment — FP32 only for version 1.9.0
 
-17 November2026 UTC. The user explicitly chooses the safer FP32 target and
-defers FP16 with efficient attention beyond the1.9.0 goal. final-plan.md now
-makes this binding across active G1–G4, uses original unfusedFP32 Compact/Large
-graphs and TF32off, and removes any half/mixed-precision rescue branch or
-initializer implementation requirement. MiniLM CPUINT8 is unchanged. Future
-half/efficient-attention estimates are documentation only, outside current
-acceptance. All agents touching GPU contracts/runtime were informed.
-
-Planning estimates communicated to the user are not measured requirements:
-FocusFP32 roughly4GB possible/6–8GB safer; Compact16GB possible/24GB safer;
-Large32–40GB possible/48GB safer, at512/8192 tokens respectively. Potential
-future efficientFP16 targets4/8/12–16GB remain unmeasured and out of scope.
-Actual available memory, runtime/driver/operator compatibility, joint residency
-and native G4 evidence must determine Auto selection, never these guesses.
-
 ### D08 latest amendment and explicit72-hour authorization
-
-17 November2026 UTC. The user supersedes the intervening FP32-only instruction:
-get FP32 working FIRST, then FP16 with genuinely efficient attention, keeping
-both options available for1.9.0. The user explicitly selects the recommended
-72hours TOTAL from originalT0, adding36hours to the prior deadline. Newdeadline:
-2026-11-19T05:29:42.2081757Z / Wednesday18 November10:29:42p.m. Denver.
-AGENTS/CLAUDE are updated byte-identically. Per-run120-second/model/p95 limits,
-budgets, science/rights gates and publication authority do not change.
-
-Estimate communicated:36–48more working hours from approximately17November03:05Z;
-the new window provides about50calendar hours. This estimates implementation,
-available-hardware validation and a reviewed candidate, not unobserved passes
-or removal of existing data/CAL/heldout/platform blockers. FP32 native success,
-actualAuto/CPUfallback and source/device settlement precede FP16 activation.
-One shared authenticated CUDA-capable runtime may support both kernel sets if
-reviewed; variant graph/numerical/resource/calibration evidence stays separate.
-
-Device precision preference Auto/FP32/FP16 is separate from Auto/CPU device mode.
-InitialAuto prefers fittingqualifiedFP32, then fittingqualifiedefficientFP16
-of the same model, then existingadmittedCPU withactualprecision/fallbackreason
-reported. Existingpre1.9localcandidateCPUauthority remains disclosed under its
-own version/native owner; no newfinalqualification or GPUbypass is inferred.
-
-The revised runbook G5 covers halfinitializer/protectedFP32/outputABI, efficient
-causal/padding attention ratherthanblindcasts, pre-score numericalloss/native
-parity freeze, full8192/N8/20sample p95, jointVRAM/hostfit, cancellation/sync/OOM,
-realtransports/precisionselection, packaging and honest unsupportedstates.
-No FP16 graph, nativeGPU model or per-variant qualification has run yet.
 
 ### 2026-11-17 04:35Z — accepted-read lifetime correction and critical-path review
 
@@ -6657,98 +6383,6 @@ E/incremental-cleanup-execution-r1/receipt.json SHA
 5ecc7f92eddfc282bc83db869a1bdb6f8fb3eb2c0df17dbb5a83d83be8b29ec5.
 The warm target is retained; no broad cargo clean on Windows.
 
-D08 first actual CUDA producer attempt fails before CMake/C++ at a generated
-patch line-ending mismatch. cu3 and its failed receipt remain preserved.
-Corrected LF patches pass real GNU patch controls; final optimized placement
-export and typed runtime integration remain private/uncompiled. No native GPU
-model or FP16 qualification is claimed. C4 actual signed CPU build/preflight
-is preserved, but further old-candidate packaging is held to prioritize the
-corrected native path and GPU goal. Data acceptance/CAL/FINAL/trio blockers
-remain open; score thresholds are unchanged.
-
-Two-hour self-review: this lifetime fix and native GPU implementation address
-the plan's critical path. No further CPU Large research or data expansion.
-E/critical-path-selfcheck-20261117T0435Z.json records2 passed/10 in_progress/
-6 blocked steps. Next review06:35Z; authorized deadline remains
-2026-11-19T05:29:42.2081757Z (Wednesday10:29p.m. Denver).
-
-### 2026-11-17 07:00Z — R8 delivery, platform and GPU foundations
-
-D06 is committed in e306258a2b6913e6ba91a20fe0b50dbe6ae8361f. Genuine test
-images build in344.896561s; the matched Windows R5 pair builds in110.665538s
-and its16-file/model preflight passes126.466879s. Receipts:
-E/d06-integrated-images-build-r1.json, E/windows-runtime-debug-r5-build.json
-and E/windows-runtime-debug-r5-preflight-r1.json. These current artifacts do
-not retag the delivered signed c547 R3 candidate or older model evidence.
-
-Fresh R154 R8 reaches full753-source readiness and secure idle, then delivers
-one full canonical packet in62.964776s under original120/125-second limits.
-Seven NN calls return29 finite scores with the same raw bits as R7. Context's
-three input digests match; Focus's four differ, so this is not same-input
-numerical qualification. Inference totals38.100893s. All35 journal records
-settle with no drops/writer failures. Original service PID70520 HANDLE exits0
-and closes before cutoff; canonical Shutdown reacquires the lease. Outer
-elapsed552.891634s. No retry or limit change is involved.
-
-Delivery past the old55/60-second clamps is proved; useful Answer quality is
-not: paragraphs=[], stop=budget, gaps=[unsupported], omitted_count2 and
-coverage unassessed/basis_omitted. All three Context decisions abstain under
-the unchanged fitted margin. Native verification remains UNVERIFIED0/18,
-26 references, receipt_bytes3283. Core's existing64KiB frame formula exactly
-reproduces3283 from56921 quoted body bytes,2048 headroom and the /2 reserve;
-this is separate from the262144-byte request budget, not a demonstrated
-duplicate work charge. A separate read-only audit matches18 saved citation
-hashes and25 text/ranges; it does not replace native verification. One run
-is not p95. E/r154-r8-postrun-comparison-r1/completed-r2/handoff.json SHA
-1fa57ae54ebbd90c7f96490bf86cab8bc1f92fee9ff82e8ed97c82a7bb2895b8
-retains25/25 actual-byte audit controls and the full original evidence.
-
-The reviewed ten-file Mac protected-system-alias correction is applied. Windows
-Clippy/25 regressions pass; actual Mac Clippy passes116.872s and one metadata
-case passes. Missing Nextest stops the next affected phase. The failed batch
-and cleanup remain retained. The official-cache Nextest helper transfer passes
-in0.395s; Root alone is running the remaining three-phase continuation, with no
-outcome yet claimed. Exact refresh, platform completion and I4 remain unqualified:
-E/mac-system-control-native-diagnostics-r1/batch-result.json.
-
-Reviewed24-file Core/Store device-metadata foundations are applied. Scoped
-Clippy R2 passes48.094228s;166 selected regressions yield164 passes/two
-failures. Strict unknown-field correction is applied; Clippy R3 passes54.365377s.
-Rust schema/semantic-case generation passes2/2 in59.665s. The49 generated device
-cases are adopted at fixtures/split/arbiter/device_cases.json, SHA
-4c882de0c41996fd8013632d60305cadb477227b0cb4e5de3897de7684a388e8;
-they explicitly retain qualification=false. Native Arbiter TypeScript and the
-editor alias are regenerated in place with ownership/ACLs preserved. The repaired
-Core/Store batch passes166/166 in58.175s with unchanged native source group
-39701bbf902ad9e31b1bc0769b0c05834f98fa87ec77ce06eceaf8eeef3474c5.
-The original two-test failure stays failed. Receipts include
-E/gpu-core-store-regressions-r1.json, E/gpu-core-store-clippy-r3.json and
-E/gpu-core-store-regressions-r2.json. These scoped passes do not qualify GPU
-execution or replace a final workspace gate.
-
-CUDA R8 fails compilation on a protected C API; the producer now uses the
-public API. R9/R10 compiler exits0 remain nonpasses because cleanup is unproven.
-R11 process-tree witnesses pass separately: receipt
-C:/Users/tdotn/AppData/Local/airk-final-exec-20261116T052942Z/capi-tree-controls-r11/receipt.json
-SHA6a8e2441c3b81245a41bb65423ac1af41a7ecc6d8dcb37c445c4f90bf1c46811.
-The actual syntax check then fails its original120-second deadline; diagnosis
-is pending. No CUDA build, native FP32/FP16 model or GPU qualification passes.
-
-The existing1867 human binary F2 pairs support their exact question/function
-relevance claim independently of MiniLM's21 visible whole-unit rows and missing
-terminal labels. Accepted splits/clone/chronology/power, native-visible replay,
-instruction/card and ranking-quality gates remain specific blockers. No new
-data, scoring, gradients or scope waiver is created. The11/11-control audit is
-E/f2-existing-pairs-admission-audit-r1/handoff.json SHA
-df45393443325169408213e86e31c05523f44279e53f667e90f4835823aea6b3.
-
-The06:35Z self-check retains2 passed/10 in_progress/6 blocked steps and
-prioritizes actual FP32 before efficient FP16 and remaining product gates.
-Last reported D free space is about438GiB; earlier reviewed incremental cleanup
-recovered22.170GiB while preserving the warm target. Next review08:35Z; deadline
-remains2026-11-19T05:29:42.2081757Z. The plan is incomplete. No release,
-publication, quality, GPU or final qualification is claimed.
-
 ### 2026-11-17 — Mac refresh passes; separate exact-target cleanup
 
 The actual Mac continuation passes all37 selected tests: affected controls31/31
@@ -6773,87 +6407,7 @@ and batch failures are not relabelled. Eleven retained tag/inventory/storage/
 process/result files are bound by E/neo-exact-target-manual-cleanup-harvest-r1/
 receipt.json SHA6ac1d97666c476ecd274918df45a1e70a49380e7303ec516e9af1eecaa29da7f.
 
-The reviewed77-file higher native/device consumer change is applied. Eleven-crate
-all-target/all-feature Clippy passes33.958642s with unchanged inputs:
-E/gpu-integrated-clippy-r7.json. Grouped native regressions first pass104/105 with one original-error display
-regression. The correction preserves primary typed errors through context/
-transfer settlement failures and retains the original assertion. Scoped Retrieval
-Clippy then passes54.727125s; the same native group passes105/105 in163.032611s
-(0.617s tests,1526 filtered), E/gpu-integrated-regressions-r2.json, native
-ccd36381bfee8ede9cdcc9e999708fd35a0226670275f0a69431f129283ddb9c.
-The original failure remains retained. Current UI source checks pass110/110 in1.833913s,
-Admin typecheck3.606194s and editor typecheck7.402405s, with unchanged inputs:
-E/gpu-device-ui-regressions-r1.json, E/gpu-device-admin-typecheck-r1.json and
-E/gpu-device-editor-typecheck-r1.json. These do not retag signed R3 artifacts
-or establish real transport/device behavior.
-
-C++ core execution now has actual natural process-tree settlement proof.
-The1259-object CUDA provider build remains active under its original08:27Z
-cutoff; no GPU model has run. Native GPU, numerical/resource/CAL, full-workspace,
-installed and release gates remain open. Deadline and score floors are unchanged.
-
-The current Admin bundle is regenerated by the maintained producer and sealed:
-E/gpu-admin-assets-build-r1.json passes4.442841s and
-E/gpu-admin-assets-seal-r1.json passes3.249150s with the existing locked modules.
-Fresh inventory is E/admin-assets-g1.json. These asset checks do not establish
-an embedded current runtime or real transport pass. Base README, documentation
-index, historical1.9 release note and extension Marketplace text remain accurate
-for source1.8.207 and unqualified1.9 work. The Arbiter README documents native
-model/device/precision controls while preserving its research-notice tail.
-
 ### 2026-11-17 08:35Z — Critical-path review and current CPU runtime
-
-Local DCO milestones are85c1b4c7 (Mac alias) andc02643ad (device/runtime
-foundations); the reviewed source checkpoint is clean before the next correction.
-R6 matched CPU pair builds222.984135s and its actual16-file/MiniLM client
-preflight passes117.575521s. Native StopComplete is reported; original service
-HANDLE exit is not observed. Receipts E/windows-runtime-debug-r6-build-r1.json
-and E/windows-runtime-debug-r6-preflight-r1.json retain unchanged source/runtime
-inputs. This is current CPU/canonical-client evidence, not GPU execution.
-
-CPU local feature Clippy passes55.531990s. No-inference matrix finds one unused
-internal Readiness.reason field; its existing inference-only consumer boundary
-now controls that internal field/assignment. Public status reasons are unchanged.
-Scoped no-inference Service Clippy passes5.450587s; the original failed batch
-remains E/gpu-no-inference-feature-clippy-r1.json. No lint is suppressed.
-
-CUDA R12 reaches its original08:27:32Z cutoff with attention kernels remaining.
-Its core command settles naturally; ALL exits77 with timeout/forced termination,
-then actual final Job count0. The failed receipt SHA is
-3a4c18932dbafbcc719cb77b30f616372b220cc315a1acdba82df24a9734c026.
-The warm outputs remain unqualified. A revised plan splits the remaining Flash,
-LLM and final closure targets into separately fixed-bound sections; it does not
-reset the old cutoff or claim a cold three-hour build pass. Native model120-second
-and quality gates are unchanged. No GPU model has run.
-
-The explicit self-question is retained in
-E/critical-path-selfcheck-20261117T0835Z.json: preparation consumed too much time;
-first native FP32, then efficient FP16 remain critical. Necessary G3 eligibility/
-public provenance and G4 scoped diagnostics are under source review; two G4
-absence/selection-consistency findings are being corrected before application.
-No new data acquisition, old-candidate packaging or CPU attention experiment is
-started. Counts remain2 passed/10 in_progress/6 blocked. Next10:35Z review;
-deadline remains2026-11-19T05:29:42.2081757Z. The plan is incomplete.
-
-### 2026-11-17 — Checkpointed CUDA work and no-inference correction
-
-The no-inference Readiness field/assignment cfg correction passes scoped Service
-Clippy in E/gpu-no-inference-feature-clippy-r2.json (5.450587s). Format, repository
-checks (3572 public files) and whitespace pass. This does not extend GPU evidence.
-
-Root reviews first Flash checkpoint runner b382a216 and input68a5f310 against
-approved target plan6bee6b8b. The first outer launch fails before native work
-because its compiler-scrubbed environment cannot find pwsh. The failed naturally
-settled outer receipt is preserved at Canchor/cu8-checkpoint-flash-outer-r1.
-The corrected fresh outer-r2 uses the verified human tool environment; the
-inner compiler environment is unchanged. Actual Flash target compilation starts
-under one fixed10800s outer bound and the existing campaign cutoff. No GPU model
-has run, no checkpoint section has passed yet, and R12 remains failed.
-
-D: has432.25GiB free at this checkpoint. Preserve warm Windows outputs; the
-previous22.170GiB Windows cleanup and separate4.036GiB Mac cleanup remain the
-observed recovery evidence. G3 eligibility and G4 diagnostics remain private
-source review; no applied/tested capability is inferred from their proposals.
 
 ### 2026-11-17 09:15Z — G3 provider/provenance source milestone
 
@@ -6864,39 +6418,7 @@ owner/ACL/file identity. E/g3-g4-reviewed-application-r1 retains manifest
 closes the scientific /1 scoring regression; its original failing proposal is
 preserved. Runtime.rs remains9e539508 unchanged.
 
-Scoped Retrieval+Inference all-target/all-feature Clippy passes37.857174s;
-52/52 selected grouped CUDA/numeric/provenance regressions pass53.281335s
-(including build;0.431s tests),282 filtered. Receipts are
-E/gpu-g3-provider-provenance-clippy-r1.json and
-E/gpu-g3-provider-provenance-regressions-r1.json; native source seal1fab33b8,
-JUnit80e0bc4e. Format, whitespace and repository checks pass3581 public files.
-These checks prove tested contract/refusal behavior, not actual CUDA model use.
-
-Actor/Service eligibility and scoped diagnostics remain private pending accepted
-stage-isolation and retained-fault/circuit corrections. Generic product probing
-must also refuse scientific /1 artifacts; explicit scientific evaluation remains
-separate. The actual Flash target continues under its fixed cutoff. GPU model
-execution, product /2 artifacts and qualification remain pending. D: free space
-was431.97GiB; no Windows warm target is cleaned.
-
 ### 2026-11-17 09:43Z — Actual metadata and compiler-lifetime blocker
-
-Native current-policy /3 metadata regeneration passes1/1 in24.296570s for the
-original Focus5072/Compactc79/Largef8 closures (NN_invocations0). The actual
-report pins current image1bb04080 and source1fab33b8; E/gpu-g3-original3-
-metadata-emission-r1.json preserves the exact command and direct-child scope.
-Current images were separately preserved from genuine Cargo JSON in
-O/gpu-g3-current-native-preservation-r1. A measured Windows locator binding
-retains original report/preparation bytes while proving the Root-supplied
-forward-slash request locator names the identical hashed file as the planned
-backslash locator. No substantive result is normalized or model executed.
-
-The Flash checkpoint remains RUNNING/unqualified: compiler processes have gone
-but VCTIP keeps the complete owned tree open. E/gpu-flash-lifetime-observation-r1
-and the dated knownissues row record the actual read-only census. No verified
-local compiler opt-out or supported running-child shutdown is established;
-original deadline/natural whole-tree acceptance is unchanged. Continue useful
-work; do not infer a producer pass from object files.
 
 G3 actor independent review finds and is correcting an additional already-queued
 population race: Service's post-reply fault recorder can run after the lane
@@ -6914,51 +6436,12 @@ is retained; an agent now monitors actual receipts and reports promptly. No
 old receipt, quality floor or cutoff is retagged. Next12:35Z; counts remain
 2 passed/10 in_progress/6 blocked, deadline2026-11-19T05:29:42.2081757Z.
 
-All3 actual CUDA target sections pass naturally: Flash48outputs/2911.437158s
-SHA12e9054e; LLM43/796.203570s SHAda0eda4c; final1860/364.678376s SHA5bf52327.
-The separate300s composition passes26.539s outer, raw composite SHAf9fac8eb
-and statusPASS_CHECKPOINTED_PRODUCER_ONLY_UNQUALIFIED. All ownedJobs settle0
-without force; original R12 remains failed. This is warm-composed build evidence,
-not a cold-three-hour claim, activation or neural qualification.
-
-G3actor/G4 scoped diagnostics apply32 reviewed files with preserved ownership,
-ACLs and fileIDs. Eleven-crate all-target/all-feature Clippy passes30.949293s;
-186/186 grouped native regressions pass28.501528s including build (1.886s tests),
-2117 filtered. E/gpu-g3-g4-integrated-regressions-r2.json ties native sealafa8812e
-and JUnitb8b60dd0. The original185/186 failure remains: a test wrongly assumed
-Initialize leftonefile. Store explicitly creates configuration.json and persistent
-configuration.lock; corrected full named byte snapshots strengthen its read-only
-assertions. Scoped Service Clippy passes40.005000s. Earlier JSONValue test
-construction E0308 was corrected without changing its refusal assertion.
-
 Rust generation passes3/3 (43.684212s), schema3a86f542 and4 scoped cases
 e353647a. Maintained client generation preserves owner/ACL/fileIDs; Admin/editor
 no-emit typechecks pass4.090309s/8.308558s. Sealed committed Admin assets verify
 5.375863s, fresh E/admin-assets-g3-g4.json; no composer layout change. Current
 numeric template emissions pass1+1+1 with0NN, and the exact18-row/124-score
 reference audit is bound create-new; no historical model verdict transfers.
-
-Next: actual96archive aggregate, reviewed native checkpoint/package bridge,
-then first FP32 model. FP16 exporterR2 has29/29 synthetic controls and independent
-source closure, but selected weights/graphs and actual FP16 execution remain held.
-
-### 2026-11-17 10:43Z — G3/G4 review and actual CUDA aggregate
-
-Root completed primary review; independent review closed the final native
-checkpoint bridge16-path closure and maintained aggregate source. Current
-G3/G4 native checks pass186/186, generation3/3, both client typechecks and
-sealed assets; repository3589 and whitespace checks pass. Format check found
-two cosmetic layouts only; exact in-place correction preserves owner/ACL/IDs.
-
-Actual aggregate outer passes39.278s, original inner300s unchanged. Inner
-archive operation passes7.896787s naturally with complete tree/Job0. The exact
-96 configured static inputs yield899807276 bytes, SHA042c970193bf3d2fc7c80f53b055f74130c653d561f7735142fc01b01cebac00,
-920 genuine static COFF members and the final-placement export, no import members.
-Inner receipt a5a29c9bfc4653e17209574a30ab069e48d5c9c5ae620312ee65fb74c3714682;
-outer8a321f61. Environment/4 SHAa348c538e349e8311841654ddce2365c229fb5972670f0b33cd0c71a3c882ef2
-retains five static keys, activation=false and unqualified scope. Evidence is
-under the approved human-owned cu8 roots. No neural execution is claimed.
-D: free427.37GiB; prior22.17GiB incremental cleanup retained, warm cache preserved.
 
 ### 2026-11-17 10:51Z — Current-source native bridge and no-inference gate
 
@@ -6968,87 +6451,7 @@ contracts first, exact manifest50e1f11058bcdca87f94b7c0b495d997962c77f5fd0839930
 existing owner/ACL/fileIDs preserved. Independent final reviewa5be547f closes
 lifecycleR2 plus companionR3 and the actual Host descriptor filename gate.
 
-Actual CUDA archive ClippyR1 fails51.252216s only on oversized test JSONmacro
-recursion (checkpoint/tests.rs128). The reviewed test-only correction splits
-all85 ordered literal field/expression pairs into smaller macros without changed
-values/assertions or crate limits; proposal0822e1c5 and application retained.
-No-inference all-target Clippy for Retrieval/Inference/Service passes49.778134s,
-sourceef7bcadd, incremental0, warm target/. This proves that selected configuration,
-not CUDA runtime/model capability. New native model execution remains0.
-
-### 2026-11-17 11:38Z — CUDA-linked bridge passes; actual NN0 and retained input refusal
-
-The combined native checkpoint/custody section passes all-target/all-feature
-Clippy11.835980s (E/gpu-native-checkpoint-bridge-clippy-r3.json). Earlier51.252216s
-macro-depth and16.134818s singleton-slice lint failures remain retained. Only
-test construction changed; fixture contents/assertions and production thresholds
-remain. First actual regressions run76/78; two synthetic Memory String lookups
-mis-handle Windows mixed separators. The test-only Path equality correction
-passes scoped Clippy50.931978s; grouped78/78 then passes19.026655s including build
-(.621s tests,292 skipped). Native seal8a8c2993; JUnit345d5948. Final formatting,
-repository3595 and whitespace checks pass. No GPU model has yet executed.
-
-The actual CUDA no-run CargoJSON passes1.266475s; receipt SHA
-d6788b82f2608387da19caefbd5c5a9888237787a3c036024fa51e72b516ea85. Exact two
-independent human-owned PE64 images are retained under O/gpu-native-checkpoint-images-r1,
-inventoryde8afa5158d3e0ff1b0f568cb64042d28c20582fe90377dabd72ec349a6490d9.
-Inference0fe7e85d/242689024B and Retrieval69c3ef5a/45317632B bind actual CUDA
-archive042c9701, not the older CPU-linked image packet.
-
-Root reviewed all34 staging entries. Actual metadata/runtime/image create-new
-staging passes under protected approved C anchor, keeping owners/ACLs unchanged;
-receipt SHAs d87bbd49/ba87b5d9/e5a5ced9. The runtime contains13 exact DLLs,
-1896322352B, plus original notices; it remains private/unapproved. Native custody
-emission passes9.686369s, PID56464,16,601,088B peak, originalexit0/no force/Job0,
-receipt20232f84. Native assembly-request emission passes9.569064s PID63056,
-receipt0c17e4c9; exact Rust request67d30bac/9548B. Both select1/1 and retain
-false activation/qualification/null unknown forwards.
-
-Assembly R1 then fails3.990226s, PID63904 exit101,14,491,648B peak, natural
-settlement/Job0. Native error: GPU payload/system owner mismatch. Root initially
-hypothesized a reader-policy defect, then corrected that diagnosis before any
-policy application: warm-completed-output-census.json on D: is omitted from the
-9 aliases and its parent has foreign write grants. This is a valid refusal.
-No ownership/security proposal is applied. Audit complete read closure and add
-exact protected copies via the EXISTING contract with fresh R2 native inputs;
-retain failure70b85630. No repeated unchanged attempt or deadline renewal.
-
-Independent main-plan work closes the existing1867 exact binary-label split/
-clone/native scope, with17 literal +16 real-data checks, packet21162777. TRAIN400,
-DEV85; no new binary human labels are required for this narrow diagnostic arm.
-F1/replay/worker remain implementation work; DEV3 clusters cannot support two-sided
-.05 promotion. Broader evidence/terminal labels remain unavailable. G5 export,
-math and resource proposals remain private/unrun pending first FP32 and review.
-D: free427.04GiB, warm cache preserved; no additional cleaning is justified yet.
-
 ### 2026-11-17 12:35Z — Checkpoint origin fixed; genuine native assembly passes
-
-Self-check: Am I completing final-plan.md, or getting sidetracked? Native CUDA
-build/assembly advances, but preparation has taken too long; first GPU neural
-execution remains0. Counts2 passed/10 in_progress/6 blocked; next14:35Z. Score
-floors and72-hour deadline unchanged. D: free426.76GiB, prior22.17GiB cleanup
-retained and warm target preserved.
-
-R2 protected-copy staging closes the valid historical warm-baseline refusal
-without security changes. Custody/request pass9.768016/9.663561s. Assembly then
-fails3.997140s naturally, receiptcaa02366cf4f33cd7de86733660ce196ecede9586ad48f107b4cc1f5b71a7031:
-overall composer04:08:52Z was incorrectly equated with later R12 start05:27:32Z.
-Contract-first three-file correction authenticates the original first-start pin
-and retains original clocks/limits. All-target/all-feature scoped Clippy passes
-21.905924s;81/81 regressions pass51.486596s including build (.668s tests,292skipped).
-Receipts E/gpu-checkpoint-origin-clippy-r1.json and
-E/gpu-checkpoint-origin-regressions-r1.json, source572397d7, incremental0, target/.
-Actual raw timing arithmetic passes unchanged; no relaxed tolerances/assertions.
-
-Corrected CUDA-linked images are preserved at O/gpu-native-checkpoint-clock-images-r1;
-inventory90179eb4, Inference9e8bf3f9/242712064B, Retrieval47aa46c5/45307392B.
-R3 adds the exact1322-byte first-start protected copy. Native custody/request pass
-10.214276/10.090566s naturally. R3 assembly passes12.868392s, PID3848 exit0/Job0,
-no drift, receiptb0d3dbbdb53f5e2e05bd35b9c7e41634d3d30fccda03a99ac89f40370ac93037.
-Actual native manifest5465B SHAaf6d1ec57f9e93e9d92b23024d5b7de76576af182f152769f78c288441480d45
-authenticates13 DLLs and buildf9fac8eb. Native receiptcb8f8ba1 retains approved=false,
-model_requests_dispatched=false, fits_empty=true. No GPU model/quality/resource/CAL
-or release pass follows. Existing reviewed Prepare/profile NN0 workflow is next.
 
 Automatic approval review twice rejects new component-runner packet creation,
 asserting a private-state write restriction despite absent destination and human
@@ -7056,79 +6459,6 @@ ownership. No rejected files are created or alternate writer used. User
 clarification is pending; independent compliant work continues. F1/F2 worker and
 G5 export/reference/resource implementations remain private/unrun against selected
 models; missing binary labels are not the narrow Focus pilot blocker.
-
-Native Compact Prepare/profile metadata now pass23.183034/23.570370s, selected1/1
-per exact selector, original exit0/Job0/no drift. Receipts2d020f30/3179f80f; native
-profile23482648, input8cd9e3db, request1262a090, CAL5be92877 all originate in Rust.
-The actual manifest-baked CUDA no-run image build passes52.814253s under native
-seal572397d7, incremental0/target/, receipt435d1539; original command/static link
-and two compile-time pins retained. Reviewed direct-runtime independent image
-preservation passes, inventoryd504ee02; the Inference image resides beside the
-exact scientific runtime manifest. No testcase/model or qualification is claimed.
-Root primary review covers the complete G5R3 native diff and direct-runtime
-preserver delta; independent G5 review6788a682 is retained. G5 remains unapplied
-until first FP32. Format, repository3595-public-file and whitespace checks pass;
-first format invocation had missing cargo PATH, then explicit pinned cargo passed.
-Version review corrects one stale README1.9.0 source-version sentence to1.8.207;
-release promotion remains reserved. Initial documentation-edit helper failed
-before writes because legacy PowerShell module import was unavailable; verified
-PowerShell7 ACL checks and in-place edits then preserved owner/ACL/fileIDs.
-
-### 2026-11-17 12:50Z — Ordinary CUDA startup policy and actual toy gradients
-
-Contract-first four-path CLI startup change supplies process-local GEMM2 only
-when absent, at the first synchronous main operation on Windows CUDA builds.
-Explicit valid/conflicting/empty/non-Unicode values remain untouched; no debug,
-parent/account/registry/service-manager change. Direct/login entries share this
-entry. Retrieval initialization remains read-only and G5 qualification stays open.
-Root primary plus transport independent source review close exactmain dcc73319,
-helperbeefe040, contract4c928602 and tests5faf1795. Same-human source writes retain
-main owner/ACL/fileID; new files are human-owned.
-
-Scoped CLI all-target/all-feature Clippy passes76.541376s. Five actual native
-regressions pass115.478912s including build (.031s tests,5 skipped); receipts
-E/gpu-product-startup-clippy-r1.json and E/gpu-product-startup-regressions-r1.json,
-source57c1adf1, target/, incremental0. JUnit780ab4ee44d85352db9e22307a3da0001899964aebd33796aad37c3bcde4ee2f.
-No installed login/native GPU model or final-workspace evidence follows.
-
-Primary review of the complete F1/F2 native/worker/schedule/selection/continuation
-packet identifies one remaining parent result-hash/final-clock ordering defect;
-fix is required before actual scoring/training. Four meaningful actual toy CPU
-Torch controls pass .138s tests/2.734604s process: full-vocabulary loss/gradients,
-LoRA frozen-base/target roster, merge/tied-head and final partial accumulation.
-Receipt E/f2-cpu-torch-gradient-controls-r1.json, Torch2.10.0+cu128; GPU initialized
-false before/after, CUDA hidden, no selected checkpoint or model run. Prior28 pure
-controls retain scope; no pilot gradient or quality promotion is claimed.
-
-Pinned CUDA source confirms GQA activation HALF/BF16 only, but actual original
-Compactc79 has zeroGQA:7162 standard-domain nodes/253MatMul/28Softmax/310F32
-initializers. Therefore that restriction does not block the selected first FP32
-probe. Original Focus19b is likewise unfused; selected FocusW8 has source-supported
-197MatMulNBits. FP32GQA LargeDensecc22 is incompatible and stays distinct. Static
-source inspection proves capability only; strict placement/numerics/resource fit
-remain actual-run questions. No files/models changed by that investigation.
-
-### 2026-11-17 12:59Z — Truthful process GPU-memory observation seam
-
-Maintained scripts/arbiter-gpu-memory.py plus owning contract and portable tests
-provide a lazy explicit Windows x64 D3DKMT current-usage sampler. Original borrowed
-HANDLE/PID/creation/liveness and caller-verified adapterLUID/node remain bound;
-System32-only API load, no process-open-by-PID, driver/global settings or CUDA/model
-activation. Original deadlines, raw statuses/errors, sequential segment timings,
-gaps and complete-valid sampled maxima are explicit. Lifetime peak remains null,
-admission authority/final qualification false; stronger peak gates are unchanged.
-Root primary and transport independent review close exact helperd998dd8c and
-tests36d5eedf. A contract-only clarification names required SYNCHRONIZE alongside
-PROCESS_QUERY_INFORMATION (final contract1384a802), matching the already-reviewed
-liveness check; executable/test bytes unchanged.
-
-Twenty injected controls pass .007s tests/.395650s process; receipt
-E/gpu-process-memory-controls-r1.json, harnessca11ed0a. No actual Windows API,
-GPU/model or integration call occurred. Actual UUID/LUID mapping and parent sampler
-integration remain required before use. Initial repository check encountered the
-new in-progress contract's not-yet-created test target; after coherent packet
-freeze, repository3601-public-file and whitespace checks pass. Format passes.
-No rerun or relaxed selector was used to hide a behavior failure.
 
 ### 2026-11-17 13:05Z — Focus pilot native implementation and grouped controls
 
@@ -7170,12 +6500,6 @@ against active quser before first filesystem work. All execution remains through
 same-user require_escalated shells; no account/ACL/ownership changes. AIRK binding
 is installed1.8.206/index idx_454850af/publication587, live_source_verified=false;
 Root uses live bytes for edits. D: free424.65GiB; prior22.17GiB cleanup retained.
-
-Actual CPU optimized Retrieval image build passes252.137262s, release-local opt3/
-debug0/default+local-inference+test-support, native dbc89b3c, target/, incremental0.
-Receipt E/f2-native-census-optimized-image-metadata-r1.json75aa28c4. Exact independent
-human-owned27,640,320B image60b8d3e5 is preserved under E/f2-native-census-images-r1,
-with unchanged original fileID/mtime; no CUDA image is retagged.
 
 Actual compiler-only census executes1/1 and passes4.1601598s (2.76s native),
 originalPID68948/HANDLE exit0, Job0/unforced, peak699437056B below4GiB. Body
@@ -7233,35 +6557,12 @@ R6 seals one absent stable approved C-prefix and parent startup flags; no foreig
 cache is deleted, no arithmetic/input/runtime pin or limit changes.45 pure controls
 are reported passing; exact R6 plan review precedes another actual launch.
 
-G5 half-reference R2 c2543b8d corrects authentic Context scorer.text namespace and
-Focus int/bool types;28 CPU controls pass15.3457485s, CUDA remains uninitialized.
-Actual selected-model/precision-loss/whole-DAG/efficient-backend gates remain open.
-Automatic approval rejection of new GPU component-runner private files remains
-pending user clarification; no alternate writer/path was used for that action.
-
 ### 2026-11-17 14:30Z — Critical-path review and actual Focus bootstrap refusal
-
-Self-check: Am I completing final-plan.md, or getting sidetracked? About33 of72
-hours have elapsed. Counts remain2 passed/11 in_progress/5 blocked. Product
-repairs and the signed CPU candidate retain their evidence, but no native ONNX
-GPU forward or adapted Focus score exists. Bootstrap/evidence preparation has
-consumed too much time; actual scores and first native FP32 remain the next
-outcomes. Next self-check/report is due16:30Z. Floors and all per-run caps remain
-unchanged; deadline2026-11-19T05:29:42.2081757Z is not reset.
 
 Identity reverified through the same-user escalated shell: TYAI\tdotn,
 SID S-1-5-21-3678370870-3858642417-826968105-1002, matching active quser tdotn.
 D: has455935238144B free (424.6GiB). Retain the warm Cargo target and preserved
 failed evidence; no broad clean is needed at this free-space level.
-
-Actual SCORE R4/plan6809e1c9 failed naturally before model loading because Torch
-reports a bare UUID and NVML reports the same128bits prefixed GPU-. Original
-PID68172 exits1/Job0/unforced in17.546424s; receipt480d9e25 is retained. R7
-normalizes only this exact optional prefix/canonical hexadecimal representation,
-retains name/capability/free-memory/parent-driver guards, emits raw metadata
-before model loading, and preserves the entire arithmetic tail byte-for-byte.
-49/49 pure controls pass;13295 seals/9582805146B audit passes0mismatch7.828791s.
-Root reviews the actual delta and math-preservation proof before the next launch.
 
 Fresh actual SCORE R5/planffbc0ef5 passes UUID/name/capability/reserve checks and
 loads all310 official checkpoint weights. It then refuses BEFORE scoring because
@@ -7276,57 +6577,9 @@ whole implicit-site/.pth bootstrap class using the original no-site owner patter
 keep runtime verification and every original model/math/data pin intact. No
 unchanged failed retry or arbitrary ambient-runtime seal expansion is authorized.
 
-Independent progress: integrate the already reviewed maintained FP16 exporter
-source/tests/contracts, without selected conversion or GPU execution. Review the
-existing GPU script/builder batch and G5 whole-graph/Cast proof independently.
-The separately rejected new private GPU component-runner creation remains stopped
-pending the existing clarification; no alternate path/writer circumvents it.
 ### 2026-11-17 14:34Z — Maintained half exporter integration
 
-Root reviews the integrated exact library/CLI/tests and owning contract against
-frozen R2/run-plan bytes. Four new maintained source files are human SID1002-owned;
-no existing file/ACL/ID changes. All29 actual synthetic controls pass2.894s tests/
-3.220988s process; AST3/3 and whitespace pass. Receipt
-E/gpu-fp16-export-integration-r1/receipt.json SHA
-0bbd64477de8287b650f90503daad304ff42644e7737d21a08c175807852f19a.
-Library32b705af, CLI92480736, tests18da1a3c retain reviewed source bytes.
-Contract wording is then corrected without behavior change: CLI authenticates
-source pins and converts only; caller owns FP32/nativeG5 preconditions. It does
-not enforce a native capability or activate/qualify a model. Final contract
-8bfcfce9e3e699ac93c9c73c5985e60a29a21e3e2e56511ed308c593f0b46a4b;
-prior test receipt retains its original contract identity. No29-control rerun for
-prose alone. No selected conversion/weights/model/native/GPU/Cargo work occurred.
-Arbiter README links the maintained contract and reflects the admitted narrow
-human-label pilot, retaining the original publisher/underlying-code rights.
-
-Independent review finds a material remaining G5 proof gap: learned-initializer
-bytes and selected attention edge checks do not prove the entire output-reachable
-graph, Cast chains or protected islands. Implement complete independent
-original-to-candidate structural validation in the maintained reference owner;
-no exporter report/self-comparison can replace this gate. FP16 remains held.
-Primary self-review of the combined exporter/documentation change closes before
-commit. Repository checks pass3614 public files; staged whitespace passes. README,
-documentation index, release1.8.207 and VSIX text retain truthful current-version
-and unqualified-device claims. No artifact/version bump or package retag occurs.
-
 ### 2026-11-17 14:44Z — Genuine Focus scoring and one-update gradient milestones
-
-R8 no-site bootstrap correction passes52/52 controls2.976s/process3.204889s.
-Import-only audit authenticates2279 actual physical modules using unchanged
-runtime verification,10.811837s, CUDA uninitialized and no model/tensor/device
-calls; audit7923dc36, source preparation3c0205be. Original failures remain.
-Full13297-seal audit passes0mismatch; parent and child now start -B -S with the
-same absent nonwriting cache prefix. No ambient runtime files are admitted.
-
-Root reviews actual delta/bootstrap controls/import audit then launches fresh
-SCORE planf3eae569. Actual170 forwards/85DEV pairs complete, no refusals or
-failures,36.188355s afterGO/38.513423s total. OriginalPID10792 exits0 naturally,
-Job0/unforced, retained HANDLE exit/close and all final source hashes pass.
-Host committed peak8210210816B, CUDA allocator2475476480/reserved2499805184B.
-Receipt E/f1-score-plan-preparation-r6/score-execution/execution.json SHA
-781fa019d4a00683614148336bcdbd8deeefdc25e6ddb0a2492f4fb4e33d03ab;
-worker result4ed894fc06e542e63238ebb7ca0939bcfbb3a48f277de87ba035ac1de21e97ae.
-These are Torch original-model scoring results, not native ONNX CUDA qualification.
 
 Existing fixedDEV owner authenticates actual SCORE custody and selects
 software_evidence_v1: component-macro AUROC .4803129332541098 -> .5542582689641513;
@@ -7336,19 +6589,6 @@ E/f1-selected-instruction-r1/selection.json SHA
 Only3 DEV clusters support exploratory pointwise diagnostics, not significance,
 ranking/necessary-evidence quality, teacher transfer, CAL or model promotion.
 
-Fresh original120s probe plan8eb969db retains exact source/runtime/data/selection
-continuity and first32 fixed draws (29eligible code +3 publisher replay).
-Root verifies plan/continuity/limits/absent paths and launches. Actual1 optimizer
-step,32 forwards/backwards, finite loss/gradients/weights and discarded probe
-adapter pass. Mean full-vocabulary CE1.66195525880903. OriginalPID30620 exits0
-naturally, Job0/unforced, retained HANDLE exit/close and all final hashes pass;
-41.304089s total/38.998334s afterGO. Host8624095232B, CUDA allocator2638148608/
-reserved2730491904B, below original16GiB/8GiB. Receipt
-E/f2-probe-plan-preparation-r1/probe-execution/execution.json SHA
-00ada698df0347172cc0a425a8639a5d25018dffa0b4c5ae5cfee459c05366dc;
-worker d1c70efaedda72292cbf16e5a042ac195bae2e4da073eff99594ee34c72ca7a1.
-Full445-draw/14-update training remains a fresh measured proposal, original600s,
-not an inferred pass. Output custody/export/numerical/task/quality remain separate.
 ### 2026-11-17 — Restart checkpoint requested; training retained and source frozen
 
 The user requests a coherent stopping point for a VS Code restart, then an
@@ -7357,15 +6597,6 @@ request. Original T0/deadline remain2026-11-16T05:29:42.2081757Z /
 2026-11-19T05:29:42.2081757Z; pausing does not silently extend that deadline.
 Counts remain2 passed/11 in_progress/5 blocked. Next critical-path self-check is
 on resume (previous active-work schedule16:30Z). No final1.9/release claim.
-
-Genuine FULLTRAIN plan7f6ddb2e passes184.8031231s (182.3799015s afterGO),
-originalPID16096 exit0/natural/unforced/emptyJob/retainedHANDLE+closure; final
-source hashes all pass. Exactly14updates445forward445backward calls, merged
-full checkpoint, no failure. Host8662089728B; CUDA allocator2674848768 /
-reserved2730491904B within original16GiB/8GiB; original600s unchanged.
-Receipt E/f2-training-plan-preparation-r1/train-execution/execution.json SHA
-09b0d14df5934e033372ae3a9a10c057a2e874c685d97cd639fc71dbbd200c03;
-worker d605ab339cdb5158e84626f96328583042e7e084231264f5555a2d5910faaa47.
 
 Metadata-only custody E/f2-trained-checkpoint-custody-r1/manifest.json SHA
 2d02dbac98a1f15732ba7cfa8995670ec54bb516c689198c8c62fa2dee504f9b;
@@ -7379,12 +6610,6 @@ not payload equality, actual reload or quality. No tokenizer output: retain
 original tokenizer/compiler pins. Checkpoints/data/receipts are private ignored
 outputs, not backed up by commits. Preserve the entire retained research set.
 
-Source-only checkpoint sections (no actual model/export/native/GPU/Cargo run):
-- Maintained FP16 reference/whole-DAG gate:44/44 CPU controls PASS1.570s,
-  process4.1769171s; receipt E/gpu-fp16-maintained-reference-controls-r3/receipt.json
-  SHA94060b4cd73ee412fd031471e40fe00a7b4832de10bae5afe3f7edfffd69dd63.
-  Independent review closes whole graph/Constant/Cast/protected-island and
-  publisher-derived byte gate; actual selected-model half comparisons remain.
 - Focus comparison owner:31/31 grouped PASS (13new +18existing census),
   receipt E/focus-comparison-maintained-tests-r1/receipt.json0404096b.
   Independent and primary source review close. BOTH arms will freshly score85DEV
@@ -7397,14 +6622,6 @@ Source-only checkpoint sections (no actual model/export/native/GPU/Cargo run):
   unchanged files including mask Constant, preserve intentional-inf bytes and
   complete original ModelProto math/ABI, stream112target transposes.19/19 cheap
   controls PASS. Corrective independent review closes; actual export unrun.
-- Maintained GPU tooling/builder/package/sign/installer source: exact helperfe4c
-  and complete NN0 final callback/SHA/last-clock proof corrections. Independent
-  review catches P1 nested-notice assumption; corrected consumer retains actual
-  Rust direct-child airk-cuda-notice-* names/bytes. Current combined138PASS /
-  3existing Mac-only skips across141 test identities; failures remain in old
-  receipts. Corrective independent review closes. E/gpu-direct-legal-projection-fix-r1/
-  review.json26cdc34a; combined25source-mapf104c29f. No actual build, signing,
-  installer, product/2 projection or scientific-to-product transfer passed.
 
 Owner/access checkpoint and mandatory next-session rule:
 - Effective TYAI\tdotn AND defaultTokenOwner SID1002 match active session1 System
@@ -7418,12 +6635,6 @@ Owner/access checkpoint and mandatory next-session rule:
   A sampled R135 file becomes human-owned but still has protected sandbox1012-only
   DACL and OpenRead fails at the last observation; whole repair remains UNVERIFIED.
   Permission metadata may change legitimately; reobserve before future custody.
-- Automatic review still rejects NEW private GPU component-runner code after
-  three create-new attempts, interpreting tracked-file exception as excluding
-  private ignored artifacts. No files created, no alternate account/path/writer
-  or ACL workaround used. GPU authorization is acknowledged by the reviewer;
-  model native17 execution remains0. Existing bc55/af6 source-bound firstFP32
-  image/metadata are preserved; do not retag Torch training as ONNX GPU proof.
 - Permanent checked execution helper was designed but NOT implemented/tested;
   user asks to stop for restart before its first file write. First resume priority
   is implement/review the read-only guard and wire its checks. Mandatory manual
@@ -7440,11 +6651,6 @@ Resume order:
    Create a fresh comparison plan with maintained script --prepare using actual
    TRAIN09b0/custody2d02; review full source/runtime/import closure and original
    600s/16GiB/8GiB bounds before --launch. No plan/metrics pass is implied here.
-3. Complete first native Compact17 FP32 component owner via reviewed maintained
-   developer-tool ownership; preserve original120s/Process16GiB/Job24GiB/64MiBlog/
-   5cleanup, actualPID/HANDLE/Job/finalsource proofs. Resolve automatic-review
-   restriction without a different account or unreviewed private replacement.
-  128 only after authentic17pass; no Resource20/8192/finalGPU claim from it.
 4. Actual candidate export/reference/native qualification remain separate. G5
    native proposalR3 is unapplied: preserve current F1cc25/a582 CPUrow+8tests when
    adding runtime9e->DDE supplement. PreparedG5 count26 including9closedrow;
@@ -7457,12 +6663,6 @@ reviews close both caught P1s before any expensive execution. Repository checks
 PASS3639 public files and whitespace PASS. No Cargo/compiler/model process is
 active from this batch; every agent is stopped. Permanent guard remains explicitly
 unimplemented; only strengthened identical agent rules/manual proof are landed.
-
-Final staging exposed one new blank EOF line in test_gpu_owners.py that the
-untracked-file whitespace check had not covered. Corrected only that trailing
-blank line; assertions and test identities are unchanged. Prior test/source-map
-receipts retain their pre-whitespace identities. Final staged and committed
-whitespace checks are rerun explicitly; no model or test replay is needed.
 
 ### 2026-11-17 15:46Z — Resume, access repair, checked execution and parallel owners
 
@@ -7493,21 +6693,7 @@ identity, local path/reparse boundaries, parent owner/inherited policy and outpu
 owner; callers still enumerate outputs and preserve child tokens. It is not
 atomic path confinement or a general Windows Authz evaluator.
 
-The user authorizes one Cargo owner per host/target, allowing separate Windows
-and Mac Neo batches concurrently. Shared target/ remains single-owner and warm;
-no extra cold Windows target is created. Independent script tests/preparation
-run concurrently; measured GPU latency/memory runs remain isolated. Active lanes:
-maintained first FP32 component runner, Focus comparison, FP16 readiness and
-platform gate inventory. No new native build or model run yet in this resume.
-
 ### 2026-11-17 15:50Z — First Focus comparison preserves teardown failure
-
-Fresh comparison plan b6c5b3ed43a5a1ec5633a6dd9e6d810ede50ecdaad18eb9adf768510c73d5129
-is prepared with the maintained owner from authentic TRAIN09b0/custody2d02.
-Primary and independent reviews authenticate all13309 input seals,43 execution
-sources and fixed85DEV+45replay for both arms. Original600s/16GiB host/8GiB CUDA
-bounds and no-site/nonwriting bootstrap remain unchanged. Output preflight and
-postcreation audits use the reviewed human guard.
 
 Actual comparison completes original130/130 forwards but fails its strict model
 teardown/allocator-return check before the adapted arm. No quality comparison
@@ -7529,18 +6715,6 @@ configured human Tyler Jensen identity and verified DCO trailer; no push.
 README/documentation index/release1.8.207/VSIX text retain truthful candidate
 and qualification scope; no second version increment or package retag.
 
-Neo SSH UID501 matches its console user before the independent Mac batch.
-Exactly3 historical launcher/library script cases run on an isolated current
-7-file snapshot, preserving the existing checkout. Ad-hoc library-load and
-sealed-copy cases pass(.598864/.306091s). Developer ID signing fails at the actual
-first codesign with errSecInternalComponent(.105432s), despite the existing
-certificate matching the pinned identity. No retry, keychain change or policy
-workaround. All52 retained remote entries are UID501-owned;7 source hashes remain
-unchanged and compiler/signing processes settle. Receipt E/mac-script-resume-r1/
-neo-receipt.json SHA9d5f24e054501ba4f5311f4912a36816f0b9cb8e9f13e8d3ca8e1b1a6c9cc70f,
-plus3 logs. No Cargo target created, so no target cleanup applies. These close
-2 script fixture gaps, not modern installed/GPU/package qualification.
-
 ### 2026-11-17 15:59Z — Genuine two-arm Focus comparison passes
 
 Primary reviews corrected cleanup and pinned Torch's own leak-checker workspace
@@ -7549,17 +6723,6 @@ cases, preserve partial rows/errors and require exact baseline/weakref settlemen
 no assertion or limit is relaxed. Original R1 attribution remains unknown because
 its teardown facts were omitted. Corrected source1c660786, contract0e68c191 and
 tests23d317fa feed fresh plan171f07b99f793193c0abc8ae0bd4f0f27762b3e3b8da4e18405084c3f55f23d5.
-
-Actual R2 completes260/260 forwards,0updates, both exact310-parameter/tied-head
-loads,198 unchanged non-target tensors, full85DEV+45replay each arm. Both model
-weakrefs clear; each releases33554432B cuBLAS workspace and returns exactly to
-baseline0 with no cleanup errors. OriginalPID9412 exits0 naturally, emptyJob,
-retainedHANDLE exit0, no force/source drift;71.8091712s under original600s.
-Host peak10676576256B, CUDA allocator2474869760/reserved2497708032B remain under
-original16GiB/8GiB. All new outputs are human-owned.
-Receipt E/f2-comparison-plan-preparation-r2/comparison-execution/execution.json
-SHA5b518a4dc2dd13ab3add883b3ff649436811dcf3d27106c4f76e37915804ff66;
-worker b88931231b2fdc38eeafef4ae9febe1196bcb400af0240fa570984a4d20e59f8.
 
 Exploratory component-macro DEV AUROC .5542582689641513 -> .5652604476133888;
 pooled .5434285714285715 -> .5634285714285714; fixed-zero balanced accuracy
@@ -7578,32 +6741,6 @@ retains actualbc55 native image/af6 manifest and204 verified seals, original120s
 process16GiB/Job24GiB/log64MiB/cleanup5. Existing human console437 and private
 output ancestry pass; no alternate account/process-control path is introduced.
 
-Actual native selector runs1, fails1 before model load: authenticated GPU module
-LoadLibraryEx reports Windows1114 (DLL initialization routine failed). Original
-PID40388 exits101 naturally, emptyJob/retainedHANDLE exit101/unforced;69.1236511s
-whole phase including final proofs, no source drift or owner errors. Peak Job
-commit295448576B, final native RSS216580096B; actual Job flags8968 and16/24GiB
-bounds match. Empty operation journal correctly fails its final nonempty proof.
-Native conservatively retains uncertain CUDA/control/host charge until process
-exit; parent natural process settlement is separate evidence. No model forward,
-GPU numeric/placement/resource/qualification pass is claimed.
-U/gpu-compact17-component-owned-r1/execution.json SHA
-3d2338666dfa0b84cdc4c68186a2cd78eb28a661c37cd41745994317816139eb;
-native-result.json3e3248a8097c1704e1c05e6c645c73b5061cdd6f8ca6b9658a6e0c279125c4ff,
-where U is the approved human LocalAppData campaign root. Original outputs persist.
-
-Two independent read-only source traces identify a likely ordering defect:
-AIRK manually preloads the CUDA provider before ORT ProviderSharedLibrary::Ensure
-calls Provider_SetHost. The pinned CUDA provider's static initializer calls
-Provider_GetHost()->GetProviderHostCPU. Exact failing DLL is not reported by the
-old native error, so this remains a source-backed hypothesis pending focused
-reproduction/correction. No unchanged retry or memory-limit increase.
-
-Separately, maintained FP16 conversion owner edc932a3 passes30/30 pure controls;
-independent combined component/conversion review passes89/89. Review closes
-unbounded PowerShell guard timeout and final UTC timing gaps before any conversion.
-Actual FP16 conversion/nativeG5 remains held behind first FP32 and its own gates.
-
 ### 2026-11-17 16:34Z — Provider bridge correction and preserved-build preparation
 
 Same-human execution reverified: effective TYAI\tdotn, token default owner and
@@ -7619,86 +6756,14 @@ Additional user-authorized DACL-only repair restored human access to O/test-work
 tmpx55ky85a (6 files,1 descendant directory). Existing ownership was already
 human; content remained unchanged. This is not a whole-repository access audit.
 
-Maintained no-model loader diagnostic78fa2619 passes46/46 controls. Actual run
-loads13 modules, observes Provider_GetHost NULL, then fails specifically loading
-onnxruntime_providers_cuda.dll with1114. PID59576 exits0 naturally; emptyJob,
-retainedHANDLE, unforced,26.6055385s, commit295452672B, no source drift/final errors.
-U/gpu-loader-probe-owned-r1/execution.json SHA
-04de49c0944f7fe7235413c682a9b6f0e7238cfb4d001040178ee3f1cb3666fd.
-Python application-directory context differs from the native executable; this
-establishes the diagnostic ordering failure, not native model qualification.
-
-Native correction uses the pinned public ORT Create/zero-option Update/Release
-CUDA-provider-options sequence before explicit provider LoadLibrary. It retains
-existing file custody/reconciliation and failure poisoning; no session/model or
-factory allocation is introduced. Six bridge regressions and the ninth CPU
-source-transition test retain the original runtime.rs identity and CPU boundary.
-Reviewed native group e7b6be7a7224d8d30fafd6c97b0a0877aa0a38e716b2dd20eae68f6bab054f40:
-scoped Retrieval+Inference all-target/all-feature Clippy passes52.8046329s;
-80/80 selected CUDA/CPU-transition tests pass (308 skipped),40.3528262s including
-build; actual two-crate all-feature offline no-run CargoJSON passes1.2541329s.
-All use warm target/, profile-default incremental off, pinned static CUDA ORT;
-compiler descendants settled. Exact commands, inputs and timings are in
-E/gpu-provider-bridge-checks-r1/{gpu-provider-bridge-clippy-r1,
-gpu-provider-bridge-regressions-r1,gpu-provider-bridge-images-r1}.json.
-No-run receipt SHA03602285364a3f78c77f88dbd2f76d69db6732e8dbe6457efe0fcebd87857096.
-Inference image d3d46d059b2b846cc82f3db043e1abeb07f499999d5b5bd30e12e204fdee1189;
-Retrieval48892049d8b8956e8999f4ede1a8601e6b1ea239f78fc5944629a463a6562f08.
-These passes establish selected native logic, not successful GPU model execution.
-
 Maintained additive image-preserver1c34f7fc passes18/18 controls; primary reviewed.
 Component preparer212ebcf8 passes73/73 including14 exact source-transition cases.
 Historical metadata/build hashes remain authenticated under original identities;
 only explicit complete-roster native transitions accept current build bytes.
 New image preservation and a fresh original-limit Compact17 plan are next.
 
-Additive preservation completes71.7168963s: all27 original runtime objects retain
-bytes/stat/file IDs/owner/ACL; sole new Inference image d3d46d05 is independently
-copied. O/gpu-provider-bridge-images-r1/native-test-images.json SHA
-70aff13c91121bb424a3b3b18c0d15e50cf8889379b9093a1625c214d58de106.
-Execution receipt E/gpu-provider-bridge-preservation-execution-r1.json SHA
-e1ac01789fb212d4caf276d21709bd502085df0ab7b782e20f69f51c3372d478.
-All5 new artifact entries and Inference image pass human-owner audit; no native
-execution. Repository checks pass3653 public files; whitespace passes.
-
 ### 2026-11-17 16:44Z — Corrected FP32 reaches driver-module admission refusal
 
-Fresh plan04b9bbf291f22b564325abf4f0392431eab9177af732c3de7c8933eb95285ba1
-passes205 input seals/28runtime files/exact3 native transitions and human-owner
-audit. Actual corrected d3d46 image runs1 selector, fails1 (156 filtered) before
-model execution: new/unapproved mapped nvcuda64.dll in Windows System32 DriverStore
-nv_dispwi.inf_amd64_b9ead98da9a85944. The prior1114 is no longer observed.
-Original limits unchanged. PID64768 exits101 naturally; retainedHANDLE101,
-emptyJob/unforced/no timeout,68.5043559s including final proofs. Native phase
-7.165459s, Job peak307585024B, RSS232267776B. Native cleanup and host-charge
-release observed, no retained unknown control, no poison. Rows empty; mandatory
-nonempty operation-journal proof correctly refuses. Parent failure wording
-combines successful natural settlement with unsuccessful child exit; its raw
-custody facts distinguish these. No input drift or owner errors.
-U/gpu-compact17-component-owned-r2 retains execution/native-result/stdout receipts.
-All created outputs audited human-owned. No model or GPU qualification pass.
-Next: read-only driver provenance and admission-rule diagnosis, cheap regression
-before another expensive attempt. G5 remains held; independent Linux preparation
-continues. No unchanged retry or limit/allowlist relaxation is authorized by this
-failure.
-R2 execution SHA9142bd81e457f7496878b23627ef0aa68301ae23183d244885e5d936c0e99695;
-native-result SHAc49eacbb01ac355b8a394ebdcdfb6bc39f010fd5c2580b2fd328961b9d75c897.
-
-Read-only driver diagnosis: signed System32 dispatcher4466920B SHA
-f654977a2d34156c861a1434bbbbd1e9173b8d28b7e1c3f415bebca404df42be,
-DriverStore companion29713128B SHA
-4cf09882e346099361d9bc1e125d34f076d36bdcf5838da88132e74d1af3d5c6.
-Both version32.0.15.9706/TrustedInstaller, protected ordinary-user read-only ACL.
-Installed oem67.inf equals exact package nv_dispwi.inf SHA
-a6aac14dee3efd010fd321da61f4a9b0b70ed64bcc11d9423b3b2d219fb67f96;
-explicit dispatcher copy mapping and companion inclusion verified. Dispatcher
-imports ADVAPI32/KERNEL32; companion VERSION/KERNEL32/ADVAPI32/GDI32/SHLWAPI/USER32,
-no delay imports/further NVIDIA static dependency. Exact native-equivalent
-held-file WinVerifyTrust (CHOICE_FILE,flags0x1010,FILE_SHARE_READ/reparsepoint)
-returns0 for both, with state-close0 and held-byte hashes unchanged. No CUDA DLL
-load or file mutation. Explicit selected NV_DISP.CAT membership is not separately
-claimed. A source-owned scientific exact driver closure is being implemented;
-product discovery remains separate and cannot consume this host-specific row.
 ### 2026-11-17 16:56Z — Driver closure regressions pass; custody batching reviewed
 
 Primary and independent source review close the scientific exact driver closure
@@ -7708,63 +6773,7 @@ row/import identities and refusal propagation; real held-file signature proof
 remains separately observed above. CPU transition ninth test pins new native
 files while preserving original eight tests, runtime9e/taskcc25/compiler a582.
 
-New native group2710cd008fe529ba216f50439ffbe3867b80e4f638673417eeb5c46efe70e0a5
-passes scoped Retrieval+Inference all-target/all-feature Clippy31.0971946s,
-89/89 selected CUDA/CPU-transition tests (308 skipped),35.5402417s including
-build (test phase.747s), and actual no-run CargoJSON1.2364015s. Inputs unchanged;
-warm target/ and profile-default incremental off, exact static CUDA environment.
-6441 output directories preflighted;113 changed target entries and all generated
-receipts audited human-owned. Compiler descendants settled. Exact commands and
-identities retained in E/gpu-driver-companion-checks-r1/.
-Actual no-run receipt9d6e1a0334ae4f01271a6ce07be6e571442b4456c0374e7b7e6d371e07eacb6c,
-log e4244de8ace132a44445de2e82e61f1206bc1d39360ef470c598b1f43ba6f27e.
-New Inference d8e7ea5a47423609c9f2f58b8e9facc0319a13e19593238234d87b62cd13c60b;
-Retrieval7eb672eef35290f8ac49209af2a044113ca778658fa6c7a687614b22f5e9274c.
-No model execution pass is implied.
-
-R2 timing review finds native7.165459s of68.5043559s total; remaining61.3388969s
-includes repeated ownership subprocesses and ~11.94GB sealed inputs rehashed.
-Maintained guard batch preserves fresh per-path token User/Owner/session/group
-roster plus ACL/ancestry, precreation/postcreation/preconsumption order, exact
-hashing, original deadline and all final proof failures. Independent review
-corrects token-group drift and simultaneous refusal+expiry evidence retention.
-Successful-path subprocess count28->12 (10 measured+2 explicit final receipt
-retention); failed R2 pattern25->11. No measured speedup claimed yet.
-57/57 PowerShell and87/87 Python controls pass; real two-path read-only batch
-passes. New guard57592dbbbefc63030c97a1d3485bc5c4fda7c2243d792b7399432b129ea4c57f,
-component81aecc605122f1de34c674f7302b91133642a226ca1adeaf802a96c66d88048a,
-contract800eef9bf88217e1d9653a3d6db22a8b31023a3ed53aecd7b2a014c9d2eaebf4.
-Fresh R3 plan will retain historical metadata separately and bind these new owners;
-no original deadline, memory limit or admission assertion is relaxed.
-Additive driver-image preservation passes75.0614648s; all28 existing runtime
-objects unchanged, sole new d8e7ea5a image, human-owner audits complete.
-O/gpu-driver-companion-images-r1/native-test-images.json SHA
-42da8ab589a2e6be49c171b797e3f205a9711faa0ed8bc5d6c9699eaadc9f91d;
-E/gpu-driver-companion-preservation-execution-r1.json SHA
-783d075e5724a42257d5464e6a4db40e407a0faaf638efb7db79059949639841.
-
-Independently reviewed maintained FP16 --prepare support95e85174 passes54/54 pure
-controls. Requires authentic historical Compact17 result/journal/suspended actual
-PID/image/SID/default-owner/Job/HANDLE settlement and separate current G5 Clippy+
-25 literal passing G5/CPU-transition JUnit cases. Complete runtime manifest and
-retained original baseline remain distinct. Review fixes stale ONNX path and
-missing suspended-process checks. No plan/conversion produced; actual FP32 success
-and implemented/validated G5 remain prerequisites. Repository checks pass3653
-public files; whitespace passes. No native/model claims arise from script tests.
 ### 2026-11-17 17:02Z — R3 reaches unlisted Windows crypto-module boundary
-
-R3 plana22d921c0eb50b2ecd77e9a3e445c3d7f64db099af4a212de4979dc5b9a532e9
-retains206seals/29runtime files, exact3 reviewed native transitions, guard57592,
-component81ae, image d8e7. Native1selected fails1/156filtered before model rows:
-new/unapproved System32 cryptnet.dll. Earlier nvcuda64 refusal no longer observed.
-PID57364 exits101 naturally, emptyJob/retainedHANDLE101/unforced/no timeout;
-native cleanup/host-charge release true, unpoisoned,7.088282s native phase.
-Wholephase55.475233s vs R2's68.504356s; this is an observed pair, not an isolated
-performance benchmark. Jobpeak307445760B, no input/guard errors, mandatory empty
-operation journal remains nonpass. All outputs human-owned. No qualification.
-U/gpu-compact17-component-owned-r3/execution.json SHA
-9edaba1573983922bc5cf7830831935b58aa72141711c081e54e2c219eee2e9f;
-native-result184c66ee62b49948bd76be67622b1810a422904e2b33c7377145596be4664ed7.
 
 No further model attempt until revised whole-class module diagnosis and cheap
 regressions. Trust-only complete before/after native-equivalent verification
@@ -7782,26 +6791,6 @@ context, session, scorer, model or journal operation. cuInit internals are not
 claimed allocation-free. Refusal/poisoned retained custody remain distinct from
 native clean release and from the parent's natural process settlement.
 
-Maintained parentd92c670d/contract69a106e2 passes99/99 controls; review fixes clean
-refusal poison handling and rejects incomplete baseline/postload diagnostic
-censuses with ambiguous counts/trailing data. Distinct diagnostic plan/result/
-parent schemas cannot satisfy the component or FP16 first-success prerequisite.
-Guard remains57592. CPU source supplement cce7fc/e5b33 preserves all original8
-regressions/runtime9e and binds the new native module source identities.
-
-Frozen native32a6dc29b4fa99cee19852a9ca8fb9f2a762114488c6b0c2298c52d3bb0787b1
-passes scoped Retrieval+Inference Clippy33.4867284s and103/103 CUDA/CPU-transition/
-qualification-seam regressions (302 skipped),36.1506817s including build (.867s
-actual tests). No-run CargoJSON passes1.2497973s. Warm target/, profile-default
-incremental off and pinned static CUDA environment; input drift0.6441 directories
-preflighted,113 changed target entries/receipts human-owner audited; compilers
-settled. Exact receipts E/gpu-runtime-diagnostic-checks-r1/ retain commands/scope.
-No-run receipt5c27b82074b11d2287668a9da0f6a84f3d76578f4f737cc3b78e2cfac9988a5c;
-log4e177a5ba0e421dcbdbbaf0ab1399612b9ee86485659cdf03ff06d10b0df50b0.
-Inferenceae33d33faaa5d2ec292678dba054f94fe353bbe1d9320c4e2c697552603a4dc1;
-Retrieval462e0b7a9497c9d0db15547eae7b180e8ebb51206d4dab2538865eb5365fcd90.
-No runtime diagnostic or model pass yet; additive preservation is in progress.
-
 Mac read-only diagnosis verifies SSHUID501 equals consoleUID501. Both login and
 configured airk-signing keychains have SecKeychainGetStatus2 (locked). Exact
 codesignPID86489 at2026-11-17T15:50:44.866Z logs attempted unlock followed by
@@ -7814,13 +6803,6 @@ original signature/copy/version checks;1/1 literal argv test passes, sourcef6373
 No Mac rerun until the keychain is available. No production signing change.
 ### 2026-11-17 17:23Z — Runtime-only census locates complete cuInit refusal set
 
-Additive diagnostic image preservation passes76.4941804s;29preexisting objects
-unchanged, packet40da6caed64f4a85b96be8e6682189911e2152a331033ed60bb7daaa60a68307.
-E/gpu-runtime-diagnostic-preservation-execution-r1.json SHA
-a664fa83e5a0bf39570e65b2e7ffe207e43b5fa6811e3154d4ec0ac639c01b35.
-Reviewed diagnostic planc093358da0feffed04cde7468182250014737bd7f7b0d4d909ba8a60380dfd47
-has207seals/30runtime files, same original bounds, actual ae33 image/native32a6.
-
 Actual diagnostic completes51.9629908s, native1.666307s, runtime_admitted=false,
 component_pass=false/model_pass=false. Full census stage after-cuInit reports
 6/6 new_image mappings, omitted0: cryptnet.dll, drvstore.dll, nvapi64.dll,
@@ -7828,47 +6810,14 @@ nvdxgdmal64.dll, ole32.dll, wldp.dll. Exact paths/objectIDs/addresses remain in 
 native result. This establishes the actual initialization boundary, not a WinTrust
 reload hypothesis or a complete future model/context dependency guarantee.
 
-Native correctly poisons and retains control/host charge (native cleanup/release
-false). OriginalPID8220 subsequently exits0 naturally; retainedHANDLE exit0,
-unforced emptyJob,307146752B peakcommitted, no input/guard/finalproof failures.
-The diagnostic's success means faithful bounded observation of refusal; it never
-means runtime/model admission or native clean release. All output owners audited.
-U/gpu-runtime-only-diagnostic-owned-r1/execution.json SHA
-305247b9d880beb0b53136a66be13e3cabb614940df411d01474a89f045ebb8e;
-native-result815cf428de53481f64181b10616c524399b1b2f9b09aea4936e6b942afb2fa1c.
-Next review authenticates this entire observed six-object closure before any
-scientific policy extension; no broad directory/signer waiver or model retry.
-### 2026-11-17T17:42Z — complete observed CUDA closure review and parallel host gate
-
-Primary source review and independent focus_review closed the seven-image scientific closure: windows4af9924d, modules171be06a, CUDA contract715567f0. Every exact path/hash/size row receives held signature and parent-policy verification before loading; original dispatcher gating, post-cuInit reconciliation, poison retention and product exclusions remain. CPU transition tests3d146744/contract91a5e2cf refresh only the two loader pins, preserving runtime9e, taskcc25 and all nine test semantics. Windows native group48b85a29ad097a6345bee6ae9fd585133c7a917fac7a7e9d2a6b52c06f961761 scoped Clippy passed35.321787s; focused regressions pending. Receipt directory: artifacts/v190/final-plan/exec-20261116T052942Z/gpu-cuinit-closure-checks-r1. Human User/defaultOwner/interactive SID1002 reverified; all6441 target directories preflighted and67 initial changed outputs owner-audited. No model qualification claimed.
-
-Preserver batching1bdf9e02/contractbc4a249/testsdef6d34 passed26 controls and primary/independent review. It batches runtime ACL observations while retaining all three full byte censuses, both native manifests and exact per-path checks. Actual next-copy speed remains unmeasured.
-
-Linux source transfer completed on separate same-user WSL target: original frozen native32a6, source overlay2af4b4c7fbfa23942d0e6de6e274cefc7b27e1ef, byte-identical retained receipt linux-source-driver-fix-transfer-actual-r1.json SHA8f4c90b8693e7821fb310695bae2e65eef7cc476f4267b7b56e31e934c30370c. Source is dirty and is not the later Windows closure. Preflight classified symlink0777 correctly using its same-user protected resolved target and parent policy; no permissions changed. Authorized scoped Linux Clippy failed after57.647s; batch stopped before Nextest, source/input and output-owner audits passed, compiler descendants absent. Exact compiler diagnosis is being collected; no unchanged retry.
-Windows48b85 validation completes:109/109 selected tests pass (302 skipped),37.257542s including build/.913s tests; no-run CargoJSON1.238561s. Receipt483dfb0b6c1ba901cefac37afcbe397b9cf3ffa9bd7c885d7dd6f26f28bf79d0, log4347ce60fd30465497f3ea2af8a0c85c3fe59c860d5127e7ce9cc7d85d7f3092. Inference81c485eb6831a9f523d5a675f6b8443e40ca0e900ba0c19e04204f7ddab6fff5; Retrieval2ca9bbaf4176628001671a28734eb6bc0a590b12069e3d3799a737f25050fc49.132 changed target/receipt outputs human-owner audited, compiler descendants absent.
-
-New batched preserver passes49.067s versus prior76.494s observation (different image, not a controlled benchmark). All30 old runtime objects unchanged, sole new airk_inference-cuinit-closure-r1.exe,31 total. Packet O/gpu-cuinit-closure-images-r1/native-test-images.json8c02f3bb1daca26ad9e89e4368253d43bf530781f0e1192cbc59ff037b2606b1; bindingsb321cfcdce12fe081745c136f29dac73eee50153ff3e2a703a6fb5ddf112d970. Independent source/copy object identities and human-owned outputs audited. E/gpu-cuinit-closure-preservation-execution-r1.json189deaf0b61587a0fcb358173bce9028e104193869a96e55773252779d9c3357 retains argv/timing/helper exit0. The outer wrapper initially misapplied inventory-only policy to tracked inputs and refused before copy; its corrected launch later misapplied that same role policy to the already-written E receipt. These are wrapper classifications, not helper success fabrication: original receipt preserved, standard guard independently audited, no ownership/access changes, copy retry or overwrite. Runtime-only R2 preparation follows; no model pass.
 ### 2026-11-17T17:54Z — runtime admission passes; FP32 session exposes placement refusal
 
-Runtime-only R2 plan067f519ec717ab16477362247eef7a7e7efdebcc3b7c1ee26bdbd1475ed3fb5d passes on native48b85/image81c485: runtime_admitted=true,52.3274777s parent/2.865846s native, PID70944 naturalexit0, retainedHANDLE0, unforced emptyJob,307138560B peakcommitted. Native cleanup and hostcharge release observed, no poison or retainedunknowncontrol. All208seals/31runtimefiles stable;7outputs humanowner audited. U/gpu-runtime-only-diagnostic-owned-r2/execution.json90b7d4aafa3b9301524b8aef7efcf34ff572860157248a957e75a838abf49e78; native-result55b8a2e6ab26108554daaa950fe7b0300ced1d13364f9eff84f71ecf5b0e68a1. Initial relative-plan CLI invocation was rejected before any outputs; corrected absolute invocation is the sole native attempt. Runtime admission is not model qualification.
-
-Fresh Compact17 R4 pland5155f0303a72f85943f9396217d6c60de3f667e55e5fe692c24973639dfb717 retained original bounds/numeric request and same image. Actual session load refused: ONNX Runtime assigned nodes to default CPU EP while session.disable_cpu_ep_fallback=1. No inference rows. Parent73.7589524s/native25.491165s/load15.789352s; PID14752 exited101 naturally, retainedHANDLE101, unforced emptyJob, no timeout or input/guard errors. Native cleanup/hostcharge release true, no poison. Peakcommitted15761235968B, RSS15410364416B; adapter8.6 with51526500352B physicalVRAM. All8outputs humanowner audited. U/gpu-compact17-component-owned-r4/execution.json4dab7ab9ed4b3ada8cd7f18ec0b85779cd0e73ed59004fc3a8aecdb128af3011; native-result109630389b342f1d8b82711fdf4eca47538ffecbdfa3af56827b04945eea5f89. Parent's generic unsettled failure string reflects exit101 failing its success predicate; retained evidence proves actual natural settlement, not a cleanup failure.
-
-Stop before unchanged retry. Inspect exact CPU node placement and owning policy. D08 already authorizes explicitly bounded/qualified hybrid shape/control placement, never unexpected CPU compute or a silent GPU claim. Current first implementation refuses that mode; any extension needs contract-first implementation and full placement/profiler proof. Linux precise platform-gating correction proceeds independently through proposal/review.
 ### 2026-11-17T18:04Z — Linux cfg correction and independent diagnostic preparation
 
-Actual Linux failure32a6 is78 dead_code errors under-Dwarnings, primarily platform-only CUDA provenance/descriptor owners; no installer error in that scoped batch. Exact receipt e96933d76330e99e608340e9ff0250d258b2acf2854976a18d12ba34d922626d/log4cfaea1de2947b1bdb858361c1809b5079e166dd62ae42c03fd60112cd8df2a7 retained at E/linux-driver-fix-checks-r1. Reviewed proposalb61353e53549c24b9b750ced914e014220af44c489ab3eebbe4ebb58ecc05b5b passed primary and independent review before CONTRACT-first application. Precise Windows/test gates retain shared scientific test-support metadata and27 pure provenance controls. Unsupported production RuntimeDescriptor is uninhabited with exhaustive reads; actual lease/scope regression checks typed refusal before manifest access. No lint suppression/dead-code deletion. Final cuda.rs1223cc20/manifest15a3cfaf/tests7c7d66b5/CONTRACT2bfd84b2; native source4aee296005c5fb25fe11af6bbb21901c7d9d1bf47cd3edc6dcfde342a764f4fd is uncompiled. Original runtime9e/Windows4af/modules171 and CPU transition unchanged; new snapshot/gates pending.
-
-Read-only Compactgraph inventory E/gpu-compact17-static-graph-inventory-r1.json9f48f32e31ad243f058b5aef19d630e3ee06991dc5bcc27e9aab14c73894a44d records7162nodes from exactc79c672513b874ab773ee7df8d4518e110d1e6196ae45076ce718f5b5dc6f7b4. No intermediate value_info exists.338 Gather nodes directly consume Shape outputs, but embeddingGather consumes modelweights and FLOAT casts compute data: op-name exceptions are unsafe. No externalweights/session/inference loaded; graph bytes and metadata unchanged, outputs human-owned. Separate test-support load-only final-placement diagnostic proposed, never returning a Scorer or granting hybrid admission; completeactual node evidence remains pending.
-
-G5 streaming overlay E/gpu-fp16-streaming-proposal-r1/proposal.json39179771df2cd8377b28861fe86488d70c18c0add66a300aa1f359b610b2d4b2/diffc02bf120a8c8aff17e25a68d88f9d4bd1dfbbe1f992072dce900fe9e7728f709 prepared and primary-reviewed only. It replaces proposed multiGB sidecar materialization with4MiB bounded exactlength/fullhash/originaldeadline checks and explicit held-reader emitter responsibility.5Rustcontrols prepared, unrun; live sources/r3 unchanged. Actual emitter integration and native checks remain pending. Future placement-diagnostic runtime source changes require deliberate G5 rebase; oldDDE is not assumed current.
 ### 2026-11-17T18:15Z — Linux feature matrix narrows remaining cfg defect
 
 Fresh4aee source pack E/linux-source-cfg-r1 sealed17.535s with source unchanged; manifest95eb09ddb5f5548d00005356614c3e77bc5f2ce2053fa3171b5621c53497e5f0, tare3224d9511fe376f44b266ddfff792af03c91dffddc3b4a7aebc0dba686bd21a. Same-user guest transfer passes7.632s/3653files, normalized dirty overlayac888b61875e0c7d07c7862177d423bee4dc39da; Windows retained transferreceipt E/linux-source-cfg-transfer-actual-r1.json672a423fa3f98857702c5eb2373a888e8ec1995f2564f5add5a9eb46182fbe9f. Original failed snapshots preserved.
 
-Linux production gpu-cuda library without test-support Clippy passes34.915s, receipt1bf15d6c0bc420cd3009381860f3c6d080ceaa57ba0fac9efdc0886741c755b0. All-feature installer+Retrieval Clippy fails after56.245s on one remaining dead_code item: RuntimeDescriptor::approved is compiled for Linux unit tests but its sole caller is Windows loader689. Existing tests use RuntimeManifest::approved, a different function. All previous78 errors are gone. Batch stopped before Nextest; no unchanged retry. Receipt85e43b422f466ed081232468b602f1ca3ae2a0ffb10e0a85d739611b964e8508/logc4c3825e3e04da6d603e64542a12f80501e9d94ec95d9c727ce98377c6603f06; finalaudit963e4aa4ac2ba8a80983326f514b0c9c0c69b4a975fbcd5d1dc79a0174cc67b5. All13 evidence files retained/audited at E/linux-cfg-checks-r1. Static/model/source inputs unchanged and compiler descendants absent. Root independently verified exact caller roster and authorized only approved()'s Windows-only cfg attribute plus contract clarification, preserving its function body. Fresh changed-source proof and test-target Clippy precede regressions; no platform qualification claimed.
-
-G5 streaming proposal3917/c02 independent source review also closes without blockers;5Rusttests remain unrun and held-file emitter integration remains pending. Placement parent proposal E/gpu-placement-parent-proposal-r1/proposal.json3e4d449ffb180e4bf0ecaf02dadb0f9800273913d5469af32ff3177162165fc1 has117/117 pure controls and primary/independent review closure conditional on native alignment. Script2b33d9b962024fa5315f3ff5e7b3bf8a221133c1ebbb18e4942cabc4ef71d18d introduces separate diagnostic schemas/mode and exact two new-source introduction records; old native roster/build authentication and original resource/output limits remain. Native implementation/CPU source transition proposals are still being prepared; no live parent or model-policy change yet.
 ### 2026-11-17T18:31Z — Linux scoped gate closes; placement diagnostic implemented and checked
 
 Linux corrected source e010e8b38a10fd7e203efb9af12180f185f090899eb6f2622b81c465b9ba0adb passes installer+Retrieval all-feature scoped Clippy73.908s and71/71 Nextest controls (0.339s tests/87.046s including build). Actual roster: installer4, CPU9, modules28, provenance27, focused3; earlier65 estimate omitted the six seven-image closure controls. E/linux-cfg-checks-r2 retains all15 byte-identical, human-owner-audited evidence files. Clippy receiptfa1f258544b625ce6f5faaca54750cd698c5108a4438ca9cadff9e039d38afda; Nextest71298c5c1fc942be8527c114b75348f2b8bb003beff6c0b2835a9f1d29bfa774. Postwrapper initially expected JUnit under external target; actual fresh source-local target/nextest/ci/junit.xmla4dcb5e1e89c71e6397a2ba253b8113807399adb3917156a239bc9342195151b recovered without rerun. Separate observatione0c9f00125bcfe8205b848f172361880aab86a37ab084969abcaadd7ee311993 retains unchanged raw runner, exact paths and audits. Transfer2b52d571df0de4d7afde1988f6c186cd722ad77f262538140ac78b98546d70a1. Inputs unchanged, compilers gone. This is scoped Linux evidence on e010, not the later diagnostic source or full platform qualification.
@@ -7877,33 +6826,17 @@ Placement proposal709db8c9 and parent2f910e47 passed primary/independent review 
 
 Parent2b33/contract2dca has117 direct-file Python controls passing0.535s. Initial direct run found one CP1252 byte0xe9 in the new Unicode boundary test: prior proposal harness decoded host CP1252 before compiling a string, so it proved assertions but missed source encoding. Root replaced exactly that literal byte with ASCII Python escape\\u00e9, preserving intended Unicode semantics; tests now0dcf75872ae574ff4326581d53dbd708b38e21261bfc09f777a9e825ad583b68. New proposal checks use Python raw-byte source compilation. No runtime helper change or native-source drift resulted.
 
-Windows native55e919ce63a39e6cb8ea2dcfc24455999801f65382f203a746658b18952f9f9b passes scoped Clippy33.009769s,122/122 regressions (303 skipped)35.089374s including build/.971s tests, no-run1.298961s. E/gpu-placement-diagnostic-checks-r1 retains exactcommands/JUnit/timings;6441outputparents preflighted,132changedoutputs human-owner audited, compilers gone. CargoJSON receipt918052b1e25ea6aead9c016fb16e5b9e0851da7223927c0a178f578a86892906/log00d1890f85162153b6f81cc00c0493095c514c453ef7fe4d18b025f81523225a; Inferenceb054a3b43d9450527e0c10e73addab0b664b11952205dffe1efe293e1328e772, Retrievalf28f772881f740cbff9664dbb54ae8a83f3eaf53e46e5644d8a2a09d8bc686fa. Additive preservation and actual placement observation pending. No FP32 forward or GPU model qualification yet.
 ### 2026-11-17T18:39Z — complete placement retained; final-dataflow proof required
 
-Placement image preservation passes51.636413s with all31old objects unchanged/32total. O/gpu-placement-diagnostic-images-r1/native-test-images.json4a55573868ed30fdaada56d0f5a7a493354235625e2711e6650e8eb3fd81b716; E/gpu-placement-diagnostic-preservation-execution-r1.jsone06db99da785cab9c21b9d945ba00b6f487dadc13de39b7160fb43e1a64ccfec. Wrapper and helper both exit0; standard role-appropriate audits pass.
-
-Reviewed plane173128f3becf8d1e6235818421f51b7d657158f0b2c631e5090be8cba7fc075 retains215seals/32runtimefiles/36native source rows and2exact new-source introductions. Actual diagnostic on b054/native55e919 creates a session and captures COMPLETE final SessionState placement:2786nodes/178245raw stringbytes,CUDA1491/CPU1295. Native finalmap status0/error0. Session pre-sync, Drop returned, post-sync, claims0 and no poison are observed; outer control/hostcharge released. No Scorer/forward or inference rows.
-
-Overall diagnostic remains FAILED because selected logs hit original65536-byte cap:4921seen/1267selected/226retained/1041omitted. No cap/requirement changed, no unchanged retry. Full placement is a retained finding, not a successful diagnostic or qualification. PID16792 exits101 naturally, retainedHANDLE101, unforcedemptyJob, no timeout/finalinput/guard errors. Parent81.917157s/native30.928562s, peakcommitted16983654400B within original16GiBprocess bound. All7outputs human-owner audited. U/gpu-placement-diagnostic-owned-r1/execution.json9ba7976ee4a012421c061d2470ea0adc679da3e008359b1932969ef88ccedf62; native-result9f027c05bd447f98422684e6ec33ff1008149a26fe7c134dd47c66f72fc01bce.
-
-Exact original/final join E/gpu-placement-static-cpu-join-r1.json1130b8a5dc9cee4e3bbff7d8f34ff64f93acb9963d438913e4759ec97a311086:1071CPUrows match original name/domain/op;224do not(Gather84/Squeeze112/Split28). Originalgraph has no intermediate value_info.957matched nodes have provisional original shape/integer ancestry,114Equal/Where remain unclassified; none establishes actual optimized lineage. Pinned gather_fusion source creates and rewires these generated nodes. Public EP assignment API is pre-final-transform and lacks edges; existing finalcollector onlynames/ops/providers. No op allowlist is admitted.
-
-Next reviewed design is additive same-core final-graph metadata observation, with typed IDs/ordered edges/types/shapes/attrs and bounded CPU-resident integer/bool constants only. No GPU tensor reads, weight copies or graph serialization. Metadata encoded<=8MiB within existing16MiBresult cap; existingnode/string limits retained. Exact final dataflow must precede any separately identified bounded-hybrid policy. Original strict production admission remains unchanged. Source and fresh incrementalproducer proposals are in progress, not executed.
-
-Read-only build inventory verifies all96oldaggregate libraries against checkpointed producerf9fac, unchanged aggregate042c/provider DLLs and144relevant human-owned files. Ninja graph isolates c_api.cc to one object/sessionarchive; provider/CUDA kernel edges are independent. Planned fresh outputs reuse39unchanged sessionobjects and95unchanged aggregate libraries, with new object/PDB/session/aggregate and genuine new identity; never overwrite/retag old artifacts. Historical timings11.811s object/.230s session/7.897s aggregation suggest30–120s new compilation/archive, excluding audits/relink; this is an estimate.482headerdependencies and exact toolenv must be frozen before execution.
 ### 2026-11-17T18:57Z — reviewed diagnostic checkpoint and incremental-core proposals
 
 Current Windows source retains the runtime-only admission pass and complete final placement finding, with FP32 model execution still blocked and original selected-log truncation still a failure. Primary reinspection and independent helper checkpoint review found no blocker in the maintained loader, image preserver and parent diagnostic helpers. All six Python source/test files compile from raw bytes without imports or writes; existing selected test evidence remains unchanged. Repository check passes for3655 public files and git diff --check passes. README, documentation index,1.8.207 source release record and Marketplace text retain truthful candidate/unqualified scope; no release-version change is made for this local checkpoint.
 
 Final-graph collector, producer runner, Python handoff and native provenance are separate ignored proposals. New build-proof/3 and environment/5 will authenticate an actual fresh one-TU derivation; old checkpoint/2, producerf9fac, aggregate042c and profile3179 are immutable. No proposed output is yet compiled or admitted. Independent early collector review caught pre-bound string copies/attribute precollection; correction and final decoder review are required before execution. Graph-only capture will have a distinct explicit result contract and cannot relabel the failed placement-log observation or qualify inference.
 
-Identity reverified as TYAI\tdotn, User/Owner/interactive SID1002. All336 Git output directory policies pass the checked same-human rule; only sample hooks exist. No target clean, ACL/owner change, model retry or publication occurred. Parallel file ownership is component_review(graph collector/native diagnostic), gpu_inventory(producer/verifier), platform_inventory(Python handoff consumers), fp16_readiness(native provenance), guard(parent graph envelope), focus_review(independent review). Windows Cargo remains idle pending integrated review.
-
 ### 2026-11-17 — reproducibility source migration authorized
 
 User explicitly requires compiled/trained artifact reproducibility implementation in committed source, including analysis, training, fine-tuning, export and evaluation in every language. Training data and release weights remain outside Git. Every destination folder requires a README explaining purpose, behavior, dependencies, input acquisition and reproduction commands/status. Final handoff must summarize actual committed migrations and link each README, with remaining gaps explicit.
-
-Validated loader/placement checkpoint committed locally as a3dbc74331499855cd44befd5d234bafbbb65363 with Tyler Jensen DCO; no push. Reviewed finalgraph C++ patch a1a95c9b4401e302d7046159f882fdafa735bf7b32542314f75b333b902870c9 copied byte-identically into scripts/cuda-static-runtime/final-graph-metadata/collector.patch with README/CONTRACT; parent build folder README added. After-source db00479a is uncompiled; original TU prefix7acab remains identical. Historical private source/receipts are preserved.
 
 Audit already identifies operational reference process helpers, checkpoint composer/section validation and Focus workflow/custody/export implementations imported from ignored artifacts. Maintained helper migration and narrow checkpoint verification extraction are underway; broader research-code inventory includes earlier reproducible experiments. Do not claim this audit or migration complete yet.
 
@@ -7933,32 +6866,7 @@ Independent preservation review closed after restoring the general test-expectat
 
 ### 17 November 2026 — maintained native graph source checks
 
-E/graph-native-source-checks-r1 scoped Clippy failed on four mechanical diagnostics
-(type complexity, two collapsible conditions, scalar range pattern); retained
-21.167753s failure. Reviewed corrections introduce type aliases/equivalent syntax
-and refresh the exact source-transition pin, without relaxing checks or admission.
-E/graph-native-source-checks-r2 freezes native input group
-1a271ce38dcbf874bda463bdf737b3575b4dfd5cdda5dae472bb804ff109fcb2.
-Scoped airk-retrieval/airk-inference all-features offline Clippy passes32.414712s;
-focused Nextest passes161/161,304 skipped,36.981468s including build/1.340s tests.
-Receipts retain commands, source identities, Cargo timing and JUnit
-01f33c5cae62eba88aeecba285306925a29faa6a7d1ff730b0e1167c38831cb6.
-Target is human-owned target/; Clippy incremental explicitly off, Nextest uses
-profile defaults with environment unset. Existing old static core was used only
-for compilation and synthetic controls; no new C++ collector compilation,
-actual graph collection, inference or GPU qualification follows. Output owners
-were audited to SID1002 and no Cargo/rustc/clippy/cl process remained afterward.
-
 ### 17 November 2026 — reviewed source rescue checkpoint before broad closure
-
-Retained analysis, training, fine-tuning, MiniLM/Qwen export, numerical/goal
-orchestration, acquisition/rights, ORT/CUDA build and diagnostic implementations
-in maintained source folders. Exact duplicates share owners; historical versions
-retain original and maintained hashes, reversible SPDX prefixes where required,
-README purposes and explicit non-launcher status. Native/client proposals use
-inert templates rather than unreachable Rust modules. No corpus payloads,
-weights, checkpoints, credentials, indexed source copies or live state staged.
-The README catalogue is docs/history/campaigns/arbiter/source-rescue.md (159 receiving READMEs).
 
 Independent lane reviews closed. Component lane covers1222 source/generated
 paths (806 original source occurrences,654 copies,416 independently reproduced
@@ -7985,18 +6893,6 @@ remain disclosed, not removed by a broad cleanup. Repository check passed5481
 public files before the final read-only audit helpers; full staged check follows.
 Native scoped Clippy/161regressions are recorded separately above. Source tests
 and source capture are not model/native-execution or release qualification.
-
-All104 exact previously denied shallow paths are readable after USER-applied
-permission grants. Agents changed no ACLs. New reobservation receipt
-source-access-reobservation-r1.json7ea295e7837812ca7130fa3d86dad24adcd93a3b508f9d83a664ce963bd6ed2d
-preserves current metadata separately from old denials. tmporolob5v/synthetic.py
-matches the maintained training-execution test's generated Windows bytes exactly;
-no fixture was executed. Full artifacts, additional formats, embedded-source and
-newly accessible recursive scans remain in progress. This checkpoint does NOT
-claim all artifact code rescued. Commit the reviewed scope locally; no push.
-The unwired scripts/cuda-component-execution/graph_provenance.py draft is excluded.
-After broad rescue completion, update final-plan.md to require maintained owners
-and implement missing current adapters before continuing the campaign.
 
 Staged review correction: -text preserves502 CRLF sources, so their exact-path
 attributes explicitly recognize CR-at-EOL while retaining blank-at-EOL,
@@ -8163,11 +7059,6 @@ commits, evidence-based progress, continuation after status questions, no timed
 notification promise without a configured scheduler, and honest deadline review.
 Existing identity, authority, review and qualification requirements are retained.
 
-Observed starting state: HEAD 868e07f2; eight specialists completed their tasks,
-with integration pending. No aggregate R3 pass, artifact deletion, new collector
-build or GPU qualification is claimed. Existing alias run remains 80/89 passing;
-fixture corrections and a reproduced Windows exit-code defect await validation.
-
 Next primary deliverable: finish rescue verification and eligible cleanup. Review
 frozen R3 utility/request and execute the bounded reconciliation; close inventory
 removal-proof support and review/commit the custody transition before applying
@@ -8206,11 +7097,6 @@ live source and contracts, use verified human execution and target/ warm cache.
    E = artifacts/v190/final-plan/exec-20261116T052942Z. No cross-platform
    native/installed alias qualification is claimed. Package checks and Inno
    compile-only checks passed earlier; they do not replace installed journeys.
-3. Graph candidate scripts/cuda-component-execution.py plus graph_provenance.py
-   has 281 reported pure controls; review/reseal with the fresh collector recipe
-   at E/gpu-finalgraph-incremental-producer-preparation-r2. Recipe is preparation
-   only, execution_authorized=false; 64 producer controls and parent proof
-   passed. Collector C++ source is committed but still uncompiled. No GPU run.
 4. New evaluation/selected_goal and evaluation/composed_service adapters have
    7 and 10 focused test groups respectively. Selected-goal execution closure
    and composed multiprocess ownership integration remain incomplete. Review
@@ -8268,18 +7154,6 @@ eligible cleanup remain tracked without blocking this release path.
 
 ### 18 November 2026 UTC: collector and provider handoff checkpoint
 
-Graph provenance source landed in local DCO commit
-5850b9c3321961b27b0100e738e08d7a57bb97f3 (six files, 24 Git outputs
-owner-audited). The graph preflight exempts just the externally pinned plan
-itself from the self-seal requirement. Graph preparation samples UTC before
-its final monotonic completion. Self-review, 241 controls (2.189 s), exact
-Git bytes, repository and staged whitespace checks passed. Receipt
-E/gpu-finalgraph-source-review-r2/controls.json SHA
-2008169762ac04b61f4a9f1440c8730cf4aee6a863659bc1f283a9c305664dfe.
-A one-file actual Windows handle probe denied a conflicting writable open
-(error 32), rechecked bytes and policy, and closed its one handle. Receipt
-SHA ebfaab2481b4b57c5acb8cf39c66a27395e1601b86ac80a44f4492af41dd28c8.
-
 The separately reviewed collector recipe SHA
 6624e4052a03908624682672c5ad4550eb6311ff7a8d31b2811b01d49dcad4b3
 preserves the proposal and changes its authority and one live wrapper pin.
@@ -8295,24 +7169,6 @@ does not erase the earlier forced termination. All compiler processes had
 exited at settlement. The outer summary's per-stage seconds are invalid
 because the failure precedes the finish stamp; use original receipt clocks.
 
-Raw SHA 806214064c6dd9e17109905dd6aecafc3dcd8129c3465af3cfc42b6febb8a788;
-outer SHA 6f0c5d31e706b0fc953b37d8d73d15e12f0d7afb0066f3584c25eba7e73a837b;
-header/Job diagnosis SHA f45849aa3c4ba96be7f8b72e9c05a569c6e95c4f3d54e93dd67c0e4c75609853.
-The failed root, logs and original proposal remain retained. No aggregate,
-new native link, graph run or GPU qualification. Establish separately
-authenticated system-header provenance and identify the extra Job member
-before considering a new bounded recipe. Preserve limits and original failure.
-
-Independent downstream review identified four full proofs in one 300-second
-copy gate, a native recipe pin placeholder, original/copy raw pin path mismatch,
-and fresh metadata/manifest requirements. The provider change independently
-uses one complete bundle per pre-copy and post-copy observation at the same
-original cutoff. The CLI gets both proofs from one complete bundle and refuses
-incremental relink. The 97 focused mocked controls passed (1.393 s), receipt
-E/gpu-finalgraph-handoff-review-r1/controls.json SHA
-39038282e11a1bc4a8967cf9befe0e2fd1f56dd403b5ec2af45a0a91a4dfe319.
-A real provider copy and /5 handoff depend on a successful collector.
-
 Independent selected-goal review found CAL/A6 client/session 30-second caps
 and a missing release producer in the current preparation closure. These
 remain open on the approved 8192/120 profile, alongside owned CAL/fit and A6.
@@ -8327,34 +7183,6 @@ preprocessing observation of the unchanged source. Ninja 1.12.1 filters
 program-files/toolchain paths from its dependency census. Parent proof/2
 pins six tools and no historical full-header roster. Rehashed parent
 inventories and five empty retained logs establish no historical supplement.
-
-The unchanged original TU and failed collector produced identical sets:
-806 unique headers, including 482 Ninja pins plus 160 MSVC and 164 Windows
-SDK headers. R1 stdout mixed preprocess text and include lines; R2 used a
-separate guarded base.i and retained 1,077 include lines. Raw reproducibility
-observations are not a passing Job. The R3 retained handle directly identified
-MSVC VCTIP.exe as the non-exiting member (PID 67632, exit 77), Job receipt
-E/gpu-finalgraph-original-header-probe-r3/job.json SHA
-a671ec12582d5dc7e7a75594dab508b40d50ffab249e91fe78fd86eafc8fe3ae.
-The R4 invocation-local VSCMD_SKIP_SENDTELEMETRY=1 probe still produced VCTIP
-and forced cleanup after parent exit 0. R4 Job SHA
-f9d914b3fdccab2981a600ff45f2f22be944ed32c4d23e35adf6823b9b2c21b5.
-No tool, ACL, account, registry or IDE policy was changed by agents.
-
-Full-header source contract landed locally in 8f7b7c62876da67706790dfe3b911e3d8b055d01.
-Independent review, 127 controls in 1.578 s, repository and whitespace checks
-passed. E/gpu-finalgraph-header-controls-r3/controls.json SHA
-86aad5c00091e772a2d6d1d3d9639cb98e059b34a788cabff01cdd735650325f.
-Reopens exact baseline recipe, compiler, probe source and command, same
-environment except temporary output relocation, natural Job proof, log and
-complete header set. The producer retains a checked log and phase finish
-after stage-validation failures. No prior failed receipt was modified.
-The user is updating Visual Studio and intends to change its privacy setting.
-Hold toolchain execution during the update. Next: reobserve exact pinned
-compiler, SDK and relevant helper hashes; do not adopt new bytes as old.
-If current pins remain valid, run the naturally settled probe in a fresh
-root, review the observation, and reseal the complete recipe. A confirmed
-toolchain change needs separately recorded input/ancestry handling.
 
 ### 18 November 2026 UTC: selected-goal preparation milestone
 
@@ -8376,999 +7204,6 @@ outer owner has suspended authentication and a multiprocess Job but does
 not retain descendant exit/close proofs and calls termination on settled
 Jobs. The current worker output lifecycle also needs full guarded custody.
 Do not substitute this historical owner unchanged or infer a composed pass.
-
-### 18 November 2026 UTC: updated MSVC and fresh CUDA configure
-
-User completed the Visual Studio 2022 update and privacy setting change.
-Of 567 input pins reobserved, 57 compiler tool files changed, 24 compiler
-tool files matched, and all 482 Ninja headers plus four fixed pins matched.
-Only MSVC 19.44.35230.0 was installed at the observed toolset root. cl.exe
-SHA e87e78b3ef6580b75aebda843f8a22e874612d9f766344046551399f898eb226
-differs from the retained original edfde238…eabb. Checked observation SHA
-ee8ac0c9115e63997e7d757706c5f6830e29124c31368e7471da27f00018499a.
-User explicitly approved a fresh current-toolchain chain. Old parent and
-incremental proofs remain historical. A standalone current-toolchain /P
-diagnostic exited 0 but still had forced VCTIP shutdown (PID 46076).
-Checked Job SHA 688fc64c095b8ca099e29903adffdf3b86901e9ca7554ae8849c28e3e467e129.
-Neither installation of Visual Studio 2026 nor additional policy changes are
-required to attempt the approved fresh, independently owned configure path.
-
-The fresh configure candidate passed 9 inert tests and repository checks
-(9747 public files). The new cu9 recipe SHA
-5973ef4fa797017b5761171e703c9b78949028068e292544478094c6ff9a0f1d
-pins the current compiler closure, 1902 native inputs, 16 offline dependency
-archives and the 324 known toolchain headers. The actual checked source and
-CMake configuration is active, with source extraction observed in the fresh
-cu9 root. No configure, compile or graph result yet. A separate compile owner
-is being integrated against the actual future configure receipt, not old state.
-
-Independent fresh TypeScript SDK output compiled in 8.078 s under
-E/composed-sdk-compile-r1/out. All 226 output paths audited. Current session.js
-imports generated/arbiterBudget.js; the previous installed extension output
-was preserved. Receipt tsc.json SHA
-ae5499ee14cab41423a5ad38762baaedba676536927ce8157d423cfdd0bad27b.
-Composed native execution, packaging and 8192/120 admission tests remain open.
-
-### 18 November 2026 UTC: fresh configure reaches actual CUDA detection
-
-Reviewed stage owners landed in local DCO commit
-57c5806af59c00b726d6f68d0e29515253680d65, 38 Git outputs audited.
-All 23 focused controls passed and repository checks covered 9751 public
-files. Exact control receipt SHA
-23300a0f4d8f9e7e9d8f2d49a13d550cb4762576dcb08aea8c8a416ad318e954.
-Actual cu9 source extraction, guarded inventory and all seven source
-transform stages reached real receipts. CMake entered CUDA compiler
-identification and reported incomplete configuration. It used the exact
-updated MSVC install but its compiler-ID flag parsed the backslash
-CMAKE_CUDA_HOST_COMPILER spelling as UNIX_COMMAND and stripped separators.
-No compatibility failure of the updated C++ compiler is established.
-
-The pinned CMake 3.31.6 parser reproduced this using the maintained
-scripts/tests/check_cuda_host_compiler_argument.cmake diagnostic: exact
-backslash path exited 1, forward slash spelling preserved one argv item
-and exited 0. No compiler was launched by that parser control.
-The cu9 configure command wrapper is retaining the failed run and waits
-for its original descendant tree. VCTIP PID 24224 was observed after
-CMake exited; no native success is claimed. Do not modify consumed driver
-files while that original run is active. After settlement, preserve cu9,
-correct the CMake path projection, review and execute a changed freshly
-pinned configure run in a separate root. Keep all deadlines and gates.
-The user asked to document the tooling in the relevant README after
-actual success; that update is still conditional.
-
-
-The failed cu9 CMake command exited 1 and its recorded process tree
-settled through Start-Process -Wait. The outer run took 2937.169 seconds.
-The raw process receipt SHA is
-7a6ff98d034d702a5c7cf21687d0313b5baf6093a1fcaca7971aa9e3c36cd60d.
-The outer run receipt SHA is
-003c47a28ca40c03ee6972668d9c1a7a0679cf78aa7bd6407fe2a3003eb1eb26.
-The compiler path fix and bounded four-worker custody audit are in local
-DCO commit c391173ab357f62d13bf043f831f0b3eef3e74b0. The pinned CMake
-parser check, 25 focused Python controls and repository checks over
-9753 public files passed. For 512 identical paths, the measured custody
-audit was 29.197 seconds with one worker and 8.529 with four.
-The corrected cu10 configure started as TYAI\tdotn in the approved
-human-owned CUDA root, using recipe SHA
-9607a8c9336bb1c850227ed8baa017b4e79e68c1d2a9acdae2ddc543cf312eaf.
-The next gate is CUDA compiler identification and the full configure
-receipt, followed by the current-toolchain session target. No native
-success or qualification is established at launch.
-
-
-The cu10 source extraction reached its custody inventory and a parallel
-PowerShell batch hit its unchanged 10-second limit. The wrapper exited
-1 after 175.227 seconds without starting CMake. Outer receipt SHA
-cdf1cb0d643501b69190c21be3b27f7697a448a4659be6435b20915ee8f7e570.
-The 512-path throughput probe did not establish that every batch of
-the full source roster would finish within the fixed limit under load.
-Local DCO commit e10a69308135c56892cb0bb29965aca5a25a6458 restores the
-serial 128-path custody batches while retaining the CMake host compiler
-path fix and parser reproduction. The 23 focused controls, pinned CMake
-parser diagnostic, repository checks and whitespace checks passed.
-The previously completed serial custody path and the separately verified
-parser change support the cu11 attempt. It started from exact recipe SHA
-2e8f46953ecb1bd86a593325e1ac2edae45ccbd79b76a5fa747f6af3dc25fb95
-with the same toolchain, inputs and 10800-second ceiling in a distinct
-human-owned root. Independent review verified ten maintained owner pins,
-the compiler environment, and the expected compile driver and archiver.
-On a settled configure pass, invoke fresh_compile.py with the actual
-fresh-configure.json SHA and exact compile driver SHA
-7920552d5b17e09a51f536071f728b7e4bee7ef211d8c015c8e6a93c01b34f9d.
-
-
-The cu11 actual CMake command passed C and C++ identification and ABI
-checks for MSVC 19.44.35230.0 with Windows SDK 10.0.26100.0. CUDA nvcc
-12.8.93 reached cl.exe with the corrected host path, then failed to
-resolve cudafe++. Its own log recorded PATHEXT=.CPL after secondary
-Visual Studio environment setup. The sealed cu11 environment omitted
-PATHEXT. The installed exact cudafe++.exe pin was
-ceadbcfd172eb66f0dd52bd643a296f1648b409a2061531d432a959c962fa702.
-CMD with .CPL alone reproduced exit 1; .COM;.EXE;.BAT;.CMD;.CPL
-restored exit 0. Independent controls observed the same distinction.
-The raw cu11 configure receipt SHA is
-1a2dd7d65156e89204b22875f02ce2fa9902635ee8d9e204632144c761cc1419
-with command exit 1, Job final active count 0 and no forced termination.
-The outer receipt SHA is
-ac9e326dbbcdb3ee40dfe7f362a816633f86ae8f2eec3321535f3cf38e0fbb9b
-at 2889.818 seconds. No configured CUDA graph was admitted from cu11.
-
-The exact cu11 CMake CUDA compiler-ID source was replayed with the
-same pinned nvcc, MSVC and captured environment plus live PATHEXT in
-the isolated cuda-pathext-probe-r1 directory. Its log shows actual
-cudafe++, cicc, ptxas, fatbinary and MSVC compile/link steps. The
-human-owned 189440-byte probe.exe SHA is
-f8f82f3d2d17442ac3d22aa2777361ca25ae518e45ce5d9dc803c7c22f3132fa.
-The probe executable was not run. Final process settlement was pending
-at the first artifact observation. The cu12 authority is sealed at
-6d7f3eab33ba82cceab27b4bd4d4e26f7dff54526aae854bb8b0f6eb6d75f09d.
-It preserves 1902 native pins, 16 dependency archives, 324 known
-toolchain headers and the same time ceiling with the tested PATHEXT.
-After the probe settles, start exact cu12 as a distinct root.
-
-The user-requested tooling README update is local in ae3c2099; the
-environment preflight and documentation are local in bf55dd08. The
-23 focused controls, repository checks covering 9752 public files,
-README links and scoped whitespace checks passed. Native host and
-isolated CUDA compiler-ID results are separate from the AIRK session
-target, aggregation and candidate qualification.
-
-
-The isolated cu11 CUDA compiler-ID replay exited 0 with a naturally
-settled process tree and the audited 189440-byte executable. Elapsed
-904.035 seconds includes telemetry settlement. Probe summary SHA
-dbb7004f02d4831ebcc6d08c2fecabfa001710f41f000b3d85c4d242e8e8d91a.
-Neither the probe binary nor a model was executed.
-
-The first cu12 dispatch exited in preflight after 9.484 seconds:
-PowerShell reflected OrderedHashtable members while cloning the
-environment instead of enumerating its keys. The input SHA was as
-recorded, no build root was created, and no compiler launched. Outer
-receipt SHA 3f5bbfa104979794a2c3c0bd0f48e750232b90b05b2200ec6111e5637cf983b6.
-The corrected cu13 authority uses the enumerated data dictionary.
-Its independently compared environment has the exact original 24
-values plus the observed PATHEXT that passed the compiler-ID replay.
-Authority SHA 286e6226f4f7f85ab5f79f717138e49604a555ca6f9fd8a27bbf50fd6532695e.
-The verified pinned Python invoked the full configure in the new
-cu13 root and source extraction is observed. Next observe settled
-CUDA configure and run the two exact build targets within the original
-parent ceiling, then aggregate and verify the actual outputs.
-
-
-Local DCO commit 5d1df61f5b91df3b807b9ac0b77b82412fe6e2fd adds the
-read-only fresh aggregate verifier and current custody replay for the
-settled configure, session and full-build process evidence. Independent
-review found and corrected imports before verified owner pins and
-missing live custody audits for retained compile stage evidence. The
-verifier replays exact pins, original execution chronology, the
-96-archive graph closure, response bytes, process settlement, both
-collector exports and COFF membership under its own read-only deadline.
-It returns facts only. It neither launches tools from the source
-receipts nor extends a launch window. The 32 focused controls passed in
-0.086 seconds and repository checks passed for 9754 public paths.
-Exact reviewed fresh compile driver SHA is now
-935f2ec9acfb633d4c4090afc27387c6405f7bfd14efc4ce33a487afd391d912.
-Actual fresh compile, aggregate, and projection remain pending cu13.
-
-The user affirmed the current Windows-first build and test plan and
-deferred a focused rented-machine macOS test until after this plan.
-The local-only execution authority remains active. No host was rented
-and no campaign inputs were transferred.
-
-
-Local DCO commits 9a1e4580 and 2b29dfb5 prepare the fresh static link
-handoff while cu13 audits source. The launch owner records the canonical
-current build proof SHA in the actual aggregate command plan before
-dispatch. That private proof depends on the original compile lineage
-and contains no future aggregate identity, so there is no hash cycle.
-The distinct exact archive receipt SHA remains the aggregate identity.
-Fresh environment/6 verifies the actual evidence under one existing caller
-deadline and preserves the five static environment values and six C7
-fields without granting activation. Old modes retain their contracts.
-The 38 build/proof controls and a separate 73 handoff/historical consumer
-controls passed. Agent broader inert selection passed 95. Repository
-checks reached 9757 public paths. The full cu13 source extraction,
-dependency staging and seven guarded patch commands are observed.
-Next finish the preconfigure audit and inspect actual CMake outputs.
-Native provider stage/assembly, live handoff consumption, loaded graph,
-FP32/FP16 and package qualification remain pending.
-
-
-The exact cu13 CMake command identified C and C++ as MSVC 19.44.35230.0,
-CUDA as NVIDIA 12.8.93 with that host compiler, and passed all three ABI
-probes. CMake configured in 47.4 seconds and generated in 2.3 seconds.
-Observed C++20 build.ninja SHA
-2bdc0cb76ee8ec684de0f6da9bf6850e0b788a60f9f155ce0ad8398cee6c4549.
-Actual configure command receipt SHA
-aadef7c9752c09237de51ab7c143c333477a9d17c09690d7728b28041ffbfa9e
-records exit 0, naturally settled descendants and no forced termination.
-The enclosing source/graph and output-custody validation continues
-before fresh-configure.json. All 35458 b/ observations are required.
-
-On 2028 live generated paths (including the deepest subset), exact
-unchanged-discipline Windows guards passed with eight workers and caps
-of 32, 48, and 64 paths per process in 38.598, 36.107, and 32.495 seconds.
-The longest batches took 5.739, 7.297, and 9.042 seconds respectively.
-Local DCO commit f322a42d chooses 48 paths per batch with eight workers
-for compile and replay. It stays under the existing ten-second limit
-per original guard and uses the unchanged overall deadline. Every path
-still gets an independent current token and ancestry/ACL check. There
-are no caches, timeout retries, reduced rosters or changes to the
-already-running configure. 31 focused compilation/archive controls
-passed. Exact compile driver SHA
-d10afe217b2d4e76f808af2883ffb67f654ba1ab10cf54010566716b7891cbdc.
-
-Local DCO da3ba3ac adds the explicit fresh provision CLI (44 primary
-selected controls); ca7b09ee adds checked fresh provider and original
-compile receipt staging (42 primary selected controls). Their actual
-paths require genuine compile/aggregate evidence. Native assembly
-proof review and Windows Clippy/Nextest are pending. No runtime or
-model result has been produced by this current-toolchain build.
-
-Local DCO da9b0bc3 records the user's manual post-Windows Datagram
-72-hour FP32 and FP16 test. Local DCO 77049c69 records the user-approved
-direct post-Windows FP32 and FP16 Linux handoff to the existing WSL2
-instance on this machine. Full Windows qualification precedes both
-follow-ons. The rented Mac remains a separate human kickoff. No rental,
-remote transfer or WSL2 qualification has begun.
-
-
-The cu13 enclosing configure exited 1 after 2987.776 seconds because a
-serial 128-path metadata batch timed out after the existing ten-second
-guard cap. The unchanged actual CMake command and Job passed as above.
-The outer failure SHA is
-3eca28f7ce2d56752c0c28aa6becb9ab645b839b3fc87ca4d74232cd9f17a7a9
-and log SHA
-105b54a402f03a06c48e3c8e46421b0ff657c9611522b7ea95e89363181746c4.
-No fresh-configure.json was issued by that attempt. A separate checked
-read of actual build.ninja counted 1681 CXX/CUDA objects with maximum
-path 238 characters under the 240 bound and found zero preexisting
-compile outputs outside the allowed CMake probe leaves.
-
-The user approved flexible metadata scheduling. Local DCO 401745a8
-implements measured 48-path, eight-worker default waves, subdivision
-after a subprocess timeout and full path coverage under one deadline.
-The original 10-second guard cap, identity/ACL checks, natural exits
-and operation deadline remain in force. A separate finalize owner
-reopens the failed wrapper and actual successful CMake/patch stages,
-audits all output paths and rederives source, frontend and mirror
-facts before retaining a configure receipt. No CMake or compiler
-relaunch is involved.
-
-First recovery preflight stopped in 9.668 seconds because the
-incremental pin helper also expected response_files, which the fresh
-recipe does not have. The retained recovery failure SHA is
-bb71a832da9927fc9e374a198d71b00f98c82f2de7354d9d0397722d8ad79b66.
-The fixed fresh pin replay checks every approved FilePin, deduplicates
-exact matches and refuses conflicts. Changed recovery recipe SHA
-39e2e67ea4245bfb8c4c0ee5ff861b3f55ee9773c7dafdd96ebbff19636d1c35
-is active as TYAI\tdotn, observed PID71840 with eight audit children.
-The compile/audit driver is frozen for this recovery at exact SHA
-41c9d66d724deb7a9bda12c6c616e97daa58f94a1887b8c6c9d89b062a4e64e1.
-The existing 10800-second roof is clipped to original outer UTC
-04:52:33.7694146Z plus the wall bound and raw QPC/campaign limits.
-Current repo checks passed for 9765 public paths. Next take the output
-receipt from this recovery if it passes, then launch the original
-session and full Ninja targets using the verified compile driver.
-
-
-At the user's request the read-only watchdog comparison took the same
-128 deep cu13 output paths (maximum 259 characters and sample SHA
-115d1ca063f3d2db0629008181a636e1f1dab9981f8b9c6246451bf14e265b67).
-The 10-second variant passed in 7.292544 seconds and the 16-second
-variant passed in 9.302771 seconds. The original failed batch duration
-was not measured. Exact trial SHA
-06faf9e36c018982d218f950b0847e0ee1b35fcd4602a4a83a4696404ae9b7ad.
-Local DCO 7dbd360c retains the diagnostic. It used the same per-path
-guard checks and compared separate child processes; the pinned live
-recovery kept the exact original guard file.
-
-The corrected adaptive cu13 recovery completed in 877.220 seconds
-with observed wrapper exit 0. It consumed the original CMake and seven
-patch receipts, reconstructed the full transformed source/mirror/frontend
-inventories, audited the generated output tree, and passed original
-CMake/Ninja verification. The unchanged original failed wrapper is
-retained. Recovered configure receipt, 2362706 bytes, SHA
-5e565947b5f5e50344e3f4c6775182436a599665867ce0c06ed74a03d792a5cf.
-Separate recovery evidence SHA
-7e0ee2db677e15b29e32931848f7bb2911f7f51aa4f050d600da4bcb205112f9.
-Recovery wrapper SHA
-65a74fdc9b7c9f76a2000cf9027950cb3bf3361042f57485427ba7201cad8252.
-The exact same-user cu13 compile was launched through pinned Python
-using the observed configure SHA and driver SHA
-41c9d66d724deb7a9bda12c6c616e97daa58f94a1887b8c6c9d89b062a4e64e1.
-The allowed execution clock still derives from original cu13 configure.
-Neither compile target nor any model result is established at dispatch.
-
-
-Actual cu13 Ninja entered core-session-build with pinned current MSVC.
-The patched onnxruntime_c_api.cc object compiled at action 580 of 602.
-Ninja linked onnxruntime_session.lib and the compiler processes exited.
-The checked human-owned archive has 92211900 bytes, SHA
-2ddd833d0001404a217b8d1a05b13b19fcbd65e68a3e6aea4c80a3d508b2a9c2.
-Read-only scripts/cuda-static-archive.py inspect_archive observed exactly
-40 static COFF members and both final graph/placement export directives.
-That establishes the compiled session archive contents. The original
-complete-process-tree wrapper is still waiting for VCTIP 59308 (observed
-start 06:36:12.1245270Z). Preserve the untouched session result until
-the actual stage receipt and full output audit. No full CUDA build or
-variant execution has completed.
-
-
-The actual cu13 core-session-build command started 06:36:11.2624138Z
-and naturally settled at 07:02:13.5635131Z. Exit 0, settled true,
-forced termination false. Raw receipt SHA
-3254de749ee4f3161f8d14d26770dbfe37670cf8f76b925efc959158e955ed75.
-The session archive and both compiler-emitted exports are unchanged
-as recorded above. Full output audit now precedes all/re2 dispatch.
-The original overall deadline remains 07:52:33Z by the conservative
-outer UTC clock, also clipped to the retained monotonic cutoff.
-Full CUDA compile, aggregate, loaded graph, Windows FP32 and FP16
-and all following platform qualification remain pending.
-
-
-After the complete post-session output audit, actual all/re2 began at
-07:12:34.0298605Z, CMake PID68948 under wrapper64504 and pinned Ninja.
-At 07:24:09Z it was building action477 of1259 with two active MSVC
-children and a retained telemetry descendant. Read-only
-cuda-static-archive.runtime_closure on the pinned current Ninja graph
-selected exactly96 static archive paths and the CUDA/shared provider
-targets. These are graph and in-progress observations. No compilation,
-downstream receipt or model outcome is inferred from them.
-
-At 07:29Z the actual cu13 full build reported action 610 of 1259
-(Windows CUDA provider activations.cc) as the first failed compile.
-Ninja had linked onnxruntime_providers_shared.dll at action 608.
-The exact failure was the MSVC 14.44.35207 STL4036 diagnostic for
-<ciso646> under C++20 and /WX. The original CMake/MSVC job completed
-naturally at 07:49:28.3203496Z with exit 1, no timeout, no forced
-termination and owned descendants settled. The raw build stage SHA is
-08331f6aaae95aae4af17168350323a32c3cd853d14b60147f760b4dfb0bc6f7
-and the outer compile result SHA is
-64a3287eba1687b04a0ea4504235a33f713e634813440e9c8365d8aab8f38352.
-The original run did not produce fresh-compile.json.
-
-A separate same-human MSVC syntax check of the actual activations.cc used
-the original C++20, /permissive and /WX command and omitted PCH/object
-output options. Its baseline reproduced C4996 and exited 2 in 4.30 s
-(receipt bd27ce07cea2ee1fdf430eef10f969a05f33d9b21a8df339ed1ead341a990dbe).
-The CUDA-target definition _SILENCE_CXX20_CISO646_REMOVED_WARNING
-made the same check exit 0 in 4.22 s
-(receipt 2d658f55006c2a53c1e07423b273b7145362ca9ef752d67361f8e6d5b8c7586f).
-ORT and three CUTLASS headers use the compatibility wrapper. Its
-alternative-token macros remain necessary under the target's MSVC
-/permissive setting. The reviewed CMake patch supplies the single
-definition to C++ and CUDA provider targets and preserves /WX.
-Pinned GNU patch accepted it at fuzz 0. The current Python suite ran
-76 tests successfully, including independent target-scope and patch
-transport coverage. Full original build evidence remains preserved.
-The next action is a distinct fresh root with the corrected eight-patch
-source roster and adaptive output custody under the original per-build
-and campaign limits. Windows model qualification remains pending.
-
-The same pinned NVCC 12.8.93 command generated for activations_impl.cu
-compiled the SM86 kernel in an independent checked scratch directory
-with that one added definition. Retained diagnostic receipt
-274cf9bb8104ac267ba7de5bec29cc89f07a03505da4a123a59d167b93df0770
-reports exit 0 in 17.849 s and the checked 804641-byte object SHA is
-4a6badd14dc6a48fbeb4e41bdad9cb48aa01feeedabe14be884b1421b49cbc7a.
-The first diagnostic needed its Ninja dependency-output destination
-redirected into that scratch root. These probes are implementation
-evidence, outside the full CUDA provider build lineage.
-
-The corrected source owners are committed at local DCO 1b51083f.
-Review added a generated-Ninja acceptance check for both provider
-compiler languages, with warnings-as-errors still enabled on the
-activations.cc C++ edge, and kept the original seven-stage replay
-call signature. All 77 selected fresh-build Python tests, repository
-checks (9767 public files), and whitespace passed. The current source
-audit now uses the existing adaptive scheduler from the exact pinned
-compile source. The 16-second timing trial remains separate.
-
-At 08:06:12.5874543Z the verified human shell started the new cu14
-configure process on empty checked output. Configuration recipe
-fresh-cuda-configure-cu14-r1.json SHA
-c90ac0eb4f386967a8c2a0f62891faa140204ae644c5390a8d511f828d1e91ff
-pins compile/audit source SHA
-fecdfa4ad729385b980341f0b8bb97ee94ae56ade671282e9b95864e534f01ac.
-The compiler/toolchain and upstream dependency bytes remain unchanged
-from cu13. The new build has its own original 10800-second ceiling,
-clipped to the campaign end, and two-way Ninja parallelism. After an
-owned successful configure receipt, reopen the generated graph and
-launch the reviewed fresh_compile.py with that exact receipt and
-compile driver hashes. No compiler/qualification outcome at launch.
-
-At 08:17:09Z the cu14 checked MSVC CUDA compatibility patch stage
-finished. Actual CMake then reported Configuring done (48.1 s) and
-Generating done (2.3 s). Fresh Build.ninja SHA
-674cdfbbc519d0b33089372d3dfceb3167c0c8256c3ed58cc4c9e4837972eb43.
-The read-only actual graph check found the exact definition on both provider
-language groups and /WX semantics on activations.cc. At 09:01:10Z
-the owned configure launcher PID30304 and descendant VCTIP30372
-(created 08:20:51.8467450Z) were still active. The configure receipt and
-final custody audit remain pending. No full compile process was started.
-The original cu14 overall cutoff is approximately 11:06Z (04:06 MST).
-
-Local DCO e0a13a67 adds explicit environment/6 native image preservation.
-The primary independently repeated 54 selected controls (0.177 s), loaded
-15 byte-authenticated maintained verifier modules and checked whitespace and
-repository paths. It preserves exact distinct producer/configure/aggregate
-receipts, actual Cargo static-link rows, manifest, provider bytes and collector
-exports. Opaque compile context is not executable option_env evidence.
-No actual fresh image or model ran.
-
-Local DCO 64b91a86 adds native verification of the fresh producer and all
-eight corrected source patch stages. Reviewed dispatch is still closed
-until the exact successful production authority is frozen. Same-human
-Windows warm target/, Rust 1.98.0 and Nextest 0.9.148 ran strict offline
-all-features airk-retrieval Clippy with timings and incremental=1, then
-nextest run --profile ci -p airk-retrieval --lib --all-features --locked
---offline --timings -E test(cuda_fresh_windows_). Eight passed, 295 skipped.
-Receipts fresh-native-closure-windows-r3/clippy.json
-eddcaf8e176fe1c90661cf107b79bcd92a32bbd71a0407f1e4c672eacaaa9380
-and fresh-native-closure-windows-r4/nextest.json
-62e70fb9f18239000de6b6f67223a992a246bcdb8b9299b25b26d920d034d4ee.
-Only inert controls were linked against the independently rechecked
-historical archive. Earlier formatting/Clippy issues and the PowerShell
-array version-check mismatch were corrected before this passing selection.
-
-Local DCO 5a81778e wires the original bounded verification into the
-shipping builder for environment/6 and checks the actual owned package
-projection against the exact fresh provider pair. Four Python test groups
-ran 78 tests (75 passed, three existing platform skips), and repository
-checks and whitespace passed. No package, install or publish outcome.
-Fresh model launch and graph adapters remain on the active path. Metadata
-and graph use separate maintained entrypoints so the current build's
-absolute frozen component and native owner pins stay valid.
-
-DCO 96cb69d6 adds the standalone fresh held graph diagnostic launcher.
-It leaves the frozen build's absolute component source pin alone. The
-owned runner reuses the existing immutable file-handle and Job machinery,
-retains the raw configure stage receipt and compares it to the embedded
-configure proof. The combined graph/component control groups passed
-178 checks. There is no fresh native graph or timing result yet.
-
-DCO 51158ce3 adds the all-live 8192-token FP32 Context component selector
-for both Compact and Large, preserving the original three-row fixture and
-requiring eight candidate positions and an entirely live mask. A component
-row is narrower than the overall resource, coexistence and product gates.
-The first Windows Inference Clippy run found the default bundled MiniLM
-path absent. Retried with the guarded exact retained bundled-model-v3
-directory and the old, reauthenticated static ORT archive for inert checks.
-Scoped offline strict all-features Clippy passed, and three Nextest tests
-passed (169 skipped) under warm target/, incremental=1 and timing enabled.
-Primary receipts context-cuda8192-controls-r2/clippy.json
-93afa1d408161358e5cbcc91ef4add335af7cccc52862c82d66832b9055c35a0
-and context-cuda8192-controls-r2/nextest.json
-47781ea9012a364d8ab76f59d6c7923251af4f4c5b0f69804c7f34e81366faad.
-No native CUDA model execution took place. NVIDIA driver inventory
-at this checkpoint observed an RTX A6000 with 49140 MiB total and
-38401 MiB free, driver 597.06. A management snapshot is not model fit.
-
-DCO 143ad30d adds the original-limit owned metadata stages using the
-maintained process/guard owners. The primary ran 163 selected script
-controls with an independently checked synthetic file fixture. A real
-manifest drops only two new files into the existing staged runtime.
-Owned manifests, image linking and native selectors have not run with
-the cu14 artifacts. DCO 25971254 adds explicit pre-manifest native image
-preservation, with the exact same-build CUDA link/provider pins and a
-distinct metadata-consumer packet. The primary repeated 64 focused
-tests, plus repository and whitespace checks. The fresh graph mode
-still consumes its own preserved post-manifest image packet.
-
-The remaining scoring dispatcher work is distinct from the ready
-source-level T8192 selector. Compact17 uses the existing bounded runner.
-Any later Compact128/8192 dispatch must bind original rows all-live-1
-and native-all-live-8192 and actual Numeric ordinals 2/3, both reference
-arrays and exact tensor digests. Context Large reserves 40 GiB of host
-memory in its raw native input. The frozen Compact owner applies 16 GiB
-process and 24 GiB Job; selectors alone do not constitute Large launch
-readiness. The next actual GPU gate remains Compact load-only final
-graph placement and dataflow under the current CUDA provider. Defer
-placement policy changes until the observed graph warrants them.
-
-At 09:21:45.9697049Z VCTIP 30372 was still the observed live compiler
-descendant. It had been alive over one hour. The generated graph passed
-the compatibility and /WX checks earlier. The original wrapped stage
-has not yet returned its complete natural-settlement receipt. No
-compilation has been dispatched on cu14. The next executable action is
-to reopen a completed fresh-configure.json and dispatch the pinned
-compile driver, or retain an exact failure if the original bound ends.
-
-The cu14 configure tree settled at 09:22:33.9795979Z. CMake PID
-55752, wrapper 65160, start 08:20:51.6798276Z. Raw configure
-stage receipt SHA
-296f6fb4319ab3c038df1a4dc39772c99774ce32b5f18046eddce264744af4ce
-records exit 0, 3702.621 s, timeout false, zero final active Job
-processes, natural settlement and no forced termination. The outer
-stage started the complete post-configure custody audit. Live stderr
-observed 48-path subprocess timeouts splitting into separately checked
-24-path batches under the original deadline. This is real audit
-recovery in progress. The configure receipt, compile and archive
-remain pending.
-
-The full cu14 configure wrapper completed exit 0 in 5227.295 s after
-the adaptive post-configure path audit. All observed per-call timeouts
-were recovered with smaller groups. The exact 2363269-byte configure
-receipt SHA is 9b0943d9b8ab1bbb129d986ffcde798be3193f9a8cac73ee7d91af6db2439283
-and the checked outer run receipt is
-2df821b387999e7a7f492384264d670c8fcde4223a29f1d759bd547b873cd676.
-The raw compile owner is still
-fecdfa4ad729385b980341f0b8bb97ee94ae56ade671282e9b95864e534f01ac.
-The verified human shell launched fresh_compile.py -B -S with the
-exact configured SHA and reviewed script SHA. Its original cutoff still
-comes from the cu14 configure launch. Wait for checked session and all/re2
-stage settlement and a complete fresh-compile.json before deriving the
-96-library archive plan or authorizing native metadata.
-
-cu14 actual two-worker MSVC session compilation entered at
-09:44:23.0806162Z, CMake PID58480 under wrapper49652. It compiled
-the session and linked onnxruntime_session.lib. The checked file has
-92211890 bytes and SHA
-03d0e6ad55faa8b3ba0a401f1acb67fa5fc1c27625f84d375e7b2d65c8b0f068.
-Read-only cuda-static-archive inspection observed 40 static members
-and both collector export directives
-airk_ort_collect_final_graph_metadata_v1 and
-airk_ort_collect_final_placement_v1. At 10:03:36Z the maintained
-compile driver still awaited original Job/process-tree settlement
-with VCTIP 20708 live. The raw session completion receipt, post-session
-audit, all/re2 and aggregate remain pending. The build README now
-documents the shared 10800-second window (local DCO 03fad2c0).
-
-cu14 core-session-build naturally finished at 10:10:28.3974032Z.
-Actual elapsed 1565.645 s, exit 0, timeout false, zero final active
-Job processes and no forced termination. Checked stage receipt SHA
-87aeb65eb02c82f3fda13e4b8d9438a0dfc352741b071fb4566c7453be9947be.
-The verified session library and both exports remain under cu14.
-The compile owner now audits the post-session tree. Proceed to
-all/re2 only within the original window; all/re2 and aggregate receipts
-remain absent. The remaining native completion time is unmeasured.
-
-cu14 all/re2 started at 10:21:00.5196679Z, CMake PID20692 and wrapper
-52976. The CUDA provider activations.cc action at 610 compiled under
-C++20 and /WX with the target-local compatibility definition. The
-run continued through actual NVCC math, tensor, attention and other
-CUDA kernels. At the original roughly 11:06:12Z cutoff the final
-retained log ended at action 934 of 1259 (relative_attn_bias_impl.cu).
-The remaining-time path check timed out on the last 0.3845 s of the
-original clock. Outer checked receipt
-e91a4234fd335367058d168268c7bd55563761384bb9e02e2b95edbe57a6a248
-records exit 1 and no full compile receipt. The 10752-byte shared
-provider DLL exists. The CUDA provider DLL, build.tree.json and full
-stage settlement receipt are absent. At 11:06:27.98Z the listed
-compiler/driver/wrapper process IDs and compiler image roster were no
-longer observed. This is a cutoff failure with incomplete settlement
-evidence and carries no aggregate, model or platform qualification.
-
-Two workers are exact for cu14. Its bytes, absolute recipe pins and
-original successful configure/session receipts are retained as history.
-The host snapshot while CUDA jobs ran at 10:51:57Z observed 64 logical
-processors, 127.9 GiB physical (65.7 GiB free), 96.0 GiB commit against
-135.9 GiB limit. One sampled cicc reached 916.4 MiB working set; that
-sample is not a bound for all kernels. The next in-scope correction is
-an explicitly pinned eight-worker sibling build after focused command
-and independent native verification. It keeps two internal NVCC
-threads, one Flash NVCC thread, exact target order, output policies
-and the 10800-second original per-attempt ceiling.
-
-Local DCO 521bcae5 binds optional parallel_workers as exact integer
-2 or 8, with legacy absent=2. Python dispatch and replay and the native
-verifier reconstruct both full commands from the reviewed recipe.
-Focused Python controls: 85/85. Offline strict all-features Retrieval
-Clippy and Nextest passed on warm target/, incremental=1 with timings
-and the independently pinned historical static archive. Nine selected
-native controls passed (295 skipped), including both selected worker
-count mismatches under resealed stage receipts. Windows checked proof
-receipts fresh-cuda-parallel-native-controls-r1/clippy.json SHA
-9ed2670fbaa6fa1f1f8610d93e0fe16cb8ce671eee028cf1b25d94e620696da3
-and nextest.json SHA
-6b079ed5a8ab8d1f995f01209548104cf1e963cf5216e09b90994a721f0bf619.
-Repository checks covered 9773 public files and committed whitespace
-passed. No native activation or source gate was weakened.
-
-At 11:14:16.7997809Z verified same-human shell launched fresh CUDA cu15
-configure, whole 10800-second build window clipped to the same campaign
-deadline. Explicit Ninja workers 8 instead of 2, unchanged compiler
-environment and exact device/internal NVCC settings. Empty direct
-approved root cu15. The checked configuration recipe SHA is
-d10eb3ced57d17901e3749f05864e1f230b0d8988558a3ddaa98d72f61c1a863
-and compile/audit owner SHA
-9baab4661425582367f636c46d2a02871d43f8567d1b6c0e68445197e99813da.
-The previous cu14 evidence and root were retained as an incomplete
-attempt. cu15 must independently produce configure, compile, provider
-and aggregate receipts. The cu15 approximate cutoff is 14:14:16Z
-(07:14 MST); the campaign cutoff remains 05:29:42Z on 19 November.
-
-During cu15 materialization, independently reopened the checked retained
-reference campaign summary from
-artifacts/advanced-split/models/weights-v2/software-v2-independent-numeric-r1/
-runs-native-r1/revision-r2/reference-campaign-summary.json.
-SHA 2aab78bc14070e79405c6ecea13c0ad0c3c8fb799ef2a538bc56ef55a24e72a1;
-six successful independent executions, 36 forwards, unqualified.
-Verified original Compact and Large producer, fixture and opaque numeric
-input hashes from that summary. Compact fixture SHA
-3962186640b42648b345fa200516ed44a3de4ccab0d783e671c9c22c3b8b1bbd;
-Large SHA c87c4edcdec2ab5e98b41bfc186c3bb7d60791e7b9efd0aea186b731eecc3dd2.
-Both retained the complete live 17/128/8192 tensors, 3/8/8 candidate
-positions and two exact independently pinned arrays per case. Compact
-128 digest 791067affc1eeba53660a0044369f22f1f463535656419c5da9a486517222c7a;
-both Context wide 8192 tensors share input digest
-ca9d34d962e308e6e53af8e14101058e8f02fbb4151bcc65eda2ad88be3de1f0
-and keep each model's separate reference producer. This establishes input
-availability only; require the actual current model and native metadata
-seal before use.
-
-Local DCO 4b27a37e adds the standalone owned Compact128/8192 score
-runner using the frozen component and owned Job machinery. It binds
-the actual original references, exact selected row/journal ordinal and
-matching successful fresh graph observation before dispatch. The primary
-ran 151 focused combined inert controls and repository/whitespace checks
-(9776 public files). Native GPU execution remains pending; separate
-Large host/Job and broader product tests remain open.
-
-cu15 completed all eight physical source patch stages by
-11:24:56.2596861Z under the original clock. The checked CMake configure
-then entered the CUDA compiler and SM86 graph generation sequence.
-At 11:29:05Z observed CMake PID37364, NVCC PID5324, owned VCTIP
-PID33388 and the configure driver PID45556. The next action is to wait
-for exact natural configure settlement and final custody, then dispatch
-the pinned eight-worker compile from the actual configure receipt.
-
-cu15 actual CMake configure started 11:28:32.9804311Z and naturally
-finished 11:44:14.5362497Z. Checked raw stage SHA
-fe5ad8afec5287554b69b0fe0de471b9cc719028300ac260dc9976cb1de8dc48,
-941.873 s, exit 0, no timeout or forced termination, zero final active
-Job processes. Actual Ninja graph SHA
-015accf856515d8166582a4d0eb0ee29bc85dd27dfaccc506241653195eb4a60
-independently passes the C++/CUDA provider definition and warnings-as-errors
-checks. Full configure custody completed exit 0 in 2435.2625433 s.
-Configure receipt 2363267 bytes,
-e66d54941f57a37882d099c32f2087b5f6b391f592655fca192b493c347c8b9c;
-checked outer receipt
-38570486e6f62ad9b159f849514c0cf7327991b58612911023a86c18ddb6c599.
-The same human launched the pinned eight-worker compile. Preparation
-must finish before the native session stage starts. Watch its original
-cutoff around 14:14:16Z and require full compile/provider/aggregate
-receipts before any native application authority or model activity.
-
-The exact cu15 core session command passed with --parallel 8. CMake
-PID11984/wrapper51764 started 12:05:58.4289855Z and naturally
-settled 12:23:55.9128405Z, 1077.800 s. Raw stage SHA
-c3d6a8cf5beb9ebd787e256fe7fd51ec6fddeab2f1d0e31459719cb8ebc94de9
-records exit 0, no timeout/force and zero final active Job processes.
-The checked 92211902-byte session archive SHA is
-599afa1bdadb77f0ac11e95f70e16850285ffac7123fb6d5ce906ae292ce29e8.
-Exact COFF inspection observed 40 static members and both collector
-exports. The post-session tree audit precedes all/re2 with eight workers.
-
-Reopened the historical scientific manifest under exact scoped R2
-plan 067f519ec717ab16477362247eef7a7e7efdebcc3b7c1ee26bdbd1475ed3fb5d.
-All 11 non-ORT CUDA/cuDNN sibling DLLs were same-human owner-audited
-and rehashed against the original manifest's exact size and SHA.
-These unchanged SDK candidates are available for privately assembling
-a new closure. Await cu15's two exact providers, compare their actual
-PE imports and generate a new native manifest. Do not reuse the old
-manifest or transfer runtime-admission or placement results.
-The cu15 all/re2 stage entered CMake at 12:34:23.9290119Z, PID62032,
-with Ninja PID43740 and eight actual NVCC pipelines. At 13:04:40Z the
-log reached 1106/1259 actions with CUDA Flash Attention variants in
-flight and no compiler failure in the checked log. Native compile,
-post-build custody and aggregate remain under the original deadline.
-
-Audited the private cu15 source rosters from their live maintained
-owners. The 19 provenance sources pin to
-e1cfa8245f7d7988171e52f1fef1d05e4dccded01672053aec9f7ed9f3056e76.
-The four graph-runner sources pin to
-c6d480de1ba7999fed3faf73c7d26483a4bc762e2c272e9887110e2ee0540fde.
-Read-only inspection of the already verified Ninja graph found the
-96 expected static archive paths and both provider module targets.
-These observations establish intended build inputs and outputs. The
-next executable action after full native settlement and custody is to
-bind the aggregate to the actual compile receipt and original cutoff.
-
-At 13:10:57Z the build log showed the CUDA provider link at action
-1258/1259, with concurrent compiler processes no longer observed.
-The build wrapper and VCTIP PID62200 were still present, so natural
-Job settlement and post-build custody remained pending. The candidate
-provider bytes independently inspected by the pinned dumpbin
-e2c0ec987bb904acfe88c0685cbc836e695cf22007cb17f3ce9f39e785dec980
-were shared 10752 bytes,
-5d3774b82f611c8d7cc1ecd40f4d3db6466d270c7ea368e520484e4a6a728533,
-and CUDA 100160000 bytes,
-e2db5aa29a3feb27b3320ff09c5f6acdbdafdcb824443167e73a4a2e03f74743.
-Both observed PE import sets matched their respective historical
-exact R2 sets. These are diagnostic observations while the producer is
-still running. Reopen both against actual finished build receipts before
-staging, and independently assemble a new manifest from held bytes.
-
-Parallel read-only review confirmed the fresh environment and provider
-stage have disjoint owned outputs. Both require the exact settled
-aggregate and independently verify it. Bootstrap Cargo uses the five
-verified fresh static scalars, an absent activation-pin pair and the
-receipt runner's --release (incremental environment unset) and
---allow-no-tests switches. Preserve the exact Cargo native roster and
-log before assembly image preservation.
-
-At 13:24:39Z verified raw cu15 all/re2 stage receipt
-4d96d58e020767253fd47f6b5747f089c14309c7e4b94eae4748149a7226de71.
-The exact eight-worker CMake command exited 0 after 2994.479 s in
-its owned wrapper, without timeout, oversized log, forced termination
-or active Job descendants at finish. Both providers completed linking.
-The compile driver is auditing the final tree and input closure.
-The retained full compile receipt is the next required input for archive
-assembly under the original attempt cutoff.
-
-The cu15 compile driver completed exit 0 after 6021.3436876 s and
-published the exact 40938-byte COMPILED_UNQUALIFIED receipt
-fd10bcc2115e681c827162362b90f3133abf5714bd58984921f0b7e38df6b890.
-Checked outer receipt
-f7e56cdd05bb1bcf6c044cb4da3f4157888f99a480394d47a9e95230aaa43369.
-The raw receipt pins 103 library candidates and both providers with the
-same bytes as the independent PE inspection. At 13:36:09Z observed
-running aggregate driver PID64520 with exact recipe
-c15530192116ce2886c3c1b8deec5f2fedafec78997e6e301b38136d745dc9d6.
-The original build cutoff still governs it. Require settled aggregate
-receipt, actual selected archive closure and both collector exports.
-
-The cu15 aggregate completed at 13:47:17Z within the original 10800 s
-deadline. The outer run passed in 691.6003272 s, SHA
-2416a7d8875fd3be9f642ad9b873c6b15f287d3cbe9dc5b4cd9196f79f946209.
-Retained AGGREGATED_UNQUALIFIED receipt 177278 bytes, SHA
-0ace440fe75aa3fa9187f0147c4977933168d065d715845f7c38bccda13a6382.
-It selects 96 static inputs and excludes the shared-provider import
-library. The same-toolchain lib.exe stage exited 0 naturally with zero
-final active, no timeout/force, in 2.567 s, raw stage SHA
-9153bc097f943268e49abcbcd68120d24a7a617b38b6c29efed02a8dace2353a.
-Output onnxruntime.lib is 900446232 bytes, SHA
-b045c58a916a5aa933d5a407a9046aa3d4c0e4c493ed46bcd44c95adc6d3a00c.
-COFF inspection found 920 static members, zero import members and both
-final graph/placement collector exports. The archive phase was 33.742 s;
-its full compile replay alone took 655.350 s. That measured baseline is
-above the separate 600 s preservation ceiling. Benchmark the existing
-checked guard's scheduling on representative real output paths before
-asking the full image preserver to consume the fresh lineage. Keep the
-original path and owner checks, per-call cap, and consumer deadline.
-
-Launched fresh environment/6 handoff and exact provider copy in
-parallel after the settled aggregate. Both independently replay full
-provenance under separate bounded consumer clocks. Changed native
-authority to the exact current configure recipe and compile owner after
-the aggregate was genuinely available, with separate component refusal
-regressions and current-toolchain documentation. Scoped native checks
-are in progress. The broader workspace boundary checker reports module
-cycles in airk-core, airk-ingest and airk-mcp. These paths and the
-baseline are clean against HEAD; carry the inherited failures into
-later workspace integration. No CUDA model, process, or release
-qualification is inferred from the compile and archive passes.
-
-Local DCO aa799b90 pins native Assembly to the reviewed cu15 recipe
-and compile owner, with separate recipe and driver refusal controls.
-The tooling README now records that the updated VS 2022 environment
-completed the native build and static archive. Windows Retrieval
-all-target/all-feature strict Clippy passed with retained timing,
-receipt d77f8355b7ccb882bd4189ab51650377e0134df61cb723b349396b349943efbd.
-The first Nextest launcher stopped before tests at the version parser
-because it joined lines with a literal backslash-n. The corrected
-launcher retains the same source and exact Clippy receipt. Nextest
-0.9.148 ci selected 9 and skipped 295, all 9 passed, receipt
-689020f79688d00f20628f763f0694e889ad7bb33ed420df329db3cfe025bc1d.
-The test images deliberately used the historical archive for inert
-projection controls. The bootstrap still requires the actual cu15
-archive. Workspace repository check passed 9776 public files,
-whitespace and AGENTS/CLAUDE equality passed, and native/extension
-manifests and lockfiles agree at 1.8.207.
-
-Both independent cu15 handoff consumers passed with the actual
-aggregate. Environment/6 completed in 981.313 s under its 1500 s
-budget, outer SHA edf2b8dda5e1ac8632f1b199ef56d5a492ea26bce19b9d6adc648275fb050f55.
-The 182533-byte environment SHA is
-05c074577ed80c5f2ac733a5775f71732ff631c890a78932083fddde9a7b4d5c.
-Provider stage completed in 993.277 s under its separate 1500 s
-budget, outer SHA e48c7210575cce331a2dc4cbbf5cfaa106e43b4dc7329809d52449c5131d7d38.
-The unapproved provider-only stage contains the byte-identical producer,
-both linked DLLs and receipt SHA
-910e3d23524d3ca7938b06b3d32780114e2975cf7c3410774735fbd766eea008.
-The simultaneous verifications contended for host resources; they do
-not establish the standalone 600 s consumer timing.
-
-Reopened the checked environment and emitted the exact private native
-build-proof value as its own 35693-byte file, SHA
-5618cca298c6472e5e5bab539ca27c23bce9282eb5e17b5866858f5a34bfbd4d.
-Launched the genuine bootstrapping Retrieval/Inference Cargo compile-only
-and checked private CUDA/cuDNN companion copy in parallel. Both must
-settle before image preservation. The existing 600 s limit remains.
-
-Bootstrap Cargo passed at 14:06:59Z with the actual cu15 static link,
---release (incremental environment unset), target D:\code\Github\airk\target,
-four jobs and recorded --timings. Its command was cargo test
--p airk-retrieval -p airk-inference --lib --all-features --locked --offline
---no-run --message-format=json --timings. Runner 64.532 s, outer 65.780 s,
-Cargo receipt 6869d40f9af529fc2e896d5e06367117a973a7840a9275d026b7eed8f1e12d03,
-log e5bfc6b266c8f671f5fc2ad0ab7b4b1d6b3af4351933c8902245fed1069ff25e,
-outer b8104ae52c91b296ef12021f1935a14526f58a2893236076f6df125749d99c4b.
-Native source group ce5ea0a08c9a220228c743f4364e3899ab4a6c6ef43dd6a47c0d1c14f0b8b877.
-Independent Cargo JSON checks observed one exact ort-sys static link
-under cu15/gpu-aggregate and both expected collector exports in each
-of the actual Retrieval and Inference PE test images. No test executed.
-
-Private companion copy audited all 11 DLLs, report SHA
-f61958388a8c1695102a48b63252278fade312ee302cfaedfca2307c289bb6e7.
-The 15-leaf runtime census is
-8ed5f2899ccf29a1d3b3d56755b2d1ab616692f1bb294d186ffb4861c7c75700,
-custody file SHA 8280f9a102fd1f3cce8dce55ffdd81183f347fba40f73302a856bf496ff0fa52.
-The first census preflight stopped before mutation because the graph
-owner map uses the role key preserver. It passed with the correct key
-and unchanged input pins. No manifest leaves exist before preservation.
-
-On 2304 deterministic evenly sampled paths from the actual 37343
-build output paths, the exact, unmodified producer output_guard audited
-every path. Eight workers at batch sizes 48, 64 and 96 took 40.663,
-40.692 and 66.681 s respectively. The 96-path batch used its existing
-timeout split. Running two disjoint interleaved path groups each with
-eight guarded workers took 31.546 s at batch 32 and 27.264 s at batch 48.
-All same-human, path, ancestor, access policy and token checks still ran
-under the original 10 s per batch. No producer byte was changed.
-
-Implemented the two-group replay only in read-only fresh_verify.py.
-Reviewed the authenticated private module, restoration on refusal,
-whole-roster coverage, shared deadline and the unchanged build and
-held graph paths. The 93 fresh and 48 image Python checks passed,
-receipt 8fb14c348da47489160666a8d3ef04f131c3e5dbdd4d4cfaaded471030468569.
-New verifier SHA
-59864b9f5e8c7153b4155500f0f2e8649458485b12bd349f9b9f4fb42f9189be,
-revised exact 19-source roster SHA
-e16b0e2ef30cace3434b56d92da22a2f757ff23df41659a65e296ca845c44bf9.
-Dispatched actual --fresh-assembly preservation against the genuine
-bootstrap images, reviewed R2 source roster and original 600 s limit.
-Require its complete output before issuing native Assembly request.
-
-Independent read-only review reproduced the workspace boundary failure
-on clean Core, Ingest, MCP, checker and baseline inputs. It is required
-by CONTRIBUTING and CI quick, so it blocks final Windows qualification.
-The focused CUDA diagnostic can proceed. Exact closing edges include
-Core service to agent_manual/service_http and combined_context/combined_reads,
-plus bidirectional service edges with native_context_action and native_focus;
-Ingest control_snapshot and control_capture call across the same pair;
-MCP read_attempt returns into combined with local/execution and help paths,
-and unified/remote paths. Keep the reviewed baseline and correct these
-edges separately before final integration.
-
-Actual Compact availability preflight rehashed the original resource-run
-input, CPU profile, source manifest, exact numeric fixture and seven
-profile assets under the verified human. The external weights are
-6882271232 bytes, SHA
-7300a9202a4696f023799985131f6c4599ef9caaaa9b0d5b336f1c229574fbb4.
-The unqualified source sets remain exact and separate from actual
-CUDA profile generation. A focused refusal confined to the second
-audit group now exercises fail-closed joining. All 9 verifier controls
-passed again after that test-only refinement.
-
-Actual bootstrap image preservation completed in 574.968 s under 600 s,
-outer SHA 14b427b7da21c8a5fb1b2dd2ff1efc9b32d71f4f659c9262aa7b72e2da944830.
-Image packet SHA 93cbbe085923189f6a4a7e647e543b96c2c1e4c1d612844cbafe75f80ef8ee8b,
-Inference image SHA 3f3e5dbc0c979f19890af02a5406a1ac9e9777f557d97ed0788089b06462a4a8.
-Local DCO af3db748 records the verified replay scheduling change.
-
-The first actual owned assembly-request preflight refused before native
-launch. Outer SHA 8942cafd5a79aa85e03e71827be001b391fed842a10c3d2dc66d32f246282e3d.
-Windows Python 3.13.7 gave different ctime fields for the same file via
-path stat and handle fstat on D and C. Device, inode, size, mtime and the
-handle-to-handle tuples were stable. Corrected the check to hold the first
-handle while verifying and reopening the path, compare comparable tuples
-and retain the original deadline. Both new controls and the three actual
-file observations passed. Ten focused controls ran, nine passed and one
-host-shape case skipped. Repository check still passed 9776 files.
-Local DCO 2bfc1f8f records the corrected metadata owner.
-Actual assembly-request-r2 exited 0 in 21.282 s, outer SHA
-9519963254e2891faf29d038d9fabb69bc2c9b50698369f4d6a28d80cba7f3eb.
-
-Actual assembly-r2 refused: native selector exit 101, 13.695 s retained
-phase, same suspended user/default owner, one process, natural empty
-Job, no timeout/force. Outer SHA
-c414b91445949cb03d0f77ebab3b9ac86028e8970bf4c0dd8d3894ead5ad9480,
-execution SHA d16e943e9b7ca85cf22b5f5c476a9b7d179b2c17846b736cd55f9163f967d488,
-native log SHA 2e4597cba2ee6b956aa55a2903b28db2ec2cfadc6171de0a6d6ff365c1102fe4.
-The error GPU payload/system owner mismatch is consistent with
-ProjectionSource::hold falling back to the OS branch after its
-private ACL check refuses the original D recipe parent. ACL observations
-show that parent, the source owner files and CMake/Ninja grants include
-foreign 0x1301bf Modify on the original D paths. Staged runtime and C
-receipts remain same-human protected. No ACL changes were made.
-
-The maintained current route does not permit protected aliases for
-fresh required Source.authenticate inputs, and the metadata dispatcher
-refuses compatibility mappings. Revising an existing original logical
-pathname would change the recipe and invalidate the current linked
-lineage. Reuse requires the user-managed Windows UI access repair and a
-fresh read-only reobservation of unchanged bytes and narrowed policy.
-A fresh build from protected original paths is the alternative. User
-choice is pending. While blocked, address independent required workspace
-boundary corrections and review protected rebuild feasibility. No CUDA
-manifest or model pass follows from current receipts.
-
-Independent boundary correction 86c82ef2 moves the unchanged strict
-control qualification into its Ingest capture owner. Scoped Windows
-all-target/all-feature strict Clippy passed, receipt
-1e6e08923f9105c889d4cbb652ddba6793db37a05eafb7c55c2c537dad0c9a58.
-Corrected the launcher line delimiter before Nextest. The unchanged
-source selected 14 tests and skipped 298; all 14 passed. Receipt
-27aa7db2c11087b0b827c6c2567d77afdf87fd36020ffdffb261caf7e379db12.
-Repository checks passed 9776 files. The unchanged baseline now reports
-only Core and MCP cycles before the following MCP work.
-
-After giving the user a choice of UI access repair or a protected build
-and continuing independent work, proceeded with the separate protected
-route to avoid waiting on repository ACL edits. Local Git clone to the
-same-human C anchor cr16 pins exact 86c82ef2 and audited 10614 entries,
-SHA 6a1db6774877ac70958034c606379f393167ea70376d5e10a28d58c1b6051bf9.
-The 18 exact additively copied archives, Ninja and acquisition note
-are retained in ci16, receipt
-129405b3caa0778e9af766b976975400685d20bd6320311e8ed29f834a0edda8.
-The maintained CMake tool owner independently re-extracted and verified
-all 8146 distribution entries from the exact publisher ZIP and rehashed
-the pinned unchanged cmake.exe. Tool custody receipt
-1a658894e23203da79c930bddfbd6d11284568693286e617e0336397fc706e43.
-
-The new sealed recipe is a protected ci16 direct child, SHA
-532db27f7ef4b7f211e52c02f84abe46f8db6890aa8ac469bb285b81a8e2cfbc.
-The checkout and tool paths point to protected originals with the same hashes.
-No direct D file pins remain (2346 exact rows, 1904 native inputs).
-Checked actual native consumed tools and source parents for owner and
-foreign write grants. The cloned maintained owners keep their exact
-source bytes. All 324 original observed system headers and the 8-worker
-configuration are retained. Actual protected configure driver PID61336
-started 14:56:46.5245780Z. Its separate original 10800 s cutoff is
-approximately 17:56:46Z, bounded by the same campaign cutoff. Continue
-to require actual configure, compile, and archive settlement. The
-original cu15 passed artifacts, failed native custody receipts and the
-user-owned ACL path remain available without adoption/ACL changes.
-
-Independent MCP correction ce726343 shares the actual native catalog and
-existing public/combined schema decorators with Answer admission. Removed
-read_attempt's return edge to combined. The delegated agent supplied a
-read-only implementation review after its mutation was refused by automatic
-approval review; the verified primary integrated the scoped tracked change.
-The initial strict Clippy caught the local cache invariant test using the
-factory's old module path. Changed the test to keep using the live uncached
-factory, then passed Clippy receipt
-6613a6465de1f9a74445b182d3f4886a043f3bbeeb994002e9612fde4ebfb56a.
-Windows CI Nextest selected 9 and skipped 206; all 9 passed, including exact
-catalog/cache invariants, real selected routing and saved-source verification
-through the actual SDK. Receipt
-19db0b9310215bbe43d9efc1b2a6f3d7f5f699239883199223ca0d99959397ac.
-Repository checks passed 9777 public files. The unchanged baseline now flags
-only the Core cluster. The clone remains at the source commit sealed in the
-protected build recipe while the build runs.
-
-Protected cu16 extracted the original source under its new protected root
-and wrote source-files.json at 15:01:54.5101580Z. At 15:03:04Z, audit child
-PID9872 is working for the configure driver. Final source/patch/configure
-and compilation evidence is still pending.
-
-Protected cu16 completed all eight source patches. Actual CMake
-configuration started 15:11:17.2967201Z and settled 15:12:18.0187001Z.
-Raw receipt e51fc2a7c0d5832a602fd813ad7767979b9c1318f0bdbe0ae6ee95041e6ce06d
-records exit 0, 61.041 s, naturally empty Job and no forced termination.
-Full post-configure custody is in progress under its original clock.
-
-The user asked for a script and recurrence explanation. Direct ACL
-observations found an explicit Authenticated Users Modify ACE on D:,
-inherited through D:\code, D:\code\Github, the repository and CUDA
-inputs. The repo root has three other explicit Modify ACEs that also
-flow to descendants. The user's owner SID was already correct.
-Delivered scripts/dev/protect-airk-checkout.ps1, DCO 6237a499.
-Direct preview and -Apply -WhatIf projected exactly four grants from
-0x001301bf to 0x001200a9. The root DACL was unchanged afterward.
-Script SHA 357c97fabf7c89fcc54c75d531ca624f6a6e199df53beade0cefa6fa2cd127fb.
-Actual permission changes remain user-run. Recheck the exact original
-cu15 paths if the user applies the repair. A pass at root alone does
-not cover descendants with independent ACLs.
-
-The live Core source split is under native validation. Whole boundary
-checking now passes against the unchanged baseline. The authoritative
-Answer parity source rosters both include the moved context records
-without altering prior captures. The Focus source hash advances under
-the existing recipe with fresh metadata required for the new source.
 
 ### 18 November 2026 UTC — resume, Core boundary close and cu15 custody
 
@@ -9476,20 +7311,6 @@ log a43308813cb1d51c7a69e143fc9e2590201ed5bdce2f43876e2a69db17ff420c.
 Many 48-path PowerShell batches used the existing timeout split.
 No output image or packet was created. Do not replay unchanged.
 
-Independent native CPU regeneration from the owner-audited actual
-Cargo Retrieval image selected and passed one bounded metadata selector
-(303 filtered), 23.98 s test, 24.928 s receipt runner. Retrieval PE SHA
-95acdc11ab54ab93eb2dea6d0555fec90d4959da3ecaf0f0a75341da94e954fd.
-Outer execution receipt f019a5f7f1842ba084f95339f83790799ff0470e9bc97f513f6e54fe96d99930
-and report 4e6cd07f61095eb4b509634bbcb3d04948cec798724ed24d5bc7193f54cda121.
-The report binds the /3 request, exact native input group and separate
-Focus512, Compact8192 and Large8192 Profiles/CAL with NN_invocations=0.
-No original acquisition resource was rewritten. Compact's current
-compiler matches the original independent exact 17/128/8192 fixture
-and reference producer. Its fresh host input with that original fixture
-attached SHA 18722ef1b3a38777afff5a3ff4ddcb2a396f2730e4e5097a462092e584ce8c27.
-Inference CUDA metadata requires a successful fresh image packet.
-
 The same 1536 deterministically sampled cu15 built paths passed each
 read-only scheduler comparison with the exact producer-owned guard.
 Two groups of eight workers at 24 paths took 24.068 s, two groups of
@@ -9507,22 +7328,6 @@ Rolling comparison on the same 1536-path sample passed all settings.
 took 24.963 s. With 64 logical CPUs, 24 at 24 took 19.974 s,
 32 at 16 took 20.097 s, 24 at 32 took 18.411 s, and 16 at 40 took
 22.343 s. Exact timing receipts
-e8f84aac7fbfdd44a961349a32eebaf8f18d51ba6ccd1d68c3728831ab67e736
-and ae25d31d8da4ae0bf230f90a02e99c9bd0995b0979bb750e7afb840f42a2912f.
-The selected 24-flight, 32-path schedule uses the unchanged checked
-producer guard and same original deadline. The independent review and
-77 passing focused controls include complete path coverage, failure after
-refill and restoration of the authenticated private compiler module.
-Focused receipt e7d99fe25a2454ca88feae6c88e4feeb647e02efb8c7954ca727c6f5319c7c04.
-Repository checks passed 9781 public files and committed whitespace passed.
-Local DCO 1bb98ef2 records the replay change and its maintained timing probe.
-The reviewed 19-source roster changed only fresh_verify.py to
-4dd46151df7ff631ae93bb5c807a9c7c4de7c87579dd845ba64b22ea5e3c706f,
-new roster SHA dd28dc6a37ad6a43b07997d693b75fc413a30c80832ab192c4f0928700978592.
-The verified preserver launched R2 at approximately 16:34:36Z, using the
-original 600-second ceiling and the same held compile and runtime inputs.
-Await exact settled packet and then prepare Compact NN0 from the current CPU
-host input. Sample timings establish the scheduler decision only.
 
 Corrected final-graph image preservation R2 completed exit 0 in
 523.793 s under the original 600 s limit. Outer checked receipt
@@ -9547,19 +7352,6 @@ The optional enclosing wrapper stopped after native settlement on
 its absent empty combined log. The independently verified inner receipt
 and all native output bytes are retained. Later enclosing launchers
 create the checked empty log before dispatch.
-
-Compact FP32 metadata R1 passed exit 0 in 30.539 s outer; checked
-receipt d655c53669964dc1cedf57424d047ab0643133057feaa76810db52c402741ed4.
-Owned execution SHA f6fa447dc1cde18190c2f1c2b8200fcf2822c6c4a7359ea1c12ae0b2af369c7c.
-All six exact owned metadata files passed including the 17/128/8192
-command roster. Compact GPU Profile SHA
-be0619b5db8e5e4c5414c9870e5a1da7533bdecfeac67d20ff4b6f4f7d90dcb8,
-opaque Probe request 279c4687b8ac3ba961847be1e7a0d5273f8f34de717c9f88a8a70dd11be54501.
-Current held graph preparation uses this actual metadata and the
-preserved final-graph image packet under its original 600 s bound.
-Await its audited receipt and prepare the separately reviewed graph
-plan. Actual CUDA registration, optimized graph and model forwards
-remain separate evidence gates.
 
 ### 18 November 2026 UTC — Compact graph failure and user-approved 32 GiB host bounds
 
@@ -9609,20 +7401,6 @@ incremental=1 and Cargo timings, checked outer
 dfe673022036052026e181f1cd66ae57984864f1b355276c0f7e17b533c7e299.
 Focused Nextest and exact relink are sequenced on the same target.
 
-Local DCO b30d123f applies the reviewed 32 GiB Windows Compact graph
-host ceiling and records the user's decision. Scoped Inference Nextest
-selected 2, both passed, 171 skipped, 57.846 s with warm target/ and
-incremental=1. Outer e6082b03f481a745a6c3486729eb01918425d8e4af2a302bd75f21bca534af47.
-Manifest-bound compile-only exact Cargo JSON ran with pinned rustc 1.98.0,
-four jobs, target/, --timings and profile default incremental in 12.586 s.
-Checked outer 664e8f55e88d443f645998751ef29c10fadf3abb63c7aa7e39e3d875fd86df22,
-native source group 2e472ed73d540002ff1719f222991f1373428e24182ba419d46e400efed62986.
-No static CUDA rebuild was required. The protected 19-leaf runtime census
-SHA eb79b31e09f9d6f0e754871d4560b1e976b183885f2c07921ee1a27e0c3f1930.
-New exact image preservation exited 0 in 474.622 s at the same 600 s cap.
-Checked outer 4e6da90c5e31b7e5c54f5397b0f6e881eddd07fe96bf449408cf67074e9e8e0f,
-packet fb486a0351cb11047e7567d28e22661d706e9b6469878e99977cb74161d200d2.
-
 User directed the campaign toward fewer serial handoffs and unnecessary
 long runs. The primary and independent audit identified the minimum
 current sequence. Reuse the identical Retrieval PE's passing CPU assets
@@ -9634,18 +7412,6 @@ both consume that receipt without repeating the build-tree walk. No
 second broad suite or strict scoring attempt is scheduled as a debugging
 substitute. A graph result with any CPU assignment requires a new path
 before the unchanged strict scorer can pass.
-
-The chain passed the native request in 27.535 s, outer
-1280dc1c5186bb050c207c5d2f123374172c6d5b8f13978c3e81a946c7af026e,
-and CUDA metadata in 29.415 s, outer
-6d0be2f2a7e67bb36739a8560bced62d56fd7df3e5b429c5d597ceec80fa54e8.
-The emitted opaque requests bind 34359738368 B host and Job, original
-25769803776 B device and 120000 ms. Held graph preparation is active
-with the exact new adapter pin. Capture actual OS cap readback and final
-graph next. The earlier historical native placement map had 1295 CPU
-and 1491 CUDA nodes across 2786. It establishes the need to inspect typed
-edges and boundedness in the current graph, separate from its historical
-incomplete selected-log gate.
 
 The consolidated 32 GiB chain passed held preparation in 485.126 s,
 plan creation in 21.733 s and graph execution in 67.668 s outer.
@@ -9661,30 +7427,6 @@ elapsed 65.217 s. Actual session creation, full optimized graph observation
 and natural teardown passed. No forward was dispatched. Selected logs
 were incomplete, explicitly disclosed by the distinct graph diagnostic.
 
-The live graph has 1491 CUDA nodes and 1295 CPU nodes. Reopened the
-same native receipt with the maintained dataflow report, without a
-second model dispatch. All 1868 distinct CPU-connected values are fixed
-INT64 or BOOL. There are 454 scalars and 1414 vectors with maximum
-axis length five, no unknown or dynamic CPU value shapes, maximum
-payload 40 B and one-per-value payload sum 34131 B. The 368 distinct
-cross-provider values are also fixed INT64 or BOOL, maximum 40 B,
-payload sum 10368 B; directional counts 226 CPU-to-CUDA and 142
-CUDA-to-CPU. The counts describe graph dataflow, not actual transfer
-traffic, live allocation peaks or inferred CPU fallback performance.
-Typed report SHA e7dee7951f2b4f80044285fe63e7745c41a0ad7ce1065eb1f98aeea4ba8b40cc,
-checked outer 42c26607603c3f43ab30868083794001423622826c6f2b06c3d3cdc30adcb06f.
-The report refuses the earlier failed graph, and fixed/dynamic/unknown
-scalar-vector controls pass. Actual replay took 0.405 s.
-
-Strict CUDA scoring remains blocked by the observed CPU assignments.
-Use the exact graph to scope G2's bounded-hybrid candidate to its
-fixed-size integer/Boolean control path. Validate full final graph
-identity and CPU tensor bounds before an experimental forward, then
-obtain real host allocation/transfer profiling and the original
-17/128/8192 score evidence. The graph inventory alone supplies no
-placement authorization, profiling claim, model qualification or
-1.9 release completion.
-
 Local signed-off placement report milestone 6a62b7d16e89428ba5f9057346bc2c5d4dc773fc.
 
 ### 18 November 2026 UTC — FP32 matrix and checked RDP resume
@@ -9695,19 +7437,6 @@ TYAI account resolution, shell SID, default owner and checked Explorer owner
 matched SID S-1-5-21-3678370870-3858642417-826968105-1002 in session 1.
 Earlier operations halted on the unverified ComputerSystem observation.
 Workspace access resumed after the explicit session and identity checks.
-
-User approved FP32 Context 32/128/1024/8192, retained 17-token evidence,
-and approved the bounded-hybrid experiment. Use retained independent
-128/8192 rows at exact matching inputs and obtain new independent
-32/1024 rows. Preserve graph, model, FP32 math and score acceptance.
-Profile the four rows serially in one loaded session under the original
-deadline and preserve separately the required cold and warm gates.
-If Large has a measured host cap constraint, a separate 48 GiB process
-and Job attempt is authorized. Run one Large process at a time with
-exclusive GPU use and observed Job and reservation settlement.
-The inherited qualification contract otherwise applies, with separate
-FP32 and FP16 evidence. The next work is reference-input preparation and
-the experimental profiler gated on full validated final-graph evidence.
 
 Independent reference input preparation ran with the verified human account.
 Publisher source inventory c75cab156764b9b546bd4018425c6f80261e64feedb431e5cec093283ba59fd3,
@@ -9728,19 +7457,6 @@ equality, and four focused Python custody tests passed without model work.
 The initial Cargo preflight had used the SYSTEM-owned profile directory as
 its boundary and refused before Cargo started. Direct human-owned .cargo
 subtree checks and post-run audits then passed with the same identity.
-
-Native test image 442e1d8d65bff9d1f3abeb7c0f6d28defb08eb8c1117c3007fade443e208bbf3
-executed the new emit_software_v2_additional_context_numeric_template selector
-once for each model, 2.170/2.141 s outer. Checked receipt
-207c80bc1e4b17b0b53cf7e880080e480fd93ba9dc865d72fec684670990dde2.
-Compact blank 32/1024 template e233625bc040c57b1ea191751eeacf64f2018e33c60b699fd7a55a03777ef7db;
-Large template 5843b00ef571d28d112fced2633eefde5dd61785885a86c4b7ca2c29034360b9.
-These native calls had zero neural forwards. Independent Torch generation
-and CUDA arithmetic/profiling remain distinct gates. Current preflight host
-commit headroom is about 42 GiB; historical Large reference peaks were
-50.17 GiB original and 43.68 GiB same artifact. Recheck before a Large
-run and keep experiments exclusive. The 48 GiB native fallback limit is
-separate from the retained 64 GiB Torch reference phase envelope.
 
 The standard native metadata regeneration refused Focus's changed task
 identity at its historical public-source guard. The existing source-only
@@ -9767,62 +7483,10 @@ with the old launcher (including the concurrently attempted Large plan)
 must be re-prepared with the corrected input hash. First corrected Compact
 original plan c160e6bcb91a234bd66f4345b584b120434f2535bb3b471132faaebd20387855.
 
-
-The corrected Compact reference pair completed with the same verified human
-account, one model process per phase, 32 GiB host Job limit, exact 32/1024
-tensors, and two forwards per child. Both Jobs naturally emptied and
-released custody. Original-publisher receipt
-2f89fca0235777905b7548054f5c51dde7bd3c5f132ff211e679dc4185948feb,
-105.835 s, peak host commit 15051579392 B. Same-artifact receipt
-d61eac27ac2113d135475522518e6b6b68f1111bbad4261e5a5a98ae84578d4e,
-146.135 s, peak host commit 17834450944 B. Supplemental producer
-b3849443d0d4d737d5c3f88b323b9eaffbd1045500d97f1487c56be639884bbe,
-fixture c4360d8a759c68c305fba0df7bd04001a6b043d8a2a57b36f0d8ef0f898519b9.
-The owned commands and sealed inputs remain in their execution receipts.
-Compact has exact independent coverage for all four widths. Native CUDA
-score and placement-profile evidence is still open. The next native action
-is to connect the private graph-gated Retrieval scorer to a single owned
-Compact four-width profiling selector using the current 32 GiB graph/Job
-proof and the retained and supplemental reference fixtures. Before that
-build, review the adjacent legacy Focus source-only compatibility pins
-separately and preserve the production strict CUDA gate.
-
-After Compact settlement, host commit headroom was 43.8 GiB and GPU free
-37,992 MiB. The historical Large source phases peaked at 50.17/43.68 GiB,
-so Large neural work remains blocked on measured system headroom. The
-Windows native Large 48 GiB limit remains conditional on observed need and
-headroom, with one Large process at a time.
-
-Local signed milestones 540f15764402d4c00330399ec8bb779211157b3b (real
-Windows audit file-size correction) and
-10364b56dc499dbd61b5c4dcf62ce223f8a7c877 (deferred AMD testing ordered after
-the Datagram Mac weekend). DigitalOcean Linux Instinct is documented for a
-future MIGraphX check. A separate Windows Radeon machine is required for
-Windows provider qualification. No AMD rental or model execution occurred.
-
-Corrected Large plans prepared and ownership-audited without model work.
-Original 258bb41a8e4d2c51092015a68b8ec67562c96fc63b8b9fa918fdce89b1bd8ac1;
-same artifact a9a25470b21616dc4aecdc9628490cf3e0c61f744df19aedc7dc34830fe700e7.
-The plans are in artifacts/v190/final-plan/exec-20261116T052942Z/
-fp32-expanded-reference-preflight-r1. Recheck actual host/GPU headroom and
-run the original and same-artifact phases serially once they safely fit.
-The scoped Nextest target and cache audit settled. Both Compact model
-Jobs and both Large plan-preparation processes have exited.
-
-The user authorized Linux AMD qualification as the build basis for deferred
-Windows Radeon support because a Windows Radeon qualification host is
-unavailable for this work. The final plan records the compatible Windows
-Radeon provider assumption and preserves provider availability, fit,
-precision and qualified CPU fallback checks. Windows Radeon hardware
-behavior will be reported as unverified. Same-human TYAI\tdotn session
-and output ownership checks passed. Repository and whitespace checks
-passed for documentation milestone 839b0bbb325b65b2bc05052cae15c75e96d96950.
-
 On 18 November America/Denver the user explicitly directed continuation
 past the 10:29:42 p.m. 72-hour campaign checkpoint. Original T0, local-only
 scope, per-run limits and qualification gates apply. The active integration
 milestone is the Windows Context Compact FP32 four-width comparison.
-
 
 The private four-width native selector is integrated with its separate
 full-node ORT trace checks, two exact independent reference fixtures and
@@ -9850,76 +7514,6 @@ Complete argv, target, timings and checked output ownership remain in
 the receipts. No Cargo/compiler descendant remained before PE preservation.
 The separately reviewed outer launcher passes 4 focused controls.
 
-Reopened exact CPU component receipts for Windows Compact, CPU4/intra4
-and inter1, matched input digests T128 791067af… and T8192 ca9d34d9….
-Single-run native elapsed measurements are 1.028975 s and 85.361677 s.
-For the separate T8192 twenty-sample resource window, nearest-rank p50
-85.579186 s and p95 86.049136 s, observed load 14.684238 s.
-The CUDA test image still requires actual preservation and the checked
-profiling run before comparison; the eventual warm series is separate.
-
-
-First actual Windows Compact FP32 CUDA attempt completed model scoring at
-32/128/1024 with exact winner parity and maximum raw error 0.000167847.
-Native call durations 0.267975 s, 0.163132 s and 0.204882 s. Session load
-18.570533 s. Exact T128 prior CPU native call 1.028975 s, about 6.31x
-in this one profiled GPU observation. At T8192 the QK MatMul materialized
-FP32 [1,16,8192,8192] (4,294,967,296 B). The Add consumed that tensor
-plus 268,435,456 B mask and failed to allocate its output. Available
-arena bytes 4,278,190,080, 16 MiB short. Arena held 12 GiB plus 16 MiB
-against its 16 GiB internal cap. This was a device arena failure with
-healthy host Job cap readback 32/32 GiB and peak commit 18,006,069,248 B.
-Exit code 101, final active zero and no force. The full run is failed.
-
-R1 preserved inventory d00ffee78bf9063058b70bdc389c45f274b8973f7b38b8957c625c066eb1e911,
-image 9b6016d6bf2284e1600420715cdda4e6d0e6716688213e143b691f0a0c1be378,
-plan 28d58f13470f3c200bc0882b43276be0282e6981077b7a25202b92f913009c77,
-outer ac193b23e826624c8e3943bf7530efd18b061c3651485e68de4efe762d402ba5,
-native e3fd8d525bd0f7abc7eae08b154dd9410c02a6ee6d27d475bce7af3b4814ef4f,
-partial trace b53d7203c1ea105876973e802672b5ca184a5e3f3b86e0a0af9e1f063c309697.
-Outer elapsed 62.299 s. Trace review independently matched all 2,786
-sealed nodes in each completed forward, with 1,491 CUDA and 1,295 CPU.
-Each covered forward had 43,283 CPU input and 20,763 CPU output bytes
-counted per kernel, maximum 40 B, only fixed INT64/BOOL. The T8192 trace
-is partial and neither it nor the earlier rows supplies a four-row pass,
-unprofiled warm p95, physical device peaks, or transfer qualification.
-
-Signed source milestone 25aba9e40fc68c95f4d41f3a80a4790bd2d6913d.
-R2 uses the distinct capacity policy 071891ef57f12067bd386ccb0230f5018eb2a1143109d6aeeb0db731eab50586:
-22 GiB CUDA arena, conservative 16 GiB declared warm increment, 2 GiB
-headroom, existing growth strategy and unchanged 24 GiB envelope.
-The observed resident ~8 GiB arena makes 16 GiB conservative for its
-potential growth from the early forwards. The strict production contract
-and previous measurements retain their own identities.
-
-On 18 November America/Denver the user removed Radeon GPU support and
-qualification from the Arbiter plan. Radeon-only systems use the qualified
-CPU variant for the selected model when it fits. Removed the scheduled AMD
-Linux rental and Windows Radeon assumptions. Current native runtime has
-CUDA and CPU execution paths. NVIDIA CUDA and macOS scope continue.
-Same-human Windows workspace and output checks passed.
-
-Radeon plan removal was signed locally as
-712845082595e2a5109108be9129043683ee6fc7. Repository checks passed
-for 9,795 eligible files.
-
-Corrected R2 22/16/2 GiB private arena policy passed all four exact
-Context Compact FP32 widths. Scope is one profiled model component
-forward per width, on Windows RTX A6000. Original Job 32/32 GiB,
-24 GiB total device plan, 120 s whole-phase. Native-call times in
-seconds: 0.261361 at 32, 0.173289 at 128, 0.206610 at 1024 and
-3.366335 at 8192. Native cold load interval 17.235542 s. Compared
-to retained identical-input CPU native calls, T128 1.028975 s gives
-5.938x and T8192 85.361677 s gives 25.357x. Full independent scores
-and argmax pass, maximum raw error 0.000167847. Each trace window
-contains all 2,786 exact node assignments (1,491 CUDA and 1,295 CPU).
-CPU inputs 43,283 B and outputs 20,763 B counted per kernel per
-forward, maximum individual tensor 40 B. Observed CUDA arena held
-peak 17,180,917,760 B and kernel sampled in-use peak 16,075,364,096 B.
-Physical device total peak and transfer bytes remain unavailable.
-Host Job peak commit 19,103,977,472 B and native peak RSS 15,465,467,904 B.
-Actual natural exit 0, empty Job, native session and host charge released.
-
 Pinned Rust 1.98.0 on warm Windows target: scoped R2 Clippy passed 21.066 s,
 Nextest 2/2 passed, 176 filtered, 28.913 s, incremental=1. Exact Cargo JSON
 image build passed 14.178 s with incremental environment unset. Group
@@ -9938,264 +7532,7 @@ cold load, warmup and 20 real 8192 samples with an independent workload
 receipt and the original 120 s per-operation deadline. Composed Answer
 and production device admission remain open.
 
-On 18 November America/Denver the user approved Windows Radeon as a separate
-optional DirectML experiment and a service-wide GPU-use switch across all
-backends. The switch takes precedence over device and precision preferences.
-GPU-off and eligible Radeon failures select the qualified fitting CPU variant
-of the same model. The original request deadline, no replay of unsettled GPU
-work, and owned release conditions apply. A6000 results motivate this decision.
-Radeon qualification and performance remain unverified. No rental added.
-
-The GPU opt-out and experimental Radeon plan is signed local commit
-1ab44b79a0b9f0b89c2f08fdb42e4c0dd12b64f7. The repository check passed 9,800
-public files and scoped whitespace passed. This checkpoint is documentation.
-
-### 18 November America/Denver — Compact FP32 CUDA Resource20 passed
-
-Exact unprofiled same-session Windows A6000 Resource20 passed with one
-18.094818 s cold Load, one 3.648832 s warmup and all 20 measured 8192/N8
-forwards inside their original 120 s operation limits. Each result passed
-both independent numerical references with the R2 graph gate and 24 GiB
-device budget. Identical input digest
-ca9d34d962e308e6e53af8e14101058e8f02fbb4151bcc65eda2ad88be3de1f0:
-CUDA nearest-rank p50 3.199406 s, p95 3.245899 s, max 3.252337 s;
-Windows CPU4 nearest-rank p50 85.579186 s, p95 86.049136 s, max
-86.297421 s from the unchanged CPU receipt. The measured native component
-p95 ratio is 26.510x. No complete Answer, other adapter, physical VRAM
-peak, or product activation follows from this result.
-
-Whole owned run 134.281 s. The 44 QPC events authenticated all 22
-operations, empty Job and natural exit 0 without forced cleanup. Native
-session, control and host reservation released; peak host Job commit
-18,909,720,576 B and process RSS 15,466,065,920 B under 32/32 GiB caps.
-Plan fa42ae8ba4a3acd240e1cd8489cf348b130846e55e2407bfa7ed63888d07bb1f,
-native test image ed60a1b5e15e63b56d10f0d05a7053dcf5eef82092e4daec6cf19a3c79a43c16,
-execution receipt 941f1fc208d0379320801eecf0b6f55427c9d5b5cab37d0734e7de5852258b81,
-native result 2e15ef058badb0a75632fb172423c6426815730e0e5701fa2981f12c56928f52,
-journal 9a1ed6e475e424ed8e37192c79a203868beef3e1e57b5c8ea197fa59def49c7a.
-Exact command in that execution receipt under the checked human local
-fresh-cu15-compact-resource20-owned-r1 directory. Before launch the
-Resource20 prepare rejected a stale launcher hash. Corrected the source
-pin and the expected distinct unprofiled policy, reused held image
-inventory cd2985b5212a353dff66a64f8489f1f11f333b35b22763d4a941a3412b04f155,
-and prepared the joined plan without repeating the image refresh.
-
-Pinned Rust 1.98.0 warm Windows target, group
-75fb6f967824f51cc3fc0c974c74b400f6bc9cac196364d2db676a9a86b6ab47.
-Scoped Clippy 21.616 s, Nextest 12/12 (474 filtered) 37.128 s and
-manifest-bound build 36.525 s. Exact commands, target, incremental mode
-and timing are in the fp32-compact-resource20-{clippy,nextest,build}-r1
-receipts. Three focused Python controls, both CLI smoke checks, repository,
-format and scoped whitespace checks passed. Verification and writes used
-the same TYAI\tdotn account and default owner. Signed local source commit
-3087a9058d27bfdd7814b3b849ba3955e5eabff2.
-
-The user then authorized expanding CUDA coverage to GeForce RTX 40 and
-50 families. Current A6000 receipts retain their exact SM86 scientific
-identity. The workstation exposes only the RTX A6000 (SM86, 597.06,
-49,140 MiB). WSL2 uses this same physical GPU. The new build and native
-compatibility policy need separate SM89 and SM120 evidence before those
-architectures can be claimed as qualified. The paired real-pipe Answer
-comparison remains open independently.
-
-
-
-### 18 November America/Denver — Windows CUDA expansion and Admin compatibility
-
-Added signed local source commit d0e817dbf6ba6504093d4d8675835bce55af58eb.
-Windows CUDA candidate targets SM86, SM89 and SM120. Keep one exact class
-per qualified product profile, preserve the original scientific SM86 policy,
-and require signed manifest requirements that match the authenticated build
-architecture list. Rank only adapters matching the selected model and
-precision profiles. Prefer physical fit, then capacity and ordinal. Actual
-available memory, load, placement, numerical comparison, synchronization
-and settlement retain their original checks. No RTX 40/50 release evidence
-was inferred from the A6000. The separate original provider code inventory
-showed 289 SM86 code objects and no PTX.
-
-The user named the RTX PRO 6000 Blackwell and requested compatible hardware
-visible where Admin enables Arbiter. Signed plan commit
-d897f10ea0c9c87b23af321cb8cbfb71d847143e names the RTX PRO 6000 Blackwell
-editions in SM120 and calls out RTX 4090, RTX 5090 and the Workstation
-Edition for representative testing as available. Admin lists the installed
-build's CUDA families and its experimental Radeon families beside the same
-Arbiter and GPU controls. The view shows actual adapter, model/precision
-fit, Radeon opt-in status and fallback reasons from canonical metadata.
-Repository check passed 9,806 public files and scoped whitespace passed.
-This commit is plan content.
-
-Rust 1.98.0, Windows warm target, incremental=1, source group
-c0d9b931be6620ec71e33a129408553ea88503f738d4562b5d6074552ac95ab8.
-All-feature Retrieval/Inference/Service library and test Clippy passed
-62.256 s (receipt rtx-cuda-product-clippy-r2,
-57f47e9564ac96f9e73b52d7bca3d38e0fcd7abc611e2a220459a8c42fb760f7).
-The first Clippy batch had the wrong bundled-model directory. The first
-Nextest batch selected rustc 1.98.1 for some children despite the Cargo
-path. Pinned Rust child tools to 1.98.0, isolated exactly the two SQLite
-outputs and matching fingerprints from that failed run, and reused the
-warm target. Nextest r3 passed 17/17 with 788 filtered in 100.499 s
-(receipt bfbf0d7d7432f17e284a56017475f460cd3fb807c7397a2e429a366950faab03).
-The wrapper's empty output category was recounted with the checked batch
-audit, which verified the receipt and 3,882 generated target entries.
-Formatting, repository checks, five candidate driver controls and two
-archive adapter controls passed. No candidate native runtime result follows.
-
-The live independent cu17 configure started 13:26:20 local under the
-verified TYAI\tdotn account and default owner. Exact source
-865f88d629127f8931b3763e68096c0908c01f1eaaac3acfdc6abc2dbc4288bb and
-recipe a0638c1bde27b324d96ddebafe3171adc5936999b9b0bd626018c3eec558d497.
-Build root is the checked local-campaign child cu17. Original 10,800 s
-build wall allowance and eight reviewed slots. Actual CMake ran 13:41:24
-through 13:42:15, exit 0, command stage receipt
-da9ef8662d96310e4b33b76f99085b186e7fe526401006301a2b247873161b87.
-Independent checked read of actual cache/Ninja verifies 198 general SASS
-edges for SM86, SM89 and SM120a, 41 Windows LLM edges with SM120 PTX,
-and explicit specialized Flash and TMA targets. Configure output audit
-is pending at this checkpoint. Next executable action after its accepted
-fresh-configure.json is the original-window architecture compile, then the
-same-build code inventory and private archive using the documented commands.
-Actual RTX 40/50 cards and public runtime provenance remain required for
-their release qualification. The A6000 paired Answer measurement is open.
-
-
-Private architecture archive handoff signed locally in
-8e06988f8c1608b3aa4e5e0790743dc4faa8c914; owner SHA
-f86ef0ccf8df201f5e63da1de7bce0c2406b7bc9c9ea9323446d8c6c67d8d27b.
-Independent two-control run, CLI smoke and repository checks passed.
-It uses the same original tool, code-inventory, COFF, Job and clock
-evidence checks. No archive execution has occurred. After the user said
-to proceed, queued the candidate compiler to wait for the exact cu17
-owner, verify fresh-configure.json and its recorded three-architecture
-graph, and then start the compile. Missing or failed custody aborts this
-handoff. The original build clock still applies.
-
-cu17 configure settled exit 0 with authenticated fresh-configure.json
-ff74214cb702747e124b8950ea179de5f0ec701f41e1d830d3fcf9c6f4fecbe1
-after 1,609.837 s. The checked architecture owner launched the compile
-at 13:53:14 local, PID 31996, with 71.0 GiB free physical and 42.2 GiB
-free virtual memory. The code census runs in that same original window
-after the compiler. The private archive command is queued behind exact
-compile process settlement and the required real and virtual code pins.
-No new model qualification has run.
-
-cu17 original compile did not pass. The core session archive appeared
-at 14:07:17 (92,211,892 B), but the nested PowerShell Start-Process
-tree waiter remained alive after actual Ninja leader 32780 disappeared
-and produced no tree-result receipt. Same-user parent/PID/command/clock
-checks identified Python 31996 and wrapper 63520. Stopped only that exact
-stalled wrapper. The actual outer owner then observed exit 4294967295,
-scoped forced Job cleanup, 0 final active members and complete settlement,
-without a timeout, after 935.114 s. Original nonpass receipt
-fd3e8159527f8f0dcefd1531a4f10dc42465b68d7c112beece43aeac62055974
-is preserved. No original archive stage launched. A distinct direct-Job
-warm continuation is being prepared. It will retain original evidence,
-reverify the existing build, observe new actual Ninja/Job exits, and keep
-the original configure cutoff of 16:26:20 local.
-
-The independent private paired Answer source checkpoint is signed local
-b0d9312ab89096efb9e686ee25e37c20392082a0. It binds the same lease, source,
-graph and original deadlines in the ordinary service and scoring path,
-with a separate Windows CUDA ignored fixture. Resource20 and the
-historical A6000 images and receipts retain their original bytes. Scoped
-all-feature Retrieval/Inference/Service Clippy passed 42.881 s and Nextest
-9/9 with 798 filtered in 74.235 s, pinned Rust 1.98.0, target/ incremental 1,
-group e83f539f66c4bd14e04e360be7ffe3b3ad676deef264f65dd294a522014e3fca.
-Exact commands and output custody in fp32-paired-answer-{clippy,nextest}-r1,
-receipts c3b9f87e5fbade67656da1b18598585140c8879c09a62f2c39f0082683195e6e
-and 571b7b17b46052f6375d26545b355d617a62233e95b82e7df6036a621bc5d6e4.
-Repository 9,808 files, scoped whitespace and formatting passed. No paired
-timing launched. Remaining requirements include paired immutable fixtures
-and manifest-bound service images, original process custody and the real
-Answer pipe comparison with observed matching compiled inputs.
-
-The direct CUDA warm continuation was launched at 14:25:20 local, same
-user and original 16:26:20 cutoff. Signed implementation checkpoint
-313e2773fa06a3e3cca0d4e9254cfa618a210163, source
-e0c30c6b0b3371c9aa03a9e6f32a0cc751d7a31de0b9a69313b59ed07843bd0c.
-Agent controls 4/4 include exact original failure replay and a real
-suspended direct child with natural exit and empty Job. Independent pure
-controls 2/2, 2 opt-in controls skipped during the live build. Repository
-9,811 files and scoped whitespace passed. The checked cu17 warm output
-parent is warm-continuation-r1. Continue with actual Ninja exit and code
-inventory; packaging needs the distinct direct-warm archive reader.
-
-The A6000-manifest-bound Windows service test image link completed
-97.764 s, pinned Rust 1.98.0, target/, incremental=1, source group
-e83f539f66c4bd14e04e360be7ffe3b3ad676deef264f65dd294a522014e3fca.
-Build receipt bebbe1f94c19096cf1dcf08bc5141e4af00d297f07d9d5694350b2841ab45fc2.
-Placed fresh-cu15-paired-answer-service.exe in the verified cu15 provider
-stage, 352457216 bytes and image SHA
-9bf0e3a76407de93692acd32f8e17a921a8b43f22ab6f9ee1abbea784a26bd71.
-Actual test image --list confirmed both exact ignored CPU and CUDA selectors.
-No service/model timing dispatched. The held CPU and GPU profiles share
-exact compiler, ONNX graph/external weights, tokenizer and reference
-fixture. CPU calibration/2 has one READ rule and GPU calibration/2 has
-all four classes unavailable. A credible end-to-end comparison first
-needs a same-rule private timing pair and matching observed compiler
-input/dispatch sequences. The existing component comparison remains valid.
-
-Direct warm Ninja session check ran at 14:36:32 local and reported no
-work to do. The owner accepted direct natural settlement before launching
-warm-provider at 14:36:34. Actual Ninja work observed 252/1276 at 14:37:48.
-The archive reader is signed local
-04ee94320cf8cebcd8427067dc97e2d763d4f48c, exact source
-e65305bed47697df024797e6980bbdcc812b2c8d8710cedb810138b50b228d4d.
-Two focused controls, CLI smoke, repository 9,814 files and scoped
-whitespace passed. Its checked queue authenticates the same live warm
-owner and only dispatches on a successful four-stage warm receipt and
-actual three-architecture GPU code census within the original deadline.
-No archive, new device runtime, or production package has been observed.
-
 ### 2026-11-18 22:23Z — Matched Answer inputs and native startup diagnosis
-
-Local DCO b79e66cc9a2b36c37ec435e2b7c3e8cc4770fdac retains the private
-Compact CPU comparator. Windows Clippy passed 52.258 s. The pinned
-airk-service all-feature no-run link passed 72.745 s with Rust 1.98.0,
-target/, incremental 1, two jobs and timings. Native group
-a6606867cbc24a5da42faa61ce8cb2484692fbfcb5582d2265a3f24aba25043b.
-Exact Rust selectors passed 1/1 each with 319 filtered. The first refuses
-tampered CAL bytes. The second emitted original GPU raw CAL
-1bea81bb43fd84db6d920ca8d6b45516540421b2ec3e8cdc710a4ed30342e3da
-and private CPU profile
-13085b0cbb6ed15bb4d6fb0318aad59b60e9c0d9c9ddb3e19f5b9f14be52f620.
-The shared software-v2 corpus uses the exact Answer input
-76400d7ffa5fcaa52e5007af8c732af7a00fd8a59c8ae96637666b496684d23f
-and an independent immutable corpus census
-7c0a69a80cbc450bb48b8b573e84afeb6f1fe10c93cf687b08994fe75ed42736.
-
-CPU setup-only R1 and diagnostic R2 both stopped before Ready at native
-evaluation catalog admission. The corrected diagnostic fixture preserves
-the actual owned service error, selected model compiler/task source
-policy is stale or inconsistent. Earlier held Focus/Large input was
-stale. Owned R1/R2 receipts
-a6d468293aaf7ceb91b690449dd59e46acaaca8691e60b3315c7c3c9cd5f0fa
-and 25ae916ca61135539e2abc11dbf428843c0da24fc42387572a4ead3e908f0a3b.
-Both Jobs had the verified 32 GiB process and aggregate limits and
-settled naturally. No index, Compact scoring or request timing ran.
-Diagnostic Clippy and test link passed 11.961 and 16.839 s on native
-group 72f81833756fa20d7da1eea580d70e4a3f0379b3dda3c00ec166dc50dafa0492,
-pinned Rust 1.98.0, target/, incremental 1, two jobs and timings.
-Staged same retained A6000 provider family, service PE
-f3a317c196196340d45dea90cfd9b743b32e299028651f1b75fc38a5174168fd.
-
-Staged 16 exact assets, 17,234,810,430 B, for current native-emitted
-Focus and Large observation slots. Checked copy receipt
-a597dfc7141ddf3f932e65622fdeeeef228b6c76b8eed1a2eb2c3bda3ff0d77d.
-Both remain inactive in this scenario. Current CPU and CUDA launch plans
-e85a33d6322a2a38814bbb282afd339f23ae3461b43be8a9461bcc2f7b68a608
-and c9243f9256d39b3a17ddcac93c6bfc4165ddb891b0bc910c094acef3455f8698.
-A verified copy of the retained CLI retains its original SHA
-8aef48b0574e0876de80f43ff11b802809ba91c7e89bec3da39ccd0cb4810922.
-R3 is an owned setup-only attempt with this roster and offline pinned
-MiniLM. The standard source-sealed outer Job launcher remains exact.
-The private worker applies equal 32 GiB process and aggregate limits in
-a nested Job before creating the fixture process. Await actual setup,
-index/search and shutdown or collect the exact refusal. The measured
-pair remains pending an idle host and matching real dispatches.
-
-At 15:23 local the direct cu17 build was at 1063/1276, compiling Flash
-Attention CUDA split kernels. The original 16:26:20 build cutoff and
-successful-evidence-only archive handoff remain in force.
 
 The refreshed roster reached real native Ready in CPU setup R3, followed
 by authentic fenced shutdown and ServiceLease reacquisition. The runner
@@ -10224,265 +7561,13 @@ Local DCO 60d40ff7118d4c1ae4d4e8efdcd1abf7a8b0a332 preserves actual
 private startup errors from the joined service task. Actual scoped
 Clippy/link, Rust formatting and same-human outputs were checked.
 
-CPU setup-only R5 passed native fixture 1/1, 319 filtered, 81.39 s
-test and 82.061 s outer. Actual offline MiniLM and index published
-eight sources. Default served hybrid returned eight hits from semantic
-Ready generation 5. The native exact Compact enrollment draft was made
-without loading or scoring Compact. Setup receipt
-243d2dd8f50614bc553cf24f36e13824086a14be3961d73184f9e89e5ba94a3d,
-outer Job bdd2f19bf85d0d245f3a6f7b358fd52c94afb363cd8024a90033a64be5774081.
-Verified nested 32/32 GiB caps, 142950400 B peak Job commit, natural
-service shutdown, empty outer Job and no forced cleanup. Exact
-benchmark launch plans both passed read-only input preparation. Next
-actual action is sequential CPU and A6000 Answer measurement when CUDA
-compiler and archive load finish. Match actual ordered input digests,
-tokens, native outcomes and settled charges before comparing runtimes.
-
-### 2026-11-18 22:47Z — Exact private CUDA source setup passed
-
-Runner DCO 355a5e188cdf32845efed47cf3dbb8b179dea40e, SHA
-9625bb14ca85eaf5057b3b272d92eb99589fa13e47ea1eeef56d35b0fcb09496.
-CUDA setup-only R1 confirmed the protected legacy assets/3 store
-correctly refused a device profile. Natural Job settlement at 49.083 s,
-nonpass ce7fef682a02c55626ae0b8c9aab90bbaa9d654d88629099183814f9a21d61f0.
-Private R2 instead verifies all declared assets from protected held
-read-only descriptors and makes those descriptors available to the exact
-graph-bound Context activation. Normal config/scope, scorer, lease, cap
-and graph checks remain. Verified that this CUDA manifest has no assets/3
-or assets/4 directory. CPU source custody remains ordinary assets/3.
-
-All-feature service Clippy 16.956 s and native libtest image link
-29.861 s passed, Rust 1.98.0, target/ incremental 1, two jobs with
-timings. Native group c8cf44d4f4bd85354904984322455fd72a330e90bf54a5f950adc7266203df43.
-Focused native lifecycle tests 12/12, 308 filtered, 0.07 s. Repository
-9,815 and scoped whitespace and Rust formatting checks passed. Exact
-staged same A6000 provider image service PE
-c5bc26a93ec622b999082ba05a2637e2bc33d05b9686b0e93af585b92fdb35ab.
-CPU and CUDA exact-source plan SHA
-057f18a360f848db7edb9d7edd3b6321562d824ea895c48acbe6b6b102680442
-and 0c775adce3d6200d38bc8ffca5d1c0dfe2fc1ed64975a73f17554df7950a5cc3.
-
-Actual CUDA setup-only R2 passed native 1/1, 319 filtered, 74.96 s
-test and 75.592 s outer. Same offline MiniLM index pipeline and eight
-default-search hits as CPU R5, actual enrollment draft, closure and
-natural Job settlement. Setup SHA
-cae47c8df91b60e00fe7c62f67535e3a8e63740a6ee4ef554052bffbd9b3e7b7,
-ownership a77f79f170603b8f29ab1152966f2e8b107af58f4f966ddfc01487e35d01991f.
-Verified nested 32/32 GiB with 160927744 B peak during setup. The
-setup checks did not activate Compact and establish no runtime timing.
-The independent cu17 provider DLL has been linked and the direct owner
-is checking the output tree before code census. It has yet to produce a
-terminal accepted receipt. Measured CPU and GPU Answer pair is next
-after cu17 and archive processing settle.
-
-The private exact-source milestone is signed local
-e72bf1fd66eb378602532db0f2d91c60da89acaf.
-
-### 2026-11-18 22:54Z — Accepted direct three-class CUDA build
-
-Warm compile owner exited 0 after actual provider Ninja 3825.083 s
-and eight checked post-build audit workers. Accepted result
-42fd21dc95880f59403cb9ed7bc925578410e955b619452082fee9c5a4ea9cca,
-finished 15:53:02 local, within 16:26:20 original cutoff. The
-warm-session 0.217 s, provider, cubin census 0.865 s and PTX
-census 0.480 s all report natural exit 0 and empty Jobs. Actual
-linked CUDA provider is 263110144 B, SHA
-8164349f0751426b06d5312cbef78200dcf57f4fb2f835f5f62434ea3faf35d3.
-Its own code lists 287 SM86, 287 SM89, 247 SM120a and 18 SM90a
-cubin objects plus 41 SM120 PTX objects. Raw cubin and PTX Censuses
-d6b51e69e5ce08a70c52e684aef2c19aafccb61d21d275b5fa9f573dd5c6f5d5
-and 8c8eaa2b6d06d4e3a44d53c3ae227ce21469f44629d9bff163947dbe8e6cd3d4.
-This is actual compiled code inventory. Physical RTX 40/50/PRO 6000
-qualification and public package identity are separate.
-
-The conditional exact warm archive accepted the compile input and
-created recipe
-542b365522588b93440c7778c7fd8569596a1544d1a83c26f611564aea5de1a0.
-Archive replay is active under the original cutoff. The benchmark
-started actual CPU fixture at 15:53:15 after the original C++/CUDA
-compiler and CUDA code census had exited. The two same-image
-measurements are sequential. During their setup the archive path only
-replays provenance. Compare actual command timestamps with any live
-archive work before reporting the latency. Current Large preflight
-observed 73.83 GiB free physical and 45.22 GiB free virtual memory;
-Large reference peaks 50.17/43.68 GiB and 48 GiB native envelope still
-need measured headroom. No Large process was launched.
-
-CPU timed R1 completed actual real Answer at 15:55:36 local, 26.9834253 s
-CLI round trip and 25.667887 s actual inference across ordered 1014,
-1008 and 1003 token inputs. Each finite score actually returned and the
-same raw CAL produced three abstentions before a budget stop. Native
-owning Job passed 141.468 s outer, 15,199,531,008 B peak commit within
-32/32 GiB, clean natural close. Exact measurement and owned hashes
-9c78f32544f1e5b7aa14d56a6b9f2b0af5f0974eca5109bd8c85484e294ddc32
-and 320724f26ca04e978f1780ae27fa5e20934bf65231acb5854317a7680f4dc1e5.
-
-CUDA timed R1 verified the same source/setup then stopped at native
-warm before inference. The rebuilt test image lacked compiled
-AIRK_APPROVED_CUDA_MANIFEST_SHA256 and AIRK_STATIC_CUDA_BUILD_SHA256.
-The runtime gate correctly refused the unapproved binary. Exact
-retained owned nonpass
-602402d866f3e3b83d5676669d834a3df7e812029c16eb713d851b3596c5b921,
-74.573 s, 166,813,696 B peak commit, natural clean shutdown and empty
-Job. CPU R1 cannot supply the same-image pair. Rebuild the exact
-unchanged reviewed source with the previous A6000 manifest
-9433753580c8a370bbea42119aa67ac81306229bcf6876514213f3e2979083b5
-and linked static build
-fd10bcc2115e681c827162362b90f3133abf5714bd58984921f0b7e38df6b890.
-Verify both pins are present in the fresh stage executable before
-starting new timed output. Run CUDA first so a refusal cannot trigger
-a redundant CPU measurement. Both benchmark runs must use that exact
-same bound fixture image.
-
-### 2026-11-18 23:05Z — CUDA archive accepted and A6000 Answer measured
-
-Checked private aggregate accepted as WARM_AGGREGATED_UNQUALIFIED.
-Receipt ac1a2899495fd148afa1e2dbc22c2fc82720b4bd695d52e11706bac86839c8ce,
-900446188 B static onnxruntime.lib
-97d7b5bc71b409c9911322354989ad8956b3345d6bf82c2e91dac5ee482ded64.
-Exact MSVC lib.exe stage lasted 2.138 s, natural exit 0 and empty Job,
-no forced cleanup. Stock COFF object/export/closure checks completed.
-Archive phase 21.358 s, finished 16:04:48 local under the original
-16:26:20 cutoff and its distinct 300 s cap. The physical target cards
-and public distribution identity remain pending for the cu17 candidate.
-
-Manifest-bound unchanged-source Service Clippy and native test link
-passed 39.652 and 51.341 s respectively, Rust 1.98.0, target/,
-incremental 1, two jobs and timings, group
-c8cf44d4f4bd85354904984322455fd72a330e90bf54a5f950adc7266203df43.
-Focused lifecycle 12/12 with 308 filtered (0.09 s). Both exact prior
-A6000 approval pins observed in the newly staged PE
-6db5c84ce78b4ee050ac5053aa0404864f821efbc5e2f8b6b13fffdb9dd7778d.
-Fresh exact CPU and CUDA timed plan hashes
-898f2134862baa90671be369b37cede7093cda54cb0f8766c617ebf62a8aaa53
-and a0bf590acfcb17e32988ba44c75cf76abcad0cdb045d957a886f12e8344e8b3c.
-
-R2 CUDA used the verified A6000 cu15 manifest from 16:02:14 local.
-Actual warm admitted the Context model. The real named-pipe Answer took
-2.3674734 s, including 1.056721 s actual guarded native inference in
-three successful 1014, 1008 and 1003 token dispatches. Original 120 s
-deadline, same raw calibration, three abstentions and budget stop.
-Measurement 9875e3b10728526a9db5348e581ae65feb88521dba09ad1bf4915a6de247cd30,
-owned 3f818d3eb058d05f58a40e81c1af4efdecef4ebeaaea4861ca2c5be7208ed54d.
-Whole run 100.589 s, 18,086,395,904 B peak aggregate commit, verified
-32 GiB limits, native release and clean outer Job exit. Actual Answer
-CLI receipt finished 16:03:54.627 local. The later cu17 archiver ran
-16:04:38 through 16:04:41, outside this timing. R2 CPU launched at
-16:04:13 after A6000 settlement and will time only after its own setup
-and warm. Retain actual CPU result and compare full dispatch signatures.
-
-### 2026-11-18 23:07Z — Matched CPU and A6000 Answer comparison
-
-R2 pair accepted with the same manifest-bound service and CLI images,
-exact shared request and corpus, exact raw all-unavailable calibration,
-same MiniLM pipeline, three successful scores with matching ordered
-input digests and observed token counts 1014, 1008 and 1003. Both
-complete CLI envelopes report three abstentions and a budget stop.
-Measured end-to-end Windows CLI IPC 25.405416 s CPU and 2.3674734 s
-A6000, 10.731x. Total guarded native inference 24.165171 s CPU and
-1.056721 s A6000, 22.868x. Startup, indexing, warmup and shutdown
-are outside the timed call. This was a single matched warm request
-on the exact held private A6000 execution path, with a verified
-120-second budget and the original 32/32 GiB Windows Job limits.
-The accepted cu17 archive is independent. Its lib.exe stage ran
-between the two timed calls, outside both intervals.
-
-Exact merged private receipt
-adfc16d7c410ab5f87a507c29545966c76ad08be00686274227fdbf615c51ae6.
-CPU and CUDA measurement receipts
-d8bd0de007519be5e1216867e4d8ced60694d24a8ec4894f513584b6b75a0f2b
-and 9875e3b10728526a9db5348e581ae65feb88521dba09ad1bf4915a6de247cd30.
-CPU and CUDA outer ownership
-da1ea668be88841563e3719d1018ade5cbd53678e1adf60238c018fad4fbaca4
-and 3f818d3eb058d05f58a40e81c1af4efdecef4ebeaaea4861ca2c5be7208ed54d.
-CPU outer 145.806 s, nested 32/32 GiB and peak 15,199,117,312 B.
-CUDA outer 100.589 s. Both service closures retained lease reacquisition,
-complete native release, natural exit and empty outer Jobs. All final
-fixture and cache outputs passed Windows human ownership review.
-
-After both runs and the archive settled, measured headroom was 74.47
-GiB physical and 45.98 GiB virtual. The 48 GiB native Large envelope
-and the separate Large Torch reference pair remain blocked on safe
-commit headroom. The prepared reference plans are in
-fp32-expanded-reference-preflight-r1. The next executable Large action
-after observed headroom suffices is the serial original-publisher then
-same-artifact phases using those exact reviewed R2 plans. The inventory
-shows RTX A6000 as the only NVIDIA device and no Radeon device. The
-three-class Windows CUDA candidate needs current public provenance
-and RTX 40/50 hardware qualification. The Radeon compatibility
-list, global GPU switch and experimental fallback are recorded in
-the plan. No campaign build or experiment is still running.
-
 ### 2026-11-18 — Large reference preflight after WSL shutdown
 
-The user's WSL shutdown briefly left 95.66 GiB host commit headroom and
-47,010 MiB free on the A6000. Ubuntu-24.04 and docker-desktop restarted
-before dispatch. Host commit headroom was still 90.66 GiB. Both sealed
-reference plans, runner and Windows guard passed read-only verification.
-The A6000 subsequently fell to 14,009 MiB free at 99% utilization.
-Windows dedicated-memory counters attributed 32.24 GiB to a VM worker.
-The original-publisher and same-artifact phases require at least 37 GiB
-free VRAM, exclusive GPU use and their separate 64 GiB host commit
-envelopes. No phase was launched. Resume by rechecking both headroom
-and GPU exclusivity, then run the exact two plans serially.
-
-Further inventory showed vmmemWSL rising to 82.37 GiB private memory,
-with available host commit down to 20.69 GiB. The GPU had 3,966 MiB free
-and the VM worker was attributed 42.11 GiB of dedicated memory. The
-specific guest workload was unverified. Both reference gates were
-blocked. No application or service was stopped by the agent.
-
 ### 2026-11-18 — Docker stopped, Ubuntu keep-alive and Large reference
-
-On user direction, Docker Desktop stopped normally and Ubuntu-24.04
-terminated. All distributions were stopped, host commit headroom reached
-102.01 GiB, and A6000 free memory was 47,254 MiB at the first Large
-reference launch. Docker Desktop stayed stopped. Task Scheduler relaunched
-Ubuntu repeatedly from the exact WSL LLM Server (keep Ubuntu running)
-task. The user authorized temporarily pausing that task only for the
-Large phases, then restoring it. The verified Windows shell has a
-filtered administrator token. Its state change was refused with Access
-is denied. Same-user Windows elevation is pending.
-
-Original-publisher plan 258bb41a8e4d2c51092015a68b8ec67562c96fc63b8b9fa918fdce89b1bd8ac1
-completed two forwards and two rows in 292.920 s under the existing 64 GiB
-host limit. Native worker recorded 49,343,856,640 B free GPU memory
-before loading, peak CUDA reserved 16,754,147,328 B, peak aggregate host
-commit 35,933,614,080 B, one child, natural settlement and empty Job.
-Exact complete execution e1033d6dd993883df7475dcab5821d9b98de7119f311f0083377f27417275ff3.
-The separate Ubuntu service had relaunched during the broader phase.
-Retain the numerical receipt and its exact scope. Same-artifact phase
-failed the renewed headroom preflight before dispatch and has no output.
-Once the task is temporarily paused, recheck headroom and run the same-artifact
-plan under its unchanged limits. Assemble the two complete numeric receipts.
 
 Windows then reported the UAC elevation request canceled. The keep-alive task remains enabled, Ubuntu restarted, and Docker Desktop remained stopped. The second reference requires that exact task paused in an approved elevated same-user session.
 
 ### 2026-11-18 — Large FP32 Windows reference pair accepted
-
-The keep-alive task was verified disabled and Ubuntu/Docker stopped.
-The same-artifact plan a9a25470b21616dc4aecdc9628490cf3e0c61f744df19aedc7dc34830fe700e7
-launched at 16:41:40 America/Denver with 99.08 GiB host commit headroom
-and 47,518 MiB free VRAM. Actual same-artifact receipt
-3b02c6304bbb187e0e2f7e7401accdb47516f4b714b088ace5e63448868d1d07
-passed both 32/1,024 supplemental cases, two forward invocations,
-252.445 s outer, natural one-child settlement and an empty Job,
-39,675,457,536 B peak host commit under the sealed 64 GiB cap.
-Joined with original-publisher execution e1033d6dd993883df7475dcab5821d9b98de7119f311f0083377f27417275ff3.
-Accepted supplemental fixture 020669f0c44a959a0d95798eb3cc52925513e7e549496368017e0827a398aaef,
-producer a5229bafbaf43c4b7775eb72eb795864c579f8bc544faa8fc8dbf43c017a7487,
-assembly ba52ce7cfd834edf858b9230cd9921930d605698630647e1f18f7bd4b4e3032f.
-Both raw reference columns are available for the two new widths, with
-existing exact 128/8,192 evidence retained separately. Native Large
-CUDA graph/placement and score qualification remain open.
-
-After both GPU phases settled, the exact WSL LLM scheduled task was
-reobserved enabled. The automated elevated restore had returned exit 1
-before the subsequent verified enabled observation. Docker Desktop
-remained stopped at the restoration check. These Windows reference
-runs do not establish WSL Linux memory fit. WSL2 validation requires
-an isolated Ubuntu run without the competing LLM server or Docker,
-plus independently observed guest, host and GPU headroom.
 
 ### 2026-11-18 — LLM keep-alive disable request
 
@@ -10497,176 +7582,6 @@ required. Ubuntu and the keep-alive task were still running at verification.
 User completed the interactive administrator disable. Verified the exact keep-alive task Disabled and Ubuntu-24.04 absent from running WSL distributions. Leave the task disabled per the user. Check guest LLM autostart separately when intentionally opening Ubuntu for Linux qualification.
 
 ### 2026-11-18 — Native Windows Large FP32 launch feasibility
-
-Live preflight observed 104.84 GiB available Windows commit and
-47,480 MiB free A6000 VRAM. The WSL LLM task was disabled, all WSL
-distributions were stopped and the Windows build tools were idle.
-Reopened the retained Large input and supplemental references. Native
-source graph identity f8ba5d3ea8a4269739ec5e517e61e4ec1f2f94560ea60014a4f5a9476c32fd94.
-Read-only ONNX census observed six named input tensors, scores as the only
-output, 9,178 standard-domain nodes and 326 external initializers. The
-retained weights file length was 16,089,835,520 B. No CUDA inference ran.
-
-The maintained bounded-hybrid one-session test and final graph preparation
-are sealed to the Compact profile, 32 GiB host/Job and its own 24 GiB
-device policy. The generic Context probe can consume Large selected
-legacy widths, but uses strict GPU placement with a different evidence
-contract. The next executable preparation is a distinct Large graph and
-profile/placement run using the approved 48 GiB Windows host/Job limit
-and an explicitly reviewed device budget, with the exact current
-32/128/1,024/8,192 arrays and original 120-second operation deadline.
-No repeat of the reference experiment or Compact relabeling is required.
-
-
-### 2026-11-18 — Large CUDA metadata preparation
-
-Under TYAI\tdotn (SID ending 1002, effective user and default owner),
-the retained Windows Inference test image bff8c551823676dba074c213b447b7dd62e8356753b8cc435835348841aaf549
-ran emit_cuda_component_probe_request and emit_cuda_fp32_probe_metadata
-with --ignored --exact and --test-threads 1 for each selector. The
-Large source-only input was af9a46022b51994f9b5dbe620433a8868d1ad7b40fd223019167ae2ef90cac8b.
-All seven outputs were verified for human ownership and hashed under
-artifacts/v190/final-plan/exec-20261116T052942Z/large-fp32-native-metadata-only-r1.
-The preparation request is 8e69df4aedb85c556330262051d46c610ab48cec3c2a71aba60039458b6db348.
-The Rust metadata receipt (75cb84e51037a4ffd4a2be4a96616161c9628319790800724dd2e6430c7e5ced)
-records 9,175 us, candidate profile identity
-eb467966e528b3b34f0c95d26bdcb0e3f404267b5dcaa673cc6c56755b85905b,
-model_requests_dispatched=false and qualified=false. The generated request
-has 48 GiB process and aggregate Job caps and the original 120 s deadline.
-Its 44 GiB device envelope (40 GiB cold, 8 GiB warm increment, 4 GiB
-headroom) was selected only for metadata preparation. Actual Large graph
-placement and VRAM fit remain unmeasured. The generated commands are for
-the strict-GPU legacy selector set. The required next gate is full Large
-final-graph and bounded CPU placement evidence for the four live shapes,
-before the one-session native scoring pass.
-
-
-The historical Large fixture c87c4edcdec2ab5e98b41bfc186c3bb7d60791e7b9efd0aea186b731eecc3dd2
-and producer bfe684ec0eb492fd093cac2bfacca0a6f45ad6c42583cba7e3a2bfdfb24e7da3
-each contain matching complete 128 and 8192 rows. Both exact row input
-objects match the current native template. Both independent arrays
-contain eight finite scores each for each width. No reference rerun needed.
-
-Added the separate Large Windows x64 graph-only selector and verified
-the source inverse against the two retained CPU Focus source pins.
-Independent review identified the CPU source admission dependency.
-Focused formatting passed. Warm scoped Clippy stopped on a missing bundled
-MiniLM provision path in 45.605 s (receipt f12172b409a76d5ba59692ad7388885bcfbc19c1263b068e0a846f4ea78417d9, exit 101).
-Recovered the exact previously used provision at
-artifacts/advanced-split/bundled-model-v3. Next run the same focused
-Clippy and selected graph/CPU source regressions with that provision,
-then bind the resulting native image to an owned 48/48 GiB graph run.
-No CUDA session load or forward has run for Large.
-
-
-The warm Rust 1.98.0 Windows target with incremental=1 passed scoped
-Clippy in 21.724 s and Nextest CI in 56.532 s (47 passed, 443 skipped).
-Native group 115f2db19f4dd9b171765148767a2c0f0290b8bcc98c832c9289cd4e4b63a824.
-Exact argument and timing receipts
-3f24b5bd34e2766167ce7b8050ef2d1a479e96bbca9e7833db1b90098a97b328 and
-f28626413f6e434e8f3d795bce2393cb7e6374f5c1a1139b5e185d41e59aaf12.
-The first actual owned run verified 48/48 GiB and the human SID but the
-test binary lacked the compiled CUDA manifest approval, so runtime
-admission refused before model load. It exited 101 naturally, the Job
-emptied, and the native host reservation released. Execution receipt
-d83c7d72bb70b4deea7b3e38cc8857e6af89d03fe8fd76c9ec2863e494e4b8be.
-The corrected build used runtime approval 9433753580c8a370bbea42119aa67ac81306229bcf6876514213f3e2979083b5
-and static core fd10bcc2115e681c827162362b90f3133abf5714bd58984921f0b7e38df6b890.
-Its Cargo receipt is e1ce75149c7ee8eac06a20a791c3f4d12db1459e61756ba3cacad7b0607e7cf5.
-
-The runtime-approved A6000 Large graph-only run passed in 68.761 s
-whole-phase and 60.940 s to the native final report. Owned PID 69716
-settled naturally with exit 0, empty Job and released native host
-reservation. Job peak commit was 36,645,171,200 B and native process
-peak RSS was 34,152,431,616 B. Free VRAM before session creation was
-49,886,003,200 B. Forward count was unobserved because the test dispatched
-zero model requests. Scoped selected-log truncation is disclosed.
-The capture reports exactly 3,570 final root nodes, 1,907 CUDA and 1,663
-CPU, and 2,397 distinct CPU-incident fixed-shape INT64/BOOL tensors
-with maximum 40 B per tensor and 43,819 B total static payload.
-The 472 cross-provider values have 13,312 B total static payload.
-These are shape totals rather than allocator or transfer measurements.
-Use this exact graph to authorize a Large-specific CPU shape bound
-before the single-session four-width scoring pass. Device peak during
-forward and cold/warm qualification remain outstanding.
-
-Exact graph evidence is retained under large-fp32-native-graph-r2.
-Execution receipt 0daf69bf6b3293cbb3d169120022fdd07eeeea13f758975d4ab0f42cbf1c9037,
-native result 1892e5b040d8c51969f1d3361d0929950fa98f0ef4079060e48d00458635488a,
-stdout e75f2d5ea2ce563094c445499fe1b62f18d2ebb1051856b4ef2d5a3229a0939b,
-image e1213f35c2dd9eb2a0d3243c4bee87d73ffaaaf6a127362ac5c40d24ecdb280e.
-The repository check passed for 9,816 public files and the source
-difference was reviewed independently. On user direction the final
-plan now records a Linux actual-Radeon rental as evidence for the
-experimental Windows DirectML route, with Instinct as secondary AMD
-Linux smoke evidence. No instance or cloud job was started.
-
-
-The final graph has one root and zero CPU implicit inputs. The exact
-Compact graph gate permits 34,131 distinct CPU payload bytes. Large's
-observed 43,819 requires a separate model-specific gate while retaining
-the existing 40 B per-value, fixed-shape and same-session identity
-checks. Next executable action is to bind this Large graph, retained
-fixtures and device policy to the four-width profiled scorer. Both
-native graph and Radeon plan changes have local verified DCO commits:
-606772785b2b0ba79a426b4851f17b960f0fcf9f and
-286b88c0bed63362bdf21f150a41f618b24a5c66.
-
-
-### 2026-11-18 — Native Windows Large FP32 four-width CUDA attempt
-
-The verified human Windows process ran one exact Large profiling selector
-with the existing 48 GiB process/Job caps and original 120-second deadline.
-The same live graph and every CPU tensor matched the retained Large graph.
-Both independent references and argmax passed at T32, T128 and T1024.
-Observed native calls were 0.423946 s, 0.125351 s and 0.488675 s, respectively.
-The largest successful raw error was 0.000225067 (at T1024), within 0.001.
-Profiled individual timings include profiler overhead and the earlier small-case
-warmup effect. The Load native call was 36.060830 s. The 8192 forward
-returned a failure in 0.259306 s and had no score array. The accelerator
-provider stopped at the first layer's CUDA attention mask Add, where
-DivMod<int> rejected the stride. The 61.084 s whole attempt had no timeout
-or forced exit. The retained HANDLE observed exit 101 and empty Job.
-Native host charge and control released. Peak host Job commit was
-37,861,646,336 B and native RSS was 34,220,232,704 B. Free VRAM before
-model load was 49,886,003,200 B and 32,693,551,104 B after load.
-Physical peak VRAM has not been measured.
-
-The retained partial ORT trace confirms QK produced [1,32,8192,8192]
-and the attempted Add broadcast against [1,1,8192,8192]. Each FP32 output
-was 8,589,934,592 bytes. Held cu15 binary_elementwise_ops.h narrows all
-output strides to int, including the singleton-batch stride 2^31.
-The device count path already selects size_t above INT_MAX. The source
-has a mathematical rank-three candidate using batch-axis views at the
-36 broadcast Adds and restoring the original shape before Softmax.
-This removes the offending stride while preserving mask, scores and both
-matrix multiplies. Check the optimized graph preserves those views,
-obtain new graph and same-artifact reference evidence, and run the same
-four widths. Keep the G2 authorization for a reviewed alternate FP32
-decomposition. No RAM, time, numerical or placement bound is relaxed.
-If actual runtime shape optimization or allocator pressure blocks the
-narrow variant, evaluate splitting attention heads before the dense block.
-
-Held artifacts under large-fp32-native-scoring-r1:
-execution 42088b002170793e9ee996a9b952990096dd0bc7df93f74864a592c5bb2e8822,
-native result 6380938fd324e9b811c6197676745eb9d1fba49a7c1a6db8a6995abea234eb95,
-journal 7e372019fdbefbfc67d26adb8ce6b636b2091502d988b83637154434d895525f,
-partial trace 7cf7914c4ec88a5a95d5e04ac39fb1867bd0a0a674feba0b342b9d74571e9e07,
-image d7e54d1e294cd389c77c2cc10824283d3b93030d0c1a33ea7585572ae89067ad.
-Launcher a169fb51445a836f8c136ebe26d5602b03b4bd02c75a6d9911b6388ceb292471.
-Warm Windows Rust 1.98.0 target, incremental=1, exact CUDA approval and
-static core as above, native group cae9e0c5fc5bb213f92f950ad03f14822358e8e0ddcaae8c9955a42656ee5e8c.
-Clippy 13.403 s 6bc478ae2a8f58663dbe53744b8cfa70ef084643be3d754648e227f4c4ac587a, Nextest CI 18 passed and 474 skipped in
-24.049 s 0af58054ba9db4fd116b199240020d400be4b6a25bd8d4ddbacc283c8543517d, warm exact image 1.096 s 61dd966ca179013310ad0fdc4d97f44a39d68b0e7d4c72f57bc091e5c409421b.
-All exact commands and timings are retained with their respective receipts.
-The model-neutral refactor changes the source-derived identities of new
-Compact receipts. Earlier Compact evidence keeps its original identity.
-
-
-The four-width scoring harness is in scoped local DCO commit 72727be229acaad6874cb03043d9102cd15bd845.
-The post-attempt launcher change reports the native error directly while
-retaining the actual natural exit and Job evidence. The protected R1
-receipt and trace retain their original identity and failure.
 
 ### 2026-11-18 — Large FP32 batch-view candidate prepared
 
@@ -10695,7 +7610,6 @@ Candidate recipe local DCO 56d3ecb0f275e87f6ca6d2cb5874813ad00f1a55.
 The graph-only preparation took 0.809 s. Repository checks passed for
 9,817 public files. All native model and compiler processes are idle.
 
-
 ### 2026-11-18 — Corrected Large FP32 native graph placement passed
 
 The data-only Inference selector emitted the batch-view native profile
@@ -10709,186 +7623,10 @@ candidate ONNX and its raw-only calibration. Five original non-model
 assets, including external weights, the runtime seal and all bounds are
 unchanged. No weights were copied.
 
-Actual corrected A6000 graph-only placement passed in 72.058 s whole
-and 64.522 s native to final report. Owned PID 17216 exited 0 with an
-empty Job and native host charge release. Peak Job commit was
-36,878,585,856 B and process RSS was 34,152,521,728 B, under 48/48 GiB.
-The graph had one root, 1,980 CUDA and 1,663 CPU nodes, zero implicit CPU
-edges, and 2,397 distinct fixed-size INT64/BOOL CPU-incident values.
-The CPU static total remained 43,819 B, max 40 B and vector length at
-most five. Each of the 36 named attention mask Adds was CUDA with both
-explicit inputs and its output provably FP32 and rank three. This is
-actual optimized graph evidence with no model forward. Same-artifact
-reference binding and the unchanged four-width scoring deadline remain
-the next dependent gate, including the previously failing 8192 forward.
-
-Retained under large-fp32-batch-view-placement-r1:
-execution 7e3486d17a86a5497e4823ff5d78449ee7f92fc296a9572bd4c30c995495bed3,
-native result d4ccefff117a11c68b92c3f9c08b145a4fbb5a470114af5a23107c73a26bc431,
-stdout b26092fa2e00bd795edfb2480d373c08b2f5edb529ca42298a927b98ab94f884,
-image 0bd531d20d7d715034b799844672279e5b21b78bf030005ca0c726e258b82aa9,
-launcher 4047d3f8d789eef0bf779174e61348c287213244dc8f354b3892a016d8a2e46b.
-Warm Windows Rust 1.98.0 native group baf6f1d625e3d395468c82e9860b8e842c0cd97725d8dd7141ac0015ff2e5cf9, incremental=1,
-Clippy 42.697 s 862432b40547db32eb8dfaceef1452378f47eb09576c12d7d4a4e8f46ac4e96d, image build 16.594 s bb54f260b85f4714a3e39e3c856a7fe4e3f175a045446861cdf3f2286d2fcd78.
-Both receipts preserve the exact command, CUDA approvals and timings.
-The metadata and launcher had independent source review. Launcher CLI
-refusals and pure placement controls passed, and repository checks
-passed for all 9,818 eligible public files.
-
-User directed Windows CUDA FP32 to finish and inform CUDA FP16, then
-Linux CUDA on WSL2. If FP16 qualifies on both on this workstation,
-qualify FP16 only on macOS through the native Core ML path. Future
-Radeon FP16 uses only Azure after Windows and Linux CUDA and macOS
-qualification, using the same documented full Radeon PRO V620 SKU for
-Linux ROCm and Windows DirectML. The future deployment may select FP16
-as its sole GPU precision after measured value, and preserves CUDA
-FP32 engineering evidence and admitted CPU fallback.
-
 Verified local DCO plan commit 7bb3468f8af6ee0875d6b8d20e5e246a6bcadcd8
 and corrected native placement commit 906787af6f30eb1b2aa1f03414ecdcd58bf39c40.
 
-
-### 2026-11-18 — Corrected Large FP32 passed all four CUDA scoring widths
-
-The independent inverse owner checked every original node, the one new
-axis initializer and all 36 new view/Add/restore sequences. Restoring the
-edited regions reconstructed the complete original protobuf. Verified
-reference lineage 404a486500b1c3955cc5616554ccf2f7c55cd4855981d4477265688db41278d1.
-The new scoring selector bound both retained independent producer arrays
-to the original authenticated profile and the exact equivalent correction.
-The first lane is labeled equivalent predecessor. No fresh independent
-corrected-artifact computation or publisher result is claimed.
-
-The owned Windows A6000 run began at 20:39:10 America/Denver. The original
-48/48 GiB Job, 44 GiB device reservation and 120-second deadline applied.
-One actual model Load and all four exact T32, T128, T1024 and T8192 rows
-passed both raw/mass comparisons and argmax. Individual native forwards
-took 0.383084, 0.153615, 0.466230 and 8.537145 s respectively. One profiled
-load took 37.237630 s. At T8192 the maximum absolute raw error was
-0.000328064 to both references. The full owned phase passed in 84.428 s
-with exit 0, natural empty Job and host charge release. Peak host Job
-commit was 38,203,551,744 B and native RSS was 34,222,198,784 B. Native
-T8192 trace showed all 36 CUDA Adds consume [32,8192,8192] plus
-[1,8192,8192] and produce [32,8192,8192]. All widths have exactly 3,643
-profiled nodes, 1,663 CPU nodes, max CPU tensor 40 B, and exactly ten
-journal records across load and scoring. VRAM peak and unprofiled
-cold/warm p95 remain separate resource gates.
-
-Retained under large-fp32-batch-view-scoring-r1:
-execution ea9aefbf7e9cefb91bca8384924237f95655131cb49ac571e6900e55f3d6d820,
-native result e701eb478bd0573812a662d4aa96b52b67fa0c577228d53d6687b000c9a772ba,
-journal 7dde5eaa982be48c0f9d077da06280ad6cbe37b5ff9aaa2524d311e08757e1fe,
-ORT trace (20,711,752 B) c833b589da5d0ebdba14853a7a84d424fbebf48dbbab4c5b21e8540a4e818959,
-image 61dfa38422ba71017be35a5f703878e28cbcf7e53a5c436b968f3cfc28414daa,
-launcher 2041f45cc127a1eb09afa1ae9b76305fd6675467267e69c51d627f94a75a6bad.
-Warm Windows Rust 1.98.0, incremental=1, native group 85ba2a57bafa0eabbf038ad857fc2ce1fcb378b01c355c28f5e40096f96b67a3.
-Clippy 14.287 s 00c3a6819e50df0227bdbc14787cdac31442bb89ef534b467bc7b955f42d9842, Nextest CI 18 passed and 476 skipped in
-22.340 s 0f50907118d88cb6bf48c31645a75ca38e7527d5359fb9c7c3cf66c2692cbfb5, exact image 1.107 s fd862366556f4cb6a3bc253d93ef80c9573cfd33f7d603b4eb52c9fcaf7745d4. Commands and
-Cargo timing reports are in the respective receipts. The launcher also
-passed eight CLI refusals and two live data-only refusal/preflight checks.
-Next Large resource and composed qualification use this exact corrected
-graph and verified reference inputs under their respective measurement scope.
-
-Signed local DCO commit 942e76c22db691be031eb68faa9d227d244a33a6. Repository checks passed for 9,819 public files.
-
-### 2026-11-18 — Windows FP32 stopping point and FP16 platform order
-
-The user ended Linux GPU FP32 qualification scope. Finish the unprofiled
-Windows Large FP32 CUDA run and preserve its placement, parity and timing
-evidence for engineering comparison. The next qualification is efficient
-FP16 on Windows CUDA, then Linux CUDA on the existing WSL2 instance, then
-native macOS Core ML. After those pass, the future Azure Radeon FP16 gates
-run Windows DirectML first and Linux ROCm second on the same full V620 SKU.
-The release goal is FP16 as the sole GPU precision if it passes the measured
-quality, performance and memory gates on target developer machines. Retain
-automatic same-model CPU fallback and the service-wide GPU opt-out.
-
-Plan and current assignment synchronized in local DCO commit e57f34a7468cb39f24db39a2210aeb2780d00b5d.
-Documentation self-review, repository checks for 9819 eligible public files,
-and whitespace checks passed. This was a plan update. The next executable
-campaign action is to verify and run the corrected Windows Large unprofiled
-cold-load and warm timing path.
-
-### 2026-11-18 — FP16 implementation and release validation plan
-
-The final plan now records Compact-first fused-attention probes, independent
-FP16 parity and FP32 precision-loss checks, matched CPU/GPU service timing,
-per-model developer GPU memory fit, and reusable provider qualification cases.
-Signed local documentation commit b8fb333c25f96d83ab9624a46a7cdf6ef1fae63f. Content and link self-review,
-repository checks for 9819 eligible public files, and whitespace checks passed.
-The campaign resumes with the Windows Large unprofiled FP32 timing path.
-
-### 2026-11-18 — FP16 review reconciled with captured evidence
-
-The final plan names the exact Compact and corrected Large FP32 scoring
-receipts for the G5 conversion prerequisite revision. Their original caps,
-identity, evidence scope and teardown stay distinct. Preserve the
-contracted Context 0.001 precision-loss limit and independent per-identity
-CAL and task evidence. Focus GPU remains conditional on measured value and
-its own gates. The revised plan adds development range diagnostics,
-portable original FP32 references, discrete memory emulation and mixed
-widths, FP16-only installed Auto, and provider and rental preflights.
-Product speed and headroom targets remain proposals for release-owner
-review before confirmation.
-
-Signed local documentation commit 407575a9cba3895b9e77d233f54acce6a86d9ca5. Content and link self-review,
-repository checks for 9819 eligible public files, and whitespace checks
-passed. This change updates the plan. The next campaign gate remains the
-corrected Windows Large unprofiled timing. The first G5 implementation step
-is the model-specific conversion prerequisite reconciliation.
-
-### 2026-11-18 — Approved FP16 plan and extension restart checkpoint
-
-The user approved the FP16 plan and instructed a clean stop for the
-extension restart. The complete Answer warm p95 target is both at least
-25 percent and one second faster against a matched CPU path where available.
-The discrete GPU target is at least 2 GiB of measured dedicated-memory
-reserve under the agreed competing workload. Separate absolute latencies
-and unified-memory reserves are frozen where applicable before confirmation.
-
-Verified TYAI\tdotn with effective, default-owner and interactive SID ending
-1002. No active qualification process or Cargo worker was observed. The
-resident normal AIRK service and CLI remained. Ubuntu and Docker were idle.
-The WSL LLM keep-alive task was Disabled. At handoff observation the A6000
-had 47,476 MiB free, host physical headroom 99.85 GiB and free virtual
-memory 102.48 GiB. Recheck actual headroom after restart.
-
-The retained Large four-width receipt still hashes to
-ea9aefbf7e9cefb91bca8384924237f95655131cb49ac571e6900e55f3d6d820.
-Do not repeat that scored run. Resume with the Large-specific unprofiled
-Resource20 owner, using the existing Compact owner and corrected Large
-scoring path as the implementation basis. Review cheap checks, then run
-one Large process under the existing 48 GiB Job and 44 GiB device
-reservation. After its passing cold-load and warm evidence, proceed to
-Windows FP16, beginning with the G5 conversion prerequisite reconciliation.
-
-Signed local checkpoint commit 7ae2241a0448f74217b937ed6d2a7accdfd63acc. Documentation self-review, repository
-checks for 9819 eligible public files and whitespace passed.
-
-### 2026-11-18 — 48-hour FP16 completion deadline
-
-The user set a new FP16 deadline at 2026-11-19T04:27:11Z. The deadline
-is 2026-11-21T04:27:11Z, Friday 20 November 2026 at 9:27:11 p.m.
-America/Denver. This is elapsed time across the extension restart and the
-remaining Windows Large FP32 prerequisite. Original campaign T0 and
-per-run proof limits retain their recorded identities. The approved FP16
-platform order and the macOS and Azure booking dependencies still apply.
-The previous restart checkpoint remains the next runnable handoff.
-
-Signed local deadline commit 92af2a1758d8f6e4ae1ff3fe6454aed4ed597253. The 48-hour interval and local
-conversion, documentation links, repository checks for 9819 eligible
-public files and whitespace were verified.
-
 ### 2026-11-18 — Windows Large FP32 Resource20 passed
-
-The TYAI\tdotn execution token, default owner and interactive Windows SID
-matched the approved SID ending 1002. All new outputs were owner-audited.
-Two launch prechecks stopped before any model work. Windows WDDM listed
-desktop graphics clients as compute applications and Ollama had a console
-child. The corrected preflight observed no active tagged compute engine,
-no Ollama model worker, and idle WSL and Cargo. At launch the verified A6000
-had 49,792,217,088 B free, and the host had 106,687,549,440 B physical and
-110,612,496,384 B commit headroom.
 
 The corrected Large batch-view graph loaded in 35.224066 s. The all-live
 T8192/N8 warmup took 8.827718 s. All twenty unprofiled samples in that same
@@ -10899,14 +7637,6 @@ original 120 s per-operation bounds. The full owned run took 246.226 s and
 exited 0 with the natural empty Job, settled process handles, completed native
 teardown and host reservation release. Peak host Job commit was 37,906,771,968 B
 and native peak RSS was 34,221,805,568 B under the original 48/48 GiB caps.
-
-The 44 GiB device reservation retained its original 40/8/4 GiB configuration.
-NVML observed 909 adapter-wide dedicated-memory readings with a target period
-of 250 ms and a largest observed gap of 1.166 s. The greatest sampled use was
-37,543,616,512 B (34.965 GiB), with 13,983,408,128 B (13.023 GiB) free at that
-reading. Baseline and post-Job use were 1,734,807,552 and 1,738,575,872 B.
-These are sampled adapter measurements. A continuous physical peak,
-composed Answer p95, and product admission remain separate outcomes.
 
 Retained under `large-fp32-batch-view-resource20-r1`:
 execution `8ff0d3ed5152ea533a46ab1dc258b96b536aa7df2948b49400f275aabda8fc7b`,
@@ -10919,24 +7649,6 @@ watchdog `451130ad5bfe37e543721022ba5a84b7b8324d453c0882ac50b94255f41b2c61`.
 Exact parent invocation and source inputs are in
 `large-fp32-resource20-checks-r1/large-resource20-invocation.json`
 (`c6a87bf6d7a9b95b3fa1f0421808aa7c986ac550db195435c5eea12acd11b57c`).
-
-Self-review covered the same-session graph gate, reference lineage and
-device reservation, historical Compact behavior, the original per-operation
-expiry, and required output/settlement proofs. Under pinned Rust 1.98.0,
-warm Windows `target/`, incremental=1, native group
-`6b786ca259f0c50012b89426300230b18344de038d3e5e1226bcf29f73c86e38`,
-Clippy passed in 13.641 s (`6d82853c79f8fef577d1ea09265475ff6e18aa50de2f726de32b4711b5dc6829`),
-Nextest CI passed 18 with 477 filtered across two binaries in 20.800 s
-(`79c0f834e423507b6c923b70df092b8e58b9a57fd83a3923998b833f358f67ff`),
-and the exact manifest-bound image linked in 1.117 s
-(`ec4cfeb6e3e0fde818189f29d3a8332e07a7161a42adfc49c6190b663263f553`).
-Commands and Cargo timings are retained with those receipts. Nine Python
-controls passed with one historical control skipped. Two CLI refusal checks,
-the exact native selector census and formatting passed. Repository checks
-passed for 9,819 public files, and whitespace checks passed.
-The Windows Large FP32 stopping point is closed. Next action is the
-model-specific FP16 conversion prerequisite validator and live G5 integration
-for Compact first. The original FP16 campaign deadline remains in force.
 
 ### 2026-11-18 — Windows native G5 readiness and FP32 prerequisite custody passed
 
@@ -10960,24 +7672,6 @@ contracts use zero-based positions, the original experimental environment
 check, and exact efficient-attention placement. The pinned ORT enum module
 path was corrected before integrated compilation.
 
-Pinned Windows Rust 1.98.0, warm `target/`, incremental=1, native group
-034b57a1f065bf8626b5de91c4abdfa002f04aac443f455823188d412ebff9f5.
-Clippy passed in 56.198 s (`b196e812da72f7a784279f147a787db13bb2086fd68952b48824b52c9da48eb0`).
-Nextest CI passed 31, with 295 filtered, in 75.112 s
-(`38ce8ddbc6c7400c315cce69e312918aab634192ac6b1098f91efaa508f2a837`).
-The conversion validator accepted the independently named JUnit roster
-(`0d34b87372552748f19edbf7266e1cbe4ba98fafbd16028f8821c6d8b791135e`)
-including all 25 required controls. Exact commands and Cargo timings are in
-`windows-cuda-g5-readiness-r1`. Formatting, 56 focused Python tests, the
-repository check for 9,824 public files, and whitespace passed. Execution
-and output ownership were checked under the
-approved current Windows human and default-owner SID.
-
-Next action is to prepare and run the pinned private Compact FP16 conversion,
-then independently check the graph and half values before actual native CUDA
-qualification. Windows Large FP32 remains closed at local DCO commit 05ef32bd.
-The 20 November campaign cutoff remains in force.
-
 ### 2026-11-18 — Earlier checkout work reviewed for local commits
 
 At the user's request, reviewed the earlier unstaged work in separate scopes.
@@ -10988,390 +7682,6 @@ byte length. These scopes establish the maintained source behavior exercised
 by those checks. The composed multiprocess owner and full R3 inventory
 reconciliation remain pending. Source retirement still requires the explicit
 pinned-removal consumer and the authorized per-file evidence. No removal ran.
-
-The checkout permission helper retains the verified default-owner check
-for its mutation branch. Its source parsed successfully. The checkout
-protection command was not executed. The prospective bug-report design
-remains a draft with a mismatched overlength input expectation. Earlier
-execution notes are preserved as historical records with their original
-scope and outcomes. Compact FP16 conversion preparation continues separately.
-
-### 2026-11-18 — Compact FP16 conversion metadata authenticated
-
-The first Compact preparation reached the input census merge and refused
-a duplicate path before creating metadata. The retained runtime baseline and
-the settled FP32 process proof both pinned the same Python executable. The
-maintained merger now admits identical full pins and refuses changed pins
-for the same canonical path. The focused Python suite passed 57 controls.
-
-Fresh Compact plan R2 authenticated 48,942 files, the original Compact FP32
-scoring and Resource20 receipts, and current native G5 evidence under the
-original 600-second preparation deadline. Plan SHA-256
-13a2a3fef14b34e0a63920aa1d417a80db305fafef27180a566e1045271c144f,
-retained at compact-fp16-conversion-plan-r2/compact.json. Owned execution was
-started with the exact audited plan and separate fresh output root under the
-original 8 GiB/600-second conversion limits. No candidate or native CUDA result
-is inferred from plan preparation. Independently verify graph, weights and the
-exact T32 reference after a complete conversion.
-
-### 2026-11-18 — Compact FP16 conversion and independent T32 precision blocker
-
-The reviewed Compact conversion passed in 261.473 s under the original
-8 GiB Job and 600-second limit. Peak Job commit was 907,591,680 B. The
-one child exited 0 with a naturally empty Job and all six final proofs.
-The candidate graph and 3,441,397,760-byte weights are retained under
-`compact-fp16-conversion-owned-r1`. Their SHA-256 values are
-`a9486966ce4d7df9a61fcdf30296efde3d2ae3345ff07c8fa820ce04c6482048` and
-`0c4bd89d032e7dd821071c3559776cd3da50d54d84b6e575373fd8cf7003a7c3`. The
-conversion execution receipt is `f1f485beac122a86259d074c755c87a136c54c5d13769b0cdf377609edfac24d`.
-
-The first two independently owned reference attempts settled with exit 1
-before scoring. R1 exposed Torch's synthesized module file property. R2
-exposed an idempotent check of the already created Torch cache directory.
-The revised census verifies file-backed modules through their actual file
-or import specification. The audit allows the exact existing guarded cache
-directory check and refuses new cache files or subdirectories. The actual
-model-free deterministic bootstrap authenticated 1,845 imported files
-with zero cache entries and CUDA uninitialized. All 59 focused script
-controls passed. Both original failed receipts and logs are retained.
-
-R3 passed in 99.156 s under a separate 32 GiB CPU reference Job.
-Peak Job commit was 15,558,500,352 B. The independent check verified
-all 4,538 reachable graph nodes, 28 efficient-attention layers and
-310 learned parameter arrays. One CPU Torch forward evaluated the exact
-pinned T32/N8 input. The independently generated half and original FP32
-reference vectors share argmax at candidate index 1, but differ by up to
-0.012271881 raw. No native score can be within 0.001 of both
-vectors on that component. This blocks precision qualification for this
-exact candidate, independently of CUDA implementation parity.
-
-The settled R3 receipt is `46738cb90fe71dc167448e07c7ea8b0bee485c7ce3aada6656f5d10ca5e1411d`
-and the source/graph/parameter/T32 proof is
-`14b6555a5d923d600d4d2ed54df86c872211b5050b50e7688009dcaaa2d78421`, retained under
-`compact-fp16-independent-reference-r3`. Continue the narrow native CUDA
-diagnostic for placement and backend evidence. Preserve the original
-qualification limits and attach any native refusal to the same candidate
-identity. Profiling the full width matrix depends on a candidate that can
-meet the independent precision gates.
-
-### 2026-11-18 — Compact FP16 native metadata passed and strict T32 load refused
-
-Compact FP16 metadata passed in 23.837 s in one checked, naturally
-settled native process. It bound the independent graph/weights/T32 proof,
-the original CPU Prepare, exact CUDA build, strict FP16 profile and fresh
-raw calibration. Profile identity
-ec19435c7e3447d82c9f4e6bd981420b3e9b346c69815f2d54e81452808a5f0c,
-native Probe `e1795328934ff014dd96585524cc9f98c1aa4c9911dead14c83b2ebd41583740`.
-Metadata execution `cbfeff45299851c19a0b4c3dae771a982c8fe692048d374aecc5100bf722da58`
-and native metadata `2271e56c862d8ed9a8b3af9c541acb1097ba7f1c6a531e64ffce431f8e0518c8`
-are under `compact-fp16-t32-metadata-r1`. Metadata creation dispatched zero
-model requests.
-
-The exclusive Windows A6000 T32 diagnostic used these exact inputs,
-the approved 32/32 GiB process/Job and 24 GiB device envelope, and the
-original 120-second deadline. The native Load recorded 7.098465 s and
-refused because ORT assigned some graph nodes to CPU with CPU EP fallback
-disabled. No scorer or forward was returned. No FlashAttention dispatch
-was observed. The failed owned phase took 28.632 s, exit 101, natural
-empty Job and unpoisoned native device teardown, control cleanup and host
-charge release. Peak Job commit was 8,232,452,096 B and native peak RSS was
-7,899,607,040 B. Native before and after observations both returned
-49,886,003,200 B device free. The tiny partial ORT file records startup
-evidence and contains no completed forward profile.
-
-Retained under `compact-fp16-t32-native-diagnostic-r1`:
-owned execution `ab1a841f4d56020a3fc23aa08ce0485c62630e13afe5dda74b54549c813499f0`,
-native result `6040a3b56acfd2b7821b1a3ba7d2fe32becb347138fe95531618df9e5350d514`,
-operation journal `6ce09855ca976d2fe9cfdc1cd39ed04e854a355dd4ae672c0ffff102ecdacf8c`,
-stdout `8e075eca3ce55d29113bb5a7d16e1aa734a5030723af5b6e0db19344917f4a48`,
-exact image `cb7a16fc7c0b2baf09771b87768a95040c23894375cd95d7953511115917b2d3`.
-
-Pinned Rust 1.98.0 under the warm Windows `target/`, incremental=1. Native
-group `362e5af21219488c339c7c28c60f2c9be1e36dec1a875a42a2a702b6e6a9b619`.
-Clippy passed in 29.740 s
-(`f1ffb07a0de93c1e01f8fb00ff49dca86cab72ff107fa31bdde585391c68d015`), Nextest CI
-passed 29 with 486 filtered across two binaries in
-45.721 s (`3fb4c58ad06073bc30dcc06294111c5f153875b04fcf9897ae6444496e6852af`),
-and the exact retained image linked in 1.117 s
-(`6e36815af88e1d196f3c6bfa30505b6c0880ea77fab601fdf6b41a18544f64f7`).
-The scope included the current asset-binding regression, CPU transition,
-existing G5 controls and the native metadata envelope. The owned parent
-passed 13 model-free controls. Formatting and scoped whitespace passed.
-The independent source handoffs and primary integration review covered
-the strict runtime, raw CAL, source pins, native refusal and owned settlement.
-
-The exact converted Compact graph is blocked by both the independent raw
-precision discrepancy and strict CUDA placement. Keep all four receipt
-identities and the limits as measured. Windows FP16 qualification requires
-a revised candidate that can satisfy both independent numerical lanes and
-strict placement, followed by its fresh evidence. Full-width measurement
-and the dependent Linux CUDA and Core ML gates remain pending.
-
-### 2026-11-19 — Accepted Context FP16 qualification and strict startup diagnosis
-
-The user accepted the prospective Context Compact/Large FP16 gate of 98% of
-FP32 judged evidence success with the paired one-sided 95% lower bound.
-Fresh probes require matching-recipe raw <=0.001, mass <=0.05 and identical
-argmax, and original-FP32 mass <=0.05. Original-FP32 raw error and argmax
-are diagnostic. The corresponding private T32 result advances to /2.
-FP32 prerequisites, Focus rules, original candidate bytes and retained
-receipts keep their frozen identities. The retained T32/N8 references have
-a maximum normalized-mass difference of 0.00002560491, recomputed from
-the two pinned vectors. This is a reference-to-reference observation.
-
-The existing evidence grader checks complete original human evidence
-alternatives on verified source spans. ContextBench and TechQA source
-inventories can support development and label admission. The current
-checkout has no admitted fresh held-out matched Context evidence cohort.
-The 98% decision awaits eligible judgments and sufficient paired evidence.
-Independent review covered the numerical lanes, historical consumers,
-and evidence-cohort requirements.
-
-The bounded strict-load observer records selected ORT startup logs before
-the Scorer consumes the execution binding. Its inverse source check
-reproduced the historical diagnostic source 2cd6337a from 29c85986. The
-first Nextest run found the old literal pin (42/43 passed). Correcting the
-pin after that inverse proof preserved the CPU descriptor, FP32 predicate
-and qualification-transfer checks. Initial Clippy starts exposed separate
-preflight wiring errors: the CPU static-environment verifier refused the
-CUDA archive layout, then the bundled model path was absent. The successful
-run authenticated the retained cu15 aggregate archive and both original
-bundled profiles and passed their exact inputs through the checked owner.
-
-With Rust 1.98.0, warm Windows target/, incremental=1, source group
-60284ae0e6b8cb7835ed2098213208186ae5167956f321b4facbfda7fea048b7,
-scoped all-feature Clippy passed in 4.497 s
-(8d12a3a92d76302a23feafd8d5a214c7edb26b3bac1f0747c0f48d39b8b94f8d).
-Nextest CI passed 43 with 473 filtered across two binaries in 9.360 s
-(76872b7a16bd7c697580979a6749a5c6632339f4f5f560a3017a9e1a9b942bfd).
-The manifest-bound image build passed in 1.085 s
-(56a779f08dfe3162f25c44741c261e263124291f1ebcfd77fea9fa8f817a4afd).
-The commands, timing HTML, logs and JUnit are under
-windows-cuda-g5-accepted-rule-r1. The 61 focused Python controls,
-pinned Rust formatting, repository and whitespace checks passed.
-
-The exclusive RTX A6000 T32 diagnostic reused the exact authenticated
-Compact graph, weights, input and metadata. With the original 120-second
-deadline, 32/32 GiB process/Job and 24 GiB device envelope, the single
-Load returned the strict CPU EP refusal after 8.480400 s. The bounded
-log saw 1,327 messages, selected 375, retained 227 (65,382 bytes) and
-disclosed 148 omitted. All retained rows are explicit ORT
-GetCpuPreferredNodes decisions for CUDA-capable nodes. Examples include
-rotary Gather/Where, per-layer shape arithmetic, and the G5 length helpers.
-The partial log leaves the full residual roster unverified.
-
-No forward or FlashAttention dispatch occurred. The owned process ran
-29.887 s, exited 101 and left an empty Job without forced termination.
-Peak Job commit was 8,235,884,544 B, and native peak RSS was
-7,910,174,720 B. Native device, control and host ownership settled.
-The effective human and default owner were TYAI\tdotn, SID ending 1002.
-The checked outputs are under compact-fp16-t32-accepted-strict-diagnostic-r1:
-execution f3ff3c176fa3722f6f7b98a0a777b8115e3bc7d95480e7cc33207fddbda9398c,
-native result ac6b62351a5327aaff84f2f4b40940008436d108340c339aec620700671d0975,
-journal b314a787978358fa93a9fa00acbb527a9b82e56cbb6a0e80d60a83778b916f83,
-linked image 92b45c1c8be1bb84f93a3fc4ed8c3f850ffd00b24f97060c603986df5c298fea.
-
-Next action is to complete the small startup placement census and isolate
-CPU-preferred CUDA-capable nodes from any unsupported nodes. Use the
-result to choose and review a correction that preserves strict placement
-and actual FlashAttention verification. Native Compact scores, the
-four-width profile, held-out task qualification and the dependent platform
-gates remain pending.
-
-The user then requested Cargo cleanup because D: was critically low. The
-checked shell found an idle Cargo target and audited 7,678 directories
-under the resolved D:\code\Github\airk\target path. Pinned Cargo 1.98.0
-initially refused because CACHEDIR.TAG was absent. The retained successful
-image-build receipt proved this path was the actual Cargo target, and the
-top-level inventory contained only build, timing, test and temporary
-outputs. The checked shell restored the standard signature found in the
-installed Cargo binary and verified the dry-run before executing
-
-```powershell
-cargo clean --locked --offline --manifest-path D:\code\Github\airk\Cargo.toml --target-dir D:\code\Github\airk\target
-```
-
-Cargo exited 0 and removed 208,679 files totaling 266.1 GiB. The drive
-reported 425.521 GiB free after cleanup, up from 170.181 GiB. The target
-directory is gone. The diagnostic receipt and its exact preserved test
-image independently retained their hashes outside target/.
-
-### 2026-11-19 — FP32 placement evidence for the Compact FP16 correction
-
-The exact-name comparison used the accepted Compact FP32 typed placement
-report e7dee7951f2b4f80044285fe63e7745c41a0ad7ce1065eb1f98aeea4ba8b40cc,
-its authenticated original final SessionState, and the retained strict FP16
-startup result ac6b62351a5327aaff84f2f4b40940008436d108340c339aec620700671d0975.
-All 227 retained FP16 CPU-preference messages name distinct nodes. Of these
-names, 163 match CPU-assigned nodes in the FP32 final placement and 64 are
-absent by exact name. The absent names include the four FP16 length helpers
-T, Tminus1, seqlens32 and T32. The FP16 log omitted 148 selected messages.
-The name match is evidence for reusing the FP32 graph inspection and typed
-CPU tensor bounds. A fresh complete FP16 placement and dataflow map must
-establish the types, sizes and assignments for the new graph. The old FP32
-allowlist remains tied to its source, graph and runtime.
-
-Continue to prefer a qualified GPU in Auto when GPU use is enabled. A
-qualified fitting CPU variant of the same model remains the fallback,
-within the original budget and after settlement when GPU work was dispatched.
-The retained FP32 bounded placement and CPU/GPU component evidence provide
-engineering controls for both paths.
-
-The existing Compact Resource20 measured an 8,192-token scoring p95 of
-3.245899 s on A6000 and 86.049136 s on CPU4, yielding 26.510x on the matching
-input. Matching FP32 GPU speed sets the engineering comparison at 3.245899 s
-on that exact workload. The 25x CPU-relative comparison corresponds to
-3.441965 s. These are comparison points for future measurements under the
-existing qualification criteria. Measure complete Answer latency separately.
-
-### 2026-11-19 — Complete Compact FP16 placement observed
-
-The checked Windows x64 load-only graph diagnostic reused the authenticated
-Compact FP16 graph, weights, emitted Probe and metadata from the strict T32
-work. This separate private selector opens a disposable ORT session, crosses
-the whole optimized graph and exact final placement, and settles the session
-before return. It retains the original 32/32 GiB process/Job, 24 GiB device and
-120-second cutoff. The strict scoring selector and product device selection
-retain their separate paths.
-
-On the A6000, native Load, capture and disposal took 10.349817 s. The single
-owned child exited 0 after 34.850598 s, with a naturally empty Job, no forced
-termination, complete host and control release, and observed session/device
-settlement. Peak Job commit was 8,940,703,744 B and native peak RSS was
-7,900,213,248 B. The sole operation was the successful Load start and return.
-The run dispatched zero forwards and establishes no kernel execution or
-scoring time.
-
-The complete typed root graph includes 1,746 nodes, with 1,372 assigned
-to CUDA, including all 28 exact GroupQueryAttention names. The 374 CPU
-nodes touch 526 distinct values: 523 INT64, two INT32 and one Boolean. All
-are fixed scalars or short vectors within the prior five-element engineering
-bound, at most 32 bytes per value and 9,443 bytes summed over distinct values.
-There are zero implicit CPU input edges and 173 distinct cross-provider
-values. The CPU map includes the four G5 length helpers. Startup log counts
-were 374 selected, 227 retained and 147 omitted; completeness comes from
-the typed graph and final SessionState, which matched in full. The graph
-counts measure static dataflow, not traffic, allocated peaks or elapsed work.
-
-Retained under compact-fp16-disposable-final-graph-r1:
-execution 0b12892cf62e5586eca5a3d79ad1e4f9b17d43e8b724cc03fa86841537e0d841,
-native 0375d26d8fa2e92f6670a28c55d3ffaad43c3ac10326886b40c968e13fa67a00,
-journal 8b9da85473de784e7107e8a40a98dc4621ee928e86d03b5bec8eb469198de536,
-linked image 1003edfe4e445313da95bfcbfacea83345c13cabeb4a198cfbb43b4d8e08872f.
-The Windows account and default owner were the verified human SID ending 1002.
-
-Rust 1.98.0, Nextest 0.9.148, cold checkout target/ and incremental=1.
-Source group a0fdf6a83ce16eca045626c525519d85373496f506cdc917b0ac800263b2b358.
-Scoped all-feature Clippy passed in 87.603 s
-(a33cac1225dc2fc5273dac187f78171b987de3a40c8d92f4c1ddafb4dc17f27e).
-Nextest passed 43 with 474 filtered across two binaries in 101.747 s
-(ed7d45ae97b289179982ad5a22dd155e9b79c552372cf72a751ee3a1d91f12ba).
-The exact image stage passed in 1.124 s
-(bfb48c90cc6671aaf83e2c967deb0a150cec3456507cf63ba7e26a823e80bace).
-Exact commands, JUnit and Cargo timings are under
-windows-cuda-g5-graph-diagnostic-checks-r1.
-The two focused Python suites passed 63 and 137 checks. Pinned Rust
-formatting, repository and whitespace checks and independent native and
-launcher source review passed.
-
-The exact FP16 graph now supports review of a bounded placement candidate
-using the FP32 graph-gate machinery under a new FP16-specific identity.
-Allow only the observed small control-tensor shapes and types, bind the whole
-optimized graph before scoring, and require real typed profiler coverage,
-matching-recipe numerical parity, original-FP32 mass bounds and all
-28 actual synchronized FlashAttention records. Same-model CPU fallback
-remains an independent Auto decision under the original budget.
-
-### 2026-11-19 — Compact FP16 bounded placement passed before the T32 forward crashed
-
-The checked A6000 bounded probe authenticated the same load-only FP16
-placement receipt and exact T32 half and FP32 references. The runtime
-reopened a profiled session and enforced the whole optimized graph, exact
-28 CUDA attention nodes, and fixed-size CPU control bounds before a
-forward. Load returned after 10.376 s. All three pre-dispatch invalid
-input controls refused. The Numeric operation started and did not return.
-
-The original child, PID 44712, exited with Windows access violation
-0xC0000005. The run took 33.859 s under the original 120-second cutoff
-and 32 GiB process, 32 GiB Job and 24 GiB device limits. Peak Job commit
-was 8,940,388,352 B. The Job emptied naturally with zero active members
-and no forced termination. Native session/device settlement, scores,
-actual FlashAttention dispatch and typed execution coverage were
-unobserved. The ORT profile file was zero bytes. The retained launcher
-error combines native exit and Job settlement. The Job and process
-observations distinguish them.
-
-The exact pinned CUDA GQA source
-fd5a1f293106c51e6e283c1647681f9a9f5d5ae3d97a1f012fa4ccf8d269f7ec
-requests present key/value outputs at slots 1 and 2 and unconditionally
-dereferences both tensors before the per-operator FlashAttention log.
-The reviewed FP16 graph supplies only slot 0. The pinned OpKernelContext
-returns null for omitted outputs. The source establishes this graph and
-kernel contract defect. No exception stack identifies the faulting
-instruction. Correct the maintained Context graph producer and independent
-verifier together, retain only scores at the public graph boundary, and
-authenticate fresh conversion, metadata, placement and profile receipts.
-The next native scoring probe needs a corrected candidate. The original
-graph and failed execution remain reproducible as historical evidence.
-
-Retained under compact-fp16-bounded-t32-r1:
-execution 0d1548ef981a83d64119f234b7c28dd119586095fbad5da810219e35373f008c,
-native 9676d91c8c2b7b735ce918dc5ad378a554cc15ff40fa7f28348ec9aa9200f9e7,
-journal c8d9e7504049145dcf8a9362abc7056f89b3bf20e47f4745853627a788cd7542,
-combined log c7d9051e2a165b5d38205fbf81ce51eff1777b33a5b725e1ad98b58bd60fb8cb,
-linked image a552bc6c804d4e434d673c98acc6909ced437a3a1764c793b530d52c15c770ae,
-placement policy fbb2846440270bdd52ce830907f73ac8acec9342d1584718bb6e319a91d06140.
-The Windows account and default owner were the verified human SID ending
-1002. No matching Application Error event or per-user crash dump was
-available during triage.
-
-On the warm checkout target/ with incremental=1, Rust 1.98.0 and Nextest
-0.9.148, the source group
-954a03e5f02dbc8e0db04351086c4061042590a5fe29b5aabbeb5d0496ddb146
-passed scoped all-feature Clippy in 19.383 s
-(14ce3bc7f6693307162916309b500899372c1c9487f1a9de865c3a86fb074668).
-Nextest passed 52 with 470 filtered in 35.468 s
-(27a83470ab6fe09cc38c1618c9bba3f514a9ec9f7c8a73d5746fb7b83f76ee41).
-The exact image stage passed in 1.134 s
-(fd357bb8c1dbfcbf060b3758b6c6c8390038ecd69c20d447095afa759af32f3e).
-Exact commands, JUnit and Cargo timings are under
-windows-cuda-g5-bounded-t32-checks-r1. The focused FP16 and common CUDA
-launcher Python suites passed 66 and 137 checks before the A6000 run.
-After improving failure reporting, the two suites passed 70 and 137.
-A read-only replay of the exact failed execution reported 0xC0000005
-separately from timeout and lingering Job members.
-
-### 2026-11-19 — Context FP16 graph emits both private GQA present tensors
-
-The maintained exporter adds exact layer-local present key and value
-outputs at slots 1 and 2 for Compact and Large. The public scores-only
-output, mathematical edges, empty past inputs and Focus attention are
-preserved. The independent whole-graph verifier and native G5 metadata
-audit require the exact private output names and order and reject
-missing slots, overlap, graph exposure and consumption. The owned
-conversion plan authenticates the original immutable source data and
-separately pins the corrected reviewed exporter and independent verifier.
-
-The checked Windows account and default owner matched the human SID
-ending 1002. The 18 focused exporter controls, 16 in-memory independent
-ONNX graph controls, 70 FP16 launcher controls and 137 shared CUDA
-launcher controls passed. Scoped Rust formatting, Clippy and Nextest
-used Rust 1.98.0, Nextest 0.9.148 and the warm target/ with incremental=1.
-Native source group 002b5614a6cac9d396ef57c586f6a837cd37610fc54700ff2186438823ea6314.
-Clippy passed in 13.034 s
-(c5b1c31932e7e00e668c77aa9579d5a88962462983e1704c73f2f80fa902e374).
-Nextest passed 54 with 470 filtered in 19.191 s
-(1b82028c1122925c3817988e0d26c649c1959c97c26f19005d637b97fe789871),
-including both new native ABI regressions. The image stage passed in
-1.078 s (8817d38d6308cd6162c1c9fa35681c37ba82f1931b7a14ca8f5930fe8aec0784).
-Exact commands, Cargo timings and JUnit are under
-windows-cuda-g5-context-present-checks-r2. The preserved Inference image
-is 873dd464123a8726443f9dfa1ee2dfe7defd6135a9cb544cc9a06c4dec6cee0a.
-
-Proceed with the corrected owned Compact conversion, independent T32
-proof, metadata and disposable typed final graph. Review the fresh final
-placement before the next bounded T32 forward. None of the source-stage
-checks establishes native CUDA execution or qualification.
 
 ### 2026-11-19 — Compact wider independent reference preparation
 
@@ -11385,134 +7695,7 @@ format are preserved. Both modes retain the existing CPU-only Job,
 600-second absolute deadline, 32 GiB process and Job limits, 64 MiB log
 and five-second cleanup.
 
-On the verified Windows human account, all 74 focused launcher controls
-passed. A model-free admission check authenticated the two exact fixture
-and producer pairs and their four input digests. Worker SHA-256
-890776574ac427a133632766d69f1bcf5cfac31e09d9c3645d7266e49df7af47.
-No wider forward, timing, memory measurement or pass is established.
-After corrected Compact T32 clears, run the wider independent CPU proof
-on the exact same converted candidate before the four-width CUDA probe.
-
-### 2026-11-19 — Corrected Compact FP16 CUDA forward settles and matching raw parity fails
-
-The owned corrected Compact conversion finished in 243.673 s under its
-original 600-second and 8 GiB caps. The original child exited 0, leaving
-the Job empty with no forced termination and peak commit 908,357,632 B.
-Fresh plan b43ddbceb00a82b9ae5cc700bb3e6b633d1ed966cc028592c6e0ab5fe836e715
-bound 48,942 inputs and original FP32 prerequisite receipts. Fresh graph
-971cf2d22d8bb7c874f3e5f5ce014bf2c494d1fb7245126d27d722223ac1577f
-reproduced all 3,441,397,760 weight bytes at
-0c4bd89d032e7dd821071c3559776cd3da50d54d84b6e575373fd8cf7003a7c3.
-The corrected conversion execution is
-547777e60cd994968849c08b5dc158432097ece6b09da37e5008fa7c34b1cc56.
-
-The independent T32 CPU proof finished in 97.569 s and authenticated the
-corrected graph and publisher parameters. The one owned worker completed
-one CPU forward, exited 0 and left an empty Job without forced cleanup.
-Peak Job commit was 15,560,044,544 B. Its execution and proof are
-52e0102daf55445a089485a02522ae4ef6426abf9252af7328b2504cfaf3e945 and
-dd4cd366335e30cafcf53f369585ad16694d9e9a83bea9a96d8180f0d16deada.
-Native metadata finished in 24.534 s
-(44326fef7435afbf4493d41c087f9a30d3e694f27455283d4fdb2ce4b52c12b5).
-
-The fresh disposable CUDA graph stage finished in 32.698 s, with no
-forward and observed device/session settlement. Its complete 1,746 nodes
-include 1,372 CUDA and 374 CPU. All 28 GQA layers are on CUDA, and each
-retains both private rank-four FP16 present outputs at the correct slots.
-The 526 distinct CPU-connected values retain the prior 32-byte maximum
-and 9,443-byte aggregate. There are 173 produced values with a consumer
-on the other provider, totaling 3,872 bytes, and zero implicit CPU inputs.
-Graph execution c523eee7990cae7684493b85f22670fb251e6a218c10733a58c26ae58042ccb3
-and native 932ed619f96b23d3e669f76d18731db1176e4f0944152ed40a866d9922182a3f
-supply the updated exact bounded placement pins.
-
-In bounded scoring, A6000 Load returned in 9.083111 s. All three
-pre-dispatch invalid input controls refused. One actual T32/N8 forward
-returned and synchronized, with 0.270945 s inside the native call. The
-retained log and exact replay verify 28 distinct FP16 FlashAttention
-records. The complete typed execution profile covered 1,746 nodes and
-374 CPU nodes, with a 32-byte maximum CPU tensor and measured input and
-output sums of 11,451 and 5,043 bytes. The original 120-second cutoff,
-32/32 GiB process/Job and 24 GiB device bounds were retained. The Job
-settled with zero active members and no forced termination. Peak Job
-commit was 9,196,949,504 B. Native device/session/host release was observed.
-
-The finite scores picked the same winner as both references. Matching-half
-raw error was 0.0248556137 against the 0.001 limit. Matching-half mass
-error was 0.0000776930 and original-FP32 mass error was 0.0000526076,
-both under 0.05. Original-FP32 raw error was 0.0157556534 and retained as
-diagnostic. The native selector reported the numerical refusal at exit
-101, and the whole run failed in 33.231 s. This is valid kernel and
-placement evidence, with no passing matching-recipe result.
-
-The pinned FlashAttention forward converts max-shifted, unnormalized
-exponentials to half before the probability/value product, keeps the
-denominator in FP32 and normalizes after accumulation. The existing
-independent half reference applies normalized FP32 softmax and uses
-FP32 probabilities for the value product. This is a verified recipe
-difference. Its share of the observed score discrepancy is still
-unmeasured. Establish a literal arithmetic witness and isolate the
-matching reference for the pinned T32 Flash path before another native
-probe. Preserve the numeric gates and original receipts.
-
-The failed bounded run is retained in compact-fp16-present-bounded-t32-r2:
-execution 6247ace73ec75ebb1e762a969a616f46fd46214b995cfba48862d37b9da18f2c,
-native 4ab73f93188955889b3c026ceadf9283ec133ac3c1a7a70f1a8ea1cd50af41a5,
-journal fbc09f3767b51081a827c1e3d2730f5894247d31b99956ecc51378f6b13d7ce5,
-combined log 6f4cc4c73c55b37e21f8e47c21603d541d8fa1e68d37446493ebce8b09c0969b,
-ORT trace 18c95ff3109007fdb54f33ed4cdc761e1a08682abdc99f58e8f7e1331192d11e,
-linked image e4087d642c23e0cd397d1487028ce642934cb347e7aed73408b82e105889243e,
-placement policy 6ed20660e424b16f4dcae628af0996dafd24fcda24b74c25411608e82c773623.
-The verified Windows human account and default owner matched SID ending 1002.
-
-Pinned Rust 1.98.0 and Nextest 0.9.148 used the warm checkout target/
-with incremental=1. Native source group
-28f5f6dd0f7239a09881f5d8aae0ae295052b4ea8389d0bfb0b9ec57e2f08362.
-Scoped Clippy passed in 13.425 s
-(569a2486a3e76062e211801d8edc88c9607000e455724f2593088f1407877f06).
-Nextest passed 54 with 470 filtered in 19.587 s
-(ee8ebdc1866bde61e36a9690f2eea6fadce0a1e12900d3c6d23fa96578fb9b20).
-The exact image stage passed in 1.112 s
-(59a756bfaca47e39014fa2ebcb53e07bc2042c937d7c3b487b07dfab56980463).
-Exact commands, JUnit and Cargo timings are under
-windows-cuda-g5-present-bounded-checks-r2. Pinned formatting and 74 focused
-Python controls passed.
-
 ### 2026-11-19 — Single-tile Flash reference still misses Compact T32 raw parity
-
-The pinned SM86 D128 CUDA path uses one causal key tile at T32 with no
-split workspace. The independent CPU comparator models the pinned
-rounded scaled max, FP32 shifted exponential and denominator, nearest-even
-half conversion of the unnormalized exponentials before the value
-product, and late FP32 normalization before the half output. The
-literal T2 control distinguishes its 0x20b0 output from the previous
-0x20c1 calculation. The comparator preserves the original independent
-reference as separate evidence and models the operation boundaries
-without claiming identical CPU and CUDA instruction approximations or
-reduction order. Nine pinned Torch controls and 74 launcher controls
-passed. The checked Windows owner was the human SID ending 1002.
-
-The checked CPU-only compare ran one T32 forward on the exact converted
-candidate and its original frozen input. Own Job settlement was natural
-in 97.193 s, child exit 0, no surviving processes and no forced cleanup.
-Peak Job commit was 15,561,994,240 B under the original 32 GiB caps.
-Under compact-fp16-present-flash-t32-reference-r3, execution
-870f6da30c35f966606975fcb042b8958d3138dfd3bd5b6bf8a79f76865287a4
-binds the new proof
-20419f1adaa4cdc18b7558e1db8eb30b661366ec40f75d8363b40b65b84b4849,
-the retained candidate, and the explicit --flash-t32 command.
-Worker source 0f410a57014ce09a4703bd52d50e96fcc2f853605e1352b48d641f52daa3cdd6
-pins reference source
-2db3e6fa599633534418785fe0dc38941a4de0b869d980d16effdad174f45406.
-
-The offline comparison used the exact GPU score output
-4ab73f93188955889b3c026ceadf9283ec133ac3c1a7a70f1a8ea1cd50af41a5
-and the unchanged T32/N8 input and original FP32 vector. The revised
-maximum raw error was 0.0303249359 versus 0.0248556137 with the original
-half reference. The revised matching-half mass error was 0.0000865683
-with the same winner. Original-FP32 mass error remained 0.0000526076.
-The revised arithmetic alone does not explain the original score gap.
-No second GPU forward was dispatched and the 0.001 gate remains failed.
 
 Use a disposable exact-candidate layer-0 diagnostic to capture the
 actual half Q, K, V and raw GQA outputs, then replay the same input bits
@@ -11521,84 +7704,6 @@ through the independent attention comparison. All four values occupy
 Authenticate the derived graph, audit actual placement and optimizer
 effects, and retain native synchronization and settlement. Full-width
 and Resource20 remain gated on the original matching parity criteria.
-
-### 2026-11-19 — Compact CUDA layer-0 capture and identical-operand replay
-
-The private test-support work adds four verified half outputs only to a
-disposable in-memory copy, captures ordinary scores and actual Q/K/V and
-GQA output, and preserves the original diagnostic budget and CUDA
-settlement. Inverse replay of the four shared runtime additions restored
-the previous CPU source exactly. The closed CPU source row now binds the
-reviewed current source and retains the exact legacy Focus descriptor.
-No release or current product admission is established by this diagnostic.
-
-The current source generated fresh unqualified metadata in 24.741 s
-(81dd07020ee5e3f3b51b5f55f7efb7d5ad98863d576def4dd82fabaa01fc711e).
-Its A6000 baseline graph settled in 33.544 s with zero forwards, 1,746
-nodes, 374 CPU shape/control nodes, and all 28 attention layers on CUDA.
-The checked baseline graph execution and native receipt were
-af3f5ee2b303a70bbfa09a1545c4a84422d28ce5eed6c5d8ba42047ef4280ef7 and
-89f9c21b2fa40f3ce8af0f043453fd4eeeb42c3799e0ff22fab9e28c8d2f86e1.
-
-The first capture, compact-fp16-layer0-native-capture-r3, refused before
-dispatch because static output declarations changed ORT optimization.
-The complete refused profile graph had 1,728 nodes after shape folding
-and two Slice-to-Split fusions at layer 1. Original limits, empty Job and
-device/host release were observed. Execution
-bcd701c27f51d58af39f708329a9d510caec851847d0c9e81bb2c277c119e189
-and native ed9c2cbb23fb776857ceff5af580e5c331563756ee49cfdf592a09f42bc580ad
-retain the refusal. No forward or FlashAttention record was produced.
-
-The corrected declarations retained the base graph's exact symbolic and
-unknown axes, with the unchanged T32 pre-dispatch and host buffer shapes.
-The literal protobuf control checks those axes. The corrected A6000 probe
-finished in 36.287 s with score call 0.291124 s, 1,746 profiled nodes and
-374 CPU controls. Comparing the complete typed reports leaves precisely
-four added output edges and the corresponding terminal counts. All
-eight scores reproduced the original uninstrumented CUDA run bit for
-bit. The four arrays retain 196,608 finite half words and the runtime
-log verifies all 28 named FP16 FlashAttention calls. The device and host
-settled under the original caps. Peak Job commit was 8,898,359,296 B,
-the original child exited 0, and the Job emptied naturally.
-
-Compact-fp16-layer0-native-capture-r4 retains execution
-4e889bea8e1b8c86c591192de63d568fc363ec5f5c80ab20099bbdede8144ae6,
-native 9705db75efa3e84fc955c3edeaf03e1aef70e5362161087f24250e14b75aeac6,
-journal 56cf1190cdfb781b1ceb67a338cad60fc015e0732d4c1eb17594d70fa4b49900,
-profile cc7af347a6d0bae012d39e4dd4a06734045deed7b7176b9443762e495b5bb73f,
-log 7aa11fcf55732b17a5b9c0d36c86f9a7710b16b7bea078e5081c4b9fd65a629f,
-image e42f7672eaf6f63d3a673980c4a824149d0008f568ca147380ab5329ae3507f9,
-and diagnostic policy ce65207e305be2475c6aa9ad1a341fa7b1e0143a9649ae13b22817cbe155a714.
-
-The initial CPU CLI replay refused a Torch multiprocessing alias of
-the exact replay entry point. Explicitly pinning the entry point in
-its own module census corrected the refusal. The separate successful
-read-only CPU replay finished in 7.558 s and verified 1,725 imported
-module files. Against 65,536 actual layer-0 output values with the same
-captured Q/K/V bits, the source-derived Flash reference differed in 248
-bits with maximum absolute tensor error 0.0001220703125. The original
-FP32-probability formula differed in 12,634 bits with maximum error
-0.00048828125. The replay receipt under compact-fp16-layer0-replay-r5 is
-71414e115c67b7044f6f88f9bcf9ba90cc89f279dcb0e7d90b6a473a7b5990db
-and pins the actual executable code and both GPU receipts. This isolates
-the first attention kernel when its inputs are identical. It does not
-establish the earliest full-model divergence or numerical parity at the
-score boundary. Compare independent CPU layer-0 Q/K/V against the
-retained actual operands next.
-
-Windows identity and default owner matched the human SID ending 1002.
-Pinned Rust 1.98.0, Nextest 0.9.148, warm checkout target/ and incremental=1.
-The final source group is
-7de66bc0f0477fbc4a59f8dae17f353831d911366c7c14fb581177412863b2ea.
-Clippy passed in 11.757 s
-(97e4c92839285e78b9df156afbeb94ee69ae55ad1cb603e6bacbeaa9c10c47bb).
-Nextest passed 55 with 471 filtered in 22.205 s
-(cca9ca5075b6eeebd9a27cd3b267dba8d9e2782ad9fd107b549be3ace887c9de).
-The exact image stage passed in 1.152 s
-(aac80b1ca997db97d65371a25a8f5c5a79b7674829df7542808224a39e5b6c9e).
-Exact commands, Cargo timings and JUnit are under
-windows-cuda-g5-layer0-capture-checks-r4. The two focused launcher suites
-passed 78 and 137. The CPU replay suite passed five in-memory controls.
 
 ### 2026-11-19 — Independent Compact prefix differs before attention
 
@@ -11609,17 +7714,6 @@ runs just one T32 prefix, with zero complete forwards. Thirteen literal
 Torch controls passed, including independent rounding and RoPE bits,
 whole-forward operand identity and out-of-scope refusal. Seventy-eight
 focused launcher checks and live capture admission passed.
-
-The checked run, compact-fp16-layer0-operand-reference-r6, completed in
-93.728 s under the original CPU-only 600-second and 32 GiB process/Job
-bounds. Peak Job commit was 15,563,685,888 B. The child exited 0, emptied
-the Job naturally and required no forced termination. The verified Windows
-execution user and default owner matched the human SID ending 1002.
-Execution d7bbe58012883eb809dd035a7e066ecaf081f9da8cdcf800d0339419966d0431
-retains exact commands and sources. Its proof is
-992381248732f69a8794b3efc7b6672e535cee9a1d68fe451a467274649a7d6c,
-using worker 280ef84a591ea1f48fe1a4d26bf0b3d4b6915ad709f04518e51cb5d1f39a922d
-and reference d3afac6ed511ea50a86a00d378f4627470b06ffc8468fabe539587bef5675fa3.
 
 Against the exact R4 capture, Q differed in 1,140 of 65,536 half words
 with maximum absolute error 0.015625. K differed in 570 of 32,768 with
@@ -11634,124 +7728,10 @@ Retain the original T32 logit, full-width, Resource20 and quality gates.
 
 ### 2026-11-19 — Identical half inputs isolate Compact projection rounding
 
-The second private cut captures the live common half input and the direct
-K, V and Q outputs from the three named CUDA MatMul nodes. The new
-private source preserves the existing CPU descriptor and ordinary scorer.
-The closed CPU transition row rebinds the exact current source after
-inverse proof of the two Windows test-support changes. The new native
-metadata and disposable base graph passed in 24.112 and 33.456 s.
-Metadata execution 465dd7da32c5b83ae8839b0637dd4c1a6b8c1620b774fd525921e9e53feb4970.
-Base graph execution 6d5e8434a350ef1a1f11decd9c6a38bf374fc11fedffb86878cc738806899d34
-and native 47a7cd6f9e0ddf50911cc7a745bcbec4ca2a963772aad5e2e6acc663e26ec104
-bind the 1,746-node and 374-CPU baseline for this source.
-
-A6000 projection capture completed in 36.210 s, with a synchronized
-0.282414 s score call, complete typed profile and all 28 FlashAttention
-records. It reproduced all eight previous scores and the earlier captured
-raw V bit for bit. The fixed T32 output arrays contain 196,608 finite
-half words. The original 120-second, 32/32 GiB process/Job and 24 GiB
-device limits applied. Peak Job commit was 9,377,718,272 B. The original
-child exited 0 with no forced termination or surviving Job member.
-Native session, device and host release were observed.
-
-Under compact-fp16-layer0-projection-capture-r5:
-execution c629759788e9a691d35ba3685754d6b7f6567d2ce42b8138ee069ebbecbd969e,
-native 8a3d7eef63fb0dca71fc5184bb37c151fa75903f95ecbf20dc39a29e09736d0e,
-journal 3ddbd3fc9df9a288b62a7604c520bba51b9d8c7dd26017636f4b08428bb3f06e,
-trace 73b5e17def49efa0643ad06424a12e3b16672f535e37e33639340bf14a67b809,
-log 05e26b041dfaa88a72f1cf4a65b6ce05f8c53728ece61ddbfbf816277ccd2648,
-image 880041390ad896cf1f760606a30da608ff093a23df95e674d45aa919483dc3b2,
-and policy b284acac40a54d2af842d439e48af13671ea50909f44207d8f589f4c700b4527.
-
 The owned independent CPU reference completed in 93.708 s with one
 prefix and zero complete forwards. The 600-second, 32 GiB process/Job
 bounds held, with 15,568,396,288 B peak Job commit, original child exit
 0, no forced termination and empty Job. Verified human SID ended in
-1002. The independent normalized and cast input differed in five of
-65,536 half words, with maximum error 0.00006103515625. With the actual
-CUDA input fed to the independent reference and the same verified half
-weights, K differed in 400 of 32,768 half words with maximum 0.0009765625.
-V differed in 587 of 32,768 with maximum 0.001953125. Q differed in 658
-of 65,536 with maximum 0.001953125.
-
-For each maximum-error projection witness, both values are adjacent
-half words. Exact integer dot products of the same half operands put
-the CPU result closer in all three sampled cases. The CUDA distances
-are 137,564,499,968, 281,762,622,592 and 279,093,832,704 units of 2^-48
-for K, V and Q. The CPU distances are 137,313,406,976, 267,993,191,296
-and 270,661,981,184. This identifies the differing projection reduction
-or final half rounding independently of input normalization. Three
-witnesses do not establish the full distribution or prove which change
-would clear the full-score gate.
-
-Under compact-fp16-layer0-projection-reference-r7:
-execution 0a3a743d59e97e250a533bfbc7f73b13a1103cfa693af0226ca6ef0273d00ef1,
-proof b2c117de8372bc63fd6451c7b7d06ac5316a8e5a45d648585ae80396ff319742,
-worker 50d5c7237cd057a1d08ea79794bbdda0f1e141438a2d22580a760e418f9e3d75,
-reference 06ee65a7c9cad968affb0109e1c9628dad6475c8c999116191a57119a55568cc.
-
-The linked runtime source exposes an independent pedantic cuBLAS FP32
-compute route. The current G5 provider identity only permits inherited
-GEMM2 for full scoring. Isolate pedantic arithmetic on verified identical
-projection operands, retaining separate evidence and the original
-qualification limits. Wider and timing gates remain pending.
-
-The final build used pinned Rust 1.98.0, Nextest 0.9.148, warm target/,
-and incremental=1. Source group
-cae5e1943e4aab9fce5332384eba975e38cb2d0ce7fdc73a363246fa86a7a6b2.
-Clippy passed in 11.576 s
-(4d392feca8bc168cbd1375ba0f29115dc2a37b80695b9faab1b0ff8e658f34df).
-Nextest passed 56 with 472 filtered in 19.619 s
-(3e07795000a08c869d2bc9843e01f41b6ee10228e97d3b7195f3667e1e7cc437).
-Exact image stage passed in 1.117 s
-(5998f641e6cd824986d82496300a03a1ef44184569e720921e39f7bd286dc4f0).
-Exact commands, JUnit and Cargo timings are under
-windows-cuda-g5-projection-capture-checks-r5. Focused Python suites
-passed 80, 137 and 15, including the literal exact-dot witness.
-
-### 2026-11-19 — Exact projection rounding rules out cuBLAS pedantic
-
-The standalone Windows A6000 worker loaded the pinned CUDA 12 libraries
-and used the retained T32 activation, verified external K/V/Q half
-weights and ONNX Runtime capture. GEMM2 mode 16 with compute type 68
-reproduced all 131,072 captured projection words bit for bit. Pedantic
-mode 2 with compute type 69 changed 12,613 K, 17,176 V and 23,368 Q words
-relative to GEMM2. It matched the CPU and exact rounding at the three
-retained maximum-error witnesses.
-
-R9 independently decoded each finite half operand as an integer in
-units of 2^-24. It bounded every signed integer accumulation before
-multiplying and rounded each completed dot directly to half using
-ties-to-even. Exact rounded mismatches were:
-
-| Projection | Words | GEMM2 | FP32 pedantic |
-| --- | ---: | ---: | ---: |
-| K | 32,768 | 394 | 12,623 |
-| V | 32,768 | 582 | 17,184 |
-| Q | 65,536 | 657 | 23,334 |
-| Total | 131,072 | 1,633 | 53,141 |
-
-The isolated result rules out pedantic as the corrective projection
-recipe. Keep the current G5 provider arithmetic and acceptance gates.
-Use the same half inputs and FP32 output in the next standalone
-comparison to isolate sensitivity to the output type. Full T32
-scoring remains blocked by matching-half raw error of 0.0248556137
-against 0.001. Wider scoring, Resource20 performance, installed
-fallback and task qualification remain pending.
-
-R8 under compact-fp16-layer0-cublas-compare-r8 records
-execution bd92912f961653720786448c172e01e44c663a7e6c2431ccb1a268528e2439f0,
-log 43224bc4659ec967e5f6aef39d0628085b75182d7df16fc1c049ee1dc663d2d5,
-and elapsed 13.697673 s. R9 under compact-fp16-layer0-cublas-compare-r9
-records execution 71b0b6f6a6ec9e1be0472a18eb17b67e81a34225fd4d021c22c3e651a86f0c3d,
-log 786a207f9ee8837b3d325761882dd3f85fc54a2c992f23d13780cd70932061a6,
-and source 6ed3e15dd657897d50ef7cd3aef8e8954e743ddb73a7066015725fec7e117e31.
-The owned R9 worker used the verified human user and default owner
-SID ending 1002, elapsed 15.204232 s, peaked at 1,996,873,728 B Job
-commit, and exited 0 with natural empty Job settlement under the original
-120-second and 32 GiB bounds. Its isolated CUDA calls took 0.290743 s.
-This timing covers the projection experiment and carries no model
-latency claim.
 
 ### 2026-11-19 — FP32 projection output improves half rounding
 
@@ -11769,80 +7749,7 @@ FP32 and directly to half.
 | Q | 657 | 23,334 | 657 | 37 |
 | Total mismatches from ideal half | 1,633 | 53,141 | 1,182 | 92 |
 
-Ideal FP32 followed by ideal half rounding differed from direct ideal
-half rounding at 7 words. Raw GPU FP32 words differed from directly
-rounded exact FP32 at 130,273 positions with GEMM2 and 97,319 with
-pedantic. Host half rounding landed close to exact despite those FP32
-word differences. This shows sensitivity to cuBLAS output type, which can
-also change its kernel selection. It establishes neither raw Context score
-parity nor numerical equivalence of a different ONNX MatMul.
-
-The pinned ORT CUDA MatMul uses one type for input and output, so the
-existing half path always stores half. Before changing a candidate graph,
-isolate the existing FP32 MatMul arithmetic using upcast half operands.
-That comparison can determine whether a stock CUDA provider can take
-advantage of the improved half rounding. Keep the existing provider
-identity and acceptance thresholds.
-
-Receipt root compact-fp16-layer0-cublas-compare-r10:
-execution 2ebd241bdcba967ef0decf65bdef4cde0030a0c6b4aceeab8a911edec33a6882,
-log 86d219fc188b98ae8b1df3da7abd6d28563dd1165cc80b132ca8f022ba896930,
-worker 7c880211f4d904acd054f3128c494123ee346fd9d4e5ffdddbd7c5aedfa1668f,
-CUDA helper d1be4edfef0fa17a9e4204e1c727745f5d10db34daaaaf4bf6e8b85135e3c15f.
-The original verified account and owner SID ended in 1002. Child exit 0
-and natural empty Job settlement held in 15.494917 s, with 2,060,156,928 B
-peak commit against the existing 32 GiB and 120 s limits. Isolated CUDA
-calls took 0.312465 s. The focused Python suite passed 82 controls and
-the delegated CUDA ABI and cleanup mock passed ten. The experiment
-did not execute full-model scoring, held-out task checks or Resource20.
-
-### 2026-11-19 — Stock CUDA FP32 projection is a Compact candidate
-
-R11 reproduced the stock CUDA MatMul float call on the same authenticated
-T32 K/V/Q operands. The pinned ORT CUDA float implementation calls
-cublasSgemm with CUBLAS_DEFAULT_MATH when TF32 is disabled. AIRK's pinned
-CUDA binding disables TF32. R11 expanded the exact half activation and
-weights to FP32, ran that call on the A6000 and rounded its output to half
-on the host. It differed from exact direct half rounding at 32 K, 64 V
-and 80 Q words out of 131,072, a total of 176. The current GEMM2 route
-differed at 1,633. All four previous modes reproduced their R10 counts.
-The raw stock FP32 case differed from direct exact FP32 rounding at
-109,050 words. After half rounding it differed from exact FP32-then-half
-at 175 words.
-
-The next candidate keeps the stored learned weights in half. It expands
-the selected inputs and half weights to FP32 before stock MatMul and
-retains the original half output boundary. Use an independent matching
-reference and actual optimized CUDA type evidence to establish the
-candidate's behavior before T32 scoring. Measure FP32 expansion and
-compute against the existing resource and latency limits if it advances.
-No product execution policy or numerical gate changed.
-
-Receipt root compact-fp16-layer0-cublas-compare-r11:
-execution 789277ec76b57fe1ae7a30a47ea90da1a9e9ae2d8f68eddff8d164f6246e494e,
-log 6a84d243a0a649dfb0f0019a6df949943f94f020822d2f58156f42f0711df734,
-worker aa47ae8ba52c27ff38e9ac13a1ffdd0737bfa21a264bc04074d885e8525158ec,
-CUDA helper 576d261c3df6371704f1660a2f588175100c1e8f25dff6a906776117ed8644dc.
-The verified account and default owner SID ended in 1002. The original
-owned Job exited 0, settled naturally with zero active processes and peaked
-at 2,165,411,840 B. Whole elapsed time was 15.250811 s under the original
-120-second and 32 GiB bounds. Isolated CUDA calls took 0.339085 s. These
-calls did not run within an ONNX graph and carry no latency, resource
-qualification or matching raw score claim.
-
 ### 2026-11-19 — Compact FP32 QKV graph is staged and the first native load finds initializer expansion
-
-The R1 candidate adds three casts to each of the 84 original Q/K/V
-MatMuls. The candidate graph has 4,790 nodes versus 4,538. The independent
-metadata verifier and ONNX checker accepted the complete stored graph,
-including unchanged non-projection nodes, public ABI and initializer
-descriptors. The exact copied 3,441,397,760 B half weights retain SHA
-0c4bd89d032e7dd821071c3559776cd3da50d54d84b6e575373fd8cf7003a7c3.
-The staged graph SHA is
-e621cf6bffad1f0a27e3cc1ecba5b4379949295498f6585963620d71cfe4ff14.
-The 13.946907 s staging receipt under compact-fp16-qkv-fp32-staged-r1
-is 87ec206416eda607ff1585809d085e37fc4f8b99a5fc029308b5c78218cefcc2.
-All outputs were checked under the default owner SID ending 1002.
 
 The exact private metadata emitted a separate unqualified profile and
 matched the same staged weight seal. Its owned receipt
@@ -11854,92 +7761,7 @@ tests passing (474 filtered). The first Clippy attempt stopped on a
 missing bundled MiniLM environment value. The next run verified and used
 the existing exact bundled-model-v3 files.
 
-The A6000 R1 session completed Load and returned a full typed graph with
-zero forwards. The owned graph verdict refused a missing explicitly
-typed CUDA weight Cast. The selected K projection had a FP32
-FusedBack_ initializer, produced by the pinned Level 4
-FuseFp16InitializerToFp32NodeTransformer. Its source is separate from
-ordinary ConstantFolding and bypasses that transformer's 1 MiB output
-cap. The explicit half activation and result boundaries survived. The
-independent CPU placement audit found 374 CPU controls, 526 fixed values
-totalling 9,443 B, a 32 B largest value and zero implicit inputs. The
-existing controls and limits were preserved.
-
-Under compact-fp16-qkv-fp32-native-graph-r1, execution
-51357a9e31972730d3fb63613d71730aab638e4b2ccdd953b681d85eea97efbc
-and native result
-528c0fdac01450625f32117072ae6447dceac0f2837e5175ac64db5c359c7cb9
-retain this nonpassing typed result. The child itself exited 0 and the
-Job settled naturally in 38.497513 s, peaking at 9,870,180,352 B.
-Exclude the single named optimizer through the pinned private session
-option, retain the other settings and require live typed CUDA weight
-casts before authorizing T32 scoring.
-
-### 2026-11-19 — Corrected Compact QKV CUDA load and matching CPU reference pass
-
-The R2 A6000 load passed typed verification after excluding the single
-Level 4 initializer optimizer. It retained 84 CUDA FP32 Q/K/V MatMuls,
-84 CUDA weight upcasts, 28 shared CUDA activation upcasts and 84 CUDA
-output downcasts. CUDA owns 1,568 of 1,942 final nodes. The 374 CPU
-shape controls stay within the existing bounded policy. Load took
-9.445163 s and dispatched zero forwards. The original Job and process
-budget held, with 9,142,870,016 B peak Job commit, native exit 0 and
-natural empty settlement after 40.075463 s. The run reused the
-unchanged passed Q/K/V metadata.
-
-Under compact-fp16-qkv-fp32-native-graph-r2:
-execution 9271976d11b3882f4636badb321cdd817e64c3ce87bfb8197c3c5b1bb67509d8,
-native 42a273598b5c8678535691426ed725041a5d9565ff1fbaf535a43938894f07a4,
-operations 43a8df1f600407e75808c911a5560fedf234daeed0f80c088b92db64a40f71f7,
-image 4144f2b0bd14d1d80a32be4390883302499318b2c46c3720a468d647eec37019.
-The distinct unqualified profile is
-dabbc7e062f4f5a350ed486c43c4af2a5cfe5db9dd6c1693739c03a70a5603cf.
-
-The CPU worker independently verified baseline publisher parameters,
-the staged graph, identical half weight bytes and the original input.
-It promoted only the exact 84 Q/K/V projection routes and used the
-source-derived single-tile Flash reference. Its one full CPU forward
-returned all eight finite matching-recipe raw scores alongside the
-separate original FP32 reference. No captured GPU scores or tensors
-were inputs. Under compact-fp16-qkv-fp32-reference-r1, execution
-9388842a664e5c60ae19c988297f6c74d28758c4779056259c956ca6c7bada39,
-proof 304d9b16922ce88f9db181c1e1956d9c0aa99ab29c5ef4dff26f2c37f5b0fa28,
-and worker fcf723d4fa26bc0c1b94c5c2f3a7d51aeaab13f121c3b82c7bb1a8e707e3961e.
-The original Job settled naturally with exit 0 in 104.307812 s,
-peaking at 15,556,407,296 B under the 32 GiB and 600 s envelope.
-Both owned runs used the verified human and default owner SID ending 1002.
-
-The corrected native checks use pinned Rust 1.98.0 and Nextest 0.9.148,
-warm target/ and incremental=1. Under windows-cuda-g5-qkv-projection-graph-checks-r1,
-Clippy R3 passed in 14.219840 s
-(595fbe97949e43936caa12b94a39bea5baeb85e86295b7d82f140227c807c544),
-Nextest R3 passed 56 with 474 filtered in 20.265365 s
-(f1d856becde84017e59a2ad109742e317d90808d3ecbad10ae65db79b6b1c2f6),
-and exact image pin R3 passed in 1.110777 s
-(d3439e5fc4f1f35347826791e97cc230a61aa003115c544c5e5da78bb6cceb14).
-Focused Python passed 82 execution controls and nine ONNX controls.
-Freeze this exact graph and reference for the owned Windows CUDA T32
-scoring comparison. Wider scoring, timing and task qualification remain
-pending.
-
 ### 2026-11-19 — Compact QKV T32 raw error improves and still exceeds the gate
-
-The first scored wrapper stopped at reference preflight before native
-load. Comparing JSON numeric representations refused the source input
-and original score receipt. The replacement check decodes the established
-typed input and compares binary32 score words, preserving signed zero.
-The focused literal regression distinguishes equal binary32 values
-from different JSON numbers and refuses a signed-zero change. The original
-preflight refusal is recorded in compact-fp16-qkv-fp32-native-t32-r1,
-execution 9db8fab83832b2a57caea45ab665333b875c66d0bf0d75f232e69d0f504bb04c.
-
-The corrected R2 launch used the exact Compact graph and independent
-CPU score proof. The A6000 ran one T32 forward and synchronized all
-eight scores within the original limits. The full typed profiler covered
-1,942 nodes, 374 bounded CPU controls and a 32 B maximum CPU tensor.
-The log attested all 28 named FP16 FlashAttention dispatches. Load took
-9.944354 s, the single native call ran for 0.319185 s, and the profiled
-model phase took 0.301877 s. These are T32 diagnostic timings.
 
 | Comparison | Maximum raw error | Mass error | Same winner |
 | --- | ---: | ---: | --- |
@@ -11955,111 +7777,15 @@ with zero remaining processes, no forced termination and 8,896,729,088 B
 peak Job commit. No performance, wider width or task qualification was
 claimed.
 
-Under compact-fp16-qkv-fp32-native-t32-r2:
-execution a479f953b5c13076d7c54388a89e257f6a18dc3cc5031a3bae9fa89e2b99e3ee,
-native 217431438d1bf79bbffa071c9d69d62f4dcb73c44cdee458c19cc50a544d774f,
-operations 310f40478662ab39848d5facdc1ba32eb4d42e3212dd177fc21ef5f2858b86c1,
-profile b4e9ce20f86824bff7b9794fc8273b0358dec8dffa88f66fd5501a993491970d,
-image c10dab311eb581b9bcf5572db05606997475eb20100bd0cf3c2c7fca47b2fe8b.
-The verified human user and default owner were SID ending 1002.
-
-The scored R2 batch used pinned Rust 1.98.0, Nextest 0.9.148, warm target/
-and incremental=1. In windows-cuda-g5-qkv-projection-score-checks-r1,
-Clippy passed in 3.626019 s
-(ed5a7b931182c3ed6f45c0798c76afc86344206422b2a078bc58e235f7f965ee).
-Nextest passed 57 with 475 filtered in 10.835780 s
-(9933d0833d579ed272aac6f6fcf486c176e3b443192036a6c239280c080f6117).
-The exact image build passed in 1.256004 s
-(3bb75b5f4a3c595c262660c2c695968ecd5eaf790fab78bbb359af717e2448fe).
-The Python launcher suite passed 82 and the isolated actual-receipt
-replay checked the specific graph and CPU proof plus the numeric limits.
-
-Next, isolate the pinned CUDA RMSNorm reduction and multiplication order
-and the QuickGelu sigmoid branches in an independent CPU diagnostic.
-Keep verified weights, stock FP32 Q/K/V, remaining half projections,
-single-tile Flash math and the accepted limits. Compare only after
-independent scores return. Formal task qualification separately needs
-a fresh admitted human-judged paired cohort. Historical FINAL, the
-retained training labels and the three-row FP32 timing population do
-not provide that evidence. Requested the location of an eligible cohort
-while continuing engineering.
-
 ### 2026-11-19 — Source-order Compact CPU reference does not close raw parity
-
-The independent worker kept the exact same input, Q/K/V precision
-recipe, half weights, remaining projections and single-tile Flash math.
-It modeled CUDA's lane grouping, fused FP32 square accumulations, warp
-merges and scale-times-inverse multiplication order. It used the CUDA
-QuickGelu sign branches with CPU exp and used CPU reciprocal square root.
-The diagnostic claims source order and leaves CUDA instruction-level
-rsqrtf and expf equivalence unverified. The receipt observed 57 width-2048
-RMS rows/groups, 28 Q RMS and 28 K RMS calls at width 128, and 28 QuickGelu
-calls in one independent CPU T32 forward. The published comparison opened
-the prior vectors only after this result was retained.
 
 | Comparison | Maximum raw error | Maximum mass error | Same winner |
 | --- | ---: | ---: | --- |
-| A6000 versus first matching Q/K/V CPU reference | 0.008541107177734375 | 0.00008143699270950558 | Yes |
-| A6000 versus source-order CPU diagnostic | 0.02014780044555664 | 0.00005301089144071902 | Yes |
 | Source-order versus first matching Q/K/V CPU reference | 0.022173166275024414 | 0.00013162605689176488 | Yes |
 
-The combined source-order replay increased raw error and remains a
-diagnostic. Keep the more accurate matching Q/K/V reference and the
-original 0.001 raw limit. The next projection discriminator can use the
-retained exact layer-0 CUDA half attention output as the original O
-projection operand and the authenticated O weights, before adding a
-mixed-graph layer-0 cut or running another full native forward.
-
-Under compact-fp16-qkv-fp32-source-order-reference-r1, execution
-88823c4c1cddb49a3c0eb7ee1c21e17a47287510ef63bba5f737266746a9bdeb,
-proof 8de5a749c892ab398be38749d43a9d0ce06be54581cbba0cd66546477a163c37,
-comparison 5044ec07354bcda9e4927822905f54df517ac14ecbb5a16dd4ad00a54b41def5,
-worker 83a8d4485649ac1f0681deb54095514b1aa65637b0af34e27210eb4587a23d65,
-and comparison source c5f6dad4dbf12d10f7e01e5a5ae3282cf727854b70ba2f2a88e85e1cafa82bfb.
-The independent run completed in 112.227194 s with 15,555,977,216 B
-peak Job commit, child exit 0 and natural empty settlement under the
-600-second and 32 GiB bounds. The user and default owner SID ended in
 1002. The 82 orchestration checks and all four source-order arithmetic
 controls passed. The post-run comparison also reproduced the retained
 raw and winner results and agreed on mass within floating exp precision.
-
-### 2026-11-19 — Locate the two FP32 downloads and audit prospective Context FP16 sources
-
-The user confirmed the original ContextBench and TechQA downloads are
-the available judged datasets and authorized reuse of eligible cases.
-Retain the exact source archives. Audit blind metadata first and request
-new human evidence only after existing suitable judgments and exact
-native visibility are exhausted.
-
-ContextBench full release SHA
-2f56535bdc73eb8a68bf4ebb49789d8e9cd4f219ea60df6290b85278aee61ca8
-and original TRAIN selection record
-2c271a67417e6ce16efb109df2b2a4903f8554b448e1d448d222008e79a0bb7a
-yield 1,136 total rows, 450 original TRAIN and 686 complement. The literal
-metadata fence found 613 complement cases on 49 TRAIN repositories,
-59 unresolved repo label/URL conflicts and 14 provisional candidates
-across eight repositories. Aliases, fork and clone exposure, source
-rights, native gold visibility and power remain open. The metadata-only
-audit took 0.257 s with exact projection and no text or gold columns.
-Source a2106ef61e28edb61dbf77e6d26a1a074dc851e8c40a893a3efa46e8f9203d55,
-aggregate contextbench-blind-metadata-eligibility-r1.json
-1b4b0dd4c402bf41a30002ea02ff0fb18a4ea771dc7df81f928338eb5370c4fe.
-
-TechQA publisher archive SHA
-6b094ef9a69718f727ce8d7e15c4d961e51032cefaa952e0d6af9d176d7ba118
-contains the original submission-validation input, reference and
-technotes. The 27.785075 s metadata-only stream found 20 exact ordered
-menus, all documents present, 11 answerable rows with offsets, and nine
-unanswerable. All 994 menu documents overlap original DEV and eight
-overlap original TRAIN gold. Validation is a smoke test. Continue with
-metadata-only audit of the original DEV partition and retain the
-historical R4 mirror scope caveat. Source
-05693a3a74037ae16df5262ac7a42b668d2e4a81f5c6afe079585e1ec1a42b88,
-aggregate techqa-validation-metadata-r1.json
-4b9dc72722ee4a33c1b882871d8963001abd2e073a2370454fdbba86cfd641aa.
-Both aggregate outputs were checked with the logged-in human default
-owner SID ending 1002. No model execution, scoring or new labels for
-this inventory.
 
 ### 2026-11-19 — Original TechQA DEV yields a provisional technical-support pool
 
@@ -12114,15 +7840,6 @@ projection using the retained raw half attention operand.
 
 ### 2026-11-19 — Compact output projection benefits from stock FP32 MatMul
 
-The owned Windows A6000 worker used the retained R4 raw binary16
-attention output as the original layer-0 O projection's activation.
-The candidate graph proves that the raw output reaches O through
-unmodified half-to-FP32-to-half casts. Its original 8,388,608 B
-binary16 matrix is the verified external slice at offset 639,602,688.
-The A6000 compared five modes on those same operands. The oracle used
-exact integer dots and direct half rounding on all 65,536 results.
-Two words differed between ideal direct half and ideal FP32-to-half.
-
 | Mode | Half mismatches from the oracle | Maximum absolute half error |
 | --- | ---: | ---: |
 | GEMM2 half output | 823 | 0.001953125 |
@@ -12130,27 +7847,6 @@ Two words differed between ideal direct half and ideal FP32-to-half.
 | GEMM2 FP32 output then half | 823 | 0.001953125 |
 | Pedantic FP32 output then half | 55 | 0.00048828125 |
 | Stock FP32 MatMul on upcast half operands then half | 117 | 0.0001220703125 |
-
-Comparable stock MatMul arithmetic reduces rounding discrepancies on
-both this output projection and the previously measured Q/K/V shapes
-with TF32 disabled. This test used the original graph's retained input
-and has no captured native O output for parity. It supplies evidence
-for promoting the output projection in the next separately identified
-candidate. Use a fresh matching reference and typed CUDA load evidence
-before full T32 scoring. No change to product precision, matching limits
-or release acceptance resulted from the isolated trial.
-
-Under compact-fp16-layer0-output-cublas-r1:
-execution 355c354af9e55f36e6be41fbfd8b89719e13d5c6d5193cbb8bc03e2359ebd97e,
-log 47ffe60a309268cdd1cdb8f607ca18365612ac803099b05195cb55838d472dd8,
-worker 6c0774b90ac0855df993d2e6f0012c2422bfc9e1dd7a2d7aed08af267a8a4240,
-CUDA helper c227310f2efcc9afe5fbb6c3c7b00ec4f3824ab844d4976edfaf9fc7058bee09,
-operand loader 67f0efd23d041485fec2a16645c393d46b500ef23dd9f98b514fef234fc5e46e.
-The worker used the verified account and default owner SID ending 1002.
-The original 120-second, 32 GiB Job settled naturally in 14.033830 s with
-2,113,765,376 B peak commit, child exit 0 and zero remaining processes.
-Native isolated calls totalled 0.333244 s. Two simulated CUDA ABI routes,
-five pre-load refusals and five operand-loader refusals also passed.
 
 ### 2026-11-19 — Compact QKVO T32 increases matching raw error
 
@@ -12163,31 +7859,6 @@ dbf3a746b8ec66d81ba68798988cdc4068d99841c538cbb2963a37125bd3fb5b,
 candidate graph
 0f2407345000cb244674238eead6178bc711238f2a4ddc5b61eef603d87be0b1.
 
-One independent CPU forward on the same input produced eight finite scores.
-It applied the Q/K/V/O recipe with the same Flash reference. The owned Job
-settled naturally in 138.988 s with no active processes and 15,557,750,784 B
-peak host commit against the 32 GiB cap. Its output-name variable collision
-published JSON as reference_worker.py. The original bytes and execution
-receipt were preserved. The verified human copied those exact bytes into
-the expected .json leaf and corrected the maintained launcher. The proof
-was never executed as code. One CPU forward supplied both byte-identical
-proof paths. CPU execution
-35a1f08dd1f892f7333c6bf0928219af2ffd95eb6f0bbe032b2085f94e4f613e,
-proof 768ef122dff10af1cddb887650d6231f65817a8c7138e4294953cb4a95a044a6.
-
-The disposable A6000 load validated 2,026 typed final nodes, 112 CUDA
-FP32 MatMuls, 112 weight upcasts, 56 activation upcasts, 112 output
-downcasts and 374 bounded CPU shape controls. It dispatched zero forwards.
-Metadata execution
-0c161b974b92739900b8f6560a3e16e773bc90732e4617bdb20cb4d42ac37fe1,
-typed-load execution
-665de6f08b4d65db6ed8d0b3257c440f88a5d42924640cb4f453a8ff16f386ab,
-typed native result
-ef46663525337868d8a47fe440b9199bc927cf1625e4b4caa3abeb764e93a1f1.
-
-The scoring run performed one synchronized CUDA forward, verified all 28
-named FP16 FlashAttention dispatches and profiled the entire typed graph.
-The 374 CPU shape controls used at most 32 B per tensor.
 
 | T32 comparison | Previous Q/K/V | Q/K/V/O | Limit |
 | --- | ---: | ---: | ---: |
@@ -12196,131 +7867,8 @@ The 374 CPU shape controls used at most 32 B per tensor.
 | Maximum normalized-mass error versus original FP32 | 0.00006774523027230916 | 0.00003296517572271007 | 0.05 |
 | Winner agreement with matching CPU recipe and original FP32 | Yes | Yes | Matching recipe requires agreement |
 
-The raw error was 3.09 times the prior Q/K/V result and exceeded the
-current limit. The Q/K/V/O CUDA top-two score margin was 4.809185, so
-this fixture gives limited evidence about near ties or threshold crossings.
-The isolated output projection's rounding improvement did not carry over
-to full-model raw agreement on this input. Retain Q/K/V as the stronger
-development result. No additional scoring forward ran. Near ties,
-threshold-adjacent decisions, 8,192-token performance or quality, and
-the 98% paired judged-evidence criterion are unmeasured in this comparison.
-
-The synchronized numeric call took 0.275247 s. The entire run took
-39.022587 s and exited 101 at the numerical gate after CUDA settlement,
-with no forced termination and zero remaining processes. Peak Job commit
-was 9,386,635,264 B. The verified Windows human and default owner SID ended
-in 1002. Under compact-fp16-qkvo-fp32-native-t32-r1:
-execution be1a80373c213654f77bf34c9cab3ae49b4aa44f26a8cffcd73665f1509f6455,
-native 28e3743ea77d55cb6aac3295f2128a110f2ebc44d9c6c841bb0ace1ae0c243fc,
-profile 3e725d44618c0209212166658cd84700d8de089147d629c17fee3f9264876c93,
-operation journal 30594a7dec4cf65b3adc9536790e6ec984eac9a52fb33109a537d3d7c9faefc2,
-and image 47dca1b7aa0fefc47f9cd19da79a0b7863183162c94c6aebd571e9f1751d209e.
-
-The final scoped Windows checks used pinned Rust 1.98.0 and Nextest 0.9.148,
-warm target/ and incremental=1. Clippy R2 passed in 13.932804 s
-(2f470f4138c6d7a17406fc85e9945fad4d0c30eef7fa1c350ad9077933613edd).
-Nextest R2 passed 58 with 478 filtered in 20.568531 s
-(2cf4635cc24d7317572102dd9711fb9f9b095e2d5328f180ac0dbbefe9257547).
-The image stage passed in 1.173921 s
-(402e3d5199a9a30bb7fc7f046282c8e45302adaf6712c759eb5c6812d761d735).
-The exact commands, Cargo timings and JUnit are under
-windows-cuda-g5-qkvo-checks-r1. The 82 existing launcher checks, six
-independent graph cases and five pinned Torch controls passed.
-
-### 2026-11-19 — Compact QKV CUDA development screen at three widths
-
-The approved 0.010 raw development screen ran on the retained Windows
-A6000 Compact Q/K/V candidate. It reused stage
-87ec206416eda607ff1585809d085e37fc4f8b99a5fc029308b5c78218cefcc2 and typed
-load receipt 9271976d11b3882f4636badb321cdd817e64c3ce87bfb8197c3c5b1bb67509d8.
-Both normalized-mass limits were 0.05. The approved same-recipe
-qualification limit remains 0.001. The historical T32 raw error of
-0.0085411072 passes the development screen and exceeds qualification.
-
-The independent CPU Job completed exactly three frozen forwards in
-414.591263 s with 15,576,215,552 B peak host commit. It exited naturally
-with code 0 and zero active processes. The 64-by-64 reverse causal Flash
-approximation narrows each tile's exponents to half and accumulates in
-FP32. CUDA and CPU matrix multiplication, rescaling, exponent and
-reduction ordering can differ. Under compact-fp16-qkv-fp32-wider-reference-r1,
-the proof is f0d0e01fa28e7a876f1c57bc9894dff7e2a915ac8bf8150885b2aac2fdff2f14
-and execution is 3f160706e152bbd47a229f759db820fc99932447411a20aeb4b285dc4295e798.
-
-| Tokens | Max raw error vs matching CPU | Max raw error vs original FP32 | Max mass error vs matching CPU | Max mass error vs original FP32 | Native call | Development screen |
-| ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 128 | 0.006990910 | 0.005245209 | 0.000687708 | 0.001211228 | 0.300056 s | Pass |
-| 1,024 | 0.068153381 | 0.056758881 | 3.7324634e-8 | 1.7181386e-8 | 0.202312 s | Miss |
-| 8,192 | 0.046493530 | 0.058982849 | 0.010781661 | 0.006315817 | 0.696034 s | Miss |
-
-All three complete eight-score orders agreed across CUDA, matching CPU
-and original FP32. Native top-two gaps were 1.371896505, 14.902744293
-and 0.685325623. Matching-reference gaps were 1.368766785, 14.968845367
-and 0.733833313. At T1024, zero-based slot 6 stayed ahead of slot 7.
-Their native gap was 0.040618896, versus 0.027729034 in the matching
-reference and 0.017845154 in original FP32. Even the best shared score
-shift would leave maximum residuals of 0.033050537 at T1024 and
-0.045709610 at T8192. This batch had no near-tied winner or active
-calibration threshold. It supplies no paired judged-evidence result.
-
-Each synchronized forward used all 28 named FP16 FlashAttention layers
-and profiled 1,942 final nodes, including 374 CPU shape controls with
-at most 32 B per tensor. The 0.696034 s T8192 measurement is one
-profiled call. The ORT model_run interval was 0.680451 s. The T8192
-adapter free-memory snapshots were 45,544,898,560 B before and
-43,397,414,912 B afterward. Exact peak VRAM and unprofiled p95 were
-unavailable in this batch. The original 120 s, 32 GiB host, 24 GiB
-device reservation applied. The wrapper finished in 48.935632 s with
-8.41 GiB peak Job commit (9,032,601,600 B), 7,931,219,968 B peak process
-RSS, a natural exit 0, session and device teardown, and zero active
-processes. The verified Windows human and default owner SID ended 1002.
-
-Native outputs under compact-fp16-qkv-fp32-native-development-r1:
-execution ebf0f2e1eadd7ff543479a254ed81240af4830a1cc9c1c78b1db69e5f1841ade,
-native 4da43ecdfaeba452cc65009bcadfb82de942253c89a7d544c6285ad90855993a,
-journal 378cb9185817d454a8d68c557ceae8cc4408653c7a8d9cc2811cb6a764d53f63,
-profile dba6bd01f05905a575044825186e663f08ea1bcf64830c84e6affd376d9f9cd0,
-stdout d1b6e5b692c4b5c1751afddaf1b4e7e5b8c864a44eebf99a985ae995664c0423,
-and image 4c2950d0ccef7d2f9cb0d5607d6982164ea26603ba797af5a76908b3ea7c729e.
-
-The final Windows Rust 1.98.0 and Nextest 0.9.148 checks used the warm
-target/ with incremental=1. Scoped Clippy passed in 3.623422 s
-(41074ba446e658028ac68a06d94cf4624362c331f05a6c1512e429d96e70c92a).
-Nextest passed 59 with 479 filtered in 11.616897 s
-(fa3f9569474763ef39fcf33afd3ff52c219d1aa0256c5bafd701a93eed6bc901).
-The linked image build passed in 1.158569 s
-(f66c7e885b97cf5d4ab80fb4ba79893ac05584ef0904294b4f13e086360ac34b).
-Exact commands, timings and JUnit are retained under
-windows-cuda-g5-qkv-development-checks-r1. The scoped FP16 Python
-suite passed 108 tests and the repository checks passed.
-
-The wider raw results keep same-recipe qualification and Resource20
-blocked. Use T1024 to isolate arithmetic differences on identical
-attention operands before authorizing another full-model run. Retain
-the stable rankings as development evidence. The separate confirmed
-human-judgment cohort and composed Answer checks remain open.
-
 ### 2026-11-19 — Compact T1024 identical-operand FlashAttention
 
-The retained Q/K/V half-weight candidate added only four temporary
-layer-zero outputs. The exact all-live T1024 input completed one
-synchronized A6000 forward. All eight binary32 score words matched the
-sealed ordinary CUDA row. All 28 attention nodes logged FP16
-FlashAttention. The complete profile retained 1,942 nodes, 374 CPU
-shape controls and a 32 B maximum CPU control tensor. The captured
-native call took 0.535985 s including instrumentation. The original
-120 s, 32 GiB host and 24 GiB device envelopes applied. The wrapper
-finished in 51.326283 s with 9,220,952,064 B peak Job commit,
-7,931,625,472 B peak process RSS, exit 0, session and device teardown,
-and zero active processes. The verified human and default owner SID
-ended in 1002.
-
-The CPU replay took 9.357505 s. It reused the exact CUDA half Q, K and V
-words and compared 2,097,152 raw attention output words before the output
-projection. The maximum native magnitude was 2.68359375. The result
-does not assign the full eight-score drift to a layer or establish
-agreement elsewhere in the model.
-
-| CPU attention calculation | Different FP16 words | Maximum absolute error | RMS error | Differences above 0.001 |
 | --- | ---: | ---: | ---: | ---: |
 | Dense FP32 softmax | 156,308 | 0.0009765625 | 0.0000186754023 | 0 |
 | Reverse 64-by-64 tile reference | 30,720 | 0.0009765625 | 0.0000099637828 | 0 |
@@ -12334,28 +7882,6 @@ precision changes for a repeatable, consequential case with an isolated
 cause. The 8,192-token Resource20 sequence and paired judged acceptance
 remain gated.
 
-Under compact-fp16-qkv-fp32-layer0-t1024-r1, execution
-6e64b19cd5a440b9f4f56f16fd6ef27f422af4e636e2694be3adf249eedbabf7,
-native 6725b3ac6d793601a100ff7d6e812837d58b4aa33ec2b11af00d1936b2d15e03,
-profile d6b2abfd74942cb68bf1ba244b3f23801cf4b33f54b9d0e1d5fd4a97e9fd6450,
-journal 0b43eb4d20d1a7033be69976e0eea4cc30479eb16261128922e5e6df73902cd5,
-stdout 92215420a01a509c4725bb2d92551438f236a17eacfbdac9fc58f04aba67ac9a
-and image d64fb2b48039dcdc66ec7f2e7c374b2dd3fc5161932419d9a6f1f693db6058d6.
-CPU replay command receipt compact-fp16-qkv-fp32-layer0-t1024-replay-r1.json
-is 371301d8fcb9e8c05de5be794f89421829e9083d014ba08ba3b72aca2031fb2e.
-
-Pinned Rust 1.98.0 scoped Clippy passed in 13.654453 s
-(0353f3b269380757fd6cac18fd46ee6209d2a79c29640f230d1861e5467a4273).
-Nextest 0.9.148 passed 61 with 478 filtered in 25.367382 s
-(deacd06ffbefbac479159dbd5f69586fdd15a60496760bbb959e9230ab73ac21).
-The JSON-linked image built in 1.116906 s
-(cdcbe126574d242b642eebda097e530474768a9084276ec04b20b7e2748f17ae).
-Commands, pinned input seals, Cargo timings and JUnit are under
-windows-cuda-g5-qkv-layer0-t1024-checks-r1. Both crates used the warm
-Windows target/ with incremental=1. The selected FP16 Python suite
-passed 109 tests, the TechQA suite passed eight, and repository checks
-passed.
-
 The held-out work independently reproduced 77 provisional TechQA cases
 and 14 provisional ContextBench cases. The new exact TechQA archive
 dependency receipt is
@@ -12367,30 +7893,6 @@ with budget stops and abstentions. The 98% result requires exact-artifact
 calibration, paired human evidence judgments on a native-visible frozen
 cohort and enough sample power for clustered and long-context outcomes.
 [Confirmation data audit](../arbiter/software-v2-data-audit.md#techqa-menu-dependence-and-confirmation-readiness)
-
-### 2026-11-19 — Context FP16 supplemental candidate recruitment
-
-The user approved adding 90 technical-support and 50 repository
-candidates beside the retained inventories. Authenticated collectors
-and the private roster index reached both screening targets. IBM
-Cloud supplied 25 standalone human candidate requests with publication
-passage relevance. AWS documentation filled the remaining 65 with 53
-literal answer matches and 12 formatting-dependent leads. The
-MultiLang collector reproduced its 50-row private metadata roster
-byte for byte. Current upstream GitHub metadata identified 49
-canonical repositories and left one redirect open. Eligibility,
-admitted human sufficient evidence, exact native menu and 8,192-token
-coverage are pending. No model scoring or paid labeling ran.
-
-Roster index context-fp16-supplemental-recruitment-r1.json SHA-256
-12c08960c1a879be0884e6a9fc036d1e43a4985b7b15934ec8a9254333169bcb.
-The verified execution account and default owner ended in SID 1002.
-The IBM source projection completed in 2.716939 s, AWS source matches
-and selection in 2.990607 s, independent MultiLang replay in 0.578 s,
-and the 50-request upstream query in 4.555 s. The separate receipts
-retain byte pins, roles, and exclusions. Proceed with exact source
-rights and exposure review before native menu and visibility capture.
-[Supplemental source audit](../arbiter/software-v2-data-audit.md#supplemental-90-and-50-candidate-roster)
 
 ### 2026-11-19 — Confirmation source spans and pinned upstream screening
 
@@ -12439,21 +7941,6 @@ exposure remain open. The AWS review checked the 24 withheld cases
 against all 485 literal occurrences. One case has a unique line-level
 lexical lead. An independent judgment is still needed for each case.
 
-Commands from scripts/arbiter/analysis/public_source_admission used the
-provisioned PyArrow Python with -IB screen_repository_confirmation_replacements.py
---directory <absolute repository-confirmation-multilang-r1> --gh <pinned gh.exe>
-and then the same command with --tranche 2. The two checked batches,
-including their focused controls and output audits, took 15.8971165 s
-and 15.2942993 s. The AWS Python -I -B -S audit_aws_repeated_answer_locations.py
---projection <absolute aws-techqa-style-source-projection-r1/aws-source-projection.json>
---seconds 75 took 0.606184 s inside the collector. Three repository
-screen controls and four AWS location controls passed. Source and case
-identities, ranges and refusals are retained in the linked private receipt
-digests. No case was admitted and the paired 98% result remains unmeasured.
-The exact CUDA candidate still has zero active calibration rules and
-exceeds 0.001 matching-reference raw error. No model run was repeated.
-[Audit and receipt hashes](../arbiter/software-v2-data-audit.md#replacement-screening-and-repeated-aws-answers)
-
 ### 2026-11-19 — Active cohort after excluding the 24 ambiguous AWS cases
 
 Verified the active TYAI\tdotn interactive Windows session, effective SID
@@ -12486,25 +7973,7 @@ The checked replay including output audit took 15.6852039 s. Eight focused
 preparation controls passed and primary discovery passed all 11 selected-goal tests. The partially exposed historical CAL split
 stays separate from confirmation. No task forwards ran.
 
-Under the private campaign root, cal100-retained-population-replay-r1.json
-has SHA-256 3a15febdd68f7ab4f2a3572981a039e21a30f218a2a4e8b482641153d488773f.
-The ordered census cal100-retained-census-r1.json has SHA-256
-84ba7c6834a95e2ea4683d13a7a1ec0d6aec4754982850041851fb180f0a85d8.
-Use python -B -S scripts/arbiter/evaluation/selected_goal/replay_cal_population.py
-under the checked human shell, adding --census-only for the census.
-The current paired Answer runner requires Focus disabled and Context ready.
-Fresh CAL capture needs Focus enabled and zero Context forwards under renewed
-U110 scope. The exact GPU calibration still has zero active rules.
-
 ### 2026-11-19 — Native AWS indexed reads on the active 41 cases
-
-The isolated CPU service indexed the 27 original source documents and returned
-all 41 requested ranges through airk_read_file on one publication. Every
-original document hash, citation location, returned line and extracted answer
-digest matched, including the fenced-code case. This is an indexed source-read
-check. Native offered menus, Answer delivery, rights review and sufficiency
-remain separate. Three native read controls passed alongside the five staging
-controls. No Answer or GPU arm ran.
 
 Run checked Python -I -B -S
 scripts/arbiter/analysis/public_source_admission/verify_aws_native_source_reads.py
@@ -12516,20 +7985,6 @@ The owner receipt owned.json is
 The process exited 0 in 57.902 s with no remaining Job members, using
 124,477,440 bytes peak Job memory. Ownership audit covered 494 descendant
 outputs in the checked batch, which took 58.7835723 s including validation.
-
-### 2026-11-19 — Fifteen-hour Windows and Linux CUDA FP16 target
-
-The user requested release-ready Windows and Linux CUDA FP16 within 15 hours
-to inform the weekend Mac rental and Azure Radeon preparation. The UTC clock
-was 2026-11-20 02:10:54 immediately after the request, giving an approximate
-target of Friday, 20 November at 10:10 a.m. America/Denver. Keep original
-per-run deadlines and Windows-before-Linux GPU order. No booking or publication
-was authorized. Windows matching-reference parity, exact-artifact calibration,
-paired quality, both variants' resource and fallback qualification remain open.
-The retained Linux controls exercised typed refusal. The live runtime loader
-currently accepts only Windows x64, and the manifest and compatibility digest
-require Windows DLL semantics. A Linux persisted-contract decision is pending.
-The evidence does not support a release-ready estimate at this checkpoint.
 
 ### 2026-11-19 — TechQA TRAIN product exposure and ContextBench span verification
 
@@ -12548,20 +8003,6 @@ open. Windows human SID and default owner ended in 1002.
 [Source audit and receipts](../arbiter/software-v2-data-audit.md#product-family-exposure-and-repository-evidence-labels)
 
 ### 2026-11-19 — T1024 suffix replay and prospective quality population
-
-The isolated CPU replay substituted only the sealed CUDA layer-zero raw
-attention output in the independent T1024 forward. Maximum raw difference
-against the same native score vector fell from 0.0681533813 to 0.0616683960.
-The two CPU vectors differed by up to 0.0520057678. Layer-zero substitution
-alone leaves a large residual. Preserve the 0.001 limit and localize the
-remaining drift at sparse residual-stream observations before changing
-precision. The replay was diagnostic. It ran no CUDA work and did not
-generate a new qualification reference. The checked CPU process exited
-0 with 15,795,576,832 bytes peak Job memory and no remaining Job members.
-The command used checked Python -I -B -S replay_compact_t1024_suffix.py
---output <fresh campaign child>. The private compact-qkv-t1024-suffix-r1/execution.json
-digest is fed80a349e4f0a10e8dbc39ea0964af9d37fd22c623ccf87de0c41afdf195df5.
-Three focused suffix controls passed.
 
 The active confirmation group census used checked Python -I -B -S
 audit_active_confirmation_groups.py --directory <campaign-root> and took
@@ -12602,52 +8043,6 @@ commands. After the run, the stage CLI was broadened to accept a fresh
 numbered directory for reproduction. The measured manifest retains the
 actual stage source identity.
 
-### 2026-11-19 — Large FP16 preparation retained at the G5 source boundary
-
-The original Large graph is f8ba5d3e…c32fd94 with 36 attention layers and
-8,045,328,384 expected FP16 weight bytes. The exact Large FP32 scoring
-and Resource20 prerequisite hashes matched. Preparing the metadata for
-48,945 inputs totaling 22.06 GB hit its original 600-second deadline
-during final reauthentication (600.143966 s). Preserve all partial files
-under large-fp16-conversion-plan-r1. Their presence does not authorize
-conversion, scoring or placement.
-
-A 947-file sample took 1.9619713 s serially and 0.9402053 s with eight
-readers. The maintained preparer now uses up to eight workers in batches
-of 64, retaining full byte and path checks in both observations. The
-conversion owner suite passed 87 tests with python -IBS
-scripts/tests/test_arbiter_fp16_execution.py. The r2 attempt refused in
-0.7996653 s on a changed native runtime.rs before producing a plan.
-Resume with reviewed current Windows G5 Clippy and Nextest/JUnit identities
-after the running diagnostic source change. Large CUDA execution still
-follows the Compact gate.
-
-### 2026-11-19 — Linux CUDA build inputs and compiler probe on WSL2
-
-The verified Windows user and the registered Ubuntu user tyler (UID/GID 1000)
-ran separate checked batches. Ubuntu 24.04.4 LTS on WSL2 5.15.167.4 exposed
-/dev/dxg and the mapped libcuda.so.1. No AIRK CUDA provider or cuDNN payload
-was found in the approved existing input roots. The initial inventory took
-1.889 s. Do not use Ollama-private libraries as AIRK dependencies.
-
-All 17 retained ORT 1.30.0 source/dependency archives matched the reviewed
-source closure. Twelve publisher-pinned CUDA 12.8 Update 1 and cuDNN 9.10.2.21
-Linux redistribution archives totaled 2,744,133,764 bytes. The user-owned
-guest extraction took 205.2104 s and produced 6,756,105,954 expanded bytes.
-One nvcc 12.8.93 compile emitted a real sm_86 FP16 object with the expected
-cuDNN headers in 1.955 s. The object has 11,192 bytes and SHA-256
-e9f7e26bafd3834205aa10c3541543edeef738e00bad259324abbe21ccb85c50.
-Six Linux preparation tests passed. No CUDA initialization or model run
-took place. The Linux preparation README (`git show 609d3ae1e:scripts/arbiter/evaluation/linux_cuda/README.md`)
-records exact commands, identity, inputs, output roots and source roles.
-
-| Private evidence | SHA-256 |
-| --- | --- |
-| linux-cuda-user-inventory-r1.json | c688217952236ce4a849bfede3ea30c84a6b61366a229b72faf3754067e2b231 |
-| linux-cuda-redistributions-r1/acquisition.json | 07f177d5faf4b365d1d1a9351b62b8123e96572cc6a2362fb1cec44375fb6b5c |
-| linux-cuda-build-inputs-r1.json | b24ddaa3c8c69f731cc1a6c79d2026eff01c9f9f62bb9c73652c84219954ab3a |
-| linux-cuda-sm86-compiler-r1.json | 8d4c07a7c6b7a57e4d0f718118f9420faa136c769738f5bda2a5457652812d60 |
-
 ### 2026-11-19 — First complete publisher menu on the native service
 
 All 3,526 TechQA source documents needed by the 76 ordered menus were
@@ -12670,22 +8065,7 @@ rights controls passed. The collector README gives commands for both batches.
 
 ### Linux ELF runtime contract decision, 20 November 2026 UTC
 
-The user approved separate scientific and product Linux ELF manifests,
-pinned Linux dependencies and a Linux compatibility digest. Linux loader
-and descriptor implementation can now proceed. The WSL2 build produced
-the shared ORT ELF with SHA-256
-`17f7cf47ad0d7b5ac895ae588fd62c7f85a13842588161b6a24c7d480f062be4`.
-The CUDA provider build is in progress. Native Windows qualification precedes
-Linux GPU execution.
-
 ### Windows Large metadata and CAL100 setup observations
-
-Large preparation verified 48,945 inputs (22,064,489,157 bytes), checked
-21 G5 sources and 27 required test selectors, and finished in 280.412525 s
-under its 600 s limit. The 36-layer plan projects 8,045,328,384 weight bytes.
-The private large-fp16-conversion-plan-r3/large.json SHA-256 is
-`5c4b041301df205f2346f1e955677de492280764f8abfa8c327236ab5a7281b5`.
-Graph conversion and model measurement follow Compact qualification.
 
 The fresh CAL100 setup published all 753 files on one index, verified MiniLM
 search, and warmed Focus and Compact. The first attempt encountered a typed
@@ -12698,23 +8078,6 @@ entries and reverified input seals. The outer receipt is
 and the fixture closure is
 `6843e6cf64036de389de91aa5d4539665f152918c18e6742f37c9f74b1ef376c`.
 The 13-phase pre-forward capture and exact-artifact rule fitting follow setup.
-
-### Provisional 0.07 raw parity for FP16 development, 20 November 2026 UTC
-
-The user authorized the 0.07 maximum absolute raw-score ceiling for
-development on this version. The four frozen Windows Compact Q/K/V cases
-fall within that ceiling and keep the same winner. Matching-reference
-top-two margins are 4.821965, 1.368767, 14.968845 and 0.733833 at 32, 128,
-1,024 and 8,192 tokens. None exercises the 0.14 possible winner-swap
-interval. The maximum observed mass deviation is 0.010781661. Retain
-historical qualification outcomes against the original 0.001 limit. The
-release decision requires a frozen rule and independent confirmation.
-
-All six ContextBench revision-scoped native fixtures verified their 24
-staged ranges, each on its own publication. Five cases have complete
-native-visible spans. Three adapter controls passed. The
-[data audit](../arbiter/software-v2-data-audit.md#native-reads-at-six-contextbench-revisions)
-records six input revisions, receipt identities, times and Tailwind exclusions.
 
 ### CAL100 native dispatch controls and TechQA pre-dispatch pilot preparation
 
@@ -12733,16 +8096,6 @@ without starting a model. Four control tests passed. An actual native run
 is needed to measure offered actions and prompt lengths.
 
 ### Compact T1024 decision-row diagnostic and provisional rescreen
-
-The full A6000 forward returned the same eight ordinary score words while
-exposing four existing K-projection inputs for position 1023. The normalized
-device/reference rows matched at layer 0. They differed in 1,773, 1,909 and
-1,929 of 2,048 half words at layers 9, 18 and 27. Their relative L2 differences
-were 0.001040, 0.002022 and 0.003061. The profile retained all 28 Flash layers.
-The owned run settled in 55.84 s with 9,484,779,520 bytes peak host commit.
-A preceding attempt refused a profile whose math digest incorporated modified
-test source. The successful four-output probe used the original six math
-sources and matched the retained candidate identity.
 
 The executable development check requires the same winner, maximum matching
 raw error 0.07, and both mass errors at most 0.05. The replay under the new
@@ -12774,21 +8127,6 @@ The sealed native request roster is
 `586f4d2d22c2cc4daef0c6b71bef5035f8165f9f8bde546a093d08d474049d67`.
 [Observed native outcome](../arbiter/software-v2-data-audit.md#first-techqa-offered-action-pilot)
 
-### A6000 dedicated and shared capacity observer preflight
-
-Windows reports WDDM, driver 597.06 and 49,140 MiB total A6000 memory.
-DXGI enumerated two A6000 descriptions in the remote session; one matched
-a physical WDDM adapter counter. The sampler bound that LUID to the
-campaign's exact NVIDIA UUID. The checked user's desktop process supplied
-real dedicated, shared and committed counters. The original-handle test used
-a separate CPU child, proved host commit sampling, observed a natural exit
-and rejected a mismatched PID. No model workload ran for this preflight.
-Resource20, mixed widths and actual pressure measurements need their own
-timed runs and sampler receipts. The PDH process preflight digest is
-`1355bf037b06388de8eab9420bcb323916edffdb92ebdc2cf01c6ec231dd2124`.
-The snapshot digest is
-`beaeefb4cb6dc66d60c8e136affe43c89cabad1bd5d93f4e3db6433447adc7d4`.
-
 ### CAL100 capture association and independent certificate source
 
 The first full attempt stopped after the first Answer. Four native Focus
@@ -12809,28 +8147,6 @@ preflight digest
 Seven controls passed, including checking the closing phase, independent
 counterfactuals and matching native sources. No complete CAL100 closure
 or fitted rule has been obtained.
-
-### Large independent FP16 inputs and launch preparation
-
-The Windows Large source preflight authenticated all four native inputs,
-including its distinct T128 digest, the original reference producers and
-the publisher roster. It took 12.4751 s and did no tensor work. Its private
-receipt SHA-256 is
-`c01cd56af84f90a6b842c5318f0c3e8eb757f14a9ce3387752c928c2f835c8c7`.
-Three metadata controls, two launch controls and 53 graph/reference controls
-passed. The launch controls verified separate 32 GiB process and Job limits
-for a real tensor-free child. Original FP32 and matching state weights alone
-total 24,135,200,768 bytes before sharing. Large forward peak memory and
-duration are unmeasured.
-
-The scientific Compact attention predecessor is accepted for Large
-development. The two retained sessions cover T32 and T128/T1024/T8192,
-all 28 Flash layers, all-masked/hole/position pre-dispatch refusals, and
-no graph-visible square sequence tensor in the 8,192-token graph. This
-does not close Compact release qualification. The fourth Large metadata
-attempt detected an edit to the Linux manifest source during final input
-authentication at 239.038 s. A source-stable epoch and fresh receipt are
-required before consuming a Large conversion plan.
 
 ### CAL Search observation and TechQA Focus refusal investigation
 
@@ -12869,60 +8185,6 @@ Re-run affected calibration and paired evidence with the selected profile.
 The 512-profile CAL R3 fixture was superseded during indexing. Earlier
 512-token evidence retains its observed configuration. The prior Context
 development ceiling of 0.07 and all release gates retain their scopes.
-
-### GPU precision selection in Admin and Workbench
-
-Both selectors derive available GPU precision choices from native Status3
-variants. CPU-only and FP16-only installations expose their actual choices.
-An unavailable saved precision is displayed disabled, leaving its persisted
-value visible to the user. The browser fixtures cover disconnected, CPU-only,
-FP16-only and engineering states. Type checking, the five web assets and
-their byte-rebuild check passed. The scoped Chrome tests passed 74/74.
-The full Admin suite passed 295 with two private capture cases skipped.
-One earlier Edge attempt passed its test body and reported a busy lockfile
-during cleanup. No installed FP16 model or end-to-end Auto selection was
-observed in these UI checks.
-
-The width decision requires a separate native 1,024 resource identity.
-Implement it in resource-policy/3 using the existing layout, 1,024 input
-tokens per Focus pair and a distinct schema/digest domain. Preserve /2's
-512-token canonical bytes and digest, the shared 8,192/120-second allocation
-and the existing external configuration and state layout. The check of the
-original DEV_Q002 pair retained all 858 publisher tokens and 166 padding
-positions in a 1,024-wide input. The case informed the width decision and
-is tracked as exposed. [Width and exposure audit](../arbiter/software-v2-data-audit.md#focus-width-selection-and-exposure-of-dev_q002)
-
-### Windows Compact unprofiled model timing and Large FP16 conversion
-
-The fixed-width session completed a cold load in 11.826674 s, a warmup in
-1.197813 s, then 20 synchronized T8192 model calls. Median was 0.660805 s,
-p95 0.666346 s and maximum 0.670840 s. All 21 vectors matched the original
-native words. The run observed 588 Flash records. Peak Job commit was
-8,998,772,736 bytes. There were 140 resident process-counter samples,
-with maxima of 6,716,731,392 bytes dedicated and 79,691,776 bytes shared.
-The historical Windows FP32 T8192 p95 was 3.245899 s. CPU work overlapped
-the development run. This is component timing; Answer p95 is still open.
-Fixed receipt `b43d40d0b1edce0cf747a935dc4e28f7f6bcc7cd0b92fc1f981640a68f98c79a`.
-
-A separately loaded session cycled 32, 128, 1,024, 8,192 and 32 tokens
-three times, returning all fifteen exact vectors. Mixed p50 was 96.198 ms
-and maximum/p95 664.392 ms. Dedicated and shared sampled process maxima
-were equal across the three cycles, 6,179,856,384 and 79,691,776 bytes.
-Sample counts by cycle were 14, 10 and 10. Both jobs closed naturally with
-zero members. An earlier run stopped after eleven timed samples when its
-journal used the wrong ordinal class; that attempt has no 20-sample claim.
-Mixed receipt `c9b4471c3d657ef6c13ea741b3168a2fdc99c8b65e30a7e0994146c4a3e0561f`.
-The closed graph's full allocation peak, pressure sweep and installed
-service remain separate gates.
-
-Large conversion completed at 331.9200785 s under the original 600 s/8 GiB
-Job. Peak commit was 914,485,248 bytes. Source seals remained intact. The
-1,142,250-byte graph digest is
-`c00371ad9407c25bd52999d87327115025b7c6f55a4e585645ca112d858de5bd`.
-The 8,045,328,384-byte FP16 weights digest is
-`5b053f02795e72ff88123b28f89d3f2c89da055e9ed2228bc60809dd0a2b4270`.
-Owned execution `85b927e9ea3746995eaf57c6777d777a9c3879c6750c121dcf42c6bb54fc0e87`
-consumed Large plan `d09ee0900ae7b13f251272170ef27d5de3181ea6b7ca16612f33e364a77ece0b`.
 
 ### Focus at 1,024 positions, exported graph and CPU publisher verification
 
@@ -12989,97 +8251,42 @@ cal100-focus1024-capture-r1.
 
 The exposed TechQA DEV_Q002 width-selection pilot now has a literal returned-evidence audit. The receipt techqa-delivered-evidence-q002-r1.private.json (bb5d7f10f28ee84a25766f7e897f25bd96b2904e32736e82fedd4f3a72ddef1a) verifies all original records and hits against immutable source and Answer identities. The one matching document returned only 43 of 154 required span bytes; four focused controls passed covering repeated snippets, clipped returns, UTF-8 byte offsets and fragment unions. Compare the reissued 1024 case only as exposed engineering evidence.
 
-Large FP16 independent CPU reference on the 32-token input completed under the original 32 GiB Job after reading the three publisher BF16 shards parameter by parameter. Verification covered 398 learned parameters and 5,810 graph nodes. The 199.4765-second execution peaked at 19,435,909,120 bytes. FP16 and FP32 CPU references picked option 1, with maximum raw-score difference 0.01373577 and mass difference 0.0007405611. Reference 264a3f5a9ddfb9f43a22328c88ce6497624dec87c6c8659fd5b5a7b3a6464ec3 and execution 51fd3cfbdfc88ae8405ee336798ef1949e789aa92ae125e7da36c6d39877ec99. This qualifies the engineering reference for the next native Large diagnostic only. The earlier dense-loader attempt ended with Windows access violation under the original cap.
-
-User approved the versioned service-wide allow_gpu configuration field and public API, with older persisted configurations defaulting to enabled. Implementation and installed toggling checks are pending. Preserve both saved stage selections and apply the switch before GPU initialization and to pending/resident work.
-
 Focus1024 development admission uses the original 8,192-token and 120-second request. TRAIN_Q103 remained a zero-admission case at 1,206 tokens per Focus pair. TRAIN_Q111's complete Context input stayed at 1,193 tokens and seven scored options, with the remaining Context allowance falling from 6,144 to 4,096 tokens. The comparison receipt 05ccbf49749cc814063b88ec759fe61cacd9f2e51e6798dc715df6c625a4cce0 retains the distinct source scopes and action IDs and verifies the canonical offered operations independently. Exposed DEV_Q002 now admitted a 1,828-token seven-option Context input (e4a845e98f47ecfb63847312639d475fa2ec3d4932ea12720ca711db28653bd0). TRAIN_Q117 admitted 1,230 tokens (de5515b4676af3df7a106240b625e8d5824e778cffcdeed2458fbaaaa7fd93f5). No Context forward or paired task judgment in these captures.
 
 Both complete fd source revisions were reconciled against native census. 47 of 48 paths in each revision were indexed, with doc/logo.png absent. Exact issue requests, source roots and native menus for the two exposed cases bind distinct revisions of one upstream repository. Inputs are engineering/development material. Twelve focused controls and repository checks passed.
 
-Windows representative development results changed candidate status. At T1193/N7, TRAIN_Q111 retained winner 5, maximum raw difference 0.0476646423 and mass difference 0.0107082359 against matching FP16. Its first outer source-integrity check refused (concurrent source change); the fresh verified source epoch closed with execution 911241f382648af42d6571e38880ba285eed08cff7e91ba51fb5421bdd0848ed. The fully settled fixed T1014/N7 engineering input retained winner 5, yet exceeded the approved 0.07 provisional raw ceiling at 0.0838279724, with matching mass difference 0.0019038429. Execution 1580381c761b10c56b80db0bb62bb0bd33d50c28c1eeaa62027520b0ec45474f and native def5c42eb5869ee2fdb43c1336582b10dc82eeb0c543a3c789c56785a2dc9bc7. Investigate precision at the feed-forward down projection under a fresh candidate identity. No threshold change or release pass.
-
 Focus1024 full CAL attempt r1 settled after three complete questions and a fourth Answer that failed scoped observation; native Focus dispatched, and the submission status remained unknown. No complete phase or 100-question census. Do not replay inside that census. The request-authority cache can retain the older scope expiration across requests. Check separate supported per-question W4 grant and release with unchanged native source/selection, budget and publication. Complete fresh census and exact-artifact calibration required. No active certificate or 98% paired measurement.
 
-Linux r4 native producer preparation was reviewed and corrected before acceptance. The 56 legal files are bound to original publisher source, NVIDIA notices are checked against authenticated archive bytes. The pre/post build checks include both Ninja rule files, expanded commands and 20 tool identities. The r4 configuration, shared ELF and same-core sealed-descriptor bootstrap compiled as separate preparation results. Fresh source/test receipt f39a63124f1401e91578d8f090dc23a3114b62ade19d1226e033dc49c822828b covers four Ubuntu tests and ten maintained files. The original r3 build lacks a prelaunch full command seal and remains engineering evidence. Full r4 build and actual Linux CUDA activation remain pending.
-
-User approved a new Windows Compact FP16 execution identity binding exact graph, optimizer settings and measured GPU/CPU placement. Product source integration is authorized; previous scientific images and identities remain separate. The observed development QKV graph placed 1,568 nodes on CUDA and 374 on CPU. The 0.0838279724 engineering drift remains a numerical blocker for this artifact under the authorized 0.07 development screen. Fresh artifacts must establish their actual placement and pass their own checks.
-
-The user extended the Windows Compact graph/optimizer/measured-placement identity decision to Windows Large and both Linux CUDA models wherever mixed execution is needed. Preserve distinct model and OS evidence. Existing release raw-score and absolute latency decisions remain as recorded.
-
 Windows/Linux Large latency decision: with no qualified same-model CPU Answer path, require warm complete Answer p95 at most 120 seconds. The user approved this absolute gate before confirmation. Every request keeps its 120-second deadline and a timeout is a failure. Independent task, capacity, calibration and runtime gates still apply.
-
-Before held-out confirmation the user froze the Windows/Linux Context Compact and Large FP16 matching-reference release limit at 0.007 maximum absolute raw-score error across each complete finite score vector. Preserve identical matching argmax, both normalized-mass checks, fresh exact-artifact calibration, 98% paired evidence and platform gates. The 0.07 development ceiling and historical 0.001 results retain their own identities. Focus has separate criteria. In the sealed Compact Q/K/V observations (development rescreen 8722b0c2b069a7b7329838cd6f58100a40f15f3f448905e527bd3d98106b56b7), T32=0.00854111, T128=0.00699091, T1024=0.06815338 and T8192=0.04649353. Only T128 meets the new ceiling. The two representative inputs also exceed 0.007, at 0.04766464 and 0.08382797. All six retained the matching winner. These are original-QKV development observations and establish no held-out quality outcome. Evaluate the revised graph against its own matching reference and include reference winner margins at or below 0.014 as sensitive cases.
 
 Independent review identified fixed native scope expiry in the first Focus1024 CAL run. W4 dry restart r2 reauthenticated the original 753-source publication and both active CPU manifests in 42.913 seconds. Two new window grants produced distinct fingerprints for the same membership, source and policy; both released naturally with no Answer submitted and no Context forwards. The fresh full r2 census grants each question a separate scope held through its original probes. Fifteen capture controls and ten certificate checks passed. It crossed the earlier fourth-question refusal with four questions fully closed. Completion of all thirteen phases and all 100 original cases remains required before certificate issuance.
 
 Windows Compact's first protected down-projection graph completed the same T1014 engineering input with winner 5, maximum matching raw difference 0.0644073486 and normalized-mass difference 0.0008872173. One forward took 0.557866s versus 0.486904s previously. It passes the development ceiling and exceeds the frozen 0.007 release ceiling. Native receipt 3c48ef6ff896f8aa4ba0dffdf85d21c95271d6b18ab3c60d4b1b6356fc3b1d7a and execution 70c4ee8e78ca0f83492a54134f50d887ca9ec1a911dde3d3d7598b012a58868c. Next isolate rounding across all dense projections against a pinned independent recipe.
 
-Windows Large's first native T32 run used 36 Flash attention calls. Of 2,234 measured nodes 1,756 ran on CUDA and 478 on CPU. The matching raw difference was 0.0143957138, normalized-mass difference 0.0001597993 and winner 1. The FP32 control raw difference was 0.0046370029. One synchronized forward took 0.475633s. The matching comparison exceeds 0.007. Native 0903b38c801a69f2f2866e269164e3867bafc00a999f755a70b0adca06c0b4f4 and execution e932240f96d539a810b684b83d0b27ce9bfaaa9368f6c49a47fa2433b7f9453a. Inspect independent source precision semantics before testing a new Large identity.
-
-Windows WDDM model-free pressure control touched 2 GiB dedicated with zero shared increase and measured 2,151,669,760 bytes incremental peak process-tree commit. Both eight-chunk allocation and natural closure completed (4b5716f0ef4f97e74148994554260f7b48b1b2f76d3c74748cc46d15849ff997). Even the 24 GiB emulated tier currently requires more headroom than available with the CAL service reservation. Re-evaluate actual free physical and commit capacity when this reservation releases. No minimum supported GPU memory established.
-
-Windows Compact private QKV Answer r2 completed a 2.314388100 s round trip on the exposed eight-document fixture. It ran three finite Context forwards at 1,014, 1,008 and 1,003 tokens. Native custody observed zero remaining strong references to the original lease and no poisoned CUDA state. The same service lease was reacquired, shutdown completed with no remaining Job members, and no forced termination was used. Owned receipt af4ac81a2015e8df44869e03ad742bce6eece2bbe519d166b3d94e66c6370405, measurement 9a9331558fbd5bafd7366d3c293377f1d95c036eac6921b7c6626cc050f27940, custody 22853b60b3f2c463c5e5f4f507dfdbec65970f3d7dcc95f86cac38db92ce6338, closure 179259f2168af8f8cd4bef2674db400997c35c2137eb269eff90633b61aa3907. The service lease correction and GPU gate are in c439d8c0; 70 scoped native regressions passed. The authenticated Admin and Workbench consumers are in 7df057ab. Eight UI tests and 27 Workbench tests passed, including both policy values. The compiled diagnostic projector preserved the observed true value in actual native Resources. Installed matched-pair testing remains open.
-
-The Windows Large T32 CPU reference now uses the source-selected SM86 causal Flash single-tile operand order. The original baseline used FP32 normalized probabilities. Three independent operand controls distinguish the kernel's unnormalized FP16 exponent tile before PV. Against the unchanged native score vector, the revised reference has maximum raw difference 0.011737942695617676, mass difference 0.0013147818834493563 and the same winner. All 8 native/reference options and their input identity were rechecked. This result still exceeds 0.007. New reference c214278ab06a24053d0a309b294e459ec7ba717e99f4e39edd3fedaa26c878bf, execution c2a1106c1b5f202cf5b107d788d5da04d90dddd55f4a66e01f09531302799b96, comparison 1ea959c356cc3da0ecfb13bc151d82f155b4078aabe75b1c438411414c40a5e9. The reference source for wider inputs is frozen in bf0c4afc before use. Compact's full-projection graph retains half weights, all 28 half attention interfaces, and protects all 196 dense operations. Staged graph fe94664a4addf797feaa54235e07f484f4e72051a894a154e5aff7f2c1c11ea6 has no measured GPU error yet.
-
 CAL r2 closed two phases (16/100 original questions, 264 Focus admissions). Windows D: fell to 2.87 GiB free. The TRAIN fixture intentionally creates independent model files with distinct NTFS IDs. Each fresh fixture requires more than 22 GiB of storage. New Windows heavy builds/fixtures and AWS native indexing are held pending space. Previously staged private artifacts and the warm target are preserved. Linux draws build storage from the C:-backed WSL VHD. The service numeric observation remains separate from product qualification and 98% paired confirmation.
 
 The user stopped campaign execution and requested D: cleanup and standing disk management rules. All eight delegated investigations were interrupted and their surviving campaign workloads stopped. The earlier C: trial had begun before the stop. Cleanup ran on D: without moving files to another volume.
 
-The audit found 53 disposable service installations, including nine nested FP32 setups. The cleanup removed 152 installed model-weight files and 152 identical tokenizer copies, totaling 1,230,334,978,256 bytes. Each removed payload matched the SHA-256 of a retained original. Interrupted fixtures required exclusive service-lock access. Native profiles, original model assets, receipts, source, and diagnostic journals were preserved. These historical fixture trees now require reinstallation for any future execution. A final independent scan found zero installed model.onnx.data or tokenizer.json files in the campaign fixture asset paths. Free D: space rose from 2,911,985,664 to 1,233,247,371,264 bytes (1,148.55 GiB). The three retained original model-weight identities were independently rehashed after cleanup. Standing policy commit 805278cc requires per-volume accounting across writers, compatible fixture reuse and verified disposal. AGENTS.md and CLAUDE.md were byte-identical and the repository check passed for 10,060 public files. The user has not resumed the FP16 campaign.
-
-Campaign resumed by the user after cleanup. At admission D: had 1,233,246,265,344 bytes free. Working reservations on D: are 120 GiB for Windows Compact Cargo, CUDA and temporary outputs, 40 GiB for one calibration installation, and 2 GiB each for Large references, TRAIN evidence and Linux source checks. Keep 100 GiB free beyond outstanding growth, observe consumed and remaining allowances during each run, and reconcile at handoff. The original D: target has one Cargo owner. Reuse one compatible service installation, authenticate source originals before disposing of duplicated payloads, and verify free space before the next installation. Keep new Windows work on D:. Original material and signed results remain intact. Numerical and task qualification are open.
-
 Three additional 2 GiB D: reservations cover AWS source verification and Windows product provenance and runtime-policy preparation. The aggregate disk reservation is 172 GiB plus the 100 GiB operating floor. Large and TRAIN independent references rotate one 32 GiB RAM slot. The resumed TRAIN delivery grade rejoined original commands, pre-Answer scopes, publication and native admission records. All six independent controls passed. Of the 15 frozen TRAIN requests, nine contained the original required span, four had incomplete delivery and two remained unobserved. Private receipt a222f84342c967d59155493bbefa273a36c00fb24246d1bd869062418c717bc2. These Answers observed Context before dispatch. The paired precision comparison remains unmeasured.
-
-Windows Compact all-projection graph protected 196 CUDA dense operations in FP32, retained half-stored weights and 28 half-precision efficient attention nodes. Measured placement was 1,372 CUDA and 374 CPU nodes. T1014/N7 fixed-input receipt da06e20d2d7b05c780caadd7b10fa5da0319120471e0409395a1c3b877239753, native 735c77839099adf75426cf3ef9884ad69a99b60bb73e5fdf6247b7f321b12ded. One forward took 0.490771 s. Maximum matching raw difference 0.0515975952 exceeds 0.007, matching maximum mass difference 0.000569689, winner 5 retained. Three-recipe comparator 7e64d8b0518678870a57f3f8d02c4de25084634629a9040ce097c32ab5b31f8d reauthenticated all three compiled inputs, rosters, and original FP32 vectors. The protected-down graph had 5 of 7 options above 0.007. Both the original QKV and all-projection graphs had 7 of 7 above it. Median absolute matching errors were respectively 0.0292702 (QKV), 0.0202103 (protected down) and 0.0278931 (all projections). The last graph reversed the relative order of options 1 and 2 (zero-based) against its matching reference. These two options did not determine the winner. Compare actual normalized activations and attention outputs across layers before choosing the next numerical treatment. A lower maximum on one request alone grants no release admission.
-
-The user confirmed attention to C: storage during the existing Ubuntu WSL work. Windows work remains on D:. The Ubuntu guest and its backing volume each have 24 GiB of incremental build reservation and a 100 GiB free-space floor. The last independent sample before resumed compilation showed 901 GiB guest free, 2,486.74 GiB on backing C:, and a 56.48 GiB Ubuntu virtual disk. D: reservations now total 182 GiB after model-free AWS indexing was admitted: 120 GiB Windows tooling, 40 GiB single CAL installation, 12 GiB AWS index and five 2 GiB evidence/source scopes. The D: JSONL monitor samples both host volumes and Ubuntu virtual disk size every 30 s. Original native Linux producer resumes in its existing guest with two compiler workers, and Windows qualification precedes Linux GPU use. Retain distinct RAM and storage reservations. AWS normal service indexed an original 282-file guide with vectors disabled, then reopened and preserved the publication under a 2 GiB Job (peak 115,646,464 bytes, 42.618 seconds). The whole original corpus began under a 6 GiB Job and 12 GiB D: allowance; no full native visibility claim yet.
 
 Windows Large CPU reference at T128 closed in 235.135 s, execution 0ad76e72e74eac86f0def055a1e750e84b39a9d6f020ea9202621af9d3d788bb. Fresh T1024 r2 reauthenticated the original 5,810-node graph and all publisher shards, then closed in 473.495 s under the original 600 s and 32 GiB diagnostic bounds. Execution cd575fb766771d249bb67ad63435798964c29e5a5bc57757af0a9fe98f4d843b, reference 4ecf765e4d88347e3b6f1f4f02703a1d4bfe65b1420d4097b54e6aca5372bc98, peak 19,436,273,664 bytes. Neither width has matching native scores yet. At T32 only slots 5 and 7 exceed 0.007 under the independently corrected Flash recipe, with signed native-minus-reference differences of -0.0080142 and -0.0117379. Both references and native chose slot 1. An independent operand test used fixed-point dot products and ties-to-even rounding at positions 0, 15 and 31. Eighteen of 18,432 first-layer CPU Q/K/V words differed; maximum absolute difference 0.00003052. Receipt f29acef6a06fcd75e290ec5dfb3d7ceee447e9cf216afa5df6763e204d066ca8. This identifies an observable rounding contribution but does not establish which operation caused the final score error.
 The exposed TechQA DEV_Q002 source-only pilot observed all 50 publisher paths and matching byte hashes through the installed service with vectors disabled. It completed in 16.454 seconds, peaked at 48,021,504 bytes in its Windows Job, exited naturally and left zero descendants. Private census 6353748f5f685ceba2193e683285862afd0c84fd2d853638139e014cf80f47fa. The independent no-write full preflight then verified 3,750 original menu memberships (13,934,886 bytes) in the remaining 75 cases. Three native-inventory rejection controls and three separate offline-publication controls passed. The normal-service full census is waiting for its 2 GiB RAM reservation. This pilot measured source visibility only, with no Answer or scorer call.
 CAL100 reopened the same verified installation for two completed eight-question lifetimes. Their closure digests are 0bbc61b9e93d8d97453e6483049829d8c9c124c317c99b1aec177bf8c00494d4 and 7197a8379ec3f258a02abe37d3987c0b22030f3bc8464bad37dd09b6a6f57863 under plan 9259b4be9e340ac8e050060e904f53acffee27e3807eca6145a9a8f3be3e299d. Independent checks recovered 40 probes in each and 62 then 67 delivered pipeline searches. No gain certificates or calibrated production rules were issued from these partial results. Three phased capture tests and eleven independent certificate tests passed. The 10,800-second original limit includes the 545.806-second installation debit. After sixteen questions, 8,631.369 seconds remained. Subsequent phase closures must be observed on their original clock.
 Four-width replay of the Windows Compact Q/K/V fixed controls (2fb3ea0580b109684e515df346906c39a26d272c23e53521a86d4a6b88498c14) matched the original maximum raw errors exactly and the maximum mass errors within 1e-12. At 32, 128, 1,024 and 8,192 tokens, 2, 0, 6 and 5 of the eight scores exceeded 0.007. Median absolute errors were 0.00488925, 0.00317979, 0.02199745 and 0.02135086 respectively. All 28 pairwise score orders stayed the same at each width. Each width has one fixed input, so the within-vector p95 is its maximum. This preserves the original T32 exit 101 and yields zero judged request pairs. The earlier seven-card analysis retained byte-identical output.
 
-Windows Large T32 produced its original eight score words and four selected native tensors in 68.861 seconds (4d58621250464534c6ac298f186d2b0afbb0b382e270dc94633413192ad0d9d7). On three sampled rows all 7,680 normalized activation words matched the independent CPU result. With those identical operands, the original native K/V/Q projections differed from independently correctly rounded FP16 in 329 of 18,432 words. An actual isolated three-projection test reproduced all 196,608 original output words, then used FP32 accumulation and narrowed to half. The sampled K/V/Q mismatch count fell from 61/98/170 to 2/5/14. Rounding replay 39db29f57272f3730ec3e941cc2e6d32db2bf2d552dc61d244518c58436342ba; GPU test c5e99be11646cc665075ee098d24a539664b1e282caaa7806360fb9a86b75988. The next Large run must independently measure the complete model under this changed arithmetic before any final-score conclusion.
-The Linux CU15 provider linked and settled at 07:02:06 UTC, 25m33s before its original deadline. Its 117,237,224-byte ELF has SHA-256 723db39b145ef99b4007dc9ee9fba1079937a8e875b4b076cc7082071916d699; original producer receipt ff319d68f7062de43145dfe4a6ca11161133645edb8c83bedbc05c727fe9106d. Eighteen native ELF files and 56 original notices were staged for package checks. The static core, actual Linux GPU inference and qualification remain separate. No new Windows work was moved off D:.
-
-Windows CU15 live query-capacity regression exercised GPU opt-out in both directions on an established worker and reobserved its configured capacity through all matching read paths. One native case passed (46 filtered); receipt 25873d70ce4d603923b37eafbd14deb42252c6fe3c43ee128a7a6ea7568b853c. The product manifest emitter separately refused an original configure-source size/hash mismatch. Of 2,556 absolute source paths, 2,555 matched and one script changed at its recorded original path (audit 1cbf5210c2804ce203ab2755d7b99a35dd87c0ed58ac98b416cb17c7e6936387). The native installer package remains pending genuine product custody and runtime tests.
-
-The standalone Windows builder now consumes the same six native CUDA pins through preparation, compilation and recording, and places the authorized flat runtime files beside the service image. The Linux builder consumes the separate GNU native proof. Five packaging suites selected 93 tests on Windows, 81 passed and 12 platform-specific tests skipped. Windows signing/installer exercises within these suites used test doubles. Earlier GNU native file controls passed separately. No signed CUDA installer was produced by these tests.
-
 The static-1024 development collector now reuses the authenticated R3 installation under an exclusive lease. Its 26 immutable assets total 24,157,069,067 bytes. The collector preserves the mutable control state and authenticates each new native incarnation. The 24 focused checks passed. The frozen complete Answer timing roster has 20 exposed requests and nearest-rank p95 at rank 19 (326c544a0a89fe4218bb0b80d290b319f89eb0fc3cce0ee4f15e8d713f8f18cd). No matched end-to-end timing pair has been measured. The next two untouched TRAIN requests wait for the calibration owner to release that installation.
-
-Offline split CUDA assembly now reopens the original tested build receipt and checks its committed native file roster against both the candidate and installer. Windows verification rejected test archives with a substituted provider or notice after their public checksums were recomputed. The GNU installer layout also passed the protected-input tests. The release and service builder suites selected 81 cases, 78 passed and three skipped. Hosted CUDA assembly still requires its target-specific original inputs and protected verification evidence. These tests produced no shipping package or qualification result.
 
 Ubuntu provider recovery authenticated the interrupted 29,244-file tree and 323 additional completed objects against their original commands and Ninja journals. The two-worker continuation retained the original deadline and linked the verified provider. Its host watcher recorded 100 volume samples. The maintained recovery, resource observer and static-stage owners now cover this actual run. At 07:37 UTC D: had 1,179,753,238,528 free bytes and the Ubuntu backing volume C: had 2,664,941,658,112 free bytes. The backing VHD had grown 2,405,433,344 bytes since the reservation began, within 24 GiB. The static core is still building independently.
 
-The Windows Large graph with 108 FP32 Q/K/V projections passed actual placement and failed its first matching-reference score check. The authenticated optimizer produced 2,008 CUDA and 478 CPU nodes, all 36 CUDA attention calls, 670 CPU-incident values totaling 12,067 bytes and a maximum individual CPU value of 32 bytes. Native T32 raw error was 0.014718055725097656 against its independent matching recipe (0.007 limit); all eight native-minus-reference differences were negative, seven above the absolute limit. Matching mass error 0.0008675170 and original FP32 mass error 0.0012741291 both passed. All chose winner 1. Native receipt 6eb43a120a45669915d99cdf57f71143228a6feeaaa1d0c444816ccb0f280790, execution c7f972e904b3e21f3f88e7fe83ee9cf04c1dd2262013af3dfe3f8310b868407a, reference bc91621b62faeec0963caec75321c34b76e36f4bd66bbb7df6746d2872ab6191. The process settled naturally in 74.885 seconds at 18,966,040,576 bytes. Wider runs for this graph are held. The next comparison uses the genuine final decision hidden states and score head to locate the accumulated drift. No calibration or paired quality claim follows from this vector.
-
 The CAL100 contingency now preserves the original 13 phases and 100 requests in three service lifetimes on the same verified 1,024-token installation. A fresh attempt requires the unsuccessful, settled predecessor, replays all 100 cases, debits setup and retains the 10,800-second ceiling. Its supervisor holds the shared Windows mutex through all phases and verifies final Job settlement. Failure evidence preserves the original phase error and any shutdown or wait error. Eleven grouped producer checks and 14 independent verifier checks passed. The TRAIN handoff checks separately rejected a live or abandoned predecessor, stale status and forced closure. A disposable cross-language mutex test confirmed abandonment detection. No grouped attempt has run and the active original attempt remains independently measured.
-
-The split-pair client smoke can now stage the verified original pair and bind its manifest before and after the cold and full client journeys. This preserves the service and CLI images and original package metadata through the U93 fixture. Sixty-nine service-client controls passed, including changed-manifest refusal. An actual installed CUDA pair and a separate modern installer journey are still required.
-
-Ubuntu completed all 794 static-core build edges and assembled the 119,963,712-byte archive fab63c38d3f55a29d13ddcbf8996c31c805e34b005a25d1bbe2f3f84128704fd. All four exported ABI symbols were found. Component receipt fc65ce6488d5f519df8aeb03cb980ef86b6bd625deed04b75a660e9ec0b4a764. The original static build target can now supply the native scientific and product observations. Linux CUDA scoring still awaits Windows qualification.
 
 Both original Context compilers rebuilt the first chronological static-1024 CAL input from its actual native capture. Compact and Large each reproduced 1,408 tokens and seven ordered cards with 100,639 ms left on the original request. Receipt digests abca615faf81c38808733c33e59f903c8037bdb135266aa405deda10dc3e4a4e and 7120e38771b671c5c4d3a5925ce71ff53df3220b589052de7fd882f4a1641984; shared image 602ac995bc032665fde08c111b5a58b506070ca31af6279f2d639f459d4efd72. All 64 captured rows through phase 7 have input eligibility on each model. Only ordinal zero has this new complete native compilation check. There were no candidate score forwards or fitted rules. The independent historical seven-score Compact publisher result is retained.
 
-The original Windows Compact full-projection T1014 control widened all 196 dense projections and retained FP16 attention. Its independent fixed-case reference 0995832e… and score closure da06e20d… remained over 0.007. Three separate four-output sessions reproduced the original score words and measured 11 distinct internal boundaries; independent CPU closure 662f412ada8f3a130b8f974238168817d87349641e7704baa77f5a572f78e234. The final native readout differs from its high-precision reconstruction by less than 0.000003. This diagnostic CPU run used eight cores despite the intended two and therefore contributes no performance comparison. The newer causal attention operand test used a different arithmetic and identity. Three superseded 3,441,397,760-byte stage weight copies were removed after 15 jobs settled and the canonical bytes were reauthenticated. The measured increase in D: free space was 10,324,185,088 bytes, receipt 53d69300b2f16aeeb42f2fd718ddd3ff1a760bcebe497794410a5e0c185ecc5d. The original weights, unique graphs, active candidate and all receipts remain available.
-
 A single model-free Windows native Job rebuilt the first 64 chronological CAL requests through both original Context compilers. All 128 compiled inputs matched their captured tensors, ordered card identities and original remaining budgets. One test passed (240 filtered), elapsed 15.19 seconds, peak 166,969,344 bytes, exit 0 and empty Job. Native receipt a9920b78d7c9532c66c9cb07ead4d23fccd0084d26f65657b42fb00e9772795e. Large had 55 distinct widths between 1,297 and 1,480; 63 of the 64 had a partial final 64-token tile. The independent Large arithmetic adapter now covers irregular original sequence lengths and one to eight cards. Four CPU operand controls passed, including grouped heads and a nonempty partial causal tile. Native compilation and CPU arithmetic controls do not select a candidate recipe, produce candidate scores or qualify the Windows or GNU artifact.
-
-The genuine GNU scientific image ab69f7f6afd4c1dc3faaa30f0ffd28c2528650b50c5b476357eabfc5c8f3056a links the completed Linux CUDA archive and exports the four required native functions. Rust independently emitted the scientific descriptor 3c123dc7db0f0bd80ad2d35b68ca8d7bdbbf3380db7dfaad3513fadbec0f48cc and the product descriptor b9dc13a99884b0d809841a32fb3e8c50c3190fd724eef33bc7eb34b075a5b0b7. Native product projection 53cad0db713e0f1ecdc85957e5145bb274986f8c25f1e9635eceec994aecd0f4 and execution b469c61d0ee7a692e17a8bc23a529c8b9d0de1a008e5d23dc0b7556557e5e17a bind the original source, static core and held ELF payload. The empty model requirements allow the real package and refusal test to proceed. Neither Linux descriptor authorizes a Context GPU model or transfers a Windows qualification result.
 
 The exposed 15-request TRAIN roster now has 12 complete independent reference comparisons, one zero-admission case and two requests awaiting physical installation reuse. TRAIN_Q543, T1588 with seven live cards, is the first measured near tie: its historical matching-half winner is slot 3 with a 0.04247284 lead; original publisher FP32 chooses slot 5 with a 0.01435471 lead. It is the only reference-winner reversal among the 12. Reference execution 1ca4ef30499c75dac97c8a047988e03aaaec7d8e774f7ba82c965ca721aaecd1; complete chronological summary 851fcc274cfd37e347d7c61e4e1e00079f6ae1af29c380d9884c1c5d5bdb3863. Actual candidate scoring and effect on evidence delivered to Answer are separate measurements. This exposed case cannot enter held-out confirmation.
 
-The authenticated CUDA native packager streams files from the verified pair into the ZIP, verifies every archived digest and executable mode, then extracts and exercises the independent smoke copy. This removes one full intermediate runtime copy from peak space on Windows and Linux. All 17 native-package tests passed, including genuine ZIP verification and changed-provider refusal. The full native Linux package remains a separate real run.
-
-The first complete Windows Compact CUTLASS development request, T1014 with seven cards, measured 0.0001449584961 maximum raw error and 0.0000008611 mass error against its independent matching recipe; original FP32 raw and mass errors were 0.00026702881 and 0.00000264605. All chose slot 5. Actual synchronized forward 348.759 ms, cold 3.123575 s, host peak 7,769,567,232 bytes. The measured graph had 1,427 CUDA nodes, 374 CPU nodes, 196 protected dense projections, and 28 native efficient-attention calls with zero reported supplemental workspace. Native execution b3485340bb5043b7be4302b6584dea500280e8d592bd00f7cd6bb0f86e0d5e45. This is a single case; widths, development reversals, full Answer timing, fit, calibration and held-out confirmation are pending. Its compensated three-product TF32 internals differ from the historical Flash identity. Product registration is awaiting a specific user decision.
-
 The original Ubuntu model-free supervisor suite ran seven actual controls in 0.773 seconds under UID 1000, receipt e372d43c0634808fd41ebf7f6cda258107af9e541ed96ba263b7a3bc189b13c5. It observed the original PID and memory limits, rejected child process creation, allowed genuine threads, verified deadline/settlement accounting and checked malformed Large graph receipts. The maintained selectors target the original Linux scientific source epoch. Real scoring for the selected Windows candidate must bind its GNU graph, matching arithmetic and actual placement independently.
-
-Windows Compact's protected CUTLASS graph scored the exposed TRAIN_Q543 request with seven cards and 1,588 tokens. It chose Sufficient (slot 5), as did original FP32. The old QKV reference favored a Read of lines 21–53. The genuine new CUDA gap was 0.01431274414, matching reference 0.01438140869, original FP32 0.01435470581. Maximum raw difference was 0.00008010864 against matching and 0.00004196167 against FP32. Maximum mass error was 0.00001689054 and 0.00001034370 respectively. Native execution a0eb11256462f8b0db594b9560d13ce5a01a48774842566354af8baff1b5b1f0, independent CPU reference 512dca397c35ba5535d583d5024f1fb3b8dd67f4ecc86d5c1175eb2f22378aee. The synchronized forward was 453.465 ms. No calibrated action or actual delivered-evidence result is claimed for this scientific run.
 
 The original CAL100 R4 closed with 94 completed requests, 11 fully closed phase Jobs and six additional complete question records in the next partial phase. Its 95th request was incomplete. The original worker refused a call with less than its required full deadline available. Owner 0fdd97ff8824a6bff356f213c75e2a428274bde58c704df5921e12b250f0a44f, exit 1, 10,141.832 seconds elapsed, all children settled naturally. Only the first 88 belong to fully verified closed lifetimes. No complete gain certificates were issued. The fresh 56/44 two-lifetime attempt must repeat all 100 under the original 13 phase and request limits. It uses the same installation, setup debit and exclusive mutex.
 
@@ -13089,15 +8296,7 @@ The Windows Compact compensated graph also passed the original 32-, 128- and 1,0
 
 The signed shared native source checkpoint f3978a12 preserves 57 Rust and Cargo paths plus two proof/README files from the frozen source census 37791fe86cd20f44508eaf1b5fda2a0ec7c8651d27f84f20b5439a62118f1efa. Ten original static512 CPU inputs reproduced both logits exactly. Windows regressions passed 73/73 and 46/46. Thirty-five selected source hashes occur in the GNU R6 production source inventory. Fresh GNU tests on the combined sources are a separate check.
 
-The native Ubuntu debug service and CLI package contains 889 files. Its verified CUDA ZIP is 1,824,446,887 bytes, SHA-256 9b99a8ad5312522ffdea9cc7b3d4721c8e91d0c9edb3da940e0fc97780cc05bf. The genuine standalone installer was streamed from its authenticated runtime, then reopened to verify every tar member, mode and digest. It is 1,819,492,272 bytes, SHA-256 ceb775ee9da65f8cd9391392a33067ec38242e73136db49b0a15c7dc050ecea5, native owner receipt 45ae4d4b4999993b31fd538d660c2dbeff81fc7159ebaf8682846565018e4f29, duration 315.56 seconds. The combined GNU packaging controls passed 36/36 including Cargo semver notice names. Independent reviewer verified the original receipts and streaming paths. Product manifest has zero activated GPU models. Actual installer execution, installed model admission and Linux FP16 qualification remain open. The verified tar is retained on D under handoff f2c5f4e89903791ab0ef931dcf26587f016387dc336d0aaaf2336d064316206c. Reclamation of the verified disposable smoke extraction and guest tar cleared 5,032,518,337 logical bytes, with no observed immediate physical C-volume free-space gain, receipt 2f8858436c3ff88e5cc82bff44dee130d340bb0f6d3f2852b28d1b41f2dd2df4.
-
-The original Compact T8192 CPU reference finished after 412.924 seconds in its original 600-second, 22 GiB Windows Job. The checked owner closed with zero children, peak 19,071,758,336 bytes, receipt a54cfb9f9d9e725e66724a7e85fdaa60ff14487d6aaa7c3b1854a20001f10f5f. The native synchronized A6000 forward took 1.914553 seconds and chose slot zero with both independent references. Maximum matching raw/mass error was 0.000183105469/0.00005025270, and original-FP32 raw/mass error was 0.00016784668/0.00002317549. Native receipt d9e4abed37173d97ce98aef07615be70dc1fa3d735ee666e5bff467883ac8986, peak host 7,742,730,240 bytes, maximum sampled process dedicated/shared 6,706,245,632/79,691,776 bytes. This completes the original four-width scientific numerical suite, under the frozen 0.007 matching limit. Twenty-sample timing, device-fit boundary, complete Answer latency, per-artifact CAL and paired task confidence are not established by this suite.
-
 At R5 phase 01 closure 16 requests and two phase Jobs completed within the first still-open native lifetime. The R5 chronology owner retains both models' refusal and score-eligible inputs. It requires the 56-request group's native closure before its first compiler batch and both groups plus the original outer and mutex release for the final 100. Seven scoped tests and an independent checked live refusal passed. Historical R4 inputs remain separate. No R5 gain panel or model score follows from this checkpoint.
-
-The installed Ubuntu control used the normal staged service, matched CLI and one registered index under the logged-in UID 1000 private runtime tmpfs. The 889-file pair staged with native identity ba6ad126… and real managed health/stop. All 15 observed operations are preserved in 4ad23ab9730b792cfa8f7ff500940c60fecafe6ceb1463f73303f99934db03df. Disabling and enabling service-wide GPU use retained the saved Compact Auto/FP16 selection. The zero-requirements package refused model activation and preserved the previous revision and selection. An explicit same-model CPU preference also remained observable without an active profile. No GPU or CPU model forward occurred. Peak tmpfs 3,216,211,968 bytes, 65 host/guest/memory samples, zero swapped bytes; temporary fixture vanished and the real home pointer remained absent after shutdown. The regular shell installer journey still awaits authorization for its per-user pointer.
-
-Windows Compact completed unprofiled fixed and mixed native runs on the A6000 with the tighter 16 GiB process and Job cap under the original 32 GiB ceiling, original 120-second clock and 24 GiB CUDA arena. One excluded warmup and 20 synchronized T8192 forwards gave p50 1.742441s, p95 1.772101s, maximum 1.850067s. Fixed receipt 8991bb2214d2247f9c85d161d83eb47826273ffdc5384447b29ab83b6f7e321f. Three full mixed cycles of 32, 128, 1,024, 8,192 and 32 tokens completed with p50 0.092438s, p95/max 1.848484s and exact original score words. The second and third cycles each peaked at 13,421,375,488 dedicated GPU bytes, with shared 79,691,776 bytes. Peak host Job commit was 14,722,908,160 bytes. Mixed receipt ac9a25e77d4421dfe6661826872e33f6fd6aa4290ac3f7cf66921522423e764a. These times cover the native scorer. The installed complete-Answer latency and capacity tiers require separate measurement.
 
 Windows Large with all 252 FP32 body projections and original FlashAttention still exceeded the 0.007 matching limit at 32 tokens. Maximum absolute raw error 0.0265789032, mass 0.000437911. Against original FP32, raw error 0.0206356049 and mass 0.000446109. All three chose slot 1. The graph and real 36 Flash dispatches, 18,556,862,464-byte peak host Job and natural closure are preserved in ecc918a0b955d510ba543d0604b470a3781d534b001f0df719ce9bd4f9e5670b. On the new separate 4:1 head-grouping control, actual input operands agreed with independent FP64 to 0.00000270, whereas deliberately interleaved head order differed by 2.8981. Its native full-model candidate has yet to score.
 
@@ -13107,31 +8306,17 @@ GNU Clippy R7 passed on 10,143 source files in 74.646 s (3150ee70e1244a81363053f
 
 Windows Focus R3 engineering native receipt 3c48193741aeca59d7622d5031764bbbc6b3d57e3248a983b03d2559ea501067 measured 14/14 original winners at width 1024, 59.14 s scored, 2937286656 B peak commit. Owned Job 498d1aaac22d316ef6aa7de525a2835df5f2a2b7d1d5bbb144d7dbf448a37f90 closed naturally. Formal graph/source-bound qualification remains separate.
 
-2026-11-20 10:17Z. Windows Large T32 original layer-17 attention compared 131072 values at raw maximum 0.0000027418136597 (40b76603f661b5b3c042b010a87beee82c6920a54ae4d353f0e63e2de2c2c500). The complete staged graph had 2619 CUDA nodes and 478 bounded CPU nodes, 252 widened projections, 36 compensated FP32 attention operators. End-to-end raw matching error 0.011553764343261719 exceeds the 0.007 limit. Publisher raw 0.009534835815429688, matching/publisher mass approximately 0.000471327/0.000151332, both winner 1. Peak host commit 16687722496 bytes, natural Job closure. Full result de071de7d3441cc8f00a5b67a033e3e6040ab41649bc2991990281370ae9dbe8. Defer wider Large runs pending causal diagnosis. First Compact pressure tier16 refused before dispatch because the independent Windows counters were below 16 GiB. All 122 ballast allocations were released. Raw proof d475ec8b1066c502376e665e647b122cff28f36f51520e3ab0942937f8b97d2e supplies no model-fit outcome.
-
 Windows CPU4 Focus1024 resource/numeric native gates settled. Both independent original publisher and matching artifacts scored all 14, and all original winners matched. Worst matching raw 0.000019073486328125, mass 0.000000629008369626427. Original publisher maximum raw 0.2344675064086914, mass 0.006103846324150952. Fresh references 17061aa822b75453f3b8e665f23b9f846166e291f2e8d6e6e87f283429093986 and fdf0e72ab1fd7b906852052b8bef13cc821c2b363927b3eb362e722b4a6abe53. Service-projected canonical numeric 162f8f1117302469a9f5de39883b5e78a24d10e838b1315b379a8413236eee25, resource db8369d2ebda13ce7a29939cd7610b0f529059ca1c4ffa88e033ce07fcbf3971. All 20 full-width resource samples completed, nearest-rank p95 4.280648 s, maximum 4.394553 s, peak commit 2936418304 bytes. Product distribution still needs the reviewed reference producer, source and target basis and composed gates.
-
-A Windows private service fixture also exercised the real GPU resource policy across 4/16/64/4 query capacities, including both switch directions and matching-channel observation. One test passed, 46 filtered, 5.07 s. Test, service and Windows console helper closed naturally. Authenticated original R3 7416bc0d4a10a0dc758b98605855e8b5fa344652630f843d2153bab8b449f508; reviewed closure ba80e77a7816d14493e3c38f036684e7ac5857d31c9ff57f4876f88be45ad665. No model selection or installed variant timing was exercised. The installed timing consumer passed seven controls after requiring direct reclassification of every native stdout.
 
 2026-11-20 10:24Z original host C: growth cap crossed by 26902528 B. Closed immutable host-volume-watch-r1.jsonl SHA 9cfbf2ed1877be97f859d5a5a696a3aa9aa90dcb06989f477c642e75fa452cda. C: 2644164198400 B free, D: 1162818957312 B free, VHD 79086747648 B unchanged across the alert, physical floors satisfied. Hold all new C:-backed writes. Same original host baselines and allowances preserved in the D:-only observational log host-volume-watch-r2.jsonl. Sample 10:26:11Z reobserved unchanged VHD with backing_writes_held=true. Guest storage growth and whole host drive growth are tracked separately. Actual native tmpfs experiment used the same UID 1000; the proposed real-target guest build refused before creating storage. No target, model or Windows campaign output was moved to C:.
 
-Windows Compact under the actual 24 GiB A6000 capacity emulation returned all eight original T8192 score words in 1.871877 s. Both Jobs naturally closed and released all 88 touched ballast chunks. Outer dd82bcac500fb4734dfeaa170dd31a2bcb4f6f710b3acbe53d0cb6ecc98dc0f1, native e058c1c590bd12f2f40d9daae8c89b452f6ff050eb791afa1a390d446a01bd07. Peak dedicated usage 6706245632 B. Peak shared usage 79691776 B, with 19/120 observations unavailable. The same peak occurred in the original graph-only run with zero forwards and was already present before this forward, so tensor spill attribution remains unresolved. The measured fit verdict is observed_shared_usage. No tier-specific warm-20 clearance. Driver fallback policy read-only DRS observation 16e2d607480d89f022a40d39418f30fb51bb0aea13cefe57aa2a3da5f4ed817b found no application override and could not resolve the effective setting by name. The protected monitor and grant controls passed 14 model-free checks.
-
 2026-11-20 10:35Z. Recomputed four Compact width distributions from all 32 original candidate score words and their references in compact-four-width-drift-r1.json (4a46b2f5fa0e85b1ff63ba9e97845e737794dd9c9f49054c17ebbc4b0b90b0cc). Matching raw median 0.0000106692314, nearest-rank p95 0.000156402588, max 0.000183105469. Matching mass median 0.00000000312636, p95 0.0000488271361, max 0.0000502527012. Original publisher raw median 0.00000780820847, p95 0.000129699707, max 0.000167846680. All four width winners agreed. Each width retains both reference margins and each eight-card distribution. This is a development score panel.
 
-The original first R5 lifetime at exactly 56 closed with 7 complete phase Jobs, 960 successful original native Focus observations, 0 Context and 4800 records (lifetime 1f389796b48ceccb9df2e79fe906a38787c2aeabf241988741cf97f558769731). The independent chronological native compiler reconstructed all 56 rows on both models from the original current budgets, scopes and rosters: projection a8be658b0e414115dba40ffa9460054b47d8d68886d943c8858ce56f7c7181e6, compiler b85297047c2ee1a1b36d0f15417f486641024789d1d72c2c48777d190b32e841, Compact db6fecad051d5b35c5f9d627aad15a8117f469a8cad0b70caf7c83e99f1d48b1, Large f3db9e839d80aab392ff4e024e73fc5918df99156b7addfab156487e52c86953. Zero forwards in the compiler. First original GPU phase and independent matching-reference CPU batch are now issued. The second original CPU lifetime is active. Kernel study image ecbbc8c4a63876c76bb0a7a9866328baf04847998995dc512f735e247d100cc3 selected one real unit (387 filtered), came from the genuine pinned explicit 1.98.0 Windows target and has issued zero science invocations.
-
 Focus CPU4 source/target recheck 208a3c9b4228f2c40ec0663a04f10f1ee7088e9453ecbc3515cd639712d97e94 reopened all 13291 unique original input seals. Primary technical acceptance 55b1ecdd3dc84a249adeb6f99fa77595be745c8b91b3ad9370e9c4ad9d7a0999 covers the exact independent producer and two CPU4 primitives. Stock native rights fact b9f79b79da900f56888f5cb4a9e7604c17ecb7fde40cbd8637c128e11ad32ca8 and internal reviewed roster 8376bc767ff2724de14ec2c77f69528f908c61d571008a8fe513743d1701b630 bind all nine assets, 32 reopened provenance/notice files. Windows CPU-only target proof still pending. Two outcome-bound sources carry an original trailing empty line. The staging whitespace check reports those exact two lines in focus_review1024.py (SHA fce4422e710b466831d8f0528d343971597190c7263347da6cbf428dbc5d5ba6) and preserve_focus1024_image.ps1 (d775f938a76e346ff00f2103eedd9d056b25d42ef62b68815a4cc8d3d412d182); retain their exact physical bytes at the original paths for replay. All other staging whitespace findings were corrected. No repository whitespace configuration changed.
-
-Windows Large direct-FP32 T32 scientific pass. The authentic compensated-attention predecessor still rounded each of the 252 dense inputs and outputs to half. On the original layer-0 panel, 5 of 81920 normalized CPU/GPU input words differed before the first projection (99936c0bb69c7cef9e61f11dd4ad2a78f181b63d2dafdf130088c4b3789734ee). A reversible graph rewrite removed 1008 casts while preserving all 252 original half-stored weights, all 36 FP32 causal attention operators and the 72 residual adds. New graph c1b5776144c6d9af07d08552cae40e491d8f866e89c53bab567adeeb32ca75e4 uses the original weight sidecar with zero new weight bytes. Independent two-core CPU reference 190.842 s, peak 19438673920 B, settled Job. The real native run reobserved 36 efficient GPU attention dispatches, zero attention scratch, 1827 CUDA and 478 bounded CPU graph nodes. Matching raw max 0.000030517578125, publisher raw max 0.000031948089599609375. Matching/publisher mass 0.0000023701324854/0.0000021769623, same winner 1. Peak host 15551258624 B, native Job0. Exact score 599c990fe6907434b5c0df747b5de90e7af50e392ba475e707b7637063c41516. The original Large production math contract, wider numerical measurements and calibration are separate outstanding dependencies.
-
-All seven first R5 Compact GPU phases settled. Original case order, native raw outputs, 56 forwards, 1568 efficient-attention dispatches and 112 native started/returned rows verified. Seven-job census ad0b23ea2625e795fb7acd985613d26de33e1133817829f46464a0dcdb2558fe. The first eight cases had 56 scores with max matching raw 0.00025177001953125 and publisher raw 0.0001754761. Maximum matching and publisher mass differences were 0.0000240372 and 0.0000315070; all eight winners agree with both. GPU d622f0a8050aba2eab419d1c1b10ae422a9ff47f31631e8b652cafb1a4fb4f38, independent matching CPU 56472687f2a182003cde2067ec531853a4851a6e97da834f28bddc2e625639b6 and publisher bdbd3391f8ecb6c79971a786b6817dd7c31c8582df39011e13f59875fdcf7b35. Remaining reference phases, all100 custody and operative calibration are outstanding.
 
 Windows storage controls on 20 November. The default Cargo user metadata database C:/Users/tdotn/.cargo/.global-cache was observed at 327680 bytes with a write time of 10:56:15 UTC despite offline build commands. The timestamp alone does not attribute changes to a particular Job. Subsequent Windows Cargo jobs must put writable Cargo metadata and child scratch on D: and demonstrate that the original C: database stays unchanged. Both agent guides now cover Cargo cache metadata and the two WSL backing paths (distribution VHD and swap file). The original Linux distribution is stopped, its VHD has remained at 79086747648 bytes, and the Windows pagefile is dynamically managed. The original global C: alert remains in force.
 
 ### 20 November 2026, 11:49 UTC — original CAL100 closure and Windows numerical evidence
-
-The R5 capture completed 98 of the original 100 questions. Its last phase retained 20 native exchanges. Question 99 has its original status, Answer and four associated probes. Its fifth probe could not start with 125 seconds remaining. Question 100 has no grant or Answer. The phase and outer process exited 1, with zero active members and normal native shutdown. The outer receipt is 23aedfee1e92ef826714f37b852301894f048f4ad3964e11eb75e65fd7b4e276. Native closure is 98db2e5b96ba854e8f69f82c31b76a343cf6d1fee88aa5f96e143747ddc04672 and mutex release is a96669494a7e7a8ee37c45609a1950454097efe45a4f6b3fdf7a7e7fc2759779. The five retained Focus1024 capture attempts supply no complete original panel. No whole-cohort fit or promotion can consume this terminal. Preserve the 56 independently projected CUDA vectors. Independent CPU arithmetic and publisher references both agreed with all 40 CUDA winners checked so far (280 scores, maxima 0.0003395081 and 0.0003929138 respectively). The next calibration action is a short performance control on the single original installation, with a frozen protocol before any new full run.
 
 Windows Large 1024 tokens completed under its original numerical budget. All eight scores were finite, both winners matched, and maximum raw errors were 0.00018310546875 matching and 0.000091552734375 publisher. Matching mass error was 0.0000000311296620580 and publisher mass error was 0.000000082395210654. Original native receipt abc94e17345cb6a0fad96c7bc7ebb85413f8d7f8d2b95bcf54c3dc0f5e0b17b6; original CPU control 2f461d9c575c37fdaf8a774b72380a64fc9ed4e3afb48e632c52a534deeb7c85. Continue Large at 8192 and on the separate seven-option development request. Compact returned the original eight 8192-token scores at 12 GiB too, with the same observed 79,691,776 nonlocal bytes as the 16 GiB control. The first 8 GiB attempt stopped during ballast preflight and released all 40 chunks before the candidate ran.
 
@@ -13151,13 +8336,9 @@ The native 12:51 UTC retrieval timing control reused one original query and publ
 
 The original 98 completed CAL requests contained 491 hybrid searches inside Answers and 334 separately delivered hybrid probes. On a separate byte-verified 12 MB copy of the stopped development index, a native Store experiment resolved 400 fixed live graph IDs in 1.714/1.747 seconds with the original route and 1.020/1.042 seconds after eliminating duplicate graph and vector binding reads. The ordered occurrence pointers, source hashes and path ordinals matched. Width 64 measured 0.289/0.274 versus 0.161/0.162 seconds. Native receipt 176f2672 (prefix); original strict outer f965e8fb (prefix) recorded forced closure of two MSVC telemetry helpers after the benchmark, so the aggregate is not a clean pass. These timings are specific to fixed graph IDs. An actual canonical whole-Search comparison, unchanged result semantics and sufficient savings under the original CAL clock must precede any new qualification attempt.
 
-The original Windows Large TRAIN_Q543 seven-option request at 1588 tokens confirmed the same winner (5) in the candidate, the independent matching implementation and the original publisher model. Maximum raw errors were 0.0001335144 and 0.0001296997. Its matching winner led by 7.17682648. It qualifies as an exposed engineering request and supplies no Large near-tie or held-out evidence. Original CUDA receipt 71e55c7c0f91cd286bbd55bcd48242afa247f414fe34aa3f177d2f72be73b098. Four exposed Large inputs were separately selected before opening their scores; original plan 17468da0b10a2332b756cbe35afafa9932cd6d01368edefd614784c46691921a.
-
 ### 20 November 2026 at 13:17 UTC — stock unsigned Windows CPU installer candidate
 
 The real stock installer producer consumed the original verified 1.8.207 debug CPU service and CLI. Inno Setup refused an input whose physical path was 261 UTF-16 code units. A separate real compiler control succeeded at 225 with identical input. The same private source view was transferred to the shorter designated D: private campaign root. The normal stock run completed with a closed Job, zero remaining members and SHA 4adbee0239e5c5edfb92dcfc2768d371fd04f9a82bb07f4c3387c02017808536. Package receipt 6d092c74eb0364de3576123453a4edcbf80e8cc0dd5cda86742005f9100229cf.
-
-The 72811636-byte unsigned CPU installer has SHA e3d8c362126c8088cfa51e50b2b90894a8b7ab9416696527b5f5650d77803908. Primary reopened the emitted file and independently verified its size and SHA. Actual peak 1222721536 bytes under 1994125312 available. After recording the complete hashes and checking closed handles, 758664952 bytes of superseded tested/qualified staging were reclaimed. Original 846-file CPU package, final verified layout and compiler output remain. Post-custody 454c1c9327ee21909f76bcdc95b32e42ee554881b6b005afac4ee5491bd017e3. The installer was not executed. Historical source receipt 9a6ff24c4e55636f773227d66caed1f21b6c6d36e0e7935d8ecc4bb29cb143a0 verifies exact three original physical script hashes can also be reconstructed from the checked maintained sources. CPU installation into a clean user environment, CUDA shipping package, calibrated execution and the paired quality comparison remain open.
 
 ### Windows Large model timing, 20 November 2026 at 13:24 UTC
 
@@ -13167,37 +8348,17 @@ The predefined four-request Large development screen completed on the original p
 
 The canonical Store and Kernel candidate lookup now reuse the authenticated graph record and vector-map binding within one CurrentRead. The production path retains ordering, scope revocation, source hash and path-ordinal validation. Narrow Store/Kernel Clippy passed (09ecd6e4f2e187f56cc2b2c65801a6cc2be3ad39f23cbe0c4a994d0eeaa5fe9e). Five scoped native Nextest cases passed, 886 skipped, including fault injection at twelve distinct links (8b4003106156ad0229740871ff72495474887bb36eca39e59099891acbe6283a). Test-support timing emits aggregate counts and durations only when explicitly enabled. The new native service still requires measured whole-Search comparisons, exact input and result custody and a fresh CAL audit. No prior calibration outcome was transferred to the changed service.
 
-### Native Search comparison and fresh CUDA build admission, 20 November 2026 at 13:44 UTC
-
-The newly built Windows service 77e70341e1da84688c8b16bc992e25b3afed32d2d3e07639a6a5c69176eb0dfa completed all seven original native Search comparisons with equivalent source results, scores and ordering under the recorded scope-ID normalization. All seven searches actually requested and ranked 400 candidates. The 28 Focus forwards returned successfully. On q97 through q100, times outside Focus improved by 0.595/0.584/0.609/0.654 seconds. The weakest observed saving times the 825 actual hybrid searches in R5 projects about 482 seconds, against the measured 133-second shortfall plus a second 125-second margin. Full-capture performance is still unmeasured. Comparison a7ca71addc304ad52693e71a3965f216418b5aeedb8a7ba221b211e8841f85ee, Job 8b7429017c696026f677d7e7415979b1f7dab9dd6330497eaf2d76c5d66eabf3, release 616e073491eb4db0198428d32e54c3af790865e60b1a5597c8e025e22858f8b3, custody ee673acda4202ee020c8a5be9e13ae7d009f54f0f2481269a93cb6a51403b615. A fresh R6 launch on the optimized image is justified under the original three-hour common clock, contingent on independent closure, source, installation and resource checks. No fifteen-minute extension has been applied.
-
-The independent D-only Windows CUDA build prepared its signed recipe under 6af13c07, preserving 2344 original file inputs while recording the current guard and its own D-path producer. Review b50a15e7c3fda61392d3ffcaa1873d0e62dd9ed4d8141c2d5e2f2314d93dbe2b, configure recipe 472950f08d8b9589726656f9bf04bd153462d528a0c0e71353bbe113ebddd6ff. Reserve 12 GiB of D growth and a 32 GiB host Job. The normal CUDA product still needs its actual fresh environment hash, separate authenticated product admission and genuine native model execution. C: again exceeded its original whole-volume growth allowance under the continuing write hold. At 13:39 UTC the Ubuntu VHD measured the same 79086747648 bytes. D: retained 1129569484800 physical bytes free.
-
 ### User-requested extension stop, 20 November 2026
 
 The fresh native R6 run admitted at 13:51:03 UTC and naturally refused before phase 00 on changed catalog revision/scope identity. R6 has zero completed questions, the native service recovered its lease, outer Job reached zero members, and the installation mutex released. Ubuntu genuinely booted after the authorized 120 GB decimal C: growth increase and subsequently stopped. All campaign workers and both volume monitors were closed for restart. The current-assignment extension-restart checkpoint records receipt identities, preserved uncommitted work, physical-volume baselines, outstanding model gates and exact resume conditions.
-
-### 20 November 2026 at 14:11 UTC — resumed Windows CUDA build and CAL capture
-
-Windows execution was verified as TYAI\tdotn, SID `S-1-5-21-3678370870-3858642417-826968105-1002`, with the same default owner and active session 1 Explorer owner. AIRK MCP status returned `scoped_status_timeout`, with scope unconfirmed and query replay unsafe. Live checkout and original private receipts were used for this resume.
-
-The guarded R4 volume monitor started on both original baselines with a 195421011968-byte D allowance, the user's 120000000000-byte C allowance, and 107374182400-byte physical floors. The admitted sample reported 1128990367744 bytes free on D, 2643336200192 bytes on C and the original 79086747648-byte Ubuntu VHD. The corrected Windows CUDA producer admitted its fresh R2 from reviewed input `5505f1c1c8cd9fc9f3db3d1c60c1985ca5c339a075fb8da82fa502fe6c483ccf` and original Job/clock. Its admission SHA is `b01f171200633e4616905fea737656af3da5881d39e680ad69e98724ee0bd4e1`. The reservation is 12 GiB D growth and a 32 GiB process/aggregate Job, with concurrent reservations of 8 GiB D and 46 GiB host. The original 16:44 UTC build cutoff still applies. Source preparation and native configure controls ran. Archive and product admission remain pending.
-
-CAL R7 started at 14:08:18.653 UTC, due 16:59:12.847 UTC after the original 545.806-second setup debit. The refreshed scope is the revision-8 binding issued by the same native publication and closed R6 instance, corroborated by the candidate's independent Search comparison. R6 submitted zero questions, naturally closed the service and Job, and released the mutex. The live stopped installation had the same entire file and directory roster as after Search. Only the endpoint, current log and service registry database bytes changed. R7 predeclared those actual stopped-state hashes under the mutex, reopened them before restart, and independently checked the exact catalog selection when the real service bound it. The plan SHA is `c04be2262a32d8318f9aa222e73ea9bf078ad80d7975d907eebefe486895a2eb`, control SHA `2d5278f60cd261e0c06d5cbd400e458bf8e3a5ca7ebb8248fec649b53b7284c2`. The original native Answer template and 120-second plus five-second delivery budget remain. The first lifetime reached phase 00 and produced a fresh native grant and exchanges. Terminal capture, calibration fit and held-out paired evidence are open. Focused capture checks passed 8/8 and independent certificate checks 24/24. The certificate preflight reopened the actual running plan without collecting scores.
-
-Ubuntu started under the revised host allowance and independently confirmed UID 1000, the unchanged VHD, zero swap use and the original guest/VHD budgets. Checked boot receipt `37d1cc51eabd6fff0c48e466462aeb01d429e28c9d87c9016116953becf96f81`. The maintained signed R7 GNU Nextest admission now verifies a recent R4 sample and reserves 512 MiB for Cargo while retaining its original guest/VHD bounds and a separate 16 GiB C swap allowance. Five policy controls passed on Windows and Ubuntu. The shared memory check subsequently observed 84508262400 physical and 89970483200 commit bytes available against a 96636764160-byte concurrent requirement including the extra 12 GiB WSL reserve. Ubuntu stopped naturally with zero Cargo starts. Reobserve shared owners and headroom before running the signed R7 Nextest attempt 3. Native Linux CUDA qualification follows Windows.
 
 ### 20 November 2026 at 14:42 UTC — Candle evaluation and native recovery
 
 The requested [Candle and ONNX Runtime evaluation](../arbiter/distribution-analysis/candle-vs-onnx.md) is local commit `ee3372e4`. It recommends retaining ONNX Runtime for this release and defines a model-specific, gated Candle comparison for Windows Compact. The repository check passed for 10,361 public files. The analysis changed no runtime selection or qualification.
 
-CU18 R2's CMake command wrote the requested D: graph and its original kernel process handle returned code 0 at 14:14:44.607 UTC. The PowerShell tree waiter did not close. Its original request and started receipts were reverified, the owned waiter was interrupted at 14:35:42.354 UTC, and the original stage/outer owners then recorded terminal failure. The inner Job had to force closure of the lingering compiler subprocess `vctip.exe`. Its final process count was zero. The outer supervisor exited 1 with zero members and had no forced outer termination. The actual receipts are `eaca9d28e8613f791ac0ebde373cfff952b5538237240f00d2e85e077a089c51` (configure stage) and `65be76562b53e32961c6ce73d8ce4b63bad373b8e30bd63dd6fbc1e343319c96` (outer). Peak sampled D growth was 1202606080 bytes. Retain the original source and generated tree. The verified direct-Job recovery preflight reopens both failed receipts and emits the exact proposed commands under the original 16:44 UTC build cutoff. Three focused controls and the actual read-only end-to-end planning call passed. A representative native C++ and CUDA compiler control must show natural helper settlement before a fresh expensive run. The stock producer has no passing configure, compile or archive receipt.
-
 CAL R7 closed the first two phases and 16 questions. Phase 00 outer `5ae5547483d306f48c2922ac4c31ccc5af0f8e5aaf537caf92b8cb30d8c18b27` and phase 01 outer `a099973d48722d889d3851a4bea1adf5f8b3ac046a6496110e76b11199c7c330` each settled naturally. The independent phase 00 reader reopened all eight grants, 62 Search traces and eight captured compiler inputs for each Context model. The first56 adapter awaits the natural first lifetime closure. No fit or held-out paired score follows from these observations.
 
 Windows R4 scoped all-target/all-feature Retrieval and Inference Clippy passed 7.889 s command and 8.630 s outer owner. Receipt `4f357a110ca68be41927c8568e73eb0c4431768d2926ef8c29243499b2a7219f`; actual 4 GiB Job peak 946769920 bytes; original C: Cargo database and locks remained byte- and metadata-identical. The original 1.98.0 toolchain, D: target and offline cache, incremental=1 and Cargo timings were used. The first two Clippy attempts exposed omitted Git PATH and MiniLM fixture bindings. The third reached actual Rust test compilation and found a test closure's inferred borrow lifetime. R4 explicitly typed the reference and kept the same assertions. R4 Nextest reported four model-free passes and 622 skipped in 105.500 s command. Its outer Job remains in settlement while a compiler telemetry helper is live. Native image custody remains pending.
-
-After CU18 R2 settled, GNU CPU R7 Nextest attempt 3 admitted under the separate 62 GiB shared host reservation. The checked post-boot admission observed UID 1000, physical 84561973248 and available commit 89933430784 bytes, the unchanged 79086747648-byte VHD, 953439035392 bytes guest free and unused swap. Admission SHA `07bd0d3405259d8b20f262c3694fdc228117a8468f5389cf8aa84c19e3de3ddf`. The exact signed source and single GNU target remain under its native owner. Linux CUDA still follows Windows qualification.
 
 ### 20 November 2026 at 15:00 UTC — same-image R7 graph and independent native controls
 
@@ -13207,15 +8368,9 @@ Windows R4 Nextest command receipt `2f3a2cd94c1e584faff56f4bbce9de40d4510608ee34
 
 The subsequent distinct image-only command completed naturally on the same warm target, with 5.330 s command time and all original C: Cargo metadata unchanged. Build `5fb3464c8409a810f96fef7ee2a2b467d14ba82bed8b0e4de55731c88381e4b7`, log `907026108cddb84e046c15e8a311a3d3f5136098afce2b1bdc84bc05e699bfc6`, owner `fc5835696946d6f796dd72417be2505230651277e965d81e9988e6c0316cec53`. Actual Inference test image `target/debug/deps/airk_inference-8ef8bcfbb6d4d40e.exe` SHA `9e09f30b5cdb04c745361e51e92113dde704ccdf7babcf58aaaaf3de8dafbff3`, bytes 248790016. Its checked same-byte copy in the scientific runtime stage is `fresh-cu15-compact-r7-chronological-r4-inference.exe`. The exact native chronological selector was listed once without running it.
 
-The retained same-image Compact graph probe passed in a naturally closed 16 GiB Job with peak commit 5245157376 bytes. It reobserved 28 CUDA FP32 MHA nodes, 196 CUDA FP32 MatMuls with weight upcasts, no activation upcasts or output downcasts and the bounded CPU controls. Graph SHA `6142500349b0c9e72ef97e6c1f06ab5a81eb519942fe35d936a9d29020542581`. Original graph-only receipt `compact-cutlass-cal-r7-graph-r1/execution.json` SHA `76aadef3d08f256e866cf760a152907bb324a4d43876426da33f00f8cebf948f`. The first preflight stopped on an absent generated source snapshot before native launch, then the exact two compiled source copies were added under the same build receipt. This success covers the scientific loader. Exact product-session placement, fitted calibration, installed fallback, latency and 98% paired evidence remain open.
-
 Signed GNU CPU Nextest attempt 3 ran 173 tests with 173 passed and 163 skipped in 1.701 s. Its outer gate exited 1 after a new workspace-relative JUnit file spoiled the frozen-tree census. Original outer SHA `62ab8ad16e4c672ba6f85fae8ccf55efcf8d0239e60e5a6d49299677df775a40`. The exact 37674-byte JUnit was moved under same-human custody to `linux-signed-retrieval-nextest-r7-attempt3-junit.xml`, preserving SHA `aeb5285a42d0a3139727ad7a4aad2ba81343e9bb7e48be3fe53bfa7050b00260`. The signed source inventory now matches all 10143 files again. Attempt 4 projects the exact CI profile to an owned Nextest store path. Four setup controls and five volume controls passed on both Windows and Ubuntu, and the pinned native Nextest accepted the config flag. The separate native attempt 4 terminal remains pending.
 
 ### 20 November 2026 at 15:08 UTC — guarded GNU CPU Nextest and R7 reference review
-
-GNU CPU Nextest attempt 4 passed and retained the frozen R7 source. It ran the pinned GNU 1.98.0 Cargo and Nextest 0.9.148 with `nextest run --config-file /home/tyler/airk-builds/arbiter-final-linux-r1/merged-retrieval-nextest-r4/nextest-config.toml --locked --offline --timings -p airk-retrieval --all-features --profile ci --test-threads 1 -E "test(arbiter::runtime::cuda) | test(cpu_source_transition)"`. The single target was `/home/tyler/airk-builds/arbiter-final-linux-r1/target`, incremental off. The warm build took 1.87 s, 173 of 173 selected tests passed in 1.700 s, and 163 were skipped. The native owner ran 5.230 s, exited 0, and settled all descendants with no cleanup errors. Independent custody found zero Cargo processes. The end-to-end Windows receipt elapsed 458.184 s and both WSL invocations returned 0. Outer SHA `899dd98547818c3b2114446d056b347e884d431e3113ad742b283a566c49710e`, original stdout JSON `f721f549801cd38564ddc2aaa80921b6399ad8700b0f9ee3153a38cb92958553`, signed input receipt `58c3f27e676d478706e1d4a4fce1cbf8a219ff2e7e847260b19c1daa76afd809`, before/after normalized source identity `7b5a2c3393e202966ee93c50a53ef7c140d686fdacd00c75ba65b6c6c59e0193`.
-
-The effective CI config SHA is `5a70ec67c1a8073ac7ee729d82806dfbf3d75b8cfb84819bc929929849fc6da9`; its private 37674-byte JUnit is `36e25a8f42fe4826093b1472d42413bcd6f11197a8f6b03fa1996b4a5db1d9cd`. Cargo log `8f38ec2abb9fd2c7abaf148ffb012695f315da91c988ef1350b084e37ed68249`; timing HTML `7c93d358beea74e9e7f456694e813290e8f5b4165faa52920ecb16c42e91c16e`; volume receipt `a89f3cd4f14686420ba391cadd8c06e036c3e704d719d5fb78e32d9b671e2f9f`. Prior admission SHA `96856f8543ccbdccf7c98b2b59ac969a47be409d1b052c3051639d3c52f951b8`. Verified GNU UID 1000, unchanged 79086747648-byte VHD, zero swap used, and natural WSL VM exit at the 15:09:20 UTC host check with no remaining wsl, wslhost or vmmemWSL processes. These checks establish scoped GNU CPU regression coverage. Linux CUDA still follows Windows qualification.
 
 Independent read-only R7 reference review located a prerequisite before CPU scoring. The old affinity observer accepts only the pre-R7 service image name and rejects the new service before inference. A new reader must authenticate the original R7 projection, native compiler receipt and service image; keep the existing protected and publisher arithmetic and fit constraints. The eight-row historical compute timings and actual R7 capture pace support roughly 45 minutes of serial row compute for the first 56 and 35 minutes for the final 44, before job setup; the projected remaining tail exceeds the hard 17:10 UTC cutoff. Concurrent two-role admission would separately need 44 GiB and four disjoint observed physical cores, which the current placement does not guarantee. No CPU reference jobs were launched. Continue from the first natural R7 lifetime with the chronological projector and matching native scorer described above. Calibrated Answer and the paired held-out gate remain open.
 
@@ -13223,11 +8378,7 @@ Independent read-only R7 reference review located a prerequisite before CPU scor
 
 R7 lifetime 00 closed naturally at 15:34:46 UTC after seven phases and 56 questions. The original lifetime receipt SHA is `c3ffb5749ed457e285d2380d181d5bd5dfafed6ff1a7be6c0b807f9ef853871e`; the original plan and second lifetime remain under the same owner and common deadline. The first projection stopped before output because the anchor receipt shadowed the optional terminal tuple. Renamed the anchor local while keeping both guards. The independent prefix replay then authenticated all seven linked phases through the original still-owned installation and produced `r7-chronological-first56-r2/projection-receipt.json` SHA `a28e95ac9934915add889ab83e8f091aa0a22885abc5275c0cf6798facdecb77`. Both model inputs retained all 56 original captures. Compact SHA `ba6f52188c41f37d56b656725ef824d4202358483de788f8d34128f0c0d159fc`, Large SHA `911aab540785430d12076f1034d2b7c6adeba96e70399bf76ac0043706b5cc99`. No predictions or gain certificates were issued.
 
-Ran the pinned same-image R7 compiler with `run_r7_compiler_batch.py` and the original build, build-log and owner pins recorded above. The 2 GiB Job naturally exited 0 with zero active members and 164880384 bytes peak host commit. One exact selector passed and 271 were filtered in 14.17 s. Compact and Large each recompiled 56/56, zero refusals and zero NN forwards. `r7-chronological-native-first56-r1/native.json` SHA `6987a9beaa1656b40c18b58bc1f320a6de112bfd6b69da893eb4f498eb014f8e`; native stdout SHA `402f0748856ddd5984d974eab4f95939634532277b1e9ddbd0d7646210d4c04d`. The protected scorer now binds the actual r2 projection and r1 compiler only. Self-review ran 9 chronology, 15 certificate, 4 compiler-wrapper and 9 Compact receipt controls. Next, start one guarded phase-00 protected Compact CUDA score Job with the authenticated same-image graph. Fit, paired held-out, installed qualification and Linux CUDA remain open.
-
 ### 20 November 2026 at 15:58 UTC — protected Compact R7 first56 raw vectors
-
-All seven phase Jobs completed on the Windows A6000 in the retained scientific CUDA image, with eight synchronized raw Compact vectors per phase and 56 in total. Every Job naturally exited 0, settled its descendants and left zero active members without forced termination. The same-image typed graph remained `6142500349b0c9e72ef97e6c1f06ab5a81eb519942fe35d936a9d29020542581`. Each original `compact-cutlass-cal-r7-first56-phaseNN-r1/execution.json` retains the exact command, source and image pins, graph, first56 projection and compiler evidence, limits, kernel records and raw vectors. The original 120 s clock, 16 GiB host Job and 24 GiB device arena applied per phase. These are scientific raw outputs, with no reference agreement, fitting, installed admission or release gate established. Lifetime 01 had closed phase 07 at 15:47:41.914 UTC, for 64 captured questions at this checkpoint. Reobserve its original terminal and deadline. The GNU CPU gate remains separate.
 
 | Phase | Receipt close UTC | Peak Job commit bytes | Original receipt SHA-256 |
 | --- | --- | --- | --- |
@@ -13247,11 +8398,7 @@ The second CAL R7 lifetime has closed phases 07 and 08, bringing total capture t
 
 ### 20 November 2026 at 16:18 UTC — R7 independent CPU reference admission
 
-The second R7 lifetime closed phase 09 at 16:15:14.123 UTC, for 80 of the 100 questions under its original owner and common clock. The independent Compact reader reopened all first56 rows with the original compiler and protected graph, and the comparison reader authenticated the exact captured original tensors, ordered cards and 56 GPU score vectors in all seven receipts. It issued no new scores in that check.
-
 The combined Windows model-free suite selected and passed 30 controls. A separate owned native affinity observation sampled the authenticated live R7 service, then placed only its disposable worker on two distinct physical cores 30 and 26 at BelowNormal priority. Its 10-second observation and Job finished naturally with one process, no remaining members and peak commit 83660800 bytes. The terminal mode has model-free coverage and awaits actual capture closure. This admits the next representative one-row protected and publisher attempts under the existing 22 GiB Jobs and 600-second clocks. Refitting and qualifying require the full applicable population.
-
-The R5 volume observer started at 16:16 UTC and independently reopened the same original D, C and VHD baselines with the approved allowances. R4 remains authoritative to its scheduled end. The original CU18 R2 remains settled and failed. A future distinct CU18 attempt needs representative owned CL/NVCC natural-closure evidence, a newly reviewed recipe and bounded clock, and Python and native provenance admission separate from the existing CU15 authority.
 
 ### 20 November 2026 at 16:29 UTC — first paired R7 numerical comparison
 
@@ -13277,15 +8424,7 @@ The separate protected FP32 Compact reference Job for ordinals 001–007 used th
 
 The original phase 12 stop was the 125-second probe admission check. The fourth Answer succeeded, and native observation `81ade7277d1c6eb8813e3342cebfadb2d8b8c0dd71a140038742f119770204d0` listed five required probes. Its retained file time was 16:57:35.130 UTC with 97.717 seconds left before the common deadline. The transcript contains no fourth-question probe. The grouped owner clipped the worker's monotonic window to 616.889686 seconds. The worker disposed its session in cleanup, which emitted the observed `session_lost/session_disposed`. The exact worker-local threshold crossing was unlogged. Native closure `9b2725d44d8533d899311daef4a7eba8ad9949e4ac7b930541de1c6b21278feb` proves shutdown and lease reacquisition for the second lifetime. The original 96 closed questions, incomplete lifetime and 16:59:12.847 UTC cutoff retain their identities. A new full capture needs reviewed timing headroom and a fresh predecessor admission.
 
-The first-lifetime CPU reference owner now takes a distinct failed-terminal custody proof. It binds the failed outer Job, mutex release, closed first lifetime, last request, failed phase owner and native shutdown, then holds the original installation mutex while rechecking original service retirement and selecting quiet cores. It reads only the already sealed first 56 rows. The original live CPU receipts remain comparable when their two exact historical placement-runner hashes and every unchanged scoring source match. Self-review passed 26 focused model-free controls, the repository checks (10382 public files) and whitespace checks. A separate Windows observation reopened the six exact original pins and confirmed both original service processes retired under the actual mutex. The original protected CPU receipt independently reopened with seven rows and 49 scores. A distinct 22 GiB, 600-second publisher Job began for ordinals 001–007. Compare the new receipt with the retained protected and CUDA vectors after successful settlement.
-
 ### 20 November 2026 at 17:31 UTC — paired Compact phase 00 and Windows Large pressure
-
-The Windows publisher CPU Job for R7 ordinals 001–007 completed 49 scores in 144.465802 s of row compute. Peak commit was 15351824384 bytes on logical CPUs 26 and 50. The 22 GiB, 600-second Job exited 0 with no active members or forced termination. Execution SHA `57ffc52bb52de49d020fb2348e3587e9300f506a729ccd7ec127bc4ad7b17b4d`. Exact comparison `cal100-compact-protected-r7-compare-001-007-r1.json` at SHA `a079cbab66c019e69dd0409628e376868ae7a9b09126623c4616fe1828df77b0` retained all seven ordered GPU and CPU vectors. All seven matching and publisher winners agreed. Maximum raw and normalized mass error were 0.00025177001953125 and 0.000024037162775270016 against matching, and 0.00017547607421875 and 0.0000315070480355617 against publisher. All seven passed their numerical case checks. Together with the prior first row, this completes both CPU references and a scientific comparison for the eight rows of phase 00. It does not fit or qualify the calibration. The next protected Job is for ordinals 008–015.
-
-The exact Windows Large pressure image `659d71863045131f0551c10220df3070cbe0dbd9bbc7b2bd7ae3b8f3669c623a` passed the same-image graph-only check on the A6000 under the original 120 seconds and 22 GiB Job. The completed typed graph `13da8267e7490e334b5a860ced90af8318a01f5c2d03759173feac45ca598b46` verified 252 CUDA FP32 products with distinct stored half weights, 72 FP32 residual additions, all 36 efficient FP32 attention nodes and bounded CPU data flow. No scores were run. The native Job exited 0, with zero remaining members and peak 9622720512 bytes. Exact command in `windows-large-direct-pressure-graph-r1/execution.json`, SHA `b56af6674910ed7bfd36818fe08798e2302e70ad1200e31421f9cb9b95b4104e`; stdout SHA `39c01e915978835ee0c717d5e21c68e981f86546b7937609f3ad6db380c94514`.
-
-The Windows 24 GiB pressure fit on the same image returned all eight exact T8192 words in one 4.763014 s synchronized forward. The native process peaked at 17734660096 bytes of host commit under its 22 GiB cap and 16369995776 dedicated bytes. Windows observed 79691776 bytes of shared and nonlocal usage. Native and ballast Jobs exited 0, empty and unforced. The pressure fit is complete with outcome `observed_shared_usage`, without dedicated-only admission for fixed20. Exact outer command and evidence in `large-capacity-direct-pressure-24-gib-fit-r1/execution.json` SHA `35d07a14f48961adb3eccdb58969e8402357cf4e5297badbf25c419b6f7e39fd`; native SHA `b99509409a067f1fec52f71ed7d142defd472a7896668008325188bf54c6f3b1`. The pressure and ballast code passed 18 focused Python controls before the measured fit. The measured result is scoped to this A6000 and its Windows accounting. Preserve the original GPU limits and qualification requirements.
 
 Tyler selected a prospective 180-second timeout for each CPU-only diagnostic probe. The native Answer and transport enforce the existing 120-second operation and 125-second admission/delivery values. Preserve those values, original receipts and per-attempt clocks. Implement the 180-second timeout in the separately owned offline Windows CPU probe path. The active reference batch is pinned to its existing source and clock.
 
@@ -13303,15 +8442,7 @@ Added a standalone read-only predecessor preflight for a future CAL attempt. It 
 
 The mutex-held `r8_predecessor.py --check-control` took 15.703819 s and issued a stdout-only proof with SHA `872d0a1b44930c69186661aed2b1f4efbe637928c120c356bb7023f8e056ab2f` before the newline. It matched all 65 immutable file digests, all 68 files and 16 directories, and the exact three changed files `http-1/endpoint.json`, `logs-1.4/current.jsonl` and `service-1.4.sqlite3`. The stopped inventory before R7 remains `2d5278f60cd261e0c06d5cbd400e458bf8e3a5ca7ebb8248fec649b53b7284c2`. Source SHA `9f2abb7a1b4fde597df0645c2edb418039aba78611dc1964cfc39d8392bfbd10`. No fixture restarted and the proof does not authorize a fresh capture. R7 is incomplete at 96 closed questions. Timing headroom for a new full capture remains open.
 
-After the real input and custody check, started the independent 600-second Windows publisher CPU batch for ordinals 008–015. The corresponding protected score receipt is already closed. Compare the exact CPU pair with native GPU phase 01 after successful settlement.
-
 ### 20 November 2026 at 17:45 UTC — paired Compact phase 01 and both 180-second CPU diagnostics
-
-The ordinary publisher batch for ordinals 008–015 returned 56 scores in 165.301124 s of row compute, peak host commit 15351443456 bytes, on logical CPUs 58 and 49. Exact receipt `f7d8dcbebb0dab9b3bb53cc48792e38a780bb143530b9f69cfe032f5c2811c98`; natural exit 0 and empty unforced Job. Same-row comparison with the original phase 01 GPU vectors and separately closed protected batch passed all eight numerical cases. Both reference winners matched all eight. Matching maximum raw difference 0.000339508056640625, mass 0.00006266960453985004. Publisher maximum raw difference 0.000392913818359375, mass 0.00007514142709297289. Comparison SHA `7a6381f4ebc22be208c00cb877ce9f7bbe6e2c3eecbd913a6390f5dce5efde76`.
-
-The protected matching probe for ordinal 016 exercised the same owned 180-second mode with the independent compensated reference. It returned seven scores in 25.947318 s row compute and 92.114422 s wall including outer verification. Peak 16134344704 bytes, logical CPUs 18 and 48, exit 0, empty unforced Job. Exact execution SHA `4ec14ff1f7b428d13c98a1cf0a23ca4b0b415ee9ed35223c089478275dcc68db`. Its exact comparison with the earlier 180-second publisher probe and GPU phase 02 gave matching raw 0.000202178955078125, publisher raw 0.00019073486328125, both mass checks and both winners passing. Comparison SHA `0579d186815c42fe73b498c1cc1f308e39232d36eda4bdf9d0c90b0d89d767ea`. The first 17 R7 Compact rows now have both independent references and passing numerical comparisons. Fitting and the held-out, installed and platform qualification gates remain open.
-
-The original phase 11 ran 1186.686 s for eight rows and 40 probes. It overlapped 898 s of four separately recorded Cargo checks. Phases 06–10 each required the same number of rows and probes, in 688.738–879.653 s. The observed overlap is a timing hypothesis. For calibration recovery, measure an isolated timing control with the original contract and equivalent workload before admitting a fresh full attempt. The verified predecessor proof is available, and the CPU diagnostic timeout decision remains specific to offline probes. The next independent Compact references can use ordinals 017–023 with original GPU phase 02. All model Jobs in this checkpoint have settled.
 
 ### 20 November 2026 at 19:31 UTC — isolated Windows phase 11 timing completed
 
@@ -13322,8 +8453,6 @@ The exact repeated workload and timing-only proof are in `cal100-r8-phase11-isol
 The user asked to finish this timing experiment and move on. Use it as the sufficient timing checkpoint. The next full Windows capture needs a distinct launcher binding this latest retirement, the original R3 physical anchor, the original 100-question plan and a current guarded volume reservation. Keep the 10,800-second common budget, setup debit, phase limits and 120-second request plus five-second delivery allowance. Schedule it without competing Windows Cargo, model or pressure work. Use the second question of the final four as the live 98 milestone and keep the lease through complete phase and fixture settlement. The original R7 certified closed count remains 96 and this timing run contributes no calibration rows.
 
 ### 20 November 2026 at 20:31 UTC — full Windows R8 calibration running
-
-Started the distinct Windows R8 capture with `python -I -B -S scripts/arbiter/evaluation/selected_goal/cal_capture/grouped/r8_full_capture.py --output <absolute campaign>/cal100-focus1024-capture-r8 --node 'C:/Program Files/nodejs/node.exe'`. The frozen plan is `52e2fb170c4074da74c4f08a04b02364c5dfde7dd612d0f2c964e0fbd157242c`. Start 20:31:16.248 UTC, original 10,800-second policy less 545.806 seconds of setup debit, deadline 23:22:10.442 UTC. The original 56/44 groups, 100 questions, 1,800-second phase clock, 120-second operation clock and 125-second admission and delivery allowance are unchanged. No competing campaign Cargo, CUDA pressure or CPU scorer Job was admitted.
 
 The owner authenticated the successful timing retirement, five prior retired service instances, the original R3 physical restart anchor, and original model/source inputs. Current stopped control proof `b0b089b02952bce9cd4ee037d5868075c82bf21b22e560fbfd66421b98cf9f50` and mutex acquisition `6ea1257f939223629f8403623aa4a86e0528f2e4663a00d90043c955681225ce`. The first native service is ready as PID 2196 with exact image `77e70341e1da84688c8b16bc992e25b3afed32d2d3e07639a6a5c69176eb0dfa`; ready SHA `211f8a485fd92ca9c1acf2eb74f12c836db0155ace477695dc17cd26300ffb31`. This is a live capture, with no new scientific or release completion claim.
 
@@ -13341,394 +8470,9 @@ First lifetime SHA `6fcb20e036c29be9506d754e44aa6260728543dad78d409431495af46fe3
 
 On the verified Windows account and default owner `TYAI\tdotn` / `S-1-5-21-3678370870-3858642417-826968105-1002`, ran `python -I -B -S scripts/arbiter/evaluation/selected_goal/cal_raw/r8_chronological_inputs.py --plan-sha256 52e2fb170c4074da74c4f08a04b02364c5dfde7dd612d0f2c964e0fbd157242c --lifetime-sha256 6fcb20e036c29be9506d754e44aa6260728543dad78d409431495af46fe312de --lifetime-sha256 3ae182d20680159addc3eb5ada60fc6101ffb8879b8242a4bacce979b803a77e --terminal 0376582ce510f54030f3397f677760bf93b8e9eca33fcc498ceeed1a82740214 d2a5895792446f9fd65881c7d4ae41128e6c477a33abb0eb70a3576678edc39e ec3d059030c394163b27551284a699ae1840808d3626d1bf202de515ff8f566a --output <campaign>/r8-chronological-full100-r1`. The one-pass reader settled in 44.530 seconds (23:23:30.143 to 23:24:14.673 UTC), exited 0 and produced 17 guarded files totaling 12,327,603 bytes. Independent certificate SHA `ae6e1dc9ae1519c3aa5f7c55ac0894ec8c7968980614454667bf03c47a99fc4d`. All 100 native admissions and 500 probes verified. There are 12 valid whole-card reference proxies across 11 rows and zero human terminal semantic labels. Compact and Large each retain 100 score-eligible inputs with zero forwards. Their SHA values are `7b0b1b94c44b29491e2d23012b972c61a8a7f3238979502ac60f309d8659cebf` and `e47f9c58668b56eca10525b1c08afe17e9c454d46a2361c8a23ec080abcf7f49`. Joint receipt SHA `064e60cc38518d4a627665a1ae93418b79f6d789128de7d89e252faf5f1352e0`.
 
-The direct R7/R8 prefix comparison found 56/56 identical serialized compiler inputs for each model, unchanged original model/manifest pairs, and 56/56 identical card semantics and source units in slot order after resolving original record references to source hits. Scope, opaque roster/card IDs, and choice targets differ. The original Compact GPU and first 17 paired CPU results retain their R7 receipts. This comparison identifies matching forward inputs and does not promote original R7 scores to R8 custody or product fit. Use a provenance-preserving score reuse check and score missing rows after compiler verification.
-
 The final source removed an extra trailing newline reported by the whitespace check. The identical-input run in r8-chronological-full100-r2 took 43.293 seconds and issued the same certificate SHA, with Compact and Large SHA values `df3d36a2b9eecf2df31d8a3cb90dc09d3b5bf7ccde07b36b3ba2bd970d7d9b41` and `fac3dd246c91ede7fef576baea1e65ff2971e26f229159878e1993ac068fe6bf` because the linked paths moved to the fresh directory. The final joint receipt SHA is `e1fd8a2b0f2f064a0c32ef361f8bd085c58120f7eaf5ab1758a80f9bea2ea845`.
 
-Self-review checked the original R6 per-phase verifier extraction against its prior behavior. The existing working-copy extraction is the exact R8 reader dependency recorded by SHA `a4a2177b94f84265d42ff382b47d49665030abfcab6174a368b2a14062c1ad56`. R8 makes no changes to the R6 or R7 launchers. Model-free controls passed 4 R8 certificate, 5 R8 projection, 15 original certificate, 9 original epoch, 9 R7 projection and 7 R5 projection checks. Fitting, paired held-out, installed qualification and Linux CUDA remain open.
-
 ### 20 November 2026 at 23:30 UTC — Windows native compiler verifies both full CAL populations
-
-Reused the original R7 build, build log, build owner, and signed inference test image `9e09f30b5cdb04c745361e51e92113dde704ccdf7babcf58aaaaf3de8dafbff3` from its sealed receipt `6987a9beaa1656b40c18b58bc1f320a6de112bfd6b69da893eb4f498eb014f8e`. Ran `python -I -B -S scripts/arbiter/evaluation/selected_goal/cal_raw/run_compiler_batch.py --image <original R7 executable> --image-sha256 <exact image SHA> --compact <r8-chronological-full100-r2 Compact path and SHA> --large <r8-chronological-full100-r2 Large path and SHA> --log <campaign>/r8-chronological-native-full100-r1/native.log --launch-audit <exact projection audit path and SHA>` with the original 120-second/2 GiB diagnostic Job. The selector `chronological_original_context_compiler_batch` passed once, 271 filtered, in 22.06 seconds and 22.859 seconds outer wall. Both Compact and Large independently recompiled all 100 requests with zero refusals and zero NN forwards. The original executable was reused without a Cargo build and scratch stayed empty. Compiler source SHA `3cc8645bd92c324d75dd717153430d53774ce170bda45f215b76b6138c618257`, native log SHA `ddc468ba8b317fa283a912b6f3d2d83926360a486581f1d5da934acf36085fa9`, execution receipt SHA `e990a1b8346b5cd0fcd68ffd97b0c1eee776094641bd41ef864af547971690cb`. Four unchanged compiler controls and the repository check for 10,393 public files passed. This verifies inputs only. Next missing Compact reference comparison is 017–023 against the original phase 02 GPU panel with exact R8 compiler inputs.
-
-### 20 November 2026 at 23:42 UTC — Reuse the exact Compact CUDA prefix and score new Windows rows
-
-The checked Windows `python -I -B -S scripts/arbiter/evaluation/selected_goal/cal_raw/compact_matching/r8_reuse.py` read and authenticated the seven original protected Compact GPU phases. All 56 score vectors match the completed R8 native-compiled tensors and ordered roster after resolving each scoped evidence reference to its original source hit. The 6.382-second check used zero new forwards and retains the original R7 Job, typed graph, runtime, weights and source receipts. Fresh guarded result `r8-compact-first56-reuse-r1.json` SHA `ef82202dbff07a1f2d8e20b638f343f766e90a8566322a9384feade0a7472811`. Reuse applies to these scientific scores, with original clocks and provenance. It supplies no new installed latency or product qualification.
-
-The existing `compact_matching/r7_reference.py` ran ordinals 017–023 in two separate naturally settled 22 GiB/600-second owned CPU batches under the original failed-terminal R7 placement proof. Protected matching Job `b5fb99b5c0f7cc9f4f3673972df546e1447968c854b3d3a798449f48dc7c7c8d` took 274.165 seconds outer wall and 174.668 seconds of row compute, with peak 16,193,855,488 host bytes on CPUs 30 and 22. Publisher FP32 Job `a1aa089e73cf2f17ea47a665403c12b634c0dfeab6c5b182f6de05bf6e7b0ac9` took 185.562 seconds outer and 141.797 seconds row compute, with peak 15,351,033,856 bytes on CPUs 30 and 52. Both returned all 49 independently computed scores and had no active members at exit. Their exact command, original compiler and observed ownership are in each execution receipt. `r7_compare.py` preserved all seven vectors and both independent comparisons in `dbb10f4f66531b8f85b8cd86bbc0c9afed4a31869bd0fdd08e928f5c9a860d32`. Both winners matched for all seven cases. Maximum raw and mass errors were 0.000198364258 and 0.000039881356 against matching, 0.000186920166 and 0.000053318845 against publisher. All 24 original same-input rows compared to date pass the case check.
-
-`probe_compact_cutlass.py --mode cal --cal-epoch r8-full100 --cal-phase 7` used original R8 compiler/projection pins, the sealed staged Compact image, original R7 build/snapshot, and same-image graph proof `76aadef3d08f256e866cf760a152907bb324a4d43876426da33f00f8cebf948f`. The Windows A6000 scored eight new original rows from the second lifetime, exit 0, 85.765 seconds outer wall, peak host 10,040,446,976 bytes. Original per-phase limits are unchanged. Receipt `compact-cutlass-cal-r8-full100-phase07-r1/execution.json` SHA `bd4f1bc5759e00a92db75c1026cf046ab1827f10cc252f1d4557db2d8ad95a94`. Three score reuse and nine existing Compact execution controls passed. No native rebuild was required. Phases 8–12 are admitted serially under the observed D: budget. Large scientific CAL needs an input selector because both retained images support fixed synthetic widths and TRAIN_Q543 only. Its 24 GiB T8192 pressure result remains non-dedicated. Preserve the original complete Large compiler inputs and scientific graph and compare only after a reviewed selector is available.
-
-### 20 November 2026 at 23:52 UTC — Complete Compact CUDA CAL panel and recover 16 CPU comparisons
-
-All six fresh R8 Compact CUDA phases naturally exited 0 on the Windows A6000. Scoring never restarted the original capture or reissued a prefix forward. Per-phase 120-second, 16 GiB host and 24 GiB device limits remain unchanged. Each output directory `compact-cutlass-cal-r8-full100-phaseNN-r1` retains the original source graph, captured rows, build, command, native operation journal and custody.
-
-| R8 phase | New vectors | Outer wall seconds | Peak host Job bytes | Execution SHA-256 |
-| --- | --- | --- | --- | --- |
-| 07 | 8 | 85.765 | 10040446976 | `bd4f1bc5759e00a92db75c1026cf046ab1827f10cc252f1d4557db2d8ad95a94` |
-| 08 | 8 | 81.365 | 7834120192 | `75144c1b05fb447bac61dea3461a715a031040c8f6661e16b0b03dfc7d17d85f` |
-| 09 | 8 | 82.832 | 7275184128 | `8784a7c7062ec8888ba87bef4a24134610c0dc314bc50d61058671a910af4b86` |
-| 10 | 8 | 82.386 | 7827599360 | `56946623fec8c35bb579de29604393ea4cdfa1ea4c8ef1cb76210477e90b9bf9` |
-| 11 | 8 | 81.827 | 7820800000 | `bed6a24709a0249890b3b2444753ed0fb989bea3b9a368bf32a3a015558bd9a6` |
-| 12 | 4 | 75.878 | 7822741504 | `1c172837de5a8f85fcc311072e43b7cc1096d16341c79521370d49377ad137dc` |
-
-`python -I -B -S scripts/arbiter/evaluation/selected_goal/cal_raw/compact_matching/r8_compact_panel.py --phase-sha256 <six SHA values in the table, ordered>` assembled the 56 original R7 and 44 new R8 score vectors in 0.940 seconds. Guarded private output `r8-compact-raw-panel-r1.json` SHA `e4191b488e798dcdc9c0232d490be759f078b809a91704f5049471256a07042d`. All 100 original ordinals and 700 finite scores align to the complete R8 compiler population. The first metadata assembly refused its old eight-row expectation for phase 12. The correction preserves the eight-row default and verifies the actual four original terminal ordinals. Five score-join controls pass.
-
-`python -I -B -S scripts/arbiter/evaluation/selected_goal/cal_raw/compact_matching/r8_reuse_cpu.py` recovered R5 matching and publisher CPU scores for ordinals 024–039. It reauthenticated both original CPU Jobs per phase, byte-pinned logs, original input-reader Git blob, compiler tensors, source-resolved card order and exact scoring arithmetic. The 16 same-artifact R7 GPU comparisons passed both winners and numeric checks. Maximum raw and mass differences were 0.000316619873 and 0.000061351894 against matching, 0.000278472900 and 0.000052934562 against publisher. The 1.995-second check executed zero forwards. Private SHA `bd7d72ea7f15db18da7897badb9ae2fe9252e1ac01c26804093f2ee093c21977`. Together with the 24 checked original R7 pairs, 40 of 100 Compact scientific rows have both CPU references and numerical comparison. The remaining reference rows begin at 040. Fitting, Large raw CAL, paired held-out and installed qualification remain open.
-
-The same-user R7 volume observer started at 23:51:04.800 UTC with the original physical baselines, 195,421,011,968-byte Windows reservation, 120,000,000,000-byte Ubuntu backing reservation and 107,374,182,400-byte floor. Its log is `host-volume-watch-r7.jsonl`, scheduled through 03:51:04.800 UTC on 21 November. The first actual sample was healthy on both volumes. Windows uses the existing target and published source is unchanged.
-
-### 21 November 2026 at 00:02 UTC — FP16 only on CPU and GPU
-
-The user confirmed that the release uses FP16 for CPU and GPU, including
-automatic CPU fallback, and directed that FP32 work stop. Use the completed
-FP32 baseline only to compare the final FP16 artifacts. This corrects the
-GPU-only wording and sequence in the earlier checkpoint. The last reference
-batch, for ordinals 040–047, settled before this decision. Both Jobs exited 0
-and the eight scored cases passed their paired numerical checks.
-Matching receipt `40f7c1f2d7153295b10ad13a216fbdaf76a0394b2cff4df9d6360c60c9e5ce42`
-took 270.392 seconds. Publisher receipt
-`7027d2b6434ff8e301e379f47bf266465bb0561a35ab159497a37fb0b708287b` took
-207.090 seconds. Exact same-input comparison
-`188dd94ec9e924ca8c3d56195eaf43620611881c40549bdb6935d91b28466b6b` had
-a 0.000225067139 maximum matching-recipe raw error. This makes 48 original
-scientific Compact pairs. The full Compact GPU panel and all baseline
-results stay available under their exact original identities. No new FP32
-Job was started after the decision.
-
-### 21 November 2026 at 00:48 UTC — Windows CPU FP16 placement diagnostic
-
-Ran `python -I -B -S scripts/arbiter-fp16-execution/diagnose_cpu_fp16_placement.py
---output <campaign>/windows-cpu-fp16-placement-r2` under the verified human
-account. Audited both optimized graphs before reading and verified the
-private receipt owner before reporting. Source
-`aed09a12e0749c6b4cd54e97c686f61c07ffcb59168a660a3b6f7264c3df53a8`, runtime
-manifest `a557be764ebcf8a2b777403ac349f2d3ecadfabb5d65e16b8c47026239644c95`,
-receipt `a9cdead506902abade384f206ff92281b596d4500b805695cfa39245ef26edea`.
-
-The pinned Windows ONNX Runtime 1.30.0 Python build registered FP16
-GroupQueryAttention and standard Attention kernels. The CPU registry
-lacked FP16 MatMul and Softmax. On two literal graphs with FP16 inputs and
-outputs, CPU optimization inserted two casts into FP32 around MatMul inputs
-and one before the decomposed Softmax. A separate initial load gave
-the same optimized graph and result hashes. These placement checks contain
-no model weights and run zero inference forwards. The exact static
-AIRK runtime and real FP16 CPU model remain unverified. CPU artifact and
-fallback admission, installed Answer latency, Large dedicated memory
-and precision qualification, held-out comparison and Linux CUDA remain open.
-
-### 21 November 2026 at 01:20 UTC — FP16 plan revised and pinned ORT half kernels read
-
-Revised `docs/history/campaigns/arbiter/final-plan-fp16.md` at the user's request, working
-alone with self-review. The plan now opens with four user-owned questions:
-the definition of FP16 execution, the model and device scope, evaluation-only
-FP32 reference scoring, and the dedicated-memory rule. It keeps one five-row
-Windows matrix and adds an evaluation order for the 98% paired gate and an
-implementation lane. No question is answered and no gate changed. Validation
-was documentation-only: 22 relative links and anchors resolve and
-`git diff --check` passes. No build, test, model forward or FP32 Job ran.
-
-Read the pinned ONNX Runtime 1.30.0 source under the private
-`artifacts/advanced-split/ort130-x64-owned-r5/source` tree. Its `owner.json`
-and `scripts/provision-static-onnx-runtime.py` both record upstream commit
-`f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7` for `x86_64-pc-windows-msvc`.
-
-- `mlas.h` lines 107–127 define the half-vector macro only for ARM64 and
-  ARM64EC outside Apple. Half GEMM is possible only there, with KleidiAI on
-  ARM64, or on RISC-V.
-- `cpu_execution_provider.cc` lines 30–32, 3759–3795 and 4090–4099 compile the
-  half `MatMul` and `Gemm` kernels only under that condition.
-- `halfgemm.cpp` lines 51–79 return false from both runtime checks elsewhere.
-- `insert_cast_transformer.cc` wraps the remaining half nodes in FP32 casts
-  and removes adjacent inserted casts. `fuse_initializers_transformer.h`
-  converts their half initializers to FP32 at load.
-- `attention.cc` lines 120–191 upcast to FP32 for the half kernels that
-  x86-64 does register.
-
-The first three files match the `v1.30.0` tag byte for byte through
-cdn.jsdelivr.net, with SHA-256 prefixes `fd81c31393986846`,
-`dade21a068f02c59` and `805b64b91daa44f0`. The other three were read from the
-pinned tree only. This is a source reading. The static runtime's kernel
-registry and a forward on a real FP16-artifact CPU graph remain unverified.
-The 5975WX reported AVX2 true and AVX512F and AVX512BW false through .NET
-intrinsics.
-
-Identity: `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`,
-equal default owner, session 1. An edit-tool probe file in the session
-scratchpad had the same owner and was removed. Unavailable: AIRK MCP status
-returned `scoped_status_timeout` once and was not retried. `github.com`,
-`api.github.com` and `raw.githubusercontent.com` returned 404 for
-`microsoft/onnxruntime` from this workstation, and the mirror later failed to
-resolve the tag.
-
-### 21 November 2026 at 01:29 UTC — Weights-only FP16 CPU recipe selected
-
-The user directed the FP16 plan to adopt the recommended weights-only FP16
-CPU recipe (R1) for CPU inference and automatic CPU fallback. R1 is the
-model's FP32 CPU graph with its embedding and seven learned projections per
-layer read from the GPU candidate's FP16 weight file through explicit casts.
-Its arithmetic is FP32 throughout. On that basis the plan records Q1 as
-option A: FP16 is the stored and delivered weight precision, and named
-operations bound into an execution identity may compute wider. The Q1 record
-is the primary agent's reading of the R1 selection together with the earlier
-approved mixed CUDA execution identities. The user did not state it
-separately. Q2 (model and device scope), Q3 (evaluation-only FP32 reference
-scoring) and Q4 (dedicated-memory rule) remain open.
-
-`docs/history/campaigns/arbiter/final-plan-fp16.md` now carries the recipe definition, eight
-work items, the variants not selected and a table of where the recipe
-applies. The provider notes for DirectML, MIGraphX and Core ML come from the
-pinned ONNX Runtime source (`OperatorRegistration.cpp`,
-`migraphx_execution_provider.cc` and `coreml/builders`) and are unverified on
-hardware. The pinned tree has no ROCm provider directory.
-`constant_folding.cc` lines 147–149 cap a folded output at 1 GiB by default.
-
-Validation was documentation-only: 30 relative links and anchors resolve and
-`git diff --check` passes. No exporter, contract, catalog or Core change was
-made. No build, test, model forward or FP32 Job ran. Next executable action:
-record R1 in the exporter contract, then export the Compact CPU graph and run
-the zero-forward load diagnostic on the static runtime.
-
-### 21 November 2026 between 01:29 and 02:33 UTC — FP16 plan rewritten around ten stated priorities
-
-The user stated ten priorities and asked for the FP16 plan to be rewritten so
-it can be implemented in the least time. The priorities are recorded in
-section 1 of `docs/history/campaigns/arbiter/final-plan-fp16.md`. Two arrived during the work:
-CPU inference must be available whenever the GPU cannot be used, and faster,
-lower-quality CPU options are to be explored. They supersede the earlier
-proposal of typed unavailability for Large on CPU.
-
-The rewritten plan is a proposal by the primary agent, self-reviewed. Its
-design is one FP16 weight file per model, FP32 arithmetic on half-rounded
-weights as the single reference, and three routes: CPU on every system, the
-existing CUDA candidates for NVIDIA, and WebGPU for Radeon and macOS after a
-bounded probe. It adds a CPU ladder (full budget, a 2,048-token tier, a
-smaller model, retrieval only) and an acceptance scheme that calibrates once
-per model and admits other routes by drift on the 100 frozen rows. Six items
-amend recorded decisions and are listed as A1–A6 awaiting the user's
-approval. None is in effect. The recorded decisions in the final plan govern
-until then.
-
-Research for the rewrite read the pinned ONNX Runtime 1.30.0 source and the
-retained records. No build or run supports any of it.
-
-- The tree has a WebGPU provider behind `onnxruntime_USE_WEBGPU`.
-  `cmake/deps.txt` pins Dawn `v20260818.211311` with Direct3D 12 on by default
-  on Windows and Vulkan as an option. The provider declares half tensor
-  support and has `GroupQueryAttention` with a flash attention prefill path.
-  Metal on macOS was not confirmed in this reading.
-- `python/tools/quantization/matmul_nbits_quantizer.py` and the CPU
-  `MatMulNBits` kernels are present.
-- `docs/history/campaigns/arbiter/knownissues.md` section 4 records the earlier 2,048-token CPU
-  figures: Compact p95 about 19.5 s and Large about 23.1 s. They are
-  historical and do not transfer.
-- The 20 November Focus CPU record at 1,024 tokens shows a publisher
-  difference of 0.2344675064086914 against the 0.25 approximate-export limit,
-  with p95 4.280648 s.
-- A targeted search of this ledger found no FP32 result for the held-out
-  cohort. This is a search result and remains to be confirmed from receipts.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No exporter, contract, catalog or Core change was
-made. Next executable action: record the portable graph recipe in the
-exporter contract, then export the Compact graph and run the zero-forward
-load check, which does not depend on A1–A6.
-
-### 21 November 2026 between 01:29 and 02:33 UTC — FP16 plan revised for review feedback and named test hardware
-
-The user named the test hardware: a rented Mac with a 32 GB GPU and 128 GB of
-RAM, and an Azure V620 VM with a 32 GB Radeon card under Windows and under
-Linux. The user also supplied an outside review and asked for the worthwhile
-parts to be incorporated. `docs/history/campaigns/arbiter/final-plan-fp16.md` remains a
-proposal by the primary agent, self-reviewed, with A1–A6 still awaiting
-approval.
-
-Incorporated from the review:
-
-- The first milestone is CPU inference installed on all three systems at a
-  promised tier, measured end to end. The promise is the first decision and
-  is folded into A2.
-- The retrieval and retrieval-with-Focus arms run first. Focus's effect on
-  delivered evidence is unmeasured, and the one retained signal is the
-  exploratory AUROC change from 0.480313 to 0.554258 on three clusters.
-- The WebGPU probe is staged: an A6000 smoke test first, then adoption only
-  after passing runs on the Radeon card under both systems and on the rented
-  Mac. It must show the fused attention kernel dispatching at 8,192 tokens,
-  and a provider-specific graph on the same weights is allowed.
-- Calibration transfer no longer claims a guarantee. It adds a disjoint
-  confirmation set scored offline, with near-tie, mass, abstention and
-  8,192-token checks.
-- Large extends beyond Windows CUDA only if the stage comparison shows it
-  delivers evidence Compact misses. Until then its CPU fallback is Compact.
-- Each route records download size, peak load memory, warm residency and
-  memory after unload.
-- The comparison arms share one evidence budget, and the fallback order
-  returns to the parent plan's Core ML, DirectML, then Linux Radeon.
-
-Not incorporated, with reasons recorded in the plan's section 5: a native
-Linux host as a release gate, a live installed confirmation capture per
-route, and new labelled multilingual or code-ranking sets.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No build, test, model forward or FP32 Job ran, and
-no rented host was booked or used.
-
-### 21 November 2026 between 01:29 and 02:33 UTC — Mac Neo rehearsal sequenced after Windows and Linux CUDA
-
-The user directed that practice building for macOS on the Mac Neo enter the
-plan after the Windows and Linux CUDA work is complete.
-`docs/history/campaigns/arbiter/final-plan-fp16.md` now carries it as step 11: the arm64 build
-with the CPU and WebGPU providers, WebGPU start-up on Metal, small-graph and
-reduced-fixture runs, Focus on CPU, and a dry run of the rented-Mac batch.
-The rented runs became step 12 and packaging step 13.
-
-One consequence follows from that order. The macOS part of the CPU milestone
-moved out of step 2, so the first milestone now covers Windows and Linux, and
-macOS joins in the third milestone. The A6000 WebGPU smoke test stays at
-step 6. A1–A6 remain unapproved, and the two changes the primary agent
-recommended for the WebGPU route (the CPU ladder as its only fallback and a
-speed gate against CUDA) are not applied.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No build or run was performed, and the Neo was not
-contacted.
-
-### 21 November 2026 between 01:29 and 02:33 UTC — FP16 plan revised for a second outside review
-
-The user supplied a second outside review and asked for the worthwhile items
-to be incorporated. `docs/history/campaigns/arbiter/final-plan-fp16.md` remains a proposal by
-the primary agent, self-reviewed. A1–A6 remain unapproved.
-
-- The WebGPU probe has four pass lines fixed in advance: correctness,
-  attention dispatch, memory and latency. The memory line uses the parent
-  plan's planning targets of 8 GB for Compact and 16 GB for Large, which are
-  planning figures and not measured minima.
-- A partial outcome is defined. If the 8,192-token lines fail and the same
-  lines pass at 2,048 tokens, WebGPU serves the fast tier on that platform.
-  The preference between a GPU fast tier and a CPU full tier is left for that
-  occasion.
-- Acceptance rule 2 sets each route's drift limit before its panel is scored,
-  no looser than 0.007 and tightened from the fixtures. It reports accepted
-  coverage with and without the guard band, and adds the retained hard inputs
-  to every route's fixture set.
-- Development discordance above about 2% is diagnosed before any judgment is
-  requested.
-- Each result must disclose the route, model, tier and token budget. A new
-  result field needs its own recorded decision, because the recorded
-  read-parity decision keeps the Search and Answer schemas unchanged.
-- Tier figures state their measurement protocol, and the model-free memory
-  control runs on every platform and provider.
-
-Not incorporated: a structured event with peak memory on every inference, a
-rule to stop 4-bit work when the 8-bit export fails, and named owners for the
-deferred specialization work. The review's check that a guard band never
-flips a rejected decision is true by construction on a single identity and
-adds nothing to rule 2.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No build or run was performed.
-
-### 21 November 2026 at 02:33 UTC — User approves A1 to A6 of the FP16 delivery plan
-
-The user wrote: "I approve A1 through A6". The six changes are in effect and
-are recorded in section 1 of `docs/history/campaigns/arbiter/final-plan.md` and section 3 of
-`docs/history/campaigns/arbiter/final-plan-fp16.md`.
-
-- A1: no weight file larger than FP16 ships, and passing integer artifacts
-  stay. This settles FP16 as a rule about stored weights.
-- A2: the CPU ladder, with the 2,048-token tier and reported downgrades. The
-  tier promised on every system is still to be chosen after step 1.
-- A3: WebGPU for Radeon and macOS when its probe passes on the rented
-  hardware.
-- A4: calibration transfer with a guard band and a disjoint confirmation.
-- A5: evaluation-only scoring of the frozen FP32 artifact, once per model.
-- A6: device memory fit judged against a model-free control.
-
-Still open with the user: the promised tier, whether a platform where WebGPU
-fails stays on the CPU ladder, a speed requirement against CUDA for the smoke
-test, whether the smoke test waits for the CUDA work, and the probe's memory
-pass lines. These approvals authorize no publication, push or rented booking.
-
-Correction. The four entries above this one carried clock times that the
-primary agent estimated and did not read from the clock, and two of them were
-later than the time observed for this entry. Their headings now give the
-observed bounds, 01:29 to 02:33 UTC. Their order and content are unchanged.
-
-A read of this ledger found the selected Focus artifact named FocusW8, an
-8-bit export. The format of the 1,024-token Focus export remains to be
-confirmed from its receipt before step 2.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No build or run was performed. Next executable
-actions, none of which waits on an open choice: step 1 (freeze the judged
-cohort and run the retrieval and Focus arms), step 3 (record the portable
-graph recipe in the exporter contract, then export Compact), and the Compact
-matching references of step 4.
-
-### 21 November 2026 at 02:38 UTC — User decides WebGPU fallback, speed line and smoke-test timing
-
-The user supplied three decisions:
-
-- "If WebGPU fails on a platform, just fall back to CPU. Drop pursuit of
-  specialized code for Radeon."
-- "Speed gate to the smoke test: WebGPU within 5x of CUDA."
-- "A6000 smoke test: keep it early."
-
-Recorded in section 3 of `docs/history/campaigns/arbiter/final-plan-fp16.md`, in the A3 item of
-the approvals subsection of `docs/history/campaigns/arbiter/final-plan.md` and in
-`docs/campaigns/agent-current-work.md`. Consequences applied to the plan:
-
-- A platform where the WebGPU probe fails stays on the CPU ladder. The
-  DirectML and Linux Radeon routes of the parent plan are not pursued. Core
-  ML is no longer a fallback. The primary agent reads the first decision as
-  covering macOS as well, and a native macOS route would need a new decision.
-- The smoke test has a speed line on the A6000: the warm 8,192-token Compact
-  forward within five times the CUDA candidate's on the same card and input.
-  The last CUDA fixed20 p95 was 1.7721 s, so the line is near 8.9 s, with the
-  CUDA figure to be measured again in the same session. A miss stops the
-  probe before any host is rented.
-- The smoke test stays at step 6 and takes the GPU only when no CUDA run
-  holds it.
-- The DirectML and Core ML values stay in the Core provider type until a
-  recorded decision removes them.
-
-Still open with the user: the CPU tier promised on every system, and the
-probe's memory pass lines of 8 GB and 16 GB.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No build or run was performed.
-
-### 21 November 2026 at 02:43 UTC — User answers the remaining FP16 plan choices
-
-The user answered the open choices:
-
-- "Which CPU tier is promised: no guarantees but target should be min 8 cores
-  and no more than 6 years old."
-- "A platform where WebGPU fails stays on CPU."
-- "The smoke test for WebGPU within a set factor of 5x of CUDA."
-- "The smoke test does not wait for all CUDA work."
-- "The memory pass lines of 8 GB and 16 GB are goals but if we have to
-  specify 16GB and 24GB."
-
-The message then ended mid-sentence with "We don't have a C". That last point
-is not recorded and was put back to the user.
-
-Applied to `docs/history/campaigns/arbiter/final-plan-fp16.md`, the approvals subsection of
-`docs/history/campaigns/arbiter/final-plan.md` and `docs/campaigns/agent-current-work.md`:
-
-- No CPU tier is promised. The ladder tiers are measured and admitted for a
-  target class of at least 8 cores and no more than six years old, at an
-  8-core cap. Step 2 no longer waits on a promised tier.
-- The WebGPU fallback, speed line and early smoke test were already recorded
-  at 02:38 UTC and are confirmed. The second answer is general, which
-  supports the earlier reading that it covers macOS.
-- The probe's memory line has a goal (an 8 GB card for Compact, a 16 GB card
-  for Large) and a stated requirement if the goal cannot be met (16 GB and
-  24 GB). The primary agent defines fit as measured peak plus the 2 GiB
-  reserve within the card's memory. The user did not state that definition.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No build or run was performed.
 
 ### 21 November 2026 at 02:48 UTC — All outstanding files committed locally
 
@@ -13737,9 +8481,6 @@ working tree held 44 outstanding files: 4 plan documents from this session
 and 40 files left uncommitted by earlier sessions. They went into three
 local commits on `feat/arbiter-final`, each signed off. Nothing was pushed.
 
-- `c41b4fe6` preserves 20 files of Windows calibration, Large selector and
-  capacity work: Rust qualification and CUTLASS diagnostic sources, capacity
-  and FP16 execution scripts, raw calibration joiners and an airkctl test.
 - `4853220b` preserves 20 files of public-source admission observers: the
   analysis scripts and README, and two airk-kernel examples with their README.
 - The plan documents and this ledger follow in a third commit.
@@ -13756,45 +8497,8 @@ Checks actually run before committing:
   affected script test files. All 17 selected tests passed:
   `test_protected_capacity_sweep.py` 8, `test_aws_guide_partitions.py` 2,
   `test_aws_public_gates.py` 2 and `test_aws_retained_source_inputs.py` 5.
-- `cargo fmt --all -- --check` with the default user toolchain reported no
-  parse error across the 13 outstanding Rust files. It reported formatting
-  differences in 11 files repository-wide, one of them outstanding
-  (`fp16_large.rs`). The toolchain was not confirmed as the pinned one, so
-  nothing was reformatted.
-
-Not run: Clippy, any Cargo build or Rust test, and any model, GPU or service
-work. Compilation of the preserved Rust changes is therefore unverified and
-is the first check owed before that code is relied on.
 
 The third commit is `eaca06d5`.
-
-### 21 November 2026 at 02:51 UTC — GPU use is opt-in on every platform
-
-The user wrote: "We need to clarify that on all platforms, GPU use is opt-in
-by application choice in service admin configuration."
-
-Recorded in a new design subsection and in section 3 of
-`docs/history/campaigns/arbiter/final-plan-fp16.md`, in the approvals subsection of
-`docs/history/campaigns/arbiter/final-plan.md` and in `docs/campaigns/agent-current-work.md`. The
-service-wide setting is the opt-in for every GPU route. Until the user turns
-it on in the Service Admin configuration, no GPU route loads and Auto uses
-the CPU ladder, so CPU is the default route.
-
-This amends the approved service-wide GPU setting, under which existing
-installations default to enabled. The source still implements the earlier
-default: `default_allow_gpu` in `crates/airk-core/src/service_resources.rs`
-supplies the value, and a retained test loads a configuration without the
-field as enabled. No code changed in this session. The change belongs to
-step 5 and needs its recorded contract decision first.
-
-Open with the user: how to treat a configuration that already stores GPU use
-as enabled. The primary agent recommends resetting it to off once and telling
-the user, because that value was written as a default.
-
-Validation was documentation-only: relative links and anchors resolve and
-`git diff --check` passes. No build or run was performed.
-
-That entry was committed as `8c82b1f7`.
 
 ### 21 November 2026 at 02:57 UTC — Plan review before implementation
 
@@ -13802,8 +8506,6 @@ The user withdrew the unfinished sentence from the 02:43 UTC answers as
 unimportant and asked for a review of the plan and a confidence statement.
 The review was a read of the plan, this ledger and public documentation.
 Nothing was built or run.
-
-Corrections made to `docs/history/campaigns/arbiter/final-plan-fp16.md`:
 
 - The 86.049136 s Compact CPU figure was measured at the CPU4 class, as the
   Resource20 comparison in this ledger states. The plan now says so. It is
@@ -13817,37 +8519,15 @@ Corrections made to `docs/history/campaigns/arbiter/final-plan-fp16.md`:
 
 Findings recorded and not yet acted on:
 
-- The runtime's documentation describes the WebGPU provider as a prebuilt
-  plugin package for Python and .NET, with a shared provider library, and
-  names Direct3D 12, Vulkan and Metal as its backends. A smoke test through
-  that package would need no Dawn build. This was read from public
-  documentation and a search summary and was not installed or run.
 - Compilation of the 40 files preserved in `c41b4fe6` and `4853220b` is
   still unverified. A scoped Clippy on the two affected crates is the first
   check owed.
 - The graph that produced the retained Compact CPU figure has not been
   identified in this session. Step 3 must confirm it before export.
 
-The primary agent's confidence, stated to the user as judgment and not as a
-measured result: the CPU milestone on Windows and Linux is likely, the CUDA
-milestone is likely as engineering and uncertain as qualification because
-judged evidence depends on label coverage and human review, and WebGPU
-passing every probe line on Radeon and macOS is less likely than not, with
-the CPU ladder as the defined outcome if it fails.
-
 That entry was committed as `ac995f64`.
 
 ### 21 November 2026 at 03:16 UTC — Confidence refinement step 0 completed
-
-The user asked for a confidence refinement step in the plan and for it to be
-carried out. Step 0 of `docs/history/campaigns/arbiter/final-plan-fp16.md` lists six checks.
-All six ran under the verified human account. Receipts are in the private
-`confidence-refinement-r1` folder of the campaign root. This step qualifies
-nothing. Before it, D: held 1120826208256 free bytes and the Cargo target
-measured 95.5 GiB. After it, D: held 1119784476672 free bytes, and the run
-folder holds 265.8 MB. No compiler process remained after any run. The
-desktop `airk` and `airkctl` processes were present throughout and were left
-alone.
 
 **0a, compile check.** Environment: the five static-runtime values in
 `artifacts/advanced-split/ort130-x64-owned-r5/cargo-aggregate-env.json` and
@@ -13856,9 +8536,7 @@ alone.
 
 | Command | Result | Receipt SHA-256 |
 | --- | --- | --- |
-| `python scripts/dev-check.py -p airk-retrieval -p airk-inference --features gpu-cuda --skip-fmt` | Exit 101 in 95.5 s. Five errors in an existing test module that needs the `test-support` feature. The command was wrong, not the code. | `e9f8f0d7c9fa65cf811276c31315a3c1b88d7024085f33de7d9ba9c58cdbc064` |
 | `python scripts/dev-check.py -p airk-kernel -p airkctl --skip-fmt` | Exit 0 in 51.4 s. | same receipt |
-| The first command with `--features gpu-cuda,test-support` | Exit 101 in 25.6 s. Two errors: `fp16_large/cal.rs` called `json_file`, which was private in `fp16_compact/cal.rs`. | `e9482c3e4821717a4c3aca4d53e1ae9784880f97038098ab72a880c64aff93c8` |
 | The same command after the fix | Exit 0 in 7.2 s with no warnings. | `225e1d79102d64b135fc39508e7793aec495c969577899e692919b7e84b3e4fe` |
 
 The fix is commit `deba0d8d`: the function takes the visibility of its
@@ -13866,37 +8544,10 @@ neighbours and is imported. The Large selector has still not been run.
 `cargo fmt --all -- --check` reports differences in 11 files, including
 committed ones outside this session's changes. Nothing was reformatted.
 
-**0b, WebGPU smoke test.** Wheels were downloaded from PyPI into the run
-folder and installed into a private virtual environment with no index:
-`onnxruntime-1.30.0-cp313-cp313-win_amd64.whl`, SHA-256
-`4b63041bd623a9a9ac5e353948436c6fa7f43edd12d6b4a4ebc340bca959ba93`, and
-`onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl`, SHA-256
-`00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9`. The
-plugin library's SHA-256 is
-`6bf102c322d6bad5b1b5a04b0b0c3d43191f70f428ad1d6b4c43719674fc57d9`. The
-script is `scripts/arbiter-webgpu-probe/smoke.py`, commit `5df27387`. The
-graph is the retained Compact attention-kernel variant, SHA-256
-`d2b32177c875a989bdbe56071168bbcabb8d589ba740099feea44972459828c3`, with the
-original FP32 weights, 6882271232 bytes, SHA-256
-`7300a9202a4696f023799985131f6c4599ef9caaaa9b0d5b336f1c229574fbb4`. Inputs
-and reference scores came from the retained T32 and T8192 control reference
-receipts. The adapter was the RTX A6000 through Direct3D 12. The plugin
-reported that the Agility SDK was skipped because Developer Mode is off.
-
 | Run | Result | Receipt SHA-256 |
 | --- | --- | --- |
-| 32 tokens, three warm forwards | Load 9.615 s. First forward 2.2886 s, warm 0.1147 to 0.1298 s. Maximum raw difference from the original FP32 scores 0.0000667572, same winner. 1,795 kernels on WebGPU including all 28 attention kernels, 390 on CPU. | `49fdf99769f841202fa8614f883803cd38d283360b6a18a64d473273a90a4582` |
 | 8,192 tokens, five warm forwards | Load 7.251 s. First forward 5.6617 s, warm 5.1245 to 5.2308 s. Maximum raw difference 0.004486083984375, same winner. Adapter memory 1140 MiB at baseline, 7740 MiB after load, 22137 MiB at peak. | `bf0808d16978abb23ef1f41f9bf48d5773f833689aacb2f8b50cb27afa97226b` |
 | 8,192 tokens with `storageBufferCacheMode=disabled`, three warm forwards | Warm 5.3478 to 5.4226 s, the same scores, and a higher peak of 31432 MiB. | `8f0c5035b8ed381a85edde3df3786c6f78466aa8f0cec89d7e115596d1fc9c39` |
-
-Against the plan's lines: correctness passes within 0.007, and the warm
-forward is about 2.9 times the CUDA candidate's 1.7721 s, inside the factor
-of five. Memory fails as configured, since the peak is near 21 GB above
-baseline against a 16 GB card as the fallback line. The graph was the FP32
-form with expanded weights and an explicit attention bias input, so this is
-not the portable graph of step 3. The memory figure is whole-adapter usage
-and includes other desktop processes at about 1.1 GB. The result is for one
-NVIDIA adapter and says nothing yet about Radeon or Metal drivers.
 
 **0c, labels.** `docs/history/campaigns/arbiter/software-v2-data-audit.md` records publisher
 coordinates for 76 TechQA cases with complete ordered menus, 41 AWS cases
@@ -13913,28 +8564,9 @@ catalog's Focus profile identifier ends in `w8-r1`.
 `max_tokens` ceiling per profile, and the committed catalog holds Context
 profiles at 2,048 tokens.
 
-**0f, Rust binding.** The pinned `ort` 2.0.0-rc.10 source has a `webgpu`
-provider module, and `ort-sys` exposes `RegisterExecutionProviderLibrary`,
-`GetEpDevices` and `SessionOptionsAppendExecutionProvider_V2`.
-
-Script validation: `python -I -B -m unittest discover -s
-scripts/arbiter-webgpu-probe -p test_smoke.py` selected and passed 5 tests.
-The repository check passed for 10406 public files.
-
-Revised confidence, stated to the user as judgment: CPU on Windows and Linux
-about 85%, CUDA as engineering about 80%, the same milestone fully qualified
-about 55%, WebGPU passing every probe line on Radeon and macOS about 50%,
-and a defined outcome for those platforms either way about 90%.
-
 The plan and ledger for step 0 were committed as `18d33a69`.
 
 ### 21 November 2026 at 03:29 UTC — Branch pushed; run to completion and measure each iteration
-
-The user wrote: "Assume that the existing GPU work was not necessarily done
-right. Do not hesitate to fix or improve it. Instead of stopping at 98%, just
-measure what you get in each iteration. Finish. Then we'll review results and
-decide whether to proceed or try again. You are authorized to push the
-branch. We don't want to lose anything we've done."
 
 `git push origin feat/arbiter-final` advanced the remote from `afb02450` to
 `18d33a69` in 10.3 seconds, 187 commits. Before the push, the unpushed range
@@ -13942,102 +8574,10 @@ held 1,259 blobs totalling 142.5 MB with none above 5 MB, 687 changed files,
 and no path under `temp/`, `.airk/` or `artifacts/`. After a fetch, the local
 and remote heads matched with nothing ahead or behind.
 
-Recorded: acceptance rule 3 of `docs/history/campaigns/arbiter/final-plan-fp16.md` now measures
-task quality on every iteration and treats 98% as a reference point. Section
-3 of that plan, section 1 of the parent plan and the current assignment carry
-the four directions. The "Currently" line of `AGENTS.md` and `CLAUDE.md` now
-states that pushing this branch to `origin` is authorized. The two files
-remain identical. No PR, merge, publication or deployment is authorized.
-
-Working rule from here: push after each coherent set of commits. Implementation
-starts with the WebGPU memory line, the largest remaining risk, using the
-prebuilt plugin and the probe script.
-
 That entry was committed as `b03b9086` and pushed.
-
-### 21 November 2026 at 03:38 UTC — Measured iteration 1: WebGPU memory on the A6000
-
-Purpose: bring the WebGPU peak at 8,192 tokens under the plan's memory lines.
-All runs used the private environment and identities recorded for step 0, the
-RTX A6000 through Direct3D 12, the retained T32 and T8192 control receipts,
-and no other GPU or compiler job. Receipts are under
-`confidence-refinement-r1` in the private campaign root. This is development
-measurement and qualifies nothing.
-
-Probe variants were built by `scripts/arbiter-webgpu-probe/variant.py` from
-the retained Compact attention-kernel graph and its FP32 weights:
-
-- `variant-nobias-r2`: the explicit attention bias removed from all 28
-  attention nodes and 27 producer nodes pruned. Model SHA-256
-  `6f6922ffeaf5915fbb13d00f01b2f58e4d922e1501545045cfd4b9e4f3a53a1b`, receipt
-  `7b5560f70d37cd29251ea56ab5ac7b9aae148e84a6dbf575e2ad264a48078228`. The
-  first attempt, `variant-nobias-r1`, stopped at the ONNX checker because the
-  source weight file is not in the variant folder. The script now runs the
-  checker only for a self-contained variant.
-- `variant-half-nobias-r1`: also 196 matrix weights and the embedding stored
-  as FP16 behind casts, 3440902144 bytes, with 57 small tensors copied
-  unchanged. Model SHA-256
-  `0119cca4e80c5a64077d9eb456444e9089299a14bbe5bb51d8eca53d2e47d80f`, receipt
-  `0e0502bf007bce313a1955f49ba983e74c6f363dd1fcdbbb1acdaa9c77cd93c7`.
-
-| Run at 8,192 tokens | Adapter MiB: baseline, after load, peak | Warm seconds | Raw difference | Receipt SHA-256 |
-| --- | --- | --- | --- | --- |
-| FP32 graph, `storageBufferCacheMode=lazyRelease` | 1158, 7757, 31477 | 5.2932, 5.2683 | 0.004486083984375 | `934b9b7fbfb7c9ed68b11adc621bbc99d28af6c28fa36f47c3c1597a93b5711f` |
-| FP32 graph, `storageBufferCacheMode=simple` | 1156, 7757, 11953 | 5.1104, 5.0771 | 0.004486083984375 | `b98c9fc221077d01c6c34b7006142448b68ddbde6387051bc9058b5160537acb` |
-| No bias, `simple` | 1149, 7749, 11686 | 4.3741, 4.3773 | 0.004486 | `53f2bfc1b4ce4de2ff3f7e39dd666ee2576a9fcc2f2f4ef57bff98aa2bd7426a` |
-| Half and no bias, `simple`, default passes | 1155, 7162, 11113 | 4.3705, 4.3833 | 0.004494 | `ef5790cf4055bbfbad928b3acb01d5614a319039810f970b4b4fc0a81508e116` |
-| Half and no bias, `simple`, `ConstantFolding` and `FuseFp16InitializerToFp32NodeTransformer` disabled | 1157, 4475, 8317 | 4.3708, 4.4045 | 0.004494 | `506657089eb05d9489b13db8ae11b7c2fbedd7088c334f30829c3b0e0273ff97` |
-
-The winner matched in every run. The two half-weight runs also scored the
-32-token case, at 0.00009537 from the reference. The last row's peak is
-7,160 MiB above baseline. With the 2 GiB reserve that is 9,208 MiB, inside a
-16 GB card and about 1 GiB over an 8 GB card. Its warm forward is about 2.5
-times the CUDA candidate's fixed20 p95 of 1.7721 s. Whole-adapter memory
-includes about 1.1 GB of other desktop processes in both baseline and peak.
-
-CPU comparison, same FP32 attention graph, CPU provider, eight intra-op
-threads, published runtime build 1.30.0: load 6.097 s, 32 tokens 0.1845 s
-warm at 0.0000391 from the reference, 8,192 tokens 43.3947 s first and
-43.0795 s warm at 0.0001907 from the reference, same winner. Receipt
-`90b6106e77cf54c24d3d01187ede8ba0fcf423284cb503949196be19e0dafffb`. The
-0.0001907 equals the retained Compact CPU error figure to the printed digits,
-which indicates that figure came from this graph form. The larger WebGPU
-difference is therefore specific to WebGPU arithmetic at long sequences. This
-build is not the static AIRK runtime, and one forward is not a p95.
-
-Script validation: `test_smoke.py` selected and passed 5 tests and
-`test_variant.py` 4 tests. D: held 1116339163136 free bytes afterwards, and
-the run folder holds 3.47 GB, mostly the half-weight probe file. That file is
-a disposable probe artifact owned by this step.
-
-Next executable action: step 3, the portable graph in the maintained
-exporter, carrying the three changes measured here.
-
-Those probe additions and the record were committed as `72da9eb5` and
-`1183e0e5` and pushed.
 
 ### 21 November 2026 at 03:51 UTC — Measured iteration 2: Compact portable export
 
-Step 3 of the FP16 plan, for Compact. Development measurement on the
-published runtime build 1.30.0 and plugin 0.6.0, under the identities
-recorded for step 0. Nothing here is qualified, and the static AIRK runtime
-did not run.
-
-**Exporter.** `scripts/arbiter-fp16-export.py` gains `recipe='portable'`
-and `scripts/export-arbiter-fp16.py` gains `--recipe portable`, commit
-`9a6c5669`. The exporter's SHA-256 is now
-`7a19719736095ace1f6213bda7dc08da21ae62898a36aab3f606ac0c98b01121`. Earlier
-conversion receipts pin the previous exporter digest and remain historical.
-The default recipe's graph bytes and report were compared with the committed
-exporter on the focus, compact and large fixtures and were identical.
-`python -I -B -m unittest discover -s scripts/arbiter-fp16-export -p
-test_exporter.py`, run in the private environment because it needs `onnx`,
-selected and passed 36 tests.
-
-**Export.** `python -I -B scripts/export-arbiter-fp16.py --model compact
---source <original graph> --source-pins <pins> --source-pins-sha256
-c9d8bc0940f1f81d3c60e341d21d6d3068c8d45043c0767fa9d0192edcea9bc3
---python-site <private site-packages> --output
 <run>/portable-compact-export-r1 --deadline-monotonic-ns <now plus 30
 minutes> --recipe portable` exited 0 in 31.8 seconds. The source graph is the
 original Compact export `c79c6725…`. The pin names the original weight file,
@@ -14051,18 +8591,6 @@ this ledger already records for that file.
 | `weights.bin` | 3441397760 | `0c4bd89d032e7dd821071c3559776cd3da50d54d84b6e575373fd8cf7003a7c3` |
 | `export-manifest.private.json` | 185856 | `7262f8a5a77a970f4eb685a3a9ce844fcc1cd7b80891191f29bba21b7a2d1561` |
 
-The `weights.bin` digest equals that of the retained Compact GPU candidates
-under `compact-fp16-present-conversion-owned-r2/candidate` and
-`compact-fp16-conversion-owned-r1/candidate`, hashed in this session. One
-weight file therefore serves the CPU, WebGPU and CUDA graphs of Compact.
-
-**Scores and timings.** WebGPU ran on the A6000 through Direct3D 12 with
-`storageBufferCacheMode=simple` and the two passes disabled, so the weights
-stayed resident in half. The CPU provider ran with eight intra-op threads.
-Differences are against the original FP32 scores in the retained control
-receipts. Every case kept the reference winner.
-
-| Case | WebGPU warm seconds | WebGPU difference | CPU warm seconds | CPU difference |
 | --- | --- | --- | --- | --- |
 | CONTROL_T32 | 0.0636, 0.064 | 0.00009537 | 0.1769 | 0.00004673 |
 | CONTROL_T128 | 0.0786, 0.0796 | 0.00003600 | 0.5004 | 0.000006437 |
@@ -14070,19 +8598,9 @@ receipts. Every case kept the reference winner.
 | TRAIN_Q543, 1,588 tokens | 0.6216, 0.6288 | 0.0003700 | 5.9874 | 0.00007248 |
 | CONTROL_T8192 | 4.3742, 4.375 | 0.004494 | 44.3146, after a 41.3027 first forward | 0.0002289 |
 
-An earlier pair of runs scored only the 32- and 8,192-token cases: WebGPU
-warm 4.3621 to 4.3867 s at 8,192 tokens with adapter memory 1150 MiB at
-baseline, 4469 after load and 8318 at peak, and the CPU provider 41.418 s
-first and 41.3521 s warm. In the five-case WebGPU session the peak was 9536
-MiB over a 1151 MiB baseline. In the profiled WebGPU run 1,986 kernels ran
-on WebGPU, including 28 attention, 197 MatMul and 198 Cast kernels, and 388
-ran on the CPU provider.
-
 | Receipt | SHA-256 |
 | --- | --- |
-| `portable-compact-webgpu-resident-r1/smoke.json` | `74d9d92784f74adeb05bcb29a6f463f600029c8b11e7b557e64bbd8835ec6ae7` |
 | `portable-compact-cpu-8threads-r1/smoke.json` | `baba7f57a277967ea92246b2db2c1af8a816111c59969413639bfde0a1a6111b` |
-| `portable-compact-webgpu-widths-r1/smoke.json` | `765996592910c2229a94f68fd8187205a8f5aaf9929b81cf536ed27a9b25df7b` |
 | `portable-compact-cpu-8threads-widths-r1/smoke.json` | `17ab6f75e9e3fdd87f2e4ac761b510bd35e879de73d1323684b4da747ed30777` |
 
 Limits: one forward or two per case is not a p95. The published runtime
@@ -14099,10 +8617,6 @@ Those changes were committed as `9a6c5669` and `01536540` and pushed.
 
 ### 21 November 2026 at 03:59 UTC — Measured iteration 3: Large portable export
 
-Step 3 of the FP16 plan, for Large, under the same identities and limits as
-iteration 2. Nothing here is qualified, and the static AIRK runtime did not
-run.
-
 **Export.** The same CLI with `--model large --recipe portable` and a
 45-minute deadline exited 0 in 78.2 seconds. The source graph is the original
 Large export `f8ba5d3e…`, hashed in this session. The pin names the original
@@ -14118,38 +8632,20 @@ pins file's SHA-256 is
 | `weights.bin` | 8045328384 | `5b053f02795e72ff88123b28f89d3f2c89da055e9ed2228bc60809dd0a2b4270` |
 | `export-manifest.private.json` | | `c980ce85b8e0af97aa4e81137c98770527e440a47f610012fc9eac2f4d9d519b` |
 
-The `weights.bin` digest equals that of the retained Large GPU candidate
-under `large-fp16-conversion-owned-r5/candidate`, hashed in this session.
-
 **Scores and timings.** Reference cases are the three rows of the retained
 Large numeric fixture. The 8,192-token case reuses Compact's retained control
 input for timing and memory, with no reference, since no retained Large
 8,192-token reference was in a form the probe reads.
 
-| Case | WebGPU: first, warm seconds | WebGPU difference from FP32 | CPU at eight threads: seconds | CPU difference from FP32 |
 | --- | --- | --- | --- | --- |
 | synthetic-17-by-3 | 0.4674, then 0.1154, 0.1155 | 0.00003242 | 0.3342 | 0.000009537 |
 | synthetic-128-by-8 | 1.1467, then 0.1723, 0.1717 | 0.00004447 | 1.1636 | 0.00001669 |
 | synthetic-2048-by-8 | 2.0405, then 1.9987, 2.0018 | 0.000009060 | 20.3056 | 0.000005722 |
 | 8,192 tokens, inputs only | 10.8303, then 10.9831, 11.2636 | none | 107.1998 | none |
 
-WebGPU against the CPU provider on the same graph: 0.000042, 0.000045,
-0.000008 and 0.004814 across the four cases, with the same winner each time.
-WebGPU adapter memory was 1151 MiB at baseline, 8859 after load and 16451 at
-peak, so 15,300 MiB above baseline in the four-case session. With the 2 GiB
-reserve that is 17,348 MiB: inside a 24 GB card, about 1 GiB over a 16 GB
-card. The WebGPU warm forward is about 2.3 times the Large CUDA candidate's
-fixed20 p95 of 4.793535 s. The CPU load took 18.921 s and the WebGPU load
-11.413 s.
-
 | Receipt | SHA-256 |
 | --- | --- |
-| `portable-large-webgpu-resident-r1/smoke.json` | `04844969954f2a29197dc3a58dd2aae851f59267904f8c5e0c878669205f410f` |
 | `portable-large-cpu-8threads-r1/smoke.json` | `3ef2fd8ee74072b1561d2f47bb14ac2346a5cb580641abe8234f1513fc77dda2` |
-
-The probe gained `--fixture` and `--inputs-only`. `python -I -B -m unittest
-discover -s scripts/arbiter-webgpu-probe -p "test_*.py"` selected and passed
-11 tests.
 
 Limits as before, and two more: the Large 8,192-token comparison is between
 two providers on one graph and not against an independent reference, and its
@@ -14157,48 +8653,7 @@ input was compiled for Compact. D: held 1104814469120 free bytes after the
 export. The run folder now holds two exports, 3.4 GB and 8.0 GB, kept for the
 static-runtime check, and a 3.4 GB probe variant that is disposable.
 
-**State at this checkpoint.** Done: step 0, the exporter's portable recipe,
-portable exports of Compact and Large with shared weight files, and probe
-measurements on WebGPU and CPU. Not started: steps 1, 2, 4, 5, 7 to 13, and
-the static-runtime part of step 3. No process from this session is running.
-
-Next executable actions, in order: extend the independent verifier in
-`scripts/arbiter-fp16-reference` to the portable recipe; load and score both
-portable graphs on the static AIRK runtime; record the Core contract decision
-for the opt-in GPU default and the ladder tiers, which waits on the user's
-answer about stored GPU settings; then step 1 on the 76 TechQA cases.
-
 Those changes were committed as `413ebc79` and `f0eea40f` and pushed.
-
-### 21 November 2026 at 04:17 UTC — Memory targets, stored GPU setting, reviewer, and parallel agents
-
-The user wrote: "Looks like we need to set Compact target at 16GB and Large
-at 24GB. Proceed as you have recommended to unblock the opt-in change. Add
-the reviewer for discordant cases as you've recommended. Proceed to
-completion of the entire plan. Work as efficiently as you can including used
-multiple agents."
-
-Recorded in `docs/history/campaigns/arbiter/final-plan-fp16.md`, `docs/history/campaigns/arbiter/final-plan.md`
-and `docs/campaigns/agent-current-work.md`:
-
-- The GPU memory targets are a 16 GB card for Compact and a 24 GB card for
-  Large. Against them, the first three iterations pass on the A6000: Compact
-  at 9,208 MiB and Large at 17,348 MiB with the reserve. Step 6, the A6000
-  smoke test, is recorded as done with a go.
-- A configuration that already stores GPU use as enabled is reset to off
-  once, and the user is told. This was the primary agent's recommendation.
-- A person reviews discordant cases from a blinded packet. The primary agent
-  reads "the reviewer" as the user unless the user names someone else, and
-  recorded it that way.
-- The plan runs to completion with multiple agents. Working rules: one Cargo
-  owner per target, one GPU owner, named file ownership per agent, no agent
-  commits, and primary review before every commit and push.
-
-First parallel wave, launched after this entry is committed: the independent
-verifier for the portable recipe, the Core change for the opt-in GPU default
-with Cargo ownership, drift of the portable graphs across the 100 frozen
-Compact rows with GPU ownership, and a read-only runbook for the Focus
-comparison of step 1.
 
 ### 21 November 2026 at 04:57 UTC — First wave results: verifier, panel drift, three runbooks, cache-mode finding
 
@@ -14207,16 +8662,6 @@ Identities: PowerShell, Bash and the edit tool verified as `TYAI\tdotn`
 their own shells. Agents made no commits.
 
 **Committed (signed off, not yet pushed at the time of writing):**
-
-- `4f56352d` — independent graph proof for the portable recipe
-  (`scripts/arbiter-fp16-reference/portable_graph.py`, `verify_portable.py`,
-  `test_portable_graph.py`). `graph.py` is unchanged because execution owners
-  pin its digest. Primary review: read both modules, reran
-  `test_portable_graph.py` (20 passed) and `test_graph.py` (18 passed) in the
-  private venv.
-- `3a090913` — panel drift measurement for the WebGPU probe
-  (`scripts/arbiter-webgpu-probe/panel.py`, `test_panel.py`). Primary review:
-  read the module, reran the folder's tests (28 passed).
 
 **Portable graph proof (graph structure only).** Both real exports pass:
 Compact `1af995de…8a29` (28 layers, 4,230 nodes) and Large `2435f479…d3e6`
@@ -14232,27 +8677,9 @@ lengths as the default-recipe candidates whose bytes were verified, and the
 `weights.bin` digests are identical. A maintained learned-byte check for the
 portable recipe is still owed before any qualification claim.
 
-**Panel drift, portable Compact, 100 frozen rows (development measurement).**
-Receipts under `…/panel-drift-r1/`: WebGPU
-`017429f6f8a5c3378f947809b01f57bb2fb617a4823c60cb5e160e31fec5897c`, CPU
-`1f457e558906ef85e5f6ef7fcf0ad3b53f54d9b54c85fa8464f38e39f7a7432f`.
-
 | Provider | Max raw difference from the calibrated identity | Median | p95 | Winner changes | Rows with margin below twice the difference |
 | --- | --- | --- | --- | --- | --- |
 | CPU, 8 threads | 0.000519 | 0.000130 | 0.000252 | 0 | 0 |
-| WebGPU (A6000, D3D12) | 0.001633 | 0.000492 | 0.001038 | 0 | 0 |
-
-Against the 48 rows that have CPU references, the largest difference is
-0.000206 on CPU and 0.001816 on WebGPU, with no winner change. Limits: the
-panel's rows are 1,263 to 1,480 tokens, so it says nothing about 8,192
-tokens, where the control measured 0.004494 on WebGPU. Normalized-mass error
-was not computed. The smallest reference margin on the panel is 0.054.
-
-**WebGPU buffer cache finding.** With `storageBufferCacheMode=simple`,
-adapter memory rose by 558 to 786 MiB for each token count not yet seen in
-the session and never fell: the 100-row session peaked at 44,739 MiB.
-Primary follow-up with `bucket`
-(`…/webgpu-cache-mode-r1/`, receipts `ba2ab604…`, `3debb1a8…`, `989599b3…`):
 
 | Model | Cache mode | Peak above baseline at 8,192 tokens | With 2 GiB reserve | Target |
 | --- | --- | --- | --- | --- |
@@ -14261,19 +8688,6 @@ Primary follow-up with `bucket`
 | Large | simple, one length | 15,300 MiB | 17,348 MiB | 24 GB: fits |
 | Large | bucket | 28,864 MiB | 30,912 MiB | 24 GB: misses |
 
-So the step 6 "go" holds for a single input length only. Neither cache mode
-meets the memory targets for varying lengths as measured. The next measured
-iteration pads inputs to a short ladder of fixed lengths under `simple`, and
-measures `lazyRelease` at 8,192 tokens. An agent owns it and the GPU.
-
-**Runbooks saved** (private, `…/agent-runbooks-r1/`): Linux
-`620773fba3077fc1060306dd67b8d394621da1c53e74f96bc195a06591ad0953`, Focus
-stage comparison
-`a6dcd655c696d8d1247431450e4c60c7a1213fc98e6c704fb1c8a841331805f0`, Windows
-CUDA finish (hash taken before a one-line timestamp correction; the file is
-private and not evidence). All three came from read-only agents. Their main
-findings:
-
 - *Step 1 (Focus).* Every input exists except a two-arm runner and a scorer.
   The installed product cannot run it, because the Focus profile is
   unqualified, so it runs on the private evaluation fixture image
@@ -14281,28 +8695,6 @@ findings:
   the instrument is `airk_answer`. No pass line is set: the run reports
   paired counts and the user reviews them. An agent is writing the two
   scripts and will run the 76 cases. D: reservation 30 GiB.
-- *Step 4 (Windows CUDA).* The Compact fit is predicted to return
-  `unsupported_no_positive_safe_margin`. This is the agent's arithmetic on
-  the retained panel, not the native owner. Only two certified Read winners
-  exist (margins 0.52 and 5.62) and four uncertified Read winners have larger
-  margins (6.37 to 10.68), so no cutoff admits a certified row without an
-  uncertified one. The CPU references agree with every CUDA winner on the 48
-  checked rows, so this is model behaviour and not a CUDA defect. If the
-  native study confirms it, Compact has no calibrated policy under the
-  generic Read rule and nothing for a confirmation capture to confirm. Other
-  blockers: the Large build launcher refuses (an expired deadline constant
-  and a D: floor that encodes 120 GiB of growth instead of the approved
-  195,421,011,968 bytes), no image contains the Large selector, and no fit
-  entry point accepts the R8 panel without a Rust change.
-- *Steps 2 and 10 (Linux).* No GNU gate is admissible until a successor
-  volume policy exists: the default guard caps C: growth at 24 GiB and the
-  120 GB allowance is wired only into an expired file. Linux cannot score a
-  CUDA model with current source: the GNU selectors are load-only, the
-  reviewed Linux CPU-bounds table is empty and Large scoring is refused on
-  GNU. The source with the GNU selectors has never compiled on GNU. A bare
-  `wsl` starts the wrong distribution as root; the campaign distribution is
-  `Ubuntu` with user `tyler`. About 7.33 GB of VHD growth and 11.8 GB of
-  guest space remain under the retained 24 GiB caps.
 
 **Step 4, step 0 done.** The calibrated Compact image `9e09f30b…` had no
 seal and its build lineage lived in the shared Cargo target. Sealed before
@@ -14329,206 +8721,6 @@ under the new rule.
 3. What to do if the native study confirms that Compact has no safe cutoff
    under the generic Read rule.
 
-**Disk.** D: free 1,093,645,856,768 bytes at 04:56 UTC, which is
-139.60 GB of growth against the 195.42 GB budget. Reclaimed 3,440,902,144
-bytes by removing the disposable probe-variant weight file
-`confidence-refinement-r1/variant-half-nobias-r1/weights-fp16.bin`
-(SHA-256 `52a9e72c…`, reproducible with `variant.py` from the retained
-original; its small graph and receipts stay). D: free afterwards
-1,097,086,758,912. Outstanding reservation: 30 GiB for the step 1 fixture.
-C: free 2,643,020,935,168, growth 26.94 GB of the 120 GB allowance.
-
-**Running at the time of writing.** Core opt-in change (Cargo owner), step 1
-Focus comparison (CPU fixture), WebGPU length ladder (GPU owner), capacity
-rule change (Python only).
-
-### 21 November 2026 at 05:36 UTC — Second wave: opt-in default, native fit study, capacity rule, WebGPU ladder, Core design
-
-Identities as in the previous entry. Agents made no commits. Every commit
-below is signed off and pushed to `origin/feat/arbiter-final`.
-
-**Commits.**
-
-| Commit | Content | Primary review |
-| --- | --- | --- |
-| `0b5fe97c` | GPU use is opt-in, with a one-time reset notice | Read the Core, Host, Supervisor and Installer diffs and the literal-byte tests. The agent's checks: scoped Clippy for six crates, 18 + 37 + 2 + 4 selected tests passed. |
-| `866d9889`, `cb327109` | A6 capacity rule and its offline replay | Read the rule, reran 10 + 18 + 5 tests. Tightened on review: a missing non-local counter refuses. |
-| `806e20c5` | The generic Read study accepts the R8 plan | Read the Rust diff: a pin update and one unit test, rule unchanged. Reran 12 + 4 script tests. The agent's checks: Clippy for `airk-kernel` with all features, 7 selected unit tests passed. |
-| `c0f2a1d0` | Fixed-length padding in the WebGPU probe | Reran the folder's 45 tests. |
-
-**Opt-in GPU default (`0b5fe97c`).** `allow_gpu` defaults to off. The stored
-configuration gained one optional field, `gpu_opt_in`. An enabled value
-without it reads as off with `default_reset` pending, and nothing is
-rewritten until the next accepted change. The decision is in the Core
-Arbiter contract, section "Service-wide GPU use is opt-in". Not verified: the
-ignored CUDA Answer fixture on a GPU, a `local-inference` service started
-over a legacy enabled file, and the Admin and airkctl surfaces. Owed: the
-Admin notice with a "keep GPU off" action, the VS Code row, the generated
-type. Receipts: `…/core-gpu-optin-r1/`.
-
-**Native fit study: Compact has no safe cutoff.** The study ran on the R8
-100-row panel on a new kernel test image
-(`…/windows-cutlass-read-study-checks-r2/images/airk_kernel.exe`,
-`1007ff4e4333c837bbeb15090bc139a4e2e42d272a7749dfaafd66f1dc75ead5`) and
-printed `margin_bits: null`. Receipt
-`…/r8-compact-cutlass-read-study-r1/execution.json`,
-`c8847ced64fb847d84e72edc3a945426f91cc4769dcb78a4a3fa85e6d85b1b99`, exit 0,
-CPU only, no calibration asset written. Cargo record: target
-`D:\code\Github\airk\target`, incremental on, `--timings`; Clippy 136.9 s,
-unit tests 364.5 s, image 3.3 s.
-
-- The top card is Sufficient on 55 rows and Read on 45. It is slot 3 on 45
-  rows and slot 5 on 55, and never another slot.
-- The best-scoring Read card is slot 3 on all 100 rows.
-- The 12 certified cards sit in slot 1 (2), slot 2 (7), slot 3 (2) and
-  slot 4 (1). A certified card wins only on the two rows where it is in
-  slot 3: ordinals 55 (margin 0.5196) and 98 (margin 5.6160).
-- 43 uncertified Read cards win, four of them with margins above 5.6160.
-  Tolerating up to three uncertified admissions still admits no certified
-  row. Admitting both certified winners would admit 36 uncertified ones.
-
-The slot pattern is the open question: either the roster fixes roles by
-position, or the model follows position. A diagnosis with a permutation
-experiment on the CPU provider is running. The per-artifact fit and the
-two-model gate did not run. `run_original_cpu.py:22` still pins the earlier
-kernel image and will refuse until re-pinned; FP32 work is stopped.
-
-**Boundary check.** `scripts/dev/boundary_check.py` fails `module_cycles` in
-`airk-retrieval`. The edge is `onnx.rs:454-455`, where
-`initialize_runtime()` calls
-`arbiter::runtime::cuda::capture_at_runtime_init()`. It came with commit
-`cc3e8dff` on 18 November. `onnx.rs` and `fp16.rs` are `include_bytes!`
-inputs of the CUDA math-policy digest, so no code fix is digest-neutral.
-Disposition: a known failing check, owner the primary agent, to be fixed
-with the next deliberate math-policy revision. The reviewed baseline file is
-unchanged.
-
-**A6 capacity rule (`866d9889`).** Frozen control, margin and reserve as in
-the previous entry, plus the review tightening. Offline reclassification of
-retained fits, which is not a live trial:
-`…/capacity-rule-a6-replay-r2/execution.json`,
-`9d4f87cdb43883f1e0c1fd5aecfe9031695246321081425d242487585ec6381b`.
-
-| Retained fit | Result under the rule |
-| --- | --- |
-| Compact 24 GiB | `incomplete_residency_evidence`: the receipt predates the non-local counter |
-| Compact 16 GiB | Memory satisfies the rule; the native run was incomplete, so it needs a live rerun |
-| Compact 12 GiB | Admitted |
-| Compact 8 GiB | `dedicated_usage_exceeds_tier_reserve` by 272,183,296 bytes |
-| Compact 6 GiB | `shared_usage_exceeds_control_margin` |
-| Large 24 GiB | Admitted |
-
-The launcher exits 0 when a trial completes and the rule refuses, so trial
-commands gate on `complete` and `capacity_admitted`.
-
-**First live trial under the rule: stopped in set-up, no model ran.** The
-Compact 16 GiB fit started at 05:36:16 UTC with 32 GiB declared for the
-concurrent step 1 fixture Job. The ballast worker failed after 19 s with
-"no bounded increment reaches the independent tier window", before the
-candidate was launched. Receipt
-`…/compact-capacity-a6-16-gib-fit-r1/execution.json`,
-`e547155cefe230b9aed6eb90dda71efab36b300b3018aa7546a00c03a6dee6bb`,
-`complete: false`. This is not a verdict on the rule or on Compact.
-
-- *Observed.* At the last step CUDA reported 16,447 MiB free while
-  `nvidia-smi` and WDDM reported 16,863 and 16,856 MiB. In the retained
-  trials of 20 November the sign was the other way: CUDA read 381 to 397 MiB
-  more than the other two. At the same ballast size CUDA's own figure is
-  identical in both (16,855 MiB at 30,720 MiB touched). The adapter's idle
-  dedicated use is 365 MiB now and was 1,156 to 1,158 MiB then, while total
-  committed is about the same (1,871 and 1,817 MiB).
-- *Diagnosis (inferred from those figures).* The desktop's own GPU memory was
-  pushed out of dedicated memory by the unpadded WebGPU session that reached
-  44.7 GB, and has not been paged back because nothing on the desktop is
-  repainting. The adapter-level estimates therefore read about 790 MiB more
-  free than before, CUDA's budget-based estimate did not move, and the
-  ballast's three independent estimates no longer meet inside its 128 MiB
-  window. The ballast's refusal is correct: in this state it cannot
-  establish the tier.
-- *Disposition.* No retry on the unchanged state, and no change to the
-  ballast or its window. Retry precondition: idle `nvidia-smi` use back near
-  1,100 MiB or more, checked at each GPU hand-off. Owner: the primary agent.
-  If it has not recovered when the other work is done, the user's return to
-  the desktop or a restart of the session restores it. The fixed20 did not
-  run. Large's fits and fixed20 wait for the same precondition and for a
-  quiet host: Large's fixed20 used 115.85 s of its 120 s native clock
-  without pressure.
-
-**WebGPU fixed-length ladder (fifth measured iteration).** Receipts under
-`…/webgpu-length-ladder-r1/`. Development measurements on the published
-runtime build, A6000 through Direct3D 12.
-
-- Graph reading, both exports: `attention_mask` feeds one `Shape` node only,
-  every attention node is causal with no bias and no past state, and scores
-  are gathered at the decision position.
-- CPU, 8 threads: padded and unpadded scores are bit-identical (8 panel rows
-  to 2,048, and the 1,024-token control to 2,048 and 4,096).
-- WebGPU, 100 rows padded to 2,048: largest difference from the unpadded
-  receipt 0.000278, no winner change, memory flat at 4,752 to 4,767 MiB
-  (`bc66c4ed6a24569dd1cdd2c5d959d3505270f3650f9a7d7da34bcdfcffc68bde`).
-  Changing the pad token id changed nothing, so the difference is not leakage
-  from pad positions. It follows the unpadded length modulo 64; the cause is
-  not established.
-
-| Model | `simple` with ladder | Peak above baseline | With 2 GiB reserve | Target | Warm at 8,192 tokens | Times CUDA |
-| --- | --- | --- | --- | --- | --- | --- |
-| Compact | 512 / 1,024 / 2,048 / 4,096 / 8,192 | 9,708 MiB | 11,756 MiB | 16 GB: fits | 4.04 to 4.06 s | 2.3 |
-| Compact | 2,048 / 8,192 | 8,017 MiB | 10,065 MiB | 16 GB: fits | 4.10 to 4.13 s | 2.3 |
-| Large | 512 / 1,024 / 2,048 / 4,096 / 8,192 | 18,647 MiB | 20,695 MiB | 24 GB: fits | 10.37 to 10.38 s | 2.2 |
-| Large | 2,048 / 8,192 | 15,188 MiB | 17,236 MiB | 24 GB: fits | 10.19 to 10.31 s | 2.1 |
-
-Order of lengths does not change the peak. `lazyRelease` and `disabled` fill
-the 48 GB card on Large at 8,192 tokens and are not candidates. A padded
-forward costs what an input of the padded length costs: 1.52 times for the
-panel rows padded to 2,048. Receipts: Compact five-step
-`7b8cd56611efcae7f52b41b2a819381e9bfad1ed39c03bcbcc9ab1dde21ea15a`, Large
-five-step `22b718282986f8cd3544e8e1adbbf7855cf049f9dc10f78c3b4dea41b535e7c4`.
-A defect found and fixed in the probe: an unknown provider option value made
-the runtime fall back to the CPU provider with only a warning, and the
-script wrote a receipt labelled `webgpu`. Such a run is now refused. Every
-retained WebGPU receipt lists the WebGPU provider. Unmeasured: a real 16 GB
-or 24 GB card, any adapter other than the A6000, Large on real rows, and the
-product path.
-
-**Core design for step 5 and the step 3 remainder** (private,
-`…/agent-runbooks-r1/core-step5-design.md`). Findings that change the work:
-
-1. The 4-thread resource cap bounds MiniLM embedding workers only. A model
-   forward takes its threads from the profile's `cpu_fit`, and the 8-core,
-   8-thread tier is already valid.
-2. Many Rust files are digest inputs through `include_bytes!`, among them
-   `runtime.rs`, `external_data.rs`, `onnx.rs`, the input compiler and
-   `receipt_runtime.rs`. Editing or reformatting one changes identities.
-   Padding therefore belongs in a feed step of the WebGPU scorer, not in the
-   compiler.
-3. The embedded Context profiles are not admissible today: their task-policy
-   digests are stale. Installed Compact tiers need new catalog rows and the
-   first compiled catalog transition.
-4. Typed reasons are lost when nothing is selected, and Core `select()` is
-   called only by tests.
-
-Primary dispositions: slice order S2 (portable graph on the static CPU
-runtime, no contract change), then S0, S1, S3, S4, S5. The receipt-vocabulary
-edit for WebGPU waits for adoption under A3. The optional `Profile` field for
-the weight rule is taken as recommended. Catalog rows (S7) wait for the
-user's answer on naming a release tag before publication is authorized.
-
-**Formatting quarantine.** `cargo fmt --all -- --check` lists ten files.
-Seven are pinned by path through image rosters or are digest inputs. Owner:
-the primary agent. Reason: reformatting changes pinned bytes. Expiry: the
-commit immediately before the next image build. Until then scoped checks use
-`--skip-fmt`. The three unpinned files are formatted in slice S0.
-
-**Disk.** D: free 1,070,985,158,656 bytes at 05:36 UTC: 162.26 GB of
-growth against the 195.42 GB budget, 33.2 GB left. About 24 GB of that is
-the step 1 fixture's installed model copy, which is removed after its run.
-C: free 2,642,838,753,280: 27.12 GB of the 120 GB allowance.
-
-**Running at the time of writing.** Step 1 Focus comparison (CPU fixture),
-Compact capacity trial (GPU), portable graph on the static runtime (Cargo
-owner), slot diagnosis (CPU), Large panel preparation (Python only), Linux
-storage policy (Python only, no WSL).
-
 ### 21 November 2026 at 06:28 UTC — Third wave: Context scores follow position, Linux boot admitted, Large tooling
 
 Identities as in the previous entries: Windows `TYAI\tdotn` (SID ending
@@ -14542,7 +8734,6 @@ pushed.
 | Commit | Content | Primary review |
 | --- | --- | --- |
 | `c3de7440` | Build, staging, phase and panel tools for the Large CAL panel | Reran the folder's 49 tests; read the build guard constants. Nothing built or run with them. |
-| `dee76ef0` | Successor volume policy, boot admission wrapper and opt-in GPU workflow for Linux | Read the gate edits, the limits and every WSL command shape; reran 68 + 16 tests. |
 | `9a2fdc39` | Fix for the boot wrapper's slow host observation | Primary's own fix, self-reviewed; reran 68 tests; measured the observer at 16.5 s. |
 | `b7de01ac` | Slot diagnosis for the Context action scores | Reran 39 tests. |
 
@@ -14577,46 +8768,10 @@ Receipts under `…/context-slot-diagnosis-r1/`: report
   2.4 expected.
 - *Defect checks.* None found: all 100 rows pass the option, tokenizer,
   truncation, candidate-token and decision-position checks.
-- *Meaning.* Under this roster the generic Read rule can admit a certified
-  card only when the certified read happens to be queued fourth, and the
-  margin it cuts on does not track certification. That is why the native
-  study found no cutoff. Removing the constant profile leaves the certified
-  reads at chance, so a debiasing step alone does not make the rule admit.
-  Unknown: whether Large behaves the same, and whether a prompt that states
-  the read, or a one-read-at-a-time question, makes the scores follow
-  content. Those three measurements are running on the GPU.
-- *Consequences taken now.* The Large CUDA CAL panel build waits for the
-  Large measurement, since it costs a build and 13 GPU phases and answers
-  less. Catalog rows for Compact tiers (slice S7) and any confirmation
-  capture stay on hold. Work that does not depend on Context acting
-  continues: the Focus comparison, the static-runtime check, the Core slices
-  and the Linux CPU path.
 
 **Linux zero-growth batch.** First run of the new policy and wrapper against
 the real guest.
 
-- First pass: the wrapper started the guest and refused admission with "only
-  Ubuntu may be running after the boot". Cause: the host observer took 102 to
-  115 s, because `Select-Object -Unique` is quadratic over the 48,355 folders
-  in the user's temporary folder, and the guest had stopped before the
-  wrapper listed it. Receipt `…/linux-fp16-boot-r1.json`,
-  `9bbffd9368c8484b33e4b65509cb24c5c4eb9891eaa40b7379642b4c9b05c363`. Fixed in
-  `9a2fdc39`.
-- Second pass: admitted, no refusals, 47.5 s. Receipt
-  `…/linux-fp16-boot-r2.json`,
-  `3dea8791d9fb78fc8171260439cdc9a752e761fd375ebe052df8b7671b2397bf`; watcher
-  `host-volume-watch-r9.jsonl`,
-  `e2b28d8a8c2574db862759f3521e224598a1c94c7cd772dc225392640448f515`, 14 rows
-  within budget.
-- Guest facts: kernel `5.15.167.4-microsoft-standard-WSL2`, 16 logical CPUs
-  on 8 distinct cores, 101,252,886,528 bytes of memory, 16 GiB swap with none
-  used, guest root 953,443,848,192 bytes available, no `ollama`, `cargo`,
-  `rustc` or `nextest` process. Pinned `libcuda.so.1` and NVML libraries
-  match. `nvidia-smi` works unprivileged and shows the A6000.
-- Inspect gate under the policy: exit 0 in 11.249 s, 625 files, source digest
-  `928f57330d43b48106c114d20044e2408984d6f5d143b50e5b97ab9933b3b783`, receipt
-  `…/linux-fp16-inspect-r1.json`,
-  `c6cb3039dbbfc79563c9700851239a8685a0fe2731a8efdcb10eda880ce1ea22`.
 - Read plus hash from `/mnt/d`: Compact weights 25.482 s, Large weights
   62.272 s, both digests correct, about 130 MB/s. Large spends over half of a
   120 s deadline before any load.
@@ -14640,10 +8795,6 @@ compiler census once on the new image.
 growth against the 195.42 GB budget, 54.7 GB left. The step 1 fixture's
 installed model copy has been removed by its owner. C: free
 2,641,352,712,192: 28.61 GB of the 120 GB allowance.
-
-**Running at the time of writing.** Step 1 Focus comparison (closing),
-portable graph on the static runtime (Cargo owner), slot diagnosis follow-up
-on Large and two prompt probes (GPU owner).
 
 ### 21 November 2026 at 07:25 UTC — Fourth wave: static runtime, step 1 retrieval arm, Context on Large and under two prompt probes
 
@@ -14679,11 +8830,6 @@ Cargo record: target `D:\code\Github\airk\target`, incremental on,
 - Projection casts fold at load; the embedding table stays in half.
 - A catalog row needs about a 13 GiB host reservation. Under the default
   Balanced preset that is admitted only from about 52 GiB of RAM.
-- Found, not caused by this change: two of the 12 `cpu_source_transition`
-  tests fail at HEAD on literal source pins for `cuda/windows.rs` and
-  `cuda/diagnostic.rs`, which changed in `53272734`, `0f56cb23` and
-  `fdf13652` after the test file was last updated. A Cargo owner is reviewing
-  what those pins guard before any re-pin.
 
 **Step 1, retrieval alone (arm A).** The first full run indexed 76 menus and
 ran 76 arm A Answers, then stopped at the first Focus enable step with
@@ -14709,15 +8855,6 @@ the evidence was insufficient. Primary decision: run the frozen two-lifetime
 plan (38 cases each, freeze `d0ab2cfb…03b7`), which keeps the reviewed
 emitter. It is running.
 
-**Context on Large, and two prompt probes.** WebGPU provider, inputs padded
-to 2,048 tokens, portable graphs. Receipts under
-`…/context-slot-diagnosis-r2/`: Compact report
-`e6a5039e31a22647aca657e3af4f9a1b2efe19a954b36836171ee1e8c2def02a`, Large
-report `1712ab5380de4ad673369477192fb97d280254b382b44c64dba8ecfc5da637f6`.
-No retained Large scores exist for these rows; the Large run is checked only
-by the exact identity rebuild of its tokens and a 15-forward CPU spot check
-(largest difference 0.0005).
-
 | Measure | Compact | Large |
 | --- | --- | --- |
 | Top card over 100 rows | slot 3 (Read) on 45, slot 5 (Sufficient) on 55 | Sufficient on 99, a Read on 1 |
@@ -14737,32 +8874,10 @@ by the exact identity rebuild of its tokens and a 15-forward CPU spot check
 - With 12 certified reads the sample can rule out a large effect and cannot
   detect a small one.
 
-*Conclusion.* On this panel neither model, natively or under either probe,
-ranks the reads that gain reference evidence above chance. The Context stage
-as designed has no measured way to add evidence, and the generic Read rule
-has nothing to admit on either model. This is a finding about the task
-design and the unspecialized models, not about FP16, CUDA or WebGPU: the
-FP32 CPU references agree with every winner. What would change it is
-specialization of the weights for this task or a redesigned task, and that
-is the user's decision.
-
-*Consequences taken.* The Large CUDA CAL panel is deferred: Large's top card
-is a Read on 1 of 100 rows, so its fit cannot find a certified admission
-either, and the build plus 13 GPU phases would add no decision-relevant
-information. Compact catalog rows, any confirmation capture and the paired
-FP16-to-FP32 Context comparison of step 8 stay on hold for the same reason.
-
-**CUDA capacity trials.** Still blocked. Idle adapter use is about 400 MiB
-against the 1,100 MiB or more of the retained trials. No retry.
-
 **Disk.** D: free 1,062,154,985,472 bytes at 07:25 UTC: 171.09 GB of
 growth against the 195.42 GB budget, 24.3 GB left, with one 24 GB fixture
 installation live for step 1 and counted in that figure. C: free
 2,640,735,305,728: 29.23 GB of the 120 GB allowance.
-
-**Running at the time of writing.** Step 1 Focus arm (two fixture
-lifetimes), and the Cargo owner for the stale pins, the GPU reset notice in
-Admin and VS Code, and the three unpinned files' formatting.
 
 ### 21 November 2026 at 08:22 UTC — Step 1 result: Focus's net effect on delivered evidence is zero; pins, notice and formatting landed
 
@@ -14774,35 +8889,9 @@ off and pushed.
 | Commit | Content | Primary review |
 | --- | --- | --- |
 | `fd4d1d00` | Three reviewed source pins advanced in the CPU source transition tests | Read the diff and the per-file analysis. The agent's check: 12 selected, 12 passed. |
-| `096d3ccc` | GPU reset notice in Service Admin and the VS Code extension | Read the Rust, Admin and extension diffs. The agent's checks are listed below. |
 | `6d6936f2` | Formatting of the three unpinned Rust files | The agent's check: `cargo fmt --all -- --check` lists exactly the seven pinned files, whose digests are unchanged. |
 | `5be88dd5` | Plan and ledger for the fourth wave | Primary's own edit. |
 | `4dae664b` | Stage-arm pairing on the public scope identity | Read the diff and the source behind the fingerprint; reran 29 tests. |
-
-**Source pins (`fd4d1d00`).** `cuda/windows.rs`, `cuda/diagnostic.rs` and
-`cuda.rs` were still pinned at their `f3978a12` bytes. The later changes add
-a `test-support`-only adapter query that refuses the product runtime, admit
-one more reviewed Large FP16 graph digest, widen a `test-support` module to
-GNU Linux, and pass the profile to the FP16 backend inside the Float16
-branch. The closed CPU runtime source, the provider bridge, the driver
-closure and the unknown-release handling are byte-identical. The owning
-contract's rosters do not yet record these advances.
-
-**GPU reset notice (`096d3ccc`).** `GpuOptIn` joins the I3 schema roots; the
-schema and both generated TypeScript files were regenerated by the owner's
-tools. Admin shows the notice with "Allow GPU use" and "Keep GPU off", both
-through the existing confirmation; "Keep GPU off" sends
-`{allow_gpu: false}`. The extension shows the reset state and copies
-`gpu_opt_in` in diagnostics. Sealed Admin assets rebuilt (`app.8760346f.js`).
-Checks: `airk-endpoint` admin-contract tests 18 of 18, `airk-core` opt-in
-tests 8 of 8, the embedded-assets test 1 of 1, scoped Clippy for both crates,
-extension tests 1,148 passed of 1,150 with 2 skipped. Admin tests: 301
-assertion-bearing tests pass. With the default Edge 158 on this host the
-suite exits 1 on seven browser-teardown errors (`EBUSY … lockfile`) in every
-DOM test file, six of them untouched; with `AIRK_BROWSER` set to Chrome it
-exits 0. Known issue, owner the primary agent: the shared browser harness
-needs a retrying removal in its `close()`. Not verified: an installed
-service carrying an old enabled setting, and Clippy with `gpu-cuda`.
 
 **Step 1: retrieval alone against retrieval with Focus, 75 judged TechQA
 cases.** Two fixture lifetimes of 38 cases under freeze `d0ab2cfb…03b7`, both
@@ -14896,20 +8985,9 @@ for the catalog rows.
 
 **What changed.**
 
-- Core `attempt_order` plans the order and the service walks it: a qualified
-  GPU route for the adapter, then CPU tiers by larger token budget and larger
-  CPU class. CPU candidates were ordered by manifest digest before.
-- Reasons added: `gpu_not_opted_in`, `no_qualified_gpu_route`,
-  `smaller_model_selected`. GPU use that is off is no longer reported as
-  `forced_cpu`. A precision-excluded variant leaves a
-  `gpu_precision_excluded` row instead of being filtered. The row cap is 20.
 - When nothing fits, the stage records a selection with no variant and its
   rows and reports `unsupported_system`. A deadline, authority or settlement
   stop records `operation_failure`.
-- The device layer starts with GPU use off until the service applies its
-  configuration.
-- Stage and variant reason texts come from one Core function. No status text
-  says FP32 or FP16.
 - `arbiter_device_contract` is 2. `arbiter.schema.json`, the two generated
   TypeScript files and `device_cases.json` were regenerated by the owner's
   tools. No consumer holds a closed list of reasons; no stored format holds
@@ -14933,7 +9011,6 @@ a unit test covers the mapping. Self-reviewed.
 
 | Check | Result |
 | --- | --- |
-| Scoped Clippy: `airk-core`; `airk-service` with `local-inference,test-support` and with `gpu-cuda,test-support`; `airk-inference` | pass |
 | `airk-core` device and schema tests | 57 selected, 57 passed (rerun by the primary after the correction) |
 | `airk-service` device management, joint scoring and joint ledger tests | 37 selected, 37 passed (rerun by the primary after the correction; 36 before it) |
 | `airk-inference` pool arbiter tests | 19 selected, 19 passed |
@@ -14945,13 +9022,6 @@ a unit test covers the mapping. Self-reviewed.
 | `cargo fmt --all -- --check` | lists exactly the seven quarantined files |
 | `check-repo.ps1`, `git diff --check` | pass |
 | `boundary_check.py` | only the known `module_cycles` failure |
-
-**Not verified.** `select_variant`, the stop path and the no-selection path
-were not run end to end, because they need a native handle; their building
-blocks and the status path are tested. The `gpu-cuda` configuration is
-Clippy only. No installed or service run, no Linux or macOS compile, no
-workspace-wide Clippy or tests. The service cannot observe a non-NVIDIA
-adapter yet, so the vendor rule is exercised in Core tests only.
 
 **Known limits, recorded.** `operation_failure` is written only when the
 launch's document is already the installed one and the stage is not
@@ -14983,9 +9053,6 @@ the 120 s deadline for a single forward at the 8-core class on this
 processor. A request that makes several forwards is not covered by these
 figures.
 
-**Nothing is running at the time of writing.** Cargo and the GPU are free.
-The CUDA capacity trials are still blocked: idle adapter use is 417 MiB.
-
 ### 21 November 2026 at 08:51 UTC — Handoff for the user's review
 
 The work order has run as far as it can without the user's decisions. The
@@ -15001,27 +9068,16 @@ user's own `airk.exe` and `airkctl.exe` were never touched.
 2. Focus's net effect on delivered evidence is zero on the 75 judged TechQA
    cases, at about 22 s more per request; retrieval decides the outcome
    there (entry of 08:22 UTC).
-3. The engineering routes work in measurement: the portable FP16 graph on
-   the static CPU runtime at 9.68 s (2,048 tokens) and 47.61 s (8,192
-   tokens) median on 8 cores, and on WebGPU inside both memory targets with a
-   five-length padding ladder on the A6000.
 
 **Decisions that are the user's, each with the resume action it unlocks.**
 
 | Decision | Resume action |
 | --- | --- |
-| What to do about Context: specialize the weights for the task, redesign the task, or ship retrieval and Focus with Context experimental | A new plan step. Until then Compact catalog rows, the confirmation capture, Large's CUDA panel and the Context arms of step 8 stay on hold. |
-| Raise the retained 24 GiB guest and VHD caps within the 120 GB C: allowance | Change the two constants in `scripts/arbiter/evaluation/linux_cuda/gnu_volume_policy.py`, then start the Linux CPU step from the Linux runbook: watcher, `wsl_boot_admission.py`, gates. Without a raise the step fits once, build first and models second. |
 | Authorize the Linux `install.sh` per-user pointer | The regular installed journey on Linux. |
 | A release tag to name in catalog rows before publication is authorized | Slice S7 of the Core design. |
 
 **Deferred with reasons, tracked here.**
 
-- CUDA capacity live trials under A6: blocked by the desktop's GPU memory
-  state. Precondition: idle `nvidia-smi` use near 1,100 MiB or more, which
-  the user's return to the desktop or a new session should restore. Then run
-  the Compact 16 GiB fit and fixed20 and the Large fits from the commands in
-  the entry of 05:36 UTC, on a quiet host.
 - `module_cycles` boundary failure in `airk-retrieval`: fix with the next
   deliberate math-policy revision.
 - Seven files in the formatting quarantine: format in the commit before the
@@ -15034,16 +9090,10 @@ user's own `airk.exe` and `airkctl.exe` were never touched.
   advances of `fd4d1d00`.
 - The selection path, the stop path and the no-selection path have not run
   end to end against a native handle or an installed service.
-- Linux CUDA scoring needs new reviewed Rust; macOS waits for Windows and
-  Linux CUDA by the user's direction; the rented runs wait for booking.
 
 No timed notification is scheduled. Work resumes when the user returns.
 
 ### 21 November 2026 at 13:48 UTC — The user redirects the evaluation; the plan is rewritten for the user's read
-
-Identity: PowerShell, Bash and the edit tool as `TYAI\tdotn` (SID ending
-`-1002`), not elevated. One read-only agent gathered source facts and changed
-nothing. No build, service, model, GPU or WSL work ran.
 
 **Correction to my own reporting.** The handoff entry above, and my summary
 to the user, said that the Context stage adds no measured evidence and that
@@ -15061,16 +9111,9 @@ substantially the results for an AI agent tasked with a common set of ten
 software development instructions that one might encounter including
 architectural, writing, documentation, testing, and coding."
 
-1. Large on CPU never happens except in tests. In tests it is measured on
-   one question in five with a 180-second maximum. In production, without GPU
-   opt-in, Large is off the table and Compact is the only Context option.
 2. Build new indexes for `D:\code\github\airk` and
    `D:\code\github\bookbuilder` for end-to-end tests. The running service is
    not used. The agent judges, because no established criteria exist.
-3. Change how weights are developed and tested. Build the two indexes from
-   current code. Run the scenarios with Answer against the other tools,
-   including parse: with Focus only, with Focus and Compact, and with Focus
-   and Large, each on CPU and GPU. Adjust weights after each test.
 4. Ten scenarios: three coding, two writing, two test or QA, three
    architecture. An Answer path, a parse path and a search path, giving five
    results to judge.
@@ -15081,11 +9124,6 @@ architectural, writing, documentation, testing, and coding."
 6. Modify the plan document to take this approach and drop the testing that
    used publicly sourced questions. The user will read the plan carefully
    before execution.
-
-**Recorded.** `docs/history/campaigns/arbiter/final-plan-fp16.md` is rewritten as "AIRK Arbiter
-plan: does Answer help an agent do software work?". The direction is also in
-section 1 of `docs/history/campaigns/arbiter/final-plan.md` and in `docs/campaigns/agent-current-work.md`.
-Three links to removed sections of the plan were repointed.
 
 **Facts from the source that the plan depends on** (read-only agent, cited
 in its report by file and line):
@@ -15103,8 +9141,6 @@ in its report by file and line):
 - An accepted Context action can only move an already queued read to the
   front or end the gathering. Every Context profile carries a calibration
   with zero rules, so today Context changes no evidence in Answer.
-- A private CUDA Answer selector exists for Compact only. None exists for
-  Large. Code that prepares a CUDA Focus profile exists and has never run.
 - LoRA tooling exists for Focus, with a pilot checkpoint that was never
   compared. No Context trainer exists.
 - The indexer honours `.gitignore`, `.ignore` and `.airkignore`, and skips
@@ -15124,11 +9160,6 @@ waits for the result; and whether the user approves the final scenarios.
 **Not started, by the user's instruction to read the plan first:** the
 evaluation service build, the two indexes, the scenarios and every test.
 
-**Retired as acceptance evidence, kept as history:** the calibration panel
-and fit study, the drift admission and confirmation capture, the paired
-comparison with its FP32 arm and review, and the TechQA stage comparison.
-The Windows CUDA runbook's fit and confirmation steps are retired with them.
-
 **Resume action.** Wait for the user's answers to section 9 of the plan.
 Then start step E1.
 
@@ -15141,17 +9172,12 @@ analytical results to create the most likely set of changes that will improve
 things and make those and then iterate. We do not have weeks upon weeks to
 get this work done."
 
-**Changed in `docs/history/campaigns/arbiter/final-plan-fp16.md`.**
-
 - Section 5.2 is now "Change sets, not single changes": pass, analyse, build
   the whole set, replay, check what earned its place with leave-one-out
   replays for costly changes, pass again, record. At most three change sets
   before the report. Slow work starts in parallel from the beginning.
 - Section 5.3 is new: the first change set, nine changes drawn from the
   source analysis, each marked as measured or as read from the code.
-- Section 6: one baseline pass on the code as it stands, then one full pass
-  per change set covering all three Answer configurations, with a training
-  track and a GPU track running beside the early steps.
 - Sections 8 and 9 follow: at most five passes in all, and reading 3 now
   says that each pass runs the three configurations together.
 
@@ -15215,15 +9241,6 @@ and 13 are followed as written and remain the user's to correct.
 Step E0 of the Arbiter plan is done. Recorded in the plan, the parent plan,
 the assignment file and the report folder's README.
 
-**Started.** A private folder for this evaluation,
-`artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/`, with a
-common brief that every agent reads first (identity, custody, the read-only
-rule for the bookbuilder repository, one Cargo owner and one GPU owner, no
-commits). First wave: the evaluation service build and the two indexes
-(Cargo owner), the scenarios and reference notes for each repository, the
-harness, the mining of training pairs, and the detailed design of the first
-change set.
-
 **State at the start.** Source `adfa58aa` on `feat/arbiter-final`;
 bookbuilder at `238b22a72` with a clean tree. D: free 1,075,700,412,416
 bytes, 37.9 GB of the budget left. C: free 2,639,605,989,376. No Cargo,
@@ -15241,15 +9258,6 @@ had listed. It was not the word to start, and I took it as one. I recorded
 folder's README, pushed that as `403db568`, created the private folder and
 its common brief, and tried to launch three agents. The user rejected the
 launches and wrote "stop" and "do not execute on the plan yet".
-
-What actually exists: the private folder
-`artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/` with empty
-subfolders and one file, `AGENT-BRIEF.md`. No agent ran. No build, service,
-index, scenario, harness, model, GPU or WSL work was done. The retired
-calibration installation was not touched. The four tracked records are
-corrected in this commit to say that the readings are approved and execution
-waits for the user's explicit word. A session memory now records that
-approving a plan's readings is not permission to execute it.
 
 **Review feedback.** The user passed on an outside review of the plan, asked
 what was worth adopting, and then told me to change the plan as I saw fit
@@ -15307,14 +9315,6 @@ README.
 - Three iterations back to back, then a stop for manual inspection. The user
   may change the number at each inspection. The sealed set waits for the
   user's word after an inspection.
-- My defaults for the rest: no deadline; the existing private folder
-  `artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/`; the
-  user sees the scenarios before the first run, without needing to approve
-  them; reports cite bookbuilder paths and scenario wording but quote none
-  of its source; the product change for Large's GPU gating comes after E9;
-  the baseline has first claim on the A6000; weights trained on bookbuilder
-  pairs are evaluation candidates only; the assignment file's qualification
-  gates are suspended for this campaign.
 - One consequence: a headroom count below 12 in the baseline no longer stops
   work before a change set. It is reported at the top of every report and
   weighed at the inspection.
@@ -15389,8 +9389,6 @@ Code on Haiku and judges on Sonnet, both at medium effort.
   - the accepted many-agent queueing;
   - one loaded copy of each model;
   - idle unload;
-  - Large on the GPU only, falling back to Compact on the GPU, then Compact on
-    the CPU;
   - no backward compatibility.
 - The one-turn results are history, not a baseline. The evaluation and weight
   refinement start over on the loop.
@@ -15446,18 +9444,9 @@ Identity: `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
 
 ### 22 November 2026 at 16:53 UTC — Answer loop resumed after the editor restart; integrated steps, reviews and open gaps
 
-**Resumed** from the 15:19 UTC checkpoint at `ed2e0926`, as `TYAI\tdotn`
-(SID `S-1-5-21-3678370870-3858642417-826968105-1002`, owner equal, the
-logged-in human). Agents L2, L3, L4, L2b, L5C, the harness and independent
-reviewers were relaunched. Each owns its own Cargo target; L4, L2b and L5C
-work in private worktrees on `loop/l4`, `loop/l2b` and `loop/l5c`, and the
-primary agent integrates them after review. Only L5C owns the GPU.
-
 **Integrated and pushed** (`ed2e0926..cc35b57c`):
 - `038472de` L3-9: wave reads on scoped threads, four in flight. Kernel
   Answer tests 154/154.
-- `b5cc6a77` harness: Answer /3 parsing and the LG gate tooling. Unittest
-  discover 145/145. No session, service or GPU run.
 - `f5451e2a` L2 review fixes: HTTP Answer streams to its ceiling, sessions
   with a call in flight stay open, no progress after the reply, Codex
   timeout repair. Clippy clean on four crates; nextest 679 run, 653 passed,
@@ -15477,12 +9466,6 @@ untested switch ordering M4) and four lows; fixes are in progress. The
 review of L4 (`24ee5098`, `18eb400b`, `d40ceabc`) is running. Review files
 are in the private `answer-loop/<step>/` folders.
 
-**Measured (scorer level, not the switch path).** On the A6000, Compact
-FP16 cold load 7.9 s, warm median 265 ms, peak 6.0 GiB; Large FP16
-16.9 s, 589 ms, 14.0 GiB; Compact again bit-identical. Receipt
-`L5C/runs/s2-switch.json`, SHA-256
-`a02fc09ba28c4c58f90606fa249a53238dc2a569529f1016fc9f56c0ab6d0d41`.
-
 **Open gaps, each with an owner.**
 
 | Gap | Resolution | Owner and order |
@@ -15491,10 +9474,7 @@ FP16 cold load 7.9 s, warm median 265 ms, peak 6.0 GiB; Large FP16
 | Coverage cards carry no evidence excerpts | Pass bounded excerpts through Core and the kernel, with a test; log the wire change; L4 updates the coverage policy identity | L3 after L3-10, then L4 |
 | L4 v2 deletions, service model-path test, supervisor attempt test | After the L4 review fixes and rebase onto L3-10 | L4 |
 | Known failures: two Core tests pinned to a CRLF fixture copy; `read_device_status::diagnostic_clock…` expecting 126 s refused; `failure_tests::ambiguous_or_corrupt_configuration_status…` | Fix the line-ending dependence without moving the pin; update the clock test to the 605 s Answer ceiling while keeping other tools at 125 s; run the last on the base, then fix or record | L4 (first two), primary (base run) |
-| FP16 gate profiles stop opening once L4 moves the `runtime.rs` digest | Re-emit with the four card tasks and a calibration set under the private review rule | L5C after L4 integrates |
-| Indexed Compact → Large → Compact trial not run; Focus batching cost not measured | Two-entry asset folder, two-entry `gpu_fixture.py` mode, image rebuild, one indexed lifetime with receipts | L5C after L3-10, L4 and the profiles |
 | L5b concurrent runs not built | Per-run streams on one session in place of the single session lock, then the 1.3× gain measurement | L5C after L4 integrates |
-| Context ladder not called by product device selection | Wire it with the product CUDA Context route | L5C |
 | Idle-unload time and pre-warm not a product setting | Needs a persisted-configuration contract decision; the evaluation-only setting suffices for LG and L7 | deferred to the post-L7 inspection |
 | Job table not on the live Answer path | The five wiring steps in change-log entry 19, then a security check of the wired path | L2b after L3-10 |
 | Untested: a live connection past 120 s; service stop stages against the 60 s `airkctl` wait | A live-connection test; measure the stop sequence and shorten it if it exceeds 60 s | L2b's wiring round |
@@ -15548,13 +9528,6 @@ human). No campaign process was running. The AIRK MCP `status` call timed out
   (about 2,570 s each): C and L at `index-bookbuilder-v2 failed (exit 1)`,
   F at a `source_change_busy` trim refusal. No LG root was usable.
 
-**User direction, about 21:00 UTC.** "Update fp16 plan to use bookbuilder
-index and munarium index and create a new index for D:\code\Github\munarium\.
-Then stop indexing the airk code itself. … Do not repeat tests. Just move
-forward with completing section 12 through LG so we can make some choices
-about how to move forward." Then: "Clean out the old airk index and the old
-targets."
-
 **Decisions and readings.**
 - The evaluation pair is munarium (commit `9948345d`, 1,038 tracked files)
   and bookbuilder (`bookbuilder-v2`, commit `238b22a7`). No evaluation
@@ -15579,7 +9552,6 @@ targets."
 
 | Removed | Bytes |
 | --- | --- |
-| `answer-loop\target-l2`, `target-l4`, `target-l2b`, `target-cuda` (timing reports kept) and `target\x86_64-pc-windows-msvc` (stale since 20 November) | 100,087,746,560 |
 | The original evaluation root's airk index and airk source export (state receipts kept) | 3,635,576,802 |
 
 D: free rose from 931,953,479,680 to 1,035,796,824,064 bytes, 180.1 GB above
@@ -15596,14 +9568,6 @@ ownership):
   by reading the repository directly; the primary agent freezes them.
 - L3-10 (b): fix the failing parity test and commit (b); main tree, the only
   owner of `target\`.
-- LG preparation: reclaim the failed roots, add munarium to the fixture
-  tooling, build the `06-gate-lg` bases, and make the harness use the pair;
-  worktree `loop/l5c`, no Cargo and no GPU.
-
-**Next action.** After (b): cherry-pick `loop/l4` in the main tree, pass the
-bounded evidence excerpts into the coverage cards, review the combined
-change, re-emit the FP16 CUDA profiles, build the gate image, freeze the
-munarium scenarios and run LG.
 
 ### 22 November 2026 at 21:31 UTC — the old persistent Cargo target removed on the user's word
 
@@ -15710,16 +9674,10 @@ change log conflicted; L4's entries 30 to 39 sit before entry 40.
 
 | Item | State | Owner |
 | --- | --- | --- |
-| Follow-up cards show the model neither the verdict nor any text read | Fix before the FP16 profiles are re-emitted, because it moves the same identities | integration agent, now |
 | Excerpt allowance of one byte per token | Measured headroom is large (a full call used 2,046 to 4,549 of 8,192 tokens). Re-measure on munarium and bookbuilder text and raise it if no real span is refused | integration agent, now |
 | `failure_tests::ambiguous_or_corrupt_configuration_status_…` | Fails since `c02643ade` (17 November): the status guard parses the configuration strictly before the tolerant branch runs. Outside the loop; deferred, not on the LG path | the D08 device-configuration owner |
 | CLI transport parity (`combined_reads`) after the kernel change | Not re-run; the no-model reply is unchanged by construction | rechecked with the gate image |
 | `crates/airk-ipc/CONTRACT.md` lacks the three loop methods' deadlines | Open from L4 (change-log entry 37) | L4 follow-up, after LG |
-
-**For the profile re-emission.** `runtime.rs` moved to `c9008eef…` (L4-2). The
-FP16 math-policy digests move to Focus `7ace4470…`, Compact `0a3b7bd2…`,
-Large `055dcfc9…`. Nothing under the index build path changed since
-`feb72c94`, so closed index bases built with the older image stay valid.
 
 **Disk.** D: free 1,142,475,304,960 bytes; `target\` grew 19.0 GB.
 
@@ -15772,12 +9730,6 @@ sent to the integration agent:
 | M3: a call with no room for evidence still runs and says nothing was read | Fix: below a minimum allowance, do not dispatch; say how many spans were not shown |
 | M4, M5: no tests with hostile content or for several risky paths | Add the tests |
 | Token pool and shedding of the slower model | Answer with numbers; raise the default pool as a logged budget decision if the model drops out before the last round of a two-part Answer |
-
-**Default-features build.** At `f13594ee`, `airk-service` does not compile
-without `local-inference` (L4's `card_scoring.rs` and `focus_batch.rs`). L4
-and the integration run had used all features only. Found by the job-table
-agent; the integration agent fixes it as its own commit, with Clippy under
-default, `local-inference`, `gpu-cuda` and all features.
 
 **Job table.** The wiring is built and committed on `loop/l2b-wire` and
 rebased onto `f13594ee`; not yet validated on that base, not reviewed.
@@ -15895,59 +9847,6 @@ not in the gate image.
   disables attach and retention for measurement, and tests through the
   supervisor `query()` path. The branch stays at `24184339`.
 
-### 23 November 2026 at 01:18 UTC — the job design is revised and approved; the FP16 re-emission meets a Core blocker
-
-**Answer jobs, revised (plan section 12.4.2).** The user asked me to evaluate
-an outside proposal for the job table and queue, and at about 01:15 UTC
-approved the evaluation: "Get it added to the plan and incorporated into your
-work and launch agents that will get it done."
-- **Adopted:** service-owned jobs with their own authority and native
-  attempt; the caller's wait kept apart from the work budget; failures per
-  invocation; per-delivery rendering and records; a supervised deadline for
-  job work; continuation by handle alone.
-- **Changed for the turn goal:** a reply always carries evidence, so only
-  the model's part queues or is reduced; a continuation returns only what is
-  new; reuse by digest stays on by default with a `fresh` way out, which the
-  harness always uses; unattended jobs yield to attended ones.
-- **Measurement:** a ticket follow-up counts as a turn for an ordinary agent.
-- **Work order:** new steps L2c (ownership), L2d (one call with evidence,
-  delta continuation) and L2e (Workbench, Explorer, Admin Search and the
-  service-client check on /3, then on the job path). None is in the LG gate
-  image.
-
-**Integration round, continued.**
-- `54155bb3` (not pushed at this entry): the delta review's medium is fixed
-  in the kernel only. A span that fits its share is shown whole; a longer one
-  is shown as a window that holds the text Focus scored. No identity moved.
-  Clippy exit 0; nextest 194 run, 194 passed.
-- The reply-level duplicate rule is built and in validation. Trimming
-  overlapping text between two different spans inside one card call is not
-  built; it is recorded with an owner. A card call already shows byte-equal
-  text once.
-- Two low findings (L-a, L-b) and a doc comment in `native_loop.rs` wait for
-  the next identity move, because their files feed identities the profiles
-  pin.
-
-**Blocker found by the LG agent during the FP16 re-emission, at 01:20 UTC.**
-Core refuses every profile that declares the four loop card tasks:
-`Stage::permits` allows only Focus ranking and the one-turn Context action,
-and `Profile::validate()` runs wherever a catalog is built or a scorer is
-opened. L4's tests never called `validate()` on an admitted profile. With
-the product as it stood, arms C and L could not load a loop profile, and
-every card decision would have come back not dispatched. No GPU step has
-run. Owner: the integration agent, ahead of the duplicate rule, with the
-identity impact established before the commit. The LG agent may dry-run the
-rest of the pipeline on a provisional local change; final profiles come only
-from a build that holds the main fix.
-
-**Harness.** The reviewer of `936c9b94` found that the harness still forced
-the old 131,072-token budget on every Answer. The LG agent's branch already
-sent 196,608, hand-copied; it now reads the default budget from the
-Rust-emitted cases file and records the budget sent in each receipt.
-
-**Base roots at 01:20 UTC.** All five still embedding bookbuilder-v2;
-munarium ready in all; no error. D: free 1,103 GB.
-
 ### 23 November 2026 at 02:23 UTC — integration round closed: Follow-up evidence, the profile blocker and the duplicate rule
 
 **Commits on `feat/arbiter-final`, pushed** (integration agent, handed back;
@@ -16004,12 +9903,6 @@ features exit 0 for the crates each commit touches; nextest 16 of 16
 | TypeScript typecheck after the schema changes | Not run on main | the Workbench agent, on its rebase |
 | Review of `5f971a70`, `ffa08c04` and `54155bb3` | Running, read-only | reviewer |
 
-**Measured on the A6000 by the re-emission dry run** (fixed test rows, not
-real cards): Compact FP16 reload 7.6 s, warm call 54 ms at 32 tokens, 213 ms
-at 1,024 and 1,715 ms at 8,192, sampled process peak 6,410 MiB. Large FP16
-reload 16.9 s, 91 ms, 467 ms and 4,594 ms, peak 14,586 MiB. Compact's final
-profile from the build holding `ffa08c04` is byte-identical to the dry run's.
-
 **Second blocker, found by the shakedown.** The private evaluation fixture
 did not start on main: its test-support code still built Answer /2 templates
 ("missing field `max_parts`"). The bases had started only because they use
@@ -16038,10 +9931,6 @@ job outlives its caller only for the remaining lease.
 **Disk.** D: free 1,065 GB at the integration agent's release; the main
 target grew to 256.8 GB.
 
-**Next action.** The review of the last three commits; the fixture fix and
-the shakedown; Large confirmed on the A6000 and the three pairs; then the
-gate image from `5f971a70` plus `loop/l5c`, the short trial and the gate.
-
 ### 23 November 2026 at 03:22 UTC — user decisions: token pool 380,000; a possible compression experiment recorded
 
 - **Token pool.** The user wrote at about 02:30 UTC: "we're going to have to expand the full Answer
@@ -16054,9 +9943,6 @@ eview-5f971a70.md` in the private `answer-loop` folder. No location is lost by t
   bytes, so a row pointing into it can refer to text that is in no row of the reply. The same agent
   fixes it after the pool commit, with a wrong containment claim and the missing tests, and then cuts
   reply rows around the text Focus scored.
-- **Precision check deferred.** The FP32 profiles declare only the one-turn task, so plan section
-  12.7.3 cannot run without new FP32 loop profiles. The gate report will say it was not run. The two
-  precision roots become spares, because each root allows one CUDA lifetime.
 - **Possible experiment recorded.** At the user's request the plan gains section 12.10: extractive
   selection inside a span as a possible change set after LG, decided from the gate's reply-size and
   trimming measurements. Nothing is built.
@@ -16065,13 +9951,6 @@ eview-5f971a70.md` in the private `answer-loop` folder. No location is lost by t
 
 ### 23 November 2026 at 05:10 UTC — the shakedown is blocked on a warm refusal; pool and duplicate-rule fixes landed; L2c committed
 
-**The gate has not started.** The first shakedown on a real service did not
-pass: the service refuses to warm an FP16 loop profile, for Compact and for
-Large ("protected MHA Answer requires the original Context limits and its
-own policy pin"). `open_private_protected_mha_answer` in
-`crates/airk-retrieval/src/arbiter/runtime/bounded_hybrid/layer0/answer.rs`
-still requires the one-turn Context task, which a loop profile does not
-declare. The scorer-level confirmation does not pass through that check.
 - **Owner:** the agent in the main tree, ahead of its other work, with the
   identity impact established before the commit and a list of every other
   check of the same kind along the service route.
@@ -16079,27 +9958,11 @@ declare. The scorer-level confirmation does not pass through that check.
   into a real run: the fixture's Answer /2 templates, an enrollment that
   named the card tasks, and this warm check. The first two are fixed on
   `loop/l5c` (`11f6ee2c`, `bb5bf1ea`).
-- **What the shakedown reached:** the fixture starts on the new source; a
-  fresh munarium base builds; a CUDA pair lifetime restarts from it in 15 s;
-  CUDA Focus warms in 9.1 s at 2,184 MiB. No Answer /3 reply, session or
-  report was produced. That root's one CUDA lifetime is spent.
 - **Possible product regression, off the gate's path:** on the new image
   the first vectors job of a fresh root failed with `helper_unavailable`
   ("the pipe is being closed") after 0.5 s and succeeded on one retry.
   Owner: a new agent, after LG.
 
-**LG preparation handed back at 05:08 UTC** (`loop/l5c` head `bb5bf1ea`, not
-merged; state in `L5C\RESUME.md`, procedure in the tracked
-`GPU_FIXTURE.md`).
-- Five base roots closed and restartable, zero CUDA lifetimes used; C32 and
-  L32 are spares. Each holds bookbuilder-v2 (8,116 files, 65,236 chunks,
-  156,255 vectors) and munarium (1,023 files, 5,380 chunks, 40,536 vectors),
-  pipeline `cb2166f2…`, no airk index.
-- Final FP16 profiles, byte-identical to the dry run: Compact reload 7.6 s,
-  warm call 48, 198 and 1,701 ms at 32, 1,024 and 8,192 tokens, peak 6,394
-  MiB; Large 15.4 s, 86, 442 and 4,381 ms, peak 15,746 MiB; CUDA Focus
-  reload 3.0 s, 118 ms per full pair, peak 1,786 MiB. Scorer level, on fixed
-  rows.
 - Harness: 218 tests pass. Defects found and fixed this round: every loop
   span row was read as a pointer, which would have zeroed coverage; the
   launchers read the /2 reply; the gate's default Focus profile was the CPU
@@ -16166,18 +10029,6 @@ Configure was accepted and the earlier refusal is gone.
   hashed into the bounded-hybrid validator, so it waits for the next
   identity move. Owner: whoever builds FP32 loop profiles.
 
-**Harness defect (`loop/l5c` `477b306b`): the fixture service had no
-`ORT_CUDA_GEMM_OPTIONS`.** The FP16 warm requires the value 2, unchanged
-since the runtime initialised. The product's `main` sets it; the fixture
-runs the service as a test binary and skipped that. The launcher now sets
-it for every CUDA lifetime, refuses a conflicting inherited value, and the
-preflight checks it. By reading, that option is the only thing the
-product's start-up does before the runtime initialises.
-- **Product defect candidate, off the gate's path:** `startup_math` is
-  Windows-only, while the FP16 environment check has no platform gate. A
-  Linux CUDA service would refuse every FP16 open unless the user set the
-  variable. Owner: the Linux CUDA work, after LG.
-
 **`1b5882ee` (pushed): each wave read runs under the caller's bindings**
 (change-log entry 52). Since `038472de` a wave of two or more reads ran on
 plain scoped threads that had none of the caller's thread-local bindings.
@@ -16220,46 +10071,22 @@ decision where a model is staged. The preflight refuses a plan without it.
 | Reply rows cut around the text Focus scored | Finished as a patch (`L4\parked-reply-windows-on-f682af51.patch`), kernel tests 59 of 59, parity run not completed | applied only if the shakedown shows replies are often trimmed |
 | L2c parity comparators and the L2d design points | Waiting on the primary agent | after LG |
 
-**Shakedown roots.** `fixture-s1-shakedown` and `fixture-s5-shakedown` have
-spent their CUDA lifetimes. `s6` and `s7` are embedding after a restart. The
-five gate roots are untouched.
-
 **Running at this entry:** the shakedown agent only.
 
 **Disk.** D: free 924,347,572,224 bytes; the floor is 214,748,364,800.
 
 ### 23 November 2026 at 06:43 UTC — user direction for what follows LG
 
-The user wrote at about 06:35 UTC: "I want you to finish the LG step and document the results. Then
-I want you to drop Arbiter Large and use only the Compact model. This means that you can drop the
-Compact label and just call it Arbiter. … I want you to allow the user to turn off Focus and turn on
-Arbiter as part of the Answer flow. We will later consider whether the Focus feature is a good idea
-for other MCP retrieval tools such as search. Then I want you to finish the work through L7 for
-Windows and Linux for CUDA. Once that is done, I want to examine the results before we move forward."
-
 - **Recorded** in the plan (section 2, "after LG"; section 11; section 12.0; steps LG, LH, LX and L7
   of section 12.8), in `docs/campaigns/agent-current-work.md` and in the current-assignment rules.
-- **Order of work:** LG with all three arms, documented, no stop; LH (drop Large with evidence, the
-  name Arbiter, Focus and Arbiter as separate switches); LX (Linux CUDA for the loop); L6; L7 on both
-  operating systems; then stop for the user's examination.
 - **My readings, for the user to correct:** if the gate shows Large meeting its bar by a wide
   margin, that is reported before anything is deleted; L7 is the baseline and three change sets;
   L7's cells are Arbiter with Focus, Arbiter only, Focus only, Parse and Search; the precision check
   stays deferred; the job design and the Workbench move continue beside L7.
-- **Known at this entry and relevant to LX:** the start-up code that sets the GPU math option is
-  Windows-only, so a Linux CUDA service would refuse every FP16 open as the code stands.
 - **State of LG at this entry:** the gate has not started. The shakedown agent is rebuilding its
   image from `1b5882ee` and waits for a fresh root to finish embedding.
 
 ### 23 November 2026 at 08:39 UTC — Compact scores cards in a real service; four more product fixes; the full shakedown pass starts
-
-**First model work through the loop on a real service** (shakedown roots s6
-and s7; pipeline tests, not results). Compact FP16 warmed in 9.1 s, CUDA
-Focus in 10.0 s. With the fixes below, a default-budget Answer (380,000
-tokens, 300 s, four sub-needs) runs: on one question 7.2 s, five card calls
-of 331 to 1,870 input tokens at 95 to 327 ms each, one Focus batch of 12
-pairs at about 106 ms a pair, reply body 52,822 bytes. Decisions were still
-abstained, because the fixture had not selected the gate's top-score mode.
 
 **Product fixes, all pushed** (fix agent, handed back):
 
@@ -16274,24 +10101,6 @@ Each has a test that fails on the old code, except the service admission
 tests, which are function-level. Clippy `-D warnings` exit 0 with all and
 default features at each commit. Change-log entries 53 and following.
 
-**Harness fixes on `loop/l5c`:** the top-score decision mode is now selected
-in both fixture factories (`f8fe933f`, `da175c28`); the first was applied to
-the CPU factory only, and the smoke test caught that the GPU route still
-abstained.
-
-**FP16 profiles re-emitted at `dd6b6b88`** and confirmed on the A6000:
-Compact cold open 7.58 s, 52, 201 and 1,699 ms at 32, 1,024 and 8,192
-tokens, peak 6.70 GB; Large 15.73 s, 83, 440 and 4,336 ms, peak 15.29 GB.
-Their task policies equal the new identities. Pairs: `pair-C-r3`
-`8d04e245…`, `pair-L-r3` `18182967…`. The CUDA Focus entry is unchanged.
-
-**Model-switch trial on s7** (plan 12.5.2 item 4, same question, decisions
-abstained): Compact 7.2 s end to end with 2.9 s of inference; release 0.8 s;
-Large reload 23.3 s, 9.1 s end to end with 4.5 to 4.7 s of inference, GPU
-peak 17,602 MiB; Large release returns its memory in full; Compact reload
-9.6 s, and its second run has the same evidence digest as the first. Two
-Answers at once both complete, each in about 13 s against about 7 s alone.
-
 **Reply composition, one scenario:** body 54,222 bytes, of which evidence
 text 16,452; 31 of 49 rows marked truncated although nothing was dropped
 for the frame; 22 rows point to text already delivered.
@@ -16304,7 +10113,6 @@ for the frame; 22 rows point to text already delivered.
 | A fresh root's first vectors job fails | Now on five of six fresh roots with the new image; a restart resumes the embedding. Each occurrence is logged by the base builder | a new agent, after LG; before the Linux bases are built |
 | Lane refusals after compile and before dispatch are untyped | A card call holds them as unknown work; typing them changes the reviewed lane contract | decision after LG |
 | Combined Answer members size their verification receipts by the 65,536 rule | Not changed | with the combined Answer work |
-| About 1.0 GiB of GPU memory above the Focus-only level after a Compact release | Not separated from Focus's own growth | the full pass |
 
 **Disk.** D: free 833,022,251,008 bytes, 575.8 GiB above the 200 GiB floor.
 It fell about 170 GB in four hours: six shakedown roots at about 24 GB each
@@ -16316,13 +10124,6 @@ scenarios, replays, one session with two judges, one Answer with Large, two
 Answers at once); the parity investigation.
 
 ### 23 November 2026 at 09:18 UTC — a Context model's decisions stand on a real service; the 64 KiB channel limit found and fixed
-
-**First reply with model-sourced decisions** (root s8, image from `07d0a51c`
-with both fixture decision-mode fixes; pipeline test, verification off):
-5.6 s, body 45,254 bytes, two parts both covered; five card calls all
-dispatched and scored by Compact FP16 on CUDA in top-score mode (split 1,
-plan 2, coverage 2), no fallback; one Focus batch of 8 pairs, all scored; no
-read failure; the arm check and all three smoke conditions pass.
 
 **Regression from `07d0a51c`, found by that run.** With default verification
 every Answer failed with `scoped_observation_unavailable`.
@@ -16343,10 +10144,6 @@ every Answer failed with `scoped_observation_unavailable`.
 - **Not changed:** broker admission still charges 64 KiB per query; the
   Admin plane's and the `airkctl` admin call's byte caps are not checked.
 
-**Reproducibility.** Three runs of one question on one lifetime had the same
-eight reads, in the same order, with the same sizes. Two runs differed only
-because the CUDA Focus stage had been unloaded while idle and later Answers
-ran without it.
 - **Harness:** before every step that issues Answers, and between sessions,
   the plan verifies each required stage is active and re-enables it,
   recording the reload; the idle-unload time is set longer than a gate
@@ -16374,11 +10171,6 @@ ran without it.
 **Large, one pipeline data point:** on one question with decisions standing,
 Large (reload 19.6 s, Answer 6.6 s) made the same five choices as Compact
 with different scores.
-
-**Roots.** s8 has spent its CUDA lifetime. s10 is closed and takes the
-complete pass; s11 is building. The spent roots were reclaimed (receipt
-`L5C\runs\reclaim-20261123.json`): D: free rose from 832,986,632,192 to
-956,099,747,840 bytes.
 
 **Running at this entry:** the shakedown agent, rebuilding from `24c506db`
 for the complete pass on s10; the parity agent on its branch.
@@ -16415,13 +10207,6 @@ reads.
   files appears in the reply at all; documents and Markdown outrank them.
   On munarium the figure was 14 of 52.
 
-**Verified before the gate.** The gate image `lg-gate-076cc17d` (built from
-`de0dde02` plus the harness at `c3b077f6`): on bookbuilder with a CPU
-lifetime from L32's base, six Answers with no failed record; on munarium
-with a CUDA lifetime on s11, the smoke test and three Answers with
-model-sourced decisions. A cut document hit read over its own lines is
-covered by a unit test only.
-
 **The gate, series `06-gate-lg`.** The preflight passed in full (13 checks).
 The three lifetimes started side by side from their bases
 (`06-gate-lg-C-base`, `06-gate-lg-L-base2`, `06-gate-lg-F-base`) and were
@@ -16441,15 +10226,6 @@ untyped lane refusals; admission accounting at 64 KiB; the Linux start-up
 math option; verification receipts of 15 to 29 KB per reply.
 
 ### 23 November 2026 at 12:04 UTC — the LG gate is finished and documented: neither bar met, Large goes, no stop
-
-**Series `06-gate-lg`, report 04**
-([04-gate-lg.md](../arbiter/answer-evaluation/04-gate-lg.md), generated
-[detail](../arbiter/answer-evaluation/04-gate-lg-detail.md), results file
-`results/04-gate-lg.csv`). Three arms on one RTX A6000, Windows CUDA, image
-`lg-gate-076cc17d` (product `de0dde02`, harness `c3b077f6`): C Focus with
-Compact, L Focus with Large, F Focus only. Per arm 20 replays and 20 judged
-sessions (Haiku agents, two Sonnet judges); 120 valid verdicts, no close
-call, no second session. Lifetimes ready 11:04 UTC, figures built 11:49 UTC.
 
 | | C | L | F |
 | --- | --- | --- | --- |
@@ -16510,20 +10286,11 @@ gate agent implemented and ran).**
 | Check | Command | Result |
 | --- | --- | --- |
 | Harness suite, merged tree | `python -I -B -m unittest discover -s scripts/arbiter-answer-eval` | 231 of 231 passed, 6.9 s |
-| Clippy, service (fixture test changes) | `cargo clippy -p airk-service --all-targets --all-features --locked --offline --timings -- -D warnings`, worktree `loop/l5c` at `c3b077f6`, target `answer-loop\target-cuda`, incremental default | exit 0, 49.4 s |
-| Clippy, retrieval (diagnostic test changes) | `cargo clippy -p airk-retrieval --all-targets --features gpu-cuda,test-support --locked --offline --timings -- -D warnings`, same worktree and target | exit 0, 70.1 s |
 | Repository checks | `scripts/check-repo.ps1`, `git diff --cached --check` | passed for 10,673 public files; no whitespace error |
 
 The Rust files in this commit are test and fixture code only, byte-equal to
 the worktree the gate image was built from. No product crate source changes
 here; the product fixes are the earlier commits named in the report.
-
-**Evidence limits.** One judged session per scenario and arm; one replay per
-first reply; one GPU on Windows; agents on Haiku with at most 12 tool calls;
-top-score decisions, not calibrated ones; no comparison with Parse and
-Search; the precision check (12.7.3) did not run, because FP32 profiles do
-not carry the loop's tasks. Cost: 0.93 US dollars for agents, 24.42 for
-judges.
 
 **Open, with owner.**
 
@@ -16533,14 +10300,6 @@ judges.
 | Earlier open items | Reload of an idle-unloaded stage on demand; the first vectors job of a fresh root; untyped lane refusals; admission accounting at 64 KiB; the Linux start-up math option; verification receipts of 20 to 29 KB | as recorded on 23 November; the Linux option belongs to step LX |
 | Branches not merged | `loop/reproducible-records`, `loop/l2b-wire` (L2c built, L2d designed), `loop/workbench-v3` | primary agent, review and a live check each, after LH |
 | A munarium sealed set | Not authored | before the first L7 change set is fitted |
-
-**Roots and processes.** Spent: C, L, F, C32, s8, s10, s11. Spare: L32
-(CUDA lifetime unused). Still running at this entry: the base build of
-spare root S1 (`build_base.py`, started 09:52 UTC by the gate agent, now
-owned by the primary agent); it needs `index-aliases.json` copied in when
-it closes. The GPU is idle. D: free 863,248,986,112 bytes, 604 GiB above
-the 200 GiB floor. Branch `loop/l5c` is contained in this commit and
-retired.
 
 **Next action:** plan step LH from `R\answer-loop\LH\inventory.md`: remove
 Large with evidence, the name Arbiter, and Focus and Arbiter as separate
@@ -16644,13 +10403,6 @@ UTC). Step LX needs more from its GNU build step on; the recommendation is
 64 GiB each inside the 120 GB C: allowance. LX proceeds only up to that
 step until the user answers.
 
-**Review queue:** one branch left, `loop/l2b-wire` (L2c), under independent
-review by an Opus agent. **Started at this entry:** the LH agent (Opus,
-medium) on branch `loop/lh` in the `L5C` worktree with target
-`target-cuda`; it stops for primary review after its sixth commit and the
-profile re-emission, before any evaluation image is built. The S1 base
-build is still running.
-
 ### 23 November 2026 at 14:46 UTC — Answer jobs (L2c) reviewed: three defects fixed, one intermittent failure under diagnosis; it merges after LH
 
 **`loop/l2b-wire`, independent review** (a fresh Opus agent, not the
@@ -16691,10 +10443,6 @@ branch touches no pinned-identity file.
   so the full job path (evidence at once, continuations) may buy an agent
   little over a single call with a bounded wait. L2d stays in the plan; it
   is built after the L7 baseline is running unless the user narrows it.
-
-**Roots.** Spare root S1's base closed at 13:39 UTC (verified:
-`closed.json` present, aliases copied, no fixture service left). Two unused
-CUDA lifetimes: L32 and S1. D: free 844,230,492,160 bytes at 13:43 UTC.
 
 **Running at this entry:** the LH agent (branch `loop/lh`); the L2c
 reviewer on the four open items. The review queue holds no unreviewed
@@ -16745,32 +10493,11 @@ entries 57–64, signed off, not pushed, not merged):
 | `360178c5` | The one identity, state and wire move: `SelectedModel::{Focus, Arbiter}`, public value `arbiter`, `device-catalog/2`, configuration/4 → /5 with its migration, schema `arbiter_device_contract` 3, review items L-a/L-b/L-c |
 | `ee552125` | Names Focus and Arbiter in Admin (assets rebuilt), MCP help, VS Code help, README and documents; re-emission record |
 
-- **Identities moved** (old → new, each pinned with the old value asserted
-  absent and recorded in its CONTRACT): Core loop semantics `99b87f98…` →
-  `0a7130f7…`; split, plan, coverage, follow-up and batched Focus policies;
-  `runtime.rs` `c9008eef…` → `66b02a58…` (proved by reverse-applying the LH
-  patch in `runtime_row_replay`), `cuda.rs`, `cuda/diagnostic.rs`, the CPU
-  Focus row; the Arbiter FP16 bounded policy. Identity-feeding files changed
-  only in `360178c5` (primary checked per commit).
-- **Re-emitted once from `360178c5`:** Arbiter FP16 loop profile
-  `fd4a1f31…`, manifest `e90b7f75…`; CUDA Focus 1024 unchanged
-  (`ef232291…`). Pairs `pair-C-r4` (both) `6045d57f…` and `pair-A-r4`
-  (Arbiter only) `df1bb1c7…`; the r3 pairs are withdrawn and
-  `gate-inputs.json` must move to r4 before the spec is built.
 - **Migration:** a stored Large selection becomes Context disabled with
   `context_retired: context_large` and a reason; Arbiter is never
   auto-selected; the /4 bytes are retained; evidence reads never migrate.
   Tests: Core `device::migration` 6, service `retained_tests` 4, a store
   test on a real store.
-- **Validation** (target `target-cuda`, logs `answer-loop\L5C\logs`):
-  Clippy `-D warnings` on the ten touched crates, default and all features,
-  and inference `gpu-cuda,test-support`, exit 0; Nextest main selection
-  1,156 run, 1,144 passed, 12 failed (2 fixed and rerun with the pin and
-  migration set, 20 of 20); inference CUDA 8 of 8, retrieval CUDA 20 of 20;
-  MCP help 20 of 20; `combined_reads` Answer 5 of 5; harness unittest 237
-  OK; `contract_types.py arbiter --check` exit 0; Admin 77 of 77, VS Code
-  explorer 16 of 16, UI help 6 of 6; `check-repo.ps1` and
-  `git diff --check` before each of commits 4–6.
 - **Failures not caused by LH** (primary checked the logs):
   `ambiguous_or_corrupt_configuration_status_never_invents_a_legacy_digest_or_writable_config`
   already failed on 22 November (`L5C\logs\f8-nextest-service.log`, before
@@ -16779,17 +10506,6 @@ entries 57–64, signed off, not pushed, not merged):
   fails on a browser DOM deadline. Owners: the base failure goes with the
   entry-40 base failures; the other two are environment refusals of this
   worktree, to be shown passing on the main checkout before merge.
-- **Not verified:** the Linux-only files
-  (`retrieval .../cuda/linux/product.rs`, inference `gnu_cutlass.rs`; step
-  LX); the Linux warm of the new profile; the asset-custody test
-  `actual_large_finalization…` needs a new input once Large has left the
-  catalog (owner: primary).
-
-**Primary review: LH accepted for its acceptance run.** Next action: build
-the image from `ee552125`, move `gate-inputs.json` to the r4 pairs, and run
-the four combinations (neither, Focus only, Arbiter only, both) on a fresh
-CUDA fixture root. LH merges into `feat/arbiter-final` after that run; L2c
-follows, rebased over it.
 
 **Roots and disk.** The S1 base had closed at 13:39 UTC (previous entry);
 nothing of it was running at the restart. D: free 786,180,501,504 bytes at this
@@ -16893,101 +10609,6 @@ older than this change and were left as they are.
 **Admin stress history, 20 iterations:** main `705ab312` 13 of 20; with
 entry 65 (`c4e53359`) 15 of 20; with entry 66, 20 of 20.
 
-**Next action:** LH's acceptance run (image from `loop/lh` `ee552125`,
-`gate-inputs.json` to the r4 pairs, the four switch combinations on a fresh
-CUDA root). LH and L2c are rebased over `15b1b8cd` when they merge. D: free
-777,676,390,400 bytes. Nothing is running.
-
-### 23 November 2026 at 19:55 UTC — LH accepted on Windows CUDA: the four switch combinations on one live service; LH merged into `feat/arbiter-final`
-
-**User's word:** start LH's acceptance run.
-
-**Source.** `loop/lh` merged with `feat/arbiter-final` `fe024f5e` (entries 65
-and 66) as `2f3404ad`; the only conflict, the change log, was resolved to
-entries 55 to 66 in order. On `2f3404ad` (wrapper `L5C\cargo.ps1`, target
-`target-cuda`): Clippy `-D warnings` on store, kernel, mcp and cli, all
-targets, all features, exit 0 (65 s); Nextest `database::recovery_tests` and
-`scoped_device_diagnostics_tests` 8 of 8 (291 s).
-
-**Acceptance run** (one Opus agent at medium effort; receipts
-`answer-loop\L5C\lh-acceptance`, 79 files, all owned by `TYAI\tdotn`;
-primary agent checked `summary.json` per reply):
-
-- **Image:** `lh-accept-7cd59fe1` from `2f3404ad`, clean tree. Service
-  `7cd59fe1…18ecc`, CLI `e64be98a…fa54`.
-- **Lifetime:** one CUDA lifetime on root S1 (`06-gate-lg-C32`, a restart of
-  `06-gate-lg-S1-base`), pair-C-r4, dispatch census 4096, idle unload 0. It
-  was switched only by Configure, closed cleanly and is restartable.
-- **Smoke:** munarium-A1 and bookbuilder-A1 from the frozen set at the
-  default budget (380,000) and default verification, each step:
-
-| Step | Configuration | Problems | Failed records | Focus calls/pairs per reply | Context decisions |
-| --- | --- | --- | --- | --- | --- |
-| N | neither | 0 | 0 | 0 / 0 | deterministic only |
-| F | Focus only (`focus-1024-cuda`) | 0 | 0 | 1 / 4 | deterministic only |
-| C | both (Arbiter `e90b7f75`) | 0 | 0 | 1 / 8 | 5 and 4 `model`/arbiter (CUDA, FP16); munarium also 1 deterministic coverage |
-| A | Arbiter only | 0 | 0 | 0 / 0 | 5 and 5 `model`/arbiter |
-| N2 | neither again (disable **failed**) | 3 per reply | 0 | 0 / 0 | 5 `model`/arbiter: the arm check refused it correctly |
-| N3 | neither again (disable repeated once) | 0 | 0 | 0 / 0 | deterministic only |
-
-  Stage warm: Focus 11.5 s, Arbiter 9.9 s; disable about 1 s each. GPU
-  memory: 1,153 MiB idle, 2,928 with Focus, 7,311 with both, 7,808 with
-  Arbiter only, 1,390 with neither.
-- **What the user sees:** live `airk_help` (topic `arbiter`) names Focus and
-  Arbiter as separate switches, with no Large. Before any switch, `airkctl
-  arbiter status` showed `configuration/5`: both stages disabled, models
-  `focus` and `arbiter`. **After every switch, that read refused with
-  `arbiter_unavailable`** (the fixture switches through the legacy
-  configuration/3 Configure), so configuration/5 with selected values was
-  not observed. Admin was not observed live (its assets are in `airk.exe`,
-  not in the fixture image); source and built assets carry Focus and Arbiter.
-- **Acceptance (plan 12.8 row LH):** each of the four combinations ran the
-  loop on a real service and passed its smoke, with model-sourced decisions
-  where a model was on. **Accepted** by the primary agent, with the open
-  items below.
-
-**Open items** (owners named; none blocks LH's merge):
-1. **Product, release-relevant, a third failure class:** after the
-   Arbiter-only Answers, the configuration emitter's status read was refused
-   `scoped_connection_unavailable` (not retryable, query not submitted;
-   "canonical status refused source publication"), so the first disable
-   failed. One read-only probe later both indexes read, and the agent
-   repeated the disable once, which succeeded. Owner: primary; diagnose like
-   entries 65 and 66 before L7, which switches configurations.
-2. **Product question:** `airkctl arbiter status` refuses
-   (`arbiter_unavailable`) once a legacy Configure has named an
-   evaluation-only CUDA profile. Owner: primary; decide whether that is
-   intended.
-3. **Harness:** `fixture.py` reads `fixture\ready.json` as soon as it exists,
-   while the service is still writing it (`PermissionError` errno 13). This
-   spent root L32 before any combination ran. Owner: primary; fix before the
-   next lifetime.
-4. **Harness gap:** `make_loop_spec.py shakedown --arm` accepts F, C and L,
-   not A or "neither". The agent built those specs through
-   `lh_make_specs.py`. That script and four probes (`lh_*.py`) live only in
-   the ignored `L5C\lh-acceptance`, against the rule that authored code
-   lives in maintained folders. Owner: primary; move the arms into
-   `make_loop_spec.py` (and the probes into `scripts/arbiter-answer-eval`,
-   with README) when the harness is next changed, before L7.
-5. **Roots:** L32 and S1 are spent; **no spare gate root is left.** L7 needs
-   fresh bases.
-
-**Merge.** The LH review's two pre-merge conditions were checked in the main
-checkout on `2f3404ad` (target `target-l2b`):
-- airkctl `agents::config` failed 12 of 50 with the agent shell's
-  `GIT_EDITOR`, `GIT_ASKPASS` and `GIT_TERMINAL_PROMPT` set, and passed **50
-  of 50** without them. This is an environment refusal, not LH: LH changed
-  only `airkctl/src/cli/arbiter.rs`.
-- Admin `serviceSetup.dom` passed **7 of 7**.
-
-`feat/arbiter-final` was fast-forwarded to `2f3404ad`. `gate-inputs.json` now
-names the r4 pairs (copy of the old file:
-`lh-acceptance\gate-inputs.before-r4.json`).
-
-**State.** D: free 770,214,612,992 bytes. Nothing is running; GPU and Cargo owner
-markers released. Next: open item 1, then the L2c merge (rebased over LH),
-fresh bases and L7.
-
 ### 23 November 2026 at 21:30 UTC — Local trust plan, phase A: fences become consistency checks (change-log entry 67); merged into `feat/arbiter-final`
 
 **User's word:** accept the four local-trust recommendations and fix them
@@ -17030,16 +10651,6 @@ pass, each on its expected assertion. Stress group (`combined_reads` Answer
 + `admin_plane`), 20 iterations: **340 of 340** (17:03). `check-repo.ps1`
 and `git diff --check` clean. Primary agent reviewed the production diff
 independently; no findings.
-
-**Left, with reasons (entry 67):** service arbiter `catalog_clock()` checks
-(only a poisoned mutex returns none); untyped Supervisor transients (no unit
-fixture); unknown-outcome transients (typing them retryable contradicts the
-`ConnectionSetupPending` rule, a user-level question); `with_scope_issue`
-(shared by pre-dispatch and in-flight checks). **Not verified:** the
-combined member re-read and pagination restart against a live race (only
-classifier tests); whether LH open item 1 (the status read refused
-`scoped_connection_unavailable`) is closed; Linux and macOS; the LH switch
-sequence on a CUDA lifetime (phase D).
 
 **State.** D: free 728,168,509,440 bytes. Nothing running. Next: phase B,
 credential and grant removal.
@@ -17123,18 +10734,6 @@ catalog tables (`0e0cf233`); keep unknown setup outcomes as refusals
   `scripts/arbiter/evaluation/run_compact_answer.py:421-424` reads its
   receipt the same way; its hash is pinned in each handle, so it changes
   only with the next series.
-- **LH open item 2, `airkctl arbiter status` refusing after a legacy
-  Configure** (read-only Sonnet diagnosis; the two key lines checked by the
-  primary agent): the fixture's `configure --legacy` writes a
-  configuration/3 naming an evaluation-only CUDA profile; `status` converts
-  it against the release catalog (`airk-core/src/arbiter/device.rs:462`,
-  "legacy selected profile unresolved"), and `failure()` reports the
-  catch-all `arbiter_unavailable` (`service_runtime/arbiter.rs:917`). The
-  refusal is kept, since it protects the saved configuration. Users
-  configuring through Admin or `airkctl arbiter configure` store
-  configuration/5 and are not affected (inference from source). **Next:**
-  a typed reason pointing to `status-legacy`, after the grant removal
-  lands.
 - **Phase C map** (read-only Sonnet agent), committed as
   [local-trust-phase-c-map.md](local-trust-phase-c-map.md) (`92ec6ff1`).
   The primary agent chose to drop the saved setup trust option and phases
@@ -17297,11 +10896,6 @@ file `-text`.
 `airk` takes no commands, so a recapture would erase the pre-split
 baseline.
 
-**Not verified:** an install; Admin in Edge or Chrome without a certificate
-step; the migration of this machine's `https` installation and CA removal;
-macOS, Safari, Linux. **Stop for the user's manual check.** After it: fresh
-fixture bases, the live switch-sequence check on a CUDA lifetime, then L7.
-D: free 339,299,659,776 bytes. Nothing running.
 ### 24 November 2026 at 16:10 UTC — LF hash pinned for `minilm-v2-provenance.json` (`d754d8c9`)
 
 **User's word:** "Pin the LF hash". `.gitattributes` checks the file out
@@ -17414,11 +11008,6 @@ Installer Authenticode Valid (`CN=Ioka LLC`); receipt `result=built`,
 prints 1.8.209; both files owned by `TYAI\tdotn`. An orphaned `VCTIP.EXE`
 (Visual Studio telemetry, ours, from the Clippy compiles) was stopped.
 
-**Not verified:** an install or the https→http upgrade of this machine's
-installation; macOS, Linux. **Next:** fresh fixture bases and the live
-switch-sequence check on a CUDA lifetime, then Focus and Arbiter
-qualification (L7). D: free 292,588,412,928 bytes. Nothing running.
-
 ### 24 November 2026 — Reclaim D: space before the Answer completion plan
 
 On the user's direction, removed only the `debug/incremental` subdirectories
@@ -17435,79 +11024,6 @@ files. No compiler or cache consumer was found before each removal.
 | `target-l2b` | 237,725 | 173,162,084,333 | 162,481,205,248 |
 | `target-l2c` | 73,490 | 39,390,586,870 | 39,116,734,464 |
 | `target-l2b-cli` | 288,904 | 168,184,500,931 | 156,636,831,744 |
-
-Native PowerShell `Remove-Item -LiteralPath <audited path> -Recurse -Force`
-removed each cache. All three paths were confirmed absent and their separate
-Cargo timing directories present. Physical free space rose from
-292,587,503,616 to 650,822,275,072 bytes, a gain of 358,234,771,456 bytes
-(333.6 GiB). The checkout target, warm CUDA target, release artifacts,
-model originals and private evaluation inputs were left in place.
-
-The read-only starting-point checks matched the installer, VSIX and packaged
-service/CLI SHA-256 values to the 1.8.209 receipts. Only ledger prose
-differs at the starting HEAD from the package source `16aa576d`. The package
-pair demonstrates the static CPU runtime and embedded MiniLM. A distinct
-CUDA fixture pair is required for the live shakedown. The two source commit
-IDs and all 20 development scenario files authenticated against freeze
-`26338d09a2d7a7a76d59444e2baf279bd43d5b361fdc81ba6cea04a50639190e`.
-The freeze has the bookbuilder sealed files and has no munarium sealed
-entries. The munarium set is due before fitting the first change set. No
-sealed tasks were opened. Next, bind the matching CUDA image and profiles
-and build a fresh two-repository base for the live shakedown.
-
-### 24 November 2026 — Matched Windows CUDA fixture prepared
-
-Built from `cc825245` as the verified `TYAI\tdotn` Windows user and
-default owner. The warm `answer-loop/target-cuda` had one Cargo owner.
-The pinned Rust 1.98.0 and MSVC 14.44.35207 build used the existing offline
-cache, incremental setting `1`, 12 jobs, the approved static CUDA core
-build `fd10bcc2115e681c827162362b90f3133abf5714bd58984921f0b7e38df6b890`,
-and provider manifest
-`9433753580c8a370bbea42119aa67ac81306229bcf6876514213f3e2979083b5`.
-
-- `cargo test -p airk-service -p airk-kernel --lib --all-features --locked --offline --timings --no-run --message-format=json-render-diagnostics`
-  exited 0 in 402.274 s. This built test binaries.
-- `cargo build -p airkctl --bin airkctl --locked --offline --timings`
-  exited 0 in 123.324 s. No compiler remained at handoff and 11,737 written
-  outputs were owner-audited. D: was 650,821,337,088 bytes free at admission
-  and 643,607,674,880 bytes at handoff. The 120 GiB build reservation closed.
-  The exact commands, logs and cache paths are in
-  `answer-loop/L5C/CARGO-OWNER-CUDA.completion-cc825245.at-release.json`.
-
-The staging tool now accepts `-ProviderStage` separately from `-Base`,
-so it reads the provisioned provider under the verified user's AppData and
-writes the new image to D:. Its output directories and files were checked
-before staging and audited afterward. The real staging run verified all
-13 provider file digests and its producer receipt. The matched image
-`artifacts/eval-cuda/answer-eval-gpu-r1/win-shake-r1-0874afaf` has service
-SHA-256 `0874afafcb687274f581ade88a4ca8364ee111f5d6f9d9c4fed2745d0d22d28e`,
-CLI SHA-256 `9d39f57d00acdf081febd7f4f205306f9e7f77603af857df2a4ab90d23615045`,
-and image receipt SHA-256
-`83e3d52c34ccc04202cbfb1a4a77486130ae98e408bc96bacbcc8aeb6f0f9388`.
-The staged CLI reports 1.8.209. This establishes the matched fixture image
-and its provider files. Model placement and switch behavior still need
-live evidence.
-
-The retained Arbiter and Focus pair, roster, compiler, task-policy and
-review receipts were checked. Both profiles and all 16 listed model asset
-files matched their pins. Focus uses the intended static 1,024-token W8
-export with FP32 arithmetic. Arbiter is the FP16 control. Native admission
-still needs to prove those identities on the current pair.
-
-One new two-repository base was admitted under `fixture-win-shake-r1` after
-reserving 35 GiB for it and 4 GiB for the staged image. The original base
-lifetime started at 19:39:13 UTC using `build_base.py`, with the helper's
-7,200-second lifetime bound. Both indexes are present and indexing. The
-Bookbuilder alias matched the retained versioned mapping. The prior
-two-repository bases took over three hours to reach semantic readiness.
-Keep the original deadline and retain the actual closure and any verified
-successor state. The next check is semantic readiness and settlement, then
-publication and leak probes on the restarted CUDA lifetime.
-
-The installed Claude Code executable exists outside the old VS Code
-extension path. Its file version is 2.1.330.0 and its SHA-256 is
-`fa797c1bc7d4a3511da42622bae53a2b7f1276ae328c668f2bfef44635301caa`.
-Pin its actual path in the generated Windows L7 spec before scoring.
 
 ### 24 November 2026 — Answer completion paused for indexing refactor
 
@@ -17536,14 +11052,6 @@ Verified both directories absent. D: free rose from 614,659,080,192 to
 `abandoned-indexes.json` records both closures and marks the discarded
 indexes ineligible for any restart or reuse. The source exports, model
 assets, staged pair, and small receipts were retained.
-
-The Windows CUDA shakedown, L6 and L7 did not run. The local L7 harness
-edits bind its runner and stage switching to the same explicit fixture.
-The focused `test_loop.py` Specs and PlanHook run passed all 13 selected
-tests. Those edits remain outside commit history under the one-commit
-rule for judged series. The next evaluation needs fresh indexes produced
-by the refactored code, semantic readiness and leak checks before the
-live shakedown.
 
 ### 24 November 2026 — Indexing performance plan written; decisions and answers recorded
 
@@ -17577,8 +11085,6 @@ batch; free-space and size-cap checks in place of grants.
 
 - Q1: go straight to the plain store; the session pool is not shipped on
   the old store.
-- Q2: embedding on the graphics card is in this plan (against my
-  recommendation).
 - Q3: semantic units unchanged.
 - Q4: BM25 ranking in the same change (against my recommendation).
 - Q5: extracted text only for binary documents.
@@ -17586,7 +11092,7 @@ batch; free-space and size-cap checks in place of grants.
 - Q7: branch `feat/index-plain-store` from the head of `feat/arbiter-final`,
   with pushes of that branch to `origin` authorized.
 - Q8: the assignment file, `CLAUDE.md`, `AGENTS.md` and this ledger updated.
-- Q9: one FP16 MiniLM file for both routes; the two INT8 files retire.
+- Q9: one MiniLM file with 16-bit weights for CPU indexing.
 - Q10: "Separate setting. 'allow' by default." (against my recommendation).
 
 **Correction.** My first report said parallel inference alone would make
@@ -17596,12 +11102,6 @@ in its section 1.
 
 **AIRK MCP.** Bound. `status` returned `member_deadline_exhausted` for both
 live indexes, so the analysis used local source reading.
-
-**Not done.** No code changed, no build ran and nothing was measured. The
-platforms for Q10 are read as Windows CUDA and Linux CUDA and are not
-confirmed by the user. `AGENTS.md` and `CLAUDE.md` received the same edit
-and stay byte-identical. Next action: step P0.2 of the plan, on the user's
-word.
 
 ### 24 November 2026 — Indexing plan step P0: stage timers and base-pass baseline
 
@@ -17674,184 +11174,6 @@ is switching to Codex.
 
 ### 24 November 2026 — Plain store adopted and semantic smoke passed
 
-The user reauthorized Answer completion after adopting the plain-store refactor. `feat/arbiter-final` fast-forwarded from
-`bc501771` to `2856835730ba47b4401f897b7ea1053978d4f615` and that
-fast-forward reached `origin`. The user requested GPU-first embedding
-and a fresh smoke before the full Bookbuilder and Munarium rebuilds.
-Comparison benchmarks were skipped.
-
-The untouched merged service and CLI compiled. The lexical cold-index
-test passed, but the isolated three-file semantic smoke remained Pending
-with no vectors or semantic hits. The plain-store enrichment and search
-changes restore bounded batch publication and exact scoped retrieval.
-The rebuilt image passed scoped Store/Kernel all-feature Clippy,
-Service/Kernel all-feature test binary compilation and the CLI build.
-The cold-index test selected one and passed it (five filtered). The
-three-file smoke published three vectors, reached Ready, and returned
-three semantic hits with the local U8 MiniLM. This is component evidence
-on Windows and does not establish the GPU route or installed transport.
-
-The checked desktop identity and file owner were `TYAI\tdotn` (Windows
-SID ending `-1002`). The warm target was `answer-loop/target-cuda` under
-`answer-eval-r1`, incremental enabled, with one Cargo owner. Clippy took
-7.912 s, service/test compilation took 228.114 s and CLI build took
-0.384 s. `L5C/CARGO-OWNER-CUDA.semantic-28568357-r2.at-release.json`
-retains the exact argument vectors, environment and timing reports.
-The native source diff digest was
-`f72e26160585bf6f54496593461fc5f357a89a6ea793510c02d40b7e9d5d55c5`.
-The private `arbiter-semantic-28568357-r2-smoke/receipts/outcome.json`
-digest was `568fba82c15e15a9be5d87bb8b2f71287f1d2c72b4ff06e5d97c79f10f1a3bb`.
-D: free space was 500,995,579,904 bytes when the build settled.
-
-Next is the shared-weight MiniLM embedding route and its CUDA/fallback
-smoke. The full indexes have no active writers.
-
-### 24 November 2026 — Shared FP16 MiniLM ran batched CUDA on the Windows A6000
-
-One pinned ONNX model now holds shared FP16 learned weights, a CPU graph
-that explicitly widens them to FP32, and the CUDA batch graph view.
-The active model asset is 45,469,884 bytes with SHA-256
-`f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a`.
-The private, owner-audited export receipt SHA-256 is
-`7422648ca9e7b9d26e2ae6e131c0ad7e0aa4a0c70eeef64519691727db7b340b`.
-Offline checks bound both graph views to the same weights through B32.
-The service setting defaults to allowing embedding GPU use independently
-of Arbiter GPU opt-in. Native status records the completed route and any
-CPU fallback reason. Earlier INT8 embeddings keep their old identity.
-
-R3`s strict CUDA probe refused session initialization after 46 integer or
-boolean shape and index nodes were assigned to CPU. Its complete native
-receipt is `minilm-windows-native-probe-r3/placement.json` (SHA-256
-`ebcdabb151fcb35549bb2f6455f16b2b6ee4a76e2d217a511c6eea0cae091c9b`).
-The reviewed MiniLM policy now binds those exact 46 named nodes and all
-210 CUDA nodes. All encoder arithmetic resides on CUDA. The R4 probe ran
-2 and 32 rows in one native forward each, returned finite normalized
-384-dimensional vectors and synchronized and released the session.
-The assignment digest is
-`3761c7dc65d393a8ac2593b87578fe2bb7a2d714318aad902de2577ec4878801`.
-The R4 receipt at `minilm-windows-native-probe-r4/placement.json` has
-SHA-256 `4a08e3d8bc956fadfe858ea4e4017adfa53fe60d862fa853971a23e902aa1f37`.
-The R4 test ran 5.30 s with one selected and 255 filtered, unpoisoned.
-The largest coordinate difference against the same-weights CPU recipe
-was 0.00017712. This is functional smoke evidence. The declared VRAM
-reservations are bounds for this private probe and the receipt`s free-space
-samples are point observations.
-
-One verified desktop-human Cargo owner reused `answer-loop/target-cuda`,
-incremental enabled. R4 Clippy took 26.637 s and Retrieval and Inference
-test image compilation took 38.847 s. Exact arguments and source hashes
-are in `L5C/CARGO-OWNER-CUDA.embedding-fp16-6210412f-r4.at-release.json`;
-492,615,913,472 D: bytes remained free at settlement. The focused
-placement and metadata selection passed 3 (one opt-in test ignored,
-390 filtered). Native schema emission selected one and passed (33
-filtered). The UI checks passed nine rendered cases, ten generator
-cases, both type checks and the Admin bundle drift check. Eleven Python
-offline provisioning and distribution cases passed in audited scratch.
-
-Next, build the matched Windows service and CLI with the exact scoped
-development admission from this observation. Index a private three-file
-fixture with default GPU policy and again with CPU forced, observe the
-served routes, and settle the service before launching the full Bookbuilder
-and Munarium indexes. The authenticated scientific CUDA closure supports
-this development fixture. Product and cross-platform CUDA qualification
-remain separate. Full index writers were idle at this checkpoint.
-
-### 24 November 2026 — Live GPU-default index smoke passed and full rebuild restarted
-
-The first live fixture refused startup after comparing the legacy omitted
-embedding preference to the effective value in the native service observation.
-The fixture now applies that default to the expected value and still refuses
-an explicitly disabled request answered as enabled. The affected native
-resource selection passed two tests (465 filtered).
-
-The corrected matched Windows service image SHA-256 was
-`e818a1f2d60bbcd2646425276993497ad1a5c7241ac812c3a20300c65e5758e2`.
-It reused the unchanged matched CLI
-`8f237f848d5a3fa44649e63dd052ecbc6a444e8069073368b23a6457b9d5dcdf`.
-The source was `b219cb7f` plus the fixture-only source diff
-`2c8addeb93ae8b4c880fcd846dbd24d0df4c3629e968a7482c314f17c0f61345`.
-The one verified Windows Cargo owner used the same warm CUDA target,
-incremental enabled. The main matched compile took 298.754 s and CLI
-109.580 s. Recompiling the corrected fixture took 105.680 s.
-The exact command lines, option pins and timings are in the
-`L5C/CARGO-OWNER-CUDA.embedding-fp16-6210412f-live-r1.at-release.json`
-and `-live-r2.at-release.json` receipts.
-
-Through the native service, one three-file synthetic index reached Ready
-with three vectors, three vector hits and an observed CUDA batch under
-the default embedding policy. After setting only embedding GPU use to
-false, a separate three-file index reached Ready, published three vectors
-and served three vector hits with CPU and fallback `disabled`. The
-service shut down, returned the same lease and left no Job members.
-The owner-audited `minilm-live-smoke-r2/receipts/outcome.json` digest was
-`c5e45176c30ed1e638e28a61a6e41148671ec0163e2b1e7abd49dec1cd57144c`;
-native `closed.json` was
-`9bb86f20a9a541a0a4e8c58740b35ac87fafd51c2a2a20cda1f54ede10c3b9ba`.
-The first fixture`s disposable weight copies were verified against
-their authenticated retained originals and reclaimed 24,090,091,520 D:
-bytes. No model comparisons or full-index performance benchmarks ran.
-
-The fresh full lifetime started under `fixture-win-minilm-cuda-base-r1`
-on the same exact staged pair after the smoke settled. It uses the pinned
-Bookbuilder and Munarium commits and no AIRK collection. D: admission saw
-462,645,465,088 free bytes with a 40 GiB reservation and 200 GiB floor.
-The launch reserved a 21,000-second native window, beyond the earlier
-two-hour default. The private admission receipt
-`fixture-win-minilm-cuda-base-r1.admission.json` (SHA-256
-`c2c78e840a977b23a543219d046b22b1ed8615c6e1b26434d51102da441fd0b0`)
-records exact commands and outputs. Semantic readiness and the full leak
-check remain pending on the new lifetime.
-
-### 24 November 2026 — Windows CUDA evaluation base rebuilt and closed
-
-Both fresh indexes reached Ready and served hybrid evidence from the
-same publication tokens returned by status. The native service reported
-a completed CUDA embedding during this build. No AIRK index was present.
-Repository originals stayed read-only. The fixture`s natural automatic
-integrity verification completed before shutdown and returned the lease.
-The base closed with no restart blockers. All 14,371 retained base files
-were audited under the verified desktop owner.
-
-| Repository and code pin | Lexical job | Semantic interval | Completed vector jobs | Published vectors | Settled index bytes |
-|---|---:|---:|---:|---:|---:|
-| Bookbuilder-v2 `238b22a7` | 114.924 s | 1,259.465 s | 32 | 156,255 | 780,224,441 |
-| Munarium `9948345d` | 16.482 s | 628.913 s | 5 | 40,536 | 186,877,869 |
-
-The lexical passes ran sequentially with a 0.657 s gap. Semantic intervals
-run from the first native vector job start to the last native vector job
-success. They overlapped. Munarium finished at 20:47:11.262 Denver time.
-The launcher observed that Ready state after finishing its Bookbuilder
-poll. Bookbuilder`s last vectors job succeeded at 20:57:25.046 and the
-paired Ready marker appeared at 20:57:29.540. The first lexical job to
-paired Ready took about 23 min. The service closed at 21:06:36.708 after
-the bounded background verification turns.
-
-The earlier same-install run `fixture-win-shake-r1` recorded old lexical
-jobs of 1,529.254 s and 310.887 s on the same respective source pins. Its
-vector work was stopped. Completed historical Windows CPU references
-`fixture-06-gate-lg-{C,C32,F,L32,S1}` took about 3 h 27 min to 3 h 42 min
-from lexical start to paired Ready. This build took about one tenth of
-that wall time. Existing records are being compared across the old CPU
-pipeline and new store/CUDA pipeline under different concurrent load.
-No additional comparison benchmark was run.
-
-Native close digest:
-`da94b2931ecf32f313a99b4b6d9ccf726b6029ee330c678a558bf0074dd563e1`.
-The owner-audited `fixture-win-minilm-cuda-base-r1.settled-indexes.json`
-digest is `bef373f11379c0dfe348b85e809e6f371f522323d97cd2fa861b12f4ba988268`.
-It records both publication tokens, ready outcomes and exact disk counts.
-D: free space at observation was 435,753,693,184 bytes.
-
-The indexing merge changes the native protected-MHA Arbiter math policy
-fingerprint because the existing recipe hashes the changed `onnx.rs`.
-The old Arbiter profile is ineligible on this source. A scoped native
-diagnostic compiled from `b940c33d` (152.595 s, same incremental CUDA
-target) and produced a CPU-only first-pass profile binding
-`3b7cea0e5b4c73294fb6ba26cfc43b06459359be5dcbf62bd392ab12ddbba789`.
-Finish the native graph and strict scorer check, then pair it with the
-unchanged Focus profile. The same-install shakedown and full leak check
-remain ahead. Neither requires rebuilding these bases.
-
 ### 24 November 2026 — Prepared return to the Windows completion plan
 
 The user directed us to commit, push and prepare to return to the
@@ -17871,165 +11193,11 @@ The diagnostics retain separate sampled and instantaneous device
 memory fields. This is scoped native component evidence. The live
 four-switch service receipt remains pending.
 
-The new `pair/pair.json` in the same re-emission root has SHA-256
-`c34d8c6ecb7fa405d89617b377d0325a730dc6597cd901cd08323b586630ece5`.
-Its rows are `focus-1024-cuda` and `context-compact-fp16-cuda`.
-The existing Compact asset inventory matched byte-for-byte and the
-pair emitter reauthenticated all declared files. The original Focus
-profile and its native parity receipt were reused.
-
-Use the checked desktop shell for the next start. Supply the dispatch
-census computed from the planned lifetime before launching. The base
-accepts one CUDA evaluation lifetime, so retain it for the Windows
-phases that share that scope. Before judging, verify the same publication
-tokens remain Ready and run the full leak check.
-
-```powershell
-$campaign = Join-Path 'D:\code\Github\airk' 'artifacts/v190/final-plan/exec-20261116T052942Z'
-$run = Join-Path $campaign 'answer-eval-r1'
-$fixture = Join-Path $run 'fixture-win-minilm-cuda-base-r1'
-$image = 'D:\code\Github\airk\artifacts\eval-cuda\answer-eval-gpu-r1\minilm-live-r2-e818a1f2'
-$inputs = Join-Path $campaign 'cal100-focus1024-launch-r1/inputs.json'
-$pair = Join-Path $run 'answer-loop/L5C/reemit-b940c33d-minilm-index/pair/pair.json'
-$arguments = @(
-    '-I', '-B', 'scripts/arbiter-answer-eval/gpu_fixture.py',
-    '--fixtures', $fixture, 'start', '--image', $image,
-    '--lifetime', 'win-minilm-cuda-shakedown', '--model', 'pair', '--pair', $pair,
-    '--pair-sha256', 'c34d8c6ecb7fa405d89617b377d0325a730dc6597cd901cd08323b586630ece5',
-    '--inputs', $inputs, '--inputs-sha256', '8fbde10f3fc8a42d1d05ec0f362a1e0527840ad49fa6686224f1feee4b08373d',
-    '--repositories', 'bookbuilder-v2,munarium', '--seconds', '21000',
-    '--dispatch-census', $census, '--restart-from', 'win-minilm-cuda-base'
-)
-& python @arguments
-```
-
 Generate fresh specs against that handle. Exercise neither, Focus only,
 both, and Arbiter only with explicit disable and re-enable transitions.
 Capture canonical and legacy status with the requested model-sourced
 provenance and deadline case. Keep the local completion-plan draft and
 separate pending L7 harness changes in the working tree.
-
-After the successful smoke settled, its three duplicate weight files
-were authenticated against their retained originals and removed.
-The cleanup reclaimed 24,090,091,520 bytes, leaving D: with
-459,842,703,360 free bytes. The private disposal receipt SHA-256 is
-`d32d9168068a5731e0dd7f55b798923e2b252498422ba165d90b40951a5ca2e9`.
-The closed evaluation base and its staged CUDA runtime remain available.
-
-### 24 November 2026 — Windows CUDA switches and leak check
-
-On the checked Windows desktop, the A6000 service reopened the existing
-Bookbuilder-v2 and Munarium installation from `win-minilm-cuda-base`.
-The image was `minilm-live-r2-e818a1f2` and the pair was
-`c34d8c6ecb7fa405d89617b377d0325a730dc6597cd901cd08323b586630ece5`.
-The private fixture uses the recorded Bookbuilder logical alias.
-`win-minilm-cuda-shakedown` started with a 65,536-event dispatch census
-and a 21,000-second lifetime. Owner and default owner both matched the
-interactive `TYAI\tdotn` SID ending in `1002`. The 40 GiB fixture
-reservation and 120 GiB warm Cargo reservation fit above the 200 GiB
-D: free-space floor.
-
-All eight ordinary /3 Answers passed the native search and arm checks
-on the two pinned development scenarios.
-
-| Switches | Bookbuilder elapsed | Munarium elapsed |
-| --- | ---: | ---: |
-| Neither | 7.850 s | 1.099 s |
-| Focus | 6.684 s | 1.882 s |
-| Focus and Arbiter | 10.024 s | 3.719 s |
-| Arbiter | 7.111 s | 2.318 s |
-| Focus and Arbiter, warm after re-enable | 10.916 s | 3.700 s |
-
-Legacy status recorded the selected CUDA profiles. Device status read
-before any switch and reported the typed private-profile migration
-refusal during legacy configuration. The canonical index-specific
-status read succeeded before release, after release, and after
-re-enable. Both index publication tokens stayed unchanged and Ready.
-The complete leak check passed 20 Bookbuilder probes and 10 Munarium
-probes with complete listings, unchanged tokens, and zero forbidden
-indexes or findings.
-
-Cold requests to enable Focus and Arbiter settled in 4.293 s and
-7.814 s. Arbiter re-enable settled in 9.580 s. The Answer issued while
-the re-enabled Arbiter was still warming returned seven records in
-2.802 s and disclosed its missing model advice. The device-wide
-A6000 memory sample peaked at 5,737 MiB during this overlap, with
-90 samples at 200 ms. Native work observations include 169
-Focus returns and 29 Arbiter returns. Inference p50/p95 were
-109.87/289.00 ms for Focus and 96.14/421.31 ms for Arbiter. The
-private consolidated live evidence under `L5C/win-minilm-cuda-shakedown-r1`
-has SHA-256
-`a88cf0215125f08a35b33bc2d38b05158f9b2a50d6202e5e6e00535704cdb513`.
-
-The explicit 1,800 ms development probe on Munarium returned a deadline
-partial in 1.709 s with seven gathered records. Bookbuilder at the same
-budget returned a ticket and then an unknown or expired continuation.
-The focused replay retained its initial ticket at 1,786 ms, advertised
-2,186 ms as the retry delay, and reproduced the refusal on attachment.
-The saved observations do not establish why that job disappeared. The
-user directed us to measure the original behavior and use larger
-deadlines and budgets where needed. The next same-scenario Bookbuilder
-run uses the measured warm time to set a 30-second work budget.
-
-Windows all-feature workspace Clippy passed in 74.156 s on `aa40b64b`
-with the pinned offline CUDA environment and warm `target-cuda`. Its
-owner receipt is `L5C/CARGO-OWNER-CUDA.windows-l6-clippy-r1.at-release.json`
-and the Cargo timing report is
-`cargo-timing-20261125T044308624Z-c40827fc20672f35.html`.
-The full Windows Nextest command is running with the `ci` profile
-and its default filter disabled. Both model stages were disabled
-and verified idle before that sweep. The live fixture lease remains
-available for its next measured probe. Natural fixture closure,
-doctests, client transport preflight, and Windows L7 are still open.
-
-The 20-scenario, five-arm Windows L7 spec is frozen at
-`f12d0e45ebb3930b82aa985ebf45b7236af006fdc6ab040b19184bb5f64a10cf`.
-The prompt freeze is
-`a4a10a66a08bfef0b443a01d8eda8d2431b186419f9a62dd2230a2f5b07df25d`.
-The live tools catalog captured 60 schemas. The first-pass plan is
-split by arm for census and time admission. The eligible second jobs
-are to be frozen after grading. No judged session has begun. The
-pending harness changes belong with the judged baseline.
-
-#### Expanded work budget and settled shakedown
-
-The continued probe used the same questions, indexes, profiles and
-other work limits. At 30 seconds, Bookbuilder returned seven records
-in 9.868 s and Munarium returned seven in 2.234 s. Both disclosed
-model-share degradation and made zero Arbiter calls. At 120 seconds,
-both retained Focus and five Arbiter calls with no arm-check problems.
-Bookbuilder returned nine records in 12.378 s and Munarium returned
-twelve in 4.296 s. The 120-second receipt SHA-256 is
-`6a3d09b7bc92d957f7cce699e51a70a06a8fbaf4a4ecbf963db0a45ee379ea8a`.
-The 1.8-second Bookbuilder continuation failure remains a measured
-tight-deadline case. The scheduled L7 default work budget is 300 seconds.
-
-The fixture stopped naturally with its native lease reacquired and no
-remaining owned Job members. Native close receipt SHA-256 is
-`56901177dc9354c5963ba12a4b257f2749f8c85e52a7c04076ccc5b11eb2268a`.
-Outer owner receipt SHA-256 is
-`aa698bfd97a6312251aec34850d19349a01bf2590d670bfe4018e1ccc577ac88`.
-Generate the judged baseline against the next verified live handle.
-
-The first Windows L6 sweep on unchanged inputs ran 5,642 tests across
-89 binaries. It passed 5,214, failed 428, and skipped 225. Nextest took
-699.626 s for tests and 1,978.955 s for compilation plus tests, with
-exit 100. The shared owner audited 42,499 outputs and settled. D: had
-403,456,233,472 free bytes at that checkpoint.
-
-The same executable's bundled inventory command reproduced the
-stale two-INT8-profile check against the single FP16 bundle. In a
-separate failure, a 4 GiB test grant could not fit the measured
-startup inference reservation and three readers. Plain Verify reached
-the file walk but required retired projections for completion.
-Two unchanged binaries passed their exact original selectors with
-the short checked native fixture base. Fix the reproduced faults,
-rerun focused cases, then reassess the remaining L6 groups.
-
-D: recovered 47,696,621,568 bytes of measured free space from the three
-obsolete indexing incremental caches. Free space rose to 451,152,453,632
-bytes. The retained binary, model, index and report inputs stayed intact.
-Private cleanup receipt SHA-256 is dc48b4e5cb1e6eb713b09706071c3a9366e805127f2fc76225a418176f057d98.
 
 ### 24 November 2026 — First Windows L6 repairs verified
 
@@ -18125,16 +11293,6 @@ The workspace doctest command exited zero and selected zero tests.
 The receipt runner returned its no-selection disposition, so this
 provides no executed doctest coverage.
 
-Both actual Answer pipe and HTTPS transport selectors passed.
-The plain writer, ordinary native Verify restart and drain, FP16
-bundle, and corrected supervisor split selectors passed. In five
-separate installed split journeys the terminal disposition passed,
-then the shared checkpoint reader sent plain `index.sqlite3` to
-the legacy revision reader. Fix that dispatch under the existing
-locks and rerun those five scenarios. Two other positive worker
-fixtures still requested 4 GiB and could not admit their required
-two workers. The selected fixture corrections use 10 GiB.
-
 The raw remaining-failure inventory is retained with the sweep.
 It includes 150 explicit D6 predecessor-format refusals, 10 earlier
 history baseline refusals, 5 split checkpoint failures, 2 worker
@@ -18178,525 +11336,7 @@ telemetry and the flat-vector contribution to the D8 size cap need
 separate owner work. For this controlled evaluation the primary
 owner continues to monitor actual physical free space.
 
-The exact focused receipts are under `L5C/windows-l6-checkpoint-r5`.
-The owner audited 3,921 outputs and settled with 423,165,865,984
-free bytes on D:. Build the reviewed CUDA test image, provision a
-fresh lifetime from the pinned source inputs, and verify its live
-catalog and leak checks. Also run the matching normal Windows
-service-client preflight before scoring. The baseline and three
-judged iterations retain their one-commit-per-series requirement.
-
-### 25 November 2026 — Windows L7 replaced after control and CUDA custody findings
-
-Attempt R1 used the exact CUDA service at `7eba5dc1`. Bookbuilder
-published 156,255 vectors across 8,116 files and Munarium published
-40,536 across 1,023. Both served hybrid at the initial check, the 60-tool
-catalog was captured, all 30 leak probes passed, and the two native
-both-model probes completed in 13.449 and 4.621 seconds. The subsequent
-40 agent sessions completed. The evaluation stopped before judging
-when the controls were found to inherit the enabled Focus stage. Ten Munarium Parse
-canonical calls also refused connection before submission. Fresh
-queries reproduced the refusal for both Munarium Search and Parse
-while both Bookbuilder queries worked. The worker snapshot bore SHA-256
-`f76a6569d222c03dee049fa43e162b72c9c47eb48ce1bd23614327d777d40125`.
-The exact cause of the brokerage refusal was not established.
-
-The final Focus dispatch was admitted with 119.285 seconds left.
-The recorder retained 39 admissions, 38 synchronous returns and 38
-settlements, then failed on the missing work observation. Its close
-receipt is `6b12846f99cff55bea8a23e3052cb951094cdfd5ca502fedd378700bb78d2b7a`.
-Source review established that MiniLM and Focus share the adapter
-claim ledger. The per-score delivery check was using the adapter-wide
-zero-claim predicate. A healthy concurrent MiniLM claim can therefore
-trigger the same fail-closed path as an unverified Focus settlement.
-The failed receipt cannot distinguish the pending-claim race from
-device poison. The original request budgets were unchanged. The
-owned process exited after guarded shutdown and forced Job cleanup.
-The terminal receipt `fd756e7da11fe58bf6516dbb148e323b56b41a092649815d5e12df22d816f055`
-shows zero surviving processes. Retain the incomplete custody evidence
-and both index trees. R1 supplied no baseline grades.
-
-The correction checks exact synchronous reservation removal and current
-device health for per-score delivery. A missing reservation or a
-poisoned owner still preserves custody. Device-wide zero claims are
-still required for teardown and fault reporting. The operator guide
-documents eligible ordinary Search reranking with Focus and the
-availability requirement on enrolled indexes. Search selection and
-ranking policy are unchanged.
-
-Verified Windows identity and default output owner were `TYAI\tdotn`,
-SID ending `-1002`. Scoped all-feature Clippy passed in 59.844 seconds.
-Nextest CI passed all five selected CUDA claim and inference settlement
-regressions, with 646 skipped, in a 93.303-second command. The paired
-private service and CLI built in 49.465 and 11.004 seconds. Cargo used
-the warm `answer-loop/target-cuda`, incremental `1`, with one owner.
-The owner, exact commands, source diff, input encoding, timings and
-3,811 checked outputs are retained at
-`L5C/CARGO-OWNER-CUDA.windows-l7-settlement-r2.at-release.json`,
-SHA-256 `859ea92ca967bdaf37507883cc1d663bdb7feb7a9090fbd4897d80fc00345b82`.
-D: had 413,682,135,040 free bytes after this batch. A fresh exact
-Windows CUDA fixture and real cross-scope smoke will exercise this
-correction before judging. The development controls will run with
-Focus and Arbiter off. MiniLM retrieval stays enabled.
-
-#### Normal Windows matched-client preflight
-
-The normal Windows pair built from `7eba5dc1` retained its original
-install-manifest SHA-256
-`fdc99008ae9946c339dc529c7efb718b5f9270e2105c47756a9f99e41c368053`.
-The verifier now uses the current named-index setup receipt, compares
-the complete token-free HTTPS endpoint entries, restores the exact
-plain scope metadata after its failure probe, and checks the embedded
-FP16 smoke against the static CPU engine contract. The opt-in tested
-Windows scratch path creates only within a verified private same-human
-base with appropriate inherited grants and audits the outputs before
-cleanup. Earlier attempts and the diagnostics they produced are
-retained. No existing ACL or owner was changed.
-
-The R6 script suite passed 76 tests. The live run with
-`scripts/check-service-clients.py --files 16 --model --answer-validator
-<prebuilt combined_reads test binary> --preserve-pair-metadata`
-passed in 235.586 seconds on two 16-file projects. It compared three
-normalized full Answer /3 transport envelopes, checked 20 native
-tools and 30 MCP tools, exercised first-status client lifecycles and
-a matched `airkctl session`, and observed real vector queries using
-`minilm-l6-v2-fp16-v1` on `onnxruntime-cpu/1.30.0`. It recovered the
-interrupted job under the same identity, observed automatic orphan
-recovery, matched the typed scope failure in the service log,
-restored metadata and source bytes, and observed managed shutdown.
-
-The exact guarded command and reservation are in
-`L5C/windows-client-pair-r1/service-clients-admission-r6.json`. The
-successful output `service-clients-r6.json` has SHA-256
-`97ccb17dc94308fecafa3c597bc158c571e7ecfdcb7472e1d8b3804fc2b50017`.
-D: had 409,862,746,112 free bytes after the run. The normal CPU pair
-establishes the stated client and transport checks. The private
-replacement CUDA image has its own live scope, leak, and model
-qualification; the results do not establish cross-platform,
-Workbench or release qualification.
-
-#### Windows L7 controls and Arbiter profile binding
-
-The R2 fixture published both repositories and passed all 30 fresh
-leak probes. Four overlapping ordinary hybrid Search requests
-returned Focus reranking receipts with Arbiter off. Each receipt
-covered four scored hits. Bookbuilder requests took 3.431 and
-3.589 seconds, and Munarium requests took 1.739 and 1.829 seconds.
-This directly exercises ordinary Search on the signed CUDA settlement
-correction and the original Focus profile.
-
-The previous Arbiter profile was refused at warm admission. Its
-protected FP16 math policy includes the exact source bytes of
-`cuda.rs` and `runtime.rs`, which changed with score settlement.
-The refusal is scoped to the immutable profile binding. The original
-model graph, weights, task policies and calibration remain the inputs.
-
-The same R2 fixture then completed 40 Search and Parse control
-sessions with both optional stages disabled. All 40 canonical
-digests succeeded. The optional model dispatch count stayed at
-16 throughout the controls, and both publications remained stable.
-All 80 independent Sonnet judgments were valid. Thirty-eight
-control grade pairs agreed and two took the lower adjacent grade.
-None required primary adjudication. Keep these candidate control
-receipts private until the fresh fixture matches canonical evidence.
-The R2 process then closed normally with zero surviving processes
-and no forced termination. Its owner receipt SHA-256 is
-`6d99e279bb37918dde1f5ea9591ed4c99d62f1657ac522e6c960d3d738b77001`.
-The native observer recorded all 80 events without drops or writer
-failures, SHA-256
-`d02fe571e79b0047a954110042edf21c425f8c9157bf54d2335b9f908faa9b4f`.
-
-The current native diagnostic rebuilt under the same checked Windows
-Cargo target with one owner and audited 669 outputs. The existing
-profile emitter completed graph review, two metadata emissions and
-strict CUDA confirmation. It measured ten warm samples each at 32,
-1,024 and 8,192 tokens. The respective warm medians were 0.049118,
-0.198726 and 1.705150 seconds. Each strict score vector exactly
-matched the former retained receipt for the same input digest.
-The new strict receipt SHA-256 is
-`b6a983ba1cb8d9a17deadab363c298e6791c99fc043db2b758f0c8a03acca97b`.
-The Arbiter manifest is
-`5ef84f36bca423002f6e543e502904d6f4b5a72b172a4b1b8d610c539470b987`.
-Reauthenticated Focus and Arbiter assets formed immutable pair
-`e4e7b548d8cf830b763cf3965e9803b4e9b426b96806c869297637061169e269`.
-
-The existing roots are ineligible for catalog restart with the
-re-emitted profile. An authenticated replacement R3 fixture started
-with the same corrected service image and pinned source revisions.
-It retains fresh source copies and publications in its own root.
-The new baseline spec has SHA-256
-`26a20f71f782ed9390f23ac229fceec0d9891684fd21084cf1409dfd21e445ad`
-with the unchanged approved prompt freeze
-`2ec1a20cecec49f42b33f6e04abcdb0c17d9f569bb08005b6398261392087385`.
-Before admitting R3 scoring, require both semantic publications,
-fresh leak probes and native stage placement. R3 runs all five paths
-on the same fresh publication. The candidate reuse spec is retained.
-Its span digest cannot establish full Parse equivalence because plans
-and requests for missing input can have no extracted spans. R2 has
-no model-arm grades or full baseline finding.
-
-R3's native Ready file was complete at 08:28:35 UTC, but the
-Windows directory-change waiter remained asleep. The original
-receipt independently matched the launched image, process, input
-digest and physical control directory. One checked metadata event
-in the private lifetime directory woke the waiter at 08:37:28 UTC.
-It then adopted the original receipt and began indexing. No native
-readiness file or indexed publication was modified by the wake.
-
-R3 produced both semantic publications and a native catalog of 60
-tool schemas. Its live leak check passed all 30 probes, SHA-256
-`d6277a587ba3ee750274ba3bec96a2e8d3c0ccc77865ab926bd93f20d8481fce`.
-Four fresh hybrid Search calls again recorded Focus reranking with
-Arbiter off. With both models active, Bookbuilder's end-to-end smoke
-took 9.007 seconds and Munarium's took 3.564 seconds. Four concurrent
-Answer calls succeeded in 13.335 seconds. The 74 in-window native
-dispatches each had score return and job settlement. Publication
-tokens remained unchanged. The native settlement receipt SHA-256 is
-`d528cbe1a026bad8034eabda0d476a48917f5ed688f47742397d463968aab65f`.
-The four-way receipt is
-`70c745b3f3d096a8ea586ed60c6a70711ae3fc78f7067bfe62696f9e178cb8e9`.
-D: had 406,114,742,272 free bytes after the smoke. The 20-scenario
-model-free controls began next under the final spec. The diagnostic
-smoke provides native proof and does not contribute judged scores.
-
-#### Windows L7 R3 first-sample execution
-
-The five first-sample cohorts finished all 100 sessions. The 40
-model-free controls took 368.9 seconds with the native optional-model
-dispatch census unchanged. The Focus-only, combined and Arbiter-only
-session subprocesses took 345.9, 322.7 and 340.3 seconds. Each model
-cohort produced 20 canonical evidence receipts with the expected arm
-and no model placement flags, including the combined case below.
-
-One separate combined replay returned empty output. The original
-failed output remains in custody. The matching measured session had
-already received a full Answer on its canonical first call. Its
-original same-scope, same-budget, checked-arm result supplied the
-canonical evidence projection for this case. No measured session was
-re-run or overwritten. The recovery receipt SHA-256 is
-`d1a957a656069cff1f4d954e7a829cb716a4b3b76316e14257af00ea02b40114`.
-
-The combined outer audit exited 1 after the successful session step
-because global Claude configuration metadata changed. The file was
-human-owned. The write at 09:23:10.503 UTC fell during native warm-up,
-before the session driver was started at 09:23:17 UTC. Its writer
-remains unobserved. The ownership and policy checks independently
-passed for all 26 changed entries under the approved Claude config
-root. The subsequent Arbiter-only run passed the original guard and
-had matching global file timestamps and lengths at entry and at
-child exit. D: had 406,009,339,904 free bytes after the run.
-
-Direct model-free Search depth covered 30 of 113 essential notes in
-the returned excerpts, with final digest
-`5783c34e9af399b6f6fb90c343d8312acee460a4f11230cf22cd48a41c604ca8`.
-It is a diagnostic at the observed Search limits. Internal Answer
-candidate ranks require additional evidence. The first grading stage
-began at 09:42:19.964 UTC. Freeze eligible second samples from the
-first strict grade before scheduling them.
-
-
-The full judge step completed in 578.9 seconds with 200 valid Sonnet
-verdicts. All 100 grades agreed and no unresolved adjudication remained.
-The approved second-sample roster was empty, SHA-256
-`4c77cd2af0832460f9ab2d834bd5e7d878ad591f58fec7ec00181523cfd86154`.
-The scoped `run_pass.py --stage grade` final reconciliation completed
-in 2.276 seconds using the existing verdicts. The final summary SHA-256
-is `7ffcffb2ea284f159573172690cd2e4c1e46d55567ed52b46909f55743618e3b`.
-All configurations had zero correct finishes. Answer recorded zero
-substantial wins on 20 scenarios with a theoretical opportunity to win.
-The first-sample native window retained 971 successful score returns
-and matching settlements. Scored replies disclosed zero deadline
-partials. The first change set proceeds from the published baseline with
-actual Answer-query depth, follow-up and coverage-stop diagnostics.
-Current validated outcomes and private receipt identities are in the
-[baseline report](../arbiter/answer-evaluation/05-loop-baseline.md).
-
-Baseline harness validation included 144 harness/loop regressions
-with 1,086 audited synthetic outputs, three result comparison tests and
-three baseline report tests. The sample-join correction is in the
-reporting-only summary. The measured freeze remained unchanged. The
-repository check passed over 10,713 eligible files. Both publications
-settled in all eight guard observations per repository. The complete
-first judging launcher passed both ownership audits and had unchanged
-global config metadata and native dispatch census. D: retained
-405,990,252,544 free bytes at grading postflight.
-
-#### Windows L7 change set 1 — initial evidence and structural coverage
-
-Baseline `ed039529` is signed and verified on `origin/feat/arbiter-final`.
-CS1 retains the same prompts, judge rubric and schema, model and effort
-choices, turn cap, scenario freeze and Rust-emitted default Answer
-budget. Its new freeze SHA-256 is
-`530aba75274263b351ca67cbb6b8ef831a99929ba1732ad61ace5424c2923ef2`.
-Only the frozen report helper changed. It joins samples by full result
-key, so a second trial cannot overwrite the first trial's figures.
-
-With both optional stages off, the retained-argument depth pilot
-completed 29 requests in 29.609 seconds, SHA-256
-`9d19833599c918daa138a420cf1d3b94add24d7b3caa9591412ec47a69cdbdab`.
-The other 18 scenarios took 224 requests in 200.937 seconds, SHA-256
-`107b81486fdf3bbcf198c3743646252926e04ac8d14aa8b63b3de67c880434b5`.
-These roots observed the exact baseline publications. No optional
-model dispatched. There were 78 retained first-round combined-arm
-Search records across the 20 scenarios.
-
-Nine Bookbuilder and 14 Munarium essential notes missing from first
-Answer replies appeared under the wider public Search limits. All
-first covering ranks exceeded the original limit of their exact
-queries. Nine missed notes appeared within the top 32 of part-level
-queries, three on Bookbuilder and six on Munarium. Another four
-appeared within the top 32 only for a sub-need query. Seventy-one
-misses had no covering span in the observed widened results, including
-35 for which a hit reached the same path. Query roles, limits and
-receipt hashes are retained privately. These are ranks from bounded
-public Search on retained arguments, with no measurement of the
-internal pre-fusion pool. Matched bounds exposed no extra missing
-essential spans in this test.
-
-The covered-stop analysis found model-approved callers and contract
-needs whose cited records contained Search hits alone. A narrow
-Answer-only structural guard now keeps definitions, callers and
-contracts open for bounded follow-up until the appropriate native
-reads establish them. The scoped Clippy command succeeded. Nextest
-selected 23 coverage/follow-up cases, all passed, with 541 skipped.
-The first Cargo admission refused before compiling because its
-version check treated Nextest's multi-line output as a scalar. The
-checked executable is the pinned 0.9.148. The combined Python suites
-passed all 94 cases in 4.401 seconds, log SHA-256
-`cee0d7b64f507eaca556f2811b2518f33ed6f3d222508e84ef307debd51f80f7`.
-
-The next measurements compare structural-only Answer with a wider
-part-level Answer lookup. Ordinary Search behavior was exercised as
-documented and the wider calls belong to Answer's internal retrieval.
-
-The R3 baseline lifetime shut down via its owner with service and
-launcher exit zero, final stages idle and zero surviving members.
-Observer drops were zero. Owner receipt SHA-256
-`b5ca3c3ebd0abf720ce6ec569cc268e54602305ef7eac641c2a6bcc1d312e696`;
-observer closure SHA-256
-`7d576c554bcb0c2e4a6043824e6e379e6616cf42ec3a012de048c2e1a0b936f6`.
-The Windows watcher fix passed 12 focused tests. It is limited to
-the Ready receipt and retains original event, process and timeout checks.
-
-The first structural image build hit a superseded offline model
-directory from the earlier environment file. An authenticated build
-using the existing FP16 bundle finished and audited 650 outputs.
-The service SHA-256 is
-`d2bdc0e1d37d4ee4af188f9e55e2979081bb7106541c65fad90130b26af65076`.
-The fresh structural-only fixture admitted 40 GiB with a 200 GiB floor
-and bound both exact source snapshots. Its Ready file proceeded to
-indexing without a manual notification. No final semantic readiness
-is claimed yet.
-
-The wide variant changes the initial Answer part read to 32 hits and
-24,576 text bytes inside the original work budget. Scoped Clippy passed.
-A test type mismatch from comparing a JSON map to a JSON value was fixed
-before native execution. The corrected selection passed 26 tests with
-538 skipped. The combined image and matched CLI passed build and 345
-outputs were audited. The combined service SHA-256 is
-`7029901edc0e42dd32dbe46bb7eb45de404cd2b9c2f1f3e92c5dc6f9e0f70471`.
-Both private staged pairs use the same approved CUDA provider and CLI.
-D: retained 397,595,951,104 bytes after the combined image was staged.
-The next action is the matched structural-only replay after both
-semantic publications settle. The combined lifetime waits for that
-one-GPU ownership handoff.
-
-The native `service rpc` embedding observation on the first structural
-fixture showed `cpu/admission_refused`. The private build-environment
-snapshot lacked `AIRK_APPROVED_MINILM_CUDA_DEVELOPMENT`; without this
-compiled record the GPU-capable image admits the certified CPU
-fallback. The exact observation receipt SHA-256 is
-`f49c27a33292c314ef4771f475ca206dea62933466aa80f64fa983821404659e`.
-This fixture ran no canonical Answer comparison and no scored session.
-Managed stop retired four owned vector/verification jobs in 134.540
-seconds. The service exited zero with idle stages and the harness
-returned exit one for the stop during indexing. All descendants
-settled with no forced termination, owner receipt SHA-256
-`d2dac1eabeaef5c5231332916c5d7cd876f84143bb522588629b6f5e8e201d41`.
-The two completed input snapshots matched their baseline archive
-hashes and passed 10,107 owner checks, audit SHA-256
-`be7df4e8706f28fa411b50d8a87d3433add9ae0985e4bb163a329b6b5501b691`.
-The read-only settlement watcher also stopped.
-
-The rebuild binds the exact prior qualification record, compact
-encoded SHA-256
-`b1ffa363a5c494af1c08545cf30701ce1985728ca40404720833df81f569c494`,
-against the retained native FP16 placement receipt. A mechanical
-variant reuses identical maintained source bytes except for the
-wider first-read change. Restore the full candidate source after
-the structural build. Validate the completed embedding route via
-the live native status before consuming either new publication.
-D: retains 397,560,143,872 free bytes. The superseded CPU images,
-partial indexes and unused scoring draft remain private.
-
-The corrected private structural image is `win-l7-cs1-structural-cuda-f3a1f443`,
-service SHA-256
-`f3a1f4439205b2c58f56b1e5441165fc2dfbbe6096c3f1c0e2e0a818fbeb0f1f`.
-Its Cargo admission and audited outputs receipt is
-`e1e8f6f3f565b4a605a2b43cbd1b795b38afcc9d204bfdc8d274e0eb42ec84ce`.
-Fresh scope `fixture-win-minilm-cuda-l7-cs1-structural-cuda-r2`
-is building both pinned publications. The native provider reported a
-completed `cuda` embedding with no fallback at 10:48:36 UTC, receipt
-`0cfdf90868245f57e9a25d526f9771053529f70fa3aded6a2f22eee7e315c4b6`.
-Only this corrected lifetime can supply the structural replay.
-
-The combined image is `win-l7-cs1-bundle-cuda-aa1a8481`,
-service SHA-256
-`aa1a8481e8755318ad56b5b153823ee8000ccdddab0c85d718c84e5440700f60`,
-Cargo receipt SHA-256
-`45533ca37f389973c7202241e562751b21963ae5be5bd1c9fa868e78bd86abce`.
-Its five-arm draft `08-windows-cuda-cs1-r2` binds the same prompts,
-profiles and request budgets with specification SHA-256
-`2e75b0e847b22d71836a5007f1e540b08500bb871d04d867abf8e75bfdf03fb9`.
-Its fresh publication needs a separate live CUDA observation before
-its model-free controls or Answer trials are admitted.
-
-The runner’s span digest alone cannot establish full cross-publication
-control equivalence. In particular, all baseline Parse controls
-returned `needs_input` with structured input requirements but no
-evidence spans. The configuration does not reuse grades in this fresh
-scope. It will acquire both stage-off controls alongside the three
-Answer arms. No scored CS1 run has started. After the structural
-source-owner and semantic readiness checks, run the combined-arm
-structural replay, settle its native owner and then open the
-combined candidate lifetime.
-
-At 11:10:07 UTC both corrected structural indexes settled. The
-settlement receipt SHA-256 is
-`b16a94f333e4bd864d8e4fc387d23229dc8d764f3d5c29e96866dc276fb6696d`.
-Both source archives matched the baseline and passed 10,107 owner
-checks, receipt `6078f233ebb767e0765fccba977d5449f17594ff86d30db8915eeb423c65470e`.
-The fresh leak check and 60-tool catalogue passed. Focus and Arbiter
-warmed on the exact profiles. Both live smoke replies qualified, in
-12,389 ms on Bookbuilder and 5,681 ms on Munarium. Twenty serial canonical
-combined-arm replays completed in 136.1 s. Both publication tokens
-stayed unchanged. Replay receipt SHA-256
-`483366baae8dcec4c1841bb31e7badfdc38645c6e34797baeaba1fb8a9fee7c3`.
-The structural guard reduced all-covered stops with essential misses
-from 14 to 10 and increased internal follow-ups from four to eleven.
-First essential coverage remained six of 61 and thirteen of 52.
-No scored series has been committed. Release both stages and use
-managed teardown before starting the combined fixture on the GPU.
-
-The qualified structural scope closed with both stages off, service
-exit zero and the lease returned. GPU owner receipt
-`4a895d0e1fc8f98d988849dc929add07e6a13341390ee01d43cde34855f0289f`
-was verified before the bundle launch. The bundle’s source audit
-verified the same archive bytes and 10,107 newly owned entries.
-Its publications settled at 11:43:50 UTC. Final settled inputs SHA-256
-`c2b22e940adb889a86a608625e8bed2f76b6935791807ed56101b75e9eb283ed`;
-final native CUDA/no-fallback route receipt
-`9d794d357c71401f4cc0e68f56eb9e46f0fb818d7970a97ef8b05e278259b54e`.
-The bundle ran a fresh leak check and emitted the same native tools
-catalogue. Repository check passed for 10,717 paths.
-
-Twenty bundle C replays completed in 130.0 seconds with qualified
-placement and unchanged publications, receipt
-`eebd01d3d53af6106f25c68b7bf3daee016c8572725b2292e8f20c56839102c2`.
-The constituent wide read recovered the nine predicted essential
-spans. One other Munarium span was lost, giving a net gain of eight
-and first evidence coverage of 27/113. The structural stop effect
-stayed at 10 all-covered misses and 11 internal follow-ups.
-Median source verification intervals were 502.5 and 104.5 ms,
-against 525 and 105 ms for the structural-only replay. Both original
-publications had zero frame-record omissions or deadline partials.
-The F arm replay then began on the combined artifact.
-
-Twenty bundle F replays completed in 158.5 seconds on the unchanged
-publications with qualified placement. Replay receipt SHA-256
-`49d51698b2a8c58b54c4b3ee7b8a5291a339db778f70105ada7bc12bcb7c033f`.
-Two ordinary hybrid Search calls then verified the same CUDA Focus
-profile with Arbiter off. Each returned ten hits and preserved native
-order for the six hits Focus did not score. Publication identities
-remained stable. The first smoke attempt reached the Bookbuilder
-checks and stopped in receipt formatting because the retry count
-was an integer. The corrected receipt completed both repositories,
-with zero service retries and SHA-256
-`3fca1aacc7d14d2c61b4e604c1765987fee64240bd9a94c78d106e55ebbd5649`.
-The ordinary Search implementation is unchanged. The A replay is
-next on the same combined candidate.
-
-Twenty bundle A replays completed in 78.8 seconds with qualified
-placement and unchanged publications, receipt
-`67cc372dfaedff14012e7f50f3a0d57b682d2b1852a1046a108f2e4c28df40d3`.
-All 60 canonical Answer replays across C, F and A qualified. D: retained
-390,601,412,608 free bytes. The guarded first judged cohort acquired the
-two fresh stage-off controls on the combined publications. Both
-optional stages are disabled for Search and Parse, and the MiniLM route
-remains CUDA. The approved ordinary Search Focus behavior is covered
-separately by the live receipt above.
-
-At 12:06:50 UTC the fresh stage-off Search and Parse cohort completed
-20 sessions and 20 canonical digests per control without reuse. The
-native optional-model dispatch count remained 689 throughout. The
-guarded run took 361.3 seconds through the child exit. The guarded
-Claude configuration metadata remained unchanged. The driver
-SHA-256 is `1146db90c8fcef1ec73585be0704ba421cf084c46a0a03891824442497332435`.
-D: retained 390,567,899,136 bytes. Start the Focus-only scored cohort.
-
-At 12:14:02 UTC all 20 Focus-only sessions and canonical digests had
-completed with no missing digest. The verified runner took 320.4
-seconds through child exit. Native optional dispatches advanced from
-689 to 1,061. The guarded configuration metadata remained unchanged.
-The driver SHA-256 is
-`dbb1e64c58a07972e6d3f9fb7c59237364ed5d6f3ef287d0bc82a40ff0f6b1c4`.
-D: retained 390,543,667,200 bytes. Start the combined scored cohort.
-
-At 12:20:47 UTC all 20 combined sessions and canonical digests had
-completed with zero missing digests. Both exact CUDA profiles were
-live. The verified runner took 310.6 seconds through child exit.
-Native optional dispatches advanced from 1,061 to 1,409. The
-guarded configuration metadata remained unchanged. The driver
-SHA-256 is `820212ec50f0bb9f596f85bb24d70fa47501b6f2f589ed5748151325e1f9a9b1`.
-D: retained 390,520,246,272 bytes. Start the Arbiter-only scored cohort.
-
-At 12:27:48 UTC all 20 Arbiter-only sessions and canonical digests
-completed. The verified runner took 298.0 seconds through child exit.
-Native optional dispatches advanced from 1,409 to 1,531. The guarded
-configuration metadata remained unchanged. The driver SHA-256 is
-`e399eba16f61a61cad11ef468ca66ea293c9102888dd68f0feaf3d0dd3c7cad2`.
-All 100 first samples completed in the five prescribed configurations.
-D: retained 390,496,149,504 bytes. The independent first-grade cohort
-is next. Its strict results determine whether any second samples run.
-
-The strict first grade completed at 12:39:31 UTC with 200 valid
-verdicts. The guarded child ran 565.0 seconds and the optional
-dispatch count remained 1,531. Its driver SHA-256 is
-`5d936ddf78309a0cb36f91c2e7c8cb85962939330bd078e5b804111ffa550af2`.
-The approved second-sample roster was empty, receipt
-`4c77cd2af0832460f9ab2d834bd5e7d878ad591f58fec7ec00181523cfd86154`.
-Final reconciliation used the original verdicts in 5.67 seconds.
-The final summary SHA-256 is
-`27ace7f317efde98796379fa68d63909937bd9e7e3fe5e1e1cfd0ad7c76a75aa`.
-All 100 sessions completed, with 98 matching grade pairs and 92.99%
-agreement across 756 judged fact pairs. No manual adjudication remained.
-The judged window has 842 successful native score returns and matching
-settlements. It contains zero optional dispatches in Search and Parse.
-
-Each Answer arm increased first-call essential yield and reduced
-mean tool time against baseline. Arbiter-only session essentials
-rose 41 to 44 of 113. Focus lost one and the combined arm gained one.
-All five paths had zero correct finishes and each Answer arm had
-zero substantial wins. Commit the exact source, report and 100-row
-results together. All clips, sessions, sealed scenarios and model
-payloads stay in private roots.
-
-The fixture stopped with both optional stages disabled. Native shutdown
-completed, the service lease was reacquired, no process survived and
-the recorder closed with no losses or writer failure. Owner receipt
-`4572d6fcd6f3a3a18cbd9fc6c8726326e6b30c1b13e20684a6dcd6271446b383`,
-observer close receipt
-`5acddcb11bcca7f0c26948ef352c2837b15c017d4a9252036e3db1f9c23ea299`.
-D: retained 390,341,746,688 free bytes. The next work measures
-the actual Focus ranking and Arbiter decision losses on the
-development scenarios.
-
 ### 25 November 2026 — Windows L7 change set 2
-
-Start from the signed and remotely verified change-set-1 commit
-`d963c1898c2a31a9599955e1604272542a377cc8`.
-The native fixture stopped cleanly before this set takes the GPU.
-The development set stays pinned and no sealed evaluation runs.
 
 A separate custodian validated ten new Munarium held-out scenarios at
 `9948345d1d148525f644bc4b8bc5e6da9cf73ca0`. The private proof covers
@@ -18757,22 +11397,6 @@ details. The missing note establishes a downstream difference
 and motivates capturing actual admitted Arbiter rosters and choices
 before attributing that loss to the stage's reranker.
 
-Next run the controlled original-weight prompt comparison and finish
-the private native-card capture preflight. Keep one CUDA owner.
-No candidate is ready for judging.
-
-The first original-weight prompt screen used the approved offline
-PyTorch CUDA owner with the protected publisher example manifest.
-It scored 48 matched groups and 198 local rows per arm without a
-screen refusal. The ID-held-out AUROC moved from 0.6031 to 0.5846,
-hit@1 from 25.0% to 20.8%, and MRR from 0.5833 to 0.5660 with the
-software-evidence instruction. Path-held-out AUROC moved from 0.5643
-to 0.5388, hit@1 stayed at 16.7% and MRR moved 0.5521 to 0.5451.
-Ranks improved in five groups, worsened in six and tied in 37.
-All 115 unchanged replay rows were scored once. The narrower screen
-does not establish native FP16 score parity. Keep the publisher
-instruction for the next experiment.
-
 The screen owned one local worker for 100.694 seconds and ended
 naturally with no active job members. Peak host commit was
 9,042,759,680 bytes. Plan SHA-256
@@ -18787,50 +11411,6 @@ has its scoped Windows Clippy, regression and matched-image build
 under one Cargo owner. A bounded two-update Focus training probe
 measures cost before deciding how much fitting is practical.
 
-The publisher training timing probe completed two updates over 64
-rows. The training interval was 21.098 seconds and the owned job
-finished in 35.442 seconds. Peak reserved CUDA memory was
-6,390,022,144 bytes and peak host commit was 12,311,601,152
-bytes. The probe discarded its adapter, with no full checkpoint.
-The execution receipt SHA-256 is
-`e9692c00b9ce82c86f75c3579e9c75561ebd99e40d651b47088fc90629c55322`.
-The full 6,999-row option needs 219 optimizer updates plus its
-two evaluation passes. The exact timing probe informs that budget.
-
-The first native Clippy attempt selected a legacy bundle parent that
-did not contain the exact FP16 assets. Its failed Cargo release receipt
-is `851541da330833a2c4431d2066dbca815c57c51bfc8cf4fcc7b3787e3d5d0208`.
-The corrected batch verified the same bundled model manifest that CS1
-used and compiled with its exact approved CUDA embedding admission.
-Clippy passed in 33.92 seconds. Scoped Nextest ran four tests and
-passed all four, with 465 skipped. Service and CLI both compiled,
-and 1,203 changed Cargo/cache outputs passed the owner checks.
-The release receipt SHA-256 is
-`79fac5ab10cdbadfe980d78b5a203645091bfd90d82775d7926dd39a985a0ee7`.
-
-The private capture image is `win-l7-cs2-card-capture-9163e82d`,
-service SHA-256
-`9163e82de98fa4f3f8e1d310b47c7f32256d594e190e4e89938a06c64db04a2b`
-and manifest SHA-256
-`81e2655813d9ead93fabf81fde6c8662e986ce96639f2396640d381b29653145`.
-The previous CS1 native replays used 89 Arbiter-only and 102
-combined card calls, supporting a bounded first capture within the
-512-offer native recorder. Admit one native GPU owner and confirm
-actual CUDA indexing and settled source publications before replay.
-D: retained 386,311,311,360 free bytes after image staging.
-
-The private capture lifetime `win-l7-cs2-card-capture-r1` is
-running as service PID 31116 under the verified human. Its launch
-admission SHA-256 is
-`65608976ec3eccf3290ca914440628b66545fcc4e490526941c92e18a92041af`.
-The checked native service marked the source publications queryable
-and reported a completed CUDA embedding with no fallback during
-vector growth. That early probe does not establish settled inputs.
-The first progress sample observed Bookbuilder at 26,134 vectors
-and Munarium at 11,504. Both remained in progress. Continue the
-settlement and source-owner audits, then recheck the final CUDA route
-before opening the serial Arbiter-only and combined replays.
-
 A comparison of the authenticated architecture-session coverage
 receipts found a later-turn loss in change set 1. Across six
 architecture cases the combined arm gathered six essentials on
@@ -18843,19 +11423,6 @@ against 13. Final combined architecture coverage moved from
 agent calls limit the comparison to locating the loss. Use it to
 prioritize captured downstream card choices and later
 evidence-use measurements.
-
-Both capture indexes reached settled semantic publications.
-Bookbuilder published 156,255 vectors and Munarium 40,536. The
-settlement watcher exited zero with log SHA-256
-`0eabd253be77312dc1bdfb4b7f7b3fba53d8f1b97a06525a57a4b2db50c5ead7`.
-The final exact-service embedding receipt confirmed CUDA with no
-fallback, SHA-256
-`edf11eafc30202d176629ea1d1e4efb3634846f2acc1bb3aaed32d62a6716015`.
-The source audit matched both original archives and checked 10,107
-entries, SHA-256
-`89f38f098d61309698ddff2bf3b39c9e4c7eb17260fd61aae9d6d1cad0ca8437`.
-D: retained 380,241,850,368 free bytes. The Arbiter-only replay begins
-with the two pinned publications and the original model profile.
 
 The current fixture lexical durations were 112.882 seconds for
 Bookbuilder and 17.116 seconds for Munarium. Native registry
@@ -18875,14 +11442,6 @@ indexing inputs stay fixed. The latest fresh fixture took 24 minutes
 fresh installations avoided a fixture restart limitation and repeated
 work that the candidate did not require.
 
-The launcher bans a second CUDA lifetime in any fixture root. The
-native same-install restart also compares the previous CUDA Ready
-receipt against only the CPU roster. A CUDA Ready receipt records
-both CPU and CUDA profiles. Disabling the stages releases the active
-models but retains the selections and index enrollments. A safe
-restart must authenticate that saved configuration and acquire the
-same installation's native lease again.
-
 Add an explicit settled reuse path for the evaluation pair. Preserve
 the original control root, source archives and published index data.
 Authenticate a clean, idle predecessor and the original source and
@@ -18899,73 +11458,6 @@ prove zero new native lexical-index or vectors jobs. Record elapsed
 time, old and new service identities, and teardown. The next candidate
 waits for this proof. No additional index rebuild is scheduled.
 
-The Windows CUDA reuse service passed scoped Clippy and 17 native tests
-(458 filtered out). The checked Python launcher suites passed 69 and
-13 tests. The CUDA service image SHA-256 was
-`f1808a6e147bc23ba79b5dd48368e311719dbd308b5079c4485f636e8c9d4116`.
-The old service closed cleanly. Its successor became ready in 15.040
-seconds using the original control root, both index bindings, both
-publication tokens and the same semantic pipeline. The native registry
-retained all 41 previous Index and Vectors job identities and recorded
-zero new ones. The readiness receipt SHA-256 is
-`8994b851317213bd16bf77914ae73e68b1a489afbd53b14f2eb3ec64805096de`.
-D: had 375,558,295,552 bytes free after readiness.
-
-### 25 November 2026 — Matched ordinary Search with and without CUDA Focus
-
-The user asked to finish this comparison and stop for review. The
-Windows CUDA run froze the first Search request from each of the 20
-judged change-set 1 development scenarios (10 per repository).
-Each arm sent the same requests in the same order with the original
-terse defaults of 10 hits and 8,192 bytes. Focus off ran first at
-configuration revision 5. The existing CUDA Focus profile
-`a3157dd1a6de8f6b5c6ea5348a7d2e53d70c0853f8d66833a12a39ca91f2d183`
-ran second at revision 6. Arbiter was disabled in both arms. The
-same service instance, source revisions, embedding pipeline and
-index publications served both arms.
-
-All 20 matched requests completed in hybrid mode. All 20 Focus
-receipts proved CUDA execution, shared the Focus-off original
-ordering and preserved the unscored tail. Both arms returned the
-same hit sets. Rule 2 matched 14 of 113 essential notes in each
-arm. Six rose with Focus enabled, two fell and six stayed at the
-same rank. Eight appeared in the first three positions with Focus
-enabled and six appeared there with it disabled. Bookbuilder
-covered 5 of 61 notes in each arm (two rose and three tied).
-Munarium covered 9 of 52 (four rose, two fell and three tied).
-
-Median elapsed CLI time was 1,066.5 ms off and 1,556.0 ms on,
-with a median paired increase of 523.5 ms. Nearest-rank p95 was
-1,718 ms off and 2,477 ms on. Both arms ran in a fixed order and
-all 20 responses in each arm reported truncation. This diagnostic
-measures initial Search citation coverage and rank in the returned
-pool. It does not measure Answer follow-up reads, completion or the
-effect of Arbiter.
-
-The exact command sequence used
-`python -I -B scripts/arbiter-answer-eval/search_focus_ab.py` with
-`freeze`, `collect --arm off`, `collect --arm focus --focus-profile <manifest>`,
-and `compare`. The private receipt directory is
-`answer-eval-r1/answer-loop/L5C/win-l7-cs2-index-reuse-r1`, with
-the following SHA-256 digests.
-
-- Cohort: `902735634b35de26c9715c83ec7317e01a810bb5613a5f3fd9623a01ce2f1790`
-- Focus off: `b20fa0180376307b7a529c75ddd31a4b3bd9cf1056e8dea30821dd52ee8d4f99`
-- Focus on: `f6a36c527ae1e53a0b342858e0d9c11c3b051e0e5c88adbb1100585f7c411648`
-- Comparison: `0a783e8cd71306c39685f2ba7f3f181d487461d52c20a1624a2fb7afc427720a`
-
-Seven focused harness tests passed. The first live harness attempt
-stopped at a repository alias lookup before issuing Search calls.
-The corrected harness resolves the retained Bookbuilder alias to
-the live Bookbuilder-v2 binding and has a regression at that boundary.
-Native Focus was disabled again at revision 7. The service closed
-cleanly with both stages idle and no owned processes remaining. The
-shutdown passed the original registry job set check again. The owned
-shutdown receipt SHA-256 is
-`badf6b761e85ab8ad6c4cb2cf649305d34a887f364f3e1ee0f66d6d5b41335a5`.
-Stop here for the requested review of Focus and Arbiter. No full
-training or later Answer evaluation was launched.
-
 ### 25 November 2026 — First Search miss attribution
 
 A read-only analysis of the matched Focus-off arm found 14 of 113
@@ -18977,18 +11469,6 @@ path misses, seven wrong spans and one short overlap. Munarium
 accounted for 18 path misses, 23 wrong spans and two short overlaps.
 All requests returned ten hits. Each request used the full 40 to
 68 word scenario instruction. The Search evaluation switch was off.
-
-The recorded change-set 1 Search sessions found the same 14
-essential notes on their first calls and 41 more on later calls.
-The first new matches came through additional Search calls for 19
-and targeted file reads for 22. The older Windows loop Search
-depth receipt `win-minilm-cuda-l7-r3/baseline-search-depth/depth.json`
-contained the same 20 scenario and 113 note identities and found
-30 essentials. The same 14 were in its first ten and the other
-16 had deeper ranks. That run requested up to 100 hits, returned
-53 to 81, used a larger response budget, and ran against different
-settled publication tokens. It provides a depth signal. A comparison
-on the current publications is needed to quantify the effect.
 
 The current hybrid path fuses the conjunctive lexical and vector
 branches before selecting and fitting hits to the response. Search
@@ -19035,18 +11515,6 @@ from the preceding pair and the original, and keep Arbiter off.
 The [approved plan](../arbiter/search-improvement-plan.md) records the
 sequence. The Answer change set stays paused.
 
-Step 1 adds the existing ranked lexical term groups for prose queries
-without carrying over the historical Search v2 ranking and snippet
-policies. The installed product admits both branches; private fixture
-profiles can select either branch for attribution. The scoped kernel
-regressions selected 14 and passed all 14 after correcting an assertion
-that had assumed a later file-priority rule. The 69 fixture, 13 CUDA
-fixture and 13 comparison-harness tests passed. The first Cargo receipt
-is `540cba9e3367eff447e5c0a19c4d0b64162bc986df7785c8449b1937c736caba`.
-It records passing CUDA-service and product Kernel Clippy and the
-original failed assertion. Run 2 owns the warm Windows CUDA target to
-build the fixture pair and verify the corrected native checks.
-
 The reviewed first-step fixture image was
 `5374bcdeb7406f4ee59d22167d129614c44cd2943484b0565eb3c250b870bb25`;
 the complete Cargo release receipt is
@@ -19072,32 +11540,6 @@ milestone's commit scope.
 
 ### 25 November 2026 — Search step 2 focused semantic queries
 
-Step 2 loaded the same published vector matrix once and ranked the
-original plus two short request clauses under the existing cap for five
-of the 20 queries. The original and auxiliary passage quotas were
-50/25/25. The private native trace SHA-256 is
-`6be019118b6e6f64cfb6e5480d54b8657e4487ffc77cae9271364959ce6b9e98`.
-It shows four to 16 additional distinct paths over the 50-slot original
-list in those calls. Of these, the new Munarium C2 essential came from
-a path present at rank 11 of the second auxiliary list. It was absent
-from the allotted original list and reached rank eight in the response.
-Focus could not promote it because the profile scored the first four.
-All 20 enabled requests applied Focus on CUDA. Two notes rose, one fell,
-and twelve tied. Both settings found 15/113, one more than Step 1 and
-the original. The top-three count was six in each setting, one fewer
-than Step 1. No essential covered by Step 1 was lost.
-
-The Windows Build and Clippy receipt is
-`6f95941af6da273813aa7368f764f53a1fcf8fdb3b8554fa1f5144c8e4476ac1`.
-It records the warm CUDA target and six completed build/check commands
-plus the CLI build. Search tests selected 15 and passed 15 (551
-filtered). Native CUDA restart tests selected four and passed four
-(471 filtered). The stage-2 fixture service image SHA-256 is
-`090cc127b55204a2e5d413b716ed6ff38a114be92fbf6f01c24ea99c710fcdcf`.
-The service reopened in 14.160 seconds and shut down cleanly, preserving
-the original publications and all 41 historical source jobs with zero
-new Index or Vectors jobs. D: retained 368,934,285,312 bytes.
-
 Carry the matched Step 2 comparison into Step 3, SHA-256
 `067221bd9efe69ed655bdf75d7fe8f6bc3380b6d22b48b5e5dab0f7bb9c22123`.
 The original and incremental comparison SHA-256 is
@@ -19106,17 +11548,6 @@ The next action is to isolate fusion and file diversity on the same
 cohort, preserving both retained reference pairs.
 
 ### 25 November 2026 — Search step 3 file diversity
-
-The Step 2 off arm included nine of 20 requests with more than two
-hits from one file. The highest count was five. Three matched
-trials tested a keyword reciprocal-rank weight of 0.9, deferring a
-file's hits after two, and both changes. The Windows Cargo build
-receipt `e639836bf0c3ed604fbd341e6956de7aaed9779b190a15e96b6edd415ca7d761`
-includes passing Clippy, 16 Search tests (551 filtered), four CUDA
-restart tests (471 filtered), and the matched fixture pair. Service
-image SHA-256:
-`2becf62c7fe06bbade1c6aed8bcc77bc95e7616634152edb7b0efba2398ee66d`.
-Each Focus-on arm applied the pinned CUDA profile on all 20 calls.
 
 Weighting alone held Step 2 coverage at 15/113 in both settings and
 kept the top-three count at six. File diversity and the combined
@@ -19146,14 +11577,6 @@ as sequential Steps 7 and 8. The retained original pair still serves
 as the cumulative reference. Step 7 holds ten returned hits. Step 8
 varies the automatic hit count and preserves explicit caller limits.
 
-The Step 4 image SHA-256 is
-`c530c1fbc0a9047af955c61b459ddc7976bb1e6d33ed4d03a2a11165ed121578`.
-The successful Cargo receipt is
-`1e37dc7d5c6696df5dd598f26afb8152016686bcb8391d80b0f09d6bdbc67550`,
-with passing Clippy, 17 Search tests (551 filtered) and four CUDA
-restart tests (471 filtered). Earlier scoped compile attempts caught
-Citation equality and production profile exhaustiveness, both corrected.
-
 The matched run found 16/113 essentials and six in the top three in
 each setting. It changed zero essential ranks versus Step 3. Focus
 applied to all 20 requests, moving two essentials up, one down and
@@ -19176,16 +11599,6 @@ and D: retained 364,183,412,736 bytes. Start Step 5 from the
 selected file-diversity pair.
 
 ### 25 November 2026 — Search step 5 contextual passages
-
-The paired trial used the Step 3 file-diversity result after
-rejecting Step 4. Windows CUDA fixture service SHA-256:
-`3b2d180225516acfbdb6be0640777e0518a47f8229ca2f416bd56d32002e90dc`.
-The build and Clippy receipt is
-`541031478da376e9aed4bdc9ffc68ec4e9f563828aa73468e340538e5bc06ee5`.
-It selected 18 Search tests and four CUDA restart tests, passing
-all (551 and 471 filtered). The first formatter attempt encountered
-a Windows mapped source file. The verified retry used Rustfmt
-standard input and checked sibling replacement.
 
 The off arm kept all 20 ranked file lists and changed 101 of 200
 excerpts. Coverage rose from 16 to 18 in both settings, with no
@@ -19243,42 +11656,7 @@ coverage report
 Step 5 semantic trace SHA-256
 `bd1f9a7886059007e3c52c213785db53b21f8d3a1368bad6895dcdf4b991e884`.
 
-Pinned Cargo 1.98.0 and Nextest 0.9.148 used the Windows
-`answer-loop/target-cuda` target, incremental 1, offline with locked
-dependencies and timing reports. R1 stopped on an unused import. R2
-passed 16 selected index tests (904 skipped, 96.64 s including compile)
-and exposed the captured-input envelope in the detached probe. R3
-corrected the probe, passed scoped Store Clippy (12.35 s) and the one
-selected native audit (919 skipped, 83.90 s including compile, 1.555 s
-test). Exact command and output hashes are in
-`CARGO-OWNER-CUDA.windows-search-step6-store-audit-r3.at-release.json`
-(SHA-256
-`8ca45b04a833f54fb77266afe8f9ba995289c3367c8decbeacd45ddac88b3eb5`).
-Rust format, five vector-audit Python tests and 13 unchanged Focus
-comparison controls passed. No compiler or fixture descendants remained
-from this audit. Removed only the verified detached database copies
-(665,665,536 bytes). D had 361,212,780,544 free bytes after cleanup.
-Receipt SHA-256
-`382fcc45cfcb36cee676398469b801e426438b4a072cf0b032fa1f44cf776e85`.
-
 ### 25 November 2026 — Search step 7 wider shortlist and cutoff selection
-
-Two matched Windows CUDA development trials used the frozen 20 requests,
-113 essential notes, original publications and 8,192-byte response
-budget. The 40-passage shortlist held 28 essentials, ten more than its
-first ten. Its first ten citations matched Step 5 for all 20 requests.
-The new essentials started at ranks 13–36. The first 20 contained 24
-essentials before response packing. The six-held diversity trial and
-eight-held complementary cutoff trial each returned 17/113 with Focus
-off and on, one fewer than Step 5. Neither gained an essential over
-Step 5. Each displaced a different Munarium note. In the cutoff trial,
-20/20 native CUDA receipts scored all four candidates and 18 hit slots
-changed. None changed an essential's rank. Ordinary Focus advanced
-six essentials with the first trial, while cutoff-only Focus could not
-provide those early promotions. The private recorded projection preserves
-all native scores and the public Focus contract. Both variants remain
-test-support profiles. Step 8 uses the accepted Step 5 baseline and
-the same indexes.
 
 Private receipts under `answer-loop/L5C`:
 
@@ -19298,40 +11676,7 @@ Private receipts under `answer-loop/L5C`:
   Vectors jobs. Both settled with zero remaining owned processes.
   D had 356,773,625,856 free bytes after cutoff closure.
 
-The checked Windows build used Cargo 1.98.0 and Nextest 0.9.148,
-`answer-loop/target-cuda`, incremental 1, locked offline dependencies and
-timings. The initial wide build receipt
-`e3d2ca9799d0e3672b7c0bea5873bbfd007f5ea20d2b34f6986966b93e522bc3`
-records 47.49 s scoped Service Clippy, 14.00 s no-default Kernel Clippy,
-94.70 s compiling and running 22 Search tests, 242.11 s fixture build,
-then four CUDA restart tests (471 skipped). The first cutoff compile
-caught a private profile variant in the no-default build. The corrected
-cutoff build passed the same Clippy scopes in 19.74 s and 3.88 s, 23 Search
-tests (551 skipped, 55.67 s including compile), 52.92 s fixture build and
-four restart tests (471 skipped). Its exact receipt is
-`ee8c488747bcfcf4e72c8b4f0a368021862c654b2fb266dc2d94c597d8768ff4`.
-Nineteen Search-comparison and five vector-audit Python controls passed.
-
 ### 25 November 2026 — Search step 8 adaptive result count
-
-The 20 original requests already omitted `limit`. Both matched CUDA
-trials retained the exact frozen wire arguments, 113 essential notes,
-8,192-byte text budget, source publications and normal Focus scoring.
-The first trial found 20 essentials in both arms, gaining four and
-losing two relative to Step 5. Shorter windows removed qualifying lines
-at Munarium W1 ranks five and seven. Its first ten covered 16.
-
-The selected revision preserved the first ten hit hashes and ordering
-for all 20 requests in both arms. Its full responses found 20/113
-essentials with zero lost versus Step 5 and six more net than the
-original. The two additions are Munarium T2/N5 at 17 and C3/N2 at 19.
-The top-ten count is 18 in each arm and top-three counts are 9/10.
-CUDA Focus applied 20/20 times and moved six notes higher without
-changing membership. Full responses held 16–20 hits (median 19) and
-12–19 paths (median 15.5), with 7,969–8,192 text bytes (median 8,192).
-Both lifetimes preserved 41 historical jobs and started zero index or
-vector jobs. They settled with zero owned descendants. D had
-349,696,483,328 free bytes after the selected replay.
 
 Private receipts under `answer-loop/L5C`:
 
@@ -19356,23 +11701,6 @@ Private receipts under `answer-loop/L5C`:
   on. The exact first-ten comparison uses Step 5 arm hashes
   `57c0efacc7dd8667f83c584db692386c9c90623644207f5b8931ad31bb3166ce`
   and `ef2d94c45b90c7686b838b652ccd373a7da48a5cc5a6da9249401adf1b227a4c`.
-
-The matched development build used checked Windows Cargo 1.98.0 and
-Nextest 0.9.148, `answer-loop/target-cuda`, incremental 1, offline,
-locked and with timing receipts. The initial compile found fixed-limit
-supervisor consumers. The corrected transport build receipt
-`83576f39066c029ad1e3c0fbd70d83217d6c590213bb00adba8002710312cf1a`
-records three scoped Clippy scopes, 21 Search tests (556 skipped),
-two MCP schema/admission tests (236 skipped, 214.23 s including
-compile), 173.44 s fixture build, 12 service tests (463 skipped)
-and 43.14 s CLI build. The selected revision reused the unchanged
-MCP/CLI boundary controls, passed 21 Search tests (47.42 s including
-compile) and 12 service tests, and built the fixture in 51.79 s.
-Exact commands and results are in receipt
-`e2b7e05202b250d92c23bebf5f117e673fcf3b3c9f32b9590be4af4794ee8fc0`.
-The final harness passed 22 Focus comparison and five vector-audit
-tests. Precise-query contraction was exercised by the sizing unit
-controls. The live quality replay covers broad tasks.
 
 Selected the tested prefix-preserving policy as the product default
 for omitted hybrid snippet limits. Production no-default Kernel
@@ -19405,20 +11733,6 @@ on identical publications. The reviewed plan collects current whole sessions
 and replays the old calls before attributing a session loss. A surviving
 legacy-format Bookbuilder depth run used a different query for every one
 of its ten tasks and a different embedding pipeline and limits.
-
-**Read-only comparison on Windows.** The effective desktop identity and
-default owner were TYAI\tdotn, SID ending in 1002, matched to interactive
-Explorer. Under the private answer-eval-r1 root, the authenticated handles
-were `fixture-win-minilm-cuda-l7-cs1-bundle-cuda-r2/win-l7-cs1-bundle-cuda-r2/handle.json`
-(SHA-256 `4deb2ab72388e415deaf14a6d131d91b3075187de84449ec187dee389d7b5377`)
-and `fixture-win-minilm-cuda-l7-cs2-card-capture-r1/win-search-step8-preserve-r1/handle.json`
-(`119c3a9ec8b158cb5a2bb17d8ce6ff6a6fb97116094bc663af6fe55453270c91`).
-Both pairs postdate the plain-store refactor. Source archive receipts and
-pipeline identities matched. The authenticated closed databases had empty
-WALs. SQLite 3.50.4 used a memory connection, memory temp storage,
-`trusted_schema=OFF`, read-only immutable URIs and `query_only=ON`. For
-each projection compare both counts and both SQL EXCEPT directions. Verify
-the database and sidecar hashes and timestamps again after reading.
 
 | Compared projection, with zero rows unique to either publication | Bookbuilder | Munarium |
 | --- | ---: | ---: |
@@ -19600,17 +11914,6 @@ source. The installed service may be older than the candidate.
 - Four tool definitions were read and ran to roughly 3 to 5 KB each by
   inspection. That size is an estimate and not a measurement.
 
-**What the plan now says.** A stage that starts when the Windows review
-accepts the retrieval and Answer behavior, can run alongside Linux CUDA and
-is frozen before the sealed run. It records the candidate's catalog, runs a
-free-choice arm on the unchanged catalog as the control, tests a rewrite of
-the guidance and descriptions, and then a narrowed default profile and
-leaner default schemas. Its rules narrow what MCP advertises and remove no
-capability. Each operation keeps one canonical handler, the full profile
-restores the present catalog, and the CLI keeps every operation. The
-milestone table, the order of work, Stage A, Stage B and the E8 freeze link
-to it.
-
 **Open.** Two decisions join the list, for ten open in all: Answer's public
 call shape, needed before the Stage A baseline, and the default tool profile
 with leaner schemas, decided on the free-choice comparison.
@@ -19706,16 +12009,6 @@ review question concerns the Windows series' retrieval reads and budgets.
 
 ### 25 November 2026 — Windows Answer retrieval experiments selected
 
-The user chose option A for the second interactive decision. In change set 1,
-compare the four additional indexed readers with the current loop using the
-existing allowances. Then hold the readers fixed and measure one versus two
-follow-up reads per open need per later round and fixed versus need-based
-excerpt sizes. Total calls, bytes, three rounds and deadline stay fixed.
-Report facts gained and displaced for both repositories. Handle-only delivery
-waits until after the Windows review and a decision on lost responses and
-second-client recovery.
-[Stage A comparisons](../arbiter/completion-plan.md#stage-a--run-the-windows-cuda-baseline-and-three-change-sets)
-
 The plan and this ledger were edited by the verified interactive Windows
 user and default owner TYAI\tdotn (SID S-1-5-21-3678370870-3858642417-826968105-1002).
 The next review question is what retrieval gain and resource cost would
@@ -19801,125 +12094,7 @@ The documentation check passed for 10,740 public files. All eight added
 links resolved, the repair requirements were present and the whitespace
 check passed. These checks exercised the plan only.
 
-### 25 November 2026 — Windows CUDA completion starts with the rank census
-
-The user authorized the completion plan through the Windows results review
-on feat/arbiter-final. The assignment and matching standing rules record
-the scope and the complete-evidence review trigger. Linux, macOS and
-WebGPU await the Windows review.
-
-The checked Windows guard matched TYAI\tdotn, SID
-S-1-5-21-3678370870-3858642417-826968105-1002, to interactive Explorer
-and the token default owner. D: had 348,367,364,096 free bytes and the
-RTX A6000 reported 49,140 MiB total and 1,304 MiB in use at reconnaissance.
-No large-write reservation or new fixture lifetime was opened.
-
-The vector audit now records the first covering prefix of each retained
-semantic branch, including distinct-line union for notes with no qualifying
-single unit. Eight focused Python unittest cases passed using
-`python -I -B -m unittest discover -s scripts/arbiter-answer-eval -p test_search_vector_audit.py -v`.
-A rerun of `search_vector_audit.py summarize` took 0.366 seconds with the
-seven SHA-256-pinned inputs from the original Step 6 report. The output
-is `answer-loop/L5C/search-step6-vector-audit-r1/coverage-prefix-replay-r1.json`
-under the retained campaign root, SHA-256
-`52348ab6f68ba01d2edb23660a2242229ce07fc25999a0046f780fe6aa07b645`.
-It preserved all historical counts for the 113 notes. Five queries
-covered 27 notes in the retained trace roster, with 11 notes reaching
-coverage in at least one bounded branch. This replay read receipts from the
-previous CUDA run. No new GPU work or judge session ran.
-
-The census remains open. The next action is to capture exact target
-occurrence ranks from the authenticated native vector scan, ranked lexical
-lists and fusion for the instruction, focused and fact-derived query
-forms. Existing service traces are capped, and the stored corpus audit
-does not by itself provide exact ranks. After the census, finish the label
-and fidelity audits and query-time checks before choosing any pilot.
-
 ### 25 November 2026 — Native exact vector rank capture
-
-The Store and Kernel now expose sparse occurrence ranks in a test-support
-CUDA lifetime. The capture uses canonical dot products and row tie order,
-applies the pinned reader's scope, and counts other authorized occurrences
-before projecting the target paths. The settled CUDA launcher accepts a
-SHA-256-pinned target roster. The replay driver binds each event to its
-query, model pipeline and publication. This advances the vector branch of
-the census. The live replay, lexical and fusion measurements remain open.
-
-Self-review used the verified Windows SID and the warm
-`answer-eval-r1/answer-loop/target-cuda` target with Cargo 1.98.0,
-Nextest 0.9.148, locked offline input and incremental 1. The older offline
-prescription was refused because its Cargo.lock hash differs. The current
-batch reused the exact build-environment digest and owned cache from the
-successful Step 8 receipt. D: had 395,946,455,040 bytes free at admission.
-The batch reserved 16 GiB above the 200 GiB campaign free-space floor.
-
-Store and Kernel test-support Clippy passed in 46.93 seconds. Nextest
-selected one exact-vector regression and passed it with 919 skipped, after
-77 seconds of compilation. The native execution receipt is
-`answer-loop/L5C/windows-completion-vector-census-r1/execution.json`,
-SHA-256 `d069e59e739338ec78f736b34eb80205c0cec63be7da7a3780ac8fb06944d217`.
-It records the commands, logs, timings and 415 checked outputs. Thirteen
-CUDA launcher tests and one trace-binding test passed on Python 3.13.
-Scoped Rust formatting, whitespace and repository checks passed. The
-workspace formatting probe found existing differences outside the changed
-files, which this work leaves for their owners. No matching CUDA image
-or new rank result was produced by these checks.
-
-### 25 November 2026 — Exact vector ranks on the settled Windows CUDA pair
-
-The model-image build initially refused the obsolete MiniLM directory.
-The corrected build verified the retained FP16 manifest and all three
-asset hashes against the native catalog and the Step 8 admission receipt.
-Locked offline Cargo used the prior warm target and incremental 1.
-The corrected execution receipt under
-`answer-loop/L5C/windows-completion-vector-image-r2/execution.json` has
-SHA-256 `9e920f05f5c46b3a7c561040b0b263d7ee6ab66d20004767737c2f15d3386645`.
-It records the service and CLI commands, elapsed times and 2,228 audited
-outputs. The staged service SHA-256 is
-`b948cb60d8f7874c4d50512fc5ab26fb8daace1e8eae3f896208ec60ceed2c50`
-and the CLI SHA-256 is
-`50ca088dd294272adbc88b7238ae92f850382c4cf3a84e1a57a2aca5905bcec1`.
-
-R1 reopened both publications but libtest buffered the census trace.
-R2 enabled live trace output for this fixture only. Four startup probes
-preceded 127 of 133 frozen cohort events. R2 stopped after 357.25 seconds
-when Bookbuilder A3 emitted three full-vector rankings but the Search
-call failed before its bounded semantic trace. The native log does not
-identify the error. R3 supplied the six missing fact queries in 38.95
-seconds. An isolated A3 instruction probe succeeded in 21.83 seconds
-including custody checks and reproduced all six notes' earlier ranks.
-The three lifetimes closed with zero surviving Job members, retained the
-original 41 Index and Vectors job identities and started zero new ones.
-
-| Repository | Notes | Instruction top 10 | Instruction top 40 | Additional notes in focused top 40 | Fact-derived top 10 | Fact-derived top 40 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Bookbuilder | 61 | 3 | 7 | 0 | 21 | 38 |
-| Munarium | 52 | 10 | 21 | 4 | 34 | 45 |
-| Combined | 113 | 13 | 28 | 4 | 55 | 83 |
-
-Fact-derived queries use labels and remain diagnostic. The vector result
-separates wording-sensitive cases from misses that survive the targeted
-query. It does not locate losses at lexical selection, fusion or packing,
-and it does not decide an index pilot. Native lexical and fusion
-measurements are the next action.
-
-Private receipts under `windows-completion-vector-image-r2`:
-
-- `vector-rank-census-r2-retained.json`,
-  `f6b465e3af53e0b159bdfbfd02e2b717d5b569f0745fcf92ef0424531e6468a7`.
-  It binds all 127 cohort events by query digest, pipeline and publication
-  after recording the four startup probes.
-- `vector-rank-census-r3-facts.json`,
-  `4044dba3e95223eba64bc4e92d4b47cc2a233b1ff1ced06b6806c28edb33d95a`.
-- `vector-rank-census-r3-instruction.json`,
-  `4f03f677ca3cdca75e75fc93fb53f324982205e5ff4cd882d52cea3c9411b651`.
-
-The verified Windows SID matched the interactive and output owner.
-Two independent read-only reviews verified the capture and recovery
-boundaries. The 69 fixture tests passed using a process-local environment
-without the injected Git config used by the outer shell. The single
-trace-binding regression passed. The full workspace formatting issue
-outside the touched code remains recorded separately.
 
 ### 25 November 2026 — Ranked lexical and fusion trace preflight
 
@@ -19931,98 +12106,9 @@ deduplication as ordinary Search. Branch-only replay skips the complete
 vector scan already measured. It requires the settled pair and exact
 profile, and retains one-case selection for diagnosis.
 
-The first scoped Clippy passed. Nextest refused because the new test
-compared Citation values directly. The revised test compares their
-serialized values, checks the target at rank 13 beyond the one-hit cut
-and checks its rank 1 under an authorized prefix. Scoped Store and Kernel
-Clippy passed in 9.19 seconds. Three selected Kernel tests passed with
-478 filtered out after 62 seconds of compilation. The offline
-incremental Windows run used the warm target and timed commands in
-`answer-loop/L5C/windows-completion-branch-census-r2/execution.json`,
-SHA-256 `bcc5885b16561dd629137926abf5de77afffa3f64928395d9ec47e0f2b9e1fee`.
-The run audited 551 changed outputs. Thirteen CUDA launcher tests,
-the vector binding control and the focused UTF-8 branch control passed.
-Scoped rustfmt, whitespace and repository validation passed.
-
 The next action is a matched image and an A3 probe with the branch-only
 trace before measuring the full cohort. These validation results do not
 establish the live lexical or fusion rankings.
-
-### 25 November 2026 — Windows CUDA rank census and source reconciliation
-
-The branch image was built from `6d68492e` on the warm offline
-incremental target, then staged with the same authenticated CUDA
-provider files. Its execution receipt
-`windows-completion-branch-image-r1/execution.json` has SHA-256
-`98c3deb6fc474aa10a58b6e41df03f2b49b4494c676bd1cdb0145f45a9f09fb4`.
-Service SHA-256
-`80124584121bc9f0697b2eebc8344f78a7d92f5c70fcbb07582dcfe67c1165a6`.
-The build audited 1,028 outputs. The original control refused startup
-with 17 successor receipts against the retained native limit of 16.
-It exited with an empty Job. The original control and rejection
-receipt were retained. We did not change the native limit.
-
-The separately retained Windows pair from `win-l7-cs1-bundle-cuda-r2`
-had clean closing and readiness receipts. Its source commits, semantic
-pipeline, deny policy, file counts, vector bytes and canonical FTS5
-term/column/offset postings per stable chunk matched the original pair.
-The two pairs retain distinct publication tokens. The exact FTS
-comparison covered 5,792,280 Bookbuilder postings and 1,038,124
-Munarium postings. The report
-`windows-completion-branch-image-r1/control-postings.json` has SHA-256
-`f3f61af9b990d6525722754ffa07d9f62f1d40980958fd654debb762f9ba9e04`.
-The alternate detached native citation audit passed in 1.70 seconds
-with 919 tests filtered, under the receipt
-`38e383e85330a76699575906a086a4f3e25580cca9627295f071548bf934946c`.
-
-The branch-only CUDA probe measured A3 in 29.87 seconds, then the
-remaining 19 cases in 232.63 seconds on the same Ready service. Both
-optional models stayed off. The collector issued each standalone
-focused query as the exact native-derived task fragment. The Fact form
-used the frozen note sentence only as a diagnostic. Lexical ranks
-refer to ranked keyword candidates. Fusion ranks precede evidence
-packing and use distinct vector occurrences. Results:
-
-| Repository | Notes | Instruction keyword top 40 | Instruction fused top 40 | Instruction delivered | Added by focused fused top 40 | Fact keyword top 40 | Fact fused top 40 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Bookbuilder | 61 | 13 | 8 | 3 | 0 | 53 | 45 |
-| Munarium | 52 | 28 | 26 | 12 | 2 | 49 | 43 |
-| Combined | 113 | 41 | 34 | 15 | 2 | 102 | 88 |
-
-Bookbuilder T1/N1 and W1/N3 ranked 654 and 121 in the keyword branch,
-whose admission cut was 100. They appeared in the fused list at 34 and
-30 and did not reach the reply. Each fact-derived query moved its note
-to keyword, fused and delivered rank 1. These misses have measured
-query and candidate-selection causes on this profile. The measurements
-leave broader representation and reader questions open.
-
-Private branch result SHA-256s are
-`f0850c70df33c5fc8461f262732e2a548eb344d05897c22b6d185ef13331186b`
-for A3 and
-`8b0ed0f9a0ad6a20ad5d11ee77594ba42c22867c8f7a9207c6f5220c08d4db07`
-for the remaining cases. Both bind the same alternate publications,
-image and Ready handle. The alternate fixture closed with zero owned
-members and zero new Index or Vectors jobs, retaining 41 existing jobs.
-Only the two authenticated detached database copies were removed after
-the original hashes matched. That reclaimed 665,788,416 bytes, with
-1,090,702,446,592 bytes free afterward. Cleanup receipt SHA-256
-`6b6112eadfe2e14158c8a0670b2856e6e3032f411ca6bfc21693d75e3b29112e`.
-
-Independently regenerated Git archive streams matched both original
-archive SHA-256s and every exported path. All 8,116 Bookbuilder and
-1,023 Munarium indexed source hashes matched the exact pinned exported
-bytes. No indexed path fell outside either export or inside a known deny.
-Bookbuilder had 134 absent paths, including two explicit denials.
-Munarium had 15 absent paths and no reported explicit denies. The other
-147 per-path reasons are unclassified. The source audit
-`windows-completion-branch-image-r1/source-fidelity.json` has SHA-256
-`a4eb62163298e50b876c22b5d61f3ccd21c5a0444f421d2fbbcf25fc240030f4`.
-
-This closes the deterministic rank capture, with distinct publication
-provenance, and the indexed-source hash portion of fidelity. Next are
-label and corpus review, the remaining fidelity checks and matched
-follow-up and wider-Focus probes. The selected controls, autonomous
-repair, Windows L6 and judged Windows series are still pending.
 
 ### 25 November 2026 — Corpus composition and synthetic Codex judge isolation
 
@@ -20070,42 +12156,6 @@ No hosted evaluation was admitted. The grader pins OpenAI actor model
 and effort across the compared arms and rejects mismatches in reused
 sample identity. Nine CaseTable and one PassFlow checks passed.
 
-### 25 November 2026 — Recorded follow-up Search and reads on Windows CUDA
-
-Replayed the exact archived sent arguments for 56 Search and 68 indexed
-read calls across 20 change-set-1 scenarios. Each replay matched its
-source request digest, calling order and response mode. Each arm used
-the same Windows image and the same alternate publications and scopes
-as the rank trace. Focus and Arbiter were disabled in both arms. Each
-lifetime reused 41 predecessors and completed with zero new Index or
-Vectors jobs.
-
-| Repository | Search calls | Original distinct essentials | Step 8 distinct essentials | Gained | Lost | Distinct read essentials in each arm |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Bookbuilder | 35 | 14 | 19 | 5 | 0 | 18 |
-| Munarium | 21 | 17 | 20 | 5 | 2 | 21 |
-
-Both arms reproduced the same two recorded read errors. The original
-policy took 128.436 s, SHA-256
-`2d449601ad87520b9169deb5a30fd3f6090482cce075a9c79119f7d25cfd8692`.
-Step 8 took 139.163 s, SHA-256
-`34de9e7730896a5fae5e0743db9f5c0c2cea952364da67159acae19a3c1d1b3e`.
-Step 8 failed the no-loss requirement and remains unfrozen.
-
-Both lost Munarium Search notes came from explicit-limit requests.
-W1 call 4 lost N4 at the ranked-keyword stage and did not recover it
-with semantic subqueries. A2 call 2 retained N2 through those two
-profiles and through file diversity, then lost it when keyword-centered
-packing was added to the comparison. This localizes the stage and does
-not identify a particular packing mechanism. The semantic and ranked
-two-call profiles took 5.826 and 5.889 s, SHA-256s
-`3b942607d09d74760f3a68e690b98551a9f44040cf2b997f04eae79aa282a555`
-and `25655480ce517a62492a3e2e42ef5f31435d2bedbb7df50920e15191643cf4fd`.
-The isolated diversity call took 6.310 s, SHA-256
-`0b042194cefaded9ceac6854d7323b006b0513b45ef6a7d848b40fa3be8dfd7a`.
-The wider Focus check, remaining source fidelity and configuration
-selection are separate pending checks.
-
 ### 25 November 2026 — Archived read fidelity and complete Codex tool capture
 
 An independent Astra reviewer selected the first note with no accepted
@@ -20128,22 +12178,6 @@ matched the requested path and cited range in the verified Git export.
 The audited excerpts are text-file reads. The source audit report
 SHA-256 is
 `febde91316dd1d36fe0cd06a667542cc01be544a0f4b833d8061a9a9c84f1d61`.
-
-The existing current plain-store fixture passed all three selected tests
-with three skipped. It checked independently known chunks and lexical
-selectors, DOCX extraction, and unchanged, edited, moved and deleted
-artifacts including deletion from lexical lookup. An earlier kernel
-selection ran zero tests. The next public runtime fixture stopped on
-its assertion for the predecessor `current.sqlite3` layout. Two Store
-tests then failed with the old-format refusal before reaching their
-retained-location and posting assertions. Those failures do not supply
-current reader evidence. Retain their receipts and count only the
-applicable plain-store tests as passing. Nextest receipt SHA-256s in
-run order are
-`f62311c686732537f8d8620beae918e70f4c8b25a66818e6cdc13bf89e286ce5`,
-`de3360a4e588d3bc5f990158b9fe17d9c05011dc76409922c9fa6a79df72b2c1`
-and `1c28fc517d072838eb8aa6a2f8da07e223459192032de856be226aa2dfea5027`.
-All ran on the warm Windows CUDA campaign target with incremental on.
 
 Codex 0.171.0 also serializes a model-visible tool catalog in the
 Responses Lite developer `additional_tools` item. The original probe
@@ -20196,98 +12230,6 @@ policy and records the query digest, publication, original order, full-hit
 digest and UTF-8 window. The ordinary Search trace and four-candidate
 service limit are unchanged.
 
-The private CUDA selector uses the original strict Focus 1024 W8 profile
-and fixture asset pins. It scores one pair per native dispatch for the
-first 16 and all 40 independently. The collector pins the trace,
-dual-width input and scored result, checks the shared model input digests
-and reports top-ten citation coverage for each repository. That coverage
-concerns shortlist ranking before ordinary response packing.
-
-Both scoped Windows Clippy checks passed with the pinned offline warm
-target and incremental enabled. The capture library check took 3.15 s
-and CUDA scorer check took 63.0 s before receipt auditing. The run
-reserved 34,359,738,368 bytes with 1,090,010,402,816 bytes free at
-admission and audited 114 changed outputs. Execution receipt
-`windows-completion-focus-preflight-r1/execution.json` SHA-256
-`d9b2656007f714cd2e00b3a398eefc76a2e31f9bbc429c9153acd0096142a456`.
-Repository checks and collector command parsing passed. This is diagnostic
-implementation evidence. The next action is to build the test images,
-capture the exact live cohort and run the strict CUDA comparison.
-
-### 25 November 2026 — Wider Focus measured on Windows CUDA
-
-Built the strict CUDA scorer, test-support service and CLI from
-`53ccc54e`. The warm incremental Windows builds took 88.20 s, 79.49 s
-and 1.75 s and audited 1,428 changed outputs. Exact Cargo commands and
-target are in `windows-completion-focus-image-r1/execution.json`,
-SHA-256 `b5954350b45d3b3ca7914e010694ef0261ab5db12a6b5257bf4c57a08e253023`.
-The scorer and service hashes are
-`317f544cdf626d8751efb99e58ee5447c3c2b3dee656dcfebdfefc5dfa25a4e5`
-and `7f3cd1d6eada41d7ca2a107bfeff95fb857df706dcde61bd71f2b85a8a679c5f`.
-
-The first capture replay returned 20 Search replies. Rust test output
-capture suppressed the private trace. It closed with no surviving
-processes and supplied no scoring inputs. The fixture launcher now
-disables test output capture for this explicit diagnostic. A subsequent
-execution interruption left its successor without a close receipt or an
-active writer. The final run reused the last authenticated closed
-predecessor and produced its own authenticated Ready and Closed records.
-
-The final 45.030 s collector matched 20 frozen requests, 800 ordered
-windows, all selected citations and zero unmatched trace events. All 800
-window hashes equaled the corresponding full native hit hashes. Both
-optional stages stayed off during capture. The native fixture preserved
-41 Index and Vectors jobs and launched zero new ones. Its Job closed
-without descendants. Exact trace SHA-256
-`616d1f26412cafa9f76f35c592bee775d9b63af4fc64a5dc4e32ba45571d465`.
-Bound scorer input SHA-256
-`d0322cd0504d5f5d24bc4740c3837ad8fc9dd2f477081519d0b7d4288017f734`.
-
-The private `l5c_focus_shortlist` selector ran 1,120 synchronized scores
-on strict CUDA using the retained Focus 1024 W8 manifest. One selected
-test passed, six were filtered, and device work settled in 147.15 s
-including startup and observation. The 320 shared pairs had identical
-compiled input digests and logits. The widths were scored serially on
-the same resident scorer with width 16 first.
-
-| Repository | Unranked top ten | Width 16 | Width 40 | Width 40 gains / losses | Mean score time, 16 / 40 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Bookbuilder | 3/61 | 4/61 | 4/61 | 1 / 1 | 1.97 / 4.91 s |
-| Munarium | 15/52 | 15/52 | 17/52 | 3 / 1 | 1.96 / 4.86 s |
-| Combined | 18/113 | 19/113 | 21/113 | 4 / 2 | 1.97 / 4.89 s |
-
-Both widths observed a peak of 3,274,178,560 adapter-used bytes, including
-other device usage. The Windows sampler on the original child handle
-observed a peak of 1,872,756,736 local and 79,691,776 nonlocal bytes for
-the scorer across the entire run. Those sampled peaks do not attribute
-a separate process peak to each width. Score, coverage and sampler
-receipt SHA-256s are
-`c49478dfda24dafbdb381cfa0cd3d203072ab3c5a17f7fa5aaa56213ef8007f8`,
-`ef90165fed0c28f5105e1c706091c6cf537dfd17b17177a5a01bcc873ac07b95`
-and `560ed2e328df94489824892a383c237bc3191dbf56096fc3199efd5a1256471d`.
-
-This is a bound diagnostic of shortlist ranking before response packing.
-The wider trial gains two essentials overall, exchanges two earlier
-essentials and uses 2.48 times the measured scoring time. It does not
-establish a general product width change. Keep the current service
-admission limit.
-
-Independent source work reproduced the non-UTF-8 fallback exclusion
-predicate on 124 Bookbuilder and 14 Munarium omissions. One Bookbuilder
-TXT matched a Git ignore rule and the last Munarium omission matched a
-hard-name exclusion. Seven Bookbuilder paths remain unexplained. Three
-are valid JSON and four have PDF headers and fit the known source size
-limit. These are independently checked predicates, with no historical
-per-file skip event available. The earlier CUDA-observed base matrices
-differ from the current comparison pair, so their writer-route evidence
-does not transfer to the current publications.
-
-The isolated staged image's duplicate providers and CLI were reclaimed
-after the scorer exited. The checked cleanup recovered 1,912,298,288
-bytes and left 1,089,267,740,672 bytes free on D:. Unique binaries and
-measurement receipts were retained. Cleanup receipt SHA-256
-`5cb94dfc504ed93ef38399a343512c7f8082f018a0e0af492fcdb30d9ec88557`.
-
 ### 25 November 2026 — Held-out retrieval probes frozen and route preflight bounded
 
 Two independent Codex agents authored the probe sets from the pinned
@@ -20309,11 +12251,6 @@ for Munarium. The freeze manifest SHA-256 is
 No held-out query was issued and no representation pilot has used these
 inputs.
 
-The earlier CUDA-observed writer fixture retains both source and matrix
-pins. Its complete matrices differ from the current trial publications.
-Exact equality by embedding key was 43,931/156,255 Bookbuilder rows and
-1,816/40,536 Munarium rows. This does not transfer writer-route provenance.
-
 The immediate historical predecessor retained both optional stages
 enabled, so the harness refused before launching a service. The original
 writer's close receipt had both stages disabled. The native selector
@@ -20322,20 +12259,6 @@ failed before startup with 474 tests filtered. Its owned Job had zero
 survivors. Service and owned receipt SHA-256s are
 2c31fafb8371d2ea4ebae869b3880d83007cd10346fc97be219b52e1a4d769d01
 and 1ce94c840cf16041260fc86b2d8f9d27591993c7449cd84ef8a35de0f7c5dc3a.
-
-A separate preflight on the current settled Bookbuilder publication
-reached Ready and confirmed the saved embedding GPU permission. The
-preflight Search did not produce an observed CUDA embedding route,
-so the tool stopped before changing resource settings or collecting
-either measured arm. The check took 3.075 s. The fixture closed cleanly,
-with an empty Job. Owned and reuse receipt SHA-256s are
-fa2af12224a9cf9433f0dbd03acae00ef8c22201ac45695b01353512a5313651
-and a9880e3a9ceb3be71a5883482325079d7aa833c7b3ddd8b4b4fce4217c9e0c4f.
-
-The exact CPU-query versus CUDA-built vector comparison remains
-unavailable in these lifetimes. The independent query-time pilot may
-continue on the settled pair with the held-out cases frozen until a
-development finalist qualifies.
 
 ### 25 November 2026 — Query-time path prior prepared
 
@@ -20359,13 +12282,6 @@ The Cargo execution receipt SHA-256 is 1546921b5314de923bdca1a0d1bfa0013cda5bb33
 build the reviewed test image and run the original and path-prior arms.
 
 ### 25 November 2026 — Path-prior pilot rejected on Windows
-
-Built one private CUDA-capable image from 754951d7 and used it for both
-arms. The service and CLI builds took 55.90 s and 0.57 s on the warm
-incremental target. The receipt audited 418 changed outputs. Build and
-staged image manifest SHA-256s are
-6bf02a4f9261da67e9d8d62e6f049ceaca444a31ddefe95efb7df085d8499f55
-and 1b6429c436d27ff8008be4bb11a997afb092826dd69298ff0f82aa4143b70179.
 
 Both arms ran the same 20 task instructions on the same settled pair,
 with CPU query embedding observed under the explicit resource policy
@@ -20422,16 +12338,6 @@ receipt SHA-256 is
 d5c634411783c24fb45e2596275f06f6c7b934431d23424ea4616cbee5373d40.
 The pinned Munarium export has no DOCX, PDF, XLSX or PPTX paths.
 
-The old writer restart and current CUDA-route preflight could not admit
-the live matched read. The next diagnostic obtains exact CPU and CUDA
-query embeddings through the retained strict native MiniLM smoke and
-scores the old closed matrix independently without reopening its
-service. The one frozen C1 task input SHA-256 is
-fbbc76cd5cd426629e062a71b13a90b76db57052c30911d4a9f13ec384ef8b26.
-Scoped Inference test Clippy passed on the warm Windows target.
-Execution receipt SHA-256 is d7978d3fef5e2f62c4b8e17d7b364f71e64d3e4eca436c49be37d6a0627cbe03. The native query run and
-closed-matrix measurement remain to run.
-
 ### 25 November 2026 — Native cross-route embeddings and committed-row checks
 
 Built the signed Inference probe from cdee7e74 in 105.09 s on the warm
@@ -20441,32 +12347,6 @@ outputs. The build receipt SHA-256 is
 The staged native test SHA-256 is
 4e9e774c7f5bdd8f83527a78f7e114e8e7a7ecb053f7e1d0797fedae0224e1e4.
 
-The frozen Bookbuilder C1 query ran through the canonical CPU MiniLM and
-the admitted strict native CUDA path using the same model assets. The
-384 coordinates passed the existing tolerance, with maximum difference
-0.0001922734 and dot product 0.9999994451. Exact placement was
-3761c7dc65d393a8ac2593b87578fe2bb7a2d714318aad902de2577ec4878801.
-The native probe passed one selected test with 255 filtered in 5.89 s.
-Output SHA-256 is
-da1071e57d28add625b6864fa2f176cd0b6415b931f4bc3b40ca3533218e02a1.
-
-The independent double-precision comparator scored 156,255 live rows
-on each closed Bookbuilder matrix. The CPU and CUDA query vectors gave
-the same ordered top 40 on the historically CUDA-observed writer
-publication and on the retained development control. The maximum row
-score differences were 0.0003148543 and 0.0003149001 respectively.
-The exact comparison receipt SHA-256s are
-d70cd6ae0a74a918b1708fee8375f8bc87c27178a93f49d438e275b63635ed4b
-and c46036f2d9d437a174f39e14c6873eab5302f0beaa0206c80777f9f6ad505d57.
-
-A second independent chain reproduced two committed embedding keys
-from original source bytes, retained member spans and pipeline identity.
-The 45-byte Bookbuilder documentation sample preserves its final CRLF.
-The 614-byte Munarium sample is Rust test code. Each was recomputed
-through the actual native CPU and strict CUDA routes and compared with
-its authenticated existing f32 matrix row.
-
-| Repository | CPU maximum delta / dot | CUDA maximum delta / dot |
 | --- | ---: | ---: |
 | Bookbuilder | 0.0001794063 / 0.9999994126 | 0.0001573600 / 0.9999995507 |
 | Munarium | 0.0001715720 / 0.9999994519 | 0.0001359480 / 0.9999996705 |
@@ -20479,29 +12359,12 @@ comparison receipt SHA-256s are
 b62d6cb0b74fce0f009b090ef503266b4d2ea43ec29506ef15bad32fd0427177
 and a9ec71ee99ec7fe97873ef3adf88c47249eadc2a3a76dc44869a11d39c473ea1.
 
-These checks used closed authenticated matrices and wrote no index
-records. An actual historical CUDA embedding observation applies to
-the earlier build. Persisted rows do not record each operator route.
-The closed comparison establishes rank and numerical agreement for
-the exercised cases. The live matched service CUDA-query measurement
-remains unavailable from the attempted lifetimes.
-
 The duplicate test binary was removed after the native processes
 settled. Cleanup recovered 230,479,872 bytes and left
 1,087,412,678,656 bytes free on D:. Cleanup receipt SHA-256 is
 2161d87931571e44bc94a2137588db2a90479e02951594a20bd8442fe27a79be.
 
 ### 25 November 2026 — Retained development index and Search control
-
-The remaining unclassified source paths do not include any of the 55
-Bookbuilder or 53 Munarium accepted evidence paths in the frozen target
-roster. This is a bounded finding for these development cases. The
-captured queries, retained source anchors and sampled vector checks
-found no material source-fidelity mismatch in their measured scope.
-Keep the original Search comparison policy and both settled
-publications. The separate held-out inputs remain unqueried. Record
-the seven unclassified Bookbuilder paths, the live service CUDA-query
-admission limit and the historical per-row attribution gap.
 
 Private disposition SHA-256 is 0d4cc7bd114ca43e39bc49d3c473f34ba2625a59b53229094446fb582d9be3af. The next executable work is
 the autonomous index repair phase on isolated disposable fixtures.
@@ -20521,17 +12384,6 @@ opened readers kept their snapshots. The earlier change record, both file
 records and the committed vector row remained readable. Stale or mismatched
 inputs, a failed control, expiry, cancellation before commit and SQLite
 writer contention each left the old publication intact.
-
-Cargo 1.98 Windows Store Clippy passed on all targets and features with
-warnings denied in 32.966 s. Nextest ci selected two Store library tests
-with all features, passed both and skipped 919 in 106.593 s including the
-build. The guarded human shell used the warm answer-loop/target-cuda
-target with incremental compilation enabled and audited 564 changed
-outputs. The input digest receipt is
-2db00fa180403c4e21a5489d2a30a7af31cf97bc562d62fefcb793ab70feca01.
-Exact commands, build timings and owner admission are in
-L5C/windows-completion-fts-repair-preflight-r1. The execution receipt is
-9ce5fbae9700c0cedd7bf6c549a5628068e10540aa7c265b59df8c7152ecc208.
 
 This proof uses a raw, detached payload. The live Current owner uses
 retained extraction JSON with a separate digest. Independent Search and
@@ -20558,24 +12410,6 @@ kept its cited hit, and the control and no-match results, file rows and
 committed vector remained within their tested invariants. Stale settings
 with the same token, an intervening configuration publication, wrong source
 or payload identity, failed controls and permit reuse were refused.
-
-The first native batch passed Clippy and both detached selectors.
-The Current test stopped at fixture admission because its legacy
-extraction profile defaults to Detailed and the test declared Balanced.
-The corrected fixture uses the matching saved configuration. Both runs
-are retained in L5C/windows-completion-current-repair-preflight-r1 and its
-r2 sibling. The r1 execution SHA-256 is
-452a58cee8660d47f16128ce4a4b93f4ad98b645ade758665938234b4739d3b4.
-On r2, all-target and all-feature Store Clippy passed in 16.46 s with
-warnings denied. Nextest ci passed all three selected tests, with 919
-skipped, in 49.25 s including the build. Cargo used the warm Windows
-answer-loop/target-cuda target and incremental compilation. The checked
-human shell audited 164 changed outputs and retained the source digests
-and exact command, scope, resource admission and timing receipts.
-The r2 input identity is
-67d2516eb8e4855ae55804f82b94d2a7ec85350882a430909f85266e1ec019b5
-and its execution receipt is
-253a85ed785fc3a8d3712e6d652857400a8b249e0e7c43f6a22949024e7fd62e.
 
 The repair entry remains test-only. Next wire nomination and bounded
 verification to the existing maintenance owner on a disposable collection
@@ -20764,12 +12598,6 @@ or otherwise unknown allowance stays on deferred repair.
 
 ### 25 November 2026 — Stage A freeze and first-reply treatment preparation
 
-Fresh Codex prompt manifests now pin actual scenario and model inputs,
-runner and catalog identities, tools, prompts and the production strict
-judge schema. Normal Windows Stage A specs enforce the existing model
-roles, 20-scenario roster, fresh controls and CUDA Answer arms. The
-Astra panel is admitted at the baseline and final change set only.
-
 A controller-only helper can authenticate the complete-evidence input
 manifest and exact retained UTF-8 excerpts. It binds the first canonical
 Answer dispatch content digest to the actual delivered text and preserves
@@ -20896,16 +12724,6 @@ retained charge while the hook is held, owner settlement, and stale grant
 refusal. Successful embedding is covered by separate route tests. This
 change affects test expectations only.
 
-Pinned offline CUDA Clippy for airk-https with all targets and features
-passed in 57.760 s. Nextest CI selected one test, with one pass and 120
-skipped. The test took 0.352 s, and the command including compilation
-took 276.335 s. The warm answer-loop/target-cuda used incremental 1
-and audited 7,091 generated outputs under the interactive human owner.
-The exact execution receipt under L5C/windows-l6-held-inference-final-r1
-has SHA-256 9af43c5ead789be02db2ac40226d146d6625edff5347e3ee3010afdd1622a607.
-This resolves the focused r5 assertion. The remaining L6 accounting and
-live candidate shakedown are separate checks.
-
 ### 25 November 2026 — Paused and concurrent native lexical repair
 
 The checked Windows CLI fixture issued real standalone Window calls
@@ -20917,14 +12735,6 @@ omission both observed the original publication and shared one
 subsequent Verify job. Both cases held the original reader pin and
 checked the healthy and legitimate empty controls. The first-request
 repair regression also passed on the same fixture source.
-
-Scoped all-feature CLI tools Clippy passed in 2.51 s. Nextest CI ran
-three selected tests serially in 52.188 s, with three passes and 31
-skipped. The command including compilation took 98.13 s. The first
-attempt stopped in Clippy on two needless closure borrows. The
-corrected warm answer-loop/target-cuda used incremental 1. Execution
-receipt L5C/windows-completion-paused-concurrent-r2/execution.json
-has SHA-256 5e921b354e3a560eb729220707303539877cc1a9b1e8d1fd76113f30b157a4d7.
 
 The separately selected synthetic stress probe used 40 matched healthy
 requests and 40 mixed requests, with four fixed injected omissions.
@@ -20948,68 +12758,6 @@ deadline and cancellation decisions passed at component scope.
 External peer-close propagation during an in-flight repair and the
 matched ordinary workload latency measurement remain open.
 
-### 25 November 2026 — Current Windows CUDA candidate shakedown
-
-Workspace Clippy passed on 334dec45 with all features and targets,
-locked and offline, in 66.02 s. The private service fixture compiled
-in 293.00 s and the matched CLI in 0.44 s in the warm
-answer-loop/target-cuda with incremental 1. Build execution in
-L5C/windows-completion-review-image-r2 has SHA-256
-84c654c8717de3039ff0bb1a434b6f67f0d5707968078a4dea56baeb347a8a40.
-The source-bound CUDA image manifest has SHA-256
-009b111ab90996a322c0cb20f957e2d6c2e4b91100fcd5d8003ed097fe9aae36.
-The checked candidate staged byte-verified provider files from the
-existing approved runtime. The first preparation stopped before Cargo
-when the older Search image lacked reclaimed DLL copies.
-
-The same-install fixture reopened both original Ready Hybrid
-publications with the authenticated Focus 1024 W8 and Compact FP16
-CUDA pair. All ten final native Answer smoke responses passed,
-including the fresh re-enable records.
-
-| Stages | Bookbuilder | Munarium |
-| --- | ---: | ---: |
-| Neither | 4,966 ms | 1,145 ms |
-| Focus | 5,980 ms | 1,974 ms |
-| Arbiter | 7,282 ms | 2,112 ms |
-| Both | 7,451 ms | 3,280 ms |
-| Both after Focus re-enable | 7,690 ms | 3,285 ms |
-
-The first Arbiter-only probe identified the remaining Focus stage.
-The harness explicitly disabled Focus and passed the fresh replay.
-Recorded legacy status tracked the requested configurations.
-The separate device-status interface continued to return the exact
-typed arbiter_configuration_migration_refused response across the
-legacy configuration transitions. Canonical index status and Answer
-continued to serve. The checked final switch receipt is
-L5C/windows-completion-review-live-r1/switch-execution-r4.json,
-SHA-256 eb4cc0080293ad5fe49a11acc82e2e05cb414825acd7485704905cd860ca413e.
-
-Cold Focus and Arbiter enables took 7.682 and 9.199 s. Focus re-enable
-took 4.674 s. A 200 ms adapter-wide switch sample peaked at
-10,271 MiB across 170 samples. Arbiter's manual disable and reload
-took 8.688 s for re-enable. A Munarium Answer admitted during that
-transition reached delivery in 8.429 s, retained seven records,
-and disclosed context_absent and search_focus_deferred. Reload
-receipt SHA-256 is
-7ba757630fbc1e3b977b363ab62bc1ec6753edb237e0e15723fe3603e04ea1a3.
-The separate Munarium 1,800 ms work-budget case delivered a typed
-deadline partial with six records after 3,333 ms of client time
-including attachment. That observation does not establish a 1,800 ms
-client wall ceiling. Deadline replay SHA-256 is
-f5e87c7b039b4a95f8f6ca2e7dd75cffec934a511178e548e2ba15da8250c24f.
-
-All 16 native wrapper tool probes and all 30 predeclared leak probes
-passed. The leak check listed all 8,116 and 1,023 indexed paths,
-respectively, with no forbidden index or leak finding. The final
-settled read retained both publication tokens. The exact report
-hashes are 3bdb7ba93c6f1a0556a529d9403b9b4f94fff4ba86d893e70d5924edafa85a6e
-for tool probes and
-d71d2bc7d574bd32cd40cec74af6cec8aeb7dca45c1d0f92461679176617f07b
-for the leak check. On clean shutdown the job had zero active
-processes and zero members. The native close digest is
-7ed69a9bf6418bc09e013d1e131bee34be8e8e23c1e7e024ce1373a00e80ae2c.
-
 ### 25 November 2026 — Windows capacity observation and live evidence freeze
 
 On this separate capacity workload, all four fresh Answers completed
@@ -21032,26 +12780,7 @@ case per repository delivered the approved 8 and 5 evidence passages
 respectively and retained both unchanged native replies separately.
 The live preflight did not launch a hosted actor or judge.
 
-The dedicated hosted account has no recorded sign-in yet. Once signed
-in, reopen the exact settled Windows candidate if necessary, check
-the same publication tokens and tool catalog bytes, and enable Focus
-and Compact FP16. Bind a fresh ceiling spec to that live handle using
-complete_evidence_pass.py and run it with run_pass.py --stage all.
-The baseline remains gated on the ceiling disposition. Windows
-transport parity and cost accounting continue separately.
-
 ### 25 November 2026 — Matched ordinary Window Search timing
-
-On the same checked Windows host, the 334dec45 private CUDA
-candidate and exact retained pre-repair 754951d7 fixture served
-the same 20 frozen ordinary Search inputs. Both optional stages
-were disabled. Each arm warmed on one complete pass and measured
-four more passes, for 40 paired observations per repository.
-All measured replies used terse standalone M3 Window Search,
-the default requested mode and complete Hybrid execution. Each
-pair retained the same query arguments, scoped index and project
-memberships, policy and publication. No hit or truncation digest
-changed.
 
 | Repository | Control p95 | Candidate p95 | Ratio |
 | --- | ---: | ---: | ---: |
@@ -21066,15 +12795,6 @@ leave the cost of real repair-eligible ordinary traffic unmeasured.
 Inline same-request success, deferred recovery and coalescing have
 their own Windows fixture evidence above.
 
-The unprivileged observer initially opened a Window with no project
-membership. The read guard refused it before Search, and the
-diagnostic confirmed scoped_read_unavailable. The final observer
-pins the reviewed query project for each repository and validates
-the returned membership. Scoped all-feature Tools Clippy took
-2.62 s and the Cargo test build took 44.80 s, warm
-answer-loop/target-cuda with incremental 1. Build receipt digest
-is 1b919aa4bae05eb2dcf364454616ef9e65c8cf3fc557e584a6b72c2b6968786a.
-
 The input, ownership and raw measurements are under
 L5C/windows-completion-corpus-timing-r2. The comparison receipt has
 SHA-256 d9399af73394687c754d56c4353f7ded08f88d8eb73509202d6132b77ba19e39.
@@ -21085,16 +12805,6 @@ The current native transport and normal managed client parity
 check is the next L6 action.
 
 ### 25 November 2026 — Current Windows L6 transport and managed clients
-
-On 68ff4c6a, Nextest CI selected four combined_reads cases with all
-features, locked and offline. All four passed with 60 skipped.
-The native cases took 23.136 s and the command took 121.66 s with
-compilation. The warm answer-loop/target-cuda used incremental 1.
-The selected cases compare complete singleton and many/Open Answer
-packets across the native pipe, CLI and HTTPS MCP, plus canonical
-read families including Search and Parse. The exact execution receipt
-under L5C/windows-completion-l6-current-pair-r1 has SHA-256
-ddccb30331ec6358961f0648568a1ce42adf605af9c6e704c8e93c97f7dd64b8.
 
 The matched normal Windows 1.8.209 debug runtime staged on the
 same source in 359.434 s under the checked r7 static CPU environment.
@@ -21119,15 +12829,6 @@ and exact command receipts have SHA-256
 64e49a2ad220bdcd66a733cbf80179001408dbe35291669eee1d2292cca3130e
 and 154b3dc2f0598d2898fb7ef350d591a3fd5424f127c2de9ab6ab5c125a4f2b54.
 
-These are the current scoped L6 checks relevant to the private
-Windows evaluation. The earlier full workspace sweep remains
-recorded with its 261 failed cases and no doctest selection. The
-frozen private /3 CUDA configuration follows the reviewed typed
-device-status refusal for profiles outside the compiled catalog.
-The tested legacy profile and index reads passed. This does not
-establish a successful device-configuration migration on any
-compiled-catalog setup.
-
 The capacity trace verified 12 distinct fresh delivered jobs and
 174 distinct dispatches with admission, response and settlement.
 Receipt SHA-256 is
@@ -21138,30 +12839,7 @@ The exact copy size was 2,237,340,258 bytes. The reclaim receipt has
 SHA-256 5dc1fcd55050f9decb89fe80c96f802dd2bff0ab28669d08806600299a0e1ee7.
 The candidate image and compact evidence remain available for resume.
 
-Both CUDA lifetimes are cleanly closed. The 20-case complete-evidence
-freeze was reverified and has no hosted sign-in or scored sessions.
-The next executable action after interactive sign-in is to reopen
-the same settled candidate from win-completion-repair-control-r1,
-check the two frozen publication tokens and catalog, and enable
-focus-1024-cuda and context-compact-fp16-cuda. Generate a fresh
-complete_evidence_pass.py spec bound to that Ready handle and run
-run_pass.py --stage all on the pinned Sol/Astra roles. Apply the
-12-of-20 and five-per-repository review trigger before opening the
-judged Windows baseline. The three cumulative Windows change sets
-and the manual Windows results review remain ahead.
-
 ### 26 November 2026 — Due Verify during Windows evaluation restart
-
-The dedicated Codex evaluation home passed the pinned stock
-executable's ChatGPT login-status check. The CUDA lifetime
-win-completion-ceiling-live-r1 attempted to reopen the same settled
-control. It failed before Ready with Restart has native
-pending/running work. Its owned process group ended empty. The
-last successful predecessor had closed at 10:33 p.m. Denver time
-with no unfinished work. Registry events 716 through 718 record
-the Munarium automatic Verify entering pending, running, and
-pending again at approximately 4:38 a.m. on the new startup.
-The fixture had been offline across that interval.
 
 The retained-lease startup guard runs before the project
 supervisor. The restarted evaluation owner checked for idle
@@ -21196,96 +12874,6 @@ at 0. Both audit coverage heads match the earlier frozen
 publications. The settled recovery receipt under
 L5C/windows-ceiling-settle-automatic-verify-r4 has SHA-256
 01b6fddada9178d80520bd413a64234632c33c2c9403dadec87aa1ec30b6081.
-
-Settled-reuse startup and closure now compare the durable source
-job roster. Added and missing entries both fail the check. The
-model-free regression covers rollover, added Index or Vector
-work, and a missing durable entry. Four focused fixture tests
-and 13 GPU harness tests passed. A broader fixture command ran
-70 and had two failures outside this selection. Its source
-root test assumes temporary roots outside the checkout and the
-throwaway Git snapshot test failed during git init under the
-checked temporary root. The frozen 20-case Codex inputs reverified
-at the same SHA-256. The harness correction does not change the
-scenario or role inputs.
-
-The corrected private restart now carries a one-use proof from
-the stationary check under the retained service lease into the
-evaluation factory. The factory still checks the exact saved
-configuration and lease identity. Native pre-existing jobs,
-paused work and unfinished configuration still refuse before
-supervisor startup. A Verify admitted after that check no longer
-invalidates the accepted restart. The test-support paths for the
-CPU, CUDA, acquisition and change-set fixtures use the same proof.
-
-Windows airk-service Clippy passed with all features and targets
-in 5.85 s. The focused offline Nextest CI run selected 17 tests,
-with 17 passed and 459 skipped. The command took 109.74 s with
-compilation on the warm answer-loop/target-cuda, incremental 1.
-The new regression proved post-check Verify, foreign-lease
-refusal and exact configuration drift refusal. The earlier
-attempts identified two test fixture defects, an unwithdrawn
-setup intent and a descriptor with the wrong native ABI.
-The checked final execution under
-L5C/windows-ceiling-stationary-restart-check-r3 has SHA-256
-7c762d4ae5992d9c49241c2d6111af403e50cb288ffc33e1a06d9f5a51adfc09.
-Next stage the corrected image, reopen the settled native
-publications and reauthenticate the matched tool catalog before
-the hosted gate.
-
-### 26 November 2026 — Windows CUDA complete-evidence review trigger
-
-The corrected 0b8b9d4b CUDA image staged from the matched warm
-target in 114.11 s for the service and 0.39 s for the CLI.
-The build execution SHA-256 is
-719a640574a9b98c0dfa0e097a5c39d861bc6773d27aef19523bab23240c74ad.
-Its image manifest SHA-256 is
-ea9d34ee6f0fdf57df5d73825ec60532a99d55285c0e880e7d4dad655fa8740c.
-Lifetime win-completion-ceiling-live-r2 reopened both frozen
-Ready Hybrid publications without a source I/O job change.
-The fresh 60-tool catalog reproduced the frozen native bytes.
-The 20-case Codex freeze retained SHA-256
-77afe3c5581533534e1a16d24cd0d3df75b64a91f0a3df5e9ffb2aeb6e09b878.
-
-All 20 hosted GPT-6.2 Sol medium sessions completed on the
-both-model Windows CUDA arm. The gate authenticated the first
-dispatch and all 113 required source spans supplied in those
-first deliveries. Both Astra medium scoring verdicts and the
-separate Sol medium diagnostic verdict were valid for every
-case. The adjudication yielded two correct finishes, both on
-turn one.
-
-| Repository | All essentials in first delivery | Authenticated essentials | Correct finishes |
-| --- | ---: | ---: | ---: |
-| Bookbuilder | 10/10 | 61/61 | 0/10 |
-| Munarium | 10/10 | 52/52 | 2/10 |
-| Total | 20/20 | 113/113 | 2/20 |
-
-The adjudication recorded 12 briefs more than one essential
-fact short, three one essential fact short and three that
-followed misleading evidence. The two Astra judges agreed
-on all 20 final grades and differed on one essential-note
-label. The Sol diagnostic grade agreed with each Astra judge
-on 18 of 20 cases. This result fell short of 12 correct
-finishes overall and at least five in each repository.
-
-The private retained development run is
-passes/07-windows-complete-evidence-r1. Its disposition SHA-256
-is 4e0e6eedd013e5db5972804e37a20195ba141f9a46d6fbd6f184a77cc23fd0ec.
-The private reports/windows-complete-evidence-review-r1.md
-links every brief, exact delivered first reply and all three
-verdicts. Its verified SHA-256 is
-80aa50ff121916abf676689b72f3d838481426cb4c797131519fc880d22ec72d.
-The runner's bounded disposition output has SHA-256
-4c405abed6e65387ef70c7212a506f50812dfad65e83e75b4440dd3f46188712.
-
-Both model stages disabled and the native lifetime closed
-with zero owned processes. The complete native dispatch
-recorder closed with 1,420 records, zero dropped and zero writer
-failures. The native close SHA-256 is
-ed5bfe5804bc7f2cb1b20ac7d7478c5e0bff5395cc792ff9ded2474ffb4cb337.
-The normal Windows baseline and the three judged change sets
-remain gated on the user's review of this result.
 
 ### 26 November 2026 — Retrieval strategy for the Windows review
 
@@ -21361,7 +12949,6 @@ The [combined strategy](../arbiter/retrieval-strategy-combined.md) pairs the two
 
 The user clarified the product objective and requested one commit and push for all pending files. The completion plan and [implementation instructions](../arbiter/retrieval-strategy-combined.md#implementation) now require a general retrieval policy and describe how to test it on an independently authored task in an unfamiliar collection. The documentation check verified all 20 prompts, 40 original walkthroughs and local links. The Windows evaluation remains paused.
 
-
 ### 26 November 2026 — Gather Context development comparator
 
 The user directed implementation to begin and authorized parallel agent work.
@@ -21401,7 +12988,6 @@ Munarium files and found no extra exported paths. The source trees and Git
 archives retain their original identities. Repository checks and whitespace
 checks passed before this entry was amended with the export results.
 
-
 ### 26 November 2026 — Gather Context known-address native slice
 
 Known repository-relative `path:line` and `path:start-end` inputs route one
@@ -21420,35 +13006,7 @@ because the shell matched Nextest's multiline version output as an array.
 The corrected invocation authenticated 0.9.148 and passed the locked
 offline dependency resolution.
 
-Checked Windows `TYAI\tdotn`, same SID and owner as above, ran offline on the
-warm `answer-eval-r1/answer-loop/target-cuda` with incremental 1 and a 32 GiB
-reservation above the 200 GiB floor. The source was frozen by file hashes
-in the admission receipt. The exact commands and per-command log hashes
-are in `passes/gather-context-native-check-r3/execution.json`.
-Its SHA-256 is
-`91a71adc507715c394bff87187ec693652673b351fc9d7f430f7bc78040d138e`.
-Locked tree completed in 0.503 s, scoped Clippy in 91.038 s, the matching
-Nextest inventory in 122.425 s and the actual CI-profile run in 1.488 s.
-Nextest selected 20, passed 20 and skipped 468. Changed Rust formatting
-and scoped whitespace passed. Compiler descendants had exited and newly
-observed outputs passed the human-owner audit. The slice establishes
-native planner and retrieval behavior under the tested configuration.
-
-
 ### 26 November 2026 — Gather Context Windows controls and representative diagnosis
-
-Both settled Windows CUDA publications reopened with the exact historical
-`0b8b9d4b` service and paired CLI. The scoped runtime reported Focus and
-Arbiter off at start and end. The canonical Answer path returned all 20
-native control replies. The capture
-`passes/gather-context-native-control-r1/capture.json` has SHA-256
-`bb508ea88d70549b4bd1dc8407d8865cf7d79f6dd7dab71a9ac834d1ee302009`.
-It authenticated 218 exact delivered Bookbuilder passages and 169 Munarium
-passages. Clipped, unresolved or differing passages stay explicit. Exact
-passage counts are independent of essential coverage and brief grading.
-The private native lifetime `win-gather-context-control-r1` closed naturally
-under its owned job. Both frozen universes and the prior 2/20 disposition
-retain their original identities.
 
 The representative Bookbuilder C2 Sol diagnostic closed all three actors and
 six independent masked Astra judging sessions. Both judges agreed on each
@@ -21470,7 +13028,6 @@ and discarded evidence is retained under
 It maintains the 12-call cutoff and records actor failures in the denominator.
 The workspace's verified same-user PowerShell and child output checks still
 apply. The full diagnostic and the matched native candidate remain open.
-
 
 ### 26 November 2026 — Gather Context scoped reader candidate source
 
@@ -21511,24 +13068,7 @@ Next stage the matched candidate service/client pair on Windows from the
 reviewed source, reopen the same two publications with both models off,
 and compare all 20 cases against the frozen native control.
 
-
 ### 26 November 2026 — Matched Windows M2 reader replay and diagnostic cap direction
-
-The signed M2 candidate `c4738a11` linked against the exact retained CUDA
-archive and approved bundled FP16 inputs from the control. The build staged
-service SHA-256
-`7efa52139f448f8d146b759217e6b42aea179740346531c986023d65a52847b7`
-and paired CLI
-`5f758284cfb32d99794376b76468201a64e31c36c89b2428625bcf52e69a1402`.
-Both builds used the original target with incremental 1. The service and
-CLI commands took 74.804 and 64.883 s, respectively. Execution SHA-256
-`184f99e1a5eb1d07eca38591b08d0d44a7e2e0ecc28b584b78e882ba06a6e193`.
-The first two build attempts stopped on the previously provisioned bundled
-model path and the static ORT link input. Both input files were rehashed
-before the successful diagnostic relink. A fresh producer-chain
-verification independently refused a changed historical helper; the
-diagnostic uses the byte-identical retained archive at its existing
-evaluation identity. This is a private native evaluation image.
 
 All 20 M2 requests on the two frozen publications completed with both
 stages observed off at start and end. The owned candidate lifetime closed
@@ -21558,7 +13098,6 @@ baseline remains paused at the Windows review.
 ### 26 November 2026 — Gather Context source-derived follow-ups
 
 - Added a bounded follow-up for exact punctuated first arguments observed in a cited source read. It reopens an observed contrasting call at a new indexed range or searches within the request scope to nominate one. Lexical hits alone leave coverage unchanged. The same bounded canonical Read File, scope, hash and per-need deduplication apply to confirmation. This changes internal action choice without changing the public operation or reply shape.
-- Windows focused kernel Clippy and Nextest passed with the pinned offline lock, incremental warm CUDA target and effective account and token owner TYAI\tdotn. The transfer unit cases include renamed literals, moved paths, a misleading search hit and rejection of fabricated or incomplete calls. Nextest ran 10 tests with 491 filtered. The receipt retains commands, source hashes, target and timings at `answer-eval-r1/passes/gather-context-m3-check-r1/execution.json`, SHA-256 `1fb4986fac48ce3db1aadf5c69e9903c96df9328b50cf8dc3983cdb8130355c8`.
 - Next run the changed composition against retained evidence and extend verification to the complete request path with a renamed joined target. Compare the native candidate on the existing frozen publications and complete the hosted control and 24-call diagnostic. The 132-call native budget remains in effect.
 
 ### 26 November 2026 — Gather Context delivers only packed clause citations
@@ -21581,7 +13120,6 @@ baseline remains paused at the Windows review.
 
 ### 26 November 2026 — Final deterministic Windows replay and hosted call counts
 
-- The signed native source `4df7c8c8` staged the checked CUDA service (SHA-256 `fa355b4d6b7f4a89d78d307f970dd15f564d950c9511b74f7fd3dd4299e1bc69`) and paired CLI (`5f758284cfb32d99794376b76468201a64e31c36c89b2428625bcf52e69a1402`). The private retained static CUDA input was byte-identical to the recorded input. Compile and custody receipt `answer-eval-r1/passes/gather-context-final-image-r1/execution.json` SHA-256 `40dfb502bcd530223183af1e2b7dbe7e6ced5cc16dfb6d98c45b533e8d4c3c92`. This is a development fixture image.
 - All 20 native cases returned under the same frozen publications with Focus and Arbiter off at both observations. The exact lifetime `win-gather-context-final-r1` closed naturally with no owned processes observed afterward. Candidate capture, comparison and 20-row report are in `answer-eval-r1/passes/gather-context-native-candidate-final-r1`, with SHA-256 values `48b17af63375fc8a4266274381d517844620a6c3382c2cb8217747f3f5cae34a`, `71466bc4dfff83b302d72bfab9e35cb0d967e19700025b79d72f0b217537eaae` and `86657e595761462446cec401751c53a3eea6a30eee7b715688ec514676c642b7`.
 - Each arm delivered the same two of 113 authenticated required ranges. The native control delivered 387 verified passages using 236 calls, and the candidate delivered 320 using 261. Median observed transport times went from 8.182 to 15.224 seconds for Bookbuilder and 1.980 to 4.962 seconds for Munarium. Munarium C1 was the first unresolved case with zero of six required ranges in both arms and 19 versus 22 reported native calls. The public reply did not enumerate the underlying action sequence or scan work, so no first-dispatch divergence or exhaustive absence is established. A one-case private nomination-to-delivery trace would distinguish extra work spent on redundant candidates from useful retained ranges omitted in the reply. The native replay gives no basis to promote the combined candidate.
 - The 24-call hosted actor completed its 20-case roster, exact result SHA-256 `d4e0bc724a8b7fb01a79dd458b58ad914f5429106435bab6c3247ccba3ecccae`. Five ordinary sessions completed at 24 calls and seven at 12. Two newly completed and four newly exceeded the limit. Median observed session time went from 54.792 to 78.078 seconds. The tested 25th call returned a refusal without dispatching another source read. Two blinded judges assess each completed session. Product qualification remains subject to the recorded complete-evidence review trigger.
@@ -21603,27 +13141,20 @@ baseline remains paused at the Windows review.
 
 ### 26 November 2026 — Gather Context model configurations, weights and 16 GB target
 
-- The user reviewed the Windows disposition and set the next comparison. Test Gather Context with Context on and Focus off, then with Focus and Context on. Focus by itself is not run, because the user does not expect it to reach the goal. The both-models-off loop is not replayed, and the settled `4df7c8c8` capture stays the control. The user's reason is that fixed rules and retrieval readers are insufficient and inference is needed to prepare context as an agent would. Model weights change where the trace requires it. Both configurations must run on a 16 GB GPU. A user without one may not be able to use Gather Context, and a route for a smaller GPU is open for proposal.
 - The user relaxed the success rule. A result succeeds when the reply gives an AI agent most or all of what it needs and at most two follow-up calls complete its preparation. Identity with the reference notes is not required. The agent carrying out the plan judges each result directly, with no separate headless judge sessions. The [rubric](../arbiter/answer-evaluation/rubrics.md#sufficiency-standard-from-26-november-2026) records the standard. The completion plan's substantial-win rule still names the earlier rule and blinded judges. Whether it adopts the new standard is the user's decision at the Windows review.
-- The [combined strategy](../arbiter/retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration) now carries these decisions, a weight-change procedure under the existing training exclusions, and request-time use of the indexing grammars on retained source. The user's own uncommitted edits to that section were kept. The further edits are Claude's, made at the user's direction as design input.
 - Claude's unreceipted reads of the settled evidence, as design input: all 60 native replies of 26 November made no Focus call and no Context call. In the 20 final-candidate replies, 4 of the 113 required passages were opened at the required lines, 20 were listed there and never opened, 35 lie in a surfaced file at other lines and 54 lie in files never surfaced, 45 of those in Bookbuilder. The maintained evaluator has not reproduced these counts.
 - Open for the user: Claude's assessment is that Context, as a score-only model choosing among cards that fixed rules propose, cannot supply the missing lookups, and that a weight change cannot add that ability. The plan carries a proposed check and leaves any replacement to the user. Who carries out the plan is also open, because the standing assignment reserves implementation and testing for OpenAI models.
 - The shell and the direct-edit path were verified as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`, through the execution guard and the session's host process chain. The output parents passed, and the three edited documents kept their owner and access policy. The repository check passed for 10,803 public files and the whitespace check passed. No build, replay, model run, hosted session or commit took place.
 
 ### 26 November 2026 — Single-stage Arbiter on Qwen3-Reranker-4B
 
-- After the model discussion the user chose a single-stage design. One model, Qwen3-Reranker-4B, serves one inference stage named Arbiter that does the work Focus and Context did. Its weights are stored at 4 bits and computed in FP16. Today's Focus and Context models are superseded for Gather Context and are not run, so the two-configuration comparison recorded above no longer applies. The settled `4df7c8c8` capture remains the control and is not replayed.
-- The [combined strategy](../arbiter/retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration) records the design. Every decision in the loop is put to the model as a pair it judges under a task instruction: ranking passages, ranking next reads, ranking lookups from the task and checking coverage. The plan starts from the published checkpoint with no training, expands the 4-bit weights to FP16 at load on 16 GB cards, and keeps packed 4-bit weights as the route to smaller cards. It names three first tests: the 4-bit build keeps the ranking of the FP16 build, instructions work for judging actions, and time fits.
-- Claude checked two facts before the edit. The publisher's model card reports MTEB-Code 81.20 for the 4B against 73.42 for the 0.6B and 81.22 for the 8B, an Apache-2.0 licence, a yes or no readout and a recommendation to run in FP16. In the inference pool, residency, active profiles and the running stage are keyed by stage, and each model choice maps to one stage, so two stages naming one checkpoint would load it twice.
 - Open for the user: collapsing two stages into one changes the saved stage configuration, the receipts and the client switches. Qualifying the 4-bit build by agreement in ranking would replace the 0.007 raw-score limit for this model. Ordinary Search would get a slower reranker. The assignment file and the completion plan still name the earlier model selections and a Focus-only arm. Who carries out the plan remains open.
 - The same verified shell and direct-edit path were used, under `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The output parents passed, and the edited documents kept their owner and access policy. The repository check passed for 10,803 public files and the whitespace check passed. No build, export, replay, model run or commit took place.
 
 ### 26 November 2026 — Arbiter plan detail from a second review
 
-- The user supplied a review note written by GPT and directed that the improvements Claude drew from it be applied to the [combined strategy](../arbiter/retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration). The single-stage design is unchanged.
 - The plan no longer commits to pair judgments for every decision. Arbiter keeps a pair judgment and a one-pass roster choice on the one resident, and a test chooses between them for next reads, lookups and coverage. Coverage is treated as a separate skill: until a test shows it tells complete from partial evidence, a coverage score may lower a need's priority but cannot end work on it.
 - Added detail: a fifth use that orders and trims the reply by score, request state built by the kernel, input budgets that start at today's 1,024 and 8,192 tokens with 32K as the documented maximum, one resident and one queue owned by checkpoint identity, thresholds fitted per use on the deployed 4-bit build, private evaluation switches per use, no model call where there is no choice, and a proof list before packed weights are admitted. Training now produces one final checkpoint, with low-rank tuning merged before quantizing, across five kinds of example.
-- Not adopted from the note: packed 4-bit weights in GPU memory from the first build, a model-chosen split, and an ONNX Runtime WebGPU detail that Claude did not verify. The plan still expands to FP16 at load first.
 - Claude verified two things the note relies on. The published configuration gives 36 layers, width 2,560, a vocabulary of 151,669, tied embeddings and 40,960 positions, against the 32K context the model card documents. AIRK's current choice compiler builds a one-pass roster with option letters A to H.
 - The same verified shell and direct-edit path were used under `TYAI\tdotn`. The edited documents kept their owner and access policy. The repository check passed for 10,803 public files and the whitespace check passed. Nothing was built, exported or run.
 
@@ -21632,8 +13163,6 @@ baseline remains paused at the Windows review.
 - The user directed Claude to carry out the single-stage Arbiter plan ("I want you to do all this work"). This replaces, for this plan, the earlier rule that OpenAI models do the implementation, testing and judging. Claude's verdicts are its own judgment and are labelled so.
 - First step done: `scripts/arbiter-answer-eval/gather_context_loss_stage.py` reads delivered replies and reports the furthest stage each essential note reached. Its 11 unit tests pass. On the 20 settled final-candidate replies it reproduces the earlier one-off count exactly: of 113 essentials, 4 opened, 20 listed and never opened, 35 in a surfaced file at other lines and 54 in files never surfaced. Bookbuilder has 1, 5, 10 and 45. Munarium has 3, 15, 25 and 9. The count is now reproducible from maintained source, so the plan's "design input" label on it no longer applies.
 - Command, from the repository root with `$campaign` set to the private `answer-eval-r1` folder: `python -B scripts/arbiter-answer-eval/gather_context_loss_stage.py --scenarios (Join-Path $campaign 'scenarios') --replies (Join-Path $campaign 'passes/gather-context-native-candidate-final-r1')`. It read private inputs and wrote nothing.
-- Not yet done: judging the 20 settled replies for sufficiency. The rule's follow-up calls need the frozen publications served again. The settled fixture, its sources and the closed `win-gather-context-final-r1` lifetime are on disk, and no evaluation service is running. The next action is to reopen that installation with both models off through `gpu_fixture.py start --restart-from` with `--reuse-settled`, after reading the exact image and pair pins of the closed lifetime.
-- Reopening was attempted once and refused. `gpu_fixture.py start --lifetime win-arbiter-baseline-reads-r1` used the closed final lifetime's image, pair, inputs and repositories with `--restart-from win-gather-context-final-r1 --reuse-settled`. The fixture service exited before readiness with `CUDA restart lineage bound exceeded`: the request carried 17 CUDA successors and `MAX_SUCCESSORS` in `evaluation_fixture_tests/restart.rs` is 16. No index, model or GPU work started, no fixture process remained, and the attempt left 29,929 bytes of logs under that lifetime folder. D: had 1,037,768,126,464 bytes free afterward. The bound is a deliberate guard and was not worked around. Serving these publications again needs a user decision: a reviewed change to the bound with a rebuilt fixture image, or a fresh installation. Follow-up reads against the pinned source exports are the other route and would change the rubric's "same tool surface" step.
 - The new files and the harness README were written under `TYAI\tdotn` and audited for that owner.
 
 ### 26 November 2026 — Starting count under the sufficiency standard
@@ -21646,20 +13175,13 @@ baseline remains paused at the Windows review.
 
 ### 26 November 2026 — First probe of the published Qwen3-Reranker-4B outside AIRK
 
-- The user approved the install and said to proceed. The checkpoint download finished at 8,059,550,256 bytes. A private virtual environment under `answer-eval-r1/arbiter-single-stage/venv` holds torch 2.6.0+cu124, transformers 5.24.1, accelerate and bitsandbytes, with its pip cache beside it on D:. D: had 1,021,856,702,464 bytes free afterward, down about 16 GB across the download and the environment. The system Python was not changed.
-- New maintained tooling in `scripts/arbiter-answer-eval`: `arbiter_probe_cases.py` builds evaluator-side pair groups, `arbiter_pair_probe.py` scores them with the publisher's prompt and yes or no readout, and `arbiter_pair_report.py` summarizes and compares results. Ten model-free unit tests pass. The harness README documents all three. This is a PyTorch run of the published weights. It is not an AIRK export and not the product runtime.
 - Inputs: 153 groups and 1,193 pairs from all 20 cases, built from the scenarios, the pinned exports and the settled replies (`pair-probe-r1/pairs.json`, SHA-256 `f7bbc9847b3e77e92d4ed543a7ef9a30b971dc04ef9b9f12cf24501854ab4942`). Right candidates are the essential notes' own lines. Wrong candidates are passages the settled loop delivered that overlap no note. Some of those may be useful, so precision is understated.
-- FP16 on the RTX A6000 (`fp16.json`, SHA-256 `9752e27fe88c875e3b5fbce0ea7ea44a7436ff0e7a35ffa9bdc943adc1704dd3`): 68.7 s for 1,193 pairs at up to 2,048 tokens, 0.058 s a pair, peak 13.9 GB at batch 8.
   - Ranking passages against the whole task: the right candidate was first in 9 of 20 groups. Of 113 right candidates among 433, 40 ranked in the first five places, 24 of 52 in Munarium and 16 of 61 in Bookbuilder. About 26 would be expected by chance. Median score was 0.45 for right and 0.20 for wrong.
   - Judging a read from its path, range and first three lines: first in 8 of 20 groups, 35 of 113 in the first five places.
   - Coverage: the whole passage outranked its partial and neighbouring passages in 104 of 113 groups. As an absolute judgment it is weak: 50% of the incomplete candidates still scored above 0.5.
-- Weights loaded at 4 bits through bitsandbytes NF4 (`nf4.json`, SHA-256 `bb4278a2510e3a488a39b83882d289d1c96a57ad3dd75dabb24b484d4cd22f89`): 78.4 s, peak 8.7 GB. The top candidate matched FP16 in 12 of 20 passage groups, 15 of 20 action groups and 109 of 113 coverage groups, with a mean first-five overlap of 0.85 for passages and actions. NF4 is uncalibrated and is not the delivered quantization.
 - Reading, as Claude's judgment. With no training and the whole task as the query, the published checkpoint separates the essential passages from the loop's own distractors only modestly, and least in Bookbuilder. Coverage ranks well and cannot yet be used as a stopping threshold, which supports the plan's safeguard. Uncalibrated 4-bit weights do not keep the ranking. None of the plan's first tests is passed outright. Next: repeat with one query per need in place of the whole task, and with a calibrated 4-bit method, before deciding what training is needed.
 
 ### 26 November 2026 — Six follow-ups on the published Qwen3-Reranker-4B
-
-- The user asked for the two follow-ups and up to four more before the plan moves on. All ran on the RTX A6000 through the same PyTorch probe, on the same 20 cases and candidates as the first probe. The probe gained several queries per group, block-wise weight rounding expanded to FP16, and AIRK's one-pass roster form. The case builder gained query modes, longer read descriptions, the publisher's instruction and roster groups. The report gained a separation measure (AUC, the chance a right candidate outscores a wrong one). Sixteen unit tests pass under the private environment, and 15 pass with one skipped where torch is absent. Private inputs and results are in `answer-eval-r1/arbiter-single-stage/pair-probe-r2`.
-- FP16 results. "First five" counts the 113 required passages that rank in the first five places of their case; about 26 is chance.
 
 | Run | Passage: right first | Passage: in first five | Passage AUC | Action: right first | Action: in first five |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -21670,19 +13192,15 @@ baseline remains paused at the Windows review.
 | 6. Read described with 12 lines in place of 3 | 9 of 20 | 40 | 0.59 | 11 of 20 | 39 |
 
 - 1, the query. Cutting the task into clauses helps a little. Stating the need lifts the required passages in the first five from 40 to 92 of 113, with Bookbuilder at 48 of 61. The model recognizes the right passage when it is told what is needed. It cannot work that out from the task. The upper bound uses the reference notes' own wording, which no product prompt may use.
-- 2, 4-bit weights. Linear weights were rounded in blocks of 32 inputs with a scale and zero point per block and expanded to FP16, which stands in for the plan's first build. The packed form would be about 3.05 GB at 4 bits and 4.86 GB at 8 bits, with 388 million embedding and normalization parameters kept in FP16. On whole-task queries the top candidate matched FP16 in 13 of 20 passage cases at 4 bits, 15 of 20 with a per-block range search, and 19 of 20 at 8 bits, where no score moved by more than 0.05. On the need-stated queries the 4-bit build with range search kept the result: 20 of 20 right first and 91 of 113 in the first five against 92. Its top candidate differed in 6 cases, each time between right candidates. So 4 bits changes close calls and keeps clear ones, and 8 bits is close to FP16 throughout.
 - 3, thresholds. For coverage the whole passage ranks first in 104 of 113 groups and the AUC is 0.90, but 50% of incomplete candidates score above 0.5. A stopping threshold would need calibration, and no fixed 0.5 cut is usable.
 - 4, instruction wording. The publisher's default instruction and the task-specific one gave the same result within one case.
 - 5, scoring form. With eight options and one right, the one-pass roster put the right option first in 6 of 20 cases and the same options as pairs in 4 of 20. Chance is 2.5. Twenty rosters and 160 pairs took 10 seconds together. Neither form works untrained with the whole task as the question, and the roster is no worse.
 - 6, read descriptions. Twelve lines in place of three moved the right read to first place in 11 of 20 cases from 8.
-- Speed and memory at FP16: 0.04 to 0.06 seconds a pair at up to 2,048 tokens, peak 13.9 to 14.8 GB at batch 8. The peak is PyTorch's at that batch and is not a measure of an AIRK export.
 - Reading, as Claude's judgment. The checkpoint is a capable judge and the missing piece is the statement of each need. Wording of the instruction, the scoring form and the description length matter little by comparison. This bears on the plan's check that a judge is enough: either the kernel must derive much better need statements than clause cutting gives, or a model must write them. An 8-bit build is safe now, and a 4-bit build needs a better rounding method or acceptance on outcomes, not on identical order.
 
 ### 26 November 2026 — Needs written by a calling agent from the prompt alone
 
 - The user asked whether the tool's parameters and description could have the calling agent supply the need statements, and to measure it. A fresh Claude subagent was given only the 20 task texts and a draft `gather_context(task, needs, anchors, deliverable)` description. It reported reading that one file and nothing else, with no search, web or AIRK tool. It wrote 6 to 8 needs per task, 7.3 on average, plus exact anchors copied from each task. Claude did not write the needs, because it has read some reference notes.
-- The case builder gained `--query-mode needs --needs <file>`. Each candidate is scored against every need and keeps its highest score. Seventeen unit tests pass, one skipped where torch is absent. Private inputs and results are in `answer-eval-r1/arbiter-single-stage/pair-probe-r3`: `prompts.json`, `caller-needs.json`, `pairs-needs.json` and `fp16-needs.json`.
-- FP16 result on the same candidates as before, 6,649 pairs in 237 s:
 
 | Query | Passage: right first | Passage: in first five of 113 | Passage AUC | Action: right first | Action: in first five |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -21693,7 +13211,6 @@ baseline remains paused at the Windows review.
 
 - By repository, the agent-written needs put 27 of 52 Munarium and 29 of 61 Bookbuilder required passages in the first five. Bookbuilder gained most, from 16.
 - Reading, as Claude's judgment. Needs written before the agent has seen the repository close about a third of the gap between the whole task and the upper bound. The rest depends on vocabulary and facts only the repository holds, which a second call can use. One agent session wrote all the needs, so this is a single sample. Adding optional inputs to the public call needs the user's contract decision.
-- The user then decided the design ("Yes, one call"): Gather Context stays one tool, takes optional `needs`, `anchors`, `deliverable` and `known` beside the required `task`, runs each need as its own parallel job and unions the results by need. A separate tool for establishing needs was considered and not adopted. The [combined strategy](../arbiter/retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration) records the design. The public call shape still has to be recorded in its owning contract before any code changes it.
 
 ### 26 November 2026 — Caller needs and anchors: contract, Core and kernel
 
@@ -21701,51 +13218,19 @@ baseline remains paused at the Windows review.
 - Core. `ContextRequestV3` gained optional `needs` (up to 8), `anchors` (up to 16), `deliverable` and `known` (up to 32), each omitted when absent, so a request without them keeps its bytes and digest. `MAX_SUB_NEEDS` is 8. Kernel-derived sub-needs keep 4 under `DEFAULT_SUB_NEEDS`, and `MAX_CARD_SEGMENTS` and `MAX_DECISIONS` are unchanged. A reply sub-need gained `origin`, serialized only for a caller's need. The round-one read bound of a reply allows 16 anchor lookups.
 - Kernel. A request with needs is one part with no Split and no Plan decision, and the caller's statements are its sub-needs in order. Each anchor gets one exact lexical search in round one, and a failed lookup does not refuse the request. `deliverable` and `known` are validated and do not change gathering yet.
 - Generated outputs, each reviewed as a diff: the schema capture gained 88 lines and lost none, the TypeScript types were regenerated and pass their check, one Rust-emitted refusal case moved its boundary from 8 to 24 round-one reads, and the public Answer cases fixture gained 70 lines. The public tool's schema is generated from the request type, so the tool now advertises the four fields. Its description does not yet ask callers to fill them, and `task` is not implemented.
-- Validation on the warm Windows target `answer-eval-r1/answer-loop/target-cuda`, offline and locked, incremental 1, under `TYAI\tdotn`. Clippy with `-D warnings` and all targets passed for `airk-core`, for `airk-kernel` without default features (80 s), and for `airk-retrieval`, `airk-mcp`, `airk-frontend`, `airk-supervisor`, `airk-service` and `airk-cli` together. Nextest: `airk-core` 497 passed and 2 skipped, including two new request tests. `airk-kernel` arbiter tests 229 passed and 6 failed of 235. The six are the model coverage tests already recorded as failing on the unchanged predecessor, and their names match that record. Four new kernel tests in `arbiter::answer::tests::caller` passed. `airk-mcp` Answer tests 17 of 17, `airk-service` Answer job tests 48 of 48, `airk-frontend` 13 of 13 and `airk-supervisor` 11 of 11.
 - Not run. The `airk-retrieval` card tests need the ONNX Runtime library to link and selected zero tests without it, so they did not run. That crate's change renames a limit whose value stays 4. Nothing ran on the real indexes, because the fixture's restart limit still blocks serving them. No compiler process remained afterward.
 - Two corrections during the work. A formatter run over three crates rewrote unrelated files, which were restored from the last commit before any test ran. A scripted edit missed two request literals in `airk-mcp` tests, which the compiler reported.
 
-### 26 November 2026 — FP16 first, and caller needs on four real tasks with the model off
-
-- User decision: "Let's work all FP16 for now and we'll deal with quantization later." Arbiter is stored and computed in FP16 until the design works, and the bundled MiniLM stays the FP16 profile. The user added that MiniLM stays as the embedding model, since the service is a separate download and FP16 MiniLM runs on most machines. The 4-bit and 8-bit work is deferred. Recorded in the [combined strategy](../arbiter/retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration).
-- Stale build paths corrected. `airk-host/build.rs` accepts only `minilm-l6-v2-fp16-v1`, yet four maintained scripts and the campaign's `build-env.json` still named `artifacts/advanced-split/bundled-model-v3`, which holds the older INT8 exports. `fixture.py`, `run-selector.ps1`, `windows_cpu_product.py`, `windows_stock_cpu_installer.py`, `FIXTURE.md` and the campaign file now name `artifacts/indexing-plan/minilm-fp16-build-inputs-r1`. The model was not copied. The two product builders were not run after the change.
-- Restart limit (user: "Yes, raise it"). `MAX_SUCCESSORS` in `evaluation_fixture_tests/restart.rs` went from 16 to 64, because the fixture's seventeenth restart was refused.
-- Correction 1, profile identity. The first image refused to start: "selected model compiler/task source policy is stale or inconsistent". `answer_loop/cards.rs` in Core and `loop_cards.rs` in the retrieval crate are hashed into each profile's task policy identity, and the earlier entry's rename to `DEFAULT_SUB_NEEDS` had edited both. They are restored byte for byte. `MAX_SUB_NEEDS` keeps its name and value of 4, `MAX_NEEDS` is 8 for caller needs, and `DEFAULT_SUB_NEEDS` no longer exists. This replaces the naming in the entry above; limits and behavior are unchanged.
-- Correction 2, job reuse. The first run on real indexes returned the same job for both arms (`delivery.reused` true, 250 ms). The service's `request_digest` covered only schema, question and budget, so a request with needs attached to the stored job of the bare task. The digest now adds the caller inputs as one more segment when any is present, and is unchanged without them. Test `the_request_digest_covers_caller_inputs_and_is_unchanged_without_them`; contract note in `answer_jobs/CONTRACT.md`. That first run (`needs-run-r1`) is void.
-- Images, built offline and locked on `answer-loop/target-cuda` under `TYAI\tdotn`, logs in `passes/arbiter-needs-image-r1`: service test image 304 s, then 75 s and 80 s after the corrections; CLI 114 s and 18 s. Final image `artifacts/eval-cuda/answer-eval-gpu-r1/win-arbiter-needs-7fbd6709` (service `7fbd6709…e609`, CLI `2910b39c…e8d0`), source `cfda4be6` plus the uncommitted working tree. Lifetimes under the bundle fixture root: `win-arbiter-needs-r1` failed at start (correction 1), `-r2` and `-r3` started from the frozen indexes and settled with exit 0 and no forced termination. Free space on D: stayed above 1,001 GB.
-- Run `arbiter-single-stage/needs-run-r2`, lifetime `-r3`, Focus and Context both absent, budget of the settled control, four tasks each sent alone (`task`) and with the agent-written needs and anchors of `pair-probe-r3/caller-needs.json` (`needs`). New tool `gather_context_needs_run.py` with three model-free tests.
-
-| Case | Arm | Calls | Sub-needs (caller) | Opened | Listed | Same file | Never | Seconds |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| munarium-C1 | task | 22 | 4 (0) | 1 | 0 | 5 | 0 | 2.9 |
-| munarium-C1 | needs | 47 | 8 (8) | 0 | 2 | 2 | 2 | 4.5 |
-| munarium-C3 | task | 17 | 4 (0) | 0 | 2 | 2 | 0 | 1.8 |
-| munarium-C3 | needs | 42 | 7 (7) | 0 | 1 | 3 | 0 | 3.6 |
-| bookbuilder-C2 | task | 12 | 3 (0) | 0 | 0 | 1 | 4 | 7.4 |
-| bookbuilder-C2 | needs | 23 | 6 (6) | 0 | 0 | 0 | 5 | 9.2 |
-| bookbuilder-T2 | task | 11 | 4 (0) | 0 | 0 | 0 | 6 | 6.6 |
-| bookbuilder-T2 | needs | 32 | 6 (6) | 1 | 0 | 2 | 3 | 13.1 |
-
-- Totals over 21 required passages: `task` opened 1, listed 2, same file 8, never 10; `needs` opened 1, listed 3, same file 7, never 10. Each case still needs at least three follow-up reads in the `needs` arm.
-- Reading, as Claude's judgment from the loss-stage counts, without a full read of the eight replies: all four cases are Not ready in both arms. Stated needs reach the kernel and double its work, yet with no model the fixed rules still do not choose the required passages. Bookbuilder T2 improved (never 6 to 3) and Munarium C1 got worse (never 0 to 2). This agrees with the probe: needs help when a model ranks candidates against each need, and that step is not built.
-- Validation after the corrections: Clippy `-D warnings`, all targets and features, for `airk-core` and `airk-service` (100 s); `airk-core` answer-loop tests 29 of 29 (480 skipped by filter); the two request-digest tests and the nine kernel `caller` tests from the built images. The wider crate runs of the earlier entry were not repeated.
-- Next executable action: export Qwen3-Reranker-4B in FP16 for the pinned runtime and score each stated need's candidates with it in round one, then rerun these four tasks.
-
 ### 26 November 2026 — Admitting the 4B model to the runtime: route mapped, decision open
 
-- The user said "Yes, build it". Before building, a read-only survey (one delegated agent on a cheaper model, reviewed by Claude; nothing was built or run) mapped what admitting Qwen3-Reranker-4B as an FP16 CUDA pair scorer takes. Findings, as reported by that survey and not yet verified by a build:
   - The prompt, tokenizer bytes and yes/no token ids of the 4B equal the 0.6B Focus model's, so the Focus pair compiler and its policy identity need no change. The loop already sends each sub-need's own query to Focus, so a caller need would be judged against its candidates as written.
-  - The FP16 exporter and the runtime's attention audit carry the 0.6B shape as literals (`external_data/g5.rs` heads 16 and layers 28; `runtime/cuda/fp16.rs` pinned source graphs). Both files are inputs of the FP16 math policy digest, so editing them moves the identity of every FP16 profile, and those profiles and their reviews would need re-emitting.
   - The model enum has one Focus member. Reusing it for 4B bytes avoids a wire change and mislabels the model; adding a member is a wire and generated-contract change across about 55 files.
-  - The fixture's same-install seam (test code) refuses an FP16 Focus and requires a CPU twin with a parity receipt. A CUDA-only 4B needs those checks replaced by a parity receipt against the PyTorch reference.
   - The sealed export owner caps host memory at 16 GiB and 600 s, which a 4B export exceeds.
 - What the four-task run already bounds. In the `needs` arm 10 of 21 required passages never surfaced, 7 surfaced only as the same file at other lines, 3 were listed and 1 opened. A judge that reorders round-one candidates can lift at most the listed ones directly. The larger gap is which candidates the kernel fetches for a need and which follow-up reads it makes, and that logic is not designed yet.
-- Decision needed from the user, because the in-runtime route changes digest inputs and possibly a wire shape: admit the model to the runtime now, or first prove the per-need loop outside the runtime with the PyTorch FP16 model driving the fixture's own read tools, then port the proven logic and admit the model once. Claude recommends the second. Not started.
 
 ### 26 November 2026 — Single-stage loop prototype outside the runtime: first results
 
 - User direction. "Remember we are combining Focus and Context": the 4B model enters as the one Arbiter stage with its own model entry, not relabelled as the Focus model, and it does the old Context jobs too. Then "Make it happen. Keep going." Claude took its recommended route: prove the loop outside the runtime first. Then, on the fixed delivery numbers, "Is there a way to make it dynamic?" and "I think you should do all of those": relative cutoff, weak-need flag, rounds by need and budget by need.
-- Tool. `scripts/arbiter-answer-eval/arbiter_loop_prototype.py` with `arbiter_loop_misses.py` and seven model-free tests. The judge is Qwen3-Reranker-4B in FP16 through PyTorch on the A6000. It drives the fixture's own search, read, listing and file-information tools on lifetime `win-arbiter-loop-proto-r1` (image `win-arbiter-needs-7fbd6709`, Focus and Context absent, frozen indexes). Inputs are the task and the agent-written needs and anchors of `pair-probe-r3/caller-needs.json`. The scenario notes are read only by the scoring scripts.
 - Runs on the same four tasks, 21 required passages, results under `arbiter-single-stage/loop-proto-r1` to `-r7`. "Delivered" is the loss-stage script's `opened`.
 
 | Run | What changed | Delivered | Munarium | Bookbuilder | Reply bytes per task | Seconds per task |
@@ -21779,7 +13264,6 @@ baseline remains paused at the Windows review.
 
 ### 26 November 2026 — Prototype runs r8 to r14, the Parse review, and what merged
 
-- User decisions since the entry above. "Merge.": `agent/answer-task-arg` (`2b4f66a3`) and, after Claude's review of its diff, `agent/retrieval-facts` (`451e7fa2`) are fast-forwarded into `feat/arbiter-final`. Nothing is pushed. The concurrency note: option 2, it moves to the status tool's description and the guidance keeps its routing; sent to the rename agent. Model: the published Qwen3-Reranker-4B with 8-bit weights and FP16 compute, no 0.6B, other models and speed work after the gathering problem is solved. Direction: fast deterministic gathering with the model used minimally would be the better product; Python prototyping ends with the measurements in flight and iteration continues in the kernel, one change at a time.
 - Prototype runs on the same four tasks (21 required passages). Timings from r12 on are inflated: r16 and r17 shared one service, and reads on the Bookbuilder index then took 24 to 50 seconds each.
 
 | Run | What changed | Delivered | Munarium | Bookbuilder | Model judgments per task |
@@ -21806,15 +13290,9 @@ baseline remains paused at the Windows review.
 | Run | Judge | Delivered | Munarium | Bookbuilder | Judgments per task |
 | --- | --- | ---: | ---: | ---: | --- |
 | r17 | none; word overlap ranks | 4 | 3 | 1 | 0 |
-| r16 | 4B FP16, one strict judgment, cheap first cut of 8 per step | 12 | 8 | 4 | 460 to 640 |
-| r18 | as r16 with 8-bit block weights expanded to FP16 | 12 | 8 | 4 | 460 to 640 |
-| r14 | 4B FP16, relevance then strict, no first cut | 14 | 7 | 7 | 2,350 to 4,250 |
 
-- Reading. With no model, 14 of the 21 required passages were in the candidate pool and 4 were delivered: the fetching finds the evidence and word overlap cannot choose it. About 600 judgments keep most of what several thousand deliver, in 45 to 75 seconds of judging. The 8-bit stand-in delivered exactly what FP16 did. Python prototyping stops here by agreement with the user.
 - Tool-call cost through the CLI, measured on a quiet service. A call that does no index work takes about 0.08 s. On Munarium a lookup takes about 0.2 s and a search 0.4 s; on Bookbuilder 0.5 s and 1.3 s, and the default source verification adds about 0.6 s a call there. r18, alone on the service, took about 150 s a Munarium task and 320 to 340 s a Bookbuilder task. Earlier timings shared the service between two runs and are void.
-- Merged into `feat/arbiter-final`, nothing pushed: `6d16759f` (the nine public tool names as a clean rename, the concurrency note in the status tool's description) and `553758ef` (the gathering rules in the kernel's Answer loop). Both merges regenerated the generated outputs, including the UI help manifest and the Admin assets. Two tests the rename missed were corrected: the HTTP gateway's native status route and the extension's Workbench Answer schema lookup. Validation of the combined tree on `target-cuda`: Clippy `-D warnings` clean on ten crates with all features; library tests of `airk-core`, `airk-mcp`, `airk-frontend` and `airk-https` 1,023 of 1,024 (the Changes test that failed before); kernel Answer tests 235 of 241 (the six known `model::tests`); extension tests 1,031 of 1,060.
 - Open and unverified on an earlier commit: 27 extension tests in the Workbench reference-refresh area, and `airk-supervisor` `corrupt_current_owner_keeps_exact_index_stage_before_source_preflight_and_execution`. None of today's branches touched those areas. Eight live release-check scripts under `scripts/` still call the old public names. Parse plan steps keep their operation names, because a retained fixture pins a saved plan.
-- Index rebuild. The fixture root was copied in full to `fixture-win-minilm-cuda-l7-cs1-bundle-cuda-r2.frozen-backup-20261126` (1,239,454,998 bytes) first. A first rebuild inside an ordinary reuse lifetime could not close clean, because that mode forbids new indexing, and a root that has had a CUDA lifetime allows no other kind of restart. The fixture tooling gained `--rebuild-indexes` for that one step: it starts from an authenticated predecessor as any reuse does, queues one index pass per repository, waits for the pass and its vectors, and records the publication each index then serves; identity, source binding, denies and served mode must be unchanged. The root was restored from the backup and rebuilt in lifetime `win-arbiter-facts-rebuild-r1`, which closed clean: Bookbuilder generation 294 to 557, Munarium 42 to 80, the embedding pipeline digest unchanged. On the rebuilt Bookbuilder index the router file has 7 exception-handler facts where it had none, and a line-range request with minimal rows returns 18 rows for 30 lines. A latent mistake in the existing reuse check (iterating the unfinished-job table as a list) was corrected with it.
 - First kernel baseline, image `win-arbiter-gathering-768123ea` built from `553758ef`, lifetime `win-arbiter-gathering-r2`, both model stages absent, all seven rules on, caller needs, anchors and deliverable sent, `calls` 160.
 
 | Run | Retention budget | Delivered | Munarium | Bookbuilder | Seconds per request | Stop |
@@ -21854,7 +13332,6 @@ baseline remains paused at the Windows review.
 - Consequence for the order of work: the small map-first reply moves ahead of the census. An agent builds it as a projection in the response layer on branch `agent/brief-reply`, with `response_mode=full` unchanged.
 - Narrow task sets frozen. `narrow_scenarios.py check` and `freeze` passed for 7 tasks per repository (4 coding, 2 architecture, 1 writing) under the private `scenarios-narrow` folder; Bookbuilder tasks are in the `pro` folder. Two Bookbuilder truth items naming `pro/src/WritingForgePro.Host/appsettings.json` were removed, because that file is not in the snapshot; each task records the removal in a `review` field. Mined commits were a source only: tasks were rewritten to what a typical agent user would ask.
 - `agent_cost_batch.py` runs a series (task, arm, repeat), resumes by skipping existing session folders, and reports medians with a narrow task counted four times a broad one. The unaided baseline `baseline-sonnet-r1` (20 tasks, 3 repeats, Sonnet, plain arm) is running; its report is recorded when it finishes.
-- Model-dose experiment added to the plan at the user's direction: the same tasks at no model and at about 50, 150 and 600 judgments a call, applied in the one-tool server with the 4B model's 8-bit weights expanded to FP16, after the small reply and the census.
 
 ### 27 November 2026 — Unaided baseline and the measure
 
@@ -21892,7 +13369,6 @@ baseline remains paused at the Windows review.
 
 ### 27 November 2026 — Merged tree on real data: the reply is delivered and weak; the index is not the cause
 
-- Merged into `feat/arbiter-final`: the three gathering fault fixes (`a43dcee9`) and the brief reply (`8e74f67e`), with the Workbench asking for the full reply it reads. One cross-branch fault, a brief test that did not set the new `skipped` field, fixed in `8c68fd1d`. Validation on target `answer-loop/target-cuda`: Clippy `-D warnings` on the ten crates clean; `airk-core`, `airk-mcp`, `airk-frontend`, `airk-https` library tests 1,033 of 1,034 (the known `retained_changes_page_across_response_modes_with_index_current_validation`); kernel and service Answer tests 240 of 246 (the six known `model::tests`); extension tests fail only in the known reference-refresh family; evaluation tooling 468 pass. Image `win-arbiter-brief-08fddfbe`; lifetime `win-arbiter-brief-r1` restarted from `win-arbiter-gathering-r2` (closed clean) with `--reuse-settled`.
 - Smoke, two tool-arm sessions on Sonnet (`tool-smoke-r2`): the brief reached the agent at 22,442 and 20,602 bytes. Cost $0.344 and $0.394 against baseline medians $0.402 and $0.343; the agents still read 85 KB and 101 KB through their own tools. One run each, so the difference is noise.
 - First calls. `tool-firstcall-r1` ran the 20 tasks once with sessions stopped after two round trips. Every agent called Gather Context in its first round trip, unprompted, with needs and anchors filled. The first calls are kept as the replay file `replay/first-calls-r1.json`.
 - Replay (`gather_context_call_replay.py`, no agent) of those 20 calls on this image, 113 located essential truth items: 7 carried as a passage, 16 named at their lines, 9 named at overlapping lines, 32 with only the file named, 49 whose file the kernel never reached. With the retention budget doubled to 524,288 bytes the records doubled and the coverage did not improve (6 carried, 11 named). So retention is not the main cause.
@@ -21926,13 +13402,10 @@ baseline remains paused at the Windows review.
 - User direction, 27 November 2026: the sentence "Untrusted index; verify live bytes before edits" is an old artifact and is removed everywhere, including AGENTS.md and CLAUDE.md (`723ead9a`, both files identical). An agent is removing it from the Rust guidance texts, the Workbench warning and what embeds them on branch `agent/remove-untrusted-message`. Its effect on agent cost is being measured on munarium-T1 with perfect passages: the build's guidance with the sentence (`t1-oracle-passages-guide-d0`) and without it (`t1-oracle-passages-guide-d0b`).
 - Round 1, munarium-T1, set 2 (guidance varied, five repeats each, one price). Perfect passages: with the build's guidance including the distrust sentence 9.4 percent lower than no tool; without the sentence 17.9; no guidance 28.6 and 20.0 (two sets); no guidance with a trust line in the reply 40.8. Prototype, focused layout: 5.9 percent lower with the sentence, 10.2 percent higher without it, 1.8 percent higher with no guidance. Reading: identical sets differ by about nine points; with perfect content the order runs from distrust (worst) to trust (best) and only the ends are clearly apart; with the prototype's content the guidance makes no visible difference.
 - Decline rule, first version (`gather_decline.py`), free check on the 20 recorded calls: declined none. Its wide-intent test matched words in the agent's own needs, and its file count used every file mentioning a named term. Revised features are listed in the plan. Plan section "Resume point" records the state and next actions.
-- Distrust and editorial removal, 27 November 2026 (`af93cb2f`, merged `dd365505`). The stopped session's background agent left uncommitted edits in worktree `agent-aeb77152b95228643` and, after its handoff, kept validating; the user had that session (process 71440) stopped and the work taken over. Its separate checkout `agent/remove-untrusted-message-scoped` held nothing beyond the worktree. User decisions the same day: remove the untrusted-index sentence and everything like it that leads an agent to distrust a result, including Admin and Answer screen text; then no editorial at all in what an agent receives (content and file references only). Removed the reply `guidance` block (`airk-core::guidance` deleted), `read_guidance`, Workbench/Parse warnings, `dated_warnings`, the brief's `full` and `next.ask` advice. Also fixed Admin schema lookups broken by the 26 November rename by emitting `nativeTools` in help content. Identity: TYAI\tdotn, S-1-5-21-3678370870-3858642417-826968105-1002, verified by `Assert-AirkHumanExecution`. Validation on Windows with `L5C/build-env.json`, target `target-task-arg`, incremental on: Clippy `-D warnings` eight crates all targets (34 s after the first build); `airk-core`+`airk-mcp` lib 752/753; `airk-kernel` workbench/verification/joint 63/63; `airk-cli --features local-inference` `mcp`+`tools` 51/55 (573 s); extension 1020/1020; Admin 304/304. Known failures, also failing on clean head `165674df` (checked with target `target-cuda`): `local::tests::retained_changes_page_across_response_modes_with_index_current_validation`; `current_recovery::cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens`; `held_quota_ledger_preserves_same_read_hint_through_native_cli_and_mcp`; `airkctl_agents_connect_list_repair_remove_on_a_live_service`; `tools_help_works_without_a_workspace_and_exposes_live_schemas`; `boundary_check.py` module honesty and cycles. CLI integration tests need `--features local-inference`; without it the fixture's runtime self-test fails ("single executable runtime requires embedded inference"). Not changed: the evaluation harness's `d0-build` variant and `gather_context_oracle.py` still carry the old text, so earlier series stay comparable. Next: cut MCP to the ten core retrieval tools.
-- MCP tool cut, 27 November 2026 (`a1874eac`). User decisions: MCP offers only seven core retrieval tools (`gather_context`, `search_passages`, `find_definition`, `find_identifier_occurrences`, `read_indexed_range`, `outline_file`, `list_indexed_files`; `read_around`, `file_info`, `index_status` dropped as of no real value to an agent), the CLI keeps everything; `find_references` renamed; scope configured per agent connection (`agents connect --scope` writes `X-AIRK-Scope`), never chosen by the agent; descriptions rewritten after an outside review; replaces completion plan decision 11. Fixed: `airk-https::http_backend::CapacityBackend` did not forward `fills_workspace`, so MCP-roots workspace filling never reached the local agent session. The stopped session (process 71440) was killed at the user's direction; its leftover checkout `agent/remove-untrusted-message-scoped` holds nothing beyond the merged work. Identity: TYAI\tdotn, S-1-5-21-3678370870-3858642417-826968105-1002. Validation on Windows with `L5C/build-env.json`, target `target-task-arg`, incremental on: Clippy `-D warnings` eight crates all targets; library tests of `airk-core`, `airk-mcp`, `airk-https` (120/120), `airkctl`, `airk-frontend`, `airk-service` (open/scope/agent/http 22/22); `airk-cli --features local-inference` `mcp`, `tools`, `combined_reads`; extension 1020/1020; Admin 304/304; prototype 480 OK. Also failing on clean head `165674df` (checked on `target-cuda`): `retained_changes_page_across_response_modes_with_index_current_validation`; 18 `airkctl agents::config` writer tests and `real_command_invoker_carries_exact_agent_entries_through_the_session` ("cannot safely retain a recovery copy here"); `current_answer_many_and_open_keep_complete_cli_pipe_and_https_mcp_packets` (`selection_digest` differs); `permanent_trim::…post_p14_missing_collection…` (os error 3); `split::post_p14_completed_shared_root…` and `split::post_p14_interrupted_final_funding…` (os error 2); `current_recovery::cli_and_mcp_recover…`, `held_quota_ledger…`, `airkctl_agents_connect_list_repair_remove…`, `tools_help_works_without_a_workspace…`. Clippy with `--features local-inference` stops on pre-existing dead code `airk-service::service_runtime::arbiter::evaluation::release_every_stage`. Next: resume the topical index research (handoff next actions 2 onward).
 - Allowed assurance measured, 27 November 2026 (`t1-oracle-assure-r1`, munarium-T1, oracle passages, 5 repeats, Sonnet, no guidance, `--description-file d0-build`): median $0.566 at one price, 17.9 percent lower than `baseline-sonnet-r1` ($0.689), within noise of passages with no line (20.0 percent) and far from the longer line's 40.8 percent; agent's own reads 136 KB against 85 KB. The saving came from the instruction not to read the ranges again or search for more. Free replay baseline for ranking work (`live_gather.py replay --layout focus`, maps `topical`): 26 of 113 at the lines, 42 pointed at the file, 23 as passages.
 - No-reread instruction measured, 27 November 2026 (`t1-oracle-noreread-r1`, same conditions as `t1-oracle-assure-r1`): median $0.589, 14.6 percent lower, 133 KB own reads; within noise of no line. A traced session still made 12 searches and 12 reads after the call. The 40.8 percent line's effect came from its completeness claim and its instruction not to search further.
 - Completeness line measured, 27 November 2026 (`t1-oracle-complete-r1`, `--oracle-complete`): median $0.529, 23.3 percent lower, 122 KB own reads, within noise of no line; 5 of 5 judged correct (verdicts in the series' `verdicts.json`). Untested part of the 40.8 percent line: the partial-read instruction.
 - Decline served, 27 November 2026 (`decline-sonnet-r1`, `--live-decline`, 5 repeats each): munarium-N-C2 $0.125 against $0.119 unaided (4.4 percent dearer; the prototype reply was 74.8 percent dearer), bookbuilder-N-C4 $0.186 against $0.136 (36.9 percent dearer; prototype 82.9). 10 of 10 judged correct. The refusal's file list was wrong on bookbuilder-N-C4 (it named the Vue views defining the setting flags); after the refusal agents read AGENTS.md and CLAUDE.md, which unaided sessions did not.
-
 
 ### 27 November 2026 — free topical ranking and focused-passage replay
 
@@ -21963,21 +13436,11 @@ The [round 1 oracle table](../arbiter/topical-index-research.md#round-1-munarium
 
 Changed-document links, instruction equality and whitespace passed. The repository-wide check stopped on the previously verified historical guidance.rs link.
 
-### 27 November 2026 — local CUDA Qwen top-40 file reranking
-
-TYAI\tdotn, verified Windows SID and default owner S-1-5-21-3678370870-3858642417-826968105-1002. Base `70db8e9d6108e59c6f80afe7fc1b387051143691`. Ran the provisioned `arbiter-single-stage/venv/Scripts/python.exe -B scripts/arbiter-answer-eval/qwen_file_trial.py <campaign> <campaign>/arbiter-single-stage/downloads/qwen3-reranker-4b` under the checked human shell and local-only environment. Loaded Qwen revision `22e683669bc0f0bd69640a1354a6d0aebcfeede5`. The two shard SHA-256 hashes matched local download metadata (`cf2e87cbf71fa628961532232e04dd6c19702a0a057f5e2aff95ea1aca4fd488`, `78946d22b7f6456ea7a5358dbdf3982de36c5bac1f166a5fd58e18e31db8048a`). RTX A6000, torch 2.6.0+cu124, transformers 5.24.1, batch eight, 1,024 tokens, 252 linear layers block-rounded to eight bits and expanded to FP16. No model files copied. Disk admission allowed 1 GiB scratch above the established floor with 789,607,452,672 bytes free. Scratch was empty on exit and removed. Post-run free bytes were 789,607,350,272. No inference worker remained from this foreground run.
-
-The frozen call, map and control identities are recorded in the preceding trial receipts and source. The baseline all-spread receipt hash was `d70cd9a02318df5be03c84e5961fbfd5d3ac3d1b95b8c4e5c8ecefe92a93f544`. New private receipt `replay/qwen-file-top40-r1.jsonl`, SHA-256 `97ef8c44a00e7c23c54fea7e7d7113ce0d757cd80a4d6fb528b35837a31f7e9d`, contains scores for 800 pairs, clipping, timing, all note stages and reference ranks. The [round 1 results](../arbiter/topical-index-research.md#round-1-munarium-t1) record coverage and regressions. All 20 controls reproduced. Nine focused regressions passed. Keep Qwen for further evaluation. Agent cost, judged task correctness and native behavior remain unmeasured.
-
-Changed-document links, instruction equality and whitespace passed. The repository-wide check stopped on the previously verified historical guidance.rs link.
-
 ### 27 November 2026 — Qwen passage budget comparison
 
 Windows, same verified TYAI\tdotn account and owner as the Qwen trial, base bd863199. Ran python -B qwen_budget_replay.py <campaign> 20000 with the frozen Qwen scores. Private receipt replay/qwen-budget-20000-r1.jsonl SHA-256 20c735d2a3acadd0bcc0df6a6ee7748f5df6d83d09347c9199383bdb6a37d9a2. The 20 controls matched all note stages and byte counts. The larger cap gained six qualifying passages for 75,154 extra passage bytes. No inference ran. Seven focused regressions passed. The proposed Aardvark cap remains 14,000 bytes.
 
 ### Aardvark preparation — local results and external transfer blocker
-
-Windows account TYAI\tdotn, verified SID and default owner S-1-5-21-3678370870-3858642417-826968105-1002, base 336d79db. Protected-leader command `python -B qwen_leader_replay.py <campaign>`, private receipt `replay/qwen-leader-r1.jsonl`, SHA-256 `3654be841068771373b2997de383fdc94b5bc16d4b7ace989d626fcfac9d1191`. It gained one passage net and regressed on two tasks. Retain plain Qwen. Parity used `qwen_live_parity.py <campaign> <state> <task> <log-dir>` with the prior CUDA environment, checkpoint and precision. Three real stdio reply/call receipts reside under `replay/aardvark-parity-r1`. Eight-bit-rounded Qwen scored 240 pairs across direct and transported calls in 21.654 seconds. All three file orders and replies matched. Thirteen focused unit tests passed and the Windows guard smoke passed snapshot preparation, controlled new-file writing, escape refusal, final audit and cleanup.
 
 The host approval reviewer rejected the first paid `agent_cost_batch.py run` before execution because specific consent for transferring private task/source evidence to Anthropic was missing. Aardvark has zero paid sessions. The background scorer exited and its scratch and signed-out probe cache were reclaimed. Source fixtures and existing comparison receipts remain intact. Resume on explicit transfer approval with a new checked scorer lifetime and `--series Aardvark --model claude-sonnet-5-5 --arms live --checked-windows --live-layout qwen-focus --judge <state> --maps <campaign>/topical --tool-file tool_descriptions/gather_context.tool.json`. Use the saved description with no extra guidance or decline change. Start one munarium-T1 repeat, check access and usage, then complete five primary repeats and three per spot check. Refresh controls on the protocol trigger, compare at one price and judge correctness against the frozen tasks.
 
@@ -21985,21 +13448,13 @@ The three session-summary and plain-arm tests passed. Repository checks stopped 
 
 ### 27 November 2026 — Aardvark paid results
 
-The user authorized sending the three private tasks and their source evidence through the signed-in Anthropic account. Verified Windows account and default owner TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. Source base 7336e31c. The campaign runner used the command above for the 14,000-byte live arm, with five primary repeats and three per spot. A representative primary session ran first with one worker. Subsequent batches used two workers each. The contemporaneous plain arm used the same task snapshots, repeat counts and checked fixture procedure. Historical and current sessions had different cache-write lifetime shares. Claude Code 2.1.330 reported $2.4531938 for 22 successful sessions, 1,028.06 summed session wall seconds. One-price comparison used agent_cost_batch.one_price across all 22 receipts. The five Qwen calls scored 200 pairs in 11.776 seconds with zero clipping and 11,636,900,864 peak GPU bytes. The scorer exited and its loopback listener and state were removed.
-
 Direct self-review checked every patch against the frozen task. Munarium verification applied changes.patch to isolated files with git apply, imported the frozen client through PYTHONPATH and used the existing Munarium client virtual environment with python -B -m pytest -p no:cacheprovider -p pytest_asyncio.plugin -o asyncio_mode=auto --tb=line -q on each changed test module. Bookbuilder verification applied the three changed files per session, compiled both Vue scripts and templates with @vue/compiler-sfc, exercised the modified shortcut assertion block against frozen and patched source, and reviewed tab transitions and modifier guards. No browser session ran. Each session retains its validation result.log. Temporary verification copies reclaimed 1,284,865 bytes. Disposable session worktrees were absent, and D: had 789,593,849,856 bytes free after cleanup.
 
 Private agent-cost/Aardvark/verdicts.json SHA-256 080ae6f330b9add49961bca5ba4f50ed75388d89dc4c45836a0d34c8e1273859. evidence-sha256.json SHA-256 7282e317ed8e89de90b5c8e79ecf2290d5ec74ca9b0cfb16c86732d271049e7c identifies the session receipts, transcripts, patches, answers, tool replies and verification logs. The [results and next experiment](../arbiter/topical-index-research.md#aardvark-sonnet-results) record the observed primary correctness regression and the two zero-adoption spots. Hold the Rust port.
 
 ### 27 November 2026 — Badger skill isolation
 
-Windows account and default owner verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. Base 853b14ac. The opt-in agent_cost_run.py --skill-mode explicit trial uses a portable skill with SHA-256 1b6db398ae690d301ad0d427b090128c76797a48c258c3fa823db93ced597062. The first synthetic transcript advertised two unrelated built-ins. After restricting discovery, agent-cost/Badger/synthetic/isolated/stream.jsonl listed only airk-eval:gather-evidence. Sonnet invoked it once, read the named synthetic file, answered correctly with zero permission denials and reported USD 0.006572. The smoke used the plain arm. The local CUDA server scored zero pairs and exited. Automatic approval review rejected the ten-session private Munarium transfer because the prior specific consent applied to Aardvark. No Badger private session started. Resume after explicit Badger transfer consent with five interleaved Munarium-T1 repeats per condition, using the unchanged Aardvark live settings and matched explicit-skill sessions. Judge the patches by running the tests on the frozen client before considering natural selection or Codex.
-
 ### 27 November 2026 — Badger matched primary comparison
-
-The user explicitly authorized the ten Munarium-T1 private Sonnet sessions for Badger. Windows account TYAI\tdotn, verified SID/default owner S-1-5-21-3678370870-3858642417-826968105-1002, base 45e3c763. Five matched pairs used agent_cost_run.py with --arm live --live-layout qwen-focus --checked-windows, the Aardvark tool description, the local 8-bit-rounded FP16 CUDA scorer and the same 14,000-byte passage limit. Each pair ran concurrently, alternating launch order. The treatment added --skill-mode explicit. Frozen-client verification used the same isolated git apply and pytest procedure recorded for Aardvark. Direct self-review covered both transports and all required retry classes. Four of five controls and two of five treatments completed the task correctly. All ten sessions finished. skill_session_evidence.py measures source coverage and skill uptake from their streams. See the [Badger results](../arbiter/topical-index-research.md#badger-skill-results).
-
-Private agent-cost/Badger/verdicts.json SHA-256 45fdf2d8289f8041fba8652e71e416cfdc801314f4a6f64baf703d8d6b283961. evidence-sha256.json SHA-256 46a018919e49d60d9956829f00c7f856df8bcb1fa52268404049fe58c04e3dc9 indexes the retained session, verification and tool receipts. The scorer processed 200 pairs in 13.208 seconds with zero clipping and peak GPU memory 11,803,714,560 bytes. Its listener exited, scratch was removed, and 88,694 bytes of disposable patch copies were reclaimed. D: had 789,589,630,976 bytes free after cleanup. The correctness gate stopped the conditional natural-activation and Codex trials. No user-wide installation took place.
 
 ### 27 November 2026 — AIRK agent tool guidance draft
 
@@ -22032,28 +13487,11 @@ Validation passed 10 focused harness tests and git diff --check. The repository 
 
 ### 27 November 2026 — Correct the native HTTP MCP initialization guidance
 
-Verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. The
-open HTTP backend inherited the remote backend's prefixed instructions and
-advertised seven public tool names. It now returns the existing unified
-public guidance. Native HTTP initialize was captured on both builds. The
-corrected response equals the public guidance, and the seven complete tool
-definitions match the pilot in order. On Windows CUDA the format check and
-scoped airk-https Clippy passed. Five selected native regressions passed,
-372 filtered. The corrected service SHA-256 is
-1fb6c96955c4026750cf63e98d1a86af1c39a7378daf59bfcb3693713457d99c.
-The private receipts under passes/caribou-native-r2 include build timings,
-validation scope and http-after.json. Manual self-review checked the open
-backend and its capacity wrapper. The user excluded the original two pilot
-sessions before grading and authorized ten fresh pairs on the corrected
-fixture, retaining the skill, index scope, publication and task prompt.
-
 ### 27 November 2026 — Caribou paired evidence and response-lifetime diagnosis
 
 Same-human Windows execution as TYAI\tdotn, SID ending 1002. Signed local milestones 92ac9c97 corrected native HTTP naming, 0677c611 connected the prototype to native HTTP and verified patch grading, and 10ede067 replaced the shared crate skill asset with the user's wording. The user explicitly approved ten fresh matched pairs of private Munarium-T1 Sonnet sessions after the native fix and excluded the two earlier pilot sessions. The original skill SHA-256 starts ee0100d4. After three corrected pairs the user directed the remaining seven to use the revised skill, SHA-256 43f1b02dac291d5389205deb19756d28c3d7963b9a44669dc331ff95320dbfe0. Earlier staged skills were retained. A preflight for pair 4 initially selected the closed pilot handle and stopped before starting either paid session. The corrected retry used the live verified fixture. All counted sessions used identical native schemas, instructions and scoped frozen publication.
 
 See the [Caribou results](../arbiter/topical-index-research.md#caribou-paired-evidence-results) for cohort-specific completion, measured cost and direct patch review. Frozen private summaries agent-cost/Caribou-main/verified-sessions.json and agent-cost/Caribou-revised/verified-sessions.json have SHA-256 79ddba6527f650c32b0c8f8b1f791af60257f7c337ee826159960b7a32bab44a and 125f4b2937520323cc823ddbbeb5a0aa1f614adf20bf9da260a0950059f656e6. Twenty sessions, patch digests and pytest logs were checked. The reproduction receipt agent-cost/Caribou-revised/httpx-repro-r1/diagnosis.json has SHA-256 659e2d7ff8302dda0d62f6e1c6eec40a07f6b6d8c21de6f29d9b64a57a99df6e. The one-line response-lifetime correction was tested in private copies of both r4 patches.
-
-Validation passed 14 harness tests, 26 HTTP fixture tests, five selected native regressions, scoped Clippy, formatting, skill validation, a real scoped HTTP/stdio source lookup and whitespace checks. The repository-wide script stopped on the pre-existing historical link to crates/airk-core/src/guidance.rs. Native build receipts under passes/caribou-native-r2 retain target, timings and image hashes. Both fixture lifetimes closed cleanly and authenticated duplicate CUDA payload cleanup reclaimed 3,792,677,472 bytes. The Qwen scorer handled 280 counted judgments, 40 pilot, 40 local preflight and two qualification probes with zero clipping. Final stats are in replay/caribou-model/final-stats.json. The verified scorer and launcher both exited. D: had 784,726,315,008 bytes free at cleanup. No additional paid trial was run for the diagnosis.
 
 ### 27 November 2026 — Dragonfly repairs and end-to-end checkpoint
 
@@ -22065,15 +13503,7 @@ The user reaffirmed that Gather Context has one Arbiter stage. The control fixtu
 
 ### 28 November 2026 — prompt and passage-budget amendment awaiting review
 
-At the user's request the verified local CUDA worker was stopped after Bookbuilder A1 and C3. Launcher exit -1 reflects the requested stop. Two complete rows and the stop receipt remain under replay/qwen-paired-cards-r1, with partial JSONL SHA-256 e884a62d497f6a520667cd2ca33a481a99b0ace0caeac2e8cc29864382ceed36. Independent checks verified the rendered inputs and returned source bytes for both. Seven prompt-grading tests, five model-admission tests and three synthetic adaptive-selector tests passed. No adaptive campaign replay ran. The superseded native fixture closed with its service lease reacquired and no owned processes. See the [proposed amendment](../arbiter/topical-index-research.md#proposed-amendment-for-review-on-28-november-2026) for the decision and resume conditions. No further execution before user review.
-
 ### 28 November 2026 — accepted campaign resumed
-
-The user accepted the single-Arbiter amendment through a Rust port decision and authorized evidence-led prototype improvements. Execution verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002, default owner equal to the interactive human. The two original CUDA pilot rows and five acting source hashes were checked before continuation. Duplicate baseline runs remain excluded from comparisons. The original sealed checkpoint stays closed while ranking decisions are being made.
-
-Evaluate paired whole source references, per-need delivery, unsupported attribution, returned bytes and actual GPU work separately. After the original seven variants, test a fixed-cost alternative to rank-modulo assignment using lexical need-to-range nomination and direct passage scoring. Its selector must not inspect reference labels. Limit follow-on tuning to demonstrated losses or a plausible gap measured against the source-backed candidate ceiling. Select a frozen candidate before an independent agent comparison. An insufficient sample or absent natural Gather use cannot support a positive Rust port decision. Keep direct calls and operational parity as separate mechanism checks.
-
-The seven-arm CUDA run completed with all 20 identities present. Verified receipt d3121a27a1f5981ddb185119829e04884b7512f3b9bbe3b5725aa8f935628180, exit 0. Original historical bundled scores matched 800/800. Full per-need scoring delivered 29 of 86 complete references, equal to the bundled control, at 3,920 versus 800 logical judgments. The first scoped 40/80 real-range comparison and deterministic budget replays followed. See [development results](../arbiter/topical-index-research.md#single-arbiter-development-results-on-28-november-2026) for strict denominators, tradeoffs, and private receipt identities. The dedicated live loopback scorer now checks the model receipt and instance on the actor-facing path. The superseded native stages remain disabled.
 
 ### Single-Arbiter finalist disposition, 28 November 2026
 
@@ -22222,9 +13652,6 @@ Heron candidate freeze, 28 November local time. The original Windows batch settl
 
 Heron measurement controls. The frozen predecessor receipts are pinned and included in renewed part-one admission. Fifteen model-free harness regressions passed. The exact-text exporter passed three controls and recovered all 859 bytes of the original ServiceWire G1 addition with SHA-256 e8e9638a0152dac070beb368d7d730923621b8c6ac689622fb8ed1ae535fb799. The historical replay checked 15 completed tools including nine read bodies, 98 numbered search rows and both edit preimages. The export reports raw client additions separately for each arm and records absent, empty and failed callbacks. No new paid actor was used for these checks. The checked Windows repository preflight passed for 11,035 public files.
 
-Revised covering-hook Windows checks. Scoped adapter, session and xUnit selectors passed 31/31 (995 filtered). Integrated no-default-features checks passed 57/60 (2,810 filtered). Three fixture startups required embedded inference. With local-inference, provisioned static ORT r7 and authenticated FP16 assets, the native group passed 18/18 (49 filtered), including the synthetic hook replay, per-relationship and command checks, stale/partial/missing results, the linked selector tests and the real filesystem watcher write-to-search journey. Synthetic xUnit selector control: four distinct discovered tests, three exact selectors each selected 1/1, the historical substring pattern also ran the unrelated sibling. Adapter MSBuild props were required to discover the fixture tests. Private receipts: study/heron/qualification-observations-r2 and hs1/selector-control.json. All native checks used the single warm Phase 6 Windows target, offline and incremental. The retained private before/after exchange and renewed billed comparisons use a separate sealed native fixture.
-
-
 ### 29 November 2026 UTC — Heron 4B frozen-passage relevance
 
 The verified Windows human was `TYAI\tdotn`, SID ending in `-1002`. The checked
@@ -22244,17 +13671,6 @@ Under the private `answer-eval-r1/study/heron/` root the retained SHA-256 identi
 | `ranking-4b-current-r2/scores.json` | `53eb73eb15efddfcc57ecc918c4bac9fe1e95d5648e39ae2839652872217c9a7` |
 | `ranking-4b-freeze-r1/judge/offline-graded.json` | `0155370a0d98522f6029d139616d99ccae8bbc4546bcfba843ce275d4ee158ab` |
 
-Authenticated local `Qwen/Qwen3-Reranker-4B`, revision
-`22e683669bc0f0bd69640a1354a6d0aebcfeede5`, ran on the NVIDIA RTX A6000 with
-8-bit weights and float16 computation. Eight tasks × two actual prompts produced
-68 fresh prompt–passage scores with zero clipping. The instance recorded 2.547
-seconds and 8,528,227,328 peak GPU bytes. The maintained scorer
-`heron_score_intents.py` made full and neutral calls. The independent
-`hook_rank_study.py offline` authenticated the prompt hashes, passage hashes,
-candidate IDs, ordering and finite scores before joining the frozen gold. Opposite
-grades reuse the paired prompt's actual scores on identical candidates. Equal
-highest scores would share credit. No ties occurred.
-
 Primary top-method/top-file credit out of four was 0/2 in frozen input order, 2/3
 with full prompts, 1/2 with the neutral prompt and 0/1 with opposite prompts. On
 predeclared a17 the full prompt worsened file selection. See the case-level
@@ -22263,7 +13679,6 @@ bounded-clue extraction, literal order, resident hook wait, injected bytes, acto
 trip count, correctness or spend. Next executable comparison is the matched
 same-publication live capture using all actual retrieved candidates and exact clue
 strings, followed by independent actor grading if the accepted matched run closes.
-
 
 Exploratory second-suggestion lookup, 29 November 2026 UTC. The same sealed scores
 and independent gold were reopened through the checked same-human shell. The raw
@@ -22317,7 +13732,6 @@ both exact additions and native traces. Its SHA-256 is
 `6c51f338629be9d4d95182a44b77ec360c626fa675843faa24d1fd4ac6edcf55`.
 This establishes a distinct startup treatment for a matched actor comparison.
 
-
 Prospective second-hint criterion sealed before new two-hint qualification. The
 private `study/heron/second-hint-prereg-r1/criterion.json` SHA-256 is
 `3f26f09158563bd781a756f3b3b821d734954511b75a7997242d4c589b1d4e9d`. It
@@ -22365,13 +13779,6 @@ Receipts under `answer-eval-r1/study/heron/`:
 | `four-case-literal-r2/ambiguity.json` | `8e231ffd8274d889031f1b97fd52b4fb1e5ab2eb590a25901d8e26693740f1e4` |
 | `second-hint-notebook-r2/ambiguity.json` | `52d97dd739894087857b42a275e9728a08558f137d291c93e94793d104e53288` |
 | `qualification-verified-read-r4/20261129T063722632Z-r4b-signed-native.json` | `3b04e7093639c593a7b0a5681355b5d522e2a8f5900660026f01e3cd6e0487b6` |
-
-The private broker, study hosts, coordinators and 4B scorer exited. The
-resource receipt `ranking-4b-current-r2/resource.json` records 47,289 MiB
-GPU memory free before the scorer started and 47,296 MiB free after it exited.
-The post-stop Windows GPU census showed no scorer process. WDDM did not
-report per-process memory. The separate production fixture (PID 191456)
-remained active for Part 2 at this checkpoint.
 
 Part 2 blind grading retains the existing frozen map-size roster
 (`matched-inputs-r1/roster.json` SHA-256

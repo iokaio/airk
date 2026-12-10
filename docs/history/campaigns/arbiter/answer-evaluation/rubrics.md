@@ -64,12 +64,6 @@ follows these steps:
 | Ready after follow-up | Sufficient after one or two follow-up calls |
 | Not ready | Not sufficient |
 
-Reports show the outcome, the follow-up calls made, the essential notes
-established, the bytes delivered and the time. Whether this standard also
-replaces a correct finish in the completion plan's substantial-win rule is
-the user's decision at the Windows review.
-[Gather Context plan](../retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration)
-
 ## Gather Context comparison from 27 November 2026
 
 This measure governs the Gather Context development work (user decision,
@@ -219,7 +213,6 @@ The deciding lines of `evidence.py`:
 ```python
 def required_overlap(lines: list, rule: int = COVERAGE_RULE) -> int:
     return 1 if rule == 1 else min(5, lines[1] - lines[0] + 1)
-
 
 def covers(spans: list[Span], note: dict, count_fact_rows: bool = False, rule: int = COVERAGE_RULE) -> bool:
     """The coverage rule for one note over one result's spans (rule 2 unless ``rule=1``)."""

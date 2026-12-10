@@ -341,11 +341,10 @@ test('in-service inference keeps identity, complete counters and failures withou
 
 test('copied resource diagnostics keep the preset and concurrency and omit unrelated or removed resource data',()=>{
     const value=state();
-    value.resources.value={observation:{configuration:{preset:'balanced',query_concurrency:16,allow_gpu:true,private_path:'/unexported'}}};
+    value.resources.value={observation:{configuration:{preset:'balanced',query_concurrency:16,private_path:'/unexported'}}};
     const report=diagnosticPreview(value,false);
     assert.deepEqual(JSON.parse(report).resourceConfiguration,{preset:'balanced',query_concurrency:16});
     assert.ok(!report.includes('/unexported'));
-    assert.ok(!managementView(value).resources.some(([label])=>/GPU/i.test(String(label))));
 });
 
 test('unavailable historical semantics are disclosed in health and complete copied details',()=>{

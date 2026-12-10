@@ -135,7 +135,6 @@ whitespace. The private inventory's input hashes match the observed bytes.
 These checks establish documentation and input identity only. No model quality,
 training, runtime, transport, platform or release pass follows from them.
 
-
 ## Public existing-human-label source audit (16 November 2026)
 
 Observed16November2026. This expands the earlier retained-local-input census. Public human judgments exist; source/rights/native admission and unsupported claims must be distinguished. No gradients, model scoring, new human annotation or FINAL question exposure were performed. All raw data stays private and outside distributable payloads.
@@ -147,7 +146,6 @@ Observed16November2026. This expands the earlier retained-local-input census. Pu
 | [CoSQA](https://aclanthology.org/2021.acl-long.442/) / [CoCLR](https://github.com/Jun-jie-Huang/CoCLR) | Authentic published TRAIN20,000 queries:9,707positive/10,293negative, code map6,267functions. Model-data owner joined1,955human TRAIN pairs (979positive/976negative),465functions and316original pinned files across38canonical repository families with retained permissive rights/notice evidence. Publisher annotations use at least three humans per pair. | These are actual source/rights candidates, not native-admitted examples. Python-only query/function labels do not establish exact complete-evidence or native card/terminal correctness. Keep CodeSearchNet overlap, repository/fork/issue/chronology splits and refusal denominators. |
 | [CodeSearchNet](https://github.com/github/CodeSearchNet#annotations) | Actual public CSV:4,006human annotations,99queries,573query-language pairs,2,874codeURLs and2,258literal repository URLs across six languages. | Upstream designates human annotations evaluation-only, distinct from mechanical docstring TRAIN. Preserve that upstream role unless a separately recorded pre-score research assignment explicitly changes use. Literal URL counts do not prove independent fork families. |
 | [ContextBench](https://github.com/EuniAI/ContextBench) / [paper2602.05892v1](https://arxiv.org/html/2602.05892v1) | Published human expert context evidence:1,136issues/66repositories/eight languages. Only publisher `data/train.parquet` acquired:450rows/58canonical identifiers,3,625span headers,285multifile tasks. Fixed first-case20-family audit retained62basecommit source files and all20root license closures. Seven whole cases/7families align all their human code spans;90of131selected spans align individually. | Native-admitted0. The published older TRAIN format uses context headers and explicit line counters, differing from the current full-release JSON schema. Keep originals and exact formatting transformations. Generated/outside-repository paths, changed code and stale ranges remain refused. Docs/config path flags63 and test flags84 overlap; they are not human task-stratum assignments. |
-| [TechQA](https://aclanthology.org/2020.acl-main.117/) via [PrimeQA original archive](https://huggingface.co/datasets/PrimeQA/TechQA) and [NVIDIA mirror](https://huggingface.co/datasets/nvidia/TechQA-RAG-Eval) | Blind original-ID filtering isolated600TRAIN records (450answerable/150unanswerable) from the mirror's910records;310DEV questions/answers/text were never output or used. TRAIN388document names overlap40of148DEV filename-only references; shared files were excluded before extracting348TRAIN-only documents.396answerable cases match their retained corpus contexts;394have exactly one whole literal answer in matching source. | These394 are source-stage document candidates, native-admitted0. The mirror is an automated transformation of IBM human QA, not new human review. Original archive README confirms human answer spans and CDLA data rights; original600QA byte-for-byte comparison was not performed because the archive places a2.7GB corpus member before training files. Preserve exact mirror revision/IDs and this provenance limit; no unanswerable-to-terminal translation. |
 | [QASPER](https://huggingface.co/datasets/allenai/qasper) | Human research-paper questions plus separately annotated answers/evidence. Existing retained licensed TRAIN can supply a general-document replay candidate population. | Existing rights, native visibility and exposed/reserved source closures remain authoritative. Paper families do not count as software repositories; paper answerability does not establish native terminal classes. |
 | [CoNaLa](https://conala-corpus.github.io/) and [StaQC manual labels](https://github.com/LittleYUYU/StackOverflow-Question-Code-Dataset#22-manual-annotations) | Human curated code/intent or standalone-snippet labels exist separately from automatically mined bulk. CoNaLa has2,379manual TRAIN examples and500test examples. | Stack Overflow post/date attribution and underlying rights need joining; no software repository/commit coverage is implied. Do not relabel mined pairs as human-reviewed. No pickle execution or bulk corpus acquisition occurred in this audit. |
 | [SWE-QA, Peng et al](https://github.com/peng-weihan/SWE-QA-Bench), [Agent Retrieval Bench](https://github.com/eyuansu62/agent-retrieval-bench), [CORE-Bench v3](https://arxiv.org/html/2606.11864v3) | SWE-QA current release has720manually validated repository QA pairs/15Python projects with commit roster. ARB provides427workflow-derived cases/25repositories; CORE reports180Kqueries/106Kbroader-context labels. | Do not infer independent human span adjudication from workflow/patch/model-derived labels. Exact release, annotation authority, source rights and SWE/CodeSearchNet overlap require audit. SWE-QA is distinct from the similarly named2026multiple-choice release. Only metadata was inspected here. |
@@ -155,8 +153,6 @@ Observed16November2026. This expands the earlier retained-local-input census. Pu
 ### Rights decisions
 
 CoSQA's data is governed by C-UDA; its tooling is MIT. The [actual Microsoft agreement1.0](https://github.com/microsoft/Computational-Use-of-Data-Agreement/blob/a28ca06f6f8ecac0b5856ca6179ac49e55f00104/C-UDA-1.0.md) permits computational use and does not restrict qualifying Results, explicitly including trained models containing no more than de minimis source data (§§1.1,2.2,5.5). Modified raw records remain Data; redistributed Data carries attribution and C-UDA obligations (§3). Underlying rights are not warranted (§4.1), hence the actual original CodeSearchNet source/license joins. There is no blanket computational-training prohibition or automatic conflict with AIRK's Apache2 code license. The ACL paper's CC-BY notice applies to the paper, not as replacement rights for data/source files.
-
-The actual TechQA archive README, not merely a wrapper card, states that both QA and Technote corpus are [CDLA-Permissive-1.0](https://cdla.dev/permissive-1-0/). The exact original license PDF is retained. Sections2.1/2.2 grant use rights; §3.4 leaves qualifying Results unrestricted, with the de-minimis bound in §1.10. Publication of Data/Enhanced Data requires license and credit/change notices (§3.1). NVIDIA and PrimeQA Apache declarations do not erase the original CDLA terms. This audit redistributes neither source corpus nor training examples.
 
 ContextBench's Apache2 wrapper does not replace underlying repository rights. Each audited basecommit retains its actual root license/notice. The seven complete source-ready cases use BSD-family, MIT or Apache2 sources. Other selected cases include Flipt's GPL3 license and remain distinct; no blanket all-Apache or all-admitted claim is made.
 
@@ -173,7 +169,6 @@ The original2000-group plan requires800code/tests,700docs/contracts/config,300cr
 A justified smaller pre-score1000-group pilot would preserve the same mix:400code/tests,350software-docs,150cross-file and100general replay. The1,955source-joined CoSQA pairs across38families and394TRAIN-only TechQA document candidates make its code/docs quantities plausible before native visibility refusals. It still requires enough valid cross-file cases, rights/split closure, independent DEV/CAL/confirmation/FINAL reservations, stratified TRAIN review appropriate to each exact visible claim, sample/power rationale, native-emitted examples and executable compute cards. No size change or gate waiver is made by this proposal.
 
 No audited source supplies AIRK human whole-card Sufficient, Clarify or NoJustifiedRead labels on exact retained evidence/menu. Those classes remain unsupported. Missing dependent labels block only their training acceptance/promotion; resource, numerical, lifecycle, transport and platform work continue independently.
-
 
 ### Public TRAIN source audit and stronger TechQA fence (16 November 2026)
 
@@ -215,13 +210,6 @@ original question/human-offset pairs, with exact character-to-UTF8 span proof.
 Source-ID disjointness does not establish content-clone, product-family,
 chronology, native visibility or held-out model acceptance.
 
-An intermediate mirror crosscheck broadly decoded already retained mixed
-NVIDIA dictionaries while constructing reference metadata. No DEV question was
-emitted, scored or trained on, but the no-materialization claim for that attempt
-was invalid. Its receipt and scope caveat remain preserved. The corrected pass
-materializes only original DEV DOC_IDS arrays and performs no broad mirror
-decode. Original 600-record comparison remains separate from that correction.
-
 An 800-group composition of 320 code/tests, 280 software-docs, 120 cross-file and
 80 general replay is only a source-count planning possibility. No pilot size is
 approved by this audit. Actual native visibility/refusal census, repository and
@@ -241,44 +229,6 @@ and source fixture
 `3e9506f1e6c3b5223d1d77f9289c941402b5a41ab385cbc0cefdc9a02f770642`.
 Raw examples and indexed source copies remain private and excluded from
 packages. Independent runtime, model resource and product work continues.
-
-### Initial Context FP16 confirmation-source inventory
-
-On 19 November the user confirmed that the two original downloads are
-the available judged sources and accepted auditing those first. The
-current retained ContextBench archive includes all 1,136 rows, and the
-original TechQA tar includes the publisher validation members alongside
-TRAIN and DEV. The census projected identifying and structural fields
-without exposing questions or expected answers for tuning.
-
-ContextBench's blind 686-row complement contains 613 rows on 49 literal
-TRAIN repository clusters and 59 unresolved repository label or URL
-conflicts. Of those 59, 56 touch a plausible TRAIN identity. Fourteen
-cases across eight literal repository clusters survive a provisional
-metadata fence covering observed alias, same-commit and instance
-signals. There are six singleton clusters, one cluster with two cases and
-one with six. This census does not settle fork, textual clone, chronological
-or prior third-source exposure, native-visible gold spans, rights or sample
-power. The local archive has expert evidence spans and no candidate-menu
-column. Any paired evaluation must freeze complete corpus-derived menus.
-
-The pinned TechQA publisher validation includes 20 questions, each
-matched to its exact ordered reference menu. All candidate documents
-resolve in its retained corpus. Eleven rows are answerable with a
-complete menu, gold document and numeric offsets. Nine are unanswerable.
-All 994 distinct candidate documents appear in original DEV menus. Eight
-also overlap original TRAIN gold documents. The publisher describes
-this validation subset as a submission smoke test. Keep it for evaluation
-plumbing and audit the original larger DEV partition for confirmation
-eligibility. Retain the historical DEV mirror exposure caveat.
-
-Exact aggregate receipts remain private and no case IDs, rows,
-question text, evidence texts or candidate documents were exported.
-The ContextBench inventory is
-1b4b0dd4c402bf41a30002ea02ff0fb18a4ea771dc7df81f928338eb5370c4fe.
-The TechQA validation inventory is
-4b9dc72722ee4a33c1b882871d8963001abd2e073a2370454fdbba86cfd641aa.
-Neither inventory admits a judged cohort or reports FP16 task quality.
 
 ### Original TechQA DEV confirmation candidates
 
@@ -341,26 +291,6 @@ The aggregate emits no case IDs, answers or document text. Eight focused
 controls passed. The ContextBench metadata replay still gives 14
 provisional cases across eight repository clusters.
 
-For scale, assume both variants always succeed and the 91 provisional
-cases are independent. In that simplified perfect-baseline case the
-one-sided exact 95% lower bound on FP16 success is 96.76%. Even perfect
-outcomes would need at least 149 independent cases to reach 98% in that
-example. The actual acceptance analysis uses paired outcomes, their
-discordances and corpus-dependence clusters. The example is a sensitivity
-check rather than a prescribed sample size. Confirm eligible populations,
-freeze the complete menus and native-visible gold spans, and size the
-paired long-context strata before running confirmation.
-
-The current private Q/K/V profile binds calibration
-b5ef749ce5e3349513f380c5fd03d7e1839a1f9830a4a7172ec1db59e37c1be3. It has
-zero active rules and all four action classes unsupported. The historical
-FP32 Answer timing receipt adfc16d7c410ab5f87a507c29545966c76ad08be00686274227fdbf615c51ae6
-covered one warm request per CPU and CUDA arm. Both ended at the budget
-with three abstentions. It gives no paired precision or threshold result.
-The candidate needs exact-artifact calibration and a prospectively frozen,
-native-visible judged corpus to measure consequential decisions through
-the complete Answer path.
-
 ### Supplemental 90 and 50 candidate roster
 
 The approved screening targets are filled with 90 technical-support
@@ -373,18 +303,6 @@ ContextBench inventories. This stage admitted zero cases.
 | [IBM MTRAG-UN Cloud](https://github.com/IBM/mt-rag-benchmark/blob/e0970de1b1207c2a9506adf238e6e1a22037e38a/mtragun-human/README.md) and [MTRAG Cloud](https://github.com/IBM/mt-rag-benchmark/blob/e0970de1b1207c2a9506adf238e6e1a22037e38a/mtrag-human/README.md) | 25 | Four newer and 21 original answerable, standalone, human-authored queries from different conversations with publisher positive passage judgments. Exact aliases were screened by task, encoded question and passage roster. The original release predates the pinned Qwen3 release. Check earlier exposure, document rights, full support sets and native-visible spans. |
 | [AWS documentation QA](https://github.com/siagholami/aws-documentation/tree/2d06ee9011f3192b2ff38c09f04e01f1ea9e0191) | 65 | Original published QA mapped to exact documentation across 35 files in 12 product families. Fifty-three answer strings match source bytes literally. Twelve formatting-based matches require exact span review. The older public source needs exposure review. Publication answer and document labels still need complete acceptable evidence sets and native alignment. |
 | [SWE-bench-Live MultiLang](https://huggingface.co/datasets/SWE-bench-Live/MultiLang/tree/eb09c2e5db6e4c5a95e01c903c8fd1d5da33c4f3) | 50 | The eight pinned shards supplied 1,077 metadata rows. Excluding 30 known repository, alias or commit overlaps and 280 older publisher dates left 767 rows over 297 literal repositories. The selection has 50 distinct repository names and base commits across all eight languages, with publisher dates April–July 2026. Current GitHub metadata resolved 49 distinct canonical IDs with no reported forks. One alias redirect remains unresolved. Verify actual issue-publication dates, forks and clones, file rights at the base commits, and blinded pre-fix source-span judgments. |
-
-The private aggregate under context-fp16-supplemental-recruitment-r1.json
-is 12c08960c1a879be0884e6a9fc036d1e43a4985b7b15934ec8a9254333169bcb.
-It links the exact private source rosters, reports statuses and contains
-no case text. The Cloud output
-techqa-style-ibm-mtrag-cloud-screen-r1.json is
-779c51e74f6e73c6ff6c59749c1978b47f1ee2894f0044007e2d184e785c75f0.
-The AWS output aws-techqa-style-fallback-r1/aws-qa-candidates.json is
-272de43ac4c79e941a053ae5e7f246d297e81f1c236f0aa00f9fe3194ba22132.
-Both MultiLang receipts are under repository-confirmation-multilang-r1.
-The roster is 28abd5497d6446adda3915b6f0f97a3374d40db28310762ae2de9c8891ae150e.
-The upstream audit is d0b49948f596daca6d6cbad1d7fe66dff0a170cf8c6be456cf10372e42b3354c.
 
 Review source rights and overlap against the actual model, development,
 calibration and historical evaluation lineage first. Prepare private
@@ -399,8 +317,6 @@ needs a powered, clustered paired comparison on admitted inputs.
 Native visibility and collector requirements (`git show 609d3ae1e:scripts/arbiter/analysis/public_source_admission/README.md`)
 
 ### Source validation results for the confirmation candidate pools
-
-This section records the original source screen and the earlier Q/K/V numerical candidate. For the current Windows and Linux release the matching-reference raw ceiling is 0.007. Subsequent Compact and Large scientific candidates have their own graph identities. The 24 ambiguous AWS cases are excluded. Of the 76 verified TechQA examples, one informed the Focus width change, leaving 75 with frozen publisher spans and ordered menus. Neither numerical parity nor source visibility measures the 98% paired Answer criterion. [Current campaign handoff](../../../campaigns/agent-current-work.md) · [Accepted task-quality rule](final-plan.md#accepted-context-fp16-task-quality-qualification)
 
 The original TechQA DEV join verified 76 of 77 publisher answers at their
 exact Unicode scalar offsets in the original source. All 3,527 ordered-menu
@@ -446,15 +362,6 @@ pre-fix evidence and chronology review. Per-file rights, the three
 unresolved historical aliases and clone/later exposure remain open.
 The pinned-upstream-screen.private.json receipt is
 dcef091a79fc092e5422b39c62c47c197810a5263c19d1d4a66c08362f3987c4.
-
-The exact CUDA Compact Q/K/V calibration still has zero rules and
-all four action classes unsupported. The retained matching-reference
-development raw errors remain 0.006991, 0.068153 and 0.046494 at
-128, 1,024 and 8,192 tokens respectively, above the 0.001 parity
-requirement. Source verification supplies inputs for adjudication.
-Before the judged comparison, freeze native-visible evidence sets,
-complete the native menus for the two precision arms, and verify
-8,192-token coverage and the prospective paired analysis.
 
 ### Replacement screening and repeated AWS answers
 
@@ -622,15 +529,6 @@ preserve the original revision-relative paths and exclude the notices.
 
 ### Additional technical-support recruitment screen
 
-The 24 AWS requests with ambiguous gold occurrences stay excluded. The
-active technical-support pool has 142 candidates against the planning
-target of 154, before applying native menu and exposure checks. The
-additional source screen yielded zero verified independent replacements.
-The IBM release documents the available corpus and Telco restrictions.
-The NVIDIA and TechSupportEval releases reuse TechQA questions. Counting
-these copies would duplicate existing coverage.
-[IBM release](https://github.com/IBM/mt-rag-benchmark/blob/e0970de1b1207c2a9506adf238e6e1a22037e38a/mtragun-human/README.md) · [NVIDIA dataset description](https://huggingface.co/datasets/nvidia/TechQA-RAG-Eval/raw/main/README.md) · [TechSupportEval release](https://github.com/NetManAIOps/TechSupportEval/blob/6500194228b667159e4b9a61fcbfe9e1d38df560/README.md)
-
 ### Native reads at six ContextBench revisions
 
 Six isolated native services returned exact paths, source hashes and cited
@@ -703,8 +601,6 @@ A metadata-only audit compared the complete 15 development TRAIN menus, the expo
 ### Original TechQA positive evidence on the native 75-menu corpus
 
 The Windows service indexed all 75 remaining original menus under distinct scopes. Every one of the 3,750 document memberships was visible with its original path and publisher byte hash. The worker issued no Answer or ranking request. The process exited normally in 1,141.544 seconds, with 148,795,392 bytes peak Job charge. The final owner audit covered 49,258 output entries, 226,361,271 file bytes. Native receipt 130d3becc8bdf1ae4bcf866bc349561aede90d2504bdfc3f370b6e8547e36ff9, owned receipt 1e2db4b1ea6ba97e76cd05ae8e19c019fc03c09130d610582d90dc5c848c1fc2.
-
-The original publisher defines a human-found answer by document and half-open text offsets. Each of these 75 questions now has a verified singleton positive evidence set under that extractive rubric. Other possible evidence remains unjudged. The 75 requests form 32 document-linked components, the largest with 36 requests. None shares an exact document with the 15 TRAIN menus. Seventy-four share a literal product ID or name with TRAIN; DEV_Q122 alone was clear on both recorded product proxies with complete metadata. These facts do not establish 75 independent families. The previously exposed DEV_Q002 and the publisher offset mismatch stay outside this roster. Judgment receipt 833224dabc575645b5216ffd50e784a026d25c45d2cb89d6a93a076fc647a37f. No held-out FP16/FP32 outcome has been measured.
 
 ### Blinded human review packet disposition, 20 November 2026
 

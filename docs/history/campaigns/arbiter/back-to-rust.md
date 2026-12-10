@@ -170,7 +170,6 @@ the measured ones; where a result was inside the noise it says so.
 
 | # | Lever | Values tried | Measured effect |
 | --- | --- | --- | --- |
-| 44 | Model | none; Qwen3-Reranker-4B, 8-bit weights, FP16 compute | Free: first 6 from 47 to 64 of 168; qualifying passages 28 to 40 of 113; 17 gains, 5 losses. |
 | 45 | What is scored | file cards; ranges; both | File cards chosen. Range scoring with 80 judgments gains 8 needs and loses 7. Joint adds nothing. |
 | 46 | Candidate pool | first 40 files | Ceiling with perfect choice and packing: 60 to 70 of 113. |
 | 47 | Card content | path plus 480 characters from each of up to 4 ranges; short line-complete card | The short card is worse (19 against 29 of 86). |
@@ -1328,15 +1327,6 @@ The single-candidate control and the existing Munarium coding prompt earned the 
 method credit under all their measured orderings. The Notebook assertions provide
 little behavioral differentiation, so those two cases carry less weight.
 
-The authenticated local Qwen3-Reranker-4B ran 68 prompt–passage judgments on the RTX
-A6000 with 8-bit weights and float16 computation. No inputs clipped. The instance
-recorded 2.547 seconds of model work. Opposite-intent grading reused measured scores
-only for identical ordered passages. The frozen list is a file-input baseline. Live
-retrieval order, the actual bounded clues, literal ranking, emitted bytes, wait time
-and actor choices still require their own receipts. This result establishes an offline
-change in relevance and does not establish a product default or a cost saving. The
-private receipt hashes and checkpoint revision are in the campaign ledger.
-
 #### Exploratory second suggestion
 
 On the same four ServiceWire questions, the full-prompt 4B ordering placed the correct
@@ -1834,15 +1824,6 @@ the agent reading its way to understanding; most failure is a wrong
 change a test would have caught. Five directions follow, ordered by where
 the money is.
 
-1. **A local scout that does the reading for free.** Discovery is 73 to
-   94 percent of cost in our sessions, and every token of it is billed.
-   AIRK already runs a model on the user's GPU. Instead of reranking
-   passages, a local model runs the search-and-read waves on local compute
-   and hands the paid agent a reading set with roles. Anthropic describes
-   sub-agents returning 1,000 to 2,000 tokens from tens of thousands
-   explored. The catch: the paid agent must still understand the code, and
-   time before the first edit goes with success. The scout hands over what
-   to read, not a summary to trust. (Measurement 3.)
 2. **A context manager between the agent and its model.** Cache reads are
    the largest token category in every phase, and pruning what reads
    return cut tokens 23 percent with no loss of success. A layer that
@@ -3436,11 +3417,6 @@ replacing the lexical index (section 8.2), and the Python prototype.
 
 1. **The user's go.** Acceptance of the design was not a go, and approval
    of this plan is not one either.
-2. **The standing assignment updated.** `CLAUDE.md`, `AGENTS.md` and
-   `docs/campaigns/agent-current-work.md` still name the Answer loop and FP16
-   completion plan as the current assignment and reserve model-assisted
-   work to OpenAI models. If this plan becomes the assignment, those
-   lines need the user's wording, in both files identically.
 3. **Consent for the public clones** of phase 1.8 and for sending the new
    task text of phase 0.2 from the named study repositories, as before.
 4. **Any change to the choices of 10.3 or the deferrals of 10.7.**

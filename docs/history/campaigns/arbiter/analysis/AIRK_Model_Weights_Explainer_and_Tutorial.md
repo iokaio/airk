@@ -182,9 +182,6 @@ Chunking, overlap, and parent or child grouping therefore participate in the mod
 
 ## The original training procedure
 
-The MiniLM trainer is tools/retrieval-train/train_encoder.py. It begins by checking SHA-256 values for the corpus, publisher model.safetensors, configuration, and tokenizer. Unexpected input bytes stop the run. The pooler.\* tensors are dropped because the deployed pipeline uses masked mean pooling rather than BERT's pooler. \[[<u>1</u>](#ref_1)\]
-
-The original run used seed 1908, deterministic CUDA algorithms, and disabled TF32. These settings aim for repeatability within a frozen environment. PyTorch explicitly warns that full reproducibility is not guaranteed across releases, platforms, or CPU and GPU execution, so a repeatability claim must include hardware, drivers, libraries, and kernel settings. \[[<u>1</u>](#ref_1), [<u>7</u>](#ref_7)\]
 
 Training examples came from QASPER evidence annotations and mechanically paired Requests docstrings. For each training question, each cited evidence paragraph supplied a positive example. One hard distractor was selected from nonpositive paragraphs by lexical overlap with the question. Mechanically constructed pairs are useful training material but should not be relabeled as human gold judgments when applying the later D03 evidence policy. \[[<u>1</u>](#ref_1), [<u>10</u>](#ref_10)\]
 
@@ -201,8 +198,6 @@ L_{i}\  = \  - \log\left( \frac{\exp\left( z_{ii} \right)}{\sum_{j\  \in \ E_{i}
 Here q and p are normalized query and passage vectors; their subscripts identify the query row and passage column. E is the eligible column set for that query, including the designated positive and excluding masked alternate positives. The first equation defines the temperature scaled similarity; the second defines the per query loss. InfoNCE provides the broader contrastive learning foundation for this kind of positive versus negative objective. \[[<u>11</u>](#ref_11)\]
 
 For query i, the designated positive was passage column i. Other known positives for the same query were excluded from competition by setting their logits to negative ten thousand. Cross entropy then rewarded the designated positive against the remaining eligible columns. There were up to 15 competing negatives per row; the count decreased when known positive columns were masked. This prevents one annotated positive from being punished for resembling another annotated positive. It does not identify unannotated positives automatically.
-
-The optimizer was AdamW with learning rate 0.00002, weight decay 0.01, gradient clipping at 1.0, and three epochs. The script saved a checkpoint after each epoch. Its receipt retained hashes, losses, elapsed time, peak GPU memory, and library versions, followed by a final check that the inputs had not changed during the run. \[[<u>1</u>](#ref_1)\]
 
 ## Interpreting the contrastive objective
 
@@ -324,7 +319,6 @@ s_{j}\  = \ {h_{t*}}^{T}E_{v_{j}}\ \ \ \ \ j\  \in \ live\ options
 
 Here h at the selected position is the final hidden state, E is the embedding row for option j's vocabulary token, and the superscript T denotes a dot product through transposition. The scores with ordered subscripts one and two are the winner and runner up over the same live roster.
 
-Tied embeddings mean that the input embedding matrix and the language model output head share the same learned weights. Reusing the letter rows avoids introducing an untrained pointer head. The four superseded candidates used a different approach associated with tools/retrieval-train/qwen_export.py; they should not be confused with the selected Qwen3 trio. \[[<u>1</u>](#ref_1)\]
 
 The restricted head reduces output projection work and avoids autoregressive answer generation. It does not skip the transformer computation over the prompt. Long context can still dominate latency and memory. A single letter is a small output, not a small inference.
 
@@ -1012,7 +1006,6 @@ The first return value is deliberately an eligibility result. Before executing a
 
 ## Exercise four separate representation and task checks
 
-Start with an authenticated publisher checkpoint and the recorded baseline export recipe. For MiniLM, inspect train_encoder.py, verify_encoder_inputs.py, export_encoder.py, and safe_int8.py using the file map. The source documents --baseline-original as the baseline export option; consult the actual script's argument definitions for all other invocation details. \[[<u>1</u>](#ref_1)\]
 
 Compare reference and native outputs on the prescribed numerical fixtures. Record cosine agreement, L2 distance, norm error, and finiteness for embeddings. For Context, record raw score differences, the exact mass drift metric, argmax, and the short and full length input shapes. Do not substitute a few correct task answers for these numerical checks.
 
@@ -1053,7 +1046,6 @@ The paths below are retained from the technical source record. Paths are relativ
 | Final lifecycle plan | docs/history/campaigns/arbiter/final-plan.md |
 | Weight adaptation plan | docs/history/campaigns/arbiter/weights-v2-plan.md |
 | Training documentation | docs/history/campaigns/arbiter/training.md |
-| MiniLM training | tools/retrieval-train/train_encoder.py |
 | MiniLM export | tools/retrieval-train/export_encoder.py |
 | Safe integer arithmetic | tools/retrieval-train/safe_int8.py |
 | Input verification | tools/retrieval-train/verify_encoder_inputs.py |
@@ -1062,9 +1054,7 @@ The paths below are retained from the technical source record. Paths are relativ
 | Focus prompt and readout | crates/airk-retrieval/src/arbiter/compiler/focus.rs |
 | Context prompt and action cards | crates/airk-retrieval/src/arbiter/context_action.rs |
 | Qwen native compiler | crates/airk-retrieval/src/arbiter/compiler/qwen.rs |
-| Superseded exporter | tools/retrieval-train/qwen_export.py |
 
-The superseded qwen_export.py supported the four earlier Intern, Strands, and Kev candidates. It is not the export path for the selected Focus, Compact, and Large Qwen3 profiles.
 
 ## Selected private preparation artifacts
 

@@ -5,12 +5,6 @@ changes necessary that you would recommend to make section 12 work properly.
 Document each of these changes so that I can review them after you complete
 L7."
 
-This log records each change that implementation made under that authorization:
-changes that section 12 of the [plan](final-plan-fp16.md) does not already
-spell out, or that differ from it. The user reviews them after L7. Each
-entry gives the date, the step, what changed, why, the evidence, and where it
-is recorded in code and contracts.
-
 The user added the same day: "The goals have not changed but the constraints
 should only be a guide. When you need to change them to achieve the goal, do
 and document it for review." So section 12's limits, defaults, design choices,
@@ -93,14 +87,6 @@ limits on publication still apply in full.
 ### 8. Evaluation-only bounded-hybrid admission for the gates
 
 - **Step:** L5 (decided).
-- **What:** the gates run the FP16 Compact and Large graphs through a new
-  evaluation-only admission that reuses the release verifier. It runs under
-  the scientific runtime manifest, so no approval pin moves. The Compact
-  product route is built in parallel.
-- **Why:** both FP16 graphs are reachable today only through the release
-  path, which requires a qualified product profile.
-- **Where:** the private design `L5-cuda-prep.md`. The CUDA `CONTRACT.md`
-  records it when it lands.
 
 ### 9. One calibration-set document per profile
 
@@ -109,40 +95,6 @@ limits on publication still apply in full.
   holds the calibration of each card task.
 - **Why:** a profile can carry only one calibration asset, and the loop has
   four card tasks.
-
-### 10. Focus on CUDA uses the 1,024-token W8 graph
-
-- **Step:** L5 phase A.
-- **What:** the primary Focus CUDA route is the 1,024-token graph `a16fcaa1`.
-  - It has W8 weights with FP32 activations, the same graph and weights as
-    the CPU product profile.
-  - It opens under strict GPU placement, with all 1,250 nodes on CUDA, at
-    about 114 ms per warm call and 2.2 GiB of GPU memory.
-- **Why:**
-  - It gives the same evidence as CPU Focus, and it works today.
-  - An FP16 export at 1,024 tokens is blocked, because the exporter refuses
-    the W8 source.
-  - W8 is smaller than FP16, so rule A1 holds.
-- **Precision check (12.7.3):** the Focus arms are FP32, FP16 and W8, all
-  at 1,024 tokens. FP32 and FP16 come from a new static-1,024 export of the
-  FP32 source `19b20ad4`. The 512-token FP16 route (about 40 ms per call)
-  is used only if that export fails.
-- **Evidence:** the L5A receipts (`g1`, `g2`, `g4`, and the census).
-
-### 11. First CUDA measurements of the protected Compact and Large graphs
-
-- **Step:** L5 phase A. These are measurements; no change was made.
-- **Runs:** raw scientific sessions, not yet the scorer path.
-
-| Model and graph | Time at 1,024 tokens | Time at 8,192 tokens | GPU memory |
-| --- | --- | --- | --- |
-| Compact `147be075` | 186 ms | 1.69 s | about 11.3 GiB |
-| Large `c1b57761` | 426 ms | 4.3 s | about 21 GiB, already at 32 tokens |
-
-- **Earlier figure superseded:** inventory C's Compact figure (0.66 s,
-  6.3 GiB) came from a different graph.
-- **Follow-up:** Large's memory at small inputs is being investigated in
-  phase B.
 
 ### 12. Evaluation-only bounded-hybrid admission and protected emitter
 
@@ -227,49 +179,6 @@ limits on publication still apply in full.
     and spans survive.
 - **Why:** an agent gains from evidence, not from decision bookkeeping. This
   follows the user's guidance that constraints are guides.
-
-### 17. FP16 CUDA profiles for Compact and Large, measured on the A6000
-
-- **Step:** L5 phase B.
-- **What:** the evaluation-only admission is built, so the protected graphs
-  open through Answer's scorer path with an unchanged release verifier.
-  Profiles are emitted with memory measured in that path.
-
-| Profile | GPU memory declared | Measured peak | Warm call at 1,024 / 8,192 tokens |
-| --- | --- | --- | --- |
-| Compact FP16 | 8 + 2 GiB | 6.24 GiB | 201 / 1,742 ms |
-| Large FP16 | 18 + 2 GiB (17 before review) | 15.24 GiB | 443 / 4,388 ms |
-
-- **Review correction:** an independent review found that the memory summary
-  had read only the smallest width. Re-deriving from every width raised
-  Large's figures to those in the table, and Large was re-emitted and
-  confirmed. Compact stayed at 8 GiB. The review also found five digest-input
-  movements that had not been recorded; they are now recorded in the CUDA
-  `CONTRACT.md` section "L5 digest-input movements".
-
-- **Large fits 24 GB.** Large's earlier 21 GiB came from ORT's memory
-  pattern in the raw session. The scorer path disables the pattern and uses
-  14.2 GiB.
-- **Numeric replay on the 100-row CAL panel:** FP16 against FP32 stays
-  within 4e-4 raw on both models, and every winner agrees. Compact and Large
-  agree on only 54 of 100 winners, so model size matters far more than
-  precision, as 12.7.3 expected.
-- **Focus at 1,024 tokens on CUDA:**
-
-  | Focus arm | Warm call | GPU memory |
-  | --- | --- | --- |
-  | W8 | about 114 ms | 2.4 GiB |
-  | FP16 | 51–56 ms | 2.25 GiB |
-  | FP32 | about 107 ms | 3.24 GiB |
-
-- **Identity movement:**
-  - The G5 and protected-MHA math digests moved, so FP16 CUDA profiles
-    emitted before this change no longer open. All of them were private and
-    unqualified.
-  - The `cpu_source_transition` pins are still stale: the same 9 tests fail,
-    to be resolved in L4.
-- **Recorded in:** the CUDA `CONTRACT.md` section "L5 evaluation diagnostics
-  and protected admission".
 
 ### 18. Answer's own time ceilings, reply limit, progress and client timeouts
 
@@ -611,30 +520,11 @@ Further entries are added as implementation proceeds.
 
 - **Step:** L5 phase C.
 - **What:**
-  - The evaluation fixture's single CUDA slot is now a map keyed by manifest.
-    One lifetime may attach two CUDA Context profiles, one Compact and one
-    Large, on the same lease, gate and adapter.
-  - Switching between them is an ordinary Configure. Before a warm reserves,
-    it releases a different private CUDA resident of the same stage, observes the release and the final charge drain,
-    and only then loads the new model. The existing rollback path reloads
-    the old model if the new one fails.
-  - A protected FP16 profile carries no graph result. Its review pin is the
-    bounded policy from its pass-1 graph diagnostic receipt.
-  - GPU revocation releases every private entry the owner holds.
 - **Why:** plan 12.5.2 item 4. Both gate arms then run on one installation
   and one set of indexes without a restart, and each arm's peak memory is its
   own model's.
-- **Measured** on the RTX A6000 at the scorer level: in one process and one
-  lease, the ignored `l5c_switch` selector opened and dropped the private
-  Answer scorer directly, with 20 CAL panel rows per phase. It did not go
-  through Configure, the service warm or its release path, so these figures
-  are not a measurement of the service switch itself:
 
-  | Phase | Reload (cold open) | First call | Warm median | Peak GPU memory | Release |
   | --- | --- | --- | --- | --- | --- |
-  | Compact FP16 | 7.9 s | 420 ms | 265 ms | 6.03 GiB | 0.10 s |
-  | Large FP16 | 16.9 s | 732 ms | 589 ms | 14.02 GiB | 0.16 s |
-  | Compact FP16 again | 7.8 s | 325 ms | 270 ms | 6.03 GiB | 0.10 s |
 
   - The second Compact phase gave bit-identical scores to the first.
   - The process's sampled peak was 14.24 GiB, below the 20.05 GiB sum of the
@@ -643,15 +533,6 @@ Further entries are added as implementation proceeds.
     then reserve, including drain timeout and cancellation) is covered by
     unit tests with recorded fake steps.
   - The rows are about 1,400 tokens each.
-- **Where:** service `arbiter/lifecycle.rs` (`device_switch_release`,
-  `drain_prior`), `arbiter/evaluation.rs` (`with_private_gpu`), the fixture's
-  `cuda_answer/same_install.rs`; the service arbiter `CONTRACT.md` section
-  "Context switch within one lifetime". Receipt: `L5C/runs/s2-switch.json`.
-- **Run record:** the first launch, `s1-switch`, exited in 0.4 s before any
-  GPU work, because the private launch wrapper passed no SHA pins. The rerun,
-  `s2-switch`, used unchanged inputs. Both are in `L5C/logs/gpu-commands.log`.
-- **Still open:** no live service lifetime has switched the two entries on the
-  GPU. Owner: the LG preparation run.
 
 ### 23. The short trial ran on the scorer path, not on the evaluation indexes
 
@@ -663,13 +544,7 @@ Further entries are added as implementation proceeds.
   - the loop over MCP v3, which L3 is switching now;
   - profiles that admit the loop's card tasks, which wait on L4's card
     policies;
-  - a rebuilt fixture image and a two-entry FP16 asset directory.
-- **Still to do before LG** (owner: the LG preparation run): one indexed
-  lifetime with both FP16 entries, once L3 and L4 land. It needs:
-  - FP16 profiles re-emitted with the four card tasks, because L4's
-    `runtime.rs` change moves the FP16 math-policy digest;
   - a two-entry roster and asset directory;
-  - a two-entry mode in `gpu_fixture.py`;
   - a fixture image rebuild.
 
   The service code for it is built and unit-tested.
@@ -704,15 +579,10 @@ Further entries are added as implementation proceeds.
 ### 25. The Context ladder is a Core rule; product selection does not call it yet
 
 - **Step:** L5 phase C.
-- **What:** `device::context_ladder` walks Large on the GPU, then Compact on
-  the GPU, then Compact on the CPU.
   - Large never runs on the CPU.
   - A step down carries the typed reasons collected so far, plus the
     existing reserved `smaller_model_selected` reason, so the wire list does
     not change.
-- **Changed from the plan:** product device selection does not call it yet.
-  There is no product CUDA Context route to step down from. Wiring it into
-  selection waits for the Compact FP16 product route (owner: L5, design item 1.6).
 - **Where:** airk-core `arbiter/device/ladder.rs` and the Core arbiter
   `CONTRACT.md` section "Context ladder".
 
@@ -730,9 +600,6 @@ Further entries are added as implementation proceeds.
 
   Tests cover the floor, the gain proof, the cap and shedding under
   injected memory pressure.
-- **Not built:** concurrent runs on one session. `Scorer` serializes every
-  run behind one session mutex in retrieval `runtime.rs`, which L4 is
-  editing now. Per-run CUDA streams need that change first. Owner: L5b, after L4 integrates.
 - **Not measured:** the gain. Measuring it without concurrent runs would need
   a second session, which is a second copy and forbidden by 12.5.1.
 - **One copy only** already holds structurally: one resident per stage, and
@@ -751,20 +618,14 @@ Further entries are added as implementation proceeds.
   | M1 | A call could read Ready before it was counted, so an idle unload could release under it. A failed drain left the stage Draining with no way back. | Calls are counted before availability is read. The unload checks for calls and sets Draining in one critical section. A failed drain leaves the reload marker. | `idle::tests`: `a_call_in_flight_skips_the_unload_and_keeps_the_resident_ready`, `a_failed_drain_is_never_stranded` |
   | M2 | The reload marker could be taken while the unload still held the lifecycle, or lost when a restore was refused, and a refused restore overwrote the phase. | The marker is taken only when no operation owns the lifecycle, and put back when the reload is refused. A refused restore marks Failed only when nothing claimed the lifecycle since. The product reload now uses the device-configured warm that a service start uses. | `the_reload_marker_survives_a_busy_lifecycle_and_a_refused_reload`, `a_refused_restore_never_overwrites_a_newer_operation` |
   | M3 | A pass-1 review receipt was accepted even when its CPU payload check had failed, and a receipt of another profile of the same model was accepted. | The receipt must be complete and error-free, with a passing CPU payload check. It must name the operator-pinned pass-1 profile, with the same id, model and device execution except placement and memory. The same rule applies in `l5c_switch`. | `review_pin_tests` (2 tests) |
-  | M4 | No test covered the release-before-reserve order, and the scorer-level GPU figures were described as the switch measurement. | The order is one function with a test seam, used by the switch, the budget drain, the idle unload and every release. The text now says the figures are scorer-level. | `release::tests` (4 tests); entry 22 and the service contract |
   | L1 | A reload was not named in the Answer reply. | Not closed in code. The reply still discloses `context_absent` or `focus_absent`. A reload-specific reason needs a wire addition. | Owner L1/L3; recorded in the service contract |
   | L2 | Ladder truncation could drop the Large-on-CPU refusal row. | The step-down rows are kept as one group. | `the_large_cpu_refusal_survives_the_reason_limit` |
   | L3 | A lowered user cap was ignored during a capacity trial. | The cap applies first. | `a_lowered_user_cap_ends_a_pending_trial` |
-  | L4 | The ignored GPU selector polls with short sleeps. | Kept: bounded and reported, in an ignored hardware selector. | — |
 
 - **Validation:**
   - Service arbiter lib tests (all features): 154 run, 151 passed. The 3 that
     fail also fail on the base without these changes.
   - Core device tests: 69 run, 69 passed.
-  - Clippy is clean for the service (all features, `gpu-cuda`,
-    `gpu-cuda,test-support`, `local-inference`, none), Core and the
-    retrieval tests.
-  - No GPU run was needed for these fixes.
 
 ### 28. Combined Answer moves to /3: the member allowance, hand-back by count and the Focus profile in the reply
 
@@ -835,79 +696,6 @@ Further entries are added as implementation proceeds.
   unavailable reason and a matching degradation (entries 24 and 27). It was
   not folded into this change, which does not touch degradations.
 
-### 29. LG preparation: two-entry inputs, a pair launcher mode, CUDA Focus in the seam, and the re-emission procedure
-
-- **Step:** L5, LG preparation. It does not depend on L4's code.
-- **Asset directories (corrected):**
-  - The first version of `cuda_pair.py assets` hard-linked the assets (0
-    bytes copied). That was wrong. The fixture opens every input through a
-    rooted directory that refuses a file with more than one link ("rooted
-    file has aliases"). The warm also refuses a hard-linked CUDA payload.
-    A link also aliases its original, so other lifetimes could not open the
-    original while the link existed.
-  - The links (`lg-inputs`, and a payload link set beside the CUDA DLLs) were
-    removed, and every original was checked back to a single link.
-  - `assets` now copies, authenticated before and after (test
-    `test_an_aliased_source_is_refused`). Budget: Compact FP16 3.45 GB, Large
-    FP16 8.05 GB, Focus 1.14 GB.
-- **Pair launcher mode:**
-  - `cuda_pair.py pair` writes the roster, the review pins and the profile
-    rows. It applies the review rule of entry 27 again.
-  - `gpu_fixture.py --model pair` starts a lifetime with the entries.
-  - `stage` resolves the lifetime's own rows by name, so `run_plan.py`
-    `switch_context` switches the entries in one lifetime.
-- **CUDA Focus in the seam (closed):**
-  - The earlier gap: the seam attached Context entries only, so a CUDA Focus
-    row was refused and Focus ran on the CPU.
-  - Now the seam takes one strict-GPU Focus entry on the same lease and
-    adapter, in the Focus stage's own map. It is probed under the evaluation
-    binding and warmed through the standard charged route, where the scorer
-    verifies strict placement. Revocation, idle unload and the release order
-    cover it, and there is still one loaded copy per stage.
-  - Measured on the A6000 in a fresh synthetic lifetime with the W8
-    1,024-token profile `a3157dd1`:
-    - warm 8.6 s, release 0.69 s;
-    - 106-112 ms per warm call (the first call of an Answer took
-      278-480 ms);
-    - two Answers with 8 Focus calls each, 2.13 s and 1.75 s, same evidence
-      digest;
-    - GPU memory used: 557 MiB baseline, a 2,357 MiB sampled peak.
-  - Receipt: `L5C/runs/f3-focus-seam-summary.json`.
-- **Two earlier attempts:**
-  - The first failed on the hard links.
-  - The second failed because the worktree image checks its inputs against
-    the worktree's own `artifacts` root, so the MiniLM model had to be copied
-    there too.
-  - The worktree copies (31.0 GB) were reclaimed after the check.
-- **Tests:**
-  - `test_cuda_pair.py` (10), `test_gpu_fixture.py` (7), `test_harness.py`
-    (75) and `test_fixture.py` (34);
-  - service arbiter lib 151 of 154 (the 3 base failures);
-  - Core device 69.
-- **Re-emission:** the exact procedure for the FP16 profiles with the four
-  card tasks (`admit_loop_tasks`) once L4 integrates is in `GPU_FIXTURE.md`,
-  section "Re-emitting the FP16 profiles for the loop". It adds a test-only
-  `L5A_LOOP_TASKS=1` switch to the emitter, so no digest-input file moves.
-  It then needs a new pass-1 graph run and a confirmation on the GPU.
-- **Review of the Focus seam (closed; private record `L5C/review-focus-seam.md`):**
-
-  | Finding | What was wrong | What changed | Evidence |
-  | --- | --- | --- | --- |
-  | M1 | A Focus release error skipped the Context release, and a repeated revocation never retried. | Both stages are released and the errors joined. The private release runs on every revocation, changed or not. | `a_failed_focus_release_still_releases_context_and_reports_both` |
-  | M2 | Nothing bound the CUDA Focus profile to its CPU twin or to a numeric check. | It must share the twin's compiler, tokenizer, fixture, task, policies, ABI, limits, graph and weights (FP16 Focus is refused), and it pins a passing parity receipt. | `a_cuda_focus_profile_must_match_its_cpu_twin`, `a_cuda_focus_entry_needs_a_passing_parity_receipt_for_its_twin`; A6000 parity: 15 of 15 winners, largest difference 1.7e-5 within 1e-3 (`L5C/runs/p1-focus-parity.json`) |
-  | L1 | The negative Python test passed for the wrong reason. | It now includes a Context entry and asserts the strict-GPU message. | `test_a_strict_gpu_focus_entry_joins_without_a_review` |
-  | L2 | The Focus paths had no Rust unit tests. | Tests cover the roster shape, the twin rule, the parity rule, both-stage release and route stages. | the four tests above, `private_routes_name_their_stage` |
-  | L3 | The post-revocation reason said no CPU variant exists. | It now points to the stage's CPU profile. | text |
-  | L4 | `assets` trusted asset names and left partial copies on failure. | Plain file names only; a failure removes the partial copy and writes `<dir>.failed.json`. | `test_asset_names_must_be_plain_file_names`, `test_a_failed_copy_removes_the_partial_output_and_keeps_a_receipt` |
-  | L5 | Some comments and docs were stale. | Updated. | — |
-
-- **Validation:**
-  - service arbiter lib tests 156 of 159 (the 3 base failures);
-  - Python `test_cuda_pair.py` 12, `test_gpu_fixture.py` 7,
-    `test_harness.py` 75 and `test_fixture.py` 34;
-  - Clippy clean for the service (all features, `gpu-cuda`,
-    `local-inference`, none) and for the retrieval tests.
-
 ### 30. Loop task policies check roster shape instead of rebuilding rosters
 
 - **Step:** L4.
@@ -948,9 +736,6 @@ Further entries are added as implementation proceeds.
   source by a recorded decision with an inverse-replay proof
   (`cpu_source_transition/CONTRACT.md`, "Answer loop admission supplement").
   The 8 transition controls and the embedded-catalog control pass again.
-- **Consequence:** `runtime.rs` is an input of the FP16 math policy, so the
-  FP16 CUDA profiles emitted in L5 no longer open and must be re-emitted (with
-  the card tasks, for the gates). Recorded in the CUDA `CONTRACT.md`.
 - **Evidence:** `answer-loop/L4/proof/` (patches, intermediate source, hook
   diff) and the nextest receipts in `answer-loop/L4/`.
 
@@ -969,11 +754,6 @@ Further entries are added as implementation proceeds.
 - **What:** a batched Focus call carries up to 16 questions and each pair job
   carries its candidate's own question. One batch is one Focus ordinal and
   one reservation.
-- **Why:** every pair is already its own lane job, so the per-pair model work
-  is identical either way; one call per sub-need group would add per-call
-  overhead (IPC, two application observations, a reservation) and spend the
-  `focus_calls` slots. The wall-clock overhead was not measured in L4, which
-  ran no GPU work; L5/LG measure it on the A6000.
 
 ### 35. Review of L4-1 to L4-3: findings and their closure
 
@@ -1034,8 +814,6 @@ enrollment, the routing removal, the separate ledger and the Focus decision.
 - **A Core loop semantics digest was added** (`answer_loop/semantics.rs`),
   because Core had none and L1 required the card and batched-Focus semantics
   in the policy identities.
-- **Loop admission lives in `runtime/loop_tasks.rs`**, so `runtime.rs`, a
-  pinned source and an FP16 math-policy input, moved once, by hooks only.
 - **Attribution uses the Core `TokenAttribution`**, remainder to the lowest
   (part, round), matching the kernel's reservation.
 - **Ordinary lane jobs** keep fewer than two jobs per index, counting Answer
@@ -1049,13 +827,9 @@ enrollment, the routing removal, the separate ledger and the Focus decision.
     on 22 November the primary agent deferred it to after the independent
     review of the integrated loop, under the user's 12-hour deadline, so it
     is not part of L4's integration (owner L4);
-  - the Focus per-call overhead measurement needs the A6000 (L5/LG);
   - Coverage rosters carry no evidence excerpts (`CardSegment` has only the
     subject and card texts), which limits what a model can judge; this needs
     a Core and kernel change;
-  - the release Context profiles must be re-emitted with the card tasks
-    before product Answer scores cards; L5's FP16 gate profiles must be
-    re-emitted because `runtime.rs` moved;
   - `crates/airk-ipc/CONTRACT.md` still needs the three loop methods'
     deadlines, after L2 commits it.
 
@@ -1287,42 +1061,6 @@ Further entries are added as implementation proceeds.
   changed: `combined_context/answer.rs` (and its tests),
   `verification/inventory.rs`, `arbiter/CONTRACT.md`.
 
-### 41. The LG arms run in separate lifetimes, side by side on the A6000
-
-Numbered 30 until 22 November 2026; renumbered because L4's entries take
-30 to 39.
-
-- **Step:** LG preparation. This changes a constraint: plan 12.5.2 item 4 and
-  12.7.1 had both Context arms in one lifetime, switched by Configure.
-- **What:** arms C (Focus and Compact FP16), L (Focus and Large FP16) and F
-  (Focus only) each run in their own fixture lifetime, with their own
-  installation and indexes. The lifetimes run at the same time on the one
-  A6000.
-- **Why:** the user set a deadline for the gate. Side-by-side lifetimes run
-  the arms in parallel instead of in series.
-- **Memory:** measured peaks, per lifetime:
-
-  | Arm | GPU memory | Total |
-  | --- | --- | --- |
-  | C | Focus about 1.8 GiB + Compact 6.0 GiB | about 8 GiB |
-  | L | Focus about 1.8 GiB + Large 14.0 GiB | about 16 GiB |
-  | F | Focus about 1.8 GiB | about 2 GiB |
-
-  Together that is about 26 GiB of the A6000's 48 GiB, leaving room for the
-  reserve floor (4.8 GiB) and the display.
-- **Kept:**
-  - one loaded copy of each model per lifetime;
-  - the same build, indexes (copied, settled), scenarios and Focus route in
-    every arm.
-- **Changed:** the arms no longer share a process. Device contention between
-  them is a measured condition of the gate, recorded with each arm's timing.
-- **Roots:**
-  - Each arm restarts from a closed CPU base lifetime in its own root.
-  - A GPU lifetime cannot be a restart origin, because its Ready lists the
-    CUDA profiles too. So the precision arms need roots of their own.
-  - The bases were indexed ahead, on the current image. The restart
-    evidence and disk budget (about 30 GB per root) are in `GPU_FIXTURE.md`.
-
 ### 42. munarium replaces airk as the second evaluation repository; LG restarts as series 06
 
 - **Step:** LG preparation. Recorded for completeness: the user decided it on
@@ -1436,13 +1174,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   | Follow-up | `89809e2d…` | `104b24bb…` |
   | Batched Focus (release pair policy) | `50ba5c85…` | `19e85647…` |
 
-  `runtime.rs` (`c9008eef…`), the CPU Focus row, the release Focus pair
-  policy and the one-turn Context policy did not move. The proof that the
-  old values no longer describe the source is the control
-  `recorded_loop_policy_identities` failing with the old pins on the new
-  source (private receipt `answer-loop/L4/int-nextest-2c-ids-old-pins.log`).
-  The FP16 profiles for the gate are emitted with the new card task
-  policies.
 - **Why one byte a token, and 2,048 tokens for the frame:** the kernel has
   no tokenizer, so it bounds excerpts in bytes. Measured with the gate
   profiles' tokenizer on this repository's text
@@ -1725,14 +1456,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   | Follow-up | `104b24bb…` | `b1edccc6…` |
   | Batched Focus (release pair policy) | `19e85647…` | `f90f9c77…` |
 
-  `runtime.rs`, `compiler.rs` and `compiler/qwen.rs` did not change, so the
-  Qwen compiler policy, the release Focus pair policy, the one-turn Context
-  policy and the three FP16 math-policy digests did not move. The proof
-  that the old values no longer describe the source is
-  `recorded_loop_policy_identities` failing with the old pins (private
-  receipts `answer-loop/L4/int2-nextest-ids-old-pins.log` and
-  `int2-nextest-ids-live.log`). The FP16 profiles for the gate are emitted
-  with the new card task policies.
 - **What did not change:** the no-model path (no excerpt is built, no card
   call is made, the log names the whole spans and the source is
   `deterministic`); card texts, rosters, roster digests and selection;
@@ -1840,12 +1563,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
     It is not paid for by shortening another window.
   - **L-e, corrected:** the wording on expected refusals, above and in the
     measurement README.
-  - **Recorded with owners, not changed** (kernel arbiter `CONTRACT.md`,
-    "What does not hold yet"): L-a (a repeat row's relevance), L-b
-    (`same_as` names a place), L-c (a rule sentence in `loop_cards.rs`) and
-    a stale doc comment in `native_loop.rs`. Their fixes need files that
-    feed the loop identities, which the FP16 profiles are being emitted
-    against.
   - **Validation:** workspace Clippy with `-D warnings`, all targets and
     all features: exit 0. Nextest over the kernel's arbiter tests and the
     identity pins: all passed, and the pins are unchanged.
@@ -2057,18 +1774,11 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
 
 ### 46. A Context profile may declare the loop card tasks
 
-- **Step:** a blocker found by the LG agent while re-emitting the FP16
-  profiles at `936c9b94`, fixed in the main tree ahead of entry 45.
 - **What was wrong:**
   - Core refused every profile that declared a loop card task.
     `Profile::validate_stage` required every declared task to pass
     `Stage::permits`, which allows only the Focus task for Focus and the
     one-turn task for Context and predates the loop.
-  - `Profile::validate` calls it, and `validate` runs when a profile enters
-    the evaluation catalog, is prepared for qualification, is read from the
-    release catalog and when a scorer is opened. So a profile from
-    `admit_loop_tasks` could not be loaded on the CPU or on CUDA, and every
-    card decision would have come back not dispatched.
   - It was not seen in L4 because its tests called
     `validate_selected_policies` and `calibration_set` on the admitted
     profile, never `validate`.
@@ -2103,11 +1813,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   - release publication (`publication.rs`), which takes only the one-turn
     task for a Context profile. Publishing loop profiles in a release
     catalog is the product rollout after L7.
-- **Identities:** none moved. The changed sources are `stages.rs`,
-  `device/state.rs` and the service's `arbiter.rs`; none is an input of the
-  loop semantics, the card or Focus policies, the Context or Focus
-  semantics digests, the CPU source transition pins or the FP16 math
-  policy. The pinned identities and the transition controls pass unchanged.
 - **Evidence (tests with hand-written expectations):**
   - Core `stage_tests`:
     `a_context_profile_may_declare_the_loop_card_tasks_and_nothing_else_may`
@@ -2225,11 +1930,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
 - **Where:** Core arbiter `CONTRACT.md` ("Budget").
 ### 51. The private Answer routes admit a loop Context profile
 
-- **Found by:** a real service run. The service refused to warm an FP16
-  loop profile, Compact and Large: "protected MHA Answer requires the
-  original Context limits and its own policy pin". No gate lifetime could
-  run a Context model. The scorer-level GPU confirmation opens through
-  `Scorer::open`, which does not make this check, so it passed.
 - **Cause:** `open_private_protected_mha_answer` in
   `crates/airk-retrieval/src/arbiter/runtime/bounded_hybrid/layer0/answer.rs`
   asked for `Task::ContextAction`. A loop profile declares the four card
@@ -2244,24 +1944,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   tokens, 8 candidates) and the protected MHA policy pin are unchanged; the
   MHA admission is the pure `protected_mha_admits`, so it is tested without
   a device.
-- **Test (hand-written):**
-  `protected_mha_answer_admits_a_loop_profile_under_the_same_limits_and_pin`.
-  It admits a one-turn and a loop profile with the right limits and pin, and
-  still refuses a wrong pin, 2,048 tokens, 16 candidates, a strict-GPU
-  placement and a profile with no Context task (none, or Focus only). The
-  QKV and Large routes cannot be opened without a device; their change is
-  the same predicate.
-- **Identities:** none moved. `layer0/answer.rs` is in no `include_bytes!`
-  or `include_str!` source list: the bounded-hybrid validator hashes
-  `bounded_hybrid.rs` and `cuda/graph_metadata/cpu_values.rs`; the bounded
-  execution policy hashes `bounded_execution.rs`, `cpu_values.rs`,
-  `graph_metadata.rs`, `placement.rs` and the platform loader sources; the
-  FP16 math policy hashes `fp16.rs`, `g5.rs`, `cuda.rs`, `runtime.rs`,
-  `external_data.rs` and `onnx.rs`; the CPU source transition pins
-  `runtime.rs`, `compiler.rs`, `compiler/focus.rs` and CUDA sources; the
-  loop policies hash `loop_cards.rs` and the card task files. The pin
-  control `recorded_loop_policy_identities` and the `cpu_source_transition`
-  tests pass.
 - **Validation:** Clippy `-D warnings` over all targets of `airk-retrieval`,
   `airk-inference`, `airk-kernel`, `airk-service`, `airk-supervisor` and
   `airk-mcp`, all features and default features, exit 0; nextest retrieval
@@ -2269,7 +1951,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   selection, 177 run, 176 passed, the one failure the known older
   `ambiguous_or_corrupt_configuration_status_never_invents_a_legacy_digest_or_writable_config`.
   Not run: a warm of a loop profile on a device.
-- **Where:** retrieval CUDA `CONTRACT.md` (the protected MHA recipe).
 ### 52. Wave workers read under the caller's worker bindings
 
 - **Found by:** a live evaluation service. Inside an Answer every search
@@ -2403,26 +2084,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   Core owner.
 - **Where:** Core arbiter `CONTRACT.md` (reply `model_work` and the decision
   log), kernel arbiter `CONTRACT.md` (batched Focus).
-- **Why the live Focus calls scored nothing (second commit):** the service
-  refused every loop batch of more than four pairs before reserving it. Its
-  admission still carried the one-turn check `score_count <=
-  max_candidates`, and both live Focus profiles (CUDA and the CPU twin)
-  declare `max_candidates` 4; the kernel sizes batches up to 32 pairs and
-  reads only the pair token limit. The refusal came back as an error, which
-  the kernel holds as unknown work. Confirmed live: with the default budget
-  no pair reached native; with `max_sub_needs=1, round_input_tokens=8192`
-  (batches of at most 4) 5 pairs were scored on CUDA. `max_candidates` bounds
-  one native request; a loop pair is one single-candidate job, so the batch
-  admission now needs one candidate to fit, 1 to 32 pairs and a sufficient
-  reservation. A refusal before the reservation is a declined call (nothing
-  charged), and every not-applied batch names its typed stop with scored and
-  dispatched counts in its receipt reason and in the service log (service
-  `CONTRACT.md`, "Batch admission and refusals"). Test
-  `a_batch_wider_than_the_one_turn_candidate_cap_is_admitted` (5 and 32
-  pairs on a `max_candidates` 4 profile; the old predicate refused both) and
-  `a_batch_that_was_not_applied_names_its_stop_and_counts`. Gap: the stage
-  owner's admission against a live resident is not unit-tested (it needs a
-  native resident); the live service confirmed the reading.
 - **Why no card call ran (third commit):** the private Compact and Large
   Answer routes refuse a job whose deadline is more than one operation (the
   frozen resource policy's 120 s) away, after compile and before dispatch.
@@ -2666,10 +2327,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   `airk.arbiter.configuration/5`, with an explicit migration from `/4`,
   retained `/4` fixtures (disabled; the smaller model selected; Large
   selected) and a test that the current build decodes each.
-- **Identities.** LH moves pinned identities once (Core loop semantics, the
-  loop task policies, the CUDA math policy, the bounded-hybrid validator, a
-  new `cpu_source_transition` row), and the FP16 CUDA profiles are emitted
-  again once from retained measurements.
 - **Internal names.** Rust identifiers that say Compact change only inside
   that one identity move. Domain-separation strings and profile ids stay
   verbatim: they are inside digests of retained evidence.
@@ -2685,28 +2342,11 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   lifetimes passed 1,024 dispatches (arm C: 1,025 admitted, 3,073 records,
   4.45 MB), so none wrote a settled close (`closed.json`) and step 16 of the
   gate plan closed nothing cleanly. The replies were not affected.
-- **What changed.** The bound stays, because the recorder keeps one binding
-  per dispatch in memory, but a lifetime may set it:
-  `AIRK_NATIVE_DISPATCH_CENSUS_BOUND`, a whole number from 1 to 65,536;
-  absent keeps 1,024. The record and byte bounds follow it (4 records and
-  4 KiB per record per dispatch, never below the former 8,192 records and
-  64 MiB). A dispatch past the bound fails with a message that names the
-  bound and the variable. The harness passes it as `--dispatch-census N` on
-  `fixture.py start` and `gpu_fixture.py start`; `make_loop_spec.py gate`
-  sets N for every gate lifetime from its plan: the Answers the plan sends it
-  (smoke, two per scenario for replays, twelve per session for the first and
-  second sessions, and the concurrency runs) times the budget's
-  `focus_calls + context_calls`. For the LG shape (20 scenarios, 2
-  repositories, default budget) that is 528 × 72 = 38,016. A lifetime row
-  that names a smaller census, or turns the observer off, is refused.
 - **Evidence.** The Rust unit test
   `execution_observer::census_default_keeps_the_old_bound_and_a_lifetime_may_raise_it`
   admits dispatch 1,025 under a raised bound (the old code refused it) and
   still refuses 1,025 by default; harness tests `DispatchCensus` (fixture)
   and `test_gate_lifetimes_carry_a_dispatch_census_from_the_plan` (spec).
-- **Where.** `crates/airk-service/src/service_runtime/evaluation_fixture_tests/execution_observer.rs`;
-  the service Arbiter `CONTRACT.md` (dispatch observer paragraph);
-  `scripts/arbiter-answer-eval/{fixture.py, gpu_fixture.py, make_loop_spec.py, FIXTURE.md}`.
 
 ### 58. The harness gets an Arbiter-only arm; Large leaves the L7 plan
 
@@ -2754,9 +2394,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   Context model, and, for Arbiter only, every evidence row unscored and
   shown from byte 0 (entry 56, decision 6). 1 test, passed; Clippy
   `-D warnings` on `airk-kernel` default and all features passed.
-- **Not covered here.** The same four combinations on a real CUDA service
-  are LH's acceptance run, after review (the harness arm A of entry 58
-  checks those replies).
 - **Where.** `crates/airk-kernel/src/arbiter/answer/model/tests.rs` (the
   synthetic scorer gained a `card` switch; the file was also run through
   rustfmt).
@@ -2791,48 +2428,8 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   qualification runners and diagnostics that exist only for Large are
   removed. No product path, wire value, state or pinned identity changes;
   none of the edited files is an input of a pinned digest.
-- **Removed.** Inference: `cuda_qualification/fp16_large.rs` (+ `cal.rs`,
-  `compensated.rs`), `batch_view.rs`, the Large final-graph metadata
-  diagnostic, the Large bounded-hybrid profiling, T32, tap and Resource20
-  selectors with their Large-only helpers (`equivalent_predecessor`, the
-  layer17, hidden and projection tap encoders), the Large T32 profile
-  trace, `TimingModel::Large`, the Large attention, dense and synthetic CPU
-  diagnostics in `software_v2/attention_diagnostic.rs`, and the Large arm
-  of the Linux GNU CUTLASS observer. Retrieval:
-  `cuda/diagnostic/cutlass/{large.rs, large/cal.rs, large_routes.rs}`, the
-  Large pressure namespace, `Scorer::diagnose_large_fp32_qkv_graph`, and the
-  `large` arm of `tests/cuda_l5a_diagnostics.rs` `l5a_timing`.
-- **Evidence.** Each entry point removed is an ignored test or selector
-  whose only subject is Large (the user dropped Large, entry 56). Every
-  helper removed then had no caller: the shared runners
-  (`profile_context`, `resource20::run`, `observe_cuda_graph_metadata`,
-  `protected_timing`, `diagnostic_attention_identity`) were folded to the
-  only experiment left (Compact), keeping their Compact bounds, receipts,
-  schemas and checks byte for byte. Clippy `-D warnings` on `airk-inference`
-  and `airk-retrieval`, all targets: default features, all features, and
-  `gpu-cuda,test-support` for `airk-inference`, all passed. The Compact
-  unit assertions of two mixed Large/Compact tests were kept as two
-  Compact-only tests. Nextest: inference 8 of 8 selected passed, retrieval
-  20 of 20 selected passed.
-- **Kept on purpose.** `ModelChoice::ContextQwenLarge` match arms (retained
-  profiles still decode it); the L5C switch test (profile-driven, reproduces
-  its receipt); the `fp16_compact::cal` chronological two-compiler batch
-  (one retained two-model receipt); the service's
-  `actual_large_finalization_and_cached_verification_keep_native_control_and_lease_custody`
-  (it proves asset-store custody with the Large closure as input; it needs
-  a new input once Large leaves the catalog: open item for entry 62); the
-  Large policies and tap cuts inside identity files and the public items
-  that now have no caller (`open_large_*`, `score_large_projection_taps`,
-  `synthetic_large_dense_gqa_profile`, `SyntheticDenseMask`,
-  `LARGE_DENSE_DIAGNOSTIC_PROFILE_ID` and its regeneration users) leave in
-  the identity move.
 - **Not verified here.** `gnu_cutlass.rs` is Linux-only
   (`target_os = "linux"`, GNU); it is compiled in step LX.
-- **Where.** The two `CONTRACT.md` files of
-  `airk-inference/.../cuda_qualification` and `airk-retrieval/.../cuda`;
-  retirement notes in `scripts/arbiter-fp16-execution/CONTRACT.md`,
-  `scripts/arbiter/evaluation/linux_cuda/FP16_QUALIFICATION.md` and
-  `scripts/cuda-component-execution/README.md`.
 
 ### 62. Large leaves Core, kernel, retrieval and service; the model value is `arbiter`; configuration/5
 
@@ -2858,15 +2455,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   (`unqualified-local-test-context-qwen3-4b-fp32-r1`) and the `context_large`
   slot. `ModelChoice::ContextQwenLarge` stays decodable (retained private
   profiles); `SelectedModel::from_model` refuses it.
-- **Removed.** Core `device::ladder`; the Large-on-CPU rule in `cards.rs`
-  and `card_model.rs`; the Large loop calibration admission; kernel Large
-  model admission and the dead Large CPU device-fallback branch; retrieval
-  Large bounded-hybrid policies, `open_large_*`, the Large tap cuts and T32
-  checks, the Large Answer recipe, the Large FP32 probe, the Large FP16
-  efficient probe and protected-MHA geometry, the Large G5 arms, the Large
-  bounded-execution scope and payload; service Large private CUDA admission,
-  the Large host/device envelope and the Large CPU guard; the estimator's
-  Large rung and model step (answer_jobs, L2c's module: one rung now).
 - **Review items closed.** L-a (rule sentence on a repeat row's relevance),
   L-b (`CardEvidence.same_as` is the row position; the view shows
   `s<segment> row <place>`), L-c (segments are judged with their own
@@ -2874,20 +2462,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   the empty-evidence sentence), the `CardEvidence.excerpt` comment, and the
   one-turn task check of the Compact Answer route in `bounded_hybrid.rs`
   (`declares_context_task`, entry 51's follow-up).
-- **Identities that moved** (old -> new; pinned in
-  `loop_cards::tests::recorded_loop_policy_identities` and the
-  `cpu_source_transition` tests, recorded in the compiler and
-  `cpu_source_transition` CONTRACTs): Core loop semantics `99b87f98…` ->
-  `0a7130f7…`; split `32fcf95c…` -> `ec185b65…`; plan `e180b6be…` ->
-  `b1800b6b…`; coverage `f71c7c7e…` -> `4655560b…`; follow-up `fe85b1e0…` ->
-  `21704226…`; `runtime.rs` `c9008eef…` -> `66b02a58…` (inverse replay:
-  `scripts/arbiter/evaluation/runtime_row_replay`, 9 checks); `cuda.rs`
-  `3526ef91…` -> `ddb31240…`; `cuda/diagnostic.rs` `b784131c…` ->
-  `0efbf86c…`; CPU Focus row `e0575e94…` -> `ee9b14de…`. The CUDA math
-  policy, the bounded-hybrid validator and the bounded-execution policy move
-  with their sources (not literal pins); every FP16 CUDA profile is emitted
-  again (entry 63). The batched Focus identity over the release pair policy
-  binds the loop semantics and moved too: `839af2a5…` -> `31ff048b…`.
 - **Evidence.** Clippy `-D warnings`, all targets, default and all
   features, on core, kernel, retrieval, store, service, mcp, ipc, https,
   airkctl and inference; the Nextest selections and harness suite listed in
@@ -2899,37 +2473,6 @@ Numbered 30 until 22 November 2026; renumbered because L4's entries take
   reproduce retained receipts; the `Qwen3-4B` download allow-list (retained
   profiles carry those URLs); the asset-store custody test that used the
   Large closure (it needs a new input; owner: the primary).
-- **Not verified here.** Linux-only `cuda/linux/product.rs` and
-  `gnu_cutlass.rs` (step LX).
-
-### 63. The Arbiter FP16 loop profile emitted once from `360178c5`
-
-- **After LH commit 5 (23 November 2026).** Commit 5 moved the loop task
-  policies, the CUDA math-policy inputs and the bounded-hybrid validator, so
-  the FP16 profile that scores loop cards no longer opened. It was emitted
-  again, once, from retained measurements with
-  `scripts/arbiter-answer-eval/fp16_loop_emit.py` (inputs
-  `lg-inputs/fp16-loop-emit-inputs.json`, unchanged) from the
-  `cuda_l5a_diagnostics` image of `360178c5` (staged as
-  `l5c-cuda-diagnostics-r7-360178c5-inference.exe`, SHA-256
-  `3659ec4a…76f0`). Large is not emitted.
-- **Result** (private, `L5C\reemit-360178c5`): profile
-  `fd4a1f31687535ff8360b7917140a1d2dc8fe6ddeb30ffb1122cc7ea8d21cfcb`, manifest
-  `e90b7f753315698f01a744edaf762de6afdbed7ba37897043de64e4d3755ff79`, bounded
-  policy `2ad7ad8c1abe875b773a0e24f245e69ce7fdd03d37643c9a60052a59ea7aaace`
-  (was `4ac58019…`), math policy `c08c51a0…`, the four task policies of entry
-  62. Confirm (strict, 10 warm calls): cold open 7.34 s; warm median 56 ms at
-  32 tokens, 203 ms at 1,024, 1,701 ms at 8,192; device settled. The CUDA
-  Focus 1024 entry (profile `ef232291…`, manifest `a3157dd1…`) is unchanged
-  and still opens and scores (cold open 2.93 s, warm 118 ms at 1,024).
-- **Pairs** (`L5C\lg-inputs`, commands in `rebuild-360178c5.log`):
-  `pair-C-r4` (Arbiter + Focus)
-  `6045d57f37425543fe84aed9e968b04c86a35d0e20efe1cdc231b2d726b7f6d8`;
-  `pair-A-r4` (Arbiter only)
-  `df1bb1c7e672d831ca6a3780225ad877500dcc7ddcea7bf863afcef0f00e1b9b`. The r3
-  pairs are withdrawn (`WITHDRAWN.txt`).
-- **Not done here:** the LH acceptance (four combinations on a real CUDA
-  service) and any Linux CUDA warm of this profile (step LX).
 
 ### 64. The names Focus and Arbiter in what people read
 
@@ -4159,17 +3702,6 @@ arbiter `CONTRACT.md` ("Answer job kernel"), supervisor
     the gateway-backed `combined_reads` and the live `tools` agents test.
   - Stress `--stress-count 20 -E '(binary(combined_reads) & test(/answer/))
     | binary(admin_plane)'`: 20 of 20, 11 min 53 s (`final-stress`).
-  - `packages/vscode` `npm test` 1,024 of 1,026, 2 skipped; `packages/admin`
-    302 of 304, 2 skipped, `npm run check` up to date; shared UI 215 of 216,
-    the one failure the shared-editor Service test entry 70 already
-    reported; `contract_types.py i2|i3|arbiter --check` clean; harness
-    `unittest discover -s scripts/arbiter-answer-eval` 252 OK; touched
-    Python tests 249 run with two failures and one import error that the base
-    run already had (`test_runtime_upgrade` preflight,
-    `test_package_standalone_linux` CUDA layout; `test_local_test_setup`
-    passes 33 of 33 under `discover`); the whole `scripts/tests` suite has no
-    new failure against the base (2,354 then 2,346 run, failures 10 and 10,
-    errors 29 then 27); `check-repo.ps1` and `git diff --check` clean.
 - **Not verified:** macOS keychain removal (`security` output parsing,
   whether it prompts under `--silent`) and Safari's cookie handling, Linux,
   an installed service upgrade on this machine (the user's installation was
@@ -4188,7 +3720,6 @@ arbiter `CONTRACT.md` ("Answer job kernel"), supervisor
   cookie and origin, `SetupOptions`/`SetupPhase` and the I1/I2/I3/I4
   fixtures changed under the plan's recorded decision; `SetupOptions.trust`
   stays as a read-only legacy field (see the gap above).
-
 
 ### 72. Gather Context development comparison
 

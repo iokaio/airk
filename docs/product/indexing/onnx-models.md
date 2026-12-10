@@ -3,12 +3,11 @@
 ## Bundled profiles
 
 The current native indexing candidate bundles `minilm-l6-v2-fp16-v1`.
-Its ONNX file contains one FP16 weight set, the explicit FP32 CPU graph
-and the small CUDA graph view over the same weights. The protected
+The ONNX graph widens the FP16 weights to FP32 for CPU arithmetic. The protected
 MiniLM tokenizer binds a 256-token context to 384-dimensional normalized
 vectors. The embedded graph is 45,469,884 bytes.
 
-In 1.9 embeddings always run on the CPU pool (decision 86).
+AIRK 1.9 runs indexing and scoring on the CPU on every platform.
 Earlier INT8 vectors need regeneration. See the [indexing plan](../../indexing/performance-plan.md) and
 [offline exporter and provisioner](../../../scripts/indexing-plan/README.md).
 

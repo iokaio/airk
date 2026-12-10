@@ -407,42 +407,21 @@ def run_case(tools: Tools, judge, task: str, needs: list[str], anchors: list[str
         for (index, key), value in zip(where, judge.score(MUST_READ if args.single else PASSAGE, pairs)):
             scores[index][key] = value
 
-    strict: list[dict[tuple, float]] = [{} for _ in needs]
-
-    def final(index: int, key: tuple) -> float:
-        """Relevance alone, or relevance times the stricter second judgment when that is on. Relevance
-        saturates (many candidates of a need score above 0.98), so alone its order is noise."""
-        if not args.second_pass:
-            return scores[index][key]
-        return round(scores[index][key] * strict[index].get(key, 0.0), 6)
-
     def ranked(index: int) -> list[tuple]:
-        return sorted(scores[index], key=lambda key: (-final(index, key), -scores[index][key], key))
+        return sorted(scores[index], key=lambda key: (-scores[index][key], key))
 
     crossed = [0]
 
     def settle() -> None:
-        """Give each need's most relevant candidates the stricter second judgment, once each. First, with
-        ``--cross``, show every need the fetched passages it has not seen and is likeliest to want: a
-        passage fetched for one need is often the answer to another (run r10: three required passages
-        scored 0.84 to 1.00 for a need that never saw them)."""
+        """Score previously unseen passages for each need when cross-selection is enabled."""
         if args.cross:
             before = judge.pairs
             judge_new([likeliest(needs[index], {key: pool[key] for key in pool if key not in scores[index]},
                                  args.cross) for index in range(len(needs))])
             crossed[0] += judge.pairs - before
-        if not args.second_pass:
-            return
-        where = []
-        for index in range(len(needs)):
-            by_relevance = sorted(scores[index], key=lambda key: (-scores[index][key], key))[:args.second_pass]
-            where += [(index, key) for key in by_relevance if key not in strict[index]]
-        values = judge.score(MUST_READ, [(needs[index], pool[key]["text"]) for index, key in where])
-        for (index, key), value in zip(where, values):
-            strict[index][key] = value
 
     def best(index: int) -> float:
-        return max((final(index, key) for key in scores[index]), default=0.0)
+        return max((scores[index][key] for key in scores[index]), default=0.0)
 
     def open_tops(round_number: int) -> list[list[dict]]:
         """The best passages of every need still open. From round two a need whose best passage already
@@ -602,7 +581,7 @@ def run_case(tools: Tools, judge, task: str, needs: list[str], anchors: list[str
         """Why a need's evidence is weak, or None. Deliberately broad (user direction, 26 November 2026:
         make the larger change and dial it back): a low best score, thin evidence, or best evidence
         that the task itself does not want."""
-        finals = sorted((final(index, key) for key in scores[index]), reverse=True)
+        finals = sorted((scores[index][key] for key in scores[index]), reverse=True)
         if not finals or finals[0] < args.weak:
             return "low best score"
         if sum(value >= args.weak / 2 for value in finals) < 2:
@@ -640,7 +619,7 @@ def run_case(tools: Tools, judge, task: str, needs: list[str], anchors: list[str
         trace.append({"round": "rescue", "candidates": len(pool), "needs": rows, "queries": queries, "exact": exact,
                       "best": [round(best(index), 3) for index in range(len(needs))]})
     weak = [weakness(index) for index in range(len(needs))]
-    per_need = [[{**pool[key], "score": final(index, key)} for key in ranked(index)] for index in range(len(needs))]
+    per_need = [[{**pool[key], "score": scores[index][key]} for key in ranked(index)] for index in range(len(needs))]
     delivered = deliver(per_need, args.keep, args.per_need, args.budget, args.floor, args.relative, args.shares,
                         [bool(reason) for reason in weak] if args.rescue else None)
     return {"needs": [{"need": need, "weak": weak[index], "weak_before_rescue": weak_before[index],
@@ -650,7 +629,7 @@ def run_case(tools: Tools, judge, task: str, needs: list[str], anchors: list[str
             "trace": trace, "delivered": delivered, "tool_errors": tools.errors,
             # Every judged candidate, without text, so a miss can be told apart: never fetched, or fetched
             # and scored low.
-            "judged": [[[key[0], key[1], key[2], final(index, key)] for key in ranked(index)]
+            "judged": [[[key[0], key[1], key[2], scores[index][key]] for key in ranked(index)]
                        for index in range(len(needs))]}
 
 
@@ -720,7 +699,6 @@ def main(argv: list[str] | None = None) -> int:
     written = json.loads(args.needs.read_text(encoding="utf-8"))["cases"]
     handle = common.load_handle(args.handle.resolve(strict=True))
     args.output.mkdir()
-    args.second_pass = 0
     judge = CheapJudge()
     rows = []
     for case_id in args.cases:

@@ -40,7 +40,7 @@ NARROW_WEIGHT = 4
 
 
 def working_set(campaign: pathlib.Path) -> list[dict]:
-    sources = pathlib.Path(os.environ["AIRK_STUDY_SOURCES"]).resolve(strict=True)
+    sources = pathlib.Path(os.environ.get("AIRK_STUDY_SOURCES", campaign / "sources"))
     rows = []
     for repository in sorted(BROAD):
         folder, index = SNAPSHOT[repository]

@@ -7,7 +7,7 @@ const object = (value: unknown): Record<string, unknown> => value && typeof valu
 const oneOf = (value: unknown, choices: readonly string[]) => typeof value === 'string' && choices.includes(value);
 
 export function nativeScoringStatus(value: unknown): WorkbenchScoringStatus | undefined {
-    const status = object(value), route = object(status.active_route);
+    const status = object(value);
     if (status.schema !== 'airk.workbench.scoring-status/3' || typeof status.model !== 'string' || !status.model
         || typeof status.model_revision !== 'string' || !/^[a-f0-9]{40}$/.test(status.model_revision)
         || typeof status.catalog_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(status.catalog_sha256)
@@ -15,9 +15,7 @@ export function nativeScoringStatus(value: unknown): WorkbenchScoringStatus | un
         || typeof status.search_enabled !== 'boolean' || typeof status.screen_context_enabled !== 'boolean' || typeof status.ordinary_retrieval !== 'boolean'
         || !oneOf(status.verification, ['unchecked', 'verified', 'missing', 'integrity_failed'])
         || !(status.target === null || oneOf(status.target, ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-apple-darwin']))
-        || !(status.active_route === null || oneOf(route.backend, ['cpu', 'cuda', 'd3d12', 'vulkan', 'metal'])
-            && oneOf(route.vendor, ['nvidia', 'radeon', 'intel', 'apple', 'other'])
-            && oneOf(route.availability, ['unavailable', 'unverified', 'verified']))) return undefined;
+        || !(status.availability === null || oneOf(status.availability, ['unavailable', 'unverified', 'verified']))) return undefined;
     return value as WorkbenchScoringStatus;
 }
 
@@ -31,13 +29,11 @@ export function scoringStatusFacts(status: WorkbenchScoringStatus): [string, str
         missing: 'Built-in files missing',
         integrity_failed: 'Failed: files differ from this build',
     } satisfies Record<WorkbenchScoringStatus['verification'], string>;
-    const route = status.active_route;
     return [
         ['Built-in model', status.model],
         ['Revision', status.model_revision],
         ['Verification', verify[status.verification]],
-        // Decision 86: 1.9 scores on CPU only. The wire enum keeps its other values.
-        ['Active route', !route ? 'No active route' : route.backend === 'cpu' ? 'CPU' : 'Other'],
+        ['CPU scorer', status.availability === null ? 'Idle' : { verified: 'Ready', unverified: 'Unverified', unavailable: 'Unavailable' }[status.availability]],
         ['Search reranking', (status.search_enabled ? 'on' : 'off') + ' (default on)'],
         ['Screen context selection', (status.screen_context_enabled ? 'on' : 'off') + ' (default on)'],
     ];

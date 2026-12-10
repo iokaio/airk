@@ -1706,7 +1706,7 @@ test('Admin Records and Local scoring admit only service reads until a project i
         schema: 'airk.workbench.scoring-status/3', search_enabled: true, screen_context_enabled: true,
         model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
         catalog_sha256: 'c'.repeat(64),
-        verification: 'verified', active_route: { backend: 'cpu', vendor: 'other', availability: 'unverified' },
+        verification: 'verified', availability: 'verified',
         configuration_revision: 'absent', target: 'x86_64-pc-windows-msvc', ordinary_retrieval: true,
       } }
       : operation === 'project.describe' ? describe() : undefined;
@@ -1738,7 +1738,7 @@ test('Admin Records and Local scoring admit only service reads until a project i
   const facts = await browser.evaluate('Object.fromEntries([...document.querySelectorAll("dl.admin-scoring dt")].map(term=>[term.innerText, term.nextElementSibling.innerText]))');
   assert.equal(facts['Search reranking'], 'on (default on)');
   assert.equal(facts['Screen context selection'], 'on (default on)');
-  assert.equal(facts['Active route'], 'CPU');
+  assert.equal(facts['CPU scorer'], 'Ready');
   assert.equal(facts.Verification, "Verified: matches this build's fingerprints");
   assert.equal(facts.Revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
   assert.deepEqual([...calls].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);

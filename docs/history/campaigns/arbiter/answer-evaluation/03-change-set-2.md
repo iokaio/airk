@@ -76,10 +76,6 @@ L38 did not close cleanly, which needed a one-time, recorded restart exception
 decided by the primary agent (not by the user) with a Python half and a Rust
 half. The Rust half belongs to the change-set-3 commit.
 
-The GPU-cell replays and the Context leverage measurement of
-[02-change-set-1.md](02-change-set-1.md) sections 4.5 and 4.6 are not in the
-receipts used for this report and stay pending.
-
 ## 2. What changed in this series
 
 The changes live in the same private evaluation build as change set 1; they are
@@ -456,14 +452,6 @@ An interrupted first attempt of the `search_v2` arm (outputs dated 09:36:44 to
 09:37:12 UTC, all 20 queries at 0) was stopped by the L38 close (section 6.1); it
 is kept as `search_v2.attempt-1-interrupted-by-L38-stop*` and is not used.
 
-### 4.6 GPU cells and Context leverage: pending
-
-The receipts used for this report hold no GPU scenario replay and no Context
-leverage result, so sections 4.5 and 4.6 of [02-change-set-1.md](02-change-set-1.md)
-are still pending. The change-set decisions record that change set 2 uses Context
-option B, which the Context trainer design names as the remedy when the leverage
-is below its no-go bar; the measurement itself is not in these receipts.
-
 ### 4.7 Judge agreement
 
 | Pass | Results with two verdicts | Equal grades | Per-note verdicts that agree | Adjudications |
@@ -690,8 +678,6 @@ Also open:
 - The one-time restart exception (section 6.1) and its Rust half
   (`restart.rs`) land in the change-set-3 commit with `cs3x-769f8f3a`. The
   exception names one lifetime and does not apply to any other.
-- The Context leverage measurement and the GPU cells of change set 1 (section
-  4.6) are still pending.
 - The ninth failing retrieval test (section 6.1, item 4) needs an owner before
   the "known failing tests" line of the change-set reports is final.
 - A bookbuilder-v2 depth run with `search_v2` has not been run.
@@ -705,7 +691,6 @@ Also open:
 - Change set 2 changed three things on top of change set 1's layers and is
   compared with the baseline, not with change set 1. The pass cannot attribute a
   difference to one change.
-- CPU only. No GPU cell ran. Large ran on two rows per repository, timing only.
 - The replays measure the first Answer call only, and the search replay measures
   search calls only: not the agent's later reads or briefs.
 - The two search-replay arms ran on image `cs3x-769f8f3a`, not on `cs2-9d1b9aea`.

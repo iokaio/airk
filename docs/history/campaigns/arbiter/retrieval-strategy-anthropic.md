@@ -1865,12 +1865,6 @@ hypothesis for the replays.
 
 ## 4. How Answer could work
 
-This section outlines a gathering process built from the existing reads and
-the fixes in section 3. It follows the loop's stages of Split, Plan,
-Retrieve, Coverage, Follow-up, Compose and Union. It changes what each
-stage does first.
-[Loop stages](final-plan-fp16.md#121-the-stages) · [Retrieval rounds](completion-plan.md#retrieval-rounds-inside-one-answer)
-
 ### 4.1 Four rules
 
 1. **Find exactly, then read by address.** Ranked Search is the fallback

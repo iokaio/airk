@@ -30,7 +30,6 @@ test('management destinations expose their reviewed operation groups', () => {
     assert.ok(MANAGEMENT_OPERATIONS.jobs.includes('usage.document'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('recovery.plan_items'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.configure_resources'));
-    assert.ok(!MANAGEMENT_OPERATIONS.service.some(operation => /gpu/i.test(operation)));
     assert.ok(MANAGEMENT_OPERATIONS.agents.includes('agents.settings_apply'));
     assert.deepEqual(MANAGEMENT_OPERATIONS.scoring, []);
 });
@@ -86,25 +85,28 @@ test('scoring requests have fixed owner actions, exact revision, and no renderer
 });
 
 test('scoring write binding uses the newest successful exact owner status only', () => {
-    const status = { schema: 'airk.workbench.scoring-status/3', configuration_revision: 'a'.repeat(16),
-        search_enabled: false, screen_context_enabled: true, ordinary_retrieval: true,
-        model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
-      catalog_sha256: 'c'.repeat(64), verification: 'verified', target: 'x86_64-pc-windows-msvc',
-        active_route: { backend: 'cpu', vendor: 'other', availability: 'verified' } };
+    const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../fixtures/split/i3/cpu-scoring.json'), 'utf8'));
+    const status = fixture.status;
     const current: NativeObservation = { ...observation('status', 'workbench.scoring_status'), screen: 'scoring', output: status };
     assert.deepEqual(reviewedScoringStatus([current]), status);
-    const missing = reviewedScoringStatus([{ ...current, output: { ...status, verification: 'integrity_failed', active_route: null } }]);
+    for (const readiness of fixture.readiness) {
+        const output = { ...status, ...readiness };
+        assert.deepEqual(reviewedScoringStatus([{ ...current, output }]), output);
+    }
+    const { availability: _availability, ...incomplete } = status;
+    assert.equal(reviewedScoringStatus([{ ...current, output: incomplete }]), undefined);
+    const missing = reviewedScoringStatus([{ ...current, output: { ...status, verification: 'integrity_failed', availability: null } }]);
     assert.ok(missing);
     const lines = scoringStatusLines(missing);
-    assert.ok(lines.includes('Active route No active route'));
+    assert.ok(lines.includes('CPU scorer Idle'));
     assert.ok(lines.includes('Verification Failed: files differ from this build'));
     assert.ok(!lines.some(line => line.includes('Verified:')));
-    assert.ok(scoringStatusLines(status as never).includes('Active route CPU'));
+    assert.ok(scoringStatusLines(status as never).includes('CPU scorer Ready'));
 
     assert.equal(reviewedScoringStatus([current, { ...current, ok: false }]), undefined);
     assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, verification: 'forged' } }]), undefined);
     assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, verification: ['verified'] } }]), undefined);
-    assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, active_route: { ...status.active_route, backend: ['cpu'] } } }]), undefined);
+    assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, availability: ['verified'] } }]), undefined);
 });
 
 test('agent management keeps explicit probing and exact settings requests on their owner routes', () => {

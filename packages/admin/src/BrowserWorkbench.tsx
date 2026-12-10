@@ -38,7 +38,7 @@ const titles = {
   Assignments: ['Review assignments', 'Inspect the available agent sessions and the work they recorded.'],
   'Query records': ['Reopen project records', 'Use an indexed record reference to inspect its source and status.'],
   'Local records': ['Reopen project records', 'Inspect a saved decision, brief or review note in its originating index.'],
-  'Local model': ['Local scoring', 'Inspect the built-in scorer, active route and settings.'],
+  'Local model': ['Local scoring', 'Inspect the built-in scorer, CPU scoring readiness and settings.'],
   Conversation: ['Review the next turn', 'Choose an agent and inspect the exact outgoing evidence before sending.'],
 } as const;
 type Location = keyof typeof titles;

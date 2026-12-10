@@ -227,7 +227,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/training/minilm/encoder_recovery_r1/check_equivalence.py -text
 /scripts/arbiter/training/minilm/encoder_recovery_r1/diagnose_native_padding_r3.py -text
 /scripts/arbiter/training/minilm/encoder_recovery_r1/native_token_admission_r3.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/training/minilm/encoder_recovery_r1/old-test_training_execution.py -text
 /scripts/arbiter/training/minilm/encoder_recovery_r1/prepare_resource_r2.py -text
 /scripts/arbiter/training/minilm/encoder_recovery_r1/prepare_runtime_amendment.py -text
 /scripts/arbiter/training/minilm/encoder_recovery_r1/prepare_stage_seal.py -text
@@ -690,7 +689,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/export/history/actual-composed-service-r2/compact-attention-proposal-r5/check_shapes.py -text
 /scripts/arbiter/export/history/actual-composed-service-r2/compact-attention-proposal-r5/gate_protocol.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/history/actual-composed-service-r2/compact-attention-proposal-r5/test_external_values.py -text
-/scripts/arbiter/export/history/actual-composed-service-r2/compact-gqa-same-artifact-proposal-r1/reference_worker.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/history/actual-composed-service-r2/compact-gqa-same-artifact-proposal-r1/test_binding.py -text
 /scripts/arbiter/export/history/actual-composed-service-r2/compact-gqa-six-reference-preparation-r1/prepare_chain.py -text
 /scripts/arbiter/export/history/actual-composed-service-r2/compact-gqa-six-reference-preparation-r1/run_roster_owned.py -text
@@ -738,7 +736,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/export/history/native-minilm-original-baseline-r1/prepare_legal_consumers.py -text
 /scripts/arbiter/export/history/native-minilm-original-baseline-r1/prepare_rust_proposals.py -text
 /scripts/arbiter/export/history/selected-native-goal-driver-r1/source/export_encoder.py -text
-/scripts/arbiter/export/history/selected-native-goal-driver-r1/source/qwen_export.py -text
 /scripts/arbiter/export/history/source-map.json -text
 /scripts/arbiter/research/proposals/native-client-r1/source-map.json -text
 /scripts/arbiter/research/proposals/native-client-r1/sources/049a19744412645d--model_catalog.rs.in whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
@@ -922,11 +919,8 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/training/history/review-calibration-utility-r1.py -text
 /scripts/arbiter/training/history/selected-model-rights-r1/arbiter-focus-qwen3-reranker-06b/evidence/69efbaf2e129--normalize_focus_artifact.py -text
 /scripts/arbiter/training/history/selected-native-goal-driver-r1/source/calibration_labels.py -text
-/scripts/arbiter/training/history/selected-native-goal-driver-r1/source/encoder_development.py -text
 /scripts/arbiter/training/history/selected-native-goal-driver-r1/source/prepare_encoder_baselines.py -text
 /scripts/arbiter/training/history/selected-native-goal-driver-r1/source/summarize_native_calibration.py -text
-/scripts/arbiter/training/history/selected-native-goal-driver-r1/source/test_training_execution.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/training/history/selected-native-goal-driver-r1/source/training_execution.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/training/history/selected-native-goal-driver-r1/source/verify_encoder_fp32.py -text
 /scripts/arbiter/training/history/selected-native-goal-driver-r1/source/verify_encoder_inputs.py -text
 /scripts/arbiter/training/history/source-map.json -text
@@ -962,7 +956,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/06cf561f52c133582772de9d88a36b619f18e0e9f8aad4c3417c03de8aabd108--tests.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/0708d6468a55699d73105b08773cbcc8c9525648c3197cb16f85562c2b21da80--receive-helper.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/0901dd98710d918999b28080df5f86c89210cceb636ea72c47579d2800a3e95e--context.rs.in -text
-/scripts/arbiter/research/source_rescue_r1/sources/096a69ca0500b240f5f0b54a9951decee26cff917be707702fb76861a3ee5199--compose_checkpointed_build.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/0a5685d4bf38a0c1e0cf2997200f8ef3ac3a46fd66028c2c2b433add909aff6b--run-harness-correction.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/0ac4d2abad02ba8c963cacd82ff5e25c4fa2536a99b58a8d181ed2988d487ff7--normalize-index.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/0c57c05900a1ccc102bf1c9dc828a2439150dac3ed1a3fc460cd7c85780238c7--run_metadata_nn0.py -text
@@ -978,7 +971,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/128c09e807f29e87e9365552106e500bb9ad91910810d4dd5d19bf3be98e89f3--export_half.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/129354424f04e52123fe7c6beb2a0091d07104bf592cdb33bc63c910855ac8fe--remote-source-receiver-r1.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/1301c34608d5ceed6946966816435208f44915c252985e6d5453b26cd81eeada--control_batch.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/research/source_rescue_r1/sources/13266c9ed575689e46335d6abf67125dab5e667167d1e72d48c1bde6c2b0cb26--freeze_inputs.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/137b20dd08d9caf496a60717646d27fe9c2c0582d122f77ca91cb69bf9bcdd94--remote-source-bridge-r1.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/1449f9bae10717b84f4636cd44a20e43f0db050c47a9dec2acb2ecade9cbbedc--manual-clean-remote.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/160b17e55c8b2f2ffa2400c30350be2dd1e1145d40941b2357233f41a2e09ada--test_compile_context.py -text
@@ -1041,7 +1033,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/3c71f023067a0aa2405027176d2dc542b6f5b04f2b28ae29fe70624299e42ed2--run.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/3c91d2f497e63d93ef7acd62d1c83fa4953ee264d83d357494e2e404ca94b4d8--test_replay_logic.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/3c99865e07a2a128562f6cde8610d96f1adaae55c27955680164669b237a7ea3--qualification.rs.in -text
-/scripts/arbiter/research/source_rescue_r1/sources/3d2c63a238cd85952208dc572794cf9dba4adeae5f4d820fc10ab5f8c0aa4183--policy_owner.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/3d3f3cfd2f05a89b86848adc0be05bee899e5cf104b6b3fe104914801e38f823--run-corpus-final-section.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/3d606ae2c096426b63d8ab3deeb59daa47ce66c2fbeb3b7167535c27204efcd2--helper-receive-stdin-r1.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/3d69665cfbf2d933beaa42ac2c3b1490c89266ec949877474b3295229ba0500b--windows.rs.in -text
@@ -1101,11 +1092,9 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/5cac3a0997ff3ab4514f769ac886480d95113d59afffb0d51699875db432feac--run.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/5d22ef6233e731c6e471fefc05ace47495a6b208566867d5419604d6c384308f--run.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/5d7d6063538a1f93e6bb138e1f4763457e8d894aedaa5aacab8ebb7fae420cec--tests.rs.in -text
-/scripts/arbiter/research/source_rescue_r1/sources/5e32e1c6bdf24b51f631751707ef83066bb86efd52eeeca4eaa4e292378b6fe7--materialized.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/5e4ec5fe8d223a3bb7b1a148bda732e369761c94d11c99ec011d2dd4a82c577a--check-runtime-inverse.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/5fa6cf7b817fa9db2202cdb24e452b25778aefba41377eb67fd4ce8dd1ccf9df--provenance.js -text
 /scripts/arbiter/research/source_rescue_r1/sources/60639e38fd4ecac12b7c70142b358d648b959e93db54c0ca2c4163d9f3ec306e--windows.rs.in -text
-/scripts/arbiter/research/source_rescue_r1/sources/61bea28627788a908f33d06a704c1aebdd5fcff8b740e13ccae365a4b99a9177--test_package_consumers.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/62f1c935d62e36423307aeb29046b9b3c486472a784327b73a14840d33ce65d8--test_worker_logic.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/6390d8f8182f454edfd19aa01a44c7c1c5e66b7c4977ba36a7e5fa99e39a1a44--tests.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/639e5d7072acbb1cb9e4a30fc84e72609edbcf1c562f7c299ce77ff0dd955789--producer.py -text
@@ -1143,10 +1132,8 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/76c47eaa7098ca19101f630190029905bb395bbd7ab71c2ca0a7ae00fd6a19e8--half_reference.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/7708892b47cea273b4b697475d907d39ff6c7aefa2cff513ced40ea1067f8519--discover.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/788830b368be25430d974c5b6c8178cc3ff3f3f68e17eab061bf33b3c088a39b--read_device_status.rs.in -text
-/scripts/arbiter/research/source_rescue_r1/sources/789e4be80f5c5e20d4843cd896e55713ff49367d8721113e3b87d8606e80c57f--test_process_tree.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/78a4683c58c8e6629d2100b4b737a976fea39b9fceadcdb54e0ba6edb3b1c107--prepare-f5f9-bridge-r1.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/78cce3b1937e8d9732916ef246931fbeba4c09efd8cca222a53d179d66ca52e7--remote-source-bridge-r1.py -text
-/scripts/arbiter/research/source_rescue_r1/sources/797c6d2e1a97865f5a8b95adf4d68ad0d91e4cfcf72f8f43d0329a2bba352b1b--run_checkpoint_sections.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/79d4e2be47ea235b4ce158aae3d83c88ec0b27f3743df3eb7c6b0dbc0d9b71e1--tests.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/7a73f9e6bd72deef6a5e1e439da4702f602fb7fcb632ee2a3d4281ad35f6c6d3--compact_graph.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/7a7d031403efffabaf7a7536b3e571fb4511c6143bf454f67659a60c432efe1a--arbiter.rs.in -text
@@ -1180,7 +1167,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/8a994257040f8d4a7fe9487c165971be1416c52267e8fb292f479b6af9ef48e1--remote-script.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/8c95c0966dbc1bba7dc4014bc1ae4fa842f1bc2ac70eba783165cff4f583c13a--emission.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/8cc56c1f5acd22e4eea4ecd831c0da21702895cd957a6115844715d7a67c284e--mod.rs.in -text
-/scripts/arbiter/research/source_rescue_r1/sources/8d13139f92b2a05f5aeea6a901035214605601bb2b179cad646142dfeaae597e--checkpoint_sections.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/8d5de8060fc3660460e73a6bf865d755587ea123f806682eaff13488811a7bae--device.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/8dc6f3ddf31df8a683634b73efa642865557068813f0c428e7a77c0690ae0a3e--checkpoint.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/8de03259e5a3d4907b9726bc0f7563f9733645f6912a15ad68595c3a18ba75d1--launch_owned.py -text
@@ -1211,7 +1197,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/9b07ae85ba1c90c2f0f2653b0090fc2c23e1b9c69f9e65c9d4d1c0710b30ba39--delivery-copy-r2.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/9b4fcf09eec91a7a1b47b8477778e19f33b2187776af7a820321a2e5ed44d859--device.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/9b8532df222220349ca1f108ae4e3fb59c625bb02d924f96b6041accede1c59f--lifecycle.rs.in -text
-/scripts/arbiter/research/source_rescue_r1/sources/9d2ef030db3686ee59ba3555b45f092cb848553dae76ce2ac37a55890e20a535--producer_environment.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/9d87201711e715ed13371a5c8393814962aee457faef423e400ebcb7fae7d129--test_r8_controls.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/9dac5adc4cb7fabb2661541598ad40e23a913c0d5ffd1e2279ccdc886bef8104--test_half_reference.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/9e40445bc3b660994f90e76fca57ec6d08f3fd391d14b35ddca8a6a726228e07--test_export_half.py -text
@@ -1269,7 +1254,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/b024e91d2b141b31549d1ca2958890103794f4fb9f3b46eecede3ef83b1eb3d9--workspace-final-tests-r2-runner.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/b11a9586c0e9e93a2fad4928996b224c23ceccfeee4ae94d28ad6f8c05949f21--launch-next-batch-ROOT-ONLY-r1.sh -text
 /scripts/arbiter/research/source_rescue_r1/sources/b2f878ce8d6cdaa9e5d2c1b12341d886092464de7c8e80cd3b9be53ee478c1ca--read-only-monitor.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/research/source_rescue_r1/sources/b382a216d1a46a1245b6fc3f78289e9abb61a027eed5f86699713c0b4db0d619--run_checkpoint_section.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/b44cdbc7bc1587a9676c197ee49b8d79598ffedc3fe58d1aa52490ff32b86a57--projection.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/b4956d3af2854be0893eca86d0482e22df741fca33ce2152d5b9fb0174250966--test_final_hash.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/b59ba1ef3a9286a37af8fb8311ec1ff238905aba15d10464bbc0adcf59f0612b--corrective-exact-732B-final-ring-ROOT-ONLY.py -text
@@ -1297,7 +1281,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/c16e504cf4e8096b198ed2bf3af4f74ece45f7bab4fc6793dc44e2a0dc43a58d--freeze-inputs.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/c18fb1ae95917fa7babb852f8cf9d2930662e05abbb11b32b3baf8888a72aaa6--explorerWebview.js -text
 /scripts/arbiter/research/source_rescue_r1/sources/c198cecad43af0d05cd1b68a4649ec75803341d961b68025d8e716b3fedb247c--make_plan.py -text
-/scripts/arbiter/research/source_rescue_r1/sources/c222ca62328b89c2475e1de19a2de4b5fb03a54c9ef8a19b27c15a2b81496249--wait_process_tree.ps1 -text
 /scripts/arbiter/research/source_rescue_r1/sources/c2777437f5fab30c8e171c7c576ac0338c7c69343f48ef341c433011f13478a2--test_continuation.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/c30f16cea673c583e29c45dfde381bcdaa99537772c97c4a7da3236caf96fd75--neo-next-integrated-platform-batch-r1.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/c3cd0f6391176a9de14e93724b8410b129c211980a2b19fb727357e3ab28afa1--service.rs.in whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
@@ -1383,7 +1366,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/dc5861781d88b95a25e4746c34e9afaf56ce571cbded1804cfdffada44a77047--windows-runtime-debug-r4-build-runner.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/dc5861781d88b95a25e4746c34e9afaf56ce571cbded1804cfdffada44a77047--windows-runtime-debug-r4-preflight-r1-runner.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/dd2be691e7273e411604abe255134c8157cc34bb680c953b68b8acf949dd4d7c--inspect_incremental.py -text
-/scripts/arbiter/research/source_rescue_r1/sources/dd302d843ec7a9bbecff50370f15c700c114ece9de64d71534542cbe033aed9b--process_tree.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/dd7564d4b8cf1d4e3118d561d05e0f40afd7a63d962abab0cc650af51bbde92f--uiPilotRuntime.js -text
 /scripts/arbiter/research/source_rescue_r1/sources/dd9c2ad86b12d3af49b165d46bf9808b262c70398adad0a9fcb1c0e0c515e097--qualification.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/dde0c85f555f5101a17c0035186fdafc854bab14793f08abc198c009f5424e1d--runtime.rs.in -text
@@ -1408,7 +1390,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/e7a7424a11aeee65ccb9bce62a425304e5a5eadda13f06f16b4f17f70d092559--template-transfer-stdin-ROOT-ONLY.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/e7a7424a11aeee65ccb9bce62a425304e5a5eadda13f06f16b4f17f70d092559--transfer-stdin-ROOT-ONLY.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/e7c3a47bdbc812aaa0635987207c21488c4631021c39281210c0298c6c1e6242--fetch-once.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/research/source_rescue_r1/sources/e87f1ded2ea6de927a7976a46f9ad26f252c37ee3a6839ebd3b84d50bc576183--run_checkpoint_sections.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/e8dbdd9c1b1847a42da2ff7d917cadd80d883c72d42186a782fc0e75a776a213--test_workflow.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/ec121c6d05d6063f1eaa2259a29ff4ceb8e90c812e3233588f409ee254d8ecba--tests.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/ec7cc95e11d4e43a56722a6ebf13ba320cafa12768ed08e9fa6a25331adad591--attention_diagnostic.rs.in -text
@@ -1446,7 +1427,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/source_rescue_r1/sources/f7438463b0f579b90365042dc7c72d294f17c6050c9516a8484d18cf7a711575--operation.rs.in -text
 /scripts/arbiter/research/source_rescue_r1/sources/f80bdadfea915a294f72dff621ed84882c484f3a90278e9b1abee6523b8178f6--receive-source.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/f82d4e702fdc756634add18ff6452d8162efc5e30778eb2cc18321b595d187ae--test_benchmark_service_http.py -text
-/scripts/arbiter/research/source_rescue_r1/sources/f847df55f7333e05e2c6642496eb145986c181bef8304b73a32398b63b227384--test_native_package_adapter.py -text
 /scripts/arbiter/research/source_rescue_r1/sources/f947df7c91f945d0ad6001bf21c515da60a592299fb5ca01b9116bec2f94876d--worker_logic.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/source_rescue_r1/sources/f983ba6b82945a389af4f8b62676fa7c55338a2e0911a5bff82f257fac5ce2da--uninstallHook.js -text
 /scripts/arbiter/research/source_rescue_r1/sources/f9e09c07b599204a0116d129e93c008df16aa61f752d1909e6958b3a8ceddc61--prepare_arbiter_metadata.py -text
@@ -2391,7 +2371,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/operational_history_r2/sources/7101e2758049658a0b2a9b91d1b30974a0f1ea4c5cf703c6537b48ca0e593fde--run.py -text
 /scripts/arbiter/research/operational_history_r2/sources/710253dd48616c1bda84ed67027a162744fafe6e558bf4f915fcb7d565ca7d2d--f10a-primary-verify.py -text
 /scripts/arbiter/research/operational_history_r2/sources/7120846749ee38e1c60b3cdc675dcb11fad31258df8fca218b1d3e591157d6d0--run-windows-current-adoption-correction-r11.ps1 whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/research/operational_history_r2/sources/7124fd1e2ae24c3b040a2a8173ddcdcc3a5225f55421b6b9778e226e6337b28a--run_goal_condition.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/712997c3edc1f0e009b522cb21fc5810c9816ed9756de1cf662304df50e1ffc8--f10a-run-corrected-focused.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/7134ad5f2f0f08fc14af34b41e1ff5da4d158969ba0247e63d04a55fdc366b80--finish.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/714caec860d1372e8771b7d53c6ed70f548120ad3a6029eb0dd89dc7dce228d7--run-python-full-final-r10.ps1 whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text

@@ -4,8 +4,6 @@
 
 An agent needs enough source evidence to make the next engineering decision. Finding a passage about a provider, for example, gets me to a file. To decide where a provider change belongs, I need to see who selects it, who persists the setting, what actually sends the request, and which test would distinguish a working change. This document uses **Gather Context** for that task. The reviewed public tool is still called `answer`. AIRK also has a narrower operation called `context` that reads around a known location. [Completion plan and proposed public names](completion-plan.md#agent-facing-tool-surface)
 
-On Windows, Sol received all 113 required source spans in the first reply, appended to the ordinary delivery. It finished 0 of 10 Bookbuilder tasks and 2 of 10 Munarium tasks correctly. Of the 18 remaining briefs, 12 missed multiple essential facts, three missed one, and three followed misleading evidence. The experiment establishes that supplying the spans in that format was insufficient. It leaves open where an agent lost a fact, accepted the wrong source, or failed to carry a relationship into its brief. Ordinary discovery is a separate problem. With the entire instruction as the query, Search delivered passages covering 3 of 61 Bookbuilder essentials and 12 of 52 Munarium essentials in the recorded diagnostic. Both observations motivate the design. [Windows result](../simplify/one-process-ledger.md#26-november-2026--windows-cuda-complete-evidence-review-trigger) · [Bookbuilder Search](windows-index-research-bookbuilder.md) · [Munarium Search](windows-index-research-munarium.md)
-
 1. [How I would investigate the 20 tasks with ordinary repository tools](#1-how-i-would-investigate-the-20-tasks)
 2. [Which parts AIRK and ordinary file tools can support today](#2-what-can-support-each-step-today)
 3. [How to close the gaps and tell whether it helped](#3-how-to-close-the-gaps)
@@ -31,8 +29,6 @@ In each case **my reading** sets out the user’s decision and my initial uncert
 | A1 | [One Generate request, out and back](#bookbuilder-a1) | [How a collection-filtered search gets its results](#munarium-a1) |
 | A2 | [Assessing a macOS release](#bookbuilder-a2) | [Changing the default PDF extractor](#munarium-a2) |
 | A3 | [What adding a grant-proposal product would change](#bookbuilder-a3) | [A session-discovery tool for an agent that lost its ID](#munarium-a3) |
-
-**Replaying the reads.** Start in the root of the indicated unmodified export in PowerShell 7 with ripgrep installed. For this review both exports sit under `artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/fixture-win-minilm-cuda-l7-cs1-bundle-cuda-r2/sources/`, in `bookbuilder-v2-238b22a722ce` and `munarium-9948345d1d14`. The small functions below are the actual path search, content search and inclusive range reader used to replay the documented commands. Run the setup anew in each repository. `Select-Object -First` in a discovery step denotes a sample. I used named-file reads or a separate inventory when the claim required more.
 
 ~~~powershell
 $paths = @(rg --files --hidden -g '!.git' | ForEach-Object { $_.Replace('\','/') })

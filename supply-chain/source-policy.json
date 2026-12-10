@@ -716,12 +716,6 @@
       "checksum": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
     },
     {
-      "name": "glob",
-      "version": "0.3.3",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "0cc23270f6e1808e30a928bdc84dea0b9b4136a8bc82338574f23baf47bbd280"
-    },
-    {
       "name": "globset",
       "version": "0.4.20",
       "source": "registry+https://github.com/rust-lang/crates.io-index",

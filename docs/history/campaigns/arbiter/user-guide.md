@@ -173,13 +173,6 @@ precision or deadline fallback is qualified. Historical 2,048-token/30-second
 results remain historical. See the [current outcomes](final-plan.md#10-current-execution-outcomes)
 and [exact execution evidence](../simplify/one-process-ledger.md).
 
-There is no universal RAM minimum, guaranteed CPU latency or assumed GPU support.
-The service must report measured requirements for the qualified model precision,
-backend, OS/architecture and input limits. A small model does not mean it fits every
-machine, and installing a GPU does not establish a supported execution path.
-Unavailable capacity is an explicit not-applied reason rather than permission to
-switch models, precision or devices silently.
-
 ## Results, limits and fallback
 
 In AIRK Workbench, choose **+ → Gather cited context…** to open the

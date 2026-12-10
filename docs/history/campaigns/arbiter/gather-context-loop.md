@@ -1,12 +1,5 @@
 # The Gather Context loop, as prototyped
 
-This page shows how the single-stage Arbiter loop works in the prototype of
-26 November 2026, including how it treats a need whose evidence is weak. The
-prototype runs outside the AIRK runtime. One model, Qwen3-Reranker-4B in
-FP16, does every judging job. The kernel does not work this way yet. The
-prototype exists to settle the design before it is built there.
-Prototype tool (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`) · [Design](retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration) · [Results record](../simplify/one-process-ledger.md)
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="gather-context-loop-dark.svg">
   <img src="gather-context-loop-light.svg" alt="Flow of the prototype loop. The caller's task, needs and anchors are fetched for, judged twice by one model and followed up for more rounds. Each need is then checked. A strong need goes straight to delivery. A weak need gets a second fetch and a larger share of the reply.">

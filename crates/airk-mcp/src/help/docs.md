@@ -740,7 +740,7 @@ The service reports the Search and Screen context policies separately. An enable
 title: Where can I check the local scorer's resource use?
 words: idle model, memory, unload, resource usage, CPU status, scoring readiness
 
-Open Local scoring for model verification, the active execution route and the two effective settings. Open Service resources for the resident service's resource budget. Looking up Help or reading status does not load the model.
+Open Local scoring for model verification, CPU scoring readiness and the two effective settings. Open Service resources for the resident service's resource budget. Looking up Help or reading status does not load the model.
 
 ## model-enable
 title: How do I turn local scoring on or off?
@@ -927,7 +927,7 @@ Scoring uses only the bounded candidate passages admitted for the current Search
 title: What determines whether the local gte scorer can run?
 words: model requirements, CPU, INT8, provider, memory, offline scoring, verification
 
-Local scoring status shows the model revision, verification, active provider and configuration revision. INT8 runs on CPU on every platform. Scoring runs the built-in INT8 model on the CPU. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
+Local scoring status shows the model revision, verification, CPU scoring readiness and configuration revision. Indexing runs on the CPU on every platform. Scoring runs the built-in INT8 model on the CPU on every platform. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?
@@ -1491,7 +1491,7 @@ Both settings default on. Run `airk scoring off` for Search or `airk scoring off
 
 ### Inspect local scoring status
 
-Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. Scoring runs the built-in INT8 model on the CPU. Nothing extra needs to be installed. Scoring covers up to eight leading results or screen items, in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result names each such item. If the time limit ends scoring early, the result says how many were scored, and the rest keep their ordinary order. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
+Run `airk scoring status` to see the model revision, verification and CPU scoring readiness. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. Indexing runs on the CPU on every platform. Scoring runs the built-in INT8 model on the CPU on every platform. Nothing extra needs to be installed. Scoring covers up to eight leading results or screen items, in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result names each such item. If the time limit ends scoring early, the result says how many were scored, and the rest keep their ordinary order. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
 
 ### Licence and attribution
 

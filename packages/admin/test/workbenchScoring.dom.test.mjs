@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
@@ -29,12 +30,8 @@ test('Workbench shows the two effective settings and opens local scoring without
         plugin.onLoad({ filter: /.*/, namespace: 'status-fixture' }, args => ({ contents: stubs[args.path] }));
       } }],
     });
-    const status = { kind: 'ok', envelope: { result: { scoring: {
-      schema: 'airk.workbench.scoring-status/3', search_enabled: true, screen_context_enabled: false,
-      configuration_revision: 'absent', target: 'x86_64-pc-windows-msvc', ordinary_retrieval: true,
-      model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
-      catalog_sha256: 'c'.repeat(64), verification: 'verified', active_route: { vendor: 'other', backend: 'cpu', availability: 'verified' },
-    } } } };
+    const { status: scoring } = JSON.parse(readFileSync(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8'));
+    const status = { kind: 'ok', envelope: { result: { scoring } } };
     await browser.evaluate('document.body.innerHTML=' + JSON.stringify('<div id="root"></div>') + ';window.calls=[];window.fixtureSession={};window.fixtureStatus=' + JSON.stringify(status) + ';');
     await browser.evaluate(bundle.outputFiles[0].text);
     await browser.evaluate("(()=>{const input=document.querySelector('#wb-query');input.value='bounded lookup';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
@@ -45,9 +42,9 @@ test('Workbench shows the two effective settings and opens local scoring without
     assert.match(body, /Built-in model Alibaba-NLP\/gte-reranker-modernbert-base/);
     assert.match(body, /Revision f7481e6055501a30fb19d090657df9ec1f79ab2c/);
     assert.match(body, /Verified: matches this build's fingerprints/);
-    assert.match(body, /Active route CPU/);
-    assert.match(body, /Search reranking on \(default on\)/);
-    assert.match(body, /Screen context selection off \(default on\)/);
+    assert.match(body, /CPU scorer Ready/);
+    assert.match(body, /Search reranking off \(default on\)/);
+    assert.match(body, /Screen context selection on \(default on\)/);
     assert.match(body, /Reranking results may vary with the query, indexed content, and scoring model/);
     assert.deepEqual(await browser.evaluate('window.calls'), ['status']);
     assert.equal(await browser.evaluate("[...document.querySelectorAll('button')].some(b=>/download|import model|remove model/i.test(b.textContent))"), false);

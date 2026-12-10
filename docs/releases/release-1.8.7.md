@@ -157,7 +157,6 @@ The [optimization execution ledger](../history/optimizations.md) owns implementa
 
 Candidate preparation passed local Windows formatting, all-target/all-feature Clippy, all-feature workspace tests (1,484 passing executions, zero failures, 17 declared ignores), the extension suite (438 passed, zero failed, 15 skipped), version/script and repository checks. Both freshly compiled debug executables report 1.8.0. These are preparation gates, not performance measurements or sealed lightweight release-pair qualification. The [execution ledger](../history/optimizations.md#execution-ledger) records scope, review and remaining gates. Historical test counts in the 1.7.6 release record qualify that release only. Installed-editor, Linux/macOS and release artifact qualification must be recorded where actually observed; publication requires separate authorization and successful release workflows.
 
-
 F01c adds an opt-in [isolated real-corpus measurement runner](../development/ci-and-builds.md#isolated-real-corpus-measurements). It verifies an independently approved lightweight release pair, keeps derived state outside both read-only source roots, preserves exact first status observations and timed failures, and separates indexing, sessions, retained-index reopen and unchanged-source reconcile. Reports expose aggregate measurements and opaque identities only. The default is one sample; comparison campaigns explicitly request 30. Local runner tests passed 42 with one declared skip; the full Python suite passed 267 with six skips. Two focused native status smokes passed against the fresh approved Windows release pair. These results establish no production optimization.
 
 The measurement report separates workflow completion from observed probe outcomes, distinguishes a budget exhausted before submission from uncertain transport failure, and records cleanup stages without erasing failures after a forced reap. Original-fixture diagnosis observed that durable semantic-ready coverage can precede embedding-helper admission after service restart; this remains a native startup finding.
@@ -192,7 +191,6 @@ Verify now shares its turn byte/page allowance across file/native/text and impor
 
 The audit foundation now distinguishes actual retained/declared-data evidence from whole-Verify optional coverage, preserves original component dates and stores bounded observations in registry schema 11. Older registry readers refuse 11; saved older-state observations do not migrate it. An identical observation causes no control rewrite. Final Verify settlement also rereads durable known damage, closing a race after physical checking. These changes do not enable automatic scheduling or private fast reads, and do not certify graph/vector/posting completeness.
 
-
 <a id="candidate-1-8-1"></a>
 
 ## Historical candidate 1.8.1
@@ -209,9 +207,7 @@ Local validation (Windows): extension compilation and tests passed (504 passed, 
 
 Formatting, all-target/all-feature Clippy, synchronized-version, repository and whitespace checks passed. Script contracts passed (277 tests, six skipped). The complete changed implementation, version and documentation diff received an explicit local review pass; no independent review is claimed. License notices were generated for 366 third-party packages. The sandboxed dependency audit initially failed to contact npm and returned an error object rather than vulnerability/metadata sections. After explicit user approval for the npm metadata request, the outside-sandbox audit (`--no-fetch` for Cargo) passed: three existing exception-covered findings (paste, ttf-parser and minimatch), zero uncovered findings. The all-feature workspace test attempt stopped at `airk-cli --test native_owner_recovery`: three failures reported `native private boundary is unavailable; strict reads required` / `native Windows boundary policy unavailable`. This matches the ordinary-root limitation already recorded in 1.8.0; it is retained as a failure, and later workspace targets were not reached. No native storage implementation or assertions were changed for this UI fix. Installed-editor, other-platform and publication qualification remain pending.
 
-
 The fresh local Windows x64 release main/helper pair passed the real-model qualification: offline provisioning, inference, persistent DiskANN, direct/default/vector/hybrid retrieval, opt-out/re-enable, invalid-input refusal, immutable runtime files, revision identity and source preservation. Native archive and VSIX verification passed, including executable versions, payload allowlists/digests and bundled Workbench changes. The unsigned local dirty-working-tree candidate is `artifacts/workbench-review-1.8.1/extension/publish/airk-1.8.1-win32-x64.vsix` (70,520,954 bytes), SHA-256 `e9b3b34501615e65249a199c49378f80ab71d51d0d4fbd1a2e7f2cf75d80dd16`. Runtime/model/package logs and `review-evidence.json` are retained under `artifacts/workbench-review-1.8.1/`. It was not installed or published.
-
 
 <a id="candidate-1-8-2"></a>
 
@@ -289,8 +285,6 @@ At the earlier handoff, the requested order was: finish the 1.8.2 features and l
 
 #### Validation and remaining qualification
 
-Local Windows validation so far: final extension TypeScript/webview/Assistance compilation and full extension tests passed after the query-anchor, selection/copy and Windows identity changes (506 passed, 18 skipped, zero failures). The 53 focused onboarding/service/Workbench lifetime tests also passed with zero skips. The earlier full script-contract run passed (277 tests, six skipped); training/export/replay tests passed (30 passed, one skipped). A later 277-test script rerun had one Git-tree ownership environment error; all 13 focused packaging tests passed afterward with a process-scoped `safe.directory` override. Exact model replay passed. Canonical data publication preparation, hash/schema verification and isolated branch-only restore passed: all 23 original dataset paths were recovered from public source files without ignored corpora, vocabulary, clones or index state. A second restore from 93 exact staged Git blobs passed all raw hashes and 70 cached attribute checks, preserving frozen metadata and original source bytes across checkout. The compiled fictional-data headless Edge 156 fixtures passed query-first, oversized-query, failed-reply, manual/nested position, expanded-detail and hide/show/status/save cases. The selection fixture also passed 25 retained results, linked controls, mixed keyboard state, hidden-filter preservation, exact top-row copy IDs, empty selections, no fetch, selected-copy boundaries and 320-pixel layout. Its first sandboxed browser attempt failed before UI checks because GPU access was denied; the approved outside-sandbox local fixture passed. Native/extension/lockfile version agreement, repository checks, instruction-file byte parity and whitespace checks passed. License notices were generated for 366 third-party packages. The dependency-audit attempt with Cargo `--no-fetch` remained unavailable because npm returned no complete vulnerability/metadata report; no new dependency was added.
-
 The all-feature workspace attempt stopped at three native-owner recovery tests reporting unavailable Windows private-boundary policy; later workspace targets were not reached. These failures retain the earlier ordinary-root limitation and are not passing coverage. Affected all-feature library tests passed: kernel 131 with one ignored, retrieval 42 with three ignored (four total). The final focused all-feature Workbench retest passed 12 tests with one ignored. Workspace Clippy passed for all targets/features with warnings denied. Final source-bound role/novel native receipts were regenerated and passed 476/476 and 48/48, respectively. The initial Windows release runtime/archive/VSIX build and real-model/vector check succeeded. The first isolated installed-editor attempt failed when startup falsely identified an unchanged payload as “(rebuilt)” and fenced activation; that failure remains retained. The Windows code-stamp correction is implemented and tested. The native pair was unchanged and repackaged with matching source receipts; the corrected extension package was built from commit `92962190d56ac4d59fdaf3d3c4e599737b2ebc81`. The installer harness records the actual first-use setup review before native readiness, including absent installation/index and unchanged agent files before approval, as described in the [Windows build guide](../development/windows-local-build.md#targeted-local-agent-installer-check).
 
 The corrected local Windows x64 VSIX is `artifacts/installation-review-1.8.2-20261101/extension-corrected/publish/airk-1.8.2-win32-x64.vsix`, SHA-256 `ffbf6d6d00d2ce152b5196d2d338fffe0c867068e2f70760377de2e4f1602fc4`. The `agent-install-oURxbi` installed run passed its product assertions: real first-use review and preapproval boundaries, preserved disabled settings, three recognized agent migrations, idempotent reinstall, quiet completion, Management tabs, 28 tools and actual 1.8.2 version/payload identity. Its subsequent harness cleanup failed because it compared ordinary and namespaced Windows control paths without normalization. Both sides now use the same namespaced ownership comparison; the entire installer run was not repeated.
@@ -298,7 +292,6 @@ The corrected local Windows x64 VSIX is `artifacts/installation-review-1.8.2-202
 A separate follow-up against that actual installed runtime passed four simple parse requests, compound-action refusal and preserved source bytes/citations/publication. Its private-service shutdown command returned a `stopping` acknowledgment. The authoritative `private-process-exit-observation-verified.json`, bound to that parse receipt, subsequently observed all three recorded service, index-worker and frontend processes absent through specific process-not-found results, without access errors. Its receipt is `artifacts/installation-review-1.8.2-20261101/installed-parse-2026-11-01T10-28-04-972Z-bc250029.json`. This confirms native installed parse transport, the normalized shutdown request path and termination of those three recorded private processes after the stop acknowledgment. Detached exit codes and unobserved helper processes are not claimed; the Workbench composer still requires user inspection. The corrected VSIX was then installed into the normal profile with CLI exit code zero. Installation verification checked 760 payload-file hashes and package.json semantic identity after removing VS Code-added `__metadata`; its receipt is `artifacts/installation-review-1.8.2-20261101/user-profile-verification.json`. That handoff awaited normal-profile Reload Window and manual acceptance. The owner subsequently confirmed that the 1.8.2 installation worked and approved it, then explicitly authorized the final comparison, commit, PR and release.
 
 The owner approved the installed product and explicitly authorized commit, push, PR, publication and release on November 1. Earlier 1.8.1 and native-boundary/corpus/platform failures remain identifiable. The manual acceptance does not establish full installed lifecycle, cross-platform qualification or a general native speedup.
-
 
 #### Final matched corpus comparison and release checks
 
@@ -325,7 +318,6 @@ The shared frame helpers now retain the original typed cause with their existing
 After that shared fix, all-target/all-feature Clippy passed on Windows and in WSL. The full locked/all-feature Linux CLI suite passed 392 reported executions across 34 summaries, zero failures and ten declared ignores. Windows passed all ten helper tests and both IPC tests, including the original held-Ready case and the new deterministic regression. These are separate from the preceding full-workspace WSL result; no duplicate executions are presented as distinct new tests.
 
 A fresh lightweight Windows release pair was built and checked with the complete 16-file/model native client campaign; it passed with source bytes preserved. Its native source fingerprint is `2aa66ff2c20d0276156b34fb228dbf593f7f1e23d055f74f2716379f37a959f4` (737 inputs), install-manifest SHA-256 `6ff600522b4a7bf035734369f7ec4c7a6c28241d0083e89340cdaa7d1b211bac`. The combined correction and evidence received an explicit primary review of timeout classification, permanent refusal, original deadlines, uncertain-request handling and the shared Apple CPU paths; no independent review is claimed.
-
 
 <a id="candidate-1-8-3"></a>
 
@@ -424,7 +416,6 @@ The local Windows x64 installer was built on 2026-11-01 from the uncommitted dev
 
 Before accepting the installer, the candidate still needs four-processor repeated installed-process/client smokes and a manual installed Workbench check. The matched performance campaign and required hosted native/container gates remain outstanding before merge/publication. Whole-query reference completeness across lexical token seams remains a disclosed limitation, search ranking remains unchanged, and connection-only evidence compression remains deferred. Response-local status suppression retains exact tokens and original locations. Publication and release workflows remain on hold.
 
-
 <a id="candidate-1-8-4"></a>
 
 ## Historical candidate 1.8.4
@@ -489,8 +480,6 @@ The first four-processor campaign was **8/9 suites passing**: the newly added mi
 
 The final test uses the existing bounded typed-read helper and observes every refusal, rather than assuming unconditional admission. Its observer requires error receipts to be explicitly unsubmitted; unknown/permanent errors and **every submitted status failure remain fatal**. A new unit regression supplies `status_observation_superseded` with `query_submitted=true` and `retryable=true` and verifies exactly one request, with no replay. The final three-round process run is retained in `artifacts/ci-local/20261101-140022-f59a52b2/`; it required zero retries in its 144 measured reads. These corrections change fixture assumptions and observability, not the production refusal or status policy.
 
-Git ownership restrictions, Chromium GPU subprocess restrictions and a read-only advisory-cache lock initially prevented individual checks in the sandbox. The Python suite passed with process-local trust for this checkout; browser and advisory checks passed on the host. No persistent Git configuration or contributor identity changed. Minor harness setup/compilation corrections and their outcomes are retained in `validation-notes.json` alongside the initial failure logs.
-
 ##### Exact artifact identity
 
 - VSIX: `artifacts/mcp-optimizations-1.8.4/vscode/publish/airk-1.8.4-win32-x64.vsix`
@@ -501,7 +490,6 @@ Git ownership restrictions, Chromium GPU subprocess restrictions and a read-only
 - `runtime/airk-build.json` retains both executable hashes, release profile and compiler identity; `native/publish/manifest.json` and `vscode/publish/manifest.json` bind the archives and package contents. The VSIX was reverified against the final compiled product modules, normalized Marketplace README and npm lock after test-only changes; no packaged binary or manifest was relabeled.
 
 This is a dirty-checkout local candidate, not a publication input authenticated by main CI. **macOS and Linux 1.8.4 qualification, hosted native/container gates, actual installed-editor/manual Workbench acceptance, remote-share fixtures and the matched performance campaign were not run here.** Known conservative navigation/reference limits remain disclosed. No normal installation, commit, push, PR, merge or publication was performed.
-
 
 <a id="candidate-1-8-5"></a>
 
@@ -529,7 +517,6 @@ The CLI uses the same `resources`/`configure_resources` operations through `airk
 Validation results and exact manual-test artifact identities are recorded here after the checks and fresh package build complete. No normal installation, commit, push, PR, merge or publication is part of this task. Windows evidence does not qualify macOS/Linux or installed-editor manual acceptance.
 
 Focused coverage includes original-source-preserving actual IPC tests at 4/16/32/64 independent channels, in both source-bound and pinned modes, with a barrier that requires every query to arrive before any reply is released. This proves channel parallelism rather than counting successful sequential replies. Broker tests separately hold the matching configured request count plus status capacity simultaneously and verify lower-limit drain without releasing accepted response-memory charges.
-
 
 <a id="candidate-1-8-6"></a>
 

@@ -186,7 +186,6 @@ The baseline Git file retains full original text for comparison.
 | 279 | Current work | - Current task: implement all steps of docs/history/campaigns/arbiter/final-plan.md, authorized by the user on 15 Nove… | [Preserved requirement](../../campaigns/agent-current-work.md) |
 | 283 | Current work | - The final plan supersedes the old advanced-split execution deadline and campaign ordering. Preserv… | [Preserved requirement](../../campaigns/agent-current-work.md) |
 | 285 | Current work | - For this authorized implementation, the user superseded the original 24-hour target/48-hour cap, t… | [Preserved requirement](../../campaigns/agent-current-work.md) |
-| 290 | Current work | - D08 now includes FP32 GPU execution first, then FP16 with efficient attention, both available for1… | [Preserved requirement](../../campaigns/agent-current-work.md) |
 | 293 | Current work | - Preserve the selected bundled MiniLM plus independent optional Focus Qwen3-Reranker-0.6B and Con… | [Preserved requirement](../../campaigns/agent-current-work.md) |
 | 298 | Current work | - The approved qualification target is a new default of 8192 shared input tokens and 120 seconds, in… | [Preserved requirement](../../campaigns/agent-current-work.md) |
 | 303 | Current work | - Automatic agent-config edits require a reviewed safe policy for the entire file and recovery path;… | [Preserved requirement](../../campaigns/agent-current-work.md) |

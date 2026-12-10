@@ -44,14 +44,6 @@ identified as implementation, not training data.
 
 ## Reproduction and evidence limits
 
-Current operational entry points and private input/output requirements are
-documented in their READMEs. Historical source capture is not a portable launcher:
-old paths, sibling imports, deadlines and seals require deliberate adapters and
-fresh reviewed input identities before rerunning. Full historical ORT build
-launching remains unimplemented; its maintained manifest command validates
-inputs read-only. Source rescue does not establish repeat training quality,
-identical model outputs, CUDA execution or release qualification.
-
 The maintained native changes passed scoped all-feature Clippy and 161 focused
 tests (304 skipped) using the existing static core. The new C++ collector itself
 has not been compiled or exercised. Migration families have separate source,
@@ -75,10 +67,6 @@ snapshots remain unexecuted; audit outcomes require their exact pinned receipts.
 
 | Folder documentation | Purpose/title |
 |---|---|
-| crates/airk-retrieval/src/arbiter/runtime/cuda/provenance/projection/incremental/README.md (`git show 609d3ae1e:crates/airk-retrieval/src/arbiter/runtime/cuda/provenance/projection/incremental/README.md`) | Incremental derivation controls |
-| crates/airk-retrieval/src/arbiter/runtime/cuda/provenance/projection/README.md (`git show 609d3ae1e:crates/airk-retrieval/src/arbiter/runtime/cuda/provenance/projection/README.md`) | Native metadata projection |
-| crates/airk-retrieval/src/arbiter/runtime/cuda/provenance/README.md (`git show 609d3ae1e:crates/airk-retrieval/src/arbiter/runtime/cuda/provenance/README.md`) | CUDA provenance |
-| crates/airk-retrieval/src/arbiter/runtime/cuda/README.md (`git show 609d3ae1e:crates/airk-retrieval/src/arbiter/runtime/cuda/README.md`) | Native CUDA runtime |
 | scripts/arbiter/analysis/historical_proposals/public_source_native/compiler-width-guard-r1/README.md (`git show 609d3ae1e:scripts/arbiter/analysis/historical_proposals/public_source_native/compiler-width-guard-r1/README.md`) | Historical source proposals: public_source_native\compiler-width-guard-r1 |
 | scripts/arbiter/analysis/historical_proposals/public_source_native/native-generic-spans-proposal-r1/public_human_visibility/README.md (`git show 609d3ae1e:scripts/arbiter/analysis/historical_proposals/public_source_native/native-generic-spans-proposal-r1/public_human_visibility/README.md`) | Historical source proposals: public_source_native\native-generic-spans-proposal-r1\public_human_visibility |
 | scripts/arbiter/analysis/historical_proposals/public_source_native/native-generic-spans-proposal-r1/public_human_visibility/source_spans/README.md (`git show 609d3ae1e:scripts/arbiter/analysis/historical_proposals/public_source_native/native-generic-spans-proposal-r1/public_human_visibility/source_spans/README.md`) | Historical source proposals: public_source_native\native-generic-spans-proposal-r1\public_human_visibility\source_spans |
@@ -252,15 +240,3 @@ snapshots remain unexecuted; audit outcomes require their exact pinned receipts.
 | scripts/arbiter/training/minilm/encoder_recovery_r1/README.md (`git show 609d3ae1e:scripts/arbiter/training/minilm/encoder_recovery_r1/README.md`) | MiniLM finite encoder recovery r1 |
 | scripts/arbiter/training/minilm/parent_bag_r1/README.md (`git show 609d3ae1e:scripts/arbiter/training/minilm/parent_bag_r1/README.md`) | MiniLM parent bags r1 |
 | scripts/arbiter/training/README.md (`git show 609d3ae1e:scripts/arbiter/training/README.md`) | Arbiter training recipes |
-| `git show 609d3ae1e:scripts/cuda-component-execution/README.md` | CUDA component and diagnostic execution |
-| [scripts/cuda-native-execution/helpers/README.md](../../../../scripts/cuda-native-execution/helpers/README.md) | Maintained CUDA execution helpers |
-| [scripts/cuda-native-execution/README.md](../../../../scripts/cuda-native-execution/README.md) | CUDA native execution tooling |
-| [scripts/cuda-static-incremental/README.md](../../../../scripts/cuda-static-incremental/README.md) | Incremental final-graph static-core producer |
-| [scripts/cuda-static-runtime/build/checkpoint-v1/README.md](../../../../scripts/cuda-static-runtime/build/checkpoint-v1/README.md) | Successful parent checkpoint execution source |
-| [scripts/cuda-static-runtime/build/r12/README.md](../../../../scripts/cuda-static-runtime/build/r12/README.md) | Original R12 corrected-source continuation |
-| [scripts/cuda-static-runtime/build/r8/README.md](../../../../scripts/cuda-static-runtime/build/r8/README.md) | Original R8 producer |
-| [scripts/cuda-static-runtime/build/README.md](../../../../scripts/cuda-static-runtime/build/README.md) | CUDA parent build source and explicit rebuild inputs |
-| [scripts/cuda-static-runtime/final-graph-metadata/README.md](../../../../scripts/cuda-static-runtime/final-graph-metadata/README.md) | Final ONNX Runtime graph metadata collector |
-| [scripts/cuda-static-runtime/README.md](../../../../scripts/cuda-static-runtime/README.md) | CUDA static runtime build tooling |
-| [scripts/cuda-static-runtime/verification/README.md](../../../../scripts/cuda-static-runtime/verification/README.md) | Reopening historical CUDA checkpoint evidence |
-| [scripts/preserve-cuda-test-images/README.md](../../../../scripts/preserve-cuda-test-images/README.md) | CUDA native image preservation |

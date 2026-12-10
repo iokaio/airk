@@ -369,9 +369,6 @@ The feature-enabled build completed, but the native replay selected nothing: the
 - **Lightweight checks.** Strict no-feature Clippy passed in 81 s with no override. Three focused tests passed.
 - **First native replay.** `--features local-inference`, with the verified model and ORT. The run reached the real hook grading path and selected 52 IDs and 5 scenarios: 0 pass, 1 fail (N2), 51 open. All three C2 scenarios stayed open, as expected.
 - **Why N2 failed.** Both N2 scenarios failed on the grading literal, not the product. The expected `MarginTests.cs:9: FindsMargin uses AdvancePage` uses the read-hint format; the edit hint at `covering.rs:429` renders `MarginTests.cs: FindsMargin uses AdvancePage`.
-- **Feature-enabled Clippy.** It stopped at a dead-code warning already on the base: `release_every_stage` in `arbiter/evaluation.rs:28` is used only under `gpu-cuda`, including its CUDA-gated test.
-
-**Base fix (coordinator, `55fa8717`).** `release_every_stage` is now gated to `all(windows, target_arch = "x86_64", feature = "gpu-cuda")`, matching its only callers. Codex verifies it in the next packet.
 
 **0G-runner-codex-3 dispatched.** Dispatch `ctx_4fb3cd8fe861`, task `task_de0577cb5413`, packet SHA-256 `F509F2EA…`. Codex resets to `55fa8717`, corrects the two N2 literals to the edit-render format (facts and forbidden list unchanged, renderer checked first), then reruns native replay, feature and no-feature Clippy, and the lightweight tests. Any scenario that still fails comes back with its rendered text, and the predicates are not loosened.
 

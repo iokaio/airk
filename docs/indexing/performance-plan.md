@@ -1,7 +1,6 @@
 # Indexing performance plan
 
-**Status, 24 November 2026:** analysis complete, eight decisions recorded, design
-sketched, and all ten questions of section 6 answered by the user. The user
+**Status, 24 November 2026:** the implementation plan records the CPU indexing decisions. The user
 said "Start P0.2" the same day. Step P0 is closed (section 2.6). The user
 then directed: "Just move on and get the new implementation working and
 tested." The new store now serves the base pass and every lexical, symbol
@@ -39,19 +38,12 @@ Indexing is slow for two separate reasons.
    thread with one text per call, and each vector insert reads over a hundred
    Merkle-proved records from SQLite.
 
-The development machine has 32 cores, 128 GB of memory and an RTX A6000. The
+The development machine has 32 cores and 128 GB of memory. The
 vectors job was measured using about two cores.
 
 Munarium and VCP contributed the shape: one artifact object per file, hash
 provenance, generation-style publication and DiskANN. AIRK then hardened that
 shape far beyond either project, and the hardening is where the time goes.
-
-The user decided on 24 November 2026 that tamper-evidence of AIRK's own index
-files is not a requirement (decision D1). That removes the reason for the
-slow structures. The plan is to replace the old store with ordinary SQLite
-tables and a flat vector file, to read and parse on all cores, and to run
-inference on many processor threads and, where allowed, on the graphics card
-(Q2, Q9, Q10). Lexical results become ranked in the same change (Q4).
 
 **A correction to the first report.** I estimated that parallel inference
 alone would make vectors 10 to 15 times faster. That was wrong. Graph
@@ -307,7 +299,6 @@ require before a persisted format changes. Section 5.13 lists what changes.
 | D2 | Keep one stored copy of each file's text, compressed, written in the batch transaction. | Disk: about half of the source size with the LZ4 codec already in use, by my estimate. |
 | D3 | Detect change by file size, modification time and file identity. Hash only when they differ. Run a full hash audit on a schedule and on request. | A same-size edit with a restored timestamp is missed until the audit. Git accepts the same risk. |
 | D4 | Size each index for about a million vectors held in memory. Use an exact flat scan first, and a graph only if measurement shows the need. Larger sources use index sets. | DiskANN and the recorded decision that selected it. A single index larger than memory. |
-| D5 | Vectors must come from the same model, tokenizer and precision, with the route recorded. They need not be bit-identical. | Exact-match vectors across processor, graphics card and batch size. |
 | D6 | Existing indexes are rebuilt. There is no migration. | One rebuild for each index. See question Q6 for indexes that cannot be rebuilt. |
 | D7 | Sync to disk once for each batch commit, not for each object. | After a power loss the last uncommitted batch is done again. |
 | D8 | Check free space and the size cap for each batch. Drop the reservations and grants for each publication. | Exact prepaid accounting across concurrent writers. |
@@ -329,10 +320,6 @@ of the base pass runs before design work depends on the ranking in section
   use; the figure in the table corrects it.
 - D4 leans on index sets, which exist today. At 18 to 40 vectors for each
   file, a million vectors is roughly 25,000 to 55,000 files.
-- D5's "precision" means the stored weights. By the answer to Q9 one FP16
-  file serves both routes: the graphics card computes in FP16 and the
-  processor in FP32 from the same weights. Their vectors differ in low bits
-  and share one index.
 - D6 is supported by the standing assignment text, "Current-version index
   regeneration is authorized when upgrade cannot preserve the current
   contract" ([agent-current-work.md](../campaigns/agent-current-work.md)). The user's
@@ -518,18 +505,7 @@ their rows are missing or stale.
 
 ### 5.6 Embedding
 
-- One model file serves both routes (Q9): MiniLM weights stored as FP16. The
-  processor computes in FP32 from those weights and the graphics card
-  computes in FP16. Vectors from both routes share one index, and a query can
-  be embedded on either route. The two INT8 files retire, so the model
-  identity changes and every vector is computed again. D6 rebuilds every
-  index in any case.
 - On the processor the model holds a pool of sessions, each on one thread.
-- On the graphics card the model runs in batches through the CUDA runtime
-  that the Arbiter models already use, under the present device admission.
-  Embedding on the card has its own setting, which allows it by default
-  (Q10). When the card is turned off, absent, refused by admission or fails,
-  embedding uses the processor pool and the status names the route used.
 - Pending work is `files.vector_state` and the units without a row in
   `vector_rows`. There is no pending list to rewrite.
 - A vector batch is: embed, append rows to the vector file, sync that file,
@@ -637,8 +613,6 @@ caller after a clean compile and Clippy.
    description and the help text change to say so.
 8. The embedding model identity changes from the two INT8 profiles to one
    profile with FP16 weights (Q9).
-9. A new service setting allows embedding on the graphics card and is on by
-   default (Q10).
 
 **One wire shape addition.** The setting of item 9 is added to the service
 configuration and to the Admin and extension surfaces through the
@@ -665,21 +639,6 @@ is in place (section 1).
 
 **Answer, 24 November 2026: A.** The pool is built and tested in P2 and first
 ships with the plain store.
-
-### Q2. Embedding on the graphics card
-
-- **A (recommended).** After this plan. This plan uses the processor pool
-  only. By my estimate that reaches 200 vectors a second or more on this
-  machine, which is about 40 minutes for an index the size of bookbuilder-v2
-  and 3 minutes for munarium.
-- **B.** In this plan. It needs a MiniLM export that is not INT8, a CUDA path
-  for embeddings, and either a second pipeline whose vectors cannot mix with
-  the processor's or a change of precision on the processor. It adds a
-  qualification on each platform.
-
-**Answer, 24 November 2026: B, in this plan.** This differs from my
-recommendation. It adds steps P2.5 to P2.9 and questions Q9 and Q10.
-Follow-up F1 shrinks to the routes that are not CUDA.
 
 ### Q3. Number of vectors for each file
 
@@ -761,36 +720,9 @@ plan.
 Codex had already recorded the pause of the Answer campaign in the assignment
 file and the ledger on the same day.
 
-### Q9. One model file or two (follows from Q2)
+### Q9. MiniLM indexing weights
 
-A query must be embedded by the same model as the index it searches, and a
-processor fallback must always exist.
-
-- **A (recommended).** One file: MiniLM weights stored as FP16. The graphics
-  card computes in FP16 and the processor in FP32 from the same weights,
-  which is the recipe already chosen for the Arbiter models. Vectors from
-  both routes share one index. The two INT8 files retire, which reverses
-  "MiniLM INT8 stays" of 20 November. On the processor this is about 20%
-  slower for each thread than INT8 (17.0 against 21.5 passages a second in
-  the October measurement) and uses more memory for each session.
-- **B.** Two pipelines: INT8 for the processor and an FP16 file for the card.
-  An index belongs to the pipeline that built it, and three weight files
-  ship.
-
-**Answer, 24 November 2026: A.**
-
-### Q10. The setting for embedding on the graphics card (follows from Q2)
-
-- **A (recommended).** Embedding follows the existing service-wide "Allow GPU
-  use" setting, which is off by default.
-- **B.** A separate setting for embeddings alone.
-
-**Answer, 24 November 2026: B.** In the user's words: "Separate setting.
-'allow' by default." This differs from my recommendation. Embedding on the
-card has its own setting and is allowed unless the user turns it off. The
-Arbiter setting keeps its own default of off. By my reading the platforms in
-this plan are Windows CUDA and Linux CUDA, as in the present campaign; the
-user has not confirmed that.
+Indexing and queries use the same MiniLM model. Its stored 16-bit weights are widened for CPU arithmetic on every platform.
 
 ## 7. Implementation plan
 
@@ -824,13 +756,8 @@ to confirm it is far faster, and reports a result that is not.
 | Rescan with nothing changed, bookbuilder-v2 | every file read and hashed; not measured | 5 s or less |
 | One edited file to searchable by words | 6.5 s on a 1,000-file fixture (debug build) | 1 s or less |
 | Vectors on the processor (FP16 weights, FP32 arithmetic) | 20 a second | 150 a second or more |
-| Vectors on the graphics card | none | 1,500 a second or more |
 | Vector search over a million rows | not measured | measured in P3; a budget is set there |
 | Reads during publication | refused while applying | served |
-
-On an eight-core machine the processor figure scales down with the cores; by
-my estimate three to five times today's rate. The graphics-card figure is my
-estimate for the A6000 and is the least certain number in this table.
 
 ### 7.3 Steps
 
@@ -858,9 +785,6 @@ was stopped before its vectors and search samples on the user's word.
 | P1.3 | Build the parity harness. It runs every canonical read handler on the same sources through the old store and the new, and compares full results. Only the differences listed in section 5.13 are normalized. Lexical and hybrid search are compared as complete result sets, because their order changes (Q4). | Harness runs old against old with zero differences |
 | P1.4 | Freeze expected results from the old store for the parity corpus, so they stay independent once the old code is gone. | Fixtures committed; they hold no private source |
 
-**P2. Embedding: session pool, FP16 model and graphics card.** Independent of
-the store. Nothing from P2 ships on the old store (Q1).
-
 | Part | Work | Done when |
 |---|---|---|
 | P2.1 | Read the shared inference helper path and the service thread grants. Record what changes there. | Notes in this plan |
@@ -869,9 +793,7 @@ the store. Nothing from P2 ships on the old store (Q1).
 | P2.4 | Measure with `vector_performance`. | Inference rate recorded for 1, 4, 8 and 16 sessions |
 | P2.5 | Export MiniLM with FP16 weights from the pinned upstream revision with the maintained exporter. Record its hash, manifest, licence and catalog entry. New setup stops selecting the INT8 profiles. | The catalog authenticates the file; an independent check reproduces the FP32 original's outputs within a stated tolerance |
 | P2.6 | The processor route: FP32 arithmetic from the FP16 weights, on the session pool. | Vectors match the reference within the tolerance; rate and memory recorded for 1, 4, 8 and 16 sessions |
-| P2.7 | The graphics-card route: batched FP16 inference through the present CUDA runtime and device admission. Windows first, then Linux. | Vectors match the processor route within the tolerance; rate and memory held recorded; the card is released between jobs |
 | P2.8 | The new setting (Q10), allowed by default, added to the service configuration through the schema generation, with its Admin and extension surfaces. Route choice, fallback to the processor, and status that names the route used. | Decision tests for a card that is allowed, turned off, absent, refused by admission and failing; the generated contract check passes |
-| P2.9 | Compare retrieval between today's INT8 vectors and the FP16 vectors on the reviewed query set and the parity corpus. | Result recorded; any loss is reported to the user before P7 |
 
 Notes for P2.1, from reading on 24 November 2026:
 
@@ -887,8 +809,6 @@ Notes for P2.1, from reading on 24 November 2026:
 - Outside the service the kernel's own plan caps extraction at 4 workers and
   inference at 8. Its memory rule reduced extraction to one worker in the
   baseline run on this machine.
-- `ResourceConfiguration` in the same file holds `allow_gpu`. The embedding
-  setting of Q10 joins it there.
 - Still to read: the session host in `airk-inference`
   (`inference_engine/pool`, `embedding_pool_client.rs`) and the supervisor's
   sizing of grants.
@@ -970,8 +890,6 @@ From the [validation matrix](../../CONTRIBUTING.md#agent-validation-matrix):
 | The work grows because the seam is wide: 122 Store functions have call sites outside Store, 117 of them in Kernel (section 9) | P1 sizes it before P3; the step list is revised then |
 | A second store lives beside the first for too long | P7.4 deletes the old one in the same campaign |
 | Disk use during the work | Each run records its budget first, under the standing disk rules |
-| The FP16 processor route is slower or heavier than the October figures suggest | P2.6 measures it before the INT8 files are retired |
-| Embedding on the card competes with the Arbiter models for its memory | P2.7 uses the present device admission and records the memory held |
 | Ranked lexical order changes hybrid results in ways the parity run cannot judge | P5.1 records the differences; the Answer evaluation starts from a new baseline afterwards |
 
 No completion date is given. Sizes relative to each other: P0 is small; P1,
@@ -981,7 +899,6 @@ P2 and P6 are medium; P3, P4 and P5 are large.
 
 | # | Follow-up | Depends on |
 |---|---|---|
-| F1 | Graphics-card routes other than CUDA (Radeon, macOS) | The Arbiter work on those routes |
 | F2 | Fewer or larger semantic units | Q3 |
 | F3 | An 8-bit vector copy or an in-memory graph | P3.4 showing the need |
 | F4 | A substring index for code | Measurement after P7 |
@@ -1045,10 +962,6 @@ retired with the grants (D8). `head` is shared with the reader.
 A read-only agent mapped every caller of the old store (its report is kept
 in this session's record; the findings that change the plan are here).
 
-- **Accelerators can be dropped at once.** Every reader function with a
-  private or accelerated branch falls back to a strict path when it is absent
-  (`private_query_eligible` false, projections `None`). Public reads stay
-  correct through those strict paths.
 - **Payloads are enough for object reads.** The full artifact is rebuilt
   from the payload with `airk_core::binding::bind_payload` and the compact
   record, so the `payloads` table replaces the extraction objects. Every
@@ -1068,14 +981,6 @@ in this session's record; the findings that change the plan are here).
   control (`collection_state`), the supervisor (funding and lifecycle), the
   inference pool's object lease, a contention error type in the frontend,
   and installer settings capture. airk-mcp calls only Kernel.
-
-Integration order, smallest first: (1) `CurrentRead` opens a reader of the
-new engine and synthesizes its head; (2) files, collection state, path
-lookups, metadata, handles and resources from the new tables; (3) stubs for
-accelerators, integrity and the journal; (4) lexical search and reference
-paging over `fts`; (5) object reads through the reader; (6) the base-pass
-writer; (7) status. Then vectors, relationships and imported analysis,
-changes, and Verify.
 
 ## 10. Status report and handoff (24 November 2026)
 
@@ -1166,9 +1071,6 @@ vectors bit-identical to the single session.
    internals, `crates/airk-kernel/src/current/indexing/tests.rs` (unmounted),
    then the old modules listed in section 5.12, each with a clean compile
    and Clippy as evidence.
-7. **Remaining P2 parts:** the FP16 MiniLM file for processor and graphics
-   card (Q9), the CUDA route and its separate setting, allowed by default
-   (Q10), and the INT8-versus-FP16 retrieval comparison.
 8. **Then** P5.6 surface parity, P6 service integration, P7.
 
 ### Decisions taken by the primary agent, for the user to confirm or change
@@ -1190,4 +1092,3 @@ vectors bit-identical to the single session.
 | 24 November 2026 | First version: analysis, decisions D1 to D8, design sketch, open questions Q1 to Q8, implementation plan |
 | 24 November 2026 | Section 10: status report and handoff after the engine, the embedding pool, and the read and write sides were integrated and both repositories indexed |
 | 24 November 2026 | Step P0: baseline of the base pass measured and section 2.3's ranking corrected (section 2.6); the vectors measurement stopped on the user's word; targets made guides; seam inventory (section 9) and notes for P2.1 added |
-| 24 November 2026 | The user's answers to Q1 to Q10 recorded. Q2, Q4 and Q10 differ from my recommendations: embedding on the graphics card, BM25 ranking and a separate embedding setting join the plan. Steps P2.5 to P2.9 added; targets, risks and section 5.13 revised |

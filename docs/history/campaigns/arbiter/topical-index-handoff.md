@@ -10,8 +10,6 @@ history; everything it listed as a loose end is done.
 
 ## Subsequent Windows replay
 
-The free trials described below have run. The [round 1 research results](topical-index-research.md#round-1-munarium-t1) record all conditions. Broader second-hop scoring lost a first-six reference. Sibling and project links improved only deep ranks. Giving each file a first passage opportunity before full-layout truncation produced 30 of 113 notes at the lines and 53 at the file, versus 28 and 43, with two passage regressions. On munarium-T1 even the full pre-truncation pool covers only two of five notes at their lines. The subsequent 20-task stage trace found two munarium-T1 ranges lost at the four-per-file cut (one full and one partial overlap) and one absent before selection. A need-based file nomination trial reduced first-six references from 47 to 41 and focused line hits from 30 to 26. The constrained oracle found 28 fully qualifying notes in the retained replies, a ceiling of 42 in the first six files and 70 in the first 40. Only a third of the recoverable gain lay inside the six, so the conditional passage-diversity trial did not run. The local CUDA Qwen top-40 run has now completed. Fully qualifying notes increased from 28 to 40, with 17 gains and five losses. Review the three regressing tasks and agent-cost evidence before any port decision. The maintained runner and usage are in the harness README (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`). The protected-leader rule was rejected and the plain-Qwen live MCP path has passed parity on all three Aardvark tasks. The user subsequently authorized Aardvark. All 22 sessions finished. On the primary task Qwen offered a 1.8% median saving, with zero fully passing patches in five runs versus one in five unaided. Both spot tasks bypassed the tool in all six offered sessions. See the [Aardvark results](topical-index-research.md#aardvark-sonnet-results) for the matched comparisons, evidence coverage and execution checks. Hold the Rust port. The next experiment should establish whether ideal evidence improves verified completion on this task.
-
 The [Badger skill comparison](topical-index-research.md#badger-skill-results) is complete. Explicit invocation raised Gather use from zero of five to five of five on Munarium-T1, while fully passing patches fell from four to two. Stop this skill variant before natural activation or cross-client replication.
 
 The ten [Caribou matched pairs and HTTPX failure reproduction](topical-index-research.md#caribou-paired-evidence-results) are complete. The proposed next comparison is one repair turn with full-module test feedback. The native fixture and local scorer are closed.
@@ -114,10 +112,6 @@ located truth files).
    the request's own words (not hop terms) deserve more.
 3. **The 72 files ranked later than 16.** Look at what holds the first six
    instead (`rank_check.py` prints the top six per task).
-4. After deterministic rules stop helping: the Qwen 4B reranker
-   (`arbiter_judge_service.py --bits 8`, `gather_context_dose.py`) over
-   the first 40 ranked files. It runs locally on CUDA and spends no
-   credits.
 5. Record each result in `topical-index-research.md` (the "Ranking"
    entries under round 1) and the ledger
    [one-process-ledger.md](../simplify/one-process-ledger.md) as it lands.

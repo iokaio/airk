@@ -4,7 +4,7 @@
 described in the [study-data retention record](../../docs/history/campaigns/arbiter/study-data-retention.md).
 The folder includes their imports and dependencies of the [Bearing study tools](../bearing-study/README.md).
 
-Set `AIRK_STUDY_SOURCES` to the directory containing the two frozen source snapshots when reading a study working set.
+The study working set reads the two frozen source snapshots from `sources/` under the campaign directory. Set `AIRK_STUDY_SOURCES` when those snapshots are stored elsewhere.
 
 The legacy actor and replay commands target retired native surfaces and are kept as a study record.
 The complete historical evaluation workflow is available with

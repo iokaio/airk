@@ -82,9 +82,9 @@ In Management, **Copy or save…** offers JSON and Markdown for either the compl
 
 ![AIRK Admin project overview with a fictional project and source folder](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
 
-AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and active route. You can turn off either scoring setting independently.
+AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and CPU scoring readiness. You can turn off either scoring setting independently.
 
-Scoring runs the built-in INT8 model on the CPU. Nothing else needs to be installed. Search and Screen context offer up to eight leading candidates for scoring. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
+Indexing and scoring run on the CPU on every platform. Scoring uses the built-in INT8 model. Nothing else needs to be installed. Search and Screen context offer up to eight leading candidates for scoring. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 
 ## Code and documents in one index
 

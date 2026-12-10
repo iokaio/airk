@@ -24,7 +24,7 @@ export async function browserHarness(onProtocolEvent) {
   const directory = profile?.directory ?? await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
   // These tests load the Admin or editor bundle directly; a browser extension's
   // background store is unrelated to the page and can outlive Browser.close.
-  const args = ['--headless', '--no-startup-window', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+  const args = ['--headless', '--no-startup-window', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-component-extensions-with-background-pages',
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`];
   if (process.platform === 'win32' && basename(browserPath).toLowerCase() === 'msedge.exe') {

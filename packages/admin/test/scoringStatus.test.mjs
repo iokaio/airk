@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -16,13 +17,9 @@ const bundle = await build({
 const { observeBrowserScoring, adoptBrowserSpace, dropSession } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 
-test('browser scoring status sends only an empty read and preserves missing files and an inactive route', async t => {
-  const scoring = {
-    schema: 'airk.workbench.scoring-status/3', configuration_revision: 'absent',
-    search_enabled: false, screen_context_enabled: true, ordinary_retrieval: true,
-    model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
-      catalog_sha256: 'c'.repeat(64), verification: 'missing', target: 'x86_64-pc-windows-msvc', active_route: null,
-  };
+test('browser scoring status sends only an empty read and preserves missing files and an idle scorer', async t => {
+  const fixture = JSON.parse(readFileSync(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8'));
+  const scoring = { ...fixture.status, ...fixture.readiness.find(row => row.verification === 'missing') };
   const envelope = {
     schema: 'airk-admin/1', ok: true, operation: 'workbench.scoring_status',
     result: { status: 'workbench_scoring', scoring },

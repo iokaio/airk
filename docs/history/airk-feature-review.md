@@ -313,7 +313,6 @@ The full matrix is in [formats](../product/indexing/formats.md).
 | Group | Examples |
 | --- | --- |
 | General code (about 30) | Rust, Python, JS/TS/TSX, Go, Java, C, C++, C#, Ruby, PHP, Bash, PowerShell, Lua, Swift, Kotlin, Dart, Scala, Elixir, Objective-C/C++, R, Perl, Groovy, Nix, Zig, Julia, Clojure, OCaml, Haskell, Erlang, F#, SQL (generic, PostgreSQL, MySQL) |
-| Specialist | Fortran (fixed and free), COBOL (fixed grammar and a custom free-form adapter), VB.NET, Delphi, PL/SQL, T-SQL, ABAP, Apex, Solidity, VHDL, Verilog/SystemVerilog, CUDA, WGSL, GLSL, Assembly (generic, x86 AT&T and Intel, AArch64) |
 | Repository and build | HCL, Dockerfile, Protobuf, GraphQL, CMake, Make, MSBuild/`.sln`, GitHub Actions, Compose, Bazel/Starlark, Gradle (Kotlin and Groovy), Kubernetes, OpenAPI, GitLab CI, finite manifests (`package.json`, `Cargo.toml`, `pyproject.toml` and others) |
 | Structured text | Markdown, JSON/JSONC, YAML, TOML, XML/SVG, CSV/TSV, INI, CSS/SCSS |
 | Composite hosts | HTML, Vue, Svelte, Astro, MDX, Razor/Blazor, Jupyter, R Markdown, literate Haskell |

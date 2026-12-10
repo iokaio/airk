@@ -70,20 +70,9 @@ build log hashes and checks.
 | `baseline-1fe7b600-o2-fix` | Indexer fix 1 only, built from a commit export | `bce606e0…52cc93f` | 337.0 s. Never served: see section 6 |
 | `baseline-1fe7b600-o2-fix2` | Indexer fixes 1 to 3, built from a commit export | `81a94045…01aabd5` | 294.2 s. The pilot ran on it; superseded by fix-3 for the baseline |
 | `baseline-1fe7b600-o2-fix3` | From the commit export: the baseline emitter change, indexer patch r3 and the search roster fix; no change-set code | `ada54197…915c988` | 346.2 s, incremental off; fixture tests 13 passed, 9 ignored. **This is the image the baseline runs on** |
-| `baseline-1fe7b600-cuda` | CUDA build for the GPU track (section 2.7) | `6e3c1762…cacc284` | 402.2 s; Clippy clean |
 | `cs1d-d316beaf` | The working tree at 03:37 UTC on 22 November: the indexer fixes, the roster fix and the change sets behind their switches (diff digest `d316beaf…`) | `234e8e5b…ee81502f` | 54.2 s, incremental on; fixture tests 23 passed, 15 ignored. **The change-set-1 image** |
 | `cs2prep-09edaadd` | Change set 1 plus change-set-2 preparation (`context_b`, `focus_keep`, `focus_threshold`), without the roster fix | `57a81be7…2281cfdb` | 418.3 s |
 | `cs2search-b128abe0` | `cs2prep` plus the `search_v2` switch, without the roster fix | `6c249334…5ff6c7e4e` | 298.8 s |
-
-Roles. The baseline runs on `baseline-1fe7b600-o2-fix3`. Change set 1 runs on
-`cs1d-d316beaf`. `cs2prep` and `cs2search` are switch-off-identical carriers
-for change-set-2 work. Their new code is reached only through switches
-(`context_b` and the Focus values, `search_v2`). With those switches off they
-take their base's paths. For search, the unit test
-`switch_off_hybrid_search_is_the_product_search` holds this byte for byte.
-Neither carrier has the roster fix, and neither is used for a judged pass. The earlier change-set
-images (`cs1-f5d29b41`, `cs1b-8117a9c5`, `cs1b-cuda-860fa911` and
-`cs1c-a4fcb934`) predate the roster fix and are superseded.
 
 The command-line client `airkctl` is the same binary in every image
 (`28d20587…711182d`). The manifests' SHA-256 values are in section 9.
@@ -115,7 +104,6 @@ indexing (17:08 UTC), with no ignore file added to the repository:
 
 | Kind | Path |
 | --- | --- |
-| exact | `docs/history/campaigns/arbiter/final-plan-fp16.md` |
 | subtree | `docs/history/campaigns/arbiter/answer-evaluation` |
 | exact | `docs/history/campaigns/simplify/one-process-ledger.md` |
 | exact | `docs/campaigns/agent-current-work.md` |
@@ -481,47 +469,6 @@ What the switch saves, from the pilots: Sonnet agents cost $4.59 for 20
 sessions ($0.19 to $0.29 a session by path), Haiku agents $0.23 for 12
 sessions ($0.017 to $0.023 a session). Opus judging of the pilot cost $4.47.
 
-### 2.7 The GPU track
-
-The plan wants each Answer configuration on CPU and on the RTX A6000 (CUDA).
-
-- **What ran.** A CUDA image (`baseline-1fe7b600-cuda`) with the reviewed
-  CUDA runtime payload, and a GPU fixture (`gpu_fixture.py`) whose selector
-  opens the CPU fixture's own installation and adds one CUDA Context profile
-  to the evaluation catalog, reading its weights from pinned files without
-  copying them. On a 7-file synthetic repository (not the evaluation
-  indexes), the no-model and Focus-only calls returned 8 records, and the calls
-  with Context on CUDA returned 7:
-
-  | Lifetime | No model | Focus on CPU | Focus on CPU, Context on CUDA | GPU memory used |
-  | --- | --- | --- | --- | --- |
-  | Compact | 388.2 ms | 15,244.7 ms | 16,958.2 ms | 9,016 to 9,022 MiB |
-  | Large | 377.9 ms | 15,369.1 ms | 18,022.7 ms (warm: 17,391.7 ms) | 17,164 to 17,174 MiB |
-
-  Every Context assessment ran on `onnxruntime-cuda/1.30.0` and abstained,
-  as Context does today under a calibration with no rules.
-- **What did not.** Restarting a Large lifetime on the Compact lifetime's
-  installation was refused ("Restart closure, profiles or saved
-  configuration differ", exit 101), so Large ran on a fresh synthetic
-  installation. No CUDA lifetime has yet run on the evaluation indexes.
-- **Focus on CUDA is blocked.** There is no CUDA Focus route: in every GPU
-  lifetime Focus runs on CPU. The plan listed this as its least certain gap.
-- **The change-set-1 GPU cells were blocked before any build.** A CUDA
-  Context profile with the provisional read rule needs a reviewed graph
-  result naming its new manifest, and Large also pins that result's SHA-256
-  in a digest-input file. Option A, approved at about 00:45 UTC on 22
-  November, resolves this in the private build. The bounded-hybrid gate
-  admits a variant that differs from the reviewed CUDA base only in its
-  calibration and identity, and it checks graph, placement and adapter
-  against the base. This changes the gate's validator identity, which needs
-  a recorded decision before any product use. The variants were emitted with
-  image `cs1b-cuda-860fa911`, which predates the roster fix. I found no
-  receipt of a change-set-1 pass on CUDA.
-- **Large on CPU keeps the 120-second product cap.** The plan's
-  evaluation-only 180-second allowance was not built. Large on CPU runs on
-  two airk scenarios (A1 and C3) as a timing measurement under the 120 s
-  request deadline, with a 180 s client timeout.
-
 ### 2.8 The training track
 
 The plan trains Focus weights on pairs mined from both repositories
@@ -540,14 +487,6 @@ The plan trains Focus weights on pairs mined from both repositories
   | airk | 618 / 94 | 1,182 / 195 | 7,203 / 1,287 | 9,003 / 1,576 |
   | bookbuilder | 442 / 88 | 1,201 / 240 | 5,816 / 989 | 7,459 / 1,317 |
 
-- **Focus candidate 1.** A LoRA candidate of the Qwen3 Reranker 0.6B Focus
-  model was trained on the A6000 on 13,403 rows from both repositories
-  (4,642 positive, 8,761 negative), at width 1,024, with the software
-  instruction. The owned run took 5,221.8 s and exited 0, with peak host
-  memory of 12,772,188,160 bytes. Merging changed all 112 attention
-  projections by a mean relative 0.35% (max 0.55%). The candidate was
-  exported to the evaluation's static-1024 CPU profile shape (weight file
-  1,117,980,672 bytes, SHA-256 `787ec07b…`).
 - **Its scores** are Focus-level, pair by pair, and not yet Answer results:
 
   | Rows | Base AUROC | Candidate AUROC | Base hit@1 | Candidate hit@1 |
@@ -562,9 +501,6 @@ The plan trains Focus weights on pairs mined from both repositories
   ±0.07 for hit@1 in each repository: below the gap the training plan
   proposed to call wide. On the 85 earlier rows the mean margin of
   positives fell from 4.11 to 0.50, which is worth watching.
-- A second candidate was being trained when this report was written (the
-  A6000's owner since 00:43 UTC on 22 November). The existing pilot
-  checkpoint has not yet been compared in Answer.
 
 ## 3. What was tested
 
@@ -703,8 +639,6 @@ No session was reused.
   - 24,090,079,232 bytes from the retired calibration installation (15:55
     UTC);
   - 72,239,800,320 bytes from older candidate installations (16:49 UTC);
-  - 18,423,260,952 bytes from the GPU track's synthetic installations and
-    a copy of the Large weights (16:42 UTC).
 
   Free space on D: was 1,084,452,188,160 bytes at 00:48 UTC on 22 November.
 - **Two `git status` calls were run in bookbuilder**, which is read-only for
@@ -720,17 +654,6 @@ No session was reused.
   agent. They are not re-pinned or weakened. Before any of change set 1
   reaches the product, its recorded decision must remove that routing or
   add a reviewed source row. The change-set-1 report carries this.
-- **The CUDA Context reply differs from the Focus-only reply on the
-  synthetic repository, for a known reason.** The no-model and Focus-only
-  replies have the same evidence digest (`c2aaa39a…`, 8 records, 131,785
-  bytes with Focus). The Compact and Large CUDA Context replies share
-  another (`ef745835…`, 7 records, 135,625 to 135,627 bytes), although
-  every Context assessment abstained. The cause is not the device. An
-  enabled Context stage halves Focus's token allowance, so Focus keeps 7
-  records against 8. The difference comes from having a Context stage, not
-  from running it on CUDA. A CPU and a GPU cell with the same stages should
-  therefore gather the same evidence. That still needs one run of each on
-  the evaluation indexes.
 - **The ONNX export of Focus candidate 1 was flagged.** Against PyTorch on
   24 rows, the largest raw logit error was 0.265 and the largest score error
   0.026. That is outside the parity check's tolerance, as was the
@@ -803,9 +726,6 @@ No session was reused.
 - **Change set 1** runs on image `cs1d-d316beaf` after the baseline is
   judged. Its report carries the eight failing `cpu_source_transition` tests
   and the recorded digest-input changes (`runtime.rs`, `bounded_hybrid.rs`).
-- **The GPU track** must get a CUDA lifetime running on the evaluation
-  indexes. The CPU and GPU evidence difference is explained (section 6).
-  Focus on CUDA stays blocked.
 - **The user should rotate the two bookbuilder keys** (section 2.2).
 - **The training track** continues with a second Focus candidate, and the
   first candidate is replayed through Answer.
@@ -819,8 +739,6 @@ No session was reused.
 - The indexing speed-up is measured on samples of the airk export with the
   kernel's harness. The live service rates come from uncontrolled windows.
   Fix 3 is not measured on its own.
-- The GPU results come from a 7-file synthetic repository, not from the
-  evaluation indexes.
 - The roster fix is proven by a unit-level regression test and by reading
   the code. No airk search on the fix-3 image had been compared with the
   truncated one when this was written.
@@ -828,8 +746,6 @@ No session was reused.
   provider retains is outside this evaluation's reach.
 - Focus candidate 1's scores are pair-level Focus scores on mined pairs
   whose negatives are not judged. They are not Answer results.
-- Everything ran on one Windows host with one RTX A6000. Nothing here is
-  cross-platform evidence.
 
 **Where the receipts are.** Every path below is under the git-ignored
 campaign folder
@@ -846,7 +762,6 @@ not committed.
 | `fixture/images/cs1d-d316beaf/images.json` | `78da9eddc68157424cdef1d4ba2f04b72384d3345b93b176e676f46ddb648259` |
 | `fixture/images/cs2prep-09edaadd/images.json` | `219d97c33d9c1f833e971794837865351117bd6bc208bd9f8044316730369f6b` |
 | `fixture/images/cs2search-b128abe0/images.json` | `2ee6a46805cff3832f0151e3dfded7accc9220a183e03f65597c444a441a3eab` |
-| `fixture/images/baseline-1fe7b600-cuda/images.json` | `725e89b3514b919e1f338548b04b0003e0b951dbb16ab77ece5e63a4f420c121` |
 | `trim-diag/policy-search-roster-fix.patch` | `5573907617736e2774f14be86850abd755313437a75d61668e8125b54a1d787c` |
 | `vectors-diag/indexer-fixes-r3.patch` | `cf9b61062ef132f1299bf1e33189fd0dcbafd138e6a9b3bce37d4494ab5f201f` |
 | `fixture/indexes/bookbuilder-v2.state.json` | `144805854fdaf3dd7ee8c402450ea7f8167f9f5baf3b7606ccad8eea59a36329` |
@@ -861,7 +776,6 @@ not committed.
 | `passes/baseline/depth/bookbuilder/depth.json` | `7e5702e16f50d37b21c89b6098e836cf43379dfff3af0fa56a22dff63a36495b` |
 | `design/search-v2.md` | `0cae2d43c4f8d94f1ef3bbb521c0044102a530a17a2c34f9aee57747b468b112` |
 | `design/change-set-1-decisions.md` (at 04:01 UTC) | `afedb9f009606c12fda2e1846fcce3bea10bf2f3a2c869694d0416361ee43ebe` |
-| `gpu-track/runs/s1-focus-cpu.json` | `84e75f4f0692462ceb719d6e3556d7b1b29da45a3c321258ac073befa9b51bbe` |
 | `fixture/sources/airk-1fe7b6003574.json` (commit export) | `0ddaba1d688c7dfe88ba88ad5ac49219f9be3c14f0fad1069af0499f6e1606b5` |
 | `fixture/indexes/airk.state.json` | `f74724fc4abb1e1bfe1102285b9df496dc890ca6d5bcdd3e8c6034815d4e9230` |
 | `fixture/indexes/bookbuilder.state.json` | `a1857f54a9d95627a6674ee3a9d3d3cb5dd6fa09ceb5083a2b46548af52a6e7a` |
@@ -881,9 +795,6 @@ not committed.
 | `passes/pilot/results-rule2.csv` | `73cc75327be798ca40c8c4cb52e99d2a05bcfc9f49ffce00f8b9f631ec23fd07` |
 | `passes/pilot/rejudge-sonnet.json` | `28371538bb524c7fafe00c65665175eabb21e7f63e8c57151531e5ffdb466223` |
 | `passes/pilot-haiku-cost/INVALID.json` | `d1c2d4b697963b5281f6c461747ae8e0ba3a68755951e36d2a03ccd35f1d5ec6` |
-| `gpu-track/runs/s1-focus-cpu-compact-cuda.json` | `3b08e615277b681af806249b813f9600582dd7a39b8d078a0be31199fcee3053` |
-| `gpu-track/runs/s3-focus-cpu-large-cuda.json` | `9e56a6b22ce3c4c6ae2361c9f9d3edb1840f0d15d0ad98dad446fc140482f005` |
-| `gpu-track/reclaim.json` | `d71e8ddb61dcdc9940d6157c952a168780889d4124bd1c8f4e7ef17fb9d9b311` |
 | `training/pairs-r1/stats.json` | `69d7d3fcbe207fc60410db22d4a50fb47b54e87f0b50dc805812a4bc22193467` |
 | `training/focus-cand1/run/execution.json` | `f17cd183a94369791c3c015a3994ca1d4cf16b26d7924aa0ec71ed8c0ccdee76` |
 | `training/focus-cand1/score.json` | `7fa5d67cb35db5c76902437184ddb1f17c70b25468e99ffcaeba6634e960cae6` |

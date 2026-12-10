@@ -23,19 +23,6 @@ and their place in the freeze; this changes which of them are worked on.
   hash before any tool or agent runs on it. They are not written yet.
 - The sealed scenarios stay closed.
 
-## Current Windows CUDA development inventory
-
-Windows L7 uses ten development scenarios each from munarium at
-`9948345d1d148525f644bc4b8bc5e6da9cf73ca0` and bookbuilder-v2 at
-`238b22a722ceb78447d72e39585fd6a7d4d3dd0c`. The maintained harness reads
-their individual hashes from the private development freeze. The current
-freeze also lists the Bookbuilder sealed set. A separate custodian prepared
-and authenticated the ten Munarium sealed scenarios after Change Set 1
-was frozen, before model fitting. The active development freeze is
-unchanged. The private custody proof authenticates all 40 inputs.
-The sealed evaluation remains closed. See the
-[Answer loop plan](../final-plan-fp16.md#128-work-order) for the work order.
-
 ## Original one-turn inventory, 21 November 2026
 
 These are the 20 development scenarios of the Answer evaluation: ten for the
@@ -97,7 +84,6 @@ freeze file).
 | Slot | Kind | Instruction | Notes | Essential | Helpful | File SHA-256 |
 | --- | --- | --- | --- | --- | --- | --- |
 | C1 | coding | Add a file-extension filter to search and references, for example `path_suffix: ".rs"` to return only Rust files, next to the existing language, evidence_kind and exclude_path_prefix filters. It has to work the same from MCP, the airkctl CLI and Workbench, including multi-index reads, with validation and tests. | 9 | 5 | 4 | `da6eb1d932e5bf92` |
-| C2 | coding | The docs say Management → Service → Concurrent requests… lets you pick 4, 8, 16, 32 or 64, but the current Service Admin page gives no way to change it: it only shows the value, and only the GPU switch works. Find out why the control is missing and restore it without breaking the other resource settings. | 9 | 6 | 3 | `8bec921da5667ea6` |
 | C3 | coding | Search hits are too short for our agents. Raise the default focused snippet size for search results from 768 bytes to 1,536 and update everything that depends on it, so that every surface keeps returning the same results. | 8 | 5 | 3 | `fdef969f8de06c5b` |
 | W1 | writing | Write the user-guide section that explains AIRK's search modes (lexical, vector and hybrid): what leaving the mode out does, what happens while vectors are still being built or the embedding model is unavailable, and how a user can tell from a reply which mode actually ran. | 8 | 5 | 3 | `41984571ab44b89f` |
 | W2 | writing | Write an explainer for a new contributor on how a source file becomes searchable in AIRK: discovery and ignore rules, extraction, chunking, embedding and publication, and what a reader sees while that work is still in progress. | 9 | 6 | 3 | `12e86f61077dd288` |

@@ -1239,7 +1239,7 @@ Build order is contracts/catalogs → shared UI → admin bundle/seal → native
 pair → native verification → service installer. The VSIX branches after shared
 UI/contracts and builds independently of native compilation. Local scripts
 follow the same order. Cache keys include the owning locks/toolchain and
-target/features; caches are accelerators, not evidence of a passed build.
+target/features; caches reduce build time, not evidence of a passed build.
 
 #### 10.5.4 Artifact identities and release assembly
 

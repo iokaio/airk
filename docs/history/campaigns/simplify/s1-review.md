@@ -539,7 +539,7 @@ already `true`, and `capabilities()` still reports
 **Kept:** every persisted or wire shape, copied byte for byte. That covers:
 
 - `LegacyPublicationIdentity`, `OriginalCurrentPublication`,
-  `OriginalCatalogPublication`, `SavedFile`, `AdoptionResource` and
+  `the original catalog publication`, `SavedFile`, `AdoptionResource` and
   `LegacyCompatibility`;
 - `RuntimeRefusal`, the `catalog_upgrade` owner field and
   `AuthorityV1Basis::LegacyUpgrade`;

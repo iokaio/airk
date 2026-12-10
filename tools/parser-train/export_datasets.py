@@ -335,6 +335,10 @@ def write_owned(root, value, content):
     path.write_bytes(content)
 
 
+def published_query_notice(identifier, source_path):
+    return source_path == 'LICENSE' or (identifier, source_path) == ('clinc150', 'README.md')
+
+
 def licenses(root, repositories, sources):
     output, attribution, gzip_metadata, obsolete = {}, [], {}, []
     for repository, item in sorted(repositories.items()):
@@ -357,7 +361,7 @@ def licenses(root, repositories, sources):
     for identifier, item in sorted(sources.items()):
         entries = []
         for record in item['inputs']:
-            if record['path'] not in {'LICENSE', 'README.md'}:
+            if not published_query_notice(identifier, record['path']):
                 continue
             source = relative(record['local_path'])
             expected = 'target/parser-train/online/' + identifier + '-' + item['revision'][:12] + '/' + record['path']
@@ -413,10 +417,11 @@ Historical totals can include overlapping pools/subsets and are not counts of
 unique utterances or the current fitted model's training size.
 Original AIRK templates are Apache-2.0; public vocabulary and query inputs
 retain their pinned source licenses and attribution in `licenses/`. License
-texts remain plain `.txt`; the two pinned upstream README provenance
-artifacts are exact `.txt.gz` files, retaining their original Markdown whitespace.
-Their catalog/attribution entries distinguish stored gzip hashes/sizes from the
-original raw hashes/sizes. Preview them with `gzip -dc` or Python's `gzip.open`.
+texts remain plain `.txt`. The CLINC150 attribution README is stored as an exact
+`.txt.gz` copy. Its catalog entry pins both the stored and expanded bytes.
+CodeSearchNet's MIT license is included in full. Its original README and query
+inputs are pinned in `tools/parser-train/online.lock.json`. The publisher lists
+per-language code licenses alongside its data download. AIRK uses the query list.
 Training dependency pins remain in `../requirements.txt`; no dependency implementation,
 source checkout, private corpus, vocabulary dump or native index is distributed.
 
@@ -568,7 +573,7 @@ def verify(root=ROOT):
             expected_licenses[name] = {'sha256': item['sha256']}
     for identifier, source in sources.items():
         for item in source['inputs']:
-            if item['path'] in {'LICENSE', 'README.md'}:
+            if published_query_notice(identifier, item['path']):
                 name = PUBLIC + '/licenses/online-' + identifier + '-' + source['revision'][:12] + '-' + item['path'].replace('.', '-') + '.txt'
                 if item['path'] == 'README.md':
                     expected_licenses[name + '.gz'] = {'encoding': 'gzip', 'raw_sha256': item['sha256'], 'raw_bytes': item['bytes']}

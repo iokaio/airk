@@ -1,11 +1,5 @@
 # Local trust simplification plan
 
-Decided by the user on 23 November 2026 (about 20:15 to 20:40 UTC), to land
-before L7 of the [Answer evaluation plan](../arbiter/final-plan-fp16.md).
-This page is the recorded contract decision for the wire, connection and
-state changes below. Each phase still records its exact changes in the
-owning `CONTRACT.md` files and in the ledger.
-
 ## Why
 
 AIRK's service listens on 127.0.0.1 only and exposes nothing publicly. Since
@@ -110,9 +104,6 @@ Sites, from the 23 November inventory:
 Acceptance:
 - Each site gets a test that fails on the old code.
 - The `admin_plane` and `combined_reads` Answer stress group passes 20 of 20.
-- LH's switch sequence (neither, Focus, both, Arbiter, neither) passes on a
-  CUDA fixture lifetime with no repeated step. This needs a fresh base, built
-  in phase D.
 
 ### B. Credential and grant removal
 
@@ -197,6 +188,5 @@ Acceptance:
 - Installer and VSIX candidate, for the user's manual check.
 - Fresh fixture bases for L7. No spare gate root is left after LH's
   acceptance.
-- Phase A's live switch-sequence check on a CUDA lifetime.
 
 L7 starts after D.

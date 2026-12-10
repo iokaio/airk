@@ -113,12 +113,12 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 
 The service installer and the portable archives include `Alibaba-NLP/gte-reranker-modernbert-base` (decision 74). Search reranking and Screen context selection work offline and are both on by default. Each can be turned off on its own:
 
-- `airk scoring status` shows the model, its verification and the active route.
+- `airk scoring status` shows the model, its verification and CPU scoring readiness.
 - `airk scoring off` turns off Search reranking. `airk scoring off --screen-context` turns off Screen context selection.
 
 Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71).
 
-Scoring runs the built-in INT8 model on the CPU. The user decided this on 7 December 2026 (decision 86). Nothing else needs to be installed, and the installers are smaller than the earlier candidates because they carry one model file.
+Indexing and scoring run on the CPU on every platform. Scoring uses the built-in INT8 model. The user decided this on 7 December 2026 (decision 86). Nothing else needs to be installed, and the installers are smaller than the earlier candidates because they carry one model file.
 
 - **Up to eight candidates.** Search and Screen context offer their first eight eligible candidates in ordinary rank order.
 - **Long passages are scored on their first tokens.** The model reads 512 tokens for each pair of query and passage. A longer passage is scored on the leading tokens that fit, and a query on its first 256. The result names each item scored this way. Every result keeps its full text, location and ordinary position.

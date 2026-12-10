@@ -117,10 +117,6 @@ of result count from Step 7's reranking change.
 
 ### Step 1 result — Ranked lexical candidates
 
-Each variant used the same 20 requests, the same two publications, and the
-same CUDA Focus profile. All 20 Focus calls applied in each enabled arm.
-Scope, ten-hit limit and response byte limit matched the original baseline.
-
 | Search policy | Essentials off / on | Top 3 off / on | Median CLI ms off / on | p95 CLI ms off / on |
 | --- | ---: | ---: | ---: | ---: |
 | Original | 14 / 14 | 6 / 8 | 1,066.5 / 1,556 | 1,718 / 2,477 |
@@ -207,11 +203,6 @@ four hits per request. It moved two essentials higher, one lower
 and left thirteen at the same rank. The recovered passage stayed
 tenth with Focus on. Weighting alone changed some ranks and kept
 both coverage counts flat.
-
-The selected pair SHA-256 is `745e4a7a37327bfcc1ce28be12cef31e34eebd313289ca5633331e6cf4e12a8c`.
-Its incremental and cumulative report SHA-256 is `a201464d3d1a0a3bafbaec68f30f0c0660cdad566db587f8974b179cc2a0f2d8`.
-The fixtures shut down idle on the same publications with zero new
-indexing jobs. Timings represent this fixed-order Windows CUDA run.
 
 ### Step 4 result — Exact structural evidence
 
@@ -315,19 +306,6 @@ exactly matched Step 5 on all 20 requests. None of the ten additional
 notes first appears at rank 11 or 12. The first 20 candidates held 24
 essentials before packing into the response byte budget.
 
-The first attempt held six results and favored deeper semantic files.
-It displaced Munarium T1/N1 from rank eight and improved C1/N6 from
-ten to nine. No new essential entered the results. Ordinary CUDA Focus
-moved six essentials higher without changing membership.
-
-The revised attempt held eight and chose four candidates using query
-terms underrepresented among the held passages. It restored T1/N1 and
-displaced C1/N6. Cutoff CUDA Focus scored all four candidates on each
-of 20 requests and replaced 18 hits in the final two positions across
-the cohort. None of those swaps changed an essential's coverage or
-rank. Moving Focus work from the first four to the cutoff also lost
-the six early promotions that ordinary Focus produced on Step 5.
-
 Keep Step 5 as the production policy and Step 8's comparison baseline.
 Both tested ten-slot policies lost a note, and the fixed cutoff had no
 new essential to admit at ranks 11 or 12. Use the deeper candidates to
@@ -354,16 +332,6 @@ order exactly match Step 5. Two new Munarium essentials at ranks 17 and
 19 raise full coverage by two over Step 5 and six over the original.
 Neither profile changes the published indexes.
 
-The selected run returned 16 to 20 hits per request, median 19, and
-12 to 19 distinct paths, median 15.5. Returned text was 7,969 to 8,192
-bytes, median 8,192. The original and Step 5 receipts did not retain
-individual hit text byte counts. The byte budget stayed at 8,192.
-Ordinary CUDA Focus applied on all 20 requests and moved six essentials
-up while leaving membership unchanged. It did not score the extra
-tail. Observed median request time was 61.5 ms lower with Focus off
-and 8 ms lower with it on than Step 5. Run order and this small cohort
-limit the latency comparison.
-
 The explicit 1, 10 and 100 controls each returned their requested
 count on the same native fixture. Scoped tests exercise the byte ceiling,
 duplicate paths and clear score separation for precise queries. Broad
@@ -374,8 +342,7 @@ passages to use.
 
 ## Evidence and implementation references
 
-- [Matched Focus comparison and first-Search miss attribution](../simplify/one-process-ledger.md#25-november-2026--matched-ordinary-search-with-and-without-cuda-focus)
-- [Change set 1 evaluation report and retained Search session coverage](answer-evaluation/06-loop-change-set-1.md)
+- Change set 1 evaluation report and retained Search session coverage
 - [Plain-store retrieval and private Search v2 contract](../../../../crates/airk-kernel/src/current/search/CONTRACT.md)
 - [Current Search, fusion, snippets and native definition lookup](../../../../crates/airk-kernel/src/current/search.rs)
 - [Vector passage construction](../../../../crates/airk-retrieval/src/vector_units.rs)
@@ -389,18 +356,6 @@ The next quality question is how quickly an agent can assemble the
 evidence required for its task and recognize what is still missing.
 
 ### What we achieved and where it falls short
-
-On the 20 frozen development requests, full first-response coverage
-rose from 14 to 20 of 113 essential notes (12% to 18%). The retained
-changes add ranked keyword and identifier matching, focused semantic
-subqueries, file diversity, better source windows, and an adaptive
-count for omitted limits. The selected adaptive policy preserved the
-first ten hit identities and order on every request in both Focus
-arms. It returned 16–20 hits under the same 8,192-byte text budget.
-Ordinary CUDA Focus moved six essentials higher and lifted top-three
-coverage from 9 to 10, with the same 20 essentials across the full
-response. The cutoff-only Focus trial scored real candidates and
-changed 18 slots without improving essential coverage or rank.
 
 The pooled improvement was uneven. Coverage counts below are identical
 with Focus off and on. The task slices are small, and review was not
@@ -445,7 +400,6 @@ Three comparisons answer different questions.
 | Comparison | Observation | Interpretation |
 | --- | --- | --- |
 | Original Search to Step 8 on identical publications | First-reply essentials changed from 5/61 to 3/61 on Bookbuilder and from 9/52 to 17/52 on Munarium, with the same full-response counts in both Focus arms. Bookbuilder's decline first appeared in Step 1. | Retrieval policy can lose useful evidence on a fixed index. The pooled gain hides that regression. It cannot diagnose an earlier producer change. |
-| Historical judged CS1 to the original Search replay | The CS1 agents found the same 14 essentials on their first Search calls, then 41 more through later searches and file reads. The Windows CS1 run already used the plain store and CUDA MiniLM. Its publication tokens differed from the later replay. | The 55/113 session total and the Step 8 first-reply 20/113 do not measure a fall in Search. Replay the historical follow-up calls, then run fresh blind sessions to measure present performance and the agent's ability to discover those calls. |
 | Independent committed-unit audit on the later publications | All 108 accepted paths had committed vector occurrences. 111/113 notes had an individual unit that met the line-overlap rule. In five traced requests, only six of 22 misses reached the capped semantic lists. | Passage existence makes targeted reads promising. It leaves open lexical posting or scope errors, poor indexed inputs, vector-to-passage binding or scoring errors, and a representation that ranks poorly for the task. |
 
 Two examples help separate mechanisms. In the original-to-Step-5 comparison,
@@ -456,19 +410,6 @@ Both comparisons used the same publications. The first case needs earlier
 candidate-stage evidence to locate the loss. The second shows a useful passage
 that a different query could already recover from the index.
 [Step 1](#step-1-result--ranked-lexical-candidates) · [Step 2](#step-2-result--focused-semantic-queries) · [Committed-unit audit and receipt](../simplify/one-process-ledger.md#25-november-2026--search-step-6-committed-vector-coverage) · [Historical first and later Search calls](../simplify/one-process-ledger.md#25-november-2026--first-search-miss-attribution)
-
-**Did the refactor change what was indexed?** The historical CS1 and later
-Search runs already used the refactored store. A direct comparison of their
-settled databases found matching source and extraction digests, chunk citations,
-lookup selectors, vector-unit members and physical embedding-row mappings on
-both repositories. Each complete vector matrix was byte-identical across the
-two runs. This rules out a change in those stored values as an explanation
-for the difference between the two reports. The surviving older-format
-Bookbuilder depth receipt uses different queries, limits and embedding recipe.
-It leaves the actual before/after quality effect unresolved. Next compare
-whole agent sessions to the earlier 55 and trace missing follow-ups separately
-from any independently reproduced ingest or Search defect.
-[Comparison and reproducibility record](../simplify/one-process-ledger.md#25-november-2026--answer-planning-and-index-quality-review) · [Matched-session design](completion-plan.md#stage-a--run-the-windows-cuda-baseline-and-three-change-sets)
 
 **Test for improvements even if the existing indexes are faithful.** The
 first completion milestone compares small control and candidate indexes on
@@ -734,17 +675,6 @@ existing tools, a new indexed signal, or a wider reading window.
 
 ## Convergence with the Answer completion plan
 
-Answer should take on the multi-turn context-building work an agent
-would otherwise do with repeated Search, grep, navigation and file
-reads. One Answer request should start a retrieval plan, execute it
-in bounded internal rounds, and revise the next reads as evidence
-arrives. Return the cited source ranges, the relationships or
-constraints they establish, and the gaps the agent still needs to
-resolve. The agent keeps responsibility for the actual implementation,
-writing, review or test. The existing lexical, vector, fact,
-relationship and retained-source readers supply the evidence.
-[Completion plan, Windows Stage A](completion-plan.md#3-stage-l7-with-a-windows-first-review) · [Answer loop stages](final-plan-fp16.md#121-the-stages)
-
 ### What Answer already does
 
 The Section 12 loop already splits compound tasks, plans evidence needs,
@@ -774,7 +704,7 @@ after the opening call in earlier Search sessions illustrate how much
 work can sit beyond the first response. Answer's own Search recipes
 use explicit limits, so its internal calls do not inherit Step 8's
 omitted-limit behavior.
-[Judged Change Set 1 results](answer-evaluation/06-loop-change-set-1.md#first-sample-results) · [Search results and follow-up evidence](#search-quality-from-an-ai-agents-perspective) · Answer Search argument construction (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`)
+Judged Change Set 1 results · [Search results and follow-up evidence](#search-quality-from-an-ai-agents-perspective) · Answer Search argument construction (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`)
 
 ### How an Answer retrieval plan should run
 
@@ -820,17 +750,6 @@ would otherwise have to discover and assemble across several calls.
 | Establish requirements and documentation context | Document Facts by kind and prose Search within the relevant document scope. | Outline and read the governing section, including its version, exceptions and examples. Resolve conflicting text against the decision record and implementation. |
 | Trace impact and review changes | The actual diff, indexed References for occurrences, and Relationships for supported edge candidates. | Open the relevant callers and sibling implementations. Confirm ambiguous targets and report incomplete relationship coverage before asserting impact. |
 | Find and evaluate tests | References to the subject, scoped Search for tests and fixtures, and retained test or framework cues from Code Facts where supported. | Read the test body, assertions, setup and entry point. A discovered test is a candidate until the agent verifies what it exercises and observes any claimed run. |
-
-Keep this selection conditional on the task, what earlier reads found, and
-the remaining call, byte and deadline allowance. Answer should share its
-read cache and preserve source identity, publication and location across
-tools. Deduplicate excerpts without dropping distinct locations needed
-for impact work. Preserve contradictory evidence, truncation, stale
-sources, unresolved relationships and unrun follow-ups in the reply.
-Keep the deterministic path useful with both models disabled. Focus
-ranks eligible passages for a need. Arbiter helps choose which gaps to
-check or follow up. Evaluate each against those responsibilities.
-[Answer stages and model roles](final-plan-fp16.md#122-how-the-models-take-part) · Answer contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 ### Path back into the completion plan
 
@@ -932,7 +851,7 @@ specific next read for any consequential gap. Measure whether it can
 finish correctly with fewer external searches and reads. The
 historical judged comparison is evidence that current Answer behavior
 has not met that standard.
-[Judged Windows Change Set 1](answer-evaluation/06-loop-change-set-1.md#first-sample-results)
+Judged Windows Change Set 1
 
 #### Proposed fallback inside the AIRK service
 
@@ -978,16 +897,6 @@ has not met that standard.
    extraction or a targeted document read when literal matching of
    plain text cannot supply reliable document locations.
 
-Keep the fallback inside the existing Answer gathering and service
-read path. Start with an explicit, budgeted retrieval action whose
-inputs and output can be reviewed. The model may nominate an anchor
-or prioritize a gap. Native code validates the requested operation and
-scope. Saved-source verification today checks returned indexed evidence
-against live saved bytes. The proposed fallback would deliver newly
-observed evidence and needs a reviewed source-authorization and
-response contract for that capability.
-[Saved-source verification contract](../../../product/interfaces/source-verification.md) · [Source scope and policy](../../../architecture/decisions/002-projects-indexes-and-query-scope.md) · [Answer loop and receipts](final-plan-fp16.md#121-the-stages)
-
 #### Tie-in to the completion plan
 
 Make this the **first gathering experiment in the new Windows L7 retrieval
@@ -1026,23 +935,6 @@ to decide whether a small indexing experiment is justified.
 
 ### Context inference and evidence budgets
 
-Use the Context inference model, exposed as Arbiter in Answer, to help
-decide **what to read next and whether the evidence settles the need**.
-The existing loop already makes bounded plan, coverage and follow-up
-decisions. Extend the choices to cover indexed retrieval, a larger
-source range, a retained-text scan and an authorized live-file scan.
-For each open need, show Context the source anchors, what the returned
-excerpts establish, and any truncation, stale evidence or disagreement.
-Give it a small set of typed actions grounded in those observations.
-A missing heading qualifier may justify a section read. An exact
-error string absent from a bounded lexical result may justify a
-retained scan. A changed file may justify an allowed live read when
-the task depends on current bytes. Native code decides admissibility
-and executes the action. Context cannot widen the scope or certify
-coverage from its score alone. Keep the deterministic fallback for
-model unavailability, abstention and deadline pressure.
-Answer model decisions (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/model.rs`) · [Loop model roles](final-plan-fp16.md#122-how-the-models-take-part)
-
 The checked code uses **8,192 bytes** as the ordinary Search default
 and as the Search benchmark budget. It also uses 8,192 bytes in some
 Answer References calls. Answer's broad internal Search already
@@ -1057,7 +949,7 @@ quarter of agents' later reads went back to evidence Answer had
 already delivered cut, despite median first replies of 82–91 KB.
 That supports testing which excerpts get more room and which evidence
 is worth delivering.
-[Search default](../../../../crates/airk-mcp/src/lib.rs) · Internal Search and excerpt recipes (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`) · Answer budget contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`) · [Windows gate findings](answer-evaluation/04-gate-lg.md#6-what-was-bad)
+[Search default](../../../../crates/airk-mcp/src/lib.rs) · Internal Search and excerpt recipes (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`) · Answer budget contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`) · Windows gate findings
 
 **Replace fixed per-read defaults inside Answer with allocations based
 on the evidence need and the remaining attempt budget.** Use small

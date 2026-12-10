@@ -12,8 +12,6 @@ Preserve training examples, datasets, weights, checkpoints, calibration/referenc
 
 | Current consumer | Observed dependency | Required transition before removal |
 |---|---|---|
-| `scripts/cuda-native-execution.py` validation, including required helper pins | Historical `plan['ownership_helper_root']` files remain inputs even though execution loads tracked helpers | Authenticate original plan pins against a committed exact inverse plus retained pre-removal observation; maintain separate current execution-source pins. |
-| Retained FP16 Compact17 plans | The historical validator reopened the original `ownership_helper_root`. Current Compact and Large FP16 prerequisites use the exact maintained helpers to validate the pinned scoring and Resource20 receipts. | Preserve historical plans and receipts. Keep the original-source boundary for any supported historical verification until it has an explicit retained-proof transition. |
 | `scripts/arbiter/research/operational_history_r2/test_preserve.py` | Former inverse checks reopened each `row['source']`; the separate transition now reconstructs maintained bytes | Prove reconstructed committed bytes equal the original recorded SHA and byte length, and authenticate a pre-removal proof tied to that exact source path. |
 | `scripts/arbiter/research/source_rescue_r1/test_rescue.py` | Former tests compared reconstructed source with the artifact original; the transition retains original hash/length checks | Add the same retained-proof path without silently skipping absent originals. |
 | `scripts/arbiter/analysis/javascript_provenance/test_capture.py` | Former tests compared preserved source with artifact bytes; all three JS maps now use permanent inverse checks | Separate permanent committed inverse tests from historical custody verification. |
@@ -27,7 +25,6 @@ This table records observed consumers, not an exhaustive dependency audit. For e
 ## Concrete first-pass candidates and deferrals
 
 - `artifacts/advanced-split/models/qwen3-reranker06-experiment-r1/focus_reference.py` has a maintained Qwen source-map owner. Verify the committed owner minus its declared SPDX prefix reproduces original SHA `c6cd23cffbbf0882959100d86d82ecaf4553cac6e68ee872350691d8ece66d54`, then audit its consumers. It is a candidate, not yet an approved delete row.
-- The original `reference_owned.py`, `reference_parent_no_site_r2.py` and `reference_worker.py` under `weights-v2/software-v2-independent-numeric-r1` have byte-identical maintained helpers. The live CUDA validation and retained plan dependencies above currently defer removal.
 - Adapted `independent_numeric/prepare_reference.py` and `assemble_references.py` do not provide byte-identical/prefix-only inverses in their relocation map. Defer their originals unless a distinct committed historical copy or reversible representation proves all original bytes.
 - Artifact code inside private fixture, vendor or reproduction-input trees remains excluded even if the source inventory can match a Git blob. Role and dependency proof are required in addition to byte identity.
 

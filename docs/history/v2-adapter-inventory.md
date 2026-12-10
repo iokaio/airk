@@ -130,7 +130,7 @@ S/D/P refer to exhaustive source dispatch above. Fallback means no selected dedi
 | L5.09 | 11 | Solidity `.sol` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |
 | L5.10 | 11 | VHDL `.vhd`, `.vhdl` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |
 | L5.11 | 11 | Verilog/SystemVerilog `.v`, `.sv`, `.svh` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |
-| L5.12 | 11 | CUDA `.cu`, `.cuh` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |
+| L5.12 | 11 | Kernel source, `.cu` and `.cuh` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |
 | L5.13 | 11 | WGSL `.wgsl` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |
 | L5.14 | 11 | GLSL `.vert`, `.frag`, `.glsl` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |
 | L5.15 | 11 | Assembly `.asm`, `.s`, `.S` | D/S: UTF-8 lexical/prose fallback, no dedicated adapter | admit implementation/dependency and deliver full manifest row; qualification pending. |

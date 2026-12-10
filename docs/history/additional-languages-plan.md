@@ -8,7 +8,7 @@ However, I see three significant gaps:
 2. Missing infrastructure and build languages, especially Terraform/HCL, Dockerfiles, Protocol Buffers, and Gradle DSLs.
 3. Incomplete parsing of languages AIRK already claims to support, particularly Vue, Svelte, SCSS, HTML with embedded JavaScript, and C/C++ headers.
 
-For AIRK's purpose, accelerating AI coding agents through fast, local, fact-oriented retrieval, I would prioritize usefulness to coding agents over the sheer number of supported languages.
+For AIRK's purpose, helping AI coding agents work faster through fast, local, fact-oriented retrieval, I would prioritize usefulness to coding agents over the sheer number of supported languages.
 
 GitHub's 2025 Octoverse data reinforces this direction: TypeScript, Python, JavaScript, Java, and C# are among its leading languages, while HCL also appears in its top ten. AIRK covers the first five but not HCL.&#x20;
 
@@ -17,8 +17,6 @@ GitHub's 2025 Octoverse data reinforces this direction: TypeScript, Python, Java
 The GitHub Blog
 
 +1
-
-
 
 ## 1. Highest-priority missing languages
 
@@ -56,8 +54,6 @@ Tree-sitter has a broad grammar ecosystem covering many of these languages, alth
 
 GitHub
 
-
-
 ## 2. Languages that are technically covered but need real support
 
 This is arguably more important than adding another dozen grammars.
@@ -82,8 +78,6 @@ Dedicated Vue and Svelte Tree-sitter grammars already exist, as do Astro grammar
 GitHub
 
 +2
-
-
 
 The key point: AIRK should distinguish between grammar availability, syntax fact extraction, and semantically resolved facts. A language appearing on its supported list should not imply equivalent extraction quality.
 
@@ -121,8 +115,6 @@ GitHub
 
 +1
 
-
-
 ## 4. Additional enterprise languages
 
 If AIRK is intended to become a broadly useful, language-independent coding intelligence tool, I would also put these on its longer-term roadmap.
@@ -138,8 +130,6 @@ If AIRK is intended to become a broadly useful, language-independent coding inte
 | Solidity                | `.sol`                     | Smart contracts                |
 | VHDL                    | `.vhd`, `.vhdl`            | Hardware engineering           |
 | Verilog / SystemVerilog | `.v`, `.sv`, `.svh`        | Hardware engineering           |
-| CUDA                    | `.cu`, `.cuh`              | GPU programming                |
-| WGSL                    | `.wgsl`                    | GPU shaders                    |
 | GLSL                    | `.vert`, `.frag`, `.glsl`  | Graphics programming           |
 | Assembly                | `.asm`, `.s`, `.S`         | Low-level and embedded systems |
 
@@ -165,8 +155,6 @@ RECOMMENDED DEVELOPMENT ROADMAP
 
    Expand the number of codebases AIRK can meaningfully understand.
 4. Phase 4: Enterprise and specialist ecosystems
-
-   COBOL, ABAP, Apex, Fortran, Delphi, PL/SQL, T-SQL, CUDA, and hardware description languages.
 
    Support legacy modernization, specialized development, and enterprise adoption.
 
@@ -210,8 +198,6 @@ For grammar selection, promising starting points include [tree-sitter-hcl](https
 GitHub
 
 +1
-
-
 
 ## Bottom line
 

@@ -370,7 +370,6 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 
 - [Arbiter research credits, data rights and shipped notices](../campaigns/arbiter/README.md)
 - [Historical Arbiter implementation plan](../campaigns/arbiter/final-plan.md)
-- [Arbiter plan: does Answer help an agent do software work?](../campaigns/arbiter/final-plan-fp16.md)
 - [Answer evaluation reports: each series of changes and tests](../campaigns/arbiter/answer-evaluation/README.md)
 - [Current execution ledger and identified candidate artifacts](../campaigns/simplify/one-process-ledger.md)
 - [1.9.0 release notes and the earlier 1.9.0 candidate record](../../releases/release-1.9.0.md)
@@ -502,7 +501,6 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 - [GitHub CI, native artifacts, credentials and spending controls](../../development/ci-and-builds.md)
 - [Operations and recovery](../../operations.md)
 - [Native macOS build and release instructions](../../development/macos-build.md)
-- [Removed Apple silicon scoring runbook, kept as history](../../campaigns/workbench-v2/macos-coreml-scoring.md) (decision 86)
 - [Implementation roadmap](roadmap.md)
 - [Language popularity and remaining native adapter gaps — 27 October 2026 research](../language-gaps.html)
 - [Observed validation and historical receipts](../validation.md)
