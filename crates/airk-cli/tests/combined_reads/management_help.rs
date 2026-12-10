@@ -18,7 +18,7 @@ const UNKNOWN_INDEX: &str = "idx_01010101010101010101010101010101";
 
 #[tokio::test]
 async fn loopback_help_admits_explicit_scope_and_ignores_connection_defaults() -> Result<()> {
-    let fixture = Fixture::without_gte_payload(true, false)?;
+    let fixture = Fixture::with_agent_code(true, false)?;
     let _service = fixture.start().await?;
     let mut mcp = McpSession::start_configured(&fixture, "missing-configured-help-scope")?;
     let call = |mcp: &mut McpSession, id, name, arguments| {
@@ -130,7 +130,7 @@ fn assert_project_free_cli_help(client: &Path, control: &Path, cwd: &Path) -> Re
 
 #[tokio::test]
 async fn top_level_help_stays_project_free_inside_an_indexed_folder() -> Result<()> {
-    let fixture = Fixture::without_gte_payload(true, false)?;
+    let fixture = Fixture::with_agent_code(true, false)?;
     let _service = fixture.start().await?;
     let installation = fixture
         .isolated_i4

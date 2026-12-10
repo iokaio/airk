@@ -3,7 +3,6 @@
 //! component-format fixture. This is not Genesis or installer qualification.
 mod common;
 use common::{
-    GtePayload,
     ctl::{Ctl, FixtureDiscovery},
     http, read_retry, set_agent_tool,
 };
@@ -561,11 +560,7 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
     use hyper::client::conn::http1;
     use hyper_util::rt::TokioIo;
 
-    // This case states the status of a service that has loaded no model
-    // (unchecked, idle) on every channel. With a staged model the
-    // startup warm-up changes that status while the case runs, so it uses
-    // the installation without one.
-    let fixture = Fixture::without_gte_payload(false, false)?;
+    let fixture = Fixture::with_agent_code(false, false)?;
     let _service = fixture.start().await?;
     let native = crate::common::registry::request(
         &fixture.control,
@@ -582,8 +577,16 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
     };
     assert!(scoring.search_enabled && scoring.screen_context_enabled);
     assert!(scoring.ordinary_retrieval);
-    assert_eq!(scoring.verification, Verification::Unchecked);
-    assert!(scoring.availability.is_none());
+    if cfg!(feature = "local-inference") {
+        assert_eq!(scoring.verification, Verification::Verified);
+        assert_eq!(
+            scoring.availability,
+            Some(airk_core::workbench_scoring::Availability::Verified)
+        );
+    } else {
+        assert_eq!(scoring.verification, Verification::Unchecked);
+        assert!(scoring.availability.is_none());
+    }
 
     let listener = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
     let token = airk_ipc::http_access::load(&fixture.control, &listener.endpoint)?;
@@ -646,8 +649,11 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
         assert_eq!(cli.screen_context_enabled, key == SEARCH_KEY);
         assert_ne!(cli.configuration_revision, revision);
         revision = cli.configuration_revision.clone();
-        assert_eq!(cli.verification, Verification::Unchecked);
-        assert!(cli.availability.is_none() && cli.ordinary_retrieval);
+        assert!(cli.ordinary_retrieval);
+        if !cfg!(feature = "local-inference") {
+            assert_eq!(cli.verification, Verification::Unchecked);
+            assert!(cli.availability.is_none());
+        }
         let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
             .header("host", &host)
             .header("origin", &origin)
@@ -1433,8 +1439,8 @@ impl Fixture {
         )
     }
 
-    fn without_gte_payload(dedicated_is_indexed: bool, agent_code: bool) -> Result<Self> {
-        Self::prepare_topology_with_gte(
+    fn with_agent_code(dedicated_is_indexed: bool, agent_code: bool) -> Result<Self> {
+        Self::prepare_topology(
             RuntimeTopology {
                 dedicated_is_indexed,
                 count: 3,
@@ -1445,7 +1451,6 @@ impl Fixture {
                 agent_code,
             },
             None,
-            GtePayload::Absent,
         )
     }
 
@@ -1453,18 +1458,6 @@ impl Fixture {
         topology: RuntimeTopology,
         installed: Option<(&Path, &Path)>,
     ) -> Result<Self> {
-        Self::prepare_topology_with_gte(topology, installed, GtePayload::FromEnvironment)
-    }
-
-    fn prepare_topology_with_gte(
-        topology: RuntimeTopology,
-        installed: Option<(&Path, &Path)>,
-        gte_payload: GtePayload,
-    ) -> Result<Self> {
-        ensure!(
-            !matches!(gte_payload, GtePayload::Absent) || installed.is_none(),
-            "model-absent fixtures require a fresh private installation"
-        );
         let RuntimeTopology {
             dedicated_is_indexed,
             count,
@@ -1484,35 +1477,13 @@ impl Fixture {
             Some((image, control)) => (image.to_path_buf(), control.to_path_buf()),
             None => (fixture_candidate(&base, helper)?, base.join("control")),
         };
-        #[cfg(unix)]
-        let candidate = if matches!(gte_payload, GtePayload::Absent) {
-            // The scorer resolves models relative to the running image. Copy
-            // only the service into this test's fresh program layout.
-            let image = base
-                .join("program/runtime")
-                .join(airk_cli::install_files::main_name());
-            fs::create_dir_all(
-                image
-                    .parent()
-                    .context("fixture service image parent missing")?,
-            )?;
-            fs::copy(candidate, &image)
-                .with_context(|| format!("copy fixture service into {}", image.display()))?;
-            image
-        } else {
-            candidate
-        };
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         let isolated_i4 = if installed.is_none() {
             let client = common::i4_fixture::isolated_client(std::env::var_os(
                 "AIRK_ISOLATED_FIXTURE_CLIENT",
             ))?;
-            let fixture = common::i4_fixture::I4Fixture::prepare_with_service(
-                &base,
-                &candidate,
-                &client,
-                gte_payload,
-            )?;
+            let fixture =
+                common::i4_fixture::I4Fixture::prepare_with_service(&base, &candidate, &client)?;
             if helper {
                 let payload = airk_cli::runtime_pair::payload_root(&candidate)?;
                 let metadata = fs::read(payload.join("airk-runtime.json"))?;
@@ -1861,8 +1832,7 @@ impl Fixture {
                 }
                 // The resource change above restarts the scorer warm-up, so
                 // wait for it last.
-                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-                common::i4_fixture::scorer_settled(&self.control, fixture_root).await?;
+                common::scorer_settled(&self.control).await?;
                 return Ok(service);
             }
             ensure!(
@@ -6576,7 +6546,7 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
         workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
     };
 
-    let fixture = Fixture::without_gte_payload(true, true)?;
+    let fixture = Fixture::with_agent_code(true, true)?;
     let project = fixture.projects[0];
     let index = fixture.indexes[0];
     // Keep the set under test fixed while the first index moves from
@@ -6717,16 +6687,14 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
     assert_eq!(origin.source_relative_path, "api/probe.rs");
     for envelope in [&search, &cli, public] {
         let scoring = SearchScoring::from_tool_result(envelope);
-        assert!(
-            matches!(
-                scoring,
-                Some(SearchScoring::Ordinary {
-                    reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
-                    ..
-                })
-            ),
-            "{scoring:?}"
-        );
+        match scoring {
+            Some(SearchScoring::Scored { .. }) if cfg!(feature = "local-inference") => {}
+            Some(SearchScoring::Ordinary {
+                reason: ReadRefusal::Unsupported,
+                ..
+            }) if !cfg!(feature = "local-inference") => {}
+            other => anyhow::bail!("unexpected scorer outcome: {other:?}"),
+        }
     }
     fixture.assert_sources_unchanged()
 }
@@ -8243,13 +8211,14 @@ fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "local-inference"))]
 #[tokio::test]
-async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() -> Result<()> {
+async fn scoring_preserves_ordinary_search_without_local_inference() -> Result<()> {
     use airk_core::workbench_scoring::{
         CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status,
     };
 
-    let fixture = Fixture::without_gte_payload(true, false)?;
+    let fixture = Fixture::with_agent_code(true, false)?;
     let predecessor = fixture.control.join("arbiter-v3");
     fs::create_dir(&predecessor)?;
     let settings_path = predecessor.join("configuration.json");
@@ -8291,7 +8260,7 @@ async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() 
         matches!(
             order,
             Some(SearchScoring::Ordinary {
-                reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
+                reason: ReadRefusal::Unsupported,
                 ..
             })
         ),
@@ -8306,7 +8275,11 @@ async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() 
     );
     let (ordinary, order) = read_search().await?;
     assert!(order.is_none(), "{order:?}");
-    assert_parity("model-absent ordinary Search", &ordinary, &fallback)?;
+    assert_parity(
+        "ordinary Search without local inference",
+        &ordinary,
+        &fallback,
+    )?;
     let owner_status = crate::common::registry::request(
         &fixture.control,
         ControlMethod::WorkbenchScoring {
@@ -8322,13 +8295,15 @@ async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() 
     fixture.assert_sources_unchanged()
 }
 
+#[cfg(not(feature = "local-inference"))]
 #[tokio::test]
-async fn screen_context_scoring_refuses_a_missing_payload_and_honors_opt_out() -> Result<()> {
+async fn screen_context_reports_unsupported_and_honors_opt_out_without_local_inference()
+-> Result<()> {
     use airk_core::workbench_scoring::{
         CONTEXT_KEY, ContextCandidate, ContextScoring, ReadRefusal, Request,
     };
 
-    let fixture = Fixture::without_gte_payload(false, false)?;
+    let fixture = Fixture::with_agent_code(false, false)?;
     let _service = fixture.start().await?;
     let request = || ControlMethod::WorkbenchScoring {
         request: Request::ScoreScreenContext {
@@ -8347,11 +8322,7 @@ async fn screen_context_scoring_refuses_a_missing_payload_and_honors_opt_out() -
         },
     };
     let score = || crate::common::registry::request(&fixture.control, request());
-    let expected = if cfg!(feature = "local-inference") {
-        ReadRefusal::ModelAbsent
-    } else {
-        ReadRefusal::Unsupported
-    };
+    let expected = ReadRefusal::Unsupported;
     assert!(matches!(score().await?,
         ControlResponse::WorkbenchContextScoring { scoring: ContextScoring::Ordinary { reason } }
             if reason == expected
@@ -10476,7 +10447,7 @@ mod surface_closure {
     }
 
     fn set_scope_fixture(agent_code: bool) -> Result<Fixture> {
-        let fixture = Fixture::without_gte_payload(true, agent_code)?;
+        let fixture = Fixture::with_agent_code(true, agent_code)?;
         let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
         assert_eq!(
             db.execute(
@@ -10861,7 +10832,7 @@ mod surface_closure {
 
     #[tokio::test]
     async fn admin_status_observes_a_live_index_without_a_first_publication() -> Result<()> {
-        let fixture = Fixture::without_gte_payload(false, false)?;
+        let fixture = Fixture::with_agent_code(false, false)?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[1];
         let endpoint = McpSession::start_scope(&fixture, http::Scope::none())?;
@@ -10888,7 +10859,7 @@ mod surface_closure {
 
     #[tokio::test]
     async fn exhausted_worker_refusal_matches_cli_editor_i3_and_mcp() -> Result<()> {
-        let fixture = Fixture::without_gte_payload(true, false)?;
+        let fixture = Fixture::with_agent_code(true, false)?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
         let binding = fixture.registrations[2].binding;
@@ -10991,7 +10962,7 @@ mod surface_closure {
             },
         };
 
-        let fixture = Fixture::without_gte_payload(second_published, false)?;
+        let fixture = Fixture::with_agent_code(second_published, false)?;
         let [first, second, _] = fixture.indexes.as_slice() else {
             anyhow::bail!("expected two selected members and a foreign index")
         };
@@ -11219,7 +11190,7 @@ mod surface_closure {
     async fn project_record_browsing_preserves_pages_across_native_transports() -> Result<()> {
         use airk_core::workbench_records::{ExcerptState, LineRange, SourceLocator};
 
-        let fixture = Fixture::without_gte_payload(true, false)?;
+        let fixture = Fixture::with_agent_code(true, false)?;
         let _service = fixture.start().await?;
         let [first, second, unrelated] = fixture.indexes.as_slice() else {
             anyhow::bail!("expected two project indexes and a foreign index")
@@ -11760,7 +11731,7 @@ mod surface_closure {
             workbench_scoring::{SEARCH_KEY, SEARCH_SCORING_META, SearchScoring},
         };
 
-        let fixture = Fixture::without_gte_payload(true, true)?;
+        let fixture = Fixture::with_agent_code(true, true)?;
         seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
@@ -12795,7 +12766,7 @@ mod surface_closure {
             workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
         };
 
-        let fixture = Fixture::without_gte_payload(true, true)?;
+        let fixture = Fixture::with_agent_code(true, true)?;
         seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
@@ -12895,13 +12866,17 @@ mod surface_closure {
                 );
             }
             let scoring = SearchScoring::from_tool_result(envelope);
-            assert!(
-                matches!(&scoring, Some(SearchScoring::Ordinary {
-                    reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
-                    scope: binding,
-                }) if binding == &scope.selection),
-                "{scoring:?}"
-            );
+            let binding = match scoring {
+                Some(SearchScoring::Scored { scope, .. }) if cfg!(feature = "local-inference") => {
+                    scope
+                }
+                Some(SearchScoring::Ordinary {
+                    reason: ReadRefusal::Unsupported,
+                    scope,
+                }) if !cfg!(feature = "local-inference") => scope,
+                other => anyhow::bail!("unexpected scorer outcome: {other:?}"),
+            };
+            assert_eq!(binding, scope.selection);
         }
         assert_eq!(
             current_envelope_copy(&cli_full, false)?,
@@ -12955,6 +12930,7 @@ mod surface_closure {
         fixture.assert_sources_unchanged()
     }
 
+    #[cfg(not(feature = "local-inference"))]
     #[tokio::test]
     async fn workbench_search_scoring_fallback_keeps_the_browser_project_scope() -> Result<()> {
         use airk_core::{
@@ -12962,7 +12938,7 @@ mod surface_closure {
             workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
         };
 
-        let fixture = Fixture::without_gte_payload(true, true)?;
+        let fixture = Fixture::with_agent_code(true, true)?;
         seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
         let _service = fixture.start().await?;
         let project = fixture.projects[2];
@@ -13002,7 +12978,7 @@ mod surface_closure {
         };
         let (fallback, scoring) = read().await?;
         let Some(SearchScoring::Ordinary {
-            reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
+            reason: ReadRefusal::Unsupported,
             scope,
         }) = scoring
         else {
@@ -13059,7 +13035,7 @@ mod surface_closure {
             }
         }
         if let Some(difference) = first_difference(&earlier, &later, "") {
-            anyhow::bail!("model-absent browser Search: {difference}");
+            anyhow::bail!("browser Search without local inference: {difference}");
         }
         fixture.assert_sources_unchanged()
     }

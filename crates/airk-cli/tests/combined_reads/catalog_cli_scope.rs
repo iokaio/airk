@@ -177,7 +177,7 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
     if let Some(root) = std::env::var_os(CHILD_INSTALL) {
         return observe(Path::new(&root));
     }
-    let fixture = Fixture::prepare_topology_with_gte(
+    let fixture = Fixture::prepare_topology(
         RuntimeTopology {
             dedicated_is_indexed: true,
             count: 3,
@@ -188,7 +188,6 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
             agent_code: true,
         },
         None,
-        GtePayload::Absent,
     )?;
     let _service = fixture.start().await?;
     for setting in [
@@ -676,7 +675,7 @@ async fn catalog_cli_ambiguity_keeps_all_covering_index_names_and_ids() -> Resul
 
 #[tokio::test]
 async fn catalog_cli_preserves_explicit_legacy_registration() -> Result<()> {
-    let fixture = Fixture::without_gte_payload(true, false)?;
+    let fixture = Fixture::with_agent_code(true, false)?;
     let _service = fixture.start().await?;
     let registration = &fixture.registrations[2];
     let read = [

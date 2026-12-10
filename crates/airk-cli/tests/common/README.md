@@ -24,24 +24,11 @@ local `airk` companion. `I4Fixture::prepare` copies the images and writes
 the canonical I4 record and pointer in a fresh owner-only layout. The program
 tree contains `runtime/airksvc.exe` and `runtime/airk.exe`. Its Portable
 record and disposable signing marker go through the Windows debug I4
-fixture admission. For a capture that
-exercises scoring, set `AIRK_TEST_I4_GTE_PAYLOAD` to the absolute path of a
-private verified cache. The fixture copies the six catalog files and verifies
-their lengths and SHA-256 fingerprints under
-`program/models/workbench-scoring/gte-reranker-modernbert-base/`.
-The three fallback cases select `GtePayload::Absent` before staging, so the
-fixture's program tree has no GTE payload even when the lane supplies one.
-A service with a staged model loads it once at start and holds the single
-scoring lane meanwhile, so a read during that load is unscored with the
-reason `busy` and the same read a moment later is scored. Every fixture
-start (`I4Fixture::start`, the combined-reads fixture and the owned
-service) therefore calls `scorer_settled`, which polls scoring status under
-a 30 s deadline until the model is resident, both scoring uses are off, or
-the model was refused as missing or altered. It returns at once when no
-model is staged and in a build without `local-inference`, whose service
-never loads one. A test that changes scoring
-settings or resource limits afterward restarts the warm-up and must wait
-again before it compares scored output.
+fixture admission. A local-inference build includes both models in the service executable.
+The fixture waits for the embedded scorer's startup attempt before comparing native views.
+A build without local inference exercises ordinary retrieval and the unsupported-scoring response.
+After changing scoring settings or resource limits, wait for the new warm-up before comparing scored output.
+
 A test can prepare its catalog or cache there before calling `start`. Use the returned
 service's instance-bound `request` method for I1 operations. For CLI
 comparisons, use the fixture's explicit control directory and the applicable

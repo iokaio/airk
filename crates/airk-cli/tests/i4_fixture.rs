@@ -39,41 +39,24 @@ fn lifecycle_children_refuse_without_the_private_runtime_root() -> anyhow::Resul
     Ok(())
 }
 
-/// The fixture-start wait for the scorer has nothing to wait for when no
-/// model is staged, or when the service was built without local inference
-/// and so never loads the staged one. Neither case may contact a service or
-/// spend the wait's deadline; the control directory here has no service.
+/// A feature-minimal build never starts an inference warm-up.
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 #[test]
-fn scorer_wait_returns_at_once_when_no_warm_up_can_run() -> anyhow::Result<()> {
-    use airk_core::workbench_scoring::GTE_INSTALL_DIR;
+fn scorer_wait_observes_the_service_only_for_inference_builds() -> anyhow::Result<()> {
     use std::time::Duration;
 
     let owner = tempfile::tempdir()?;
     let control = owner.path().join("no-service");
-    let bare = owner.path().join("bare");
-    std::fs::create_dir_all(bare.join("program"))?;
-    let staged = owner.path().join("staged");
-    std::fs::create_dir_all(staged.join("program").join(GTE_INSTALL_DIR))?;
-    let settle = |root: std::path::PathBuf, bound: Duration| {
-        let control = control.clone();
-        common::block_on(async move {
-            Ok(
-                tokio::time::timeout(bound, common::i4_fixture::scorer_settled(&control, &root))
-                    .await,
-            )
-        })
-    };
-    let prompt = Duration::from_secs(5);
-    assert!(matches!(settle(bare, prompt)?, Ok(Ok(()))));
+    let outcome = common::block_on(async {
+        Ok(
+            tokio::time::timeout(Duration::from_millis(300), common::scorer_settled(&control))
+                .await,
+        )
+    })?;
     if cfg!(feature = "local-inference") {
-        // With inference compiled the staged model is awaited, so the wait
-        // is still polling the absent service when this short bound ends.
-        let outcome = settle(staged, Duration::from_millis(300))?;
-        assert!(outcome.is_err(), "{outcome:?}");
+        assert!(outcome.is_err());
     } else {
-        let outcome = settle(staged, prompt)?;
-        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+        assert!(matches!(outcome, Ok(Ok(()))));
     }
     Ok(())
 }
@@ -257,7 +240,7 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{ContextCandidate, ContextScoring, Request},
     };
-    use anyhow::{Context, ensure};
+    use anyhow::ensure;
     use std::{
         path::{Path, PathBuf},
         time::{Duration, Instant},
@@ -324,11 +307,6 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
 
     let parent = std::env::temp_dir().canonicalize()?;
     let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
-    if std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").is_none_or(|value| value.is_empty()) {
-        let cache = std::env::var_os("AIRK_TEST_GTE_PAYLOAD")
-            .context("set AIRK_TEST_GTE_PAYLOAD to the verified model directory")?;
-        fixture.stage_gte_model(Path::new(&cache))?;
-    }
     let service = fixture.start()?;
     let outcome = (|| {
         // Wait for the startup warm-up, so the request below is a warm one.
@@ -442,19 +420,11 @@ fn scoring_through_private_installation() -> anyhow::Result<()> {
             Availability, ContextCandidate, ContextScoring, Request, Verification,
         },
     };
-    use anyhow::{Context, ensure};
-    use std::{
-        path::Path,
-        time::{Duration, Instant},
-    };
+    use anyhow::ensure;
+    use std::time::{Duration, Instant};
 
     let parent = std::env::temp_dir().canonicalize()?;
     let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
-    if std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").is_none_or(|value| value.is_empty()) {
-        let cache = std::env::var_os("AIRK_TEST_GTE_PAYLOAD")
-            .context("set AIRK_TEST_GTE_PAYLOAD to the verified model directory")?;
-        fixture.stage_gte_model(Path::new(&cache))?;
-    }
     let owned = fixture.root.parent().unwrap().to_path_buf();
     assert_eq!(
         fixture.airk,

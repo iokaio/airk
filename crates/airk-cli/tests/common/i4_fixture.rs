@@ -9,7 +9,6 @@ use airk_core::{
         canonical,
     },
     service::{ControlMethod, ControlResponse},
-    workbench_scoring::{GTE_INSTALL_DIR, GteCatalog},
 };
 use airk_ipc::{endpoint, private_record};
 use airk_process::{
@@ -20,9 +19,8 @@ use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    ffi::OsStr,
     fs,
-    io::{Read, Seek},
+    io::Read,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -33,56 +31,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 const MAX_FIXTURE_IMAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-
-/// Wait until the startup warm-up of the scorer has settled.
-///
-/// A service whose installation holds the gte model loads it once at start
-/// and keeps the single scoring lane meanwhile. A read that arrives during
-/// that load is answered in ordinary order with the reason `busy`, and the
-/// same read a moment later is scored. Tests that compare one read across
-/// surfaces need the settled state, so every fixture start waits for it here.
-/// The wait ends when scoring status names the resident model, when both
-/// scoring uses are off, or when the model was refused as missing or
-/// altered. It returns at once for an installation without a staged model,
-/// and for a build without `local-inference`, whose service never loads one.
-pub(crate) async fn scorer_settled(control: &Path, root: &Path) -> Result<()> {
-    use airk_core::workbench_scoring::{Request, Verification};
-
-    if !cfg!(feature = "local-inference")
-        || !root.join("program").join(GTE_INSTALL_DIR).try_exists()?
-    {
-        return Ok(());
-    }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let reply = airk_cli::service_runtime::request(
-            control,
-            ControlMethod::WorkbenchScoring {
-                request: Request::Status,
-            },
-        )
-        .await;
-        if let Ok(ControlResponse::WorkbenchScoring { scoring }) = &reply
-            && (scoring.availability.is_some()
-                || !(scoring.search_enabled || scoring.screen_context_enabled)
-                || matches!(
-                    scoring.verification,
-                    Verification::Missing | Verification::IntegrityFailed
-                ))
-        {
-            return Ok(());
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "the staged scorer did not settle after service start: {}",
-            match &reply {
-                Ok(reply) => serde_json::to_string(reply)?,
-                Err(error) => format!("{error:#}"),
-            }
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-}
 
 pub(crate) fn isolated_client(requested: Option<std::ffi::OsString>) -> Result<PathBuf> {
     let client = PathBuf::from(
@@ -115,19 +63,13 @@ impl I4Fixture {
     /// `airk` is an explicit local companion, copied without executing it.
     /// Prepare the owned state before start when a test needs a seeded catalog.
     pub fn prepare(parent: &Path, airkctl: &Path) -> Result<Self> {
-        Self::prepare_with_service(
-            parent,
-            Path::new(env!("CARGO_BIN_EXE_airksvc")),
-            airkctl,
-            super::GtePayload::FromEnvironment,
-        )
+        Self::prepare_with_service(parent, Path::new(env!("CARGO_BIN_EXE_airksvc")), airkctl)
     }
 
     pub(crate) fn prepare_with_service(
         parent: &Path,
         service: &Path,
         airkctl: &Path,
-        gte_payload: super::GtePayload,
     ) -> Result<Self> {
         let _parent = OpenedDirectory::open(parent)?;
         let owner = tempfile::tempdir_in(parent)?;
@@ -276,66 +218,7 @@ impl I4Fixture {
             image_hash,
             git_owner: None,
         };
-        match gte_payload {
-            super::GtePayload::FromEnvironment => {
-                if let Some(source) =
-                    std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").filter(|value| !value.is_empty())
-                {
-                    fixture.stage_gte_model(Path::new(&source))?;
-                }
-            }
-            super::GtePayload::Absent => ensure!(
-                !program.join(GTE_INSTALL_DIR).try_exists()?,
-                "model-absent I4 fixture contains a GTE payload"
-            ),
-        }
         Ok(fixture)
-    }
-
-    pub(crate) fn stage_gte_model(&self, source: &Path) -> Result<()> {
-        const CATALOG: &[u8] =
-            include_bytes!("../../../../scripts/workbench-scoring/gte-catalog.json");
-
-        ensure!(
-            source.is_absolute(),
-            "I4 gte payload must use an absolute path"
-        );
-        let input_root = OpenedDirectory::open(source)?;
-        let catalog = GteCatalog::decode(CATALOG)?;
-        let mut model = self.root.join("program");
-        for component in Path::new(GTE_INSTALL_DIR).components() {
-            model.push(component.as_os_str());
-            endpoint::create_root(&model)?;
-        }
-        let output_root = OpenedDirectory::open(&model)?;
-        for row in catalog.files {
-            let name = OsStr::new(&row.path);
-            let input = input_root.open_regular_file(name)?;
-            endpoint::require_owner_private(&source.join(name))?;
-            ensure!(
-                input.metadata()?.len() == row.bytes,
-                "I4 gte input length differs for {}",
-                row.path
-            );
-            let mut output = output_root.create_file(name)?;
-            endpoint::require_owner_private(&model.join(name))?;
-            let copied = std::io::copy(&mut input.take(row.bytes + 1), &mut output)?;
-            ensure!(
-                copied == row.bytes,
-                "I4 gte copy length differs for {}",
-                row.path
-            );
-            output.rewind()?;
-            let mut digest = Sha256::new();
-            std::io::copy(&mut output, &mut digest)?;
-            let actual = Sha256Digest::from_bytes(digest.finalize().into());
-            ensure!(
-                actual == row.sha256,
-                "I4 gte digest differs for {}",
-                row.path
-            );
-        }
-        Ok(())
     }
 
     pub(super) fn set_reviewed_owner(&mut self, owner: &Path) {
@@ -545,8 +428,7 @@ impl I4Service {
             }
         })?;
         self.instance = Some(instance);
-        let root = self.installation().root.clone();
-        super::block_on(scorer_settled(&control, &root))
+        super::block_on(super::scorer_settled(&control))
     }
 
     pub fn request(&self, method: ControlMethod) -> Result<ControlResponse> {

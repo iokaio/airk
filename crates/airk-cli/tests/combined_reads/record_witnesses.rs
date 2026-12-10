@@ -450,7 +450,7 @@ impl Reads<'_> {
 
 #[tokio::test]
 async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports() -> Result<()> {
-    let fixture = Fixture::without_gte_payload(true, false)?;
+    let fixture = Fixture::with_agent_code(true, false)?;
     let project = fixture.projects[0];
     let indexes = [fixture.indexes[0], fixture.indexes[1]];
     // Both members have whole-root admission. An ordinary trail event is

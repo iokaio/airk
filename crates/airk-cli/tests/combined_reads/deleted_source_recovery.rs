@@ -1664,7 +1664,7 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
     use airk_core::catalog_setup::IndexSetupSelection;
     use airk_core::service::RequestKey;
 
-    let f = Fixture::without_gte_payload(true, false)?;
+    let f = Fixture::with_agent_code(true, false)?;
     let project = QueryProjectId::from_identity(Incarnation::from_bytes([201; 16]));
     let caller = Incarnation::from_bytes([202; 16]);
     let namespace = ServiceRegistry::open_saved(&f.control)?.incarnation()?;

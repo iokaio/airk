@@ -4,11 +4,6 @@
 //! canonical catalog setup. Neither qualifies release signatures or predecessors.
 #![allow(dead_code)]
 
-pub(crate) enum GtePayload {
-    FromEnvironment,
-    Absent,
-}
-
 pub mod ctl;
 pub mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -173,6 +168,44 @@ pub struct Service {
     owner: tempfile::TempDir,
     pub control: PathBuf,
     pub project: ProjectRegistration,
+}
+
+/// Compare native views only after the embedded scorer's startup attempt settles.
+pub(crate) async fn scorer_settled(control: &Path) -> anyhow::Result<()> {
+    use airk_core::workbench_scoring::{Request, Verification};
+
+    if !cfg!(feature = "local-inference") {
+        return Ok(());
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let reply = airk_cli::service_runtime::request(
+            control,
+            Method::WorkbenchScoring {
+                request: Request::Status,
+            },
+        )
+        .await;
+        if let Ok(Response::WorkbenchScoring { scoring }) = &reply
+            && (scoring.availability.is_some()
+                || !(scoring.search_enabled || scoring.screen_context_enabled)
+                || matches!(
+                    scoring.verification,
+                    Verification::Missing | Verification::IntegrityFailed
+                ))
+        {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "the embedded scorer did not settle after service start: {}",
+            match &reply {
+                Ok(reply) => serde_json::to_string(reply)?,
+                Err(error) => format!("{error:#}"),
+            }
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
 
 /// Run `future` on its own current-thread runtime on its own thread, so a
@@ -750,9 +783,8 @@ impl Service {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
-        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         runtime
-            .block_on(i4_fixture::scorer_settled(&service.control, &fixture_root))
+            .block_on(scorer_settled(&service.control))
             .unwrap_or_else(|error| panic!("owned service fixture refused: {error:#}"));
         diagnostic("registration request started");
         let registered = service.request(Method::Register {
