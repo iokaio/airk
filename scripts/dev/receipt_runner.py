@@ -207,10 +207,6 @@ def is_test_command(command):
                 continue
             if word == "-m":
                 return args[:1] == ["unittest"] and not any(flag in args[1:] for flag in ("--help", "-h"))
-            # Only the maintained environment wrapper transparently forwards argv.
-            path = Path(word) if Path(word).is_absolute() else ROOT / word
-            if path.resolve() == (ROOT / "scripts/static-runtime-environment.py").resolve() and "--" in args:
-                return is_test_command(args[args.index("--") + 1:])
             return False
         return False
     if program == "node":
@@ -243,7 +239,6 @@ def cargo_timing_command(command, root=None):
     """Only Cargo or reviewed build entrypoints can own a fresh shared timing file.
 
     Inline programs and arbitrary scripts are not evidence of a Cargo producer.
-    The maintained static-environment wrapper forwards one explicit argv after --.
     """
     root = ROOT if root is None else Path(root)
     if not command:
@@ -278,8 +273,6 @@ def cargo_timing_command(command, root=None):
         script = path.relative_to(root.resolve()).as_posix()
     except ValueError:
         return False
-    if script == "scripts/static-runtime-environment.py":
-        return "--" in arguments and cargo_timing_command(arguments[arguments.index("--") + 1:], root)
     if script in ("scripts/build-service-runtime.py", "scripts/build-service-container.py"):
         return True
     if script == "scripts/dev-check.py":
@@ -328,8 +321,6 @@ def parse(argv):
     parser.add_argument("--target-dir", type=Path,
                         help="Cargo target directory (default: CARGO_TARGET_DIR or ./target)")
     parser.add_argument("--node", type=Path, help="Node executable to put first on PATH")
-    parser.add_argument("--static-environment", type=Path,
-                        help="static ORT environment supplement applied to the command")
     parser.add_argument("--runtime", type=Path, help="sealed runtime directory under test")
     parser.add_argument("--runtime-target", default="x86_64-pc-windows-msvc")
     parser.add_argument("--fixture-base", type=Path,
@@ -372,9 +363,6 @@ def environment(args, out):
     # A same-user checkout needs no synthetic safe.directory exception.
     for key in ("AIRK_TEST_BINARY", "AIRK_NATIVE_TEST_BINARY", "AIRK_TEST_F09_QUALIFICATION"):
         env.pop(key, None)
-    if args.static_environment:
-        static = load_module("static_owner", ROOT / "scripts/static-runtime-environment.py")
-        env.update(static.load_environment_file(args.static_environment.resolve(strict=True)))
     private = (args.fixture_base or out / "native-fixtures").resolve()
     private.mkdir(parents=True, exist_ok=True)
     env.update(TEMP=str(private), TMP=str(private), TMPDIR=str(private),

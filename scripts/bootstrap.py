@@ -122,36 +122,14 @@ def prerequisites(selected, locate=shutil.which, probe=None):
     return commands
 
 
-def static_environment_owner():
-    specification = importlib.util.spec_from_file_location("airk_bootstrap_static_environment", ROOT / "scripts/static-runtime-environment.py")
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
-    return module
-
-
-def static_inputs(directory, download):
-    static = static_environment_owner()
-    owner = static.provisioner_owner()
-    target = owner.host_target()
-    location = os.environ.get("ORT_LIB_LOCATION")
-    if location:
-        destination = static.destination_from_location(location, owner)
-    else:
-        destination = ROOT / "target/static-onnx-runtime" / target
-    mode = ["--download", "--download-tools", "--build", "--parallel", "2"] if download else ["--verify"]
-    return [sys.executable, "scripts/provision-static-onnx-runtime.py", "--destination", str(destination),
-            "--target", target, "--environment-file", str(directory / "static-runtime-environment.json"), *mode]
-
-
 def steps(args, commands, directory):
     python = [sys.executable]
     cargo, npm = commands["cargo"], commands["npm"]
     model = Path(os.environ.get("AIRK_BUNDLED_MODEL_DIR", ROOT / "target/local-vector-model"))
-    downloads = ["--download"] if args.download else []
+    inputs = ["--source-directory", str(args.source_directory.resolve(strict=True))] if args.source_directory else []
     result = [("dependency-policy", python + ["scripts/dependency-audit.py", "--require-fresh" if args.download else "--offline",
                                                "--output", str(directory / "dependency-policy.json")]),
-              ("model-inputs", python + ["scripts/provision-local-model.py", "--destination", str(model), *downloads]),
-              ("runtime-inputs", static_inputs(directory, args.download)),
+              ("model-inputs", python + ["-I", "-B", "scripts/provision-local-model.py", "--destination", str(model), *inputs]),
               ("npm-inputs", npm + ["ci", "--ignore-scripts", "--no-audit", "--no-fund",
                                       "--prefix", "packages/vscode", *([] if args.download else ["--offline"])]),
               ("runtime-build", python + ["scripts/build-service-runtime.py", "--destination", str(directory / "runtime"), "--profile", "debug"])]
@@ -237,6 +215,7 @@ def main(argv=None):
     parser.add_argument("--no-tests", action="store_true", help="Verify/provision inputs and build only")
     parser.add_argument("--fast", action="store_true", help="Skip Clippy; not complete phase acceptance")
     parser.add_argument("--download", action="store_true", help="Permit explicit pinned development-input downloads; default is offline")
+    parser.add_argument("--source-directory", type=Path, help="Convert pinned publisher files from minilm/ and gte/")
     args = parser.parse_args(argv)
     started = time.monotonic()
     selected = pins()
@@ -247,6 +226,7 @@ def main(argv=None):
     directory = ROOT / "artifacts/bootstrap" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8])
     directory.mkdir(parents=True, exist_ok=False)
     environment = dict(os.environ, PYTHONUTF8="1", RUSTUP_TOOLCHAIN=selected["rust"])
+    environment.setdefault("AIRK_BUNDLED_MODEL_DIR", str(ROOT / "target/local-vector-model"))
     environment["PATH"] = str(Path(commands["rustup"][0]).parent) + os.pathsep + environment.get("PATH", "")
     if not args.download:
         environment["CARGO_NET_OFFLINE"] = "true"
@@ -271,15 +251,6 @@ def main(argv=None):
                     return 2
             if result["exit_code"]:
                 return result["exit_code"]
-            if name == "runtime-inputs":
-                handoff = directory / "static-runtime-environment.json"
-                try:
-                    verified = static_environment_owner().load_environment_file(handoff)
-                except (OSError, ValueError) as error:
-                    receipt["static_runtime"] = {"status": "refused", "environment_file": str(handoff), "error": str(error)}
-                    return 2
-                environment.update(verified)
-                receipt["static_runtime"] = {"status": "verified", "environment_file": str(handoff), "environment": verified}
         receipt["complete"] = True
         return 0
     finally:

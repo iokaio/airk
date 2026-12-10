@@ -79,8 +79,7 @@ class SelectedTests(unittest.TestCase):
 
     def test_env_prefix_and_maintained_wrapper_preserve_command_semantics(self):
         prefix = ["/usr/bin/env", "-i", "--unset", "OLD", "--chdir=/source", "LABEL=unittest", "--"]
-        wrapper = ["python3.13", "-B", "scripts/static-runtime-environment.py", "--environment-file", "static.json", "--"]
-        for before in (prefix, wrapper, prefix + wrapper):
+        for before in ([], prefix):
             self.assertTrue(RUNNER.is_test_command([*before, "cargo", "test", "--test", "admin_plane"]))
             self.assertFalse(RUNNER.is_test_command([*before, "cargo", "clippy", "--test", "admin_plane"]))
         self.assertFalse(RUNNER.is_test_command(["env", "-S", "cargo test"]))
@@ -453,8 +452,6 @@ class CargoTimingAttribution(unittest.TestCase):
             [sys.executable, "scripts/build-local-service-installer.py", "--force-build"],
             ["pwsh", "-NoProfile", "-File", "scripts/build-local-service-installer.ps1", "-ForceBuild"],
             ["pwsh", "-NoProfile", "-File", "scripts/build-local-installers.ps1", "-ForceBuild"],
-            [sys.executable, "scripts/static-runtime-environment.py", "--environment-file", "verified.json", "--",
-                sys.executable, "scripts/build-service-runtime.py", "--destination", "artifacts/runtime"],
         ]
         for command in commands:
             with self.subTest(command=command):
@@ -472,8 +469,6 @@ class CargoTimingAttribution(unittest.TestCase):
             [sys.executable, "scripts/dev-check.py", "-p", "airkctl", "--dry-run"],
             [sys.executable, "scripts/build-local-service-installer.py", "--runtime-dir", "tested", "--admin-inventory", "checked.json"],
             ["pwsh", "-File", "scripts/build-local-service-installer.ps1", "-RuntimeDir", "tested", "-AdminInventory", "checked.json"],
-            [sys.executable, "scripts/static-runtime-environment.py", "--environment-file", "verified.json"],
-            [sys.executable, "scripts/static-runtime-environment.py", "--environment-file", "verified.json", "--", sys.executable, "-c", "pass"],
         ]
         for command in commands:
             with self.subTest(command=command):
