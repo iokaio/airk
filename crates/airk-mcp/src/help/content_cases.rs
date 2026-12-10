@@ -182,6 +182,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "off --screen-context",
                 "unscored selection",
                 "CPU scoring readiness",
+                "Indexing runs on the CPU on every platform",
                 "Scoring runs the built-in INT8 model on the CPU on every platform",
                 "Apache-2.0",
                 "ordinary order",

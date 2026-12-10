@@ -773,12 +773,11 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 );
             }
             if args["topic"] == "commands" && args["max_bytes"] == 4096 {
-                // The 168 public parser paths include citation snapshot and
-                // scope resolve. The introduction and blank line make 170.
-                assert_bounded_help_page(&body, 1, 170, 170, None)?;
+                // The 158 catalog entries plus the introduction and blank line.
+                assert_bounded_help_page(&body, 1, 160, 160, None)?;
             } else if args["command"] == "airk" {
                 // The retained root parser guide still needs two pages at 4 KiB.
-                assert_bounded_help_page(&body, 1, 43, 90, Some(44))?;
+                assert_bounded_help_page(&body, 1, 43, 89, Some(44))?;
                 let last = compare(
                     &service,
                     &host,
@@ -790,7 +789,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 )
                 .await?;
                 request_id += 1;
-                assert_bounded_help_page(&last, 44, 90, 90, None)?;
+                assert_bounded_help_page(&last, 44, 89, 89, None)?;
                 let guide = format!(
                     "{}\n{}",
                     body["content"].as_str().context("first root Help page")?,
@@ -798,7 +797,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 );
                 assert_eq!(
                     format!("{:x}", Sha256::digest(guide.as_bytes())),
-                    "8d3830b984bfde73a73045bf206f0758f6aeac8d38fa21e850f5de44aacdc3a2"
+                    "74a3736ad1c16aea4bb39479441231c30fced75ee279696de2f2733677ab991a"
                 );
             }
         }
