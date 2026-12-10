@@ -12,6 +12,24 @@ spec.loader.exec_module(plan)
 
 
 class PlanTests(unittest.TestCase):
+    def test_hosted_msvc_opt_out_and_probe_precede_native_builds(self):
+        workflows = Path(__file__).parents[2] / ".github/workflows"
+        hosted_windows = "if: runner.os == 'Windows' && runner.environment == 'github-hosted'"
+        for name in ("ci.yml", "qualification.yml"):
+            with self.subTest(workflow=name):
+                text = (workflows / name).read_text(encoding="utf-8")
+                policy, remainder = text.split("      - name: Opt out of Visual Studio optional diagnostics\n", 1)[1].split(
+                    "\n      - ", 1)
+                self.assertIn(hosted_windows, policy)
+                self.assertIn(r"reg.exe add 'HKLM\SOFTWARE\Policies\Microsoft\VisualStudio\SQM' /v OptIn /t REG_DWORD /d 0", policy)
+                before, after = remainder.split("      - name: Probe pinned MSVC compile and link process settlement\n", 1)
+                self.assertIn("python scripts/build-admin-assets.py", before)
+                probe, build = after.split("\n      - ", 1)
+                self.assertIn(hosted_windows, probe)
+                self.assertIn("python scripts/dev/check-msvc-processes.py", probe)
+                self.assertNotIn("python scripts/provision-static-onnx-runtime.py", before)
+                self.assertIn("python scripts/provision-static-onnx-runtime.py", build)
+
     def test_static_build_failure_retains_only_the_compiler_and_toolchain_logs(self):
         workflows = Path(__file__).parents[2] / ".github/workflows"
         root = "target/static-onnx-runtime/${{ matrix.target }}/"

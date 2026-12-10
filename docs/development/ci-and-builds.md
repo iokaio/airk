@@ -99,6 +99,15 @@ Before starting configure or build, the Windows launcher verifies that the first
 fails in CI or extended qualification, a separate artifact retains the Ninja
 and ORT configure, build and Windows toolchain logs for the failing target.
 
+Before any native compilation in the Windows build jobs, GitHub-hosted CI and
+extended qualification set the machine policy
+`HKLM\SOFTWARE\Policies\Microsoft\VisualStudio\SQM` with `OptIn` set to `DWORD 0`.
+This is the documented opt-out for optional Visual Studio diagnostics. The
+pinned compiler and linker then compile and link a Release fixture in owned
+jobs. The probe checks for surviving VCTIP and PDB server processes and reports
+`AIRK_MSVC_LINGERING_PROCESS` on failure. Apply the same policy manually when
+preparing a local Windows build host. [Microsoft VSCEIP registry settings](https://learn.microsoft.com/en-us/visualstudio/ide/visual-studio-experience-improvement-program#registry-settings) · [Local Windows builds](windows-local-build.md#visual-studio-telemetry-policy)
+
 Windows pinned Ninja and static ORT configure commands explicitly disable MSVC
 debug information for these Release-only builds with
 `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=` and policies CMP0141/CMP0137 set to NEW.

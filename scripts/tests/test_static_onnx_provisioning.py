@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -416,6 +417,46 @@ class StaticOrtPolicyTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(MODULE.WindowsToolchainMismatch, "unpinned cl.exe"):
                             MODULE.require_build_stage(result, log, stage)
+
+    def test_msvc_probe_refuses_active_or_forced_helpers_after_a_zero_exit(self):
+        probe = runpy.run_path(str(Path(__file__).parents[1] / "dev/check-msvc-processes.py"))
+        require = probe["require_no_helpers"]
+        log = Path("compile.log")
+        settled = {"exit_code": 0, "owned_descendants_settled": True, "owned_job_forced_termination": False,
+                   "owned_job_observed_member_images": [{"image": r"C:\VS\VCTIP.EXE"}, {"image": None}]}
+        require("compile", settled, set(), log)
+        with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"compile: .*vctip\.exe"):
+            require("compile", {**settled, "owned_job_forced_termination": True}, set(), log)
+        with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"link: mspdbsrv\.exe"):
+            require("link", settled, {"mspdbsrv.exe"}, log)
+
+    def test_msvc_probe_checks_for_telemetry_after_the_pinned_link(self):
+        probe = runpy.run_path(str(Path(__file__).parents[1] / "dev/check-msvc-processes.py"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            compiler_bin = root / "pinned"
+            compiler_bin.mkdir()
+            (compiler_bin / "link.exe").touch()
+            run_probe = probe["probe"]
+            settled = {"exit_code": 0, "owned_descendants_settled": True}
+            core = {
+                "WINDOWS_MSVC_TOOLSET": "14.44.35207", "WINDOWS_SDK_VERSION": "10.0.26100.0",
+                "WINDOWS_VCVARS": Path("VC/Auxiliary/Build/vcvars64.bat"),
+                "windows_msvc": unittest.mock.Mock(return_value=(root, compiler_bin)),
+                "plain": Path, "windows_command": unittest.mock.Mock(),
+                "run_owned": unittest.mock.Mock(return_value=settled), "require_build_stage": unittest.mock.Mock(),
+            }
+            with patch.object(runpy, "run_path", return_value=core), patch.dict(run_probe.__globals__, {
+                "running_helpers": unittest.mock.Mock(side_effect=[set(), {"vctip.exe"}]),
+            }), patch("builtins.print"):
+                with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"link: vctip\.exe"):
+                    run_probe(root / "probe")
+            core["windows_msvc"].assert_called_once_with(None, "14.44.35207", "nmake.exe")
+            build_commands = [call.args[0] for call in core["windows_command"].call_args_list]
+            self.assertEqual([Path(command[0]).name for command in build_commands], ["cl.exe", "link.exe"])
+            self.assertIn("/c", build_commands[0])
+            self.assertIn("/DEBUG:NONE", build_commands[1])
+            core["require_build_stage"].assert_called_once_with(settled, root / "probe/logs/compile.log", "MSVC probe compile")
 
     def test_stage_error_reports_owned_descendants_after_a_zero_exit(self):
         with tempfile.TemporaryDirectory() as directory:

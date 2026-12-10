@@ -41,6 +41,19 @@ From the repository root in PowerShell 7, an existing verified input cache can b
 pwsh -NoProfile -File scripts/build-windows.ps1
 ```
 
+### Visual Studio telemetry policy
+
+Before a cold Windows build of pinned Ninja or static ONNX Runtime, set the
+Visual Studio policy `HKLM\SOFTWARE\Policies\Microsoft\VisualStudio\SQM`
+with `OptIn` set to `DWORD 0`. This is a machine-wide setting for optional
+diagnostics. On a managed workstation, ask the administrator to apply it.
+Local AIRK build scripts leave the registry policy to the developer. [Microsoft VSCEIP registry settings](https://learn.microsoft.com/en-us/visualstudio/ide/visual-studio-experience-improvement-program#registry-settings)
+
+The static build requires all owned toolchain children to exit naturally. A
+successful compiler or linker exit still fails the build if VCTIP or another
+child lingers. The hosted compile-and-link probe checks this separately from
+applying the diagnostics policy. [Windows CI build checks](ci-and-builds.md)
+
 For initial provisioning, explicitly allow downloads and the pinned static native build:
 
 ```powershell

@@ -37,6 +37,12 @@ Repository checks run [the Linux peer custody lint](dev/check-native-peer-custod
 It checks the Workbench attestation sources for Linux start ticks or direct
 numeric process lookups outside the native peer owner.
 
+On Windows, the [pinned MSVC process probe](dev/check-msvc-processes.py)
+accepts an unused directory through `--destination`. It compiles and links a
+trivial Release program and retains the commands and logs there. It reports
+when VCTIP or the PDB server survives the check. GitHub-hosted Windows builds
+apply the [Visual Studio diagnostics policy](../docs/development/windows-local-build.md#visual-studio-telemetry-policy) before running it.
+
 The Python suite under `scripts/tests/` runs with
 `python -m unittest discover -s scripts/tests -v`. The downloads-page and
 release-planner tests share `release_listing_fixture.py`. Its synthetic
