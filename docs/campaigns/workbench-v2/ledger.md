@@ -12023,3 +12023,31 @@ Windows verified the effective account, default owner and Explorer SID as
 `TYAI\tdotn`, `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools
 were unavailable. Local receipts and the retained diagnostic diff record
 the commands, inputs, Cargo timings, test results and final disk observations.
+
+### Hosted Windows owner and container startup corrections
+
+The branch `fix/ci-elevated-owner` corrects two failures from run
+48669433918 at `6d7714e02`. Windows reached the Git-home fixture with
+an Administrators-owned parent. The shared IPC guard accepts that owner
+only when the process token is elevated and has the same default owner.
+Exact user binding and the other access checks remain in force. The
+container entrypoint launched `airksvc`, while the host compared it with
+the split `airk` client. The host now checks the running image against
+the digest-pinned manifest's service entry. The smoke harness prints the
+owned container's exit code and redacted log tail before cleanup.
+[Hosted run](https://github.com/iokaio/airk/actions/runs/48669433918)
+
+Under `TYAI\tdotn` with the human default owner, Windows passed 470 CLI
+and 47 IPC cases, with 21 filtered and none failed. That run took 61.896
+seconds. The focused runtime and installer run passed 13 cases, with
+464 filtered and none failed, in 138.936 seconds. The Python harness
+passed all 11 tests. Both scoped Clippy runs passed, as did formatting,
+repository, boundary and whitespace checks. The Windows build used six
+jobs, incremental compilation and the owned warm target.
+
+Docker Desktop was reachable through the verified Windows CLI. The
+exact recipe uses Linux UIDs 0 and 10001, so the prescribed execution
+identity prevented the local build and smoke. The startup root cause
+was established from the hosted failure and the split entrypoint and
+manifest paths. The Windows regression exercises the split and prior
+single-image layout. Live container verification remains open.
