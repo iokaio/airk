@@ -888,6 +888,11 @@ record takes both executable paths relative to the archive root, starting
 with `runtime/`. A former flat portable record is refused with
 `install_file_malformed` before resolving its executable paths.
 
+**10 December 2026 amendment.** Portable setup keeps the extracted archive as
+its program root. On Windows, Linux and macOS the service executable inside
+`runtime/` holds the archive’s only copies of the MiniLM and gte weights. The
+portable inventory covers the executable and the publisher notices. [Portable package contract](../../../../installers/CONTRACT.md#portable-packages)
+
 Portable and Windows installer-managed uninstall with `--yes` keep local
 data, settings, cache and logs. `--purge-indexes` explicitly requests removal
 of those locations. Both scopes use the same signed operation and ownership

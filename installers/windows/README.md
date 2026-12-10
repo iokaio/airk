@@ -80,4 +80,4 @@ contract tests. These do not execute the Pascal script or change a registry.
 Actual Inno compilation, registry/type/Unicode round-trips, signed setup/uninstall and hosted signing/publication remain
 separate qualification gates. Standalone installers initially use the stable
 channel; preview native archives remain separate downloads.
-1.9 packages the CPU runtime and the built-in INT8 gte catalog ([decision 86](../../docs/campaigns/workbench-v2/decisions.md)).
+Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The Windows installer includes the signed service executable. [Embedded CPU models](../../docs/product/indexing/embedded-models.md)

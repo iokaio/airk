@@ -12,7 +12,7 @@ Run the gate against the coordinator's candidate and predecessor in a disposable
 | --- | --- | --- |
 | 1. Install | 1.1–1.7, 9.1–9.4, 15.1–15.10 | Signed installer and correct portable ZIP digest, native setup receipt, installed pair and version, verified service, and a successful indexed read on both installation paths. |
 | <a id="10-in-place-upgrade"></a>2. Upgrade | 10.1–10.3, **NEW** 10.4 WAL and 10.5 program census | A pre-WAL registry and searchable index before upgrade. The service converts the registry once. The database and both live sidecars have the human SID. Reopening preserves WAL, install identity, catalog, publication and ordered results. Compare every program file with its independent package inventory, and reject extra files or empty directories. |
-| 3. CPU inference | 1.6, 4.6, **NEW** 1.8–1.10 | Enumerate exactly `CPUExecutionProvider` from the installed runtime. Capture loaded modules from the verified live service while serving an inference workload. Run the packaged gte panel against the independent INT8 logit and expected order. Run the packaged MiniLM smoke check for 384 finite, repeatable dimensions. |
+| 3. CPU inference | 1.6, 4.6, **NEW** 1.8–1.10 | Capture loaded modules from the verified service process. Check the installed service’s smoke receipt for `candle-cpu`, 384-dimensional repeatable MiniLM output and a finite gte logit. Run the 30-pair gte panel. Check that the first logit is within 0.02 of the frozen FP32 reference and that all ten three-passage groups match the reference order. |
 | 4. Admin web | 5.1–5.10, **NEW** 5.11 jobs/policy and 5.12 project shell | Observe setup, readiness, owner-specific duplicate refusal and retirement. Exercise the Service review and confirmation controls and observe automatic refresh. Inspect Jobs, Logs, Records, policy settings and the Indexes link from the project pages on a desktop viewport. |
 | 5. Workbench web and console | 6.1–6.11, **NEW** 6.12 set change and refresh | Drive both interfaces through Search, evidence, citation, explicit recipe save/reopen, outgoing preview and attachment inspection. Read Records across two distinct members. Exercise set-only scope and change the catalog after review. Check the stale refusal, refresh and subsequent read against the actual members. |
 | 6. Live agent turns | 6A.1–6A.7, 6A.9 | Select every locally signed-in Claude Code, Codex, Copilot, Grok and Antigravity adapter. Qualify Read-only, Ask before editing, Automatic and Full access wherever supported. One subscription payout turn per supported agent/mode. Reuse its recording for cited answers, AIRK tool events, Stop/settlement, reopen and the mode-specific workspace and permission evidence. |
@@ -173,14 +173,14 @@ The Windows execution identity and default owner matched the logged-in human. Br
 | --- | --- |
 | Browser, editor, release captures, profile ownership and shared mailbox | Fixture unit runs exercise Playwright waits, note saving, exit receipts, private profiles and native cleanup. The immutable shared mailbox passed 20 consecutive invocations of its six tests. |
 | Agent, fidelity, read parity and screenshot privacy controls | Python unit runs cover raw permission selection through saved-trail validation, mode completeness, typed refusals, the 14 role references, read envelopes and visible text. |
-| Installation and CPU controls | PowerShell tests exercise explicit seed binding, all three CPU receipts, malformed provider arrays, rejected providers and 35 keep-data checks. |
+| Installation and CPU controls | PowerShell tests exercise explicit seed binding, all three CPU receipts, rejection of a failed model smoke check or nonfinite scorer logit, and 35 keep-data checks. |
 | Installed dry run, UI review and release images | Await the named, isolated candidate and its capture receipts. |
 
 ## Independent review corrections
 
 | Review item | Change and verification |
 | --- | --- |
-| Antigravity 1 and Grok B3 | Section 1 binds the PID and requires each CPU receipt. Tests reject a missing PID, a missing or skipped CPU case, a scalar roster, wrong case, a duplicate provider and a non-CPU provider. Refusal receipts preserve the rejected roster. |
+| Antigravity 1 and Grok B3 | Section 1 binds the service PID and requires a passing receipt for each CPU case. Tests cover a missing PID, missing or skipped cases, a failed smoke command and a nonfinite gte logit. |
 | Antigravity 2 | Cases 13.5 and 13.7 use the settled Workbench search. A unit test selects its hit, confirms the saved evidence and exercises the rejected-search path. |
 | Antigravity 3 | Case 6A.9 sends a synthetic URL through a real native permission title or reason. The unit control selects an offered denial by its fixture target before following its decision ID through the saved prompt and resolution. |
 | Antigravity 4 and Grok N3 | Generic adapter outages fail. Native signed-out and unsupported states remain explicit. Claude 6A.5 requires the exact child refusal before admission. Mode coverage rejects missing, skipped or unqualified rows. The default includes 6A.3-edit. |

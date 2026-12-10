@@ -15,9 +15,9 @@ After native completion and the PATH update, Windows invokes the native `--seal-
 ## Portable packages
 
 Windows and macOS use portable ZIPs. Linux uses a tar.gz. The archive's
-`runtime/` retains the canonical C7 files, with the Windows and Linux gte
-model files placed in the sibling `models/` directory. The root manual
-shows `airk service setup --portable --program <absolute archive root>`,
+`runtime/` contains the canonical C7 files, including the service executable
+with both embedded models. The root manual shows
+`airk service setup --portable --program <absolute archive root>`,
 on-demand startup, replacement, removal and optional VS Code extension
 installation. The portable manifest binds the archive files, including the
 exact release VSIX. The I4 payload inventory binds that manifest and every
@@ -25,12 +25,11 @@ placed file. The release candidate manifest binds both receipts. The CLI
 verifies the C7 images, signatures and payload inventory through native I4. The default
 portable setup leaves PATH, login startup and certificate trust alone.
 
-The embedded Workbench scoring weights and their publisher notices are covered by C7 and I4 ([decision 86](../docs/campaigns/workbench-v2/decisions.md))
-inventories. Windows and Linux install the `models/workbench-scoring/` subtree
-beside `service/`. macOS seals that subtree under `AIRK.app/Contents/Resources/`
-before app signing and notarization. Windows Authenticode applies to the pair,
-uninstaller and installer EXE. The model content is bound by its inventory
-and the catalog compiled into the service.
+The C7 and I4 inventories cover the service and the model publishers’ notices.
+Each package carries one copy of each model within the service executable.
+On macOS the app signature covers that executable. Windows Authenticode covers
+the service, client, uninstaller and installer.
+The catalogs pin the embedded model inputs by length and SHA-256.
 
 A new portable setup operation accepts `--skip-path-alias-check` to record
 an explicit CLI alias probe opt-out in the native setup receipt. This includes
