@@ -223,7 +223,8 @@ async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Re
         member["hits"]
             .as_array()
             .is_some_and(|hits| !hits.is_empty()),
-        "healthy member evidence missing: {member}"
+        "healthy member evidence missing at read {id}: {member}; {}",
+        deletion_read_diagnostics(f)
     );
     // Only the exact retained publication is compared across independent dated reads.
     Ok(
