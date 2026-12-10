@@ -39,6 +39,9 @@ class DeclarationTests(unittest.TestCase):
                 catalog = fixture/'crates/airk-retrieval/src/model_catalog.json'
                 catalog.parent.mkdir(parents=True)
                 shutil.copyfile(root/'crates/airk-retrieval/src/model_catalog.json',catalog)
+                scorer_catalog = Path("scripts/workbench-scoring/gte-catalog.json")
+                (fixture / scorer_catalog.parent).mkdir(parents=True)
+                shutil.copyfile(root / scorer_catalog, fixture / scorer_catalog)
                 for name in MODULE.MODEL_COMPANIONS:
                     shutil.copyfile(root/'third_party/models'/name, models/name)
                 with (models/changed).open('ab') as output:output.write(b'changed')
