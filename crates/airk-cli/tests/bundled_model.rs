@@ -80,7 +80,7 @@ fn measure_resident_models_on_frozen_inputs() -> Result<()> {
         }
         let elapsed = start.elapsed();
         let scorer = airk_service::scoring_qualification::verify_runtime(true)?;
-        ensure!(scorer["tolerance_passed"] == true && scorer["timing"]["pairs"] == 8);
+        ensure!(scorer["tolerance_passed"] == true && scorer["timing"]["pairs"] == 10);
         ensure!(scorer["peak_resident_bytes"].as_u64().unwrap_or_default() > 0);
         // Keep the encoder resident through the scorer's process peak observation.
         drop(encoder);

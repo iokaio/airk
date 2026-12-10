@@ -912,8 +912,9 @@ function Read-ScoredOrder($Envelope, [string]$Text, [bool]$ExpectScored) {
 
 function Search-Cases([string]$Id, [string]$Scoring = '') {
     $scored = 0
+    $limit = if ($Scoring) { '12' } else { '8' }
     foreach ($query in $cases.search) {
-        $arguments = @('search', $query.query, '--limit', '8')
+        $arguments = @('search', $query.query, '--limit', $limit)
         if ($query.id -eq 'nonsense' -or $query.id -eq 'markdown') { $arguments += @('--mode','lexical') }
         $label = "$Id-$($query.id)"
         $result = Comparable-Read $label $arguments {

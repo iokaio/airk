@@ -472,7 +472,7 @@ impl SearchPage {
     }
 
     pub fn with_scoring(mut self, result: &Value) -> Option<Self> {
-        use airk_core::workbench_scoring::SearchScoring;
+        use airk_core::workbench_scoring::{GteRoute, SearchScoring};
         let Some(observation) = SearchScoring::from_tool_result(result) else {
             return Some(self);
         };
@@ -489,7 +489,7 @@ impl SearchPage {
                     scored.iter().map(|row| row.ordinary_rank).collect();
                 if *ordinary_count != self.passages.len()
                     || scored.is_empty()
-                    || *eligible_count != (*ordinary_count).min(8)
+                    || *eligible_count != (*ordinary_count).min(GteRoute::MAX_PAIRS)
                     || scored.len() > *eligible_count
                     || !ranks.into_iter().eq(1..=scored.len())
                     || scored.iter().any(|row| !(0.0..=1.0).contains(&row.score))

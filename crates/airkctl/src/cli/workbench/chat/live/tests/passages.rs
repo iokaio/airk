@@ -1171,7 +1171,7 @@ fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
     assert!(stopped.summary().contains(
         "Scored 1 of the first 2 results before the time limit; the rest are in ordinary order."
     ));
-    // An eligible count that is not the leading min(8, hits) is refused.
+    // The eligible count must account for both passages.
     early["_meta"]["airk.workbench.search-scoring/1"]["eligible_count"] = json!(1);
     assert!(load().with_scoring(&early).is_none());
     let view = views::Panels::search(&page, &Default::default());
@@ -1190,5 +1190,44 @@ fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
             .contains("Showing ordinary order because local scoring missed its deadline")
     );
     result["_meta"]["airk.workbench.search-scoring/1"]["scope"]["catalog_revision"] = json!(999);
+    assert!(load().with_scoring(&result).is_none());
+}
+
+#[test]
+fn console_search_accepts_ten_scored_candidates_and_rejects_eleven() {
+    let mut source = observation(Change::None);
+    let hit = source["members"][0]["result"]["hits"][0].clone();
+    let rank = source["ranking"][0].clone();
+    for position in 1..12 {
+        source["members"][0]["result"]["hits"]
+            .as_array_mut()
+            .unwrap()
+            .push(hit.clone());
+        let mut row = rank.clone();
+        row["result_pointer"] = json!(format!("/members/0/result/hits/{position}"));
+        source["ranking"].as_array_mut().unwrap().push(row);
+    }
+    let load = || search::SearchPage::read("settlement", &source).unwrap();
+    let scores = |count: u32| {
+        (1..=count)
+            .rev()
+            .map(|rank| json!({"ordinary_rank":rank,"score":f64::from(rank) / 12.0}))
+            .collect::<Vec<_>>()
+    };
+    let key = "airk.workbench.search-scoring/1";
+    let mut result = json!({"_meta":{(key):{
+        "scope":source["selection"]["selection"],"state":"scored","availability":"verified",
+        "ordinary_count":12,"eligible_count":10,"profile_sha256":"a".repeat(64),
+        "scored":scores(10)
+    }}});
+    let page = load().with_scoring(&result).unwrap();
+    assert_eq!(
+        page.display_positions(),
+        [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 10, 11]
+    );
+
+    result["_meta"][key]["scored"] = json!(scores(11));
+    assert!(load().with_scoring(&result).is_none());
+    result["_meta"][key]["eligible_count"] = json!(11);
     assert!(load().with_scoring(&result).is_none());
 }
