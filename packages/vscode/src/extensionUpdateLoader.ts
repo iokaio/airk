@@ -178,7 +178,7 @@ function managedContext(context: vscode.ExtensionContext, payload: UpdatePayload
 }
 export function isManagedExtensionContext(context: vscode.ExtensionContext): boolean { return Reflect.get(context, MARKER) === true; }
 
-/** Keep UI and Assistance bytes immutable even across an in-place VSIX replacement. */
+/** Keep bundled interface bytes immutable even across an in-place VSIX replacement. */
 async function captureAssets(context: vscode.ExtensionContext, payload: UpdatePayload): Promise<string> {
     const root = path.join(context.globalStorageUri.fsPath, 'interface-cache', payload.identity);
     await fs.mkdir(context.globalStorageUri.fsPath, { recursive: true });

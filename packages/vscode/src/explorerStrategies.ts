@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure Strategies contracts shared by the host runner, the webview and Explorer Assistance:
+// Pure Strategies contracts shared by the workflow runner and browser UI:
 // the closed operator catalog, strict strategy/run/plan/recipe validation, the core template
 // pack and the deterministic prompt compiler. No Node, vscode or host imports.
 import type { EvidenceClass } from './explorerContracts';

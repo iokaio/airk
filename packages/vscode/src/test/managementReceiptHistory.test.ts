@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Module from 'node:module';
-import type { ExtensionContext, WebviewView } from 'vscode';
+import type { ExtensionContext, WebviewPanel } from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WindowScope } from '../airkctl/features/windowScope';
@@ -91,7 +91,7 @@ test('the editor retains the original lost retry through Refresh and navigation'
         value.screen === screen && !value.busy && value.observations[0]?.id !== previous && value.observations.length > 0;
 
     try {
-        controller.resolveWebviewView({ webview, onDidChangeVisibility: subscription, onDidDispose: subscription } as unknown as WebviewView);
+        (controller as unknown as { attach(panel: WebviewPanel): void }).attach({ webview, onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as WebviewPanel);
         await send({ type: 'screen', screen: 'jobs' }, onRead('jobs', ''));
         const busy = await send({ type: 'native', operation: 'jobs.get', body: { job: { id: job } } },
             value => value.observations.some(row => row.operation === 'jobs.get'));

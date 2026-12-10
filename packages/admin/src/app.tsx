@@ -14,7 +14,7 @@ import { currentSession, dropSession, logout, onSessionChange, type BrowserSessi
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp } from './browserServiceHelp';
-import { browserDestination, editorDestination, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
+import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
 import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceRoutes';
 import { PreparedActions } from './preparedActions';
 import { observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, serviceInstanceOf, type CallResult } from './api';
@@ -57,7 +57,7 @@ export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:st
   const tools=props.route.params.get('view')==='tools',guided=props.route.params.get('tool'),route=isBrowserEvidenceRoute(guided)?guided:undefined,queryMounted=useRef(false);const lastTool=useRef<string>();if(route)lastTool.current=route;
   if(!tools||route)queryMounted.current=true;
   const show=(value:EvidenceToolsNode|string):ComponentChildren=>typeof value==='string'?value:h(value.tag,value.href?{href:value.href}:value.route?{onClick:()=>props.onView(true,value.route)}:{},...value.children.map(show));
-  const destination=route?editorDestination(route):'search',title=MAIN_DESTINATIONS.find(entry=>entry.id===destination)?.title??'Search';
+  const destination=route?evidenceDestination(route):'search',title=MAIN_DESTINATIONS.find(entry=>entry.id===destination)?.title??'Search';
   return <section aria-label={`${title} workspace`}><h1>{title}</h1><div class="actions" aria-label="Search views">
     <button type="button" class={tools?'secondary':''} aria-current={!tools?'page':undefined} onClick={()=>props.onView(false)}>Query</button>
     <button type="button" class={tools?'':'secondary'} aria-current={tools?'page':undefined} onClick={()=>props.onView(true)}>Evidence tools</button>
@@ -319,10 +319,11 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
             key={id}
             type="button"
             title={title} aria-label={title}
-            class={`nav${id === (page === 'search' && route.params.get('tool') ? editorDestination(route.params.get('tool')!) : destinationOf(page)) ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
-            aria-current={id === (page === 'search' && route.params.get('tool') ? editorDestination(route.params.get('tool')!) : destinationOf(page)) ? 'page' : undefined}
+            class={`nav${id === (page === 'search' && route.params.get('tool') ? evidenceDestination(route.params.get('tool')!) : destinationOf(page)) ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
+            aria-current={id === (page === 'search' && route.params.get('tool') ? evidenceDestination(route.params.get('tool')!) : destinationOf(page)) ? 'page' : undefined}
             onClick={() => {
-              if (!browser && ['code', 'docs', 'evidence', 'review', 'strategies'].includes(id)) navigateSearch(true, MAIN_DESTINATIONS.find(entry => entry.id === id)!.editor);
+              const tool = EVIDENCE_TOOLS.find(group => group.title === title)?.entries[0][0];
+              if (!browser && tool) navigateSearch(true, tool);
               else setPage(target);
               setMenuOpen(false);
               content.current?.focus();

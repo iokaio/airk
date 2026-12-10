@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Presentation destinations map to retained host routes; they grant no authority.
 export const MAIN_DESTINATIONS = [
-  { id: 'overview', title: 'Overview', browser: 'overview', editor: 'overview' },
-  { id: 'search', title: 'Search', browser: 'search', editor: 'search/query' },
-  { id: 'indexes', title: 'Indexes', browser: 'index-library', editor: 'indexing/library' },
-  { id: 'activity', title: 'Activity', browser: 'activity', editor: 'manage/activity' },
-  { id: 'agents', title: 'Agents', browser: 'agents', editor: 'manage/agents' },
-  { id: 'service', title: 'Service', browser: 'service', editor: 'manage/service' },
-  { id: 'code', title: 'Code', browser: 'search', editor: 'code/symbols' },
-  { id: 'docs', title: 'Documents', browser: 'search', editor: 'docs/facts' },
-  { id: 'evidence', title: 'Evidence', browser: 'search', editor: 'evidence/inspector' },
-  { id: 'review', title: 'Review', browser: 'search', editor: 'review/changes' },
-  { id: 'strategies', title: 'Strategies', browser: 'search', editor: 'strategies/library' },
-  { id: 'help', title: 'Help', browser: 'help', editor: 'help' },
+  { id: 'overview', title: 'Overview', browser: 'overview' },
+  { id: 'search', title: 'Search', browser: 'search' },
+  { id: 'indexes', title: 'Indexes', browser: 'index-library' },
+  { id: 'activity', title: 'Activity', browser: 'activity' },
+  { id: 'agents', title: 'Agents', browser: 'agents' },
+  { id: 'service', title: 'Service', browser: 'service' },
+  { id: 'code', title: 'Code', browser: 'search' },
+  { id: 'docs', title: 'Documents', browser: 'search' },
+  { id: 'evidence', title: 'Evidence', browser: 'search' },
+  { id: 'review', title: 'Review', browser: 'search' },
+  { id: 'strategies', title: 'Strategies', browser: 'search' },
+  { id: 'help', title: 'Help', browser: 'help' },
 ] as const;
 export type Destination = typeof MAIN_DESTINATIONS[number]['id'];
 export function browserDestination(page: string): Destination | null {
@@ -20,24 +20,18 @@ export function browserDestination(page: string): Destination | null {
   if (page === 'storage' || page === 'recovery') return 'service';
   return MAIN_DESTINATIONS.find(entry => entry.browser === page)?.id ?? null;
 }
-export function editorDestination(route: string): Destination | null {
-  if (route.startsWith('search/')) return 'search';
-  const group = MAIN_DESTINATIONS.find(entry => entry.editor.split('/')[0] === route.split('/')[0] && isEvidenceToolRoute(route));
-  if (group) return group.id;
-  if (route.startsWith('indexing/') || route === 'manage/overview') return 'indexes';
-  if (route === 'manage/usage' || route === 'manage/logs') return 'activity';
-  if (route === 'manage/storage' || route === 'manage/repair') return 'service';
-  return MAIN_DESTINATIONS.find(entry => entry.editor === route)?.id ?? null;
+export function evidenceDestination(route: string): Destination | null {
+  const group = EVIDENCE_TOOLS.find(item => item.entries.some(([path]) => path === route));
+  return MAIN_DESTINATIONS.find(item => item.title === group?.title)?.id ?? null;
 }
-
 
 /** Guided workflow entries, not a native tool catalog or authority source. */
 export const EVIDENCE_TOOLS = [
-  {title:'Code',guide:'explorer.code.symbols',description:'Find symbols, textual occurrences and selected-source outlines. Written references are not resolved cross-file bindings.',entries:[['code/symbols','Symbols'],['code/references','Textual references'],['code/outline','Selected-source outline']]},
-  {title:'Documents',guide:'explorer.docs.facts',description:'Inspect indexed document facts with extraction limits and original page, slide or sheet locations.',entries:[['docs/facts','Document facts']]},
-  {title:'Evidence',guide:'explorer.evidence.inspector',description:'Inspect citations, check their saved-source state. AIRK keeps no change history; use Git for changes.',entries:[['evidence/inspector','Inspector'],['evidence/checker','Check citations']]},
-  {title:'Review',guide:'explorer.review.changes',description:'Review Git staged/worktree context, bounded impact and test candidates. These views do not execute tests or establish complete semantic impact.',entries:[['review/changes','Git changes'],['review/impact','Impact candidates'],['review/tests','Test candidates']]},
-  {title:'Strategies',guide:'strategies.library',description:'Keep guided Library, Studio and Planner workflows, source checks, complete exports and explicit save/import/overwrite review. No autonomous orchestration.',entries:[['strategies/library','Library'],['strategies/studio','Studio'],['strategies/planner','Planner']]},
+  {title:'Code',guide:'workbench-search',description:'Find symbols, textual occurrences and selected-source outlines. Written references are not resolved cross-file bindings.',entries:[['code/symbols','Symbols'],['code/references','Textual references'],['code/outline','Selected-source outline']]},
+  {title:'Documents',guide:'workbench-read-document',description:'Inspect indexed document facts with extraction limits and original page, slide or sheet locations.',entries:[['docs/facts','Document facts']]},
+  {title:'Evidence',guide:'workbench-search',description:'Inspect citations, check their saved-source state. AIRK keeps no change history; use Git for changes.',entries:[['evidence/inspector','Inspector'],['evidence/checker','Check citations']]},
+  {title:'Review',guide:'workbench-impact',description:'Review Git staged/worktree context, bounded impact and test candidates. These views do not execute tests or establish complete semantic impact.',entries:[['review/changes','Git changes'],['review/impact','Impact candidates'],['review/tests','Test candidates']]},
+  {title:'Strategies',guide:'workbench-read-record',description:'Keep guided Library, Studio and Planner workflows, source checks, complete exports and explicit save/import/overwrite review. No autonomous orchestration.',entries:[['strategies/library','Library'],['strategies/studio','Studio'],['strategies/planner','Planner']]},
 ] as const;
 export function isEvidenceToolRoute(route:unknown):boolean {
   return typeof route==='string'&&EVIDENCE_TOOLS.some(group=>group.entries.some(([entry])=>entry===route));

@@ -68,26 +68,14 @@ export function eligibleEvent(file: string, root: string, dataDir: string): bool
 export interface ServerEntry { readonly key: string; readonly command: string; readonly args: readonly string[]; readonly label: string; readonly http?:HttpConnectionInfo;
     /** HTTP only: per-connection credential command for clients outside VS Code. */
     readonly helper?:HttpCredentialHelper }
-export const ASSISTANCE_KEY = 'airk_explorer';
 export const UNIFIED_KEY = 'airk';
 export const RETRIEVAL_TOOLS = ['capabilities','changes','code_facts','context','document_facts','file_info','help','imports','list_files','outline','query_scope','read_file','references','relationships','search','status','diagnostics','symbols'] as const;
-export const UNIFIED_TOOLS = [...RETRIEVAL_TOOLS, 'parse', 'projects', 'draft_search', 'draft_strategy', 'draft_plan', 'suggest_view', 'list_templates', 'get_template', 'validate_draft', 'proposal_status', 'get_handoff'] as const;
-export const EXPLORER_TOOL_RENAMES: Readonly<Record<string,string>> = {
-    airk_explorer_help_search:'help', airk_explorer_help_get:'help', airk_explorer_ui_status:'status',
-    airk_explorer_suggest_search:'draft_search', airk_explorer_suggest_strategy:'draft_strategy', airk_explorer_suggest_plan:'draft_plan',
-    airk_explorer_suggest_navigation:'suggest_view', airk_explorer_suggest_review:'suggest_view', airk_explorer_suggest_management:'suggest_view',
-    airk_explorer_templates_list:'list_templates', airk_explorer_template_get:'get_template',
-    airk_explorer_validate_draft:'validate_draft', airk_explorer_proposal_status:'proposal_status', airk_explorer_handoff_get:'get_handoff',
-};
+export const UNIFIED_TOOLS = [...RETRIEVAL_TOOLS, 'parse', 'projects'] as const;
 
 /** One public endpoint; editor attachment never chooses the retrieval binding. */
-export function unifiedEntry(spec: LaunchSpec, descriptor?: string, additional: readonly LaunchSpec[] = []): ServerEntry {
+export function unifiedEntry(spec: LaunchSpec, additional: readonly LaunchSpec[] = []): ServerEntry {
     if(spec.http){if(additional.length)throw new Error('Explicit combined HTTP selection required.');return {key:'airk',command:spec.command,args:[],label:'AIRK',http:validateHttpConnection(spec.http)};}
     const args = launchArgs(spec);
-    if (descriptor) {
-        if (!path.isAbsolute(descriptor)) { throw new Error('Invalid Explorer descriptor.'); }
-        args.push('--explorer-descriptor', descriptor);
-    }
     for (const other of additional) {
         if (!other.service || !spec.service || other.service.installDir !== spec.service.installDir || other.service.project === spec.service.project) {
             throw new Error('Additional projects must be distinct bindings of the same service.');
@@ -95,23 +83,12 @@ export function unifiedEntry(spec: LaunchSpec, descriptor?: string, additional: 
         args.push('--additional-root', other.root);
     }
     if (additional.length) { args.push('--no-default-project'); }
-    return { key: UNIFIED_KEY, command: spec.command, args, label: 'AIRK (indexed evidence, help and Explorer drafts)' };
+    return { key: UNIFIED_KEY, command: spec.command, args, label: 'AIRK (indexed evidence and help)' };
 }
 
 /** AIRK Retrieval: the native read-only evidence tools for one collection. */
 export function retrievalEntry(spec: LaunchSpec): ServerEntry {
     return { key: 'airk-' + spec.collection, command: spec.command, args: launchArgs(spec), label: 'AIRK Retrieval (evidence)' };
-}
-
-/**
- * AIRK Explorer Assistance for external agents: the stable launcher forwards to the runtime's
- * descriptor-checked `explorer-assistance` subcommand, which starts the extension's bundled server.
- */
-export function assistanceEntry(spec: LaunchSpec, descriptor: string): ServerEntry | undefined {
-    if (!spec.service || !path.isAbsolute(descriptor)) { return undefined; }
-    const forwarded = ['explorer-assistance', '--descriptor', descriptor];
-    return { key: ASSISTANCE_KEY, command: spec.command, label: 'AIRK Explorer Assistance (help and UI status)',
-        args: spec.service.universal ? forwarded : ['runtime', 'launch', '--install-dir', spec.service.installDir, '--', ...forwarded] };
 }
 
 /** A one-shot native credential command that a client runs per connection.

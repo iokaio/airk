@@ -46,12 +46,12 @@ test('the upgrade accepts older current-format VSIX bytes and refuses an old dec
 
 test('13.9 waits for a new search rather than accepting a replayed retry state', () => {
     const query = 'current query';
-    const other = { form: { query: 'other query' }, busy: true };
+    const other = { query: 'other query', busy: true };
     const prior = { query: 'prior query', hits: [{ path: 'prior.md' }] };
-    const interrupted = { form: { query }, busy: false, result: prior, failure: { retryable: true } };
-    const pending = { form: { query }, busy: true, result: prior };
-    const completed = { form: { query }, busy: false, result: { query, hits: [{ path: 'current.md' }] } };
-    const select = (...sessions) => settledSearchAfterBusy(sessions.map(session => ({ session })), query);
+    const interrupted = { query, busy: false, result: prior, failure: { retryable: true } };
+    const pending = { query, busy: true, result: prior };
+    const completed = { query, busy: false, result: { query, hits: [{ path: 'current.md' }] } };
+    const select = (...sessions) => settledSearchAfterBusy(sessions.map(state => ({ state })), query);
     assert.equal(select(interrupted, other), undefined);
     assert.equal(select(interrupted, pending), undefined);
     assert.equal(select(interrupted, pending, completed), completed);

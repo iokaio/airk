@@ -2,7 +2,7 @@
 // Pure, atomic configuration transform. No filesystem or process access.
 import { applyEdits, createScanner, findNodeAtLocation, getNodeValue, modify, parseTree, SyntaxKind, type Node, type ParseError } from 'jsonc-parser';
 import {scanTomlStatements,TomlValue,parseTomlDeclarations,encodeTomlValue} from './agentToml';
-import { EXPLORER_TOOL_RENAMES, RETRIEVAL_TOOLS, UNIFIED_TOOLS, credentialHelperConnectionId, type ServerEntry } from './model';
+import { RETRIEVAL_TOOLS, UNIFIED_TOOLS, credentialHelperConnectionId, type ServerEntry } from './model';
 
 export type ConfigurationAgent='codex'|'claude'|'copilot';
 export interface ConfigurationDeclaration {serverKey:string;containerPath:string[];fields:Record<string,unknown>}
@@ -58,7 +58,7 @@ export function transformGlobalContainer(file:ConfigurationFile,containerPath:re
 }
 
 type Fields = Record<string, unknown>;
-type Family = 'retrieval' | 'explorer' | 'unified';
+type Family = 'retrieval' | 'unified';
 interface Existing { key: string; family: Family; fields: Fields }
 export interface Consolidation {
     readonly retrievalKey: string;
@@ -80,19 +80,15 @@ const allows = new Set(['enabled_tools','includeTools','tools']);
 const denies = new Set(['disabled_tools','disabledTools','excludeTools']);
 const launch = new Set(['command','args','type']);
 const httpLaunch=new Set(['url','serverUrl','headers','http_headers','env_http_headers','bearer_token_env_var']);
-const rename = (name: string) => EXPLORER_TOOL_RENAMES[name] ?? (RETRIEVAL_TOOLS.some(tool => `airk_${tool}` === name) ? name.slice(5) : name);
+const rename = (name: string) => (RETRIEVAL_TOOLS.some(tool => `airk_${tool}` === name) ? name.slice(5) : name);
 function originalTools(family: Family): readonly string[] {
-    return family === 'retrieval' ? RETRIEVAL_TOOLS.map(name=>`airk_${name}`) : family === 'explorer' ? Object.keys(EXPLORER_TOOL_RENAMES) : UNIFIED_TOOLS;
+    return family === 'retrieval' ? RETRIEVAL_TOOLS.map(name=>`airk_${name}`) : UNIFIED_TOOLS;
 }
-function toolPolicy(value: unknown, family: Family, approval: boolean, warn: Consolidation['warn']): string[] {
+function toolPolicy(value: unknown, family: Family): string[] {
     if (!Array.isArray(value) || !value.every(tool=>typeof tool==='string')) { throw new Error('Unsupported AIRK tool policy; existing configuration preserved.'); }
     const expanded = value.flatMap(name=>name==='*' ? [...originalTools(family)] : [name]);
     if (expanded.some(name=>name.includes('*'))) { throw new Error('Custom AIRK tool patterns require review; existing configuration preserved.'); }
-    const names = new Set(expanded.map(rename));
-    if (approval && family==='explorer' && names.has('suggest_view') && !['navigation','review','management'].every(kind=>expanded.includes(`airk_explorer_suggest_${kind}`))) {
-        names.delete('suggest_view'); warn('The combined suggest_view tool needs fresh client approval; only some former view tools were preapproved.');
-    }
-    return [...names];
+    return [...new Set(expanded.map(rename))];
 }
 function merge(entries: Existing[], options: Consolidation): Fields {
     const result: Fields = Object.assign(Object.create(null),options.fields??{command:options.entry.command,args:[...options.entry.args]});
@@ -111,7 +107,7 @@ function merge(entries: Existing[], options: Consolidation): Fields {
         }
         if (approvals.has(key) || allows.has(key) || denies.has(key)) {
             const selected = allows.has(key) ? entries : values;
-            result[key]=[...new Set(selected.flatMap(entry=>toolPolicy(entry.fields[key] ?? ['*'],entry.family,approvals.has(key)||allows.has(key),options.warn)))];
+            result[key]=[...new Set(selected.flatMap(entry=>toolPolicy(entry.fields[key] ?? ['*'],entry.family)))];
             continue;
         }
         if (key==='env') {
@@ -149,7 +145,7 @@ function merge(entries: Existing[], options: Consolidation): Fields {
     return result;
 }
 const HELPER_FIELDS=['headersHelper','http_headers_helper'] as const;
-function family(key:string, options:Consolidation):Family { return options.onlyKey&&key===options.retrievalKey&&options.selectedFamily?options.selectedFamily:key==='airk'?'unified':key===options.retrievalKey?'retrieval':'explorer'; }
+function family(key:string, options:Consolidation):Family { return options.onlyKey&&key===options.retrievalKey&&options.selectedFamily?options.selectedFamily:key==='airk'?'unified':'retrieval'; }
 function check(entries:Existing[], options:Consolidation):void {
     for (const entry of entries) {
         if ((!options.entry.http&&!(options.remove&&options.removeHttp)&&('url' in entry.fields || 'serverUrl' in entry.fields || ('type' in entry.fields && entry.fields.type!=='stdio')))||!options.recognizes(entry.family,entry.fields)) {
@@ -182,13 +178,13 @@ export function consolidateJson(source:string, group:string, options:Consolidati
     if (!tree || tree.type!=='object' || errors.length) { throw new Error('Invalid MCP JSON; existing file preserved.'); }
     unique(tree);
     const entries:Existing[]=[];
-    for (const key of new Set(options.onlyKey?[options.retrievalKey]:[options.retrievalKey,'airk_explorer','airk'])) {
+    for (const key of new Set(options.onlyKey?[options.retrievalKey]:[options.retrievalKey,'airk'])) {
         const node=findNodeAtLocation(tree,[group,key]);
         if (!node) { continue; }
         if (node.type!=='object') { throw new Error('Invalid AIRK server entry; existing file preserved.'); }
         entries.push({key,family:family(key,options),fields:getNodeValue(node)});
     }
-    if (!entries.length || !options.remove && !entries.some(entry=>entry.family!=='explorer')) { return source; }
+    if (!entries.length) { return source; }
     check(entries,options);
     if(options.remove){
         let result=source;
@@ -215,7 +211,7 @@ export function consolidateToml(source:string,options:Consolidation):string {
         const array=statement.text.startsWith('[['),parser=new TomlValue(statement.text.slice(array?2:1,array?-2:-1));
         const parts=parser.keys();parser.complete();return {...statement,parts};
     });
-    const tables:Table[]=[],keys=options.onlyKey?[options.retrievalKey]:[options.retrievalKey,'airk_explorer','airk'];
+    const tables:Table[]=[],keys=options.onlyKey?[options.retrievalKey]:[options.retrievalKey,'airk'];
     for(const [index,header] of headers.entries()){
         if(header.parts[0]!=='mcp_servers'||!keys.includes(header.parts[1]))continue;
         const key=header.parts[1],nested=header.parts.length===3&&['env','http_headers','env_http_headers'].includes(header.parts[2])?header.parts[2]:'';
@@ -231,7 +227,7 @@ export function consolidateToml(source:string,options:Consolidation):string {
     }
     const entries:Existing[]=tables.filter(table=>!table.nested).map(table=>({key:table.key,family:family(table.key,options),fields:{...table.fields}}));
     if(declarations.some(row=>row.containerPath.length===1&&keys.includes(row.serverKey)&&!tables.some(table=>table.key===row.serverKey&&!table.nested)))throw new Error('Inline or dotted AIRK TOML requires manual review; existing file preserved.');
-    if (!entries.length || !options.remove && !entries.some(entry=>entry.family!=='explorer')) { return source; }
+    if (!entries.length) { return source; }
     for (const table of tables.filter(table=>table.nested)) {
         const entry=entries.find(entry=>entry.key===table.key);
         if (!entry || entry.fields[table.nested]!==undefined) { throw new Error('Conflicting AIRK connection tables; existing file preserved.'); }

@@ -214,7 +214,7 @@ test('version documents: every reviewed document parses; unknown fields are igno
 
 const base = (versions.documents[0].json as VersionDocument);
 const doc = (changes: Partial<VersionDocument>): VersionDocument => ({ ...structuredClone(base), ...changes });
-const superset = ['session/2', 'tools/1', 'events/1', 'window-scope/1', 'assistance/1', 'handoff/1', 'agents/1', 'agents-entry-remove/1', 'admin-launch/1'];
+const superset = ['session/2', 'tools/1', 'events/1', 'window-scope/1', 'agents/1', 'agents-entry-remove/1', 'admin-launch/1'];
 const serviceStatus = (installId?: string): ServiceStatus => ({ schema: 'airkctl-service-status/1',
     installation: { state: 'complete', ...(installId === undefined ? {} : { install_id: installId }) },
     service: { state: 'running', health: {}, explicitly_stopped: false, pending_lifecycle: null } });
@@ -234,8 +234,8 @@ test('compatibility matrix rows decide from the contract and capabilities, never
     const row4 = compatibility(doc({ capabilities: superset.filter(item => item !== 'window-scope/1') }), { ...EXTENSION_REQUIREMENTS, required: ['session/2', 'window-scope/1'] });
     assert.equal(!row4.compatible && row4.reason, 'missing_capability'); assert.deepEqual(!row4.compatible && row4.missing, ['window-scope/1']);
     // Row 5: an optional capability is missing → compatible, feature disabled with a reason.
-    const row5 = compatibility(doc({ capabilities: superset.filter(item => item !== 'assistance/1') }));
-    assert.deepEqual(row5.compatible && row5.disabled, [{ capability: 'assistance/1', feature: 'Explorer Assistance drafts' }]);
+    const row5 = compatibility(doc({ capabilities: superset.filter(item => item !== 'events/1') }));
+    assert.deepEqual(row5.compatible && row5.disabled, [{ capability: 'events/1', feature: 'Live status and job updates' }]);
     // Row 6: unknown capability strings are ignored.
     assert.deepEqual(compatibility(doc({ capabilities: [...superset, 'future/9'] })), { compatible: true, contract: 1, disabled: [] });
     // Rows 7–8: a mismatched pair or an incomplete installation never runs.

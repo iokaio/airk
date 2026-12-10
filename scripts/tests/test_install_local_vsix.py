@@ -30,8 +30,9 @@ class InstallLocalVsixShellGuidanceTests(unittest.TestCase):
                 output.mkdir(parents=True)
                 archive_path = root / "fixture.vsix"
                 with zipfile.ZipFile(archive_path, "w") as archive:
-                    for name in ("serviceExtension.js", "explorerWebview.js", "explorerWebview.css"):
+                    for name in ("serviceExtension.js", "workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js"):
                         archive.writestr("extension/out/" + name, name)
+                        (output / name).parent.mkdir(parents=True, exist_ok=True)
                         (output / name).write_text(name)
                     if update_loader:
                         archive.writestr("extension/airk-update.json", "{}")
@@ -59,7 +60,7 @@ class InstallLocalVsixTests(unittest.TestCase):
             installed.mkdir(parents=True)
             archive_path = root / "fixture.vsix"
             assets = {name: f"fixture {name}" for name in (
-                "serviceExtension.js", "explorerWebview.js", "explorerWebview.css", "workbenchView.js"
+                "serviceExtension.js", "workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js"
             )}
             with zipfile.ZipFile(archive_path, "w") as archive:
                 archive.writestr("extension/package.json", json.dumps({
@@ -69,6 +70,7 @@ class InstallLocalVsixTests(unittest.TestCase):
                     archive.writestr("extension/airk-update.json", "{}")
                 for name, contents in assets.items():
                     archive.writestr("extension/out/" + name, contents)
+                    (installed / name).parent.mkdir(parents=True, exist_ok=True)
                     (installed / name).write_text(contents if name != changed else "stale UI")
             # The candidate files already exist; the fake CLI performs no install.
             cli = root / "code.ps1"
@@ -105,8 +107,8 @@ try {
         self.assertNotIn("Developer: Reload Window", result.stdout)
 
     def test_ui_mismatch_fails_even_when_host_matches(self):
-        for name in ("explorerWebview.js", "explorerWebview.css", "workbenchView.js"):
+        for name in ("workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js"):
             with self.subTest(asset=name):
                 result = self.verify(name)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn(f"{name} does not match the VSIX", result.stderr)
+                self.assertIn(f"{name} does not match the VSIX", result.stderr.replace("\\", "/"))

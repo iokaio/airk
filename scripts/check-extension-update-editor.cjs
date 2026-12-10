@@ -7,10 +7,16 @@ const repo=path.resolve(__dirname,'..');
 const editor=process.argv[2];
 if(!editor)throw new Error('Expected the installed Code.exe path.');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-const service=`const vscode=require('vscode');const {ExplorerPanel}=require('./explorerPanel');let panel,route;
-exports.activate=async context=>{let open=false;panel=new ExplorerPanel(context.extensionUri,{message(){},visible(value){open=value;}});context.subscriptions.push(panel);
-context.subscriptions.push(vscode.commands.registerCommand('airk.explorer.open',next=>{route=next||route||'overview';panel.reveal();}));
-return {getServerDefinitions:async()=>[{label:TAG,version:context.extension.packageJSON.version,args:[route,panel.open,open]}],whenReady:async()=>{},explorerHandoff:()=>({open:panel.open,route})};};
+const service=`const vscode=require('vscode');let panel;
+exports.activate=async context=>{
+    context.subscriptions.push(vscode.commands.registerCommand('airk.workbench2.open',()=>{
+        if(panel){panel.reveal();return;}
+        panel=vscode.window.createWebviewPanel('airk.workbench2','AIRK Workbench',vscode.ViewColumn.Active,{});
+        panel.onDidDispose(()=>{panel=undefined;});context.subscriptions.push(panel);
+    }));
+    return {getServerDefinitions:async()=>[{label:TAG,version:context.extension.packageJSON.version,args:[!!panel]}],
+        whenReady:async()=>{},workbenchOpen:()=>!!panel};
+};
 exports.deactivate=()=>panel?.dispose();`;
 async function privateProfile(run){
     if(process.platform==='win32'){const directory=path.join(run,'profile');await fs.mkdir(directory);return directory;}
@@ -46,12 +52,16 @@ async function main(){
     await fs.mkdir(extensions);await fs.mkdir(driver);
     const old=path.join(extensions,'iokaio.airk-1.8.12'),candidate=path.join(run,'candidate'),result=path.join(run,'result.json');
     const source=path.join(repo,'packages','vscode');
+    const compiledFiles=['extension.js','extensionUpdateLoader.js','workbench/webview.js','workbenchHelpWebview.js','management/panel.js','airkctl/index.js'];
     async function stage(root,tag,version){
         await fs.mkdir(path.join(root,'out'),{recursive:true});
-        for(const name of await fs.readdir(path.join(source,'out')))if(/\.(js|css)$/.test(name))await fs.copyFile(path.join(source,'out',name),path.join(root,'out',name));
+        for (const name of compiledFiles) {
+            const file=path.join(root,'out',name);
+            await fs.mkdir(path.dirname(file),{recursive:true});
+            await fs.copyFile(path.join(source,'out',name),file);
+        }
         await fs.cp(path.join(source,'node_modules','jsonc-parser'),path.join(root,'node_modules','jsonc-parser'),{recursive:true});
         await fs.mkdir(path.join(root,'images'));await fs.copyFile(path.join(source,'images','airk.svg'),path.join(root,'images','airk.svg'));
-        await fs.mkdir(path.join(root,'native'));await fs.writeFile(path.join(root,'native','manifest.json'),JSON.stringify({version}));
         await fs.writeFile(path.join(root,'package.json'),JSON.stringify({name:'airk',publisher:'iokaio',version,engines:{vscode:'^1.140.0'},main:'out/extension.js',activationEvents:['onStartupFinished'],capabilities:{untrustedWorkspaces:{supported:true}}}));
         await fs.writeFile(path.join(root,'out','serviceExtension.js'),`const TAG=${JSON.stringify(tag)};`+service);
         await seal(root,version);
@@ -63,8 +73,8 @@ async function main(){
     }
     async function seal(root,version){
         const files={};
-        for(const name of ['package.json','native/manifest.json','images/airk.svg'])files[name]=sha(await fs.readFile(path.join(root,name)));
-        for(const name of await fs.readdir(path.join(root,'out')))if(/\.(js|css)$/.test(name))files['out/'+name]=sha(await fs.readFile(path.join(root,'out',name)));
+        for(const name of ['package.json','images/airk.svg'])files[name]=sha(await fs.readFile(path.join(root,name)));
+        for(const name of [...compiledFiles,'serviceExtension.js'])files['out/'+name]=sha(await fs.readFile(path.join(root,'out',name)));
         for(const name of ['package.json','lib/umd/main.js','lib/umd/impl/edit.js','lib/umd/impl/format.js','lib/umd/impl/parser.js','lib/umd/impl/scanner.js','lib/umd/impl/string-intern.js'])files['node_modules/jsonc-parser/'+name]=sha(await fs.readFile(path.join(root,'node_modules','jsonc-parser',name)));
         await fs.writeFile(path.join(root,'airk-update.json'),JSON.stringify({schema:'airk-extension-update/1',version,files,package_manifest:await fs.readFile(path.join(root,'package.json'),'utf8')}));
     }
@@ -79,27 +89,27 @@ async function main(){
 const run=${JSON.stringify(run)},extensions=${JSON.stringify(extensions)},candidate=${JSON.stringify(candidate)},result=${JSON.stringify(result)};
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(get,label){const deadline=Date.now()+30000;while(Date.now()<deadline){const value=await get();if(value)return value;await pause(100);}throw Error('Timed out: '+label);}
-const tabs=()=>vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>tab.input instanceof vscode.TabInputWebview&&tab.input.viewType.endsWith('airk.explorer'));
+const tabs=()=>vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>tab.input instanceof vscode.TabInputWebview&&tab.input.viewType.endsWith('airk.workbench2'));
 exports.run=async()=>{const evidence={schema:'airk-extension-update-editor/1',native_service_exercised:false,profile:${JSON.stringify(profile)}};try{
 const extension=await until(()=>vscode.extensions.getExtension('iokaio.airk'),'AIRK extension discovery'),api=await extension.activate();await api.whenReady();
 assert.equal((await api.getServerDefinitions())[0].label,'initial');
-await vscode.commands.executeCommand('airk.explorer.open','indexing/library');await until(()=>tabs().length===1,'initial Explorer');
+await vscode.commands.executeCommand('airk.workbench2.open');await until(()=>tabs().length===1,'initial Workbench');
 const initialTab=tabs()[0];
 evidence.initialViewType=initialTab.input.viewType;
 const next=path.join(extensions,'iokaio.airk-1.8.13');await fs.cp(candidate,next,{recursive:true});
 const registry=JSON.parse(await fs.readFile(path.join(extensions,'extensions.json'),'utf8'));const entry=registry.find(entry=>entry.identifier.id==='iokaio.airk');entry.version='1.8.13';entry.relativeLocation=path.basename(next);entry.location={scheme:'file',path:process.platform==='win32'?'/'+next.replaceAll('\\\\','/'):next};await fs.writeFile(path.join(extensions,'extensions.json'),JSON.stringify(registry));
-await until(async()=>(await api.getServerDefinitions())[0]?.label==='updated','new-version graph');await until(()=>tabs().length===1&&tabs()[0]!==initialTab,'updated singleton Explorer');const updatedTab=tabs()[0];
-assert.equal((await api.getServerDefinitions())[0].args[0],'indexing/library');
-await Promise.all(Array.from({length:12},()=>vscode.commands.executeCommand('airk.explorer.open','search/query')));assert.equal(tabs().length,1);
+await until(async()=>(await api.getServerDefinitions())[0]?.label==='updated','new-version graph');await until(()=>tabs().length===1&&tabs()[0]!==initialTab,'updated singleton Workbench');const updatedTab=tabs()[0];
+assert.equal((await api.getServerDefinitions())[0].args[0],true);
+await Promise.all(Array.from({length:12},()=>vscode.commands.executeCommand('airk.workbench2.open')));assert.equal(tabs().length,1);
 const hostFile=path.join(next,'out','serviceExtension.js');await fs.writeFile(hostFile,(await fs.readFile(hostFile,'utf8')).replace('TAG="updated"','TAG="rebuilt"'));
 const inventoryPath=path.join(next,'airk-update.json'),inventory=JSON.parse(await fs.readFile(inventoryPath,'utf8'));inventory.files['out/serviceExtension.js']=crypto.createHash('sha256').update(await fs.readFile(hostFile)).digest('hex');await fs.writeFile(inventoryPath,JSON.stringify(inventory));
-await until(async()=>(await api.getServerDefinitions())[0]?.label==='rebuilt','same-version graph');await until(()=>tabs().length===1&&tabs()[0]!==updatedTab,'rebuilt singleton Explorer');
-assert.equal((await api.getServerDefinitions())[0].args[0],'search/query');
+await until(async()=>(await api.getServerDefinitions())[0]?.label==='rebuilt','same-version graph');await until(()=>tabs().length===1&&tabs()[0]!==updatedTab,'rebuilt singleton Workbench');
+assert.equal((await api.getServerDefinitions())[0].args[0],true);
 await vscode.window.tabGroups.close(tabs(),true);assert.equal(tabs().length,0);
-await until(async()=>(await api.getServerDefinitions())[0]?.args[1]===false,'closed panel disposition');
+await until(async()=>(await api.getServerDefinitions())[0]?.args[0]===false,'closed panel disposition');
 await fs.writeFile(hostFile,(await fs.readFile(hostFile,'utf8')).replace('TAG="rebuilt"','TAG="closed"'));inventory.files['out/serviceExtension.js']=crypto.createHash('sha256').update(await fs.readFile(hostFile)).digest('hex');await fs.writeFile(inventoryPath,JSON.stringify(inventory));
-await until(async()=>(await api.getServerDefinitions())[0]?.label==='closed','closed Explorer handoff');assert.equal(tabs().length,0);
-Object.assign(evidence,{status:'passed',initial:'1.8.12',updated:'1.8.13',same_version_replacement:true,installed_metadata_rewrite:true,route_preserved:true,singleton:true,closed_stays_closed:true,stable_api_forwarded:true,window_reloaded:false});
+await until(async()=>(await api.getServerDefinitions())[0]?.label==='closed','closed Workbench handoff');assert.equal(tabs().length,0);
+Object.assign(evidence,{status:'passed',initial:'1.8.12',updated:'1.8.13',same_version_replacement:true,installed_metadata_rewrite:true,open_panel_restored:true,singleton:true,closed_stays_closed:true,stable_api_forwarded:true,window_reloaded:false});
 await fs.writeFile(result,JSON.stringify(evidence,null,2));
 }catch(error){evidence.status='failed';evidence.error=String(error);evidence.stack=error.stack;await fs.writeFile(result,JSON.stringify(evidence,null,2));throw error;}};`;
     await fs.writeFile(path.join(driver,'test.js'),test);

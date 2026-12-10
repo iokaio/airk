@@ -72,9 +72,9 @@ if ($LASTEXITCODE -ne 0) {
 $installed = Join-Path $ExtensionsDir "$id-$($package.version)"
 $zip = [IO.Compression.ZipFile]::OpenRead($Vsix)
 try {
-    $codeEntries = @($zip.Entries | Where-Object { $_.FullName -match '^extension/out/[^/]+\.(js|css)$' } | ForEach-Object { $_.FullName })
+    $codeEntries = @($zip.Entries | Where-Object { $_.FullName -match '^extension/out/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(js|css)$' } | ForEach-Object { $_.FullName })
 } finally { $zip.Dispose() }
-if ($codeEntries -notcontains 'extension/out/serviceExtension.js' -or $codeEntries -notcontains 'extension/out/explorerWebview.js' -or $codeEntries -notcontains 'extension/out/explorerWebview.css') { throw 'VSIX is missing required host or Explorer UI code.' }
+if ($codeEntries -notcontains 'extension/out/serviceExtension.js' -or $codeEntries -notcontains 'extension/out/workbench/webview.js' -or $codeEntries -notcontains 'extension/out/workbenchHelpWebview.js' -or $codeEntries -notcontains 'extension/out/management/panel.js') { throw 'VSIX is missing required host, Workbench or Help code.' }
 foreach ($entry in $codeEntries) {
     $file = Join-Path $installed $entry.Substring('extension/'.Length)
     if (-not (Test-Path -LiteralPath $file)) { throw "Installed extension code not found at $file" }

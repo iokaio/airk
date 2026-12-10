@@ -94,7 +94,7 @@ function recognized(spec: LaunchSpec, storage: string, command: unknown, args: u
 }
 
 /** Consolidate only recognized connections in one guarded file save. */
-export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage: string, source: string, includeAssistance = true, warn: (message: string) => void = () => undefined, rebind = false, remove = false, previous?:LaunchSpec,selectedKey?:string,recognition:MigrationRecognition={}): string {
+export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage: string, source: string, warn: (message: string) => void = () => undefined, rebind = false, remove = false, previous?:LaunchSpec,selectedKey?:string,recognition:MigrationRecognition={}): string {
     if (!spec.service) { throw new Error('Registered service binding required.'); }
     if (Buffer.byteLength(source) > 1_048_576) { throw new Error('Configuration exceeds 1 MiB.'); }
     const verified=recognition.verifiedLaunchers??[];
@@ -103,7 +103,7 @@ export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage:
             &&previous.collection===spec.collection&&recognized(previous,storage,command,args,false,verified);
     const fields=spec.http?httpServerFields(agent==='copilot'?'vscode':agent,spec.http,agent==='codex'||agent==='claude'?recognition.helper:undefined):undefined;
     const options={retrievalKey:selectedKey??`airk-${spec.collection}`,...(selectedKey?{onlyKey:true,targetKey:selectedKey,selectedFamily:selectedKey==='airk'?'unified' as const:'retrieval' as const}:{}),entry:unifiedEntry(spec),fields,warn,remove,
-        recognizes:(family:'retrieval'|'explorer'|'unified',fields:Record<string,unknown>)=>{
+        recognizes:(family:'retrieval'|'unified',fields:Record<string,unknown>)=>{
             if(spec.http&&family==='unified'&&typeof fields.url==='string'){
                 const candidate=sameEndpoint(fields.url,spec.http.endpoint.url)?spec:previous?.http&&sameEndpoint(fields.url,previous.http.endpoint.url)?previous:undefined;
                 if(candidate?.http&&airkHttpDeclaration(agent,fields,candidate.http.connection_id))return true;
@@ -113,7 +113,7 @@ export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage:
                 const stale=httpConfigurationConnectionId(agent,fields);
                 return !!stale&&!!recognition.staleHttpIds?.has(stale)&&airkHttpDeclaration(agent,fields,stale);
             }
-            return family !== 'explorer' && matches(fields.command,fields.args);
+            return matches(fields.command,fields.args);
         }};
     const result=agent==='codex'?consolidateToml(source,options):consolidateJson(source,agent==='copilot'?'servers':'mcpServers',options);
     if(Buffer.byteLength(result)>1_048_576){throw new Error('Updated configuration would exceed 1 MiB; existing file preserved.');}
@@ -153,7 +153,7 @@ export function hasUnifiedVscodeConfig(spec: LaunchSpec, storage: string, source
 
 /** Local workspace files only; editor save owns unsaved-edit/version/conflict checks. */
 export async function migrateLocalAgents(spec: LaunchSpec, storage: string, check: () => void,
-    save: (destination: string, before: string, after: string) => Promise<void>, includeAssistance = true, remove = false, previous?:LaunchSpec, resolve?: (agent:LocalAgent,before:string)=>Promise<{spec:LaunchSpec;previous?:LaunchSpec;skip?:boolean}>,observe?:(destination:string,source:string)=>void): Promise<string[]> {
+    save: (destination: string, before: string, after: string) => Promise<void>, remove = false, previous?:LaunchSpec, resolve?: (agent:LocalAgent,before:string)=>Promise<{spec:LaunchSpec;previous?:LaunchSpec;skip?:boolean}>,observe?:(destination:string,source:string)=>void): Promise<string[]> {
     const messages: string[] = [];
     for (const agent of Object.keys(locations) as LocalAgent[]) {
         check();
@@ -172,7 +172,7 @@ export async function migrateLocalAgents(spec: LaunchSpec, storage: string, chec
             if (before === undefined) { continue; }
             const resolved=resolve&&!remove?await resolve(agent,before):{spec,previous};check();
             if(resolved.skip){observe?.(destination,before);continue;}
-            const after = migrateAgentConfig(agent, resolved.spec, storage, before, includeAssistance,
+            const after = migrateAgentConfig(agent, resolved.spec, storage, before,
                 warning => messages.push(`Updated ${agent} AIRK tool policy: ${warning} (${destination})`),false,remove,resolved.previous);
             if (after === before) { observe?.(destination,before);continue; }
             check();

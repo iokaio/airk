@@ -2,7 +2,51 @@
 
 These names come from the pre-retirement checkout at `618cb98e1`. Each group gives the reason for removing those cases and the surviving owner where applicable. Cases whose assertions moved under a new name also appear here. Focused results are recorded in the [Workbench ledger](ledger.md).
 
-This register covers 357 case names across 46 files.
+This register covers 382 case names across 55 files.
+
+## packages/ui/test/evidenceTools.dom.test.mjs
+
+The retired editor host, its controls or its embedded Admin bundle supplied the fixture. Browser routes and Workbench and Management entry points have separate coverage.
+
+- editor Evidence tools routes to original guided owner and preserves same-owner form full result and return position only
+
+## packages/ui/test/management.dom.test.mjs
+
+The retired editor host, its controls or its embedded Admin bundle supplied the fixture. Browser routes and Workbench and Management entry points have separate coverage.
+
+- real shared editor Service uses native port, the scoring handoff and early401 without browser credentials
+
+## packages/ui/test/managementBundle.test.mjs
+
+The retired editor host, its controls or its embedded Admin bundle supplied the fixture. Browser routes and Workbench and Management entry points have separate coverage.
+
+- actual shared management bundles the same presentation with exactly one consuming Preact owner
+- shared management source CSS remains scoped and includes actual folder-dialog styles
+
+## packages/ui/test/navigation.test.mjs
+
+The retired editor host, its controls or its embedded Admin bundle supplied the fixture. Browser routes and Workbench and Management entry points have separate coverage.
+
+- both hosts retain the twelve intended main destinations and exact existing route targets
+- retained editor evidence workflows and management links still parse without authority changes
+- Evidence tools retains every guided route and browser limitations without inventing a generic runner
+- browser Evidence tools Help next steps resolve actual complete bundled topics
+- owning native Explorer catalog includes the inert hub while retaining every literal old navigation target
+
+## packages/ui/test/outerManagement.dom.test.mjs
+
+The retired editor host, its controls or its embedded Admin bundle supplied the fixture. Browser routes and Workbench and Management entry points have separate coverage.
+
+- actual outer Explorer preserves draft nodes and pending outcomes through shared pages Help and Overview, then resets for a new native epoch
+
+## packages/ui/test/workbenchComposer.dom.test.mjs
+
+The secondary renderer and dashboard no longer exist. Main-panel, Management and Help renderer checks use their production entry points.
+
+- compact evidence menu keeps keyboard navigation, outside dismissal and focus return
+- the legacy composer displays the read scope and the separate active-file notice
+- tool forms load only on request and scope/recipe choices preserve existing session draft messages
+- without a project the Plus menu disables read actions and keeps help keyboard reachable
 
 ## packages/vscode/src/test/adminUiController.test.ts
 
@@ -105,6 +149,18 @@ The editor Assistance server, external suggestions and their session lifecycle w
 The editor Assistance server, external suggestions and their session lifecycle were retired. The main composer reviews proposed context in the Workbench panel.
 
 - Assistance bounds queued work and reports overload after draining accepted responses
+
+## packages/vscode/src/test/explorerBoundaries.test.ts
+
+The case asserted the retired Explorer controller, view, messages, routes or embedded presentation. The preserve inventory identifies the canonical Workbench, Management or browser owner for each reachable feature.
+
+- shared guided management bundles complete pure evidence workflows while refusing host controllers
+- Explorer contract modules depend only on other contract modules
+- bundle and source audits retain the same exact pure contracts including the error registry
+- manual setup admits only its exact generated native DTO type import
+- Explorer webview sources import only Preact, their own files and contracts
+- Explorer Assistance sources never reach host, service or retrieval modules
+- Built Explorer bundles contain no host implementation copies
 
 ## packages/vscode/src/test/explorerContracts.test.ts
 
@@ -590,3 +646,17 @@ These cases exercised the secondary notebook, form decoder, display or export. N
 The retired Editor Studio, Planner and Answer actions opened or wrote files through the Explorer controller. Browser strategy codecs and main Workbench citation tests retain their respective coverage.
 
 - answer source Open rechecks host authority after asynchronous source path resolution before editor effects
+
+## scripts/tests/check-explorer-hot-update.test.cjs
+
+The case asserted the retired Explorer controller, view, messages, routes or embedded presentation. The preserve inventory identifies the canonical Workbench, Management or browser owner for each reachable feature.
+
+- actual hot update qualification rejects restart, duplicate panels, wrong assets, lost route or lost dismissal
+
+## scripts/tests/test_package_extension.py
+
+The package no longer carries secondary webviews, embedded browser Admin, the UI pilot or Assistance. The packaging tests check the release module and Help bundle inventories.
+
+- test_listing_product_screenshots_are_explicit_bounded_public_assets
+- test_ui_pilot_runtime_requires_current_source_and_no_extra_loader
+- test_ui_pilot_runtime_missing_refuses_before_any_staging

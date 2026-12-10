@@ -91,6 +91,18 @@ function renderEvidence(state) {
         receipt.append(summary, body);
         result.append(receipt);
     }
+    for (const { id, label } of evidence?.followups ?? []) {
+        const follow = document.createElement('button');
+        follow.type = 'button';
+        follow.textContent = label;
+        follow.addEventListener('click', () => send({ type: 'evidence.follow', id }));
+        result.append(follow);
+    }
+    if (evidence?.omittedFollowups) {
+        const more = document.createElement('p');
+        more.textContent = evidence.omittedFollowups + ' additional follow-ups are listed in the native read.';
+        result.append(more);
+    }
     $('evidenceExport').hidden = !evidence?.observations.length;
 }
 `;

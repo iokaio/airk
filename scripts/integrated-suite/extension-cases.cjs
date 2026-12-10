@@ -9,11 +9,9 @@ const { createFixtureIndex } = require('./extension-fixture.cjs');
 const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, transferFromEditor, reviewClass } =
     require('./records-cases.cjs');
 
-const EXPLORER = '!!document.querySelector(".airk-explorer") && document.visibilityState === "visible"';
 const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
 const MANAGEMENT = 'document.title === "AIRK Management (v2)" && document.visibilityState === "visible"';
 const HELP = 'document.title === "AIRK Workbench Help" && !!document.querySelector("#help")';
-const LEGACY = '!!document.querySelector(\'textarea[aria-label="Request indexed evidence"]\') && document.visibilityState === "visible"';
 const RECORDS = 'section[aria-label="Project dispositions"]';
 const SCORING = 'airk.workbench.search-scoring/1';
 
@@ -104,78 +102,50 @@ async function boundService(c) {
     return { service, health };
 }
 
-async function watchSearch(c) {
-    await c.command('airk.explorer.open', '#search/query');
-    await listen(c, EXPLORER, 'search.session', '__airkSuiteSearch');
-}
-async function search(c, query, timeout = 30_000) {
-    await c.command('airk.explorer.search', query);
-    return await readView(c, EXPLORER, observations('__airkSuiteSearch') +
-        '?.filter(e=>e.session?.form?.query===' + JSON.stringify(query) + ' && !e.session.busy && (e.session.result || e.session.error)).at(-1)?.session',
-        'settled search for ' + query, timeout);
-}
 function settledSearchAfterBusy(events, query) {
-    const sessions = (events ?? []).map(event => event.session).filter(session => session?.form?.query === query);
+    const sessions = (events ?? []).map(event => event.state).filter(state => state?.query === query);
     const busy = sessions.findLastIndex(session => session.busy);
     return busy >= 0 && busy < sessions.length - 1 ? sessions.at(-1) : undefined;
 }
 
 async function searchParity(c, query, label, workspace = c.input.munarium) {
-    const view = await search(c, query);
+    const view = await workbenchSearch(c, query);
     await c.record(label + '-view', view);
-    expect(view.result && !view.error, 'Editor search refused: ' + JSON.stringify(view.error));
-    const form = view.form;
-    const args = ['search', '--args', JSON.stringify({
-        query, limit: form.limit, max_bytes: form.maxBytes, full_chunks: form.fullChunks,
-        ...(form.mode === 'policy' ? {} : { mode: form.mode }),
-        ...(form.pathPrefix ? { path_prefix: form.pathPrefix } : {}),
-        ...(form.limitPerIndex === undefined ? {} : { limit_per_index: form.limitPerIndex }),
-    })];
-    // Exercise the implicit CLI read from the same folder that owns the editor's native grant.
-    const cli = await c.cli(args, { cwd: workspace, timeout: 120_000 });
-    const actual = await c.record(label + '-editor', view.result.nativeResult ?? null);
+    const observation = view.searchRead;
+    expect(!view.error && observation?.request?.name === 'airk_search', view.error || 'Missing native passage search');
+    const input = { query, limit: 32, max_bytes: 65536 };
+    for (const [key, value] of Object.entries(input)) expect(observation.request.arguments[key] === value, 'Workbench search changed ' + key);
+    const cli = await c.cli(['search', '--args', JSON.stringify(input)], { cwd: workspace, timeout: 120_000 });
+    const actual = await c.record(label + '-editor', observation.response);
     const control = await c.record(label + '-cli', cli);
-    expect(view.result.nativeResult, 'Editor omitted the complete native search result');
     const comparison = await c.process('python', ['-B', path.join(__dirname, 'compare-reads.py'), 'text', actual, control], { allowFailure: true });
-    if (comparison.code !== 0) throw new CaseError('product failure', comparison.stderr.trim() || 'Search parity failed');
-    const hits = rows(view.result.nativeResult);
+    expect(comparison.code === 0, comparison.stderr.trim() || 'Whole native search responses differ');
+    for (const hit of rows(body(observation.response))) expect(hit.citation?.path && hit.citation.start_line > 0 &&
+        (hit.publication?.token || typeof hit.publication === 'string'), 'Missing native path, line or revision');
     const scoring = cli._meta?.[SCORING];
-    for (const hit of hits) {
-        expect(hit.citation?.path && hit.citation.start_line > 0 && (hit.publication?.token || typeof hit.publication === 'string'),
-            'Native search omitted a path, line or revision');
+    if (scoring?.state === 'scored') {
+        expect(isDeepStrictEqual(view.codeScoring?.scored, scoring.scored), 'Scored rows differ from the CLI');
     }
-    const ordinary = view.result.hits;
-    const nativeRanks = scoring?.state === 'scored' ? scoring.scored.map(item => item.ordinary_rank) : [];
-    const shownRanks = view.result.scoring?.scores?.map(item => item.ordinaryRank) ?? [];
-    expect(isDeepStrictEqual(shownRanks, nativeRanks), 'Editor and CLI reported different scored ranks');
-    if (scoring?.state === 'scored') expect(view.result.scoring?.message, 'Editor omitted the scoring disclosure');
-    return { view, cli, order: [...shownRanks.map(rank => ordinary[rank - 1]), ...ordinary.slice(shownRanks.length)] };
+    const order = await readView(c, WORKBENCH, '[...document.querySelectorAll(".wb-results .wb-locator")].map(el => el.textContent)', 'displayed citation order');
+    return { view, cli, order };
 }
 
 async function citation(c, view) {
-    const hit = view.result?.hits?.[0];
-    expect(hit?.path && hit.startLine > 0, 'No cited result is available to open');
-    const selector = 'button';
-    const ready = '[...document.querySelectorAll("button")].some(n=>n.textContent.trim()==="Open source" && !n.disabled)';
-    await readView(c, EXPLORER, ready, 'Open source control');
-    await c.ui.dispatch(EXPLORER, ready, '(()=>{const first=[...document.querySelectorAll(' + JSON.stringify(selector) +
-        ')].find(n=>n.textContent.trim()==="Open source"&&!n.disabled);if(!first)return false;first.click();return true;})()');
-    const expected = path.resolve(c.input.munarium, hit.path);
-    let location;
-    try {
-        location = await c.ui.until(async () => {
-            const value = await c.request('editor');
-            if (samePath(value?.path, expected)) return value;
-        }, 'cited file opened', 7000);
-    } catch (error) {
-        if (!/Editor UI timeout/.test(String(error))) throw error;
-        throw new CaseError('product failure', 'Cited file did not open in VS Code');
-    }
-    expect(location.line === hit.startLine, 'Editor opened line ' + location.line + ' instead of ' + hit.startLine);
-    await c.record('citation', { hit, location });
+    const hit = view.results?.[0];
+    expect(hit?.relative && hit.startLine > 0, 'No cited result is available to open');
+    const selector = '.wb-results .wk-result-title:not(:disabled)';
+    const first = 'document.querySelector(' + JSON.stringify(selector) + ')';
+    await readView(c, WORKBENCH, '!!' + first, 'Open indexed citation');
+    await c.ui.dispatch(WORKBENCH, '!!' + first, '(()=>{' + first + '.click();return true;})()');
+    const location = await c.ui.until(async () => {
+        const value = await c.request('editor');
+        return view.results.some(row => samePath(value?.path, path.resolve(row.root, row.origin.source_relative_path)) &&
+            value.line === row.startLine) && value;
+    }, 'exact cited file and line opened', 7000);
+    await c.record('citation', { results: view.results, location });
 }
 
-async function workbenchSearch(c, query, { selection = false } = {}) {
+async function workbenchSearch(c, query, { selection = false, timeout = 30_000 } = {}) {
     await c.command('airk.workbench2.open');
     await listen(c, WORKBENCH, 'state', '__airkSuiteWorkbench');
     if (selection) {
@@ -189,32 +159,9 @@ async function workbenchSearch(c, query, { selection = false } = {}) {
         await setInput(c, WORKBENCH, field, query);
         await click(c, WORKBENCH, visibleForm ? '.wb-search button[type="submit"]' : '#search button[type="submit"]');
     }
-    return await readView(c, WORKBENCH, observations('__airkSuiteWorkbench') +
-        '?.map(e=>e.state).filter(state=>!state.busy && (state.error || (state.initialized && state.query===' + JSON.stringify(query) + '))).at(-1)',
-        'settled Workbench search', 30_000);
-}
-
-async function createHistory(c, query) {
-    await c.command('airk.workbench.focus');
-    const field = 'textarea[aria-label="Request indexed evidence"]';
-    const input = '/search ' + query + ' --mode lexical';
-    await setInput(c, LEGACY, field, input);
-    const expression = 'document.querySelector(' + JSON.stringify(field) + ')';
-    await c.ui.dispatch(LEGACY, expression + '?.value===' + JSON.stringify(input),
-        '(()=>{const input=' + expression + ';input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));return true;})()');
-    await readView(c, LEGACY, '[...document.querySelectorAll("article.turn .input")].some(n=>n.textContent.includes(' +
-        JSON.stringify(query) + ')) && document.body.innerText.includes("Auto-saved")', 'auto-saved Workbench search', 35_000);
-    const installedHistory = path.join(c.profile, 'User', 'globalStorage', 'iokaio.airk', 'workbench', 'installations', c.input.installId);
-    const stat = await fs.stat(installedHistory);
-    expect(stat.isDirectory(), 'Workbench history was not stored under the CLI installation ID');
-}
-
-async function reopenHistory(c, query) {
-    await c.command('airk.workbench.focus');
-    await click(c, LEGACY, 'button[aria-label="Session history"]');
-    await click(c, LEGACY, '#session-history button.history-item');
-    await readView(c, LEGACY, '[...document.querySelectorAll("article.turn .input")].some(n=>n.textContent.includes(' +
-        JSON.stringify(query) + '))', 'reopened Workbench search history');
+    return await readView(c, WORKBENCH,
+        '(' + settledSearchAfterBusy.toString() + ')(' + observations('__airkSuiteWorkbench') + ', ' + JSON.stringify(query) + ')',
+        'fresh Workbench search completion', timeout);
 }
 
 async function openRecords(c) {
@@ -245,7 +192,6 @@ async function coveringWorkspace(c, createFixture = createFixtureIndex) {
 
 async function saveNote(c, query) {
     // Establish the inferred project grant without saving a workspace default.
-    await watchSearch(c);
     const scope = await search(c, query);
     await c.record('review-scope', scope);
     expect(scope.result && !scope.error, 'Implicit munarium search scope did not resolve');
@@ -301,11 +247,10 @@ async function reopenNote(c, saved) {
 }
 
 async function projectViews(c, expected) {
-    await c.command('airk.dashboard.focus');
-    await c.command('airk.explorer.open', '#overview');
+    await c.command('airk.management2.workspace');
     const names = JSON.stringify(expected.map(name => name.toLowerCase()));
-    const view = await readView(c, EXPLORER, '(()=>{const text=document.body.innerText;return ' + names +
-        '.every(name=>text.toLowerCase().includes(name))&&/\\bready\\b/i.test(text)&&text;})()', 'Explorer lists the expected ready indexes');
+    const view = await readView(c, MANAGEMENT, '(()=>{const text=document.body.innerText;return ' + names +
+        '.every(name=>text.toLowerCase().includes(name)) && text;})()', 'Management lists the expected workspace indexes');
     return view;
 }
 
@@ -396,8 +341,15 @@ async function writeRetainedRecords(c, file) {
 }
 
 async function browseEditorRecords(c, fixture, notes) {
-    await c.command('airk.explorer.open', '#indexing/window');
-    const selected = await c.ui.indexing({ action: 'windowScopeSelect', setName: fixture.name, project: fixture.project });
+    await c.command('airk.management2.workspace');
+    await listen(c, MANAGEMENT, 'state', '__airkSuiteScope');
+    const project = JSON.stringify(fixture.project);
+    const match = 'document.querySelector(\'input[data-scope="set"][value="\'+' + project + '+\'"]\')';
+    await readView(c, MANAGEMENT, '!!' + match, 'select the fixture index set');
+    await c.ui.dispatch(MANAGEMENT, '!!' + match, '(()=>{for(const choice of document.querySelectorAll("input[data-scope]"))choice.checked=choice===' + match + ';return true;})()');
+    await click(c, MANAGEMENT, 'button', 'Review and apply workspace scope');
+    const selected = await readView(c, MANAGEMENT, observations('__airkSuiteScope') +
+        '?.at(-1)?.state.observations.find(row=>row.operation==="window.scope.apply" && row.ok && row.input.project_ids.includes(' + project + '))', 'native scope grant');
     await c.record('records-window-selection', selected);
     const args = { view: 'project_list', project_id: fixture.project, classes: [reviewClass] };
     const file = path.join(c.directory, 'retained-record-list.json');
@@ -518,7 +470,7 @@ const cases = {
         await status(c, 'AIRK');
         const first = await boundService(c);
         const query = c.input.queries.search[0].query;
-        await createHistory(c, query);
+        await workbenchSearch(c, query);
         await c.takeScreenshot('previous');
         await c.close();
         c.installed = await c.install();
@@ -527,7 +479,8 @@ const cases = {
         const second = await boundService(c);
         expect(before.version === c.input.previous.version && after.version === c.input.candidate.version &&
             first.service.installation.install_id === second.service.installation.install_id, 'Upgrade did not reconnect on the same installation');
-        await reopenHistory(c, query);
+        const afterSearch = await workbenchSearch(c, query);
+        expect(!afterSearch.error && afterSearch.searchRead?.response, 'Updated Workbench did not read from the retained installation');
         await c.takeScreenshot('upgraded');
     },
     async '12.7'(c) {
@@ -586,13 +539,12 @@ const cases = {
         const opened = await boot(c, { workspace: file });
         expect(opened.folders.length === 2 && folders.every(root => opened.folders.some(folder => samePath(folder, root))),
             'VS Code did not open both workspace folders');
-        // The projects CLI and Explorer label registered folders by basename.
+        // Management lists the registered workspace folders.
         await c.record('multi-root', await projectViews(c, [c.input.index.name, path.basename(secondRoot)]));
         await c.takeScreenshot('multi-root');
     },
     async '13.2'(c) {
         await boot(c, { workspace: c.input.munarium });
-        await watchSearch(c);
         const errors = [];
         for (const query of c.input.queries.search.slice(0, 3)) {
             try {
@@ -607,8 +559,7 @@ const cases = {
     },
     async '13.3'(c) {
         await boot(c, { workspace: c.input.munarium });
-        await watchSearch(c);
-        const result = await search(c, c.input.queries.search[0].query);
+        const result = await workbenchSearch(c, c.input.queries.search[0].query);
         await c.record('search-view', result);
         await citation(c, result);
         await c.takeScreenshot('opened-source');
@@ -662,9 +613,8 @@ const cases = {
     async '13.7'(c) {
         const { workspace, query } = await coveringWorkspace(c);
         const before = await boot(c, { workspace });
-        let saved, historySaved = false;
+        let saved;
         const failures = [];
-        try { await createHistory(c, query); historySaved = true; } catch (error) { failures.push(error); }
         try { saved = await saveNote(c, query); } catch (error) { failures.push(error); }
         const first = await boundService(c);
         await c.close();
@@ -686,12 +636,6 @@ const cases = {
             first.service.installation.install_id === last.service.installation.install_id, 'Reopen did not retain the installation identity');
         if (reloaded) expect(beforeReload.pid !== reloaded.pid && reloaded.pid !== reopened.pid,
             'Reload did not replace the extension host');
-        if (historySaved) {
-            try {
-                await reopenHistory(c, query);
-                await c.takeScreenshot('reopened-history');
-            } catch (error) { failures.push(error); }
-        }
         if (saved) {
             try {
                 await reopenNote(c, saved);
@@ -723,13 +667,10 @@ const cases = {
         try {
             if (before.search_enabled === false) await toggle(true);
             await toggle(false);
-            await watchSearch(c);
             const off = await searchParity(c, query, 'without-scoring');
             await toggle(true);
-            await watchSearch(c);
             const on = await searchParity(c, query, 'with-scoring');
-            const identity = hit => [hit.path, hit.startLine, hit.endLine];
-            expect(!isDeepStrictEqual(off.order.map(identity), on.order.map(identity)), 'Search scoring did not change the order for the recorded query');
+            expect(!isDeepStrictEqual(off.order, on.order), 'Search scoring did not change the order for the recorded query');
         } finally {
             if (changed) {
                 const current = await c.cli(['scoring', 'status']);
@@ -743,44 +684,26 @@ const cases = {
     },
     async '13.9'(c) {
         await boot(c, { workspace: c.input.munarium });
-        await watchSearch(c);
         const query = c.input.queries.search[0].query;
-        const prior = await search(c, query);
+        const prior = await workbenchSearch(c, query);
         await c.record('prior-search', prior);
-        expect(prior.result?.query === query && !prior.error, 'Baseline search failed before restart');
+        expect(prior.query === query && prior.searchRead?.response && !prior.error, 'Baseline search failed before restart');
         await withStoppedService(c, async start => {
             const next = c.input.queries.search[2].query;
             try {
-                const interrupted = await search(c, next, 9000);
+                const interrupted = await workbenchSearch(c, next, { timeout: 9000 });
                 await c.record('interrupted', interrupted);
-                await c.record('native-failure', interrupted.nativeFailure ?? null);
+                await c.record('native-failure', interrupted.searchRead ?? { error: interrupted.error });
                 await c.takeScreenshot('interrupted');
-                expect(interrupted.failure?.retryable === true,
-                    'Editor search was not marked retryable: ' + JSON.stringify(interrupted.failure ?? interrupted.error ?? null));
-                expect(interrupted.nativeFailure?.error?.code, 'Editor dropped the native Stop refusal diagnostic');
-                expect(isDeepStrictEqual(interrupted.result, prior.result), 'Retryable search changed the retained result');
+                expect(interrupted.query === next && interrupted.error && !interrupted.busy, 'Workbench did not report the interrupted query');
+                expect(!interrupted.results.length, 'Failed search displayed an unrelated citation');
             } finally {
                 await start();
             }
-            // Start a new observation before clicking Retry. Recovery can republish the interrupted session.
-            await listen(c, EXPLORER, 'search.session', '__airkSuiteSearch');
-            try {
-                await click(c, EXPLORER, '.search-form button[type="submit"]', 'Retry search');
-            } catch (error) {
-                const control = (await c.ui.document(EXPLORER, `(() => {
-                    const form = document.querySelector('.search-form');
-                    const button = form?.querySelector('button[type="submit"]');
-                    return { query: form?.querySelector('input')?.value, label: button?.textContent.trim(), disabled: button?.disabled };
-                })()`).catch(() => undefined))?.value;
-                await c.record('retry-control', control ?? null);
-                throw error;
-            }
-            const recovered = await readView(c, EXPLORER,
-                '(' + settledSearchAfterBusy.toString() + ')(' + observations('__airkSuiteSearch') + ', ' + JSON.stringify(next) + ')',
-                'fresh search completion after Start for ' + next, 30_000);
+            const recovered = await workbenchSearch(c, next);
             await c.record('recovered', recovered);
             await c.takeScreenshot('recovered');
-            expect(recovered.result?.query === next && !recovered.error && !recovered.failure && !recovered.nativeFailure,
+            expect(recovered.query === next && !recovered.error && recovered.searchRead?.response,
                 'Fresh search after Start did not replace the retained result and clear the failure');
         });
     },
@@ -799,9 +722,8 @@ const cases = {
         requireInput(memberships.page?.items?.some(item => item.value.index_id === index.id), 'The covering index is not in an index set');
         await c.record('memberships', memberships);
         await boot(c, { workspace });
-        await watchSearch(c);
         const { cli, view } = await searchParity(c, query, 'covering-index', workspace);
-        for (const result of [body(cli), view.result.nativeResult]) {
+        for (const result of [body(cli), body(view.searchRead.response)]) {
             expect(result.schema === 'airk.combined-read/1' && result.selection?.selection?.owner === 'window' &&
                 isDeepStrictEqual(result.selection.index_ids, [index.id]) &&
                 result.members?.length === 1 && result.members[0].index_id === index.id,

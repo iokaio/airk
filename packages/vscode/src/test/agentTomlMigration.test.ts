@@ -35,23 +35,23 @@ enabled = false
 
 test('actual guarded Codex HTTPS migration preserves unrelated multiline instructions and other servers byte-for-byte',()=>{
     const before=instructions+owned+unrelated;
-    const after=migrateAgentConfig('codex',selected,storage,before,false);
+    const after=migrateAgentConfig('codex',selected,storage,before);
     assert.ok(after.startsWith(instructions),'unrelated multiline settings must remain byte-identical');
     assert.ok(after.endsWith(unrelated),'unrelated MCP syntax/comments must remain byte-identical');
     const rows=parseTomlDeclarations(after),airk=rows.find(row=>row.serverKey==='airk')!;
     assert.equal(airk.fields.url,info.endpoint.url);assert.equal(airk.fields.enabled,false);assert.equal(airk.fields.command,undefined);
     assert.equal(airk.fields.bearer_token_env_var,'AIRK_MCP_TOKEN_'+info.connection_id.toUpperCase());
     assert.ok(after.includes('# owned note')&&after.includes('# original launcher')&&after.includes('# original source'));
-    assert.equal(migrateAgentConfig('codex',selected,storage,after,false),after,'second pass must be byte-identical');
+    assert.equal(migrateAgentConfig('codex',selected,storage,after),after,'second pass must be byte-identical');
 });
 
 test('spoofed AIRK headers inside a TOML string cannot create or change a credential reference',()=>{
     const before=instructions+unrelated;
-    assert.equal(migrateAgentConfig('codex',selected,storage,before,false),before);
+    assert.equal(migrateAgentConfig('codex',selected,storage,before),before);
     assert.ok(!before.includes('AIRK_MCP_TOKEN_'));
 });
 
 test('guarded writer still refuses foreign owned-name entries and malformed overlapping inline tables',()=>{
-    assert.throws(()=>migrateAgentConfig('codex',selected,storage,instructions+owned.replace(JSON.stringify(original.command),'"foreign"')+unrelated,false),/Unrecognized/);
+    assert.throws(()=>migrateAgentConfig('codex',selected,storage,instructions+owned.replace(JSON.stringify(original.command),'"foreign"')+unrelated),/Unrecognized/);
     assert.throws(()=>parseTomlDeclarations('mcp_servers={ airk={ command="one" } }\n[mcp_servers.airk]\nargs=[]'),/conflicting_inline/);
 });

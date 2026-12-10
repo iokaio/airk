@@ -120,7 +120,7 @@ exports.activate=()=>{let reloading=false;void (async()=>{
  for(const index of [1,2]){const value=JSON.parse(texts[index]),servers=value[index===1?'mcpServers':'servers'];assert.equal(servers[name],undefined);assert.equal(servers.airk.disabled,true);assert.equal(servers.airk.env.AIRK_CLIENT,'fixture');assert.equal(servers.other.command,'preserve-other');assert.equal(servers.airk.command,definition.command);assert.deepEqual(servers.airk.args,definition.args);}
  }
  await vscode.commands.executeCommand('airk.installCli');assert.deepEqual(await Promise.all(files.map(file=>fs.readFile(file,'utf8'))),texts);
- await vscode.commands.executeCommand('airk.explorer.open','#manage/overview');
+ await vscode.commands.executeCommand('airk.management2.agents');
  await vscode.commands.executeCommand('notifications.showList');
  await fs.writeFile(${JSON.stringify(path.join(run,'notification-ready.json'))},JSON.stringify({project:spec.service.project}));
  const noticeDeadline=Date.now()+45000;

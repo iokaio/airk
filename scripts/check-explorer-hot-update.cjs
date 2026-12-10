@@ -7,9 +7,8 @@ const {createOwnedProfile,finishOwnedProfile}=require('./editor-owned-profile.cj
 const execute=promisify(execFile),sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const assert=(condition,message)=>{if(!condition)throw Error(message);};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const predicate="!!document.querySelector('.airk-explorer')";
-const noticeText='AIRK native execution is turned off in User settings.';
-const noticeExists=`[...document.querySelectorAll('aside.dismissible-notice')].some(n=>n.innerText.includes(${JSON.stringify(noticeText)})||n.innerText.includes('Enable native execution in AIRK settings to load and manage indexes.'))`;
+const workbenchDocument = "document.title.includes('Workbench') && !!document.querySelector('#query')";
+const helpDocument = "!!document.querySelector('#help')";
 const hasValue=value=>value!==undefined&&value!==null&&value!==false;
 const cleanOwnedExit=(exit,quitError,forced)=>!!exit&&exit.code===0&&exit.signal===null&&!quitError&&!forced;
 async function readMailbox(filename){try{return JSON.parse(await fs.readFile(filename,'utf8'));}catch(error){if(error.code==='ENOENT')return undefined;throw error;}}
@@ -18,10 +17,9 @@ function qualify(before,after,baseline,candidate){
     assert(baseline.identity!==candidate.identity,'Two distinct sealed update inventories are required');
     assert(before.host.pid===after.host.pid&&before.host.boot===after.host.boot,'The actual extension host restarted');
     assert(isDeepStrictEqual(before.host.profile,after.host.profile),'The actual private profile changed');
-    assert(before.tabs===1&&after.tabs===1,'Explorer singleton was not retained');
+    assert(before.tabs===1&&after.tabs===1,'Workbench singleton was not retained');
     assert(before.asset.includes(baseline.identity)&&after.asset.includes(candidate.identity),'Actual webview assets do not match both sealed packages');
-    assert(before.route===after.route,'The open Explorer route was lost during automatic replacement');
-    assert(after.noticeAbsent===true&&after.reopenedNoticeAbsent===true,'A saved notice dismissal reappeared');
+    assert(after.reopenedTabs === 1, 'Closing and reopening the Workbench failed');
     return {qualified:true,scope:'actual same-window UI only; native execution disabled',baseline,candidate,before,after};
 }
 // The separate development driver only calls the actual installed extension API.
@@ -44,12 +42,13 @@ async function privateDriver(){
             let value,error;
             try{
                 if(vscode.workspace.getConfiguration('airk').get('runtime.nativeExecution')!==false)throw Error('Native execution was unexpectedly enabled');
-                if(request.action==='open')value=await vscode.commands.executeCommand('airk.explorer.open',request.route);
+                if(request.action==='open')value=await vscode.commands.executeCommand('airk.workbench2.open');
+                else if(request.action==='help')value=await vscode.commands.executeCommand('airk.management2.help');
                 else if(request.action==='close'){
-                    const tabs=vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>tab.label==='AIRK Explorer');
+                    const tabs=vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>tab.label==='AIRK Workbench');
                     value=await vscode.window.tabGroups.close(tabs,true);
                 }else if(request.action==='identity')value={pid:process.pid,boot,profile};
-                else if(request.action==='tabs')value=vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>tab.label==='AIRK Explorer').length;
+                else if(request.action==='tabs')value=vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>tab.label==='AIRK Workbench').length;
                 else if(request.action==='quit'){await write('reply-'+sequence,{value:true});await vscode.commands.executeCommand('workbench.action.quit');return;}
                 else throw Error('Unknown private UI action');
             }catch(problem){error=String(problem);}
@@ -89,7 +88,7 @@ async function main(args=process.argv.slice(2)){
     const profileOwner=await createOwnedProfile(run),profile=profileOwner.profile;
     const clientHome=path.join(run,'client-home');let env=privateClientEnvironment(privateEditorEnvironment(),clientHome),child,ui,sequence=0,closed,ownedExit,launchFailure,finalResult,cleanupConfirmed=false;
     for(const directory of [clientHome,extensions,driver,source,path.join(profile,'User')])await fs.mkdir(directory,{recursive:true,mode:0o700});
-    await fs.writeFile(path.join(profile,'User/settings.json'),JSON.stringify({'airk.runtime.nativeExecution':false,'airk.cli.autoInstall':false,'airk.explorer.assistance.enabled':false,'airk.service.installDir':path.join(run,'native-disabled'),'window.restoreWindows':'none','security.workspace.trust.enabled':false,'extensions.autoUpdate':false,'update.mode':'none'}));
+    await fs.writeFile(path.join(profile,'User/settings.json'),JSON.stringify({'airk.runtime.nativeExecution':false,'airk.cli.autoInstall':false,'airk.service.installDir':path.join(run,'native-disabled'),'window.restoreWindows':'none','security.workspace.trust.enabled':false,'extensions.autoUpdate':false,'update.mode':'none'}));
     await fs.writeFile(path.join(driver,'package.json'),JSON.stringify({name:'airk-owned-hot-ui-driver',publisher:'local-test',version:'0.0.1',engines:{vscode:'^1.140.0'},activationEvents:['onStartupFinished'],main:'driver.cjs'}));
     await fs.writeFile(path.join(driver,'driver.cjs'),'exports.activate=()=>('+privateDriver.toString()+')();');
     await fs.writeFile(path.join(run,'driver-config.json'),JSON.stringify({profile,extensions,deadline:deadline+20000}));
@@ -97,8 +96,14 @@ async function main(args=process.argv.slice(2)){
     async function install(file,label){const result=await execute(editor,[cli,'--user-data-dir',profile,'--extensions-dir',extensions,'--install-extension',file,'--force'],{env:{...env,ELECTRON_RUN_AS_NODE:'1'},timeout:remaining(),maxBuffer:1048576});await fs.writeFile(path.join(run,label+'.log'),result.stdout+result.stderr);}
     async function poll(action,label,end=deadline,cleanup=false){while(Date.now()<end){assert(!launchFailure&&!ownedExit,'Owned Code exited before '+label+': '+String(launchFailure??JSON.stringify(ownedExit)));if(!cleanup){const failure=await readMailbox(path.join(run,'driver-error.json'));if(failure)throw Error(JSON.stringify(failure));}const value=await action();if(hasValue(value))return value;await sleep(100);}throw Error(label+' deadline expired');}
     async function rpc(action,extra={},cleanup=false){const number=++sequence;await publishMailbox(path.join(run,'request-'+number+'.json'),{action,...extra});const reply=await poll(()=>readMailbox(path.join(run,'reply-'+number+'.json')),'Private driver response',cleanup?Date.now()+5000:deadline,cleanup);assert(!reply.error,reply.error);return reply.value;}
-    const routeExpression="JSON.stringify([document.querySelector('main.content')?.getAttribute('aria-label'),document.querySelector('button[role=tab][aria-selected=true]')?.id??null])";
-    async function observation(identity){const dom=await ui.until(async()=>(await ui.document(predicate,`(()=>{const asset=[...document.scripts].find(s=>s.src.includes('explorerWebview.js'))?.src;return asset?.includes(${JSON.stringify(identity)})?{asset,route:${routeExpression},noticeAbsent:!(${noticeExists})}:false;})()`))?.value,'Exact sealed webview asset');return {...dom,host:await rpc('identity'),tabs:await rpc('tabs')};}
+    async function observation(identity) {
+        const asset=await ui.until(async()=>{
+            await rpc('help');
+            const result=await ui.document(helpDocument, `[...document.scripts].find(s=>s.src.includes('workbenchHelpWebview.js') && s.src.includes(${JSON.stringify(identity)}))?.src`);
+            return result?.value;
+        }, 'Help loaded the verified replacement asset');
+        return {asset,host:await rpc('identity'),tabs:await rpc('tabs')};
+    }
     try{
         await install(baselineFile,'install-baseline');
         const server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve));
@@ -106,16 +111,17 @@ async function main(args=process.argv.slice(2)){
         child=spawn(editor,[source,'--new-window','--wait','--user-data-dir',profile,'--extensions-dir',extensions,'--extensionDevelopmentPath='+driver,'--remote-debugging-port='+port,'--remote-debugging-address','127.0.0.1','--skip-welcome','--skip-release-notes','--disable-updates','--disable-telemetry','--disable-workspace-trust'],{env:{...env,AIRK_HOT_UI_RUN:run},stdio:['ignore',log.fd,log.fd]});
         closed=new Promise(resolve=>{child.once('error',error=>{launchFailure=error;});child.once('close',(code,signal)=>{void log.close();ownedExit={code,signal};resolve(ownedExit);});});
         await poll(()=>readMailbox(path.join(run,'driver-ready.json')),'Actual installed extension activation');
-        ui=await editorUi(port,deadline);await rpc('open',{route:'#indexing/window'});
-        await ui.until(async()=>(await ui.document(predicate,"!!document.querySelector('#tab-indexing-window[aria-selected=true]')"))?.value,'Requested original Indexing route');
+        ui=await editorUi(port,deadline);await rpc('open');
+        await ui.until(async()=>(await ui.document(workbenchDocument,'true'))?.value,'Main Workbench opened');
         const before=await observation(baseline.identity);await save('before',before);
-        await ui.dispatch(predicate,noticeExists,`(()=>{const n=[...document.querySelectorAll('aside.dismissible-notice')].find(n=>n.innerText.includes(${JSON.stringify(noticeText)}));n.querySelector('button[aria-label="Dismiss notice"]').click();return true;})()`);
-        await ui.until(async()=>(await ui.document(predicate,`!(${noticeExists})`))?.value,'Persisted native-disabled notice dismissal');
+        await rpc('open');
         await install(candidateFile,'install-candidate-with-editor-open');
         const after=await observation(candidate.identity);await save('after',after);
-        for(const [route,label,tab]of [['#overview','Overview',null],['#manage/service','Management','tab-manage-service'],['#indexing/window','Indexing','tab-indexing-window']]){await rpc('open',{route});await ui.until(async()=>(await ui.document(predicate,`${routeExpression}===${JSON.stringify(JSON.stringify([label,tab]))}&&!(${noticeExists})`))?.value,'Dismissal on requested screen');assert(await rpc('tabs')===1,'Navigation duplicated Explorer');}
-        await rpc('close');await rpc('open',{route:'#indexing/window'});await ui.until(async()=>(await ui.document(predicate,"!!document.querySelector('#tab-indexing-window[aria-selected=true]')"))?.value,'Reopened requested Indexing route');const reopened=await observation(candidate.identity);
-        after.reopenedNoticeAbsent=reopened.noticeAbsent;assert(isDeepStrictEqual(after.host,reopened.host),'Reopening restarted the host');
+        assert(after.tabs===1,'Automatic replacement lost the open Workbench');
+        await rpc('close');assert(await rpc('tabs')===0,'Workbench did not close');
+        await rpc('open');await rpc('open');
+        await ui.until(async()=>(await ui.document(workbenchDocument,'true'))?.value,'Reopened Workbench editor');
+        after.reopenedTabs=await rpc('tabs');
         finalResult=qualify(before,after,baseline,candidate);finalResult.run=run;finalResult.dispatches=ui.dispatchReceipts();
     }catch(error){await save('failure',{error:String(error),stack:error.stack,baseline,candidate});throw error;}
     finally{
@@ -127,5 +133,5 @@ async function main(args=process.argv.slice(2)){
     assert(cleanupConfirmed,'Owned Code/profile cleanup was not confirmed; no successful result published');
     await save('result',finalResult);console.log(JSON.stringify(finalResult,null,2));
 }
-module.exports={qualify,verifyArchive,noticeExists,hasValue,readMailbox,publishMailbox,cleanOwnedExit};
+module.exports={qualify,verifyArchive,hasValue,readMailbox,publishMailbox,cleanOwnedExit};
 if(require.main===module)main().catch(error=>{console.error(error);process.exitCode=1;});

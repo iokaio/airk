@@ -225,6 +225,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const observed = await readEditorEvidence(transport, defaultCodeSearch(query), argumentsForScope);
             if (generation !== this.generation || this.disposed) return;
             if (scope !== JSON.stringify(this.deps.host.windowScope.retryScope())) throw new Error('The workspace scope changed during the read.');
+            this.state = { ...this.state, searchRead: observed.observation };
             const payload = toolBody(observed.observation.response);
             const refusal = workerStartRefusal(payload.error);
             if (refusal) throw Error(refusal);
@@ -315,6 +316,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const observed = await readEditorEvidence(transport,{tool:'airk_search',arguments:args},scope);
             if (generation!==this.generation || binding!==JSON.stringify(owner.retryScope())) return;
             if (handle) this.tree.selection(handle);
+            this.state = { ...this.state, searchRead: observed.observation };
             const payload=toolBody(observed.observation.response), selected=record(payload.selection);
             const refusal = workerStartRefusal(payload.error);
             if (refusal) throw Error(refusal);
@@ -632,7 +634,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             else await this.search(message.query);
             return;
         }
-        if (message.type === 'evidence.read' || message.type === 'evidence.check' || message.type === 'evidence.next') {
+        if (message.type === 'evidence.read' || message.type === 'evidence.check' || message.type === 'evidence.follow' || message.type === 'evidence.next') {
             await this.evidenceTools.run(message);
             return;
         }

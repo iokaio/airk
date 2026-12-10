@@ -135,6 +135,11 @@ function addJobsControls(root) {
     usage.append(text('h2', 'Usage report'), bindingField, daysField, field('Format', format),
         nativeButton('Read usage report', 'usage.document', () => digestOf(binding.value) && days.value && days.checkValidity()
             ? { usage_document: { project: binding.value, read: { report: { days: Number(days.value), format: format.value } } } } : undefined));
+    const report = state.observations.findLast(item => item.operation === 'usage.document' && item.input?.usage_document?.read?.report && adminValue(item)?.status === 'usage_document');
+    if (report) {
+        for (const [label, delivery] of [['Copy report', 'copy'], ['Save report', 'save']])
+            usage.append(button(label, () => vscode.postMessage({ type: 'usage-document', id: report.id, delivery }), true));
+    }
     root.append(usage);
 }
 function previousExitNotice(previous) {

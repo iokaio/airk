@@ -233,8 +233,8 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
         { windowScope: scope } as unknown as import('../airkctl/features/explorerHost').AirkctlExplorerHost,
         { state: { kind: 'ready' }, onDidChangeState: subscription, session: { json: async () => ({ schema: 1, entries: [] }) } } as unknown as import('../airkctl').Airkctl,
         async () => {});
-    controller.resolveWebviewView({ webview: { onDidReceiveMessage: subscription, postMessage: (message: { state: ManagementState }) => panelStates.push(message.state) },
-        onDidChangeVisibility: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewView);
+    (controller as unknown as { attach(panel: import('vscode').WebviewPanel): void }).attach({ webview: { onDidReceiveMessage: subscription, postMessage: (message: { state: ManagementState }) => panelStates.push(message.state) },
+        onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewPanel);
     const receive = (message: NonNullable<ReturnType<typeof parseManagementMessage>>) =>
         (controller as unknown as { receive: (value: typeof message) => Promise<void> }).receive(message);
     const checked = () => panelStates.at(-1)?.workspaceChoices.filter(choice => choice.selected).map(choice => choice.id);

@@ -170,6 +170,7 @@ export type ManagementMessage =
     | { readonly type: 'service-command' }
     | { readonly type: 'service-reconnect' }
     | { readonly type: 'copy' | 'save'; readonly selected: readonly string[]; readonly format?: ManagementExportFormat }
+    | { readonly type: 'usage-document'; readonly id: string; readonly delivery: 'copy' | 'save' }
     | { readonly type: 'export-catalog'; readonly selected: readonly string[] };
 
 export function screenOf(value: unknown): ManagementScreen | undefined {
@@ -225,6 +226,8 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         return { type: row.type, setting: row.setting, expectedRevision: row.expectedRevision, enabled: row.enabled };
     }
     if (row.type === 'help') return typeof row.topic === 'string' && row.topic.length <= 256 ? { type: 'help', topic: row.topic.trim() } : undefined;
+    if (row.type === 'usage-document') return Object.keys(row).length === 3 && typeof row.id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(row.id)
+        && (row.delivery === 'copy' || row.delivery === 'save') ? { type: row.type, id: row.id, delivery: row.delivery } : undefined;
     if (row.type === 'copy' || row.type === 'save' || row.type === 'export-catalog') {
         if (!Array.isArray(row.selected) || row.selected.length > 256
             || !row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id))) return undefined;
@@ -275,6 +278,19 @@ export function resultSignals(value: unknown): ResultSignals {
         }
     }
     return { readiness: readiness.slice(0, 32), coverage: coverage.slice(0, 32), continuation: continuation.slice(0, 16), truncated };
+}
+
+/** Deliver the document the service rendered for the retained report request. */
+export function retainedUsageDocument(observation: NativeObservation | undefined) {
+    if (!observation?.ok || observation.screen !== 'jobs' || observation.operation !== 'usage.document') return;
+    const request = rec(rec(observation.input)?.usage_document);
+    const format = rec(rec(request?.read)?.report)?.format;
+    const envelope = rec(observation.output), result = rec(envelope?.result);
+    if (envelope?.ok !== true || envelope.operation !== 'usage.document' || result?.status !== 'usage_document') return;
+    const document = result.document;
+    if (format === 'json' && rec(document)) return { text: JSON.stringify(document, null, 2), extension: 'json' };
+    if ((format === 'csv' || format === 'markdown') && typeof document === 'string')
+        return { text: document, extension: format === 'csv' ? 'csv' : 'md' };
 }
 
 export function exportManagement(state: Pick<ManagementState, 'screen' | 'ready' | 'observations'>, selected: readonly string[] = [],

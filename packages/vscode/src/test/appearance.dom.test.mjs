@@ -145,7 +145,7 @@ test('Management Start displays busy, then the canonical status and the result w
             return { schema: 1, service: { state: service === 'ready' ? 'running' : 'not_running' } };
         },
     }, async () => {});
-    controller.resolveWebviewView({ visible: true, onDidChangeVisibility: eventSubscription, onDidDispose: eventSubscription,
+    controller.attach({ visible: true, onDidChangeViewState: eventSubscription, onDidDispose: eventSubscription,
         webview: { onDidReceiveMessage: callback => { receive = callback; return eventSubscription(); },
             postMessage: async message => {
                 if (message.type === 'state') { latest = message.state; changes.dispatchEvent(new Event('state')); }
@@ -293,7 +293,7 @@ async function lifecycleFixture(t, action, { preparationOnly = false, framed = f
         },
     }, async () => {});
     t.after(() => controller.dispose());
-    controller.resolveWebviewView({ visible: true, onDidChangeVisibility: eventSubscription, onDidDispose: eventSubscription,
+    controller.attach({ visible: true, onDidChangeViewState: eventSubscription, onDidDispose: eventSubscription,
         webview: { onDidReceiveMessage: callback => { receive = callback; return eventSubscription(); },
             postMessage: async message => {
                 if (message.type === 'state') { latest = message.state; signals.dispatchEvent(new Event('state')); }

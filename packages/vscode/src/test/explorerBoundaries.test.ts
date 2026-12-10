@@ -6,13 +6,9 @@ import test from 'node:test';
 import * as ts from 'typescript';
 import {build as bundle} from 'esbuild';
 
-// Import boundaries for the AIRK Explorer. The repository has no linter, so this
-// test reads the TypeScript sources directly (out/test → ../../src).
+// Verify the editor host, bundle, and native process boundaries from source.
 const source = path.resolve(__dirname, '..', '..', 'src');
 const compiled = path.resolve(__dirname, '..');
-const CONTRACTS = new Set(['adminUiContract', 'explorerContracts', 'uiPilotContract', 'explorerRoutes', 'explorerFeatures', 'explorerErrors', 'explorerStatus', 'explorerStrategies', 'explorerStrategyDrafts', 'explorerStrategyPlanner', 'explorerDrafts', 'indexingCatalog', 'agentFacts', 'publications']);
-const WEBVIEW_PACKAGES = new Set(['preact', 'preact/hooks', 'preact/jsx-runtime', 'airk-explorer-help']);
-const ASSISTANCE_BUILTINS = new Set(['node:crypto', 'node:fs', 'node:fs/promises', 'node:net', 'node:os', 'node:path', 'node:process', 'node:readline']);
 const HOST_MARKERS = ['class ServiceClient', 'class NativeControlTransport', 'class NativeSession', 'class IntentJournal', 'class PrivateIntentStore', 'function probeMcp', 'class ServiceConsoleController', 'class RuntimeHost'];
 
 function sources(directory: string): string[] {
@@ -30,7 +26,6 @@ function target(from: string, specifier: string): string {
     return path.relative(source, path.resolve(path.dirname(from), specifier)).replaceAll('\\', '/').replace(/\.(tsx?|js)$/, '');
 }
 const relative = (specifier: string) => specifier.startsWith('./') || specifier.startsWith('../');
-const contract = (from: string, specifier: string) => relative(specifier) && CONTRACTS.has(target(from, specifier));
 const within = (from: string, specifier: string, directory: string) => relative(specifier) && target(from, specifier).startsWith(directory + '/');
 function typeOnly(from: string, specifier: string): boolean {
     const tree = ts.createSourceFile(from, fs.readFileSync(from, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -45,35 +40,6 @@ test('the standalone uninstall hook bundles only itself and Node built-ins (plan
     assert.deepEqual(inputs,['src/uninstallHook.ts'],'the hook removes editor-owned storage only; no native runner, agent or service module');
 });
 
-test('shared guided management bundles complete pure evidence workflows while refusing host controllers',async()=>{
-    const root=path.dirname(source);
-    const build=require(path.join(root,'scripts','build-explorer.cjs')) as {
-        checkInputs(name:string,metafile:{inputs:Record<string,unknown>},allowed:(string|RegExp)[]):void;
-        CONTRACTS:string[];SHARED_MANAGEMENT_INPUTS:string[];
-        sharedAdminStylePlugin():import('esbuild').Plugin;
-    };
-    const help=fs.readFileSync(path.resolve(root,'../ui/generated/help-manifest.json'),'utf8');
-    const result=await bundle({absWorkingDir:root,entryPoints:['src/explorerWebview/main.tsx'],bundle:true,write:false,
-        metafile:true,outdir:'out',platform:'browser',format:'iife',target:'es2022',jsx:'automatic',jsxImportSource:'preact',
-        alias:{preact:path.join(root,'node_modules/preact')},plugins:[build.sharedAdminStylePlugin(),{
-            name:'retained-help-manifest',setup(plugin){
-                plugin.onResolve({filter:/^airk-explorer-help$/},()=>({path:'catalog',namespace:'airk-explorer-help'}));
-                plugin.onLoad({filter:/.*/,namespace:'airk-explorer-help'},()=>({contents:help,loader:'json'}));
-            },
-        }],logLevel:'silent'});
-    const allowed=[/^src\/explorerWebview\//,...build.CONTRACTS,...build.SHARED_MANAGEMENT_INPUTS,
-        /^node_modules\/preact\//,/^airk-explorer-help:/,/^airk-shared-admin-css:/];
-    build.checkInputs('guided-management regression',result.metafile!,allowed);
-    const inputs=Object.keys(result.metafile!.inputs);
-    for(const required of ['../admin/src/EvidenceToolsScreen.tsx','../admin/src/ReviewScreen.tsx','../admin/src/StrategiesScreen.tsx',
-        'src/generated/readBudget.ts','src/explorerFacts.ts','src/explorerReviewCore.ts','src/explorerStrategyRunnerCore.ts','src/explorerPlanFiles.ts'])assert.ok(inputs.includes(required),required);
-    for(const forbidden of ['src/explorerEvidence.ts','src/serviceClient.ts','src/nativeSession.ts','src/intentJournal.ts']){
-        assert.ok(!inputs.includes(forbidden),forbidden);
-        assert.throws(()=>build.checkInputs('injected host controller',{inputs:{[forbidden]:{}}},allowed),/outside the allowlist/);
-    }
-    for(const output of result.outputFiles??[])for(const marker of HOST_MARKERS)assert.ok(!output.text.includes(marker),marker);
-});
-
 test('all editor bundle inputs and inline assets refuse host dependencies', () => {
     const build = require(path.join(path.dirname(source),'scripts','build-explorer.cjs'));
     for (const allowed of Object.values(build.EDITOR_INPUTS)) {
@@ -85,37 +51,6 @@ test('all editor bundle inputs and inline assets refuse host dependencies', () =
         assert.throws(()=>build.checkedEditorAsset(text,false), /closing tag, host code or runtime import/);
     }
     assert.throws(()=>build.checkedEditorAsset('document.title;',true),/Preact license/);
-});
-
-test('Explorer contract modules depend only on other contract modules', () => {
-    for (const name of CONTRACTS) {
-        const file = path.join(source, name + '.ts');
-        if (!fs.existsSync(file)) { continue; }
-        for (const specifier of imports(file)) {
-            const generated = name === 'uiPilotContract' && specifier === './generated/i2' && typeOnly(file, specifier);
-            assert.ok(contract(file, specifier) || generated, `${name} imports ${specifier}; contracts must stay free of Node, vscode and host modules`);
-        }
-    }
-});
-
-test('bundle and source audits retain the same exact pure contracts including the error registry',()=>{
-    const build=fs.readFileSync(path.resolve(source,'..','scripts','build-explorer.cjs'),'utf8');
-    const declaration=/const CONTRACTS = \[([^\]]+)\];/.exec(build)?.[1];
-    assert.ok(declaration,'bundle has an explicit contract list');
-    const bundled=[...declaration.matchAll(/'src\/([A-Za-z]+)\.ts'/g)].map(match=>match[1]).sort();
-    assert.deepEqual(bundled,[...CONTRACTS].sort());
-    const file=path.join(source,'explorerErrors.ts');
-    assert.deepEqual(imports(file),[],'the error registry has no host, browser or Node imports');
-    const tree=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true);
-    for(const statement of tree.statements){
-        assert.ok(ts.isTypeAliasDeclaration(statement)||ts.isInterfaceDeclaration(statement)||ts.isFunctionDeclaration(statement)||ts.isVariableStatement(statement),
-            'the error registry contains only types, constants and inert function bodies');
-        if(ts.isVariableStatement(statement))for(const declaration of statement.declarationList.declarations){
-            const initializer=declaration.initializer;
-            assert.ok(initializer&&ts.isSatisfiesExpression(initializer)&&ts.isAsExpression(initializer.expression)
-                &&ts.isObjectLiteralExpression(initializer.expression.expression),'the top-level error registry is a literal constant');
-        }
-    }
 });
 
 test('the shared Indexing contract adds no host/browser dependencies to the uninstall worker',()=>{
@@ -153,52 +88,6 @@ test('native read retry validators retain a pure shared dependency boundary',()=
         'shared retry validators perform no startup work');
 });
 
-/** The approved manual setup DTO import carries no runtime code or write authority. */
-function manualDtoImportAllowed(from: string, specifier: string, isTypeImport: boolean): boolean {
-    return path.resolve(from) === path.join(source, 'explorerWebview', 'agents.tsx')
-        && specifier === '../generated/i2' && isTypeImport;
-}
-
-test('manual setup admits only its exact generated native DTO type import', () => {
-    const view = path.join(source, 'explorerWebview', 'agents.tsx');
-    assert.equal(manualDtoImportAllowed(view, '../generated/i2', true), true);
-    for (const [file, specifier, typeOnly] of [
-        [view, '../generated/i2', false],
-        [view, '../airkctl/session', true],
-        [view, '../generated/i3', true],
-        [path.join(source, 'explorerWebview', 'api.ts'), '../generated/i2', true],
-    ] as const) assert.equal(manualDtoImportAllowed(file, specifier, typeOnly), false, `${file}: ${specifier}`);
-});
-
-test('Explorer webview sources import only Preact, their own files and contracts', () => {
-    const files = sources(path.join(source, 'explorerWebview'));
-    assert.ok(files.length > 0, 'webview sources are present');
-    for (const file of files) {
-        for (const specifier of imports(file)) {
-            // The approved native management consumer reuses the one Admin
-            // presentation and its credential-free native lifetime facade.
-            // This exception belongs only to that named consumer, never to
-            // arbitrary editor views or any Node/host implementation.
-            const management = (path.basename(file) === 'adminLinks.tsx' && target(file, specifier) === '../../ui/src/management' && typeOnly(file, specifier)) || path.basename(file) === 'sharedManagement.tsx' && (
-                ['../../ui/src/management', '../../ui/src/nativeSessionLifetime', '../../admin/src/session', '../../admin/src/envelope'].includes(target(file, specifier))
-                || target(file, specifier) === '../../ui/src/apiPort' && typeOnly(file, specifier)
-                || specifier === 'airk-shared-admin-css');
-            const shared = target(file, specifier) === '../../ui/src/pilotPresentation'
-                || target(file, specifier) === '../../ui/src/helpSearch'
-                || ['help.tsx', 'search.tsx'].includes(path.basename(file)) && target(file, specifier) === '../../ui/src/searchCounts'
-                || target(file, specifier) === '../../ui/src/helpRoute'
-                || target(file, specifier) === '../../ui/src/helpMarkdown'
-                || target(file, specifier) === '../../ui/src/helpToolPresentation'
-                || target(file, specifier) === '../../ui/src/navigation'
-                || target(file, specifier) === '../../ui/generated/help-manifest.json' && typeOnly(file, specifier)
-                || target(file, specifier) === '../../ui/src/pilotContract' && typeOnly(file, specifier);
-            const allowed = WEBVIEW_PACKAGES.has(specifier) || within(file, specifier, 'explorerWebview') || contract(file, specifier) || shared || management
-                || manualDtoImportAllowed(file, specifier, typeOnly(file, specifier));
-            assert.ok(allowed, `${path.relative(source, file)} imports ${specifier}`);
-        }
-    }
-});
-
 test('the shared pilot presenter has no browser, native or Preact runtime dependency', () => {
     const presenter = path.resolve(source, '../../ui/src/pilotPresentation.ts');
     assert.deepEqual(imports(presenter), ['./pilotContract', './pilotProjection']);
@@ -219,32 +108,13 @@ test('the shared pilot presenter has no browser, native or Preact runtime depend
     }
 });
 
-test('Explorer Assistance sources never reach host, service or retrieval modules', () => {
-    for (const file of sources(path.join(source, 'explorerAssistance'))) {
-        for (const specifier of imports(file)) {
-            const allowed = ASSISTANCE_BUILTINS.has(specifier) || specifier === 'airk-explorer-help' || within(file, specifier, 'explorerAssistance') || contract(file, specifier);
-            assert.ok(allowed, `${path.relative(source, file)} imports ${specifier}; Assistance may not call vscode, the service or retrieval`);
-        }
-    }
-});
-
 test('Host modules load bundles by path, never by importing bundle sources', () => {
     const host = fs.readdirSync(source).filter(name => name.endsWith('.ts')).map(name => path.join(source, name));
     for (const file of host) {
         for (const specifier of imports(file)) {
-            assert.ok(!within(file, specifier, 'explorerWebview') && !within(file, specifier, 'explorerAssistance'),
+            assert.ok(!within(file, specifier, 'editorWebview'),
                 `${path.relative(source, file)} imports bundle source ${specifier}`);
         }
-    }
-});
-
-test('Built Explorer bundles contain no host implementation copies', { skip: !fs.existsSync(path.join(compiled, 'explorerWebview.js')) }, () => {
-    for (const name of ['explorerWebview.js', 'explorerAssistance.js']) {
-        const file = path.join(compiled, name);
-        if (!fs.existsSync(file)) { continue; }
-        const text = fs.readFileSync(file, 'utf8');
-        for (const marker of HOST_MARKERS) { assert.ok(!text.includes(marker), `${name} contains ${marker}`); }
-        assert.doesNotMatch(text, /\brequire\s*\(\s*["']vscode["']/, `${name} loads the VS Code API`);
     }
 });
 

@@ -560,8 +560,6 @@ export class AirkctlSession {
     unsubscribe(): Promise<SessionOutcome> { return this.window({ unsubscribe: {} }); }
     scopeSelect(selection: WindowSelection): Promise<SessionOutcome> { return this.window({ scope_select: { selection } }); }
     scopeRelease(): Promise<SessionOutcome> { return this.window({ scope_release: {} }); }
-    assistanceAck(through: number): Promise<SessionOutcome> { return this.window({ assistance_ack: { through } }); }
-    handoffPublish(handoff: unknown, ttlMs: number): Promise<SessionOutcome> { return this.window({ handoff_publish: { handoff, ttl_ms: ttlMs } }); }
     private async window(request: SessionMethod, timeoutMs = 20_000): Promise<SessionOutcome> {
         const outcome = await this.exchange(request, 'window', timeoutMs);
         if (outcome.status === 'failed' || outcome.status === 'cancelled') { throw this.failure(outcome); }

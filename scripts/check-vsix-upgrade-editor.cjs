@@ -144,10 +144,21 @@ async function privateDriver(){
                     }else value.push({command:row.command,args:row.args,env:row.env,cwd:row.cwd?.fsPath??row.cwd});
                 }
             }
-            else if(request.action==='open')value=await vscode.commands.executeCommand('airk.explorer.open',request.route);
-            else if(request.action==='search')value=await vscode.commands.executeCommand('airk.explorer.search','UpgradeOriginalEvidence');
+            else if(request.action==='open'){
+                const commands={activity:config.version==='1.8.7'?'airk.explorer.open':'workbench.view.extension.airk',workbench:'airk.workbench2.open',
+                    indexes:'airk.management2.indexes',workspace:'airk.management2.workspace',service:'airk.management2.service'};
+                if(!Object.hasOwn(commands,request.screen))throw Error('Unknown fixture screen');
+                value=await vscode.commands.executeCommand(commands[request.screen]);
+            }
+            else if(request.action==='search'){
+                const source=await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(config.source,'fixture.ts')));
+                const editor=await vscode.window.showTextDocument(source),query='UpgradeOriginalEvidence',at=source.getText().indexOf(query);
+                if(at<0)throw Error('Original fixture symbol is missing');
+                editor.selection=new vscode.Selection(source.positionAt(at),source.positionAt(at+query.length));
+                value=await vscode.commands.executeCommand('airk.workbench2.searchSelection');
+            }
             else if(request.action==='index'){await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(config.source,'fixture.ts'))));value=await vscode.commands.executeCommand('airk.index');}
-            else if(request.action==='tabs')value=vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>tab.label==='AIRK Explorer').map(tab=>({label:tab.label,isActive:tab.isActive}));
+            else if(request.action==='tabs')value=vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>config.version==='1.8.7'?tab.label==='AIRK Explorer':tab.input?.viewType==='airk.workbench2').map(tab=>({label:tab.label,isActive:tab.isActive}));
             else if(request.action==='disableNative'){await vscode.workspace.getConfiguration('airk').update('runtime.nativeExecution',false,vscode.ConfigurationTarget.Global);value={disabled:true};}
             else if(request.action==='quit'){await write('reply-'+sequence,{value:{quitting:true}});await vscode.commands.executeCommand('workbench.action.quit');return;}
             else throw Error('Unknown private driver action');
@@ -323,7 +334,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         const previousLocation=await previous.location();assert(previousLocation.installDir===installDir&&previousLocation.options.installDir===installDir&&!previousLocation.options.managed,'Old observed runtime escaped canonical fixture before Setup');await save('old-location-before-setup',previousLocation);
         const setupStarted=Date.now();await boundedUi(()=>ui.confirm('Set up',['Set up AIRK on this computer?','1.8.7',source,storage,'No shell startup file or user PATH is changed']));
         const oldReady=await previous.ready();assert(!oldReady.bootError,oldReady.bootError);await save('old-activation',oldReady);
-        await previous.rpc('open',{route:'#overview'});
+        await previous.rpc('open',{screen:'activity'});
         const oldDefinitions=await waitRead(async()=>{
             const definitions=await previous.rpc('definitions');if(definitions.length)return definitions;
             const diagnosis=await native(old,['runtime','diagnose','--install-dir',installDir]);
@@ -360,11 +371,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         const next=await startPhase(CURRENT_VERSION,extensions,shared,source,driver,installDir),nextLocation=await next.location();assert(nextLocation.installDir===installDir&&nextLocation.options.installDir===installDir&&!nextLocation.options.managed,'Current observed runtime escaped canonical fixture');await save('current-location-before-start',nextLocation);
         const ready=await next.ready();assert(!ready.bootError,ready.bootError);await save('current-activation',ready);
         verificationBundle=current;
-        await next.rpc('open',{route:'#manage/service'});await boundedUi(()=>ui.indexing({action:'connect'}));
+        await next.rpc('open',{screen:'service'});await boundedUi(()=>ui.indexing({action:'connect'}));
         const observation=await native(current,['runtime','inspect','--install-dir',installDir]),diagnose=await native(current,['runtime','diagnose','--install-dir',installDir]);assert(observation.payload_verified===true&&observation.approval?.manifest_sha256===current.digest&&diagnose.pending_activation===null&&diagnose.activation_error===null&&observation.control_dir===path.join(installDir,'control'),'Current native installation/activation is not verified');
         const health=await native(current,['service','rpc','--runtime-dir',observation.control_dir,'--stdin'],'health'),pair=JSON.parse(await fs.readFile(path.join(current.source,'airk-runtime.json'),'utf8'));
         assert(health.status==='health'&&health.observation?.version===CURRENT_VERSION&&health.observation.protocol===1&&health.observation.runtime_sha256===current.digest&&health.observation.executable_sha256===pair.airk_sha256&&/^[a-f0-9]{64}$/.test(health.observation.build?.source_sha256)&&Number.isSafeInteger(health.observation.build?.source_files),'Missing authenticated current native version/pair/build health');await save('current-native',{observation,diagnose,health});
-        await next.rpc('open',{route:'#indexing/library'});let library=await boundedUi(()=>ui.indexing({action:'page',kind:'indexes'})),index,name;
+        await next.rpc('open',{screen:'indexes'});let library=await boundedUi(()=>ui.indexing({action:'page',kind:'indexes'})),index,name;
         if(baseline){const rows=library.page?.page?.items??[];const matches=rows.filter(row=>row.kind==='index'&&row.value?.backing?.root===source);assert(matches.length===1,'Original imported source index must be unique');index=matches[0].value.id;name=matches[0].value.name;}
         else{
             await boundedUi(()=>ui.indexing({action:'setupDraft',name:'Recovered actual VSIX fixture',source,storage:path.join(storage,'reviewed-recovery'),collection:'actual-vsix-recovery'}));
@@ -373,8 +384,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         }
         await boundedUi(()=>ui.indexing({action:'inspect',kind:'index',id:index}));
         const sourceView=await boundedUi(()=>ui.indexing({action:'sources'})),sourceIds=sourceView.sources.page.items.map(row=>row.value).filter(row=>row.index_id===index&&row.enabled===true&&row.canonical_path===source).map(row=>row.id);assert(sourceIds.length===1,'Selected index did not retain exact configured originating source');
-        await next.rpc('open',{route:'#indexing/projects'});const setName='Actual VSIX upgrade selection',saved=await boundedUi(()=>ui.indexing({action:'setCreate',name:setName,indexName:name}));const project=saved.outcome?.id;assert(/^prj_[a-f0-9]{32}$/.test(project),'Public index set not created');
-        await next.rpc('open',{route:'#indexing/window'});const selection=await boundedUi(()=>ui.indexing({action:'scopeSelect',setName,project}));assert(selection.outcome?.status==='search_scope_selected','Reviewed scope did not apply');await save('current-selection',selection);
+        await next.rpc('open',{screen:'indexes'});const setName='Actual VSIX upgrade selection',saved=await boundedUi(()=>ui.indexing({action:'setCreate',name:setName,indexName:name}));const project=saved.outcome?.id;assert(/^prj_[a-f0-9]{32}$/.test(project),'Public index set not created');
+        await next.rpc('open',{screen:'workspace'});const selection=await boundedUi(()=>ui.indexing({action:'scopeSelect',setName,project}));assert(selection.outcome?.status==='search_scope_selected','Reviewed scope did not apply');await save('current-selection',selection);
         const definitions=await next.rpc('definitions');assert(definitions.length===1,'Current selected native definition must be unique');
         const {installedSelector,installedMember}=require(path.join(root,'packages/vscode/out/test/installedEditorContracts.js'));
         const selected={index,project,grant:selection.outcome.activation.selection.session.grant_id,source_ids:sourceIds};assert(definitions[0].transport==='http','Current actual provider must advertise loopback HTTP');
@@ -384,9 +395,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             do{symbols=await call('symbols',{name:'UpgradeOriginalEvidence',compact:false});if(citations(installedMember(symbols,selected)).length)break;await delay(1000);}while(Date.now()<end);
             assertEvidence(installedMember(symbols,selected),sourceHash);return {status:await call('status',{}),symbols,search:await call('search',{query:'UpgradeOriginalEvidence',mode:'lexical',limit:5})};
         });const materialized=Object.fromEntries(Object.entries(reads).map(([name,body])=>[name,installedMember(body,selected)]));assertEvidence(materialized.symbols,sourceHash);assertEvidence(materialized.search,sourceHash);await save('current-mcp',{definitions,selected,reads,materialized});
-        await next.rpc('search');const rendered=await ui.until(async()=>(await ui.document("!!document.querySelector('.airk-explorer')","(()=>{const paths=[...document.querySelectorAll('.hit code.path')].map(n=>n.textContent);return paths.some(p=>p.startsWith('fixture.ts'))?{paths,text:document.body.innerText.slice(0,32768)}:undefined;})()"))?.value,'Current Explorer cited original fixture');await save('current-explorer',rendered);
-        await next.rpc('open',{route:'#indexing/window'});assert((await next.rpc('tabs')).length===1,'Repeated navigation created duplicate Explorer');
-        await next.rpc('open',{route:'#manage/service'});const beforeStop=await native(current,['runtime','inspect','--install-dir',installDir]);
+        await next.rpc('search');
+        const rendered=await ui.until(async()=>(await ui.document("document.title.includes('Workbench') && !!document.querySelector('#searchReceipt')",
+            "(()=>{const paths=[...document.querySelectorAll('.wb-results .wb-locator')].map(n=>n.textContent);const receipt=document.querySelector('#searchReceipt pre')?.textContent;return paths.some(p=>p.includes('fixture.ts'))&&receipt?{paths,observation:JSON.parse(receipt)}:undefined;})()"))?.value,'Workbench cited the original fixture');
+        assertEvidence(toolBody(rendered.observation.response),sourceHash);
+        await save('current-workbench',rendered);
+        await next.rpc('open',{screen:'workbench'});assert((await next.rpc('tabs')).length===1,'Repeated navigation created duplicate Workbench editors');
+        await next.rpc('open',{screen:'service'});const beforeStop=await native(current,['runtime','inspect','--install-dir',installDir]);
         assert(!uncertainMcp,'Native Stop cannot run before all owned stdio processes or HTTP sockets have observed closure');
         const stop=await boundedUi(()=>ui.indexing({action:'serviceStop',installDir,runtimeSha256:current.digest,namespace:beforeStop.registry_namespace}));await save('native-stop',stop);
         stopProof=completeStop(stop,await native(current,['runtime','inspect','--install-dir',installDir]),current,installDir);await closePhase(next);

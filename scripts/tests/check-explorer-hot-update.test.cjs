@@ -23,12 +23,12 @@ test('pending readiness and replies cannot complete polling and atomic mailbox p
         assert.equal((await fs.readdir(directory)).some(name=>name.includes('.stage-')),false);
     }finally{await fs.rm(directory,{recursive:true,force:true});}
 });
-test('actual hot update qualification rejects restart, duplicate panels, wrong assets, lost route or lost dismissal',()=>{
+test('actual hot update qualification rejects restart, duplicate panels, wrong assets or a failed reopen',()=>{
     const baseline={identity:'a'.repeat(64)},candidate={identity:'b'.repeat(64)},host={pid:100,boot:'actual-host-boot',profile:'owned-profile'};
-    const before={host,tabs:1,asset:'resource/'+baseline.identity+'/explorerWebview.js',route:'#indexing/window'};
-    const after={host:{...host},tabs:1,asset:'resource/'+candidate.identity+'/explorerWebview.js',route:before.route,noticeAbsent:true,reopenedNoticeAbsent:true};
+    const before={host,tabs:1,asset:'resource/'+baseline.identity+'/workbenchHelpWebview.js'};
+    const after={host:{...host},tabs:1,asset:'resource/'+candidate.identity+'/workbenchHelpWebview.js',reopenedTabs:1};
     assert.equal(qualify(before,after,baseline,candidate).qualified,true);
-    for(const change of [v=>v.host.pid++,v=>v.host.boot='new-host',v=>v.host.profile='foreign',v=>v.tabs=2,v=>v.asset=before.asset,v=>v.route='#overview',v=>v.noticeAbsent=false,v=>v.reopenedNoticeAbsent=false]){
+    for(const change of [v=>v.host.pid++,v=>v.host.boot='new-host',v=>v.host.profile='foreign',v=>v.tabs=2,v=>v.asset=before.asset,v=>v.reopenedTabs=0]){
         const crossed=structuredClone(after);change(crossed);assert.throws(()=>qualify(before,crossed,baseline,candidate));
     }
     assert.throws(()=>qualify(before,after,baseline,baseline));
@@ -38,9 +38,9 @@ test('real archive verifier checks reviewed whole-package and complete captured 
     const create=String.raw`import hashlib,json,sys,zipfile
 p,mutate=sys.argv[1:]
 m=json.dumps({'name':'airk','publisher':'iokaio','version':'1.8.14','main':'./out/extension.js'})
-files={'package.json':m,'out/extension.js':'require("./extensionUpdateLoader")','out/extensionUpdateLoader.js':'class ExtensionUpdateLoader {}','out/explorerWebview.js':'actual-fixture-ui'}
+files={'package.json':m,'out/extension.js':'require("./extensionUpdateLoader")','out/extensionUpdateLoader.js':'class ExtensionUpdateLoader {}','out/workbenchHelpWebview.js':'actual-fixture-ui'}
 v={'schema':'airk-extension-update/1','version':'1.8.14','package_manifest':m,'files':{n:hashlib.sha256(b.encode()).hexdigest() for n,b in files.items()}}
-if mutate=='changed':files['out/explorerWebview.js']='changed-after-seal'
+if mutate=='changed':files['out/workbenchHelpWebview.js']='changed-after-seal'
 if mutate=='no-loader':files['out/extensionUpdateLoader.js']='no bootstrap'
 with zipfile.ZipFile(p,'w') as z:
  for n,b in files.items():z.writestr('extension/'+n,b)

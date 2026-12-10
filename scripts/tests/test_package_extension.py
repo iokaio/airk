@@ -87,7 +87,7 @@ class VsixContracts(unittest.TestCase):
     def test_native_budget_constants_have_one_exact_reviewed_module_and_loader_path(self):
         self.assertIn("generated/readBudget.js", package.MODULES)
         self.assertIn("out/generated/readBudget.js", package.update_inventory_paths())
-        self.assertEqual(package.resolve_import("workbenchContracts.js", "./generated/readBudget"), "generated/readBudget.js")
+        self.assertEqual(package.resolve_import("workbench/contracts.js", "../generated/readBudget"), "generated/readBudget.js")
         self.assertEqual(package.resolve_import("airkctl/session.js", "../generated/readBudget"), "generated/readBudget.js")
         self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/generated/readBudget.js"))
         for name in ("out/workbench/index.js", "out/workbench/export.js", "out/workbench/panel.js", "out/workbench/contracts.js", "out/workbench/model.js", "out/workbench/webview.js"):
@@ -119,7 +119,7 @@ class VsixContracts(unittest.TestCase):
         for name in ("out/generated/other.js", "out/generated/readbudget.js", "out/generated/readBudget.json", "out/generated/readBudget.js/other.js", "out/generated/../readBudget.js"):
             with self.subTest(name=name):
                 self.assertIsNone(package.LOADER_NAME.fullmatch(name))
-        self.assertIsNone(package.resolve_import("workbenchContracts.js", "./generated/other"))
+        self.assertIsNone(package.resolve_import("workbench/contracts.js", "../generated/other"))
 
     def test_agent_management_modules_are_in_the_update_inventory(self):
         for name in ("management.js", "managementHost.js", "managementWebview.js"):
@@ -145,12 +145,13 @@ class VsixContracts(unittest.TestCase):
             root = Path(temporary)
             compiled = root / "compiled"
             (compiled / "generated").mkdir(parents=True)
-            consumer = compiled / "workbenchContracts.js"
+            consumer = compiled / "workbench" / "contracts.js"
+            consumer.parent.mkdir(parents=True, exist_ok=True)
             budget = compiled / "generated/readBudget.js"
-            consumer.write_text('require("./generated/readBudget");', encoding="utf-8")
+            consumer.write_text('require("../generated/readBudget");', encoding="utf-8")
             expected = b"exports.READ_OPERATION_DEADLINE_MS=120000;"
             budget.write_bytes(expected)
-            with mock.patch.object(package, "MODULES", ("workbenchContracts.js", "generated/readBudget.js")):
+            with mock.patch.object(package, "MODULES", ("workbench/contracts.js", "generated/readBudget.js")):
                 package.stage_runtime_modules(compiled, root / "stage")
                 self.assertEqual((root / "stage/generated/readBudget.js").read_bytes(), expected)
                 consumer.write_text('require("./generated/other");', encoding="utf-8")
@@ -158,7 +159,7 @@ class VsixContracts(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Runtime import outside allowlisted stage"):
                     package.stage_runtime_modules(compiled, root / "unreviewed")
                 self.assertFalse((root / "unreviewed").exists())
-                consumer.write_text('require("./generated/readBudget");', encoding="utf-8")
+                consumer.write_text('require("../generated/readBudget");', encoding="utf-8")
                 budget.unlink()
                 with self.assertRaisesRegex(ValueError, "Invalid or oversized runtime module: generated/readBudget.js"):
                     package.stage_runtime_modules(compiled, root / "missing")
@@ -323,10 +324,10 @@ class VsixContracts(unittest.TestCase):
             self.assertEqual(set(inventory["files"]), expected_paths)
             self.assertEqual(inventory["files"], {name: package.digest((stage / name).read_bytes())
                                                  for name in expected_paths})
-            before = inventory["files"]["out/explorerWebview.css"]
-            (stage / "out/explorerWebview.css").write_text("fictional replacement", encoding="utf-8")
+            before = inventory["files"]["out/workbench/webview.js"]
+            (stage / "out/workbench/webview.js").write_text("fictional replacement", encoding="utf-8")
             package.write_update_inventory(stage, "1.8.12")
-            self.assertNotEqual(json.loads((stage / "airk-update.json").read_text())["files"]["out/explorerWebview.css"], before)
+            self.assertNotEqual(json.loads((stage / "airk-update.json").read_text())["files"]["out/workbench/webview.js"], before)
             (stage / "out/airkctl/index.js").unlink()
             with self.assertRaises(FileNotFoundError):
                 package.write_update_inventory(stage, "1.8.12")
@@ -359,13 +360,13 @@ class VsixContracts(unittest.TestCase):
                         inventory["files"]["native/manifest.json"] = package.digest(values["native/manifest.json"])
                         values["airk-update.json"] = json.dumps(inventory).encode()
                     elif mutation == "ui":
-                        values["out/explorerWebview.js"] += b" changed"
+                        values["out/workbenchHelpWebview.js"] += b" changed"
                     elif mutation == "missing":
                         del values["airk-update.json"]
                     elif mutation in ("incomplete", "snapshot", "outside_rule"):
                         inventory = json.loads(values["airk-update.json"])
                         if mutation == "incomplete":
-                            del inventory["files"]["out/explorerController.js"]
+                            del inventory["files"]["out/workbench/panel.js"]
                         elif mutation == "outside_rule":
                             values["out/generated/i2.js"] = b"fictional unreachable module"
                             inventory["files"]["out/generated/i2.js"] = package.digest(values["out/generated/i2.js"])
@@ -473,12 +474,6 @@ class VsixContracts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 package.receipts.split_version(invalid)
 
-    def test_listing_product_screenshots_are_explicit_bounded_public_assets(self):
-        for name, component in package.PRODUCT_ILLUSTRATIONS.items():
-            source = package.ROOT / "docs" / component / "images" / name
-            self.assertFalse(source.is_symlink())
-            self.assertTrue(source.is_file())
-            self.assertLessEqual(source.stat().st_size, 2_097_152)
 
     def test_listing_rejects_nonliteral_or_relative_links_before_packaging(self):
         for listing in ("[Docs](../docs/README.md)", "[Docs](http://example.com/)",
@@ -529,15 +524,12 @@ class VsixContracts(unittest.TestCase):
     def test_shared_evidence_modules_are_required_and_cannot_expand_the_stage(self, _release, _bootstrap, _metadata):
         # This independent graph reproduces the new host-to-pure-module edges;
         # deriving expected names from MODULES would miss an omitted module.
-        required = {"nativeMessageLimits.js", "explorerEvidenceCore.js", "explorerReviewCore.js", "explorerStrategyRunnerCore.js"}
+        required = {"explorerEvidenceCore.js", "evidenceRows.js", "reviewGitChanges.js"}
         self.assertTrue(required.issubset(package.MODULES))
         edges = {
-            "mcpStdioSession.js": 'require("./nativeMessageLimits");',
-            "explorerEvidence.js": 'require("./explorerEvidenceCore");',
-            "explorerReview.js": 'require("./explorerReviewCore");',
-            "explorerStrategyRunner.js": 'require("./explorerStrategyRunnerCore");',
-            "explorerReviewCore.js": 'require("./explorerEvidenceCore"); require("./nativeMessageLimits");',
-            "explorerStrategyRunnerCore.js": 'require("./explorerEvidenceCore"); require("./nativeMessageLimits");',
+            "workbench/evidenceReads.js": 'require("../explorerEvidenceCore");',
+            "explorerSearch.js": 'require("./evidenceRows");',
+            "management/impact/impact.js": 'require("../../reviewGitChanges");',
         }
         with tempfile.TemporaryDirectory() as directory:
             compiled = Path(directory) / "compiled"
@@ -545,9 +537,6 @@ class VsixContracts(unittest.TestCase):
                 target = compiled / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(edges.get(name, '"use strict";\n'), encoding="utf-8")
-            (compiled / "uiPilotRuntime.js").write_bytes((
-                "/* SPDX-License-Identifier: Apache-2.0 */\n/* AIRK UI pilot runtime source-sha256: "
-                + package.pilot_runtime_source_seal() + " */\nexports.createNativePilot=function(){};\n").encode("utf-8"))
             stage = Path(directory) / "stage"
             package.stage_runtime_modules(compiled, stage)
             for name in required:
@@ -572,14 +561,11 @@ class VsixContracts(unittest.TestCase):
             for name in package.MODULES:
                 (compiled / name).parent.mkdir(parents=True, exist_ok=True)
                 (compiled / name).write_text('"use strict";\n', encoding="utf-8")
-            (compiled / "uiPilotRuntime.js").write_bytes((
-                "/* SPDX-License-Identifier: Apache-2.0 */\n/* AIRK UI pilot runtime source-sha256: "
-                + package.pilot_runtime_source_seal() + " */\nexports.createNativePilot=function(){};\n").encode("utf-8"))
             (compiled / "extension.js").write_text(
                 'require("vscode"); require("./serviceExtension"); require("./extensionUpdateLoader.js");', encoding="utf-8")
             (compiled / "serviceExtension.js").write_text(
                 'require("./airkctl/index"); require("./airkctl/agents/index.js");', encoding="utf-8")
-            (compiled / "airkctl" / "index.js").write_text('require("node:fs"); require("../model"); require("./runner");', encoding="utf-8")
+            (compiled / "airkctl" / "index.js").write_text('require("node:fs"); require("./runner");', encoding="utf-8")
             (compiled / "workbench" / "index.js").write_text('require("./export");', encoding="utf-8")
             export_bytes = b"exports.chooseWorkbenchExport = function() {};\n"
             (compiled / "workbench" / "export.js").write_bytes(export_bytes)
@@ -613,46 +599,7 @@ class VsixContracts(unittest.TestCase):
                     self.assertFalse(rejected.exists(), "Validate closure before staging any runtime modules")
                     (compiled / source).write_bytes(original)
 
-    def test_ui_pilot_runtime_requires_current_source_and_no_extra_loader(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            sources = ("packages/ui/src/nativePilot.ts", "packages/ui/src/pilotContract.ts", "packages/vscode/src/uiPilotContract.ts", "packages/vscode/scripts/build-explorer.cjs")
-            for source in sources:
-                target = root / source
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("// " + source + "\n", encoding="utf-8")
-            seal = package.pilot_runtime_source_seal(root)
-            runtime = ("/* SPDX-License-Identifier: Apache-2.0 */\n/* AIRK UI pilot runtime source-sha256: "
-                       + seal + " */\nexports.createNativePilot=function(){};\n").encode("ascii")
-            package.verify_pilot_runtime(runtime, root)
-            with self.assertRaisesRegex(ValueError, "current source seal"):
-                package.verify_pilot_runtime(b'"use strict";\n', root)
-            with self.assertRaisesRegex(ValueError, "must not load external modules"):
-                package.verify_pilot_runtime(runtime + b'require("./extra");', root)
-            for source in sources:
-                target = root / source
-                original = target.read_bytes()
-                target.write_bytes(original + b"// changed\n")
-                with self.subTest(changed=source), self.assertRaisesRegex(ValueError, "current source seal"):
-                    package.verify_pilot_runtime(runtime, root)
-                target.write_bytes(original)
 
-    @mock.patch.object(package, "verify_metadata_runtime")
-    @mock.patch.object(package, "verify_bootstrap_runtime")
-    @mock.patch.object(package, "verify_bootstrap_release_runtime")
-    def test_ui_pilot_runtime_missing_refuses_before_any_staging(self, _verify_release, _verify_bootstrap, _verify_metadata):
-        with tempfile.TemporaryDirectory() as directory:
-            compiled = Path(directory) / "compiled"
-            for name in package.MODULES:
-                if name == "uiPilotRuntime.js":
-                    continue
-                target = compiled / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text('"use strict";\n', encoding="utf-8")
-            destination = Path(directory) / "stage"
-            with self.assertRaisesRegex(ValueError, "Invalid or oversized runtime module: uiPilotRuntime.js"):
-                package.stage_runtime_modules(compiled, destination)
-            self.assertFalse(destination.exists())
 
     def test_metadata_runtime_uses_owner_on_exact_captured_bytes(self):
         captured = b"// captured pure metadata runtime, not a mutable reread\n"
@@ -743,17 +690,11 @@ class VsixContracts(unittest.TestCase):
             self.assertEqual(set(json.loads(accepted)), set(files))
 
     def test_bundles_are_self_contained_and_carry_the_preact_notice(self):
-        banner = "/*! AIRK Explorer webview. Includes Preact 10.0.0 (MIT).\nPermission is hereby granted\n*/\n"
+        banner = "/*! AIRK Workbench webview. Includes Preact 10.0.0 (MIT).\nPermission is hereby granted\n*/\n"
         with tempfile.TemporaryDirectory() as directory:
             compiled = Path(directory) / "compiled"
             compiled.mkdir()
-            (compiled / "explorerWebview.js").write_bytes((banner + "(()=>{document.body;})();\n").encode("utf-8"))
-            (compiled / "explorerWebview.css").write_bytes(b"body{margin:0}\n")
-            (compiled / "workbenchWebview.js").write_bytes((banner + "(()=>{document.body;})();\n").encode("utf-8"))
             (compiled / "workbenchHelpWebview.js").write_bytes((banner + "(()=>{document.body;})();\n").encode("utf-8"))
-            (compiled / "workbenchWebview.css").write_bytes(b"body{margin:0}\n")
-            assistance = "/*! AIRK Explorer Assistance MCP server 1.0.0. No third-party code. */\n"
-            (compiled / "explorerAssistance.js").write_bytes((assistance + 'require("node:crypto");\n').encode("utf-8"))
             version = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))["version"]
             cli = {"example": 'require("./documented-example")'}
             help_bytes = json.dumps({"schema": "airk.help.manifest/1", "productVersion": version, "extensionVersion": version,
@@ -790,39 +731,25 @@ class VsixContracts(unittest.TestCase):
                 'require("node:fs");': "must not require",
             }
             for body, message in rejected.items():
-                (compiled / "explorerWebview.js").write_bytes((banner + body).encode("utf-8"))
+                (compiled / "workbenchHelpWebview.js").write_bytes((banner + body).encode("utf-8"))
                 target = Path(directory) / "rejected"
                 with self.assertRaisesRegex(ValueError, message):
                     package.stage_bundles(compiled, target, "10.0.0", help_source)
                 self.assertFalse(target.exists(), "Validate every bundle before staging any")
-            (compiled / "explorerWebview.js").write_bytes(banner.encode("utf-8"))
-            for body, message in {
-                'require("fs");': "Node built-ins only",
-                'require("vscode");': "VS Code API",
-                "require(name);": "Node built-ins only",
-                'import("node:fs").then(()=>require("child"));': "Node built-ins only",
-                "class RuntimeHost {}": "host implementation",
-            }.items():
-                (compiled / "explorerAssistance.js").write_bytes((assistance + body).encode("utf-8"))
-                with self.assertRaisesRegex(ValueError, message):
-                    package.stage_bundles(compiled, Path(directory) / "assistance", "10.0.0", help_source)
-            (compiled / "explorerAssistance.js").write_bytes(b"require('node:fs');")
-            with self.assertRaisesRegex(ValueError, "identifying banner"):
-                package.stage_bundles(compiled, Path(directory) / "assistance", "10.0.0", help_source)
-            (compiled / "explorerAssistance.js").write_bytes(assistance.encode("utf-8"))
+            (compiled / "workbenchHelpWebview.js").write_bytes(banner.encode("utf-8"))
             with self.assertRaisesRegex(ValueError, "pinned Preact notice"):
                 package.stage_bundles(compiled, Path(directory) / "wrong-version", "10.0.1", help_source)
-            (compiled / "explorerWebview.css").unlink()
+            (compiled / "workbenchHelpWebview.js").unlink()
             with self.assertRaisesRegex(ValueError, "Invalid or oversized bundle"):
                 package.stage_bundles(compiled, Path(directory) / "missing", "10.0.0", help_source)
 
-    @unittest.skipUnless((package.EXTENSION / "out" / "explorerWebview.js").is_file(), "compiled webview unavailable")
+    @unittest.skipUnless((package.EXTENSION / "out" / "workbenchHelpWebview.js").is_file(), "compiled webview unavailable")
     def test_actual_bundles_stage_with_the_pinned_preact_notice(self):
         manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory) / "out"
             package.stage_bundles(package.EXTENSION / "out", stage, manifest["devDependencies"]["preact"])
-            self.assertIn("Permission is hereby granted", (stage / "explorerWebview.js").read_text(encoding="utf-8"))
+            self.assertIn("Permission is hereby granted", (stage / "workbenchHelpWebview.js").read_text(encoding="utf-8"))
 
     def test_lock_pins_esbuild_binaries_for_release_targets(self):
         # The universal VSIX is built on any CI host; each host compiles with the locked esbuild.

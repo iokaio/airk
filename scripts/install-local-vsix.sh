@@ -17,11 +17,12 @@ case "$code" in *insiders*) extensions="$HOME/.vscode-insiders/extensions" ;; *)
 echo "Installing $id_version from $vsix (forced; replaces the same version)"
 "$code" --install-extension "$vsix" --force
 "$python" -c 'import hashlib,sys,zipfile
+import re
 from pathlib import Path
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    names=[name for name in archive.namelist() if name.startswith("extension/out/") and "/" not in name[len("extension/out/"):] and name.endswith((".js", ".css"))]
-    if not all("extension/out/"+name in names for name in ("serviceExtension.js", "explorerWebview.js", "explorerWebview.css")):
-        sys.exit("VSIX is missing required host or Explorer UI code.")
+    names=[name for name in archive.namelist() if re.fullmatch(r"extension/out/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:js|css)", name)]
+    if not all("extension/out/"+name in names for name in ("serviceExtension.js", "workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js")):
+        sys.exit("VSIX is missing required host, Workbench or Help code.")
     for name in names:
         file=Path(sys.argv[2])/name[len("extension/"):]
         if not file.is_file() or hashlib.sha256(archive.read(name)).digest()!=hashlib.sha256(file.read_bytes()).digest():

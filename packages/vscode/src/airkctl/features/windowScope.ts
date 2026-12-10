@@ -630,7 +630,7 @@ export class WindowScope {
             if (missing.length) {
                 const one = missing.length === 1;
                 throw new WindowScopeError('window_scope_index_not_readable',
-                    `${missing.map(id => this.names('indexes', [id])).join(', ')} ${one ? 'is' : 'are'} in no index set, so ${one ? 'it is' : 'they are'} not readable yet. Apply ${one ? 'it' : 'them'} in Indexing › Search scope to create an index set named after ${one ? 'it' : 'each'}, or make ${one ? 'it' : 'them'} readable in Explorer’s Index library.`,
+                    `${missing.map(id => this.names('indexes', [id])).join(', ')} ${one ? 'is' : 'are'} in no index set, so ${one ? 'it is' : 'they are'} not readable yet. Apply ${one ? 'it' : 'them'} in Indexing › Search scope to create an index set named after ${one ? 'it' : 'each'}, or make ${one ? 'it' : 'them'} readable in Management’s Indexes and sources.`,
                     { status: 'refused', code: 'window_scope_index_not_readable', index_ids: missing });
             }
             for (const id of extra) { for (const set of map.get(id)!) { if (!project_ids.includes(set) && !added.includes(set)) { added.push(set); } } }

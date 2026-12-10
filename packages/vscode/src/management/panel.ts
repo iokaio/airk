@@ -10,7 +10,7 @@ import { readyServiceInstance } from '../airkctl/states';
 import type { AdminIdentity } from '../airkctl/session';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
-    MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement,
+    MANAGEMENT_VIEW_ID, MANAGEMENT_OPERATIONS, MAX_MANAGEMENT_COPY_BYTES, MUTATING_OPERATIONS, exportManagement, retainedUsageDocument,
     lifecycleReply, parseManagementMessage, reviewedScoringStatus, type ReviewedLifecycleAction, type ScoringChange, type ManagementExportFormat,
     type ManagementMessage, type IndexFocus, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
@@ -20,7 +20,7 @@ import { chooseWorkbenchExport } from '../workbench/export';
 import { manageWorkbenchRecipes } from '../workbenchRecipes';
 import { managementHtml } from './webview';
 
-type Surface = vscode.WebviewView | vscode.WebviewPanel;
+type Surface = vscode.WebviewPanel;
 type LifecycleReview = {
     readonly action: ReviewedLifecycleAction;
     readonly handle: string;
@@ -29,7 +29,7 @@ type LifecycleReview = {
     submitted: boolean;
 };
 
-export class ManagementController implements vscode.WebviewViewProvider, vscode.Disposable {
+export class ManagementController implements vscode.Disposable {
     private readonly native: ManagementNative;
     private readonly workspaceSubscription: vscode.Disposable;
     private readonly serviceSubscription: vscode.Disposable;
@@ -81,10 +81,6 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         });
     }
 
-    resolveWebviewView(view: vscode.WebviewView): void {
-        this.attach(view);
-    }
-
     async openFocused(screen:'indexes'|'jobs',target:IndexFocus): Promise<void> {
         if (!this.native.focusedRegistration(target)) throw Error('Select an index in the current Workbench scope.');
         await this.open(screen,target);
@@ -113,8 +109,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         webview.html = managementHtml(this.nonce());
         const appearance = bindAppearance(webview);
         const refreshVisible = () => { if (surface.visible) appearance.refresh(); };
-        const visibility = 'onDidChangeVisibility' in surface
-            ? surface.onDidChangeVisibility(refreshVisible) : surface.onDidChangeViewState(refreshVisible);
+        const visibility = surface.onDidChangeViewState(refreshVisible);
         const messages = webview.onDidReceiveMessage((input: unknown) => {
             if (appearance.receive(input)) return;
             const message = parseManagementMessage(input);
@@ -158,6 +153,21 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         if (message.type === 'refresh') { await this.read(); return; }
         if (message.type === 'copy') { await this.copy(message.selected, message.format); return; }
         if (message.type === 'save') { await this.save(message.selected, message.format); return; }
+        if (message.type === 'usage-document') {
+            const current = () => !this.disposed && this.state.screen === 'jobs' && this.state.observations.find(item => item.id === message.id);
+            const observation = current();
+            const report = retainedUsageDocument(observation || undefined);
+            if (!report) return;
+            if (message.delivery === 'copy') {
+                if (Buffer.byteLength(report.text, 'utf8') > MAX_MANAGEMENT_COPY_BYTES)
+                    await vscode.window.showWarningMessage('The report exceeds 1 MiB. Save the usage report to a file.');
+                else await vscode.env.clipboard.writeText(report.text);
+            } else {
+                const target = await vscode.window.showSaveDialog({ title: 'Save usage report', filters: { 'Usage report': [report.extension] } });
+                if (target && current() === observation) await vscode.workspace.fs.writeFile(target, Buffer.from(report.text, 'utf8'));
+            }
+            return;
+        }
         if (message.type === 'export-catalog') { await this.exportCatalog(message.selected); return; }
         if (message.type === 'service-command') {
             if (this.state.screen === 'service') await this.startService();

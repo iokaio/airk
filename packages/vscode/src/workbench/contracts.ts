@@ -169,6 +169,8 @@ export interface SearchState {
         readonly observations: readonly EvidenceObservation[];
         readonly batch?: Awaited<ReturnType<typeof checkEvidenceCitations>>;
         readonly hasNext?: boolean;
+        readonly followups?: readonly { id: string; label: string }[];
+        readonly omittedFollowups?: number;
         readonly error?: string;
     };
     readonly sourceOpen?: { readonly citation: SearchLocation; readonly observation: EvidenceObservation; readonly dirty: boolean };
@@ -176,6 +178,7 @@ export interface SearchState {
 export type EvidenceMessage =
     | { readonly type: 'evidence.read'; readonly input: EvidenceRequest }
     | { readonly type: 'evidence.check'; readonly source: string; readonly indexId?: string }
+    | { readonly type: 'evidence.follow'; readonly id: string }
     | { readonly type: 'evidence.next' }
     | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source' };
 export type WebviewMessage =
@@ -272,6 +275,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
                 && (keys.length === 2 && row.indexId === undefined || keys.length === 3
                     && typeof row.indexId === 'string' && /^idx_[a-f0-9]{32}$/.test(row.indexId))
                 ? { type: row.type, source: row.source, ...(typeof row.indexId === 'string' ? { indexId: row.indexId } : {}) } : undefined;
+        case 'evidence.follow':
+            return keys.length === 2 && typeof row.id === 'string' && /^[a-f0-9]{32}$/.test(row.id) ? { type: row.type, id: row.id } : undefined;
         case 'impact.open':
         case 'evidence.next':
             return keys.length === 1 ? { type: row.type } : undefined;

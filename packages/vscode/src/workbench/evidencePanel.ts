@@ -21,6 +21,7 @@ type ReadAction = Exclude<EvidenceMessage, { type: 'evidence.export' }>;
 export class WorkbenchEvidenceController {
     private transport?: AirkctlToolSession;
     private next?: { request: EvidenceRequest; scope: string };
+    private followups = new Map<string, { binding: string; plan: EvidenceInput }>();
     private generation = 0;
 
     constructor(private readonly deps: {
@@ -33,6 +34,7 @@ export class WorkbenchEvidenceController {
 
     cancel() {
         this.generation++;
+        this.followups.clear();
         this.transport?.close();
         this.transport = undefined;
         this.next = undefined;
@@ -43,7 +45,9 @@ export class WorkbenchEvidenceController {
         const generation = ++this.generation;
         const binding = JSON.stringify(this.deps.readScope());
         const prior = this.next;
-        const observations: EvidenceObservation[] = message.type === 'evidence.next'
+        const follow = message.type === 'evidence.follow' ? this.followups.get(message.id) : undefined;
+        this.followups.clear();
+        const observations: EvidenceObservation[] = message.type === 'evidence.next' || message.type === 'evidence.follow'
             ? [...(this.deps.current()?.observations ?? [])] : [];
         this.next = undefined;
         this.deps.changed({ busy: true, observations });
@@ -62,7 +66,16 @@ export class WorkbenchEvidenceController {
                 this.deps.changed({ busy: true, observations: [...observations] });
                 return result;
             };
-            if (message.type === 'evidence.check') {
+            if (message.type === 'evidence.follow') {
+                if (!follow || follow.binding !== binding) throw Error('Re-read the original evidence in the current workspace scope.');
+                const request = { name: 'airk_parse', arguments: { schema: 'airk.parse.request/1', mode: 'execute',
+                    response_mode: 'full', ...object(follow.plan.query_scope), plan: follow.plan } };
+                let response: unknown;
+                try { response = await transport.request('tools/call', request, 30000); }
+                catch (error) { if (!(error instanceof ToolCallError) || !error.result) throw error; response = error.result; }
+                if (generation !== this.generation || binding !== JSON.stringify(this.deps.readScope())) return;
+                this.deps.changed({ busy: false, observations: [...observations, { request, response }] });
+            } else if (message.type === 'evidence.check') {
                 const batch = await checkEvidenceCitations(message.source, input => read(message.indexId
                     ? { ...input, arguments: { ...input.arguments, index_ids: [message.indexId] } } : input));
                 if (generation === this.generation) this.deps.changed({ busy: false, observations, batch });
@@ -72,7 +85,13 @@ export class WorkbenchEvidenceController {
                 const result = await read(input);
                 const cursor = continuationOf(result.payload);
                 if (cursor) this.next = { scope: binding, request: { ...input, arguments: { ...input.arguments, cursor } } };
-                this.deps.changed({ busy: false, observations, hasNext: !!this.next });
+                const choices = evidenceFollowups(input, result.payload, this.deps.readScope());
+                const followups = choices.items.map(({ label, plan }) => {
+                    const id = treeId();
+                    this.followups.set(id, { binding, plan });
+                    return { id, label };
+                });
+                this.deps.changed({ busy: false, observations, hasNext: !!this.next, followups, omittedFollowups: choices.omitted });
             }
         } catch (error) {
             if (generation === this.generation) this.deps.changed({ busy: false, observations, error: error instanceof Error ? error.message : String(error) });
@@ -124,6 +143,54 @@ function indexWatchLabel(state: unknown): string {
         throw Error('The scoped index read returned no recognized watch state.');
     }
     return watchLabels[state as keyof typeof watchLabels];
+}
+
+/** A follow-up is a user-selected pointer from a completed, published member of this exact window grant. */
+export function evidenceFollowups(input: EvidenceRequest, raw: EvidenceInput, binding: unknown) {
+    const items: { label: string; plan: EvidenceInput }[] = [];
+    let omitted = 0;
+    const result = { items, get omitted() { return omitted; } };
+    if (!['airk_search', 'airk_relationships'].includes(input.tool) || raw.schema !== 'airk.combined-read/1') return result;
+    const payload = materializeNativeMetadata(raw);
+    const grant = object(object(binding).window_scope_selection);
+    const selection = object(payload.selection), stamp = object(selection.selection);
+    if (!Array.isArray(grant.index_ids) || !Array.isArray(grant.project_ids) || stamp.owner !== 'window' ||
+        stamp.scope_identity !== object(binding).scope_identity || stamp.catalog_revision !== grant.expected_catalog_revision) return result;
+    const prefix = typeof input.arguments.path_prefix === 'string' ? input.arguments.path_prefix : '';
+    const heads = records(object(payload.publication_vector).members);
+    for (const member of records(payload.members)) {
+        if (member.outcome !== 'complete' || member.is_error || !grant.index_ids.includes(member.index_id)) continue;
+        const page = evidencePayload(member.result) ?? {};
+        const head = heads.filter(row => row.index_id === member.index_id);
+        const token = object(head[0]?.publication).token;
+        const source = object(page.scope_observation), origin = records(source.members);
+        if (head.length !== 1 || head[0].state !== 'published' || typeof token !== 'string' || !token ||
+            (typeof page.publication === 'string' ? page.publication : object(page.publication).token) !== token ||
+            origin.length !== 1 || origin[0].index_id !== member.index_id || object(source.selection).scope_identity !== stamp.scope_identity ||
+            object(source.selection).catalog_revision !== stamp.catalog_revision || object(source.selection).owner !== 'window') continue;
+        const projects = [...new Set(records(origin[0].memberships).map(item => item.project_id))];
+        if (!projects.length || !projects.every(id => typeof id === 'string' && (grant.project_ids as unknown[]).includes(id))) continue;
+        const query_scope = { project_ids: projects, index_ids: [member.index_id], member_availability: 'report' };
+        const add = (label: string, tool: string, args: EvidenceInput) => {
+            if (items.length >= 100) { omitted++; return; }
+            items.push({ label, plan: { schema: 'airk.parse.plan/1', query_scope, path_prefix: prefix,
+                steps: [{ id: 'followup', tool, args: { ...args, origin_publication: token } }],
+                budgets: { calls: 1, fanout: 1, seconds: 15, max_bytes: 65536 }, output: { view: 'raw', max_bytes: 65536 } } });
+        };
+        if (input.tool === 'airk_relationships') {
+            for (const suggestion of records(page.suggested_targets)) {
+                if (typeof suggestion.target === 'string' && suggestion.target)
+                    add('Incoming calls to ' + suggestion.target, 'relationships', { symbol: suggestion.target, direction: 'incoming', kind: 'call', path_prefix: prefix });
+            }
+        } else {
+            for (const definition of records(page.definitions)) for (const match of records(definition.matches)) {
+                const path = indexedRelativePath(object(match.citation).path);
+                if (path && path.startsWith(prefix) && typeof match.symbol_id === 'string' && match.symbol_id)
+                    add('Definition of ' + match.symbol_id + ' in ' + path, 'symbols', { name: match.symbol_id, path });
+            }
+        }
+    }
+    return result;
 }
 
 async function sourcePage(transport: ToolTransport, binding: Binding, project: string, index: string, cursor?: string): Promise<EvidenceInput> {

@@ -8,24 +8,10 @@ const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 // Native Help can contain meaningful trailing whitespace; encode it in strings.
 const JAVASCRIPT_SUPPORTED = Object.freeze({ 'template-literal': false });
-const SHARED_MANAGEMENT_INPUTS = [
-    ...['activity.tsx', 'activityRequests.ts', 'agents.tsx', 'api.ts', 'app.tsx', 'bundledHelp.tsx', 'bundledHelpView.tsx', 'helpMarkdownView.tsx', 'helpText.tsx',
-        'browserRoutes.ts', 'CatalogObservation.tsx', 'CatalogProjectSettings.tsx', 'catalogRequests.ts', 'concurrencyNote.tsx', 'dataRootDefault.ts', 'envelope.ts', 'folderPicker.tsx', 'generatedActions.ts', 'help.tsx',
-        'indexLibrary.tsx', 'indexStatus.ts', 'operations.ts', 'pages.tsx', 'pageVisibility.ts', 'pilotPane.tsx', 'preparedActions.tsx', 'preparedMutations.ts',
-        'progress.tsx', 'render.tsx', 'verificationPlan.tsx', 'SearchScreen.tsx', 'scopeConcurrency.ts', 'session.ts', 'usage.tsx',
-        'EvidenceToolsScreen.tsx', 'ReviewScreen.tsx', 'StrategiesScreen.tsx', 'browserEvidenceRoutes.ts', 'browserReview.ts',
-        'evidenceExports.ts', 'guidedEvidence.ts', 'strategyRunner.ts', 'strategyWorkspace.ts', 'workflowLifetime.ts', 'WorkbenchExportControls.tsx'].map(file => `../admin/src/${file}`),
-    ...['browserPilot.ts', 'helpMarkdown.ts', 'helpRoute.ts', 'helpSchema.ts', 'helpSearch.ts', 'searchCounts.ts', 'helpToolPresentation.ts', 'nativeHelp.ts',
-        'management.ts', 'nativeMetadataCodec.ts', 'nativeSessionLifetime.ts', 'navigation.ts', 'pilotContract.ts', 'pilotPresentation.ts', 'pilotProjection.ts', 'usagePresentation.ts',
-        'evidenceCore.ts', 'review.ts', 'strategies.ts']
-        .map(file => `../ui/src/${file}`), '../ui/generated/help-manifest.json', '../ui/src/workbench/disposition.ts',
-    // Management and Workbench share the formatter for the native worker-start refusal.
-    '../ui/src/workbench/search.ts',
-    // Shared Search reuses the existing pure UI budget/validation owner, never a host/session controller.
-    'src/workbenchContracts.ts', 'src/sourceVerification.ts', 'src/serviceLifecycle.ts',
-    // Credential-free evidence algorithms and inert Plan imports reused by browser adapters.
-    'src/explorerEvidenceCore.ts', 'src/explorerSearch.ts', 'src/scoringPresentation.ts', 'src/explorerFacts.ts', 'src/workbenchRender.ts',
-    'src/generated/readBudget.ts', 'src/nativeMessageLimits.ts', 'src/explorerReviewCore.ts', 'src/explorerStrategyRunnerCore.ts', 'src/explorerPlanFiles.ts',
+const HELP_INPUTS = [
+    ...['searchCounts', 'helpSearch', 'helpSchema', 'helpToolPresentation', 'helpRoute', 'helpMarkdown', 'nativeHelp']
+        .map(name => `../ui/src/${name}.ts`),
+    ...['helpText', 'helpMarkdownView', 'bundledHelpView', 'serviceHelp'].map(name => `../admin/src/${name}.tsx`),
 ];
 function preactBanner() {
     const manifest = JSON.parse(read('package.json'));
@@ -153,8 +139,7 @@ async function build() {
         entryPoints: ['src/editorWebview/releaseHelp.tsx'], outfile: 'out/workbenchHelpWebview.js',
         format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', banner: { js: preactBanner() },
     });
-    checkInputs('Workbench Help', releaseHelp.metafile, ['src/editorWebview/releaseHelp.tsx', ...SHARED_MANAGEMENT_INPUTS,
-        '../admin/src/serviceHelp.tsx', /^node_modules\/preact\//]);
+    checkInputs('Workbench Help', releaseHelp.metafile, ['src/editorWebview/releaseHelp.tsx', ...HELP_INPUTS, /^node_modules\/preact\//]);
     // This process must survive removal of the extension: bundle the hook alone.
     // It removes only editor-owned storage and imports Node built-ins only (plan §8.5).
     const uninstall = await esbuild.build({
@@ -167,7 +152,7 @@ async function build() {
 }
 
 module.exports = { helpCatalog, engineGuides, nativeHelpContent, sharedHelpManifest, JAVASCRIPT_SUPPORTED,
-    checkInputs, checkedEditorAsset, EDITOR_INPUTS, SHARED_MANAGEMENT_INPUTS };
+    checkInputs, checkedEditorAsset, EDITOR_INPUTS, HELP_INPUTS };
 if (require.main === module) {
     build().catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
 }
