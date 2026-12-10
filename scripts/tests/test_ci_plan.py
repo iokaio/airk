@@ -43,6 +43,7 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(admin < acquire < model < build)
         self.assertNotIn("provision-local-model.py --destination target/local-vector-model --download", extended)
         self.assertNotIn("model_inputs_asset_id", extended)
+        self.assertIn("target/local-vector-model/minilm-l6-v2-candle-fp16-v1", workflow)
         for os_name, service, cli in (("ubuntu-24.04", "airksvc", "airk"), ("windows-2025", "airksvc.exe", "airk.exe")):
             self.assertIn(f"- os: {os_name}\n", extended)
             self.assertIn(f"executable: {service}\n            airkctl: {cli}\n", extended)
