@@ -244,6 +244,44 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
 }
 
 #[tokio::test]
+async fn streamable_http_rejects_bad_requests_with_bounded_json_rpc_errors() -> anyhow::Result<()> {
+    let f = fixture(ReadSessionFactory::default(), HttpSessionBudget::new(2)?)?;
+    for (body, code, diagnostic) in [
+        (
+            "fixture",
+            -32700,
+            "Parse error: expected ident at line 1 column 2",
+        ),
+        (
+            "true",
+            -32600,
+            "Invalid request: unrecognized JSON-RPC message",
+        ),
+    ] {
+        let request = request(Method::POST, "/mcp", Value::Null)
+            .map(|_| Full::new(Bytes::from_static(body.as_bytes())));
+        let response = f.service.handle(request).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.headers()[http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let bytes = response.into_body().collect().await?.to_bytes();
+        assert!(bytes.len() <= 256);
+        let error: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(error["jsonrpc"], "2.0");
+        assert!(error.get("id").is_none());
+        assert_eq!(error["error"]["code"], code);
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.starts_with(diagnostic), "{message}");
+        assert!(!message.contains(body));
+        assert!(error["error"].get("data").is_none());
+    }
+    assert!(f.calls.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn standard_streamable_http_negotiates_lists_calls_and_keeps_credentials_sessions_separate()
 -> anyhow::Result<()> {
     let factory = ReadSessionFactory::default();

@@ -10,6 +10,16 @@ The gateway
 mints the transport read-attempt context and bounds each response stream with
 its `OutputBody` (32 MiB output budget and 120 s ordinary deadline).
 
+## Request decoding
+
+The SDK rejects an oversized /mcp body with HTTP 413 before dispatch.
+A body within the limit that fails JSON decoding returns HTTP 400 with an
+application/json JSON-RPC error, code -32700. The response contains a
+bounded parser diagnostic and omits the request ID when the SDK cannot
+read it. Valid JSON that fails MCP message decoding returns HTTP 400 with
+JSON-RPC code -32600. The refusal excludes the rejected body and reaches
+no tool handler.
+
 ## Public stdio
 
 The public stdio transport uses the same `Bridge` as HTTP. It projects the

@@ -2268,7 +2268,7 @@ fn actual_https_body_bound_and_malformed_requests_are_content_free() -> Result<(
                 .downcast_ref::<common::http::HttpRefused>()
                 .context("expected real HTTP refusal")?;
             ensure!(
-                refusal.status == if kind == "overflow" { 413 } else { 415 },
+                refusal.status == if kind == "overflow" { 413 } else { 400 },
                 "unexpected HTTP body refusal: {failure}"
             );
             ensure!(
@@ -2280,13 +2280,15 @@ fn actual_https_body_bound_and_malformed_requests_are_content_free() -> Result<(
                 "HTTP rejection lost its bounded diagnostic"
             );
             if kind == "malformed" {
-                // rmcp expect_json returns 415 for malformed JSON, with only
-                // the parser category/location, not the rejected input.
                 ensure!(
                     refusal.body
-                        == serde_json::json!(
-                            "fail to deserialize request body expected value at line 1 column 1"
-                        )
+                        == serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "error": {
+                                "code": -32700,
+                                "message": "Parse error: expected value at line 1 column 1"
+                            }
+                        })
                 );
             }
         }

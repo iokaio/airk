@@ -22,6 +22,12 @@ across Cargo and npm. [Workflow run 48450699369](https://github.com/iokaio/airk/
 | [RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192.html) | `airk-ingest` → `pdf-extract` 0.12.1 → `lopdf` 0.42.0 → `ttf-parser` 0.25.1. | Existing maintainer exception through 2027-01-31. Font parsing runs in the bounded PDF worker. The newest `pdf-extract` release still resolves this dependency. |
 | [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4), [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | VS Code packaging and publishing → `@vscode/vsce` 4.0.1-3 → `minimatch` 10.2.6. | Pinned `@vscode/vsce` 4.1.2-0, the first prerelease that accepts `minimatch` 11. The lock resolves 11.0.12, covering both findings. Removed the stale October exception. |
 
+The first Windows landing run found that the new SDK returns HTTP 400
+with a JSON-RPC error for malformed MCP request bodies. The owner accepted
+that response for 1.9.0. The [HTTP contract](../../crates/airk-mcp/src/remote/CONTRACT.md#request-decoding)
+and the authenticated HTTP tests cover the status, error code, body limit
+and content-free diagnostic.
+
 ## Source and notice evidence
 
 The 13 updated or newly resolved Rust archives match the checksums in

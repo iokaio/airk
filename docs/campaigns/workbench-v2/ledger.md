@@ -12235,3 +12235,19 @@ one full Nextest run with three test threads and zero retries. The
 test counts and ownership and disk observations. Run release packaging and
 container-input tests, the VS Code, shared UI and Admin suites, check-repo,
 whitespace and module boundaries on the same commit. The commit stays local.
+
+
+The first full Nextest on signed 116f33f83 ran 6,148 tests across 114
+binaries with 5,994 passes, 154 failures, 97 skipped and zero retries.
+The selected Windows Temp scratch inherited foreign mutation grants, which
+150 tests explicitly refused. The other failures were a catalog resolution
+refusal, two setup-summary failures and a confirmed MCP SDK compatibility
+regression. rmcp 3.12.1 returned JSON-RPC HTTP 400 for malformed requests
+where the live AIRK HTTP fixture expects bounded text HTTP 415.
+
+The owner accepted the new HTTP 400 JSON-RPC decoding refusal and asked
+for focused validation while the full landing runs are on hold. The source
+keeps rmcp 3.12.1 and removes Chrono. The owning HTTP contract and native
+regressions now specify the SDK response and retain the body and dispatch
+bounds. The focused Windows commands and results are under
+artifacts/dependency-policy/focused/.
