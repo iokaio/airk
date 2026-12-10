@@ -535,7 +535,14 @@ impl Kernel {
         if self.is_service_collection() {
             self.store.require_current_runtime_format()?;
         }
-        self.require_current_vector_engine()?;
+        if let Err(error) = self.require_current_vector_engine() {
+            // Preserve the stage of malformed scope metadata before classifying a publication.
+            self.current_scope().context(Stage("current_scope"))?;
+            if error.is::<airk_core::readiness::VectorEngineReindexRequired>() {
+                return Err(error);
+            }
+            return Err(error).context(Stage("read_snapshot"));
+        }
         self.require_service_sources()
             .context(Stage("source_access"))?;
         let execution_lease =

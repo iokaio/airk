@@ -1221,10 +1221,37 @@ fn unix_ms() -> Result<u64> {
         .as_millis()
         .try_into()?)
 }
-fn check_recovery_conditions(registry: &mut ServiceRegistry, helper_available: bool) -> Result<()> {
+fn background_engine_admitted(
+    registry: &ServiceRegistry,
+    project: ProjectBinding,
+    runtime: &Path,
+) -> bool {
+    registry.get(project).is_ok_and(|record| {
+        airk_store::service::collection::Collection::check_registered_vector_engine(
+            &record.registration,
+            runtime,
+        )
+        .map_or_else(
+            |error| {
+                !error.is::<airk_core::readiness::VectorEngineReindexRequired>()
+                    && !error.is::<airk_store::service::collection::SelectionContention>()
+            },
+            |()| true,
+        )
+    })
+}
+
+fn check_recovery_conditions(
+    registry: &mut ServiceRegistry,
+    runtime: &Path,
+    helper_available: bool,
+) -> Result<()> {
     use airk_store::service::registry::RecoveryCondition;
     let now = unix_ms()?;
     for waiting in registry.waiting_recoveries(now)? {
+        if !background_engine_admitted(registry, waiting.project, runtime) {
+            continue;
+        }
         let project = registry.get(waiting.project)?.registration;
         let ready = match waiting.condition {
             RecoveryCondition::Delay => true,
@@ -2064,7 +2091,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         next_shared_recovery=Instant::now()+Duration::from_secs(1);
                     }
                     if Instant::now()>=next_recovery_check {
-                        if let Some(registry)=registry.as_mut(){let _=check_recovery_conditions(registry,pool.is_some());}
+                        if let Some(registry)=registry.as_mut(){let _=check_recovery_conditions(registry,&root,pool.is_some());}
                         next_recovery_check=Instant::now()+Duration::from_secs(1);
                     }
                     if pool.is_none() {
@@ -2816,6 +2843,7 @@ WorkerAdmission {
                         if !checkpointing && let Ok(due) = registry.due_source_projects(source_after, now_ms, 32) {
                             source_after = due.last().map(|(project, _)| *project);
                             for (project, revision) in due {
+                                if !background_engine_admitted(registry, project, &root) { continue; }
                                 let Ok(nonce) = new_instance_id() else {
                                     continue;
                                 };
@@ -2834,6 +2862,7 @@ WorkerAdmission {
                                 None
                             };
                             for (project, revision, kind) in due {
+                                if !background_engine_admitted(registry, project, &root) { continue; }
                                 if let Ok(nonce) = new_instance_id() {
                                     let _ = registry.enqueue_background_job(
                                         project, revision, kind, instance, nonce, now_ms,
@@ -2843,6 +2872,7 @@ WorkerAdmission {
                         }
                         if !checkpointing && let Ok(due) = registry.due_automatic_audits(now_ms, 8) {
                             for (project,revision) in due {
+                                if !background_engine_admitted(registry, project, &root) { continue; }
                                 if let Ok(nonce)=new_instance_id() {
                                     let _=registry.enqueue_automatic_audit(project,revision,instance,nonce,now_ms);
                                 }
@@ -2850,6 +2880,7 @@ WorkerAdmission {
                         }
                         if !checkpointing && let Ok(due) = registry.due_maintenance(now_ms) {
                             for project in due {
+                                if !background_engine_admitted(registry, project, &root) { continue; }
                                 if resources.running(project).is_none() {
                                     let Ok(nonce) = new_instance_id() else {
                                         continue;
