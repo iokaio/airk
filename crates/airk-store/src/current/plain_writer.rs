@@ -277,18 +277,23 @@ pub struct PlainCommit {
 pub struct PlainRead {
     reader: IndexReader,
     scope: CurrentScope,
+    state: Option<CollectionState>,
 }
 
 impl PlainRead {
-    pub fn open(directory: &Path) -> Result<Self> {
+    fn open(directory: &Path, runtime: Option<&Path>) -> Result<Self> {
         let reader = IndexReader::open(directory)?;
-        let scope: CurrentScope = serde_json::from_slice(
+        let scope = super::plain::decode_stored_scope(
             &reader
                 .meta(SCOPE_KEY)?
                 .context("plain index has no scope; rebuild the index")?,
         )?;
-        scope.validate()?;
-        Ok(Self { reader, scope })
+        let state = super::plain::publication_state(&reader, &scope, directory, runtime)?;
+        Ok(Self {
+            reader,
+            scope,
+            state,
+        })
     }
     pub fn reader(&self) -> &IndexReader {
         &self.reader
@@ -303,11 +308,7 @@ impl PlainRead {
         plain_token(&self.scope, self.sequence())
     }
     pub fn collection_state(&self) -> Result<Option<CollectionState>> {
-        self.reader
-            .meta(COLLECTION_STATE_KEY)?
-            .as_deref()
-            .map(CollectionState::decode)
-            .transpose()
+        Ok(self.state.clone())
     }
     pub fn resource(&self, key: &str) -> Result<Option<Vec<u8>>> {
         self.reader.resource(key)
@@ -390,8 +391,34 @@ impl FileStore {
         )
     }
 
+    /// Inspect a selected index without opening its model, sources, or a writer.
+    pub fn check_vector_publication(
+        &self,
+        root: &str,
+        collection: &str,
+        runtime: Option<&Path>,
+    ) -> Result<()> {
+        ensure!(
+            self.collection_id()? == collection,
+            "foreign collection path"
+        );
+        if !self.plain_index_present()? {
+            return Ok(());
+        }
+        let index = IndexReader::open(self.directory())?;
+        let scope = super::plain::decode_stored_scope(
+            &index.meta(SCOPE_KEY)?.context("index scope missing")?,
+        )?;
+        ensure!(
+            scope.root == root && scope.collection == collection,
+            "foreign current index scope"
+        );
+        super::plain::publication_state(&index, &scope, self.directory(), runtime)?;
+        Ok(())
+    }
+
     pub fn plain_read(&self) -> Result<PlainRead> {
-        PlainRead::open(self.directory())
+        PlainRead::open(self.directory(), self.shared_model_runtime())
     }
 
     /// Create the owner header (if absent) and an empty plain index for this
@@ -421,7 +448,7 @@ impl FileStore {
             super::database::MAX_DATABASE_BYTES,
         )?;
         let state = CollectionState {
-            version: 1,
+            version: 2,
             configuration: configuration.clone(),
             counts: Default::default(),
         };
@@ -446,6 +473,7 @@ impl FileStore {
         Ok(PlainWriter {
             index: IndexWriter::open(self.directory())?,
             scope: read.scope.clone(),
+            runtime: self.shared_model_runtime().map(Path::to_owned),
             directory: self.directory().to_path_buf(),
         })
     }
@@ -454,6 +482,7 @@ impl FileStore {
 /// The single writer of one collection's plain index. The caller holds the
 /// collection writer lock for its lifetime.
 pub struct PlainWriter {
+    runtime: Option<std::path::PathBuf>,
     index: IndexWriter,
     scope: CurrentScope,
     directory: std::path::PathBuf,
@@ -510,7 +539,7 @@ impl PlainWriter {
     ) -> Result<VectorCommit> {
         use super::semantic_work::{SEMANTIC_WORK_RESOURCE, SemanticWork, StaleVectorRegeneration};
 
-        let read = PlainRead::open(&self.directory)?;
+        let read = PlainRead::open(&self.directory, self.runtime.as_deref())?;
         ensure!(
             read.token() == publication && read.scope() == &self.scope,
             StaleVectorRegeneration
@@ -577,7 +606,7 @@ impl PlainWriter {
                 .all(|pair| pair[0].path() < pair[1].path()),
             "plain publication paths are unsorted or repeated"
         );
-        let read = PlainRead::open(&self.directory)?;
+        let read = PlainRead::open(&self.directory, self.runtime.as_deref())?;
         ensure!(read.scope == self.scope, "plain index scope changed");
         let mut plan =
             CollectionPlan::from_state(read.collection_state()?, publication.configuration)?;

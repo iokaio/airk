@@ -89,7 +89,26 @@ impl Kernel {
             );
         }
         mark("status_publication_reader_started");
-        let read = self.current_reader()?;
+        let read = match self.metadata_reader() {
+            Ok(read) => read,
+            Err(error) => {
+                let Some(refusal) =
+                    error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
+                else {
+                    return Err(error);
+                };
+                return self.attach_rebuild_observation(serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"), "health": "needs_attention",
+                    "index_state": "unavailable", "collection": refusal.collection,
+                    "generation": refusal.indexed_revision.generation,
+                    "publication": {"token": refusal.indexed_revision},
+                    "files": null, "chunks": null, "indexed_vectors": null,
+                    "source_policy": source_policy, "freshness": {"state":"blocked","live_source_verified":false},
+                    "discovery_readiness":{"state":"unknown"}, "semantic_readiness":{"state":"unavailable"},
+                    "index_error": refusal,
+                }));
+            }
+        };
         mark("status_publication_reader_finished");
         self.require_index_metadata(&read)?;
         let state = read
@@ -140,6 +159,9 @@ impl Kernel {
             "chunks":state.counts.chunks,"indexed_vectors":if pending {0}else{read.head().graph_head.live_nodes},
             "freshness":{"state":freshness.state,"live_source_verified":freshness.live_source_verified},
             "discovery_readiness":{"state":discovery.state},"semantic_readiness":{"state":semantic.state,"completed_artifacts":semantic.completed_artifacts,"selected_artifacts":semantic.selected_artifacts}});
+        if let Some(identity) = read.vector_identity()? {
+            result["vector_identity"] = serde_json::to_value(identity)?;
+        }
         if let Some(source_policy) = source_policy {
             result["source_policy"] = source_policy;
         }
@@ -162,6 +184,14 @@ impl Kernel {
         let scope = self.current_scope()?.context("workspace is not indexed")?;
         let writer = self.store.lock()?;
         self.store.reclaim_current_objects(&writer, &scope)
+    }
+
+    pub fn require_current_vector_engine(&self) -> Result<()> {
+        self.store.check_vector_publication(
+            &self.root_id(),
+            &self.collection,
+            self.store.shared_model_runtime(),
+        )
     }
 
     pub(crate) fn current_scope(&self) -> Result<Option<CurrentScope>> {
@@ -208,7 +238,21 @@ impl Kernel {
         let scope = self
             .current_scope()?
             .context(crate::WORKSPACE_NOT_INDEXED)?;
-        self.attach_private_read(self.store.current_read(&scope)?)
+        match self.store.current_read(&scope) {
+            Ok(read) => self.attach_private_read(read),
+            Err(error) => {
+                if let Some(authority) = error.downcast_ref::<airk_store::current::collection::RefusedPublicationAuthority>() {
+                    self.require_source_policy_scope()?;
+                    if let Some(policy) = self.source_policy_digest()? {
+                        ensure!(Some(policy) == authority.source_policy_digest, crate::SourcePolicyReadUnavailable);
+                    }
+                    if let Some(session) = &self.read_scope {
+                        session.require_refused_publication(&scope.root, &authority.roots, false)?;
+                    }
+                }
+                Err(error)
+            }
+        }
     }
 
     /// A bounded compact scan projection, never a persisted snapshot or a live-source read.
@@ -257,8 +301,21 @@ impl Kernel {
         Ok(snapshot)
     }
 
+    fn metadata_reader(&self) -> Result<Arc<CurrentRead>> {
+        match self.current_reader() {
+            Err(error) => {
+                if let Some(session) = &self.read_scope
+                    && let Some(authority) = error.downcast_ref::<airk_store::current::collection::RefusedPublicationAuthority>() {
+                    session.require_refused_publication(&self.root_id(), &authority.roots, true)?;
+                }
+                Err(error)
+            }
+            ok => ok,
+        }
+    }
+
     pub(crate) fn current_status(&self) -> Result<Status> {
-        let read = self.current_reader()?;
+        let read = self.metadata_reader()?;
         self.require_index_metadata(&read)?;
         let state = read
             .collection_state()?
@@ -317,6 +374,7 @@ impl Kernel {
             } else {
                 read.head().graph_head.live_nodes as usize
             },
+            vector_identity: read.vector_identity()?,
             vector_selection_digest: Some(c.vector_selection.digest()?),
             vector_eligible_artifacts: usize::try_from(state.counts.vector_eligible)?,
             vector_excluded_artifacts: usize::try_from(state.counts.vector_excluded)?,

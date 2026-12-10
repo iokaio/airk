@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Original tiny word vectors qualify ownership, not pretrained/ONNX quality.
+//! Small word-vector fixtures exercise content-addressed model ownership.
 use super::current_inspection::read_current;
 use airk_core::{
     SearchQuery,

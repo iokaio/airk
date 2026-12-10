@@ -133,6 +133,32 @@ async function withStatusPage(t, answer, exercise) {
   }
 }
 
+test('a previous-engine index starts one replacement only after its Reindex button is pressed', edge, async t => {
+  const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
+  const binding = '6d'.repeat(32);
+  const affected = row(REFUSED, 'retained index', 'old');
+  affected.value.backing.binding = binding;
+  const queued = [];
+  const answer = (operation, input) => {
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
+      items: input.catalog_page.request.kind === 'indexes' ? [rows[0], affected] : [] } };
+    if (operation === 'indexes.status') return input.index_id === READY ? tool(ready) :
+      tool({ ...failed, index_error: { code: 'vector_engine_reindex_required', action: 'reindex', message } });
+    if (operation === 'jobs.enqueue') queued.push(input);
+    return {};
+  };
+  await withStatusPage(t, answer, async browser => {
+    const actions = index => `[...document.querySelectorAll('.index-status[data-index-id="${index}"] button')].filter(button => button.textContent === 'Reindex')`;
+    await until(browser, `(${shown(REFUSED)})?.reason === ${JSON.stringify(message)} && ${actions(REFUSED)}.length === 1`, 'retained index');
+    assert.equal(await browser.evaluate(`${actions(READY)}.length`), 0);
+    assert.deepEqual(queued, []);
+    await browser.evaluate(`${actions(REFUSED)}[0].click()`);
+    await until(browser, `document.querySelector('.index-status[data-index-id="${REFUSED}"] pre') !== null`, 'rebuild receipt');
+    assert.deepEqual(queued, [{ enqueue: { project: binding, kind: 'rebuild' } }]);
+  });
+});
+
 test('browser Admin Indexes shows readiness, file count and semantic status from each status reply', edge, async t => {
   let warm = false, refuse = true;
   const answer = (operation, body) => {

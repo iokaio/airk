@@ -31,7 +31,7 @@ import {
 import { browse, FolderPicker, joinPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { ProgressPanel } from './progress';
-import { CatalogProjectSettings, SetupModelCatalog } from './CatalogProjectSettings';
+import { CatalogProjectSettings, ReindexAction, SetupModelCatalog } from './CatalogProjectSettings';
 import { PageVisible } from './pageVisibility';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { concurrencyNote, setSizeAfterAdd } from './scopeConcurrency';
@@ -314,7 +314,7 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
   return { entries, check };
 }
 
-function IndexStatusFacts(props: { id: string; statuses: IndexStatuses }): JSX.Element {
+function IndexStatusFacts(props: { id: string; project: string; statuses: IndexStatuses }): JSX.Element {
   const [open, setOpen] = useState(false);
   const entry = props.statuses.entries.get(props.id);
   if (entry === undefined || entry.phase === 'pending') {
@@ -351,6 +351,7 @@ function IndexStatusFacts(props: { id: string; statuses: IndexStatuses }): JSX.E
         ) : null}
       </div>
       <div class="row">
+        {view.reindexRequired && <ReindexAction project={props.project} />}
         <button type="button" class="small secondary" onClick={() => props.statuses.check(props.id)}>
           Check status
         </button>
@@ -2059,7 +2060,7 @@ function IndexDetail(props: {
       {d !== null && d.item === null ? <p class="error">This index does not exist at this revision.</p> : null}
       {item !== null && section === 'overview' ? (
         <ul class="items">
-          <ItemView item={item} status={index !== null && index.tombstone !== true ? <IndexStatusFacts id={props.id} statuses={props.statuses} /> : null} />
+          <ItemView item={item} status={index !== null && index.tombstone !== true ? <IndexStatusFacts id={props.id} project={text(rec(index.backing)?.binding)} statuses={props.statuses} /> : null} />
         </ul>
       ) : null}
       <Outcome state={detail} />
@@ -2230,7 +2231,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
           }}
           empty="No indexes yet. Set one up below."
           status={(item) => item.kind === 'index' && item.value.tombstone !== true
-            ? <IndexStatusFacts id={text(item.value.id)} statuses={statuses} /> : null}
+            ? <IndexStatusFacts id={text(item.value.id)} project={text(rec(item.value.backing)?.binding)} statuses={statuses} /> : null}
           actions={(item) => (
             <button type="button" class="small" onClick={() => openItem('index', text(item.value.id))}>
               Open

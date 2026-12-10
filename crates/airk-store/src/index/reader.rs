@@ -834,6 +834,17 @@ impl IndexReader {
         vector_setup(&self.connection)
     }
 
+    /// Verify custody, header and committed byte length without reading vector values.
+    pub(crate) fn verify_vector_extent(
+        &self,
+        setup: &VectorSetup,
+        generation: u64,
+        rows: u64,
+    ) -> Result<()> {
+        super::vectors::verified_extent(&self.directory, generation, setup, rows, false)?;
+        Ok(())
+    }
+
     /// The committed rows of this snapshot's vector generation.
     pub fn load_vectors(&self) -> Result<Option<VectorMatrix>> {
         let Some((setup, generation, rows)) = self.vector_setup()? else {

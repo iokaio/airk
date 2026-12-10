@@ -1,5 +1,9 @@
 {
   "$defs": {
+    "Sha256Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
     "VectorEngineReindexRequired": {
       "additionalProperties": false,
       "description": "Stable refusal shared by evidence and Management surfaces.",
@@ -42,12 +46,30 @@
         "retryable"
       ],
       "type": "object"
+    },
+    "VectorIdentity": {
+      "additionalProperties": false,
+      "description": "Engine and pipeline of the committed vector matrix in a selected publication.",
+      "properties": {
+        "engine_id": {
+          "type": "string"
+        },
+        "pipeline_digest": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "engine_id",
+        "pipeline_digest"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "roots": [
-    "VectorEngineReindexRequired"
+    "VectorEngineReindexRequired",
+    "VectorIdentity"
   ],
-  "title": "AIRK vector publication refusal",
+  "title": "AIRK vector publication identity and refusal",
   "vector_engine_contract": 1
 }

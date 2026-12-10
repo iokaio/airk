@@ -7,7 +7,7 @@
 // remembered or guessed here: a reply that reports no index yields no
 // numbers, only its state and the reason given.
 import type { CallResult } from './api';
-import { workerStartRefusal } from '../../ui/src/workbench/search';
+import { nativeReadRefusal, vectorEngineRefusal } from '../../ui/src/workbench/search';
 import { semanticExplanation, statusSummary } from '../../vscode/src/explorerStatus';
 
 export type IndexReadiness = 'ready' | 'indexing' | 'attention' | 'failed' | 'starting' | 'unavailable';
@@ -33,6 +33,7 @@ export type IndexStatusView = {
   semantic: string | null;
   /** Whether reading again may give a different answer without any change. */
   retryable: boolean;
+  reindexRequired?: true;
 };
 
 type Rec = Record<string, unknown>;
@@ -63,7 +64,9 @@ function refusalReason(reply: CallResult): IndexStatusView {
     case 'failed': {
       const error = reply.envelope.error;
       const native = rec(error.native);
-      const refusal = workerStartRefusal(native?.error ?? native);
+      const migration = vectorEngineRefusal(native?.error ?? native);
+      if (migration) return { ...unavailable(migration, false), reindexRequired: true };
+      const refusal = nativeReadRefusal(native?.error ?? native);
       if (refusal) return unavailable(refusal, error.retryable);
       return unavailable(`The status read was refused: ${error.code}${error.retryable ? ' (retryable)' : ''}.`, error.retryable);
     }
@@ -72,7 +75,9 @@ function refusalReason(reply: CallResult): IndexStatusView {
       const tool = native?.status === 'tool_result' ? rec(native.result) : null;
       if (tool === null) return unavailable(`The service answered ${str(native?.status) ?? 'an unrecognized result'} instead of a status.`, false);
       const error = rec(rec(tool.structuredContent)?.error);
-      const refusal = workerStartRefusal(error);
+      const migration = vectorEngineRefusal(error);
+      if (migration) return { ...unavailable(migration, false), reindexRequired: true };
+      const refusal = nativeReadRefusal(error);
       if (refusal) return unavailable(refusal, error?.retryable === true);
       const code = str(error?.code) ?? str(rec(tool.structuredContent)?.code);
       return unavailable(code !== null
@@ -88,6 +93,8 @@ export function indexStatusView(reply: CallResult): IndexStatusView {
   if (body === null) return refusalReason(reply);
   const status = statusSummary(body);
   const indexError = rec(body.index_error);
+  const migration = vectorEngineRefusal(indexError);
+  if (migration) return { reindexRequired: true, readiness: 'attention', reason: migration, files: null, semanticState: null, semantic: null, retryable: false };
   const errorText = str(indexError?.message);
   if (status.indexState === 'unknown') {
     // Decision 84: a starting service has observed no index. No counts exist.

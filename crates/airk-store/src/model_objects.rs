@@ -71,6 +71,37 @@ impl ModelObjects {
         Ok(references)
     }
 
+    /// Authenticate the retained manifest without opening the retired weight object.
+    pub(crate) fn verify_previous_manifest(
+        &self,
+        set: &airk_core::model_objects::PreviousModelSet,
+    ) -> Result<()> {
+        let path = self.path(set.manifest.sha256)?;
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(set.manifest.bytes + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() as u64 == set.manifest.bytes
+                && Sha256Digest::from_bytes(Sha256::digest(&bytes).into()) == set.manifest.sha256,
+            "predecessor model manifest failed verification"
+        );
+        #[derive(serde::Deserialize)]
+        struct Hashes {
+            model_sha256: Sha256Digest,
+            tokenizer_sha256: Sha256Digest,
+            license_sha256: Sha256Digest,
+        }
+        let manifest: Hashes = serde_json::from_slice(&bytes)?;
+        ensure!(
+            manifest.model_sha256 == set.weights.sha256
+                && manifest.tokenizer_sha256 == set.tokenizer.sha256
+                && manifest.license_sha256 == set.license.sha256,
+            "predecessor manifest differs from the model reference"
+        );
+        Ok(())
+    }
+
     /// Copies fixed user-provisioned assets only; never resolves paths from model
     /// manifest strings. Existing verified objects incur no new allocation charge.
     pub fn retain(
@@ -393,6 +424,7 @@ mod tests {
         }
         Ok(ModelObjectSet {
             version: 1,
+            engine_id: String::new(),
             shared: None,
             pipeline_digest: Sha256Digest::from_bytes([1; 32]),
             legacy_identity: Sha256Digest::from_bytes([2; 32]).to_string(),

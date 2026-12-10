@@ -822,6 +822,28 @@ impl Collection {
             directory,
         })
     }
+    /// Inspect an already registered publication before admitting background work.
+    /// Registrations with no collection yet keep the normal initial setup path.
+    pub fn check_registered_vector_engine(
+        project: &airk_core::service::ProjectRegistration,
+        runtime: &Path,
+    ) -> Result<()> {
+        crate::validate_collection(&project.collection)?;
+        let data = Path::new(&project.data_root);
+        if !data
+            .join("collections-1.4")
+            .join(&project.collection)
+            .try_exists()?
+        {
+            return Ok(());
+        }
+        let collection = Self::existing(data, &project.root, &project.collection)?;
+        let selection = collection.select_existing_locked()?;
+        selection
+            .store
+            .check_vector_publication(&project.root, &project.collection, Some(runtime))
+    }
+
     pub(crate) fn validate_metadata(&self) -> Result<()> {
         self.manifest().map(|_| ())
     }
@@ -1019,12 +1041,28 @@ impl Replacement {
         expected_head: Option<CurrentToken>,
         expected_settings: Sha256Digest,
     ) -> Result<CurrentToken> {
-        self.commit_observed(expected_head, expected_settings, &mut |_| Ok(()))
+        self.commit_observed(expected_head, expected_settings, None, &mut |_| Ok(()))
+    }
+
+    /// Retain the selected service model authority while rechecking a replacement base.
+    pub fn commit_from_store(
+        &mut self,
+        expected_head: Option<CurrentToken>,
+        expected_settings: Sha256Digest,
+        selected: &FileStore,
+    ) -> Result<CurrentToken> {
+        self.commit_observed(
+            expected_head,
+            expected_settings,
+            Some(selected),
+            &mut |_| Ok(()),
+        )
     }
     pub(super) fn commit_observed(
         &mut self,
         expected_head: Option<CurrentToken>,
         expected_settings: Sha256Digest,
+        selected: Option<&FileStore>,
         observer: &mut dyn FnMut(HandoffStage) -> Result<()>,
     ) -> Result<CurrentToken> {
         let store = self.store();
@@ -1043,10 +1081,24 @@ impl Replacement {
         )?;
         if let Some(expected) = expected_head {
             let scope = old_scope.as_ref().context("replacement base disappeared")?;
+            let base = selected.unwrap_or(&old);
             ensure!(
-                old.current_read(scope)?.token()? == expected,
-                "replacement publication base changed"
+                base.directory() == old.directory(),
+                "replacement selection differs from reviewed base"
             );
+            let token = match base.current_read(scope).and_then(|read| read.token()) {
+                Ok(token) => token,
+                Err(error) => {
+                    let refusal =
+                        error.downcast::<airk_core::readiness::VectorEngineReindexRequired>()?;
+                    CurrentToken {
+                        incarnation: refusal.indexed_revision.incarnation,
+                        sequence: refusal.indexed_revision.generation,
+                        digest: refusal.indexed_revision.revision,
+                    }
+                }
+            };
+            ensure!(token == expected, "replacement publication base changed");
         }
         ensure!(
             settings_id(&settings(&old, &self.collection.owner.root)?) == expected_settings

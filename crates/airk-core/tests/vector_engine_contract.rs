@@ -25,10 +25,11 @@ fn previous_vector_engine_wire_case() {
 fn vector_engine_schema() {
     let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
     generator.subschema_for::<VectorEngineReindexRequired>();
+    generator.subschema_for::<airk_core::readiness::VectorIdentity>();
     let schema = json!({
         "$schema":"https://json-schema.org/draft/2020-12/schema",
-        "title":"AIRK vector publication refusal",
-        "vector_engine_contract":1, "roots":["VectorEngineReindexRequired"],
+        "title":"AIRK vector publication identity and refusal",
+        "vector_engine_contract":1, "roots":["VectorEngineReindexRequired","VectorIdentity"],
         "$defs":generator.definitions()
     });
     if let Some(path) = std::env::var_os("AIRK_VECTOR_ENGINE_SCHEMA_OUTPUT") {

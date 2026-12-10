@@ -119,7 +119,7 @@ fn component_adapter() -> Result<()> {
     Ok(())
 }
 #[test]
-#[ignore = "requires AIRK_TEST_MODEL_DIR with verified local ONNX assets"]
+#[ignore = "requires AIRK_TEST_MODEL_DIR with verified local MiniLM assets"]
 fn serial_parallel_and_incremental_vectors_preserve_retrieval() -> Result<()> {
     let base = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
     let root = base.path().join("workspace");
@@ -263,7 +263,7 @@ fn serial_parallel_and_incremental_vectors_preserve_retrieval() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires AIRK_TEST_MODEL_DIR with verified local ONNX assets"]
+#[ignore = "requires AIRK_TEST_MODEL_DIR with verified local MiniLM assets"]
 fn exact_alias_inputs_share_one_native_forward_and_graph_node_with_explicit_selection() -> Result<()>
 {
     let base = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
@@ -440,7 +440,7 @@ fn exact_alias_inputs_share_one_native_forward_and_graph_node_with_explicit_sele
 }
 
 #[test]
-#[ignore = "requires AIRK_TEST_MODEL_DIR with verified local ONNX assets"]
+#[ignore = "requires AIRK_TEST_MODEL_DIR with verified local MiniLM assets"]
 fn distinct_native_inputs_use_packs_and_preserve_warm_and_full_retrieval() -> Result<()> {
     let base = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
     let root = base.path().join("workspace");

@@ -133,21 +133,143 @@ pub(super) fn decode_stored_scope(bytes: &[u8]) -> Result<CurrentScope> {
     Ok(scope)
 }
 
+#[derive(Debug)]
+pub struct SharedModelRuntimeRequired;
+impl std::fmt::Display for SharedModelRuntimeRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("shared predecessor model runtime is not bound")
+    }
+}
+impl std::error::Error for SharedModelRuntimeRequired {}
+
+/// Inspect the version and vector generation in this pinned transaction before
+/// a predecessor asset name can reach the current model reader.
+pub(super) fn publication_state(
+    index: &IndexReader,
+    scope: &CurrentScope,
+    directory: &Path,
+    runtime: Option<&Path>,
+) -> Result<Option<CollectionState>> {
+    publication_state_with_owner(index, scope, directory, || {
+        crate::service::model_files::model_scope(runtime.context(SharedModelRuntimeRequired)?)
+    })
+}
+
+pub(super) fn publication_state_with_owner(
+    index: &IndexReader,
+    scope: &CurrentScope,
+    directory: &Path,
+    shared_owner: impl FnOnce() -> Result<Sha256Digest>,
+) -> Result<Option<CollectionState>> {
+    use airk_core::model_objects::RecordedModelSet;
+    let setup = index.vector_setup()?;
+    let committed = setup.as_ref().map_or(0, |(_, _, rows)| *rows);
+    let Some(bytes) = index.meta(COLLECTION_STATE_KEY)? else {
+        ensure!(
+            committed == 0,
+            "vector publication lacks collection metadata"
+        );
+        return Ok(None);
+    };
+    ensure!(
+        bytes.len() <= super::map::MAX_VALUE_BYTES,
+        "oversized collection state"
+    );
+    #[derive(serde::Deserialize)]
+    struct Version {
+        version: u32,
+    }
+    let version: Version = serde_json::from_slice(&bytes)?;
+    let state = match version.version {
+        2 => CollectionState::decode(&bytes)?,
+        1 => {
+            let mut raw: super::collection::RawCollectionState = serde_json::from_slice(&bytes)?;
+            ensure!(
+                serde_json::to_vec(&raw)? == bytes,
+                "noncanonical predecessor collection state"
+            );
+            let model = raw.configuration.model.take();
+            let mut state = CollectionState::decode(&serde_json::to_vec(&raw)?)?;
+            if let Some(model) = model {
+                match RecordedModelSet::decode(model.get().as_bytes(), true)? {
+                    RecordedModelSet::Current(model) => {
+                        ensure!(
+                            model.version == 1,
+                            "new model set in predecessor collection state"
+                        );
+                        state.configuration.model = Some(model);
+                    }
+                    RecordedModelSet::Previous(model) => {
+                        ensure!(
+                            index.meta("vector_engine")?.is_none(),
+                            "unexpected engine marker in predecessor state"
+                        );
+                        if committed > 0 {
+                            if let Some(shared) = model.shared {
+                                ensure!(
+                                    shared.owner == shared_owner()?,
+                                    "shared model belongs to another runtime"
+                                );
+                            } else {
+                                crate::model_objects::ModelObjects::new(directory)
+                                    .verify_previous_manifest(&model)?;
+                            }
+                            let (setup, generation, _) =
+                                setup.as_ref().context("predecessor vector setup missing")?;
+                            ensure!(
+                                setup.pipeline == model.pipeline_digest,
+                                "predecessor vector pipeline differs from the model reference"
+                            );
+                            index.verify_vector_extent(setup, *generation, committed)?;
+                            let token = super::plain_writer::plain_token(scope, index.sequence());
+                            let authority = super::collection::RefusedPublicationAuthority {
+                                roots: state.configuration.roots,
+                                source_policy_digest: state.configuration.source_policy_digest,
+                            };
+                            return Err(anyhow::Error::new(authority).context(
+                                airk_core::readiness::VectorEngineReindexRequired::new(
+                                    scope.collection.clone(),
+                                    airk_core::identity::RevisionToken {
+                                        incarnation: token.incarnation,
+                                        generation: token.sequence,
+                                        revision: token.digest,
+                                    },
+                                    None,
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            state
+        }
+        _ => anyhow::bail!("unsupported current collection state"),
+    };
+    if committed > 0 {
+        let engine =
+            state.vector_engine(setup.as_ref().context("vector setup missing")?.0.pipeline)?;
+        let marker = index.meta("vector_engine")?;
+        ensure!(
+            marker.as_deref() == Some(engine.as_bytes())
+                || (state.version == 1 && marker.is_none()),
+            "missing or inconsistent publication engine marker"
+        );
+    }
+    Ok(Some(state))
+}
+
 /// The head a reader reports for this snapshot, and its collection state.
 pub(super) fn synthesize_head(
     index: &IndexReader,
     scope: &CurrentScope,
+    directory: &Path,
+    runtime: Option<&Path>,
 ) -> Result<(CurrentHead, Option<CollectionState>)> {
     ensure!(
         stored_scope(index)? == *scope,
         "foreign current index scope"
     );
     let sequence = index.sequence();
-    let state = index
-        .meta(COLLECTION_STATE_KEY)?
-        .as_deref()
-        .map(CollectionState::decode)
-        .transpose()?;
     let lexical = match index.meta(LEXICAL_COMMIT_KEY)? {
         Some(bytes) => Sha256Digest::from_bytes(
             bytes
@@ -157,6 +279,7 @@ pub(super) fn synthesize_head(
         // A new index before its first lexical publication.
         None => lexical_commit(scope, 0),
     };
+    let state = publication_state(index, scope, directory, runtime)?;
     let dimensions = match index.vector_setup()? {
         Some((setup, _, _)) => u64::from(setup.dimensions),
         None => 1,
@@ -190,13 +313,14 @@ pub(super) fn synthesize_head(
 }
 
 pub(super) fn open_reader(
-    directory: &Path,
+    store: &crate::FileStore,
     scope: &CurrentScope,
     gate: Gate,
     deadline: Option<std::time::Instant>,
     clock: Arc<dyn super::clock::RequestClock>,
     writer_active: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<CurrentRead> {
+    let directory = store.directory();
     if !directory.join(DATABASE_FILE).try_exists()? {
         if old_index_present(directory)? {
             return Err(anyhow::Error::new(IncompatibleIndex)
@@ -205,7 +329,7 @@ pub(super) fn open_reader(
         anyhow::bail!("current index missing; run airk index");
     }
     let index = super::database::with_wal_recovery(|| IndexReader::open_nowait(directory))?;
-    let (head, state) = synthesize_head(&index, scope)?;
+    let (head, state) = synthesize_head(&index, scope, directory, store.shared_model_runtime())?;
     Ok(CurrentRead {
         frozen_sources: Default::default(),
         source_policy_fence: Default::default(),

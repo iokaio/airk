@@ -3,6 +3,14 @@
 use crate::identity::Sha256Digest;
 use serde::{Deserialize, Serialize};
 
+/// Engine and pipeline of the committed vector matrix in a selected publication.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VectorIdentity {
+    pub engine_id: String,
+    pub pipeline_digest: Sha256Digest,
+}
+
 /// Stable refusal shared by evidence and Management surfaces.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

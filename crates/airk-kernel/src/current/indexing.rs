@@ -535,6 +535,7 @@ impl Kernel {
         if self.is_service_collection() {
             self.store.require_current_runtime_format()?;
         }
+        self.require_current_vector_engine()?;
         self.require_service_sources()
             .context(Stage("source_access"))?;
         let execution_lease =

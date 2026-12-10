@@ -11,6 +11,19 @@ use std::collections::BTreeMap;
 
 const KEY: &[u8] = b"collection";
 
+/// Private publication metadata for native authorization before returning a refusal.
+#[derive(Debug)]
+pub struct RefusedPublicationAuthority {
+    pub roots: BTreeMap<String, String>,
+    pub source_policy_digest: Option<Sha256Digest>,
+}
+impl std::fmt::Display for RefusedPublicationAuthority {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("vector publication authority")
+    }
+}
+impl std::error::Error for RefusedPublicationAuthority {}
+
 #[cfg(test)]
 mod policy_configuration_tests {
     use super::*;
@@ -47,9 +60,12 @@ mod policy_configuration_tests {
     }
 }
 
+pub type CollectionConfiguration = StoredConfiguration<ModelObjectSet>;
+
+#[doc(hidden)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CollectionConfiguration {
+pub struct StoredConfiguration<M> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_profile: Option<airk_core::retention::RetainedProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,7 +75,7 @@ pub struct CollectionConfiguration {
     pub extraction_policy_digest: Sha256Digest,
     pub index_detail: IndexDetail,
     pub vector_selection: VectorSelectionPolicy,
-    pub model: Option<ModelObjectSet>,
+    pub model: Option<M>,
 }
 
 impl CollectionConfiguration {
@@ -168,17 +184,45 @@ impl CollectionCounts {
     }
 }
 
+pub type CollectionState = StoredCollectionState<ModelObjectSet>;
+pub(super) type RawCollectionState = StoredCollectionState<Box<serde_json::value::RawValue>>;
+
+#[doc(hidden)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CollectionState {
+pub struct StoredCollectionState<M> {
     pub version: u32,
-    pub configuration: CollectionConfiguration,
+    pub configuration: StoredConfiguration<M>,
     pub counts: CollectionCounts,
 }
 impl CollectionState {
+    pub(crate) fn vector_engine(&self, pipeline: Sha256Digest) -> Result<&str> {
+        let model = self
+            .configuration
+            .model
+            .as_ref()
+            .context("vector publication lacks model identity")?;
+        ensure!(
+            model.pipeline_digest == pipeline,
+            "published vectors and model use different pipelines"
+        );
+        if model.version == 1 && self.version == 1 {
+            // Validation limits a current v1 set to the distinct word-vector provider.
+            return Ok(airk_core::embedding::WORD_ENGINE_ID);
+        }
+        ensure!(
+            model.version == 2,
+            "vector publication lacks an engine identity"
+        );
+        Ok(&model.engine_id)
+    }
+
     /// The canonical bytes stored as meta `collection_state`.
     pub(crate) fn bytes(&self) -> Result<Vec<u8>> {
-        ensure!(self.version == 1, "unsupported current collection state");
+        ensure!(
+            matches!(self.version, 1 | 2),
+            "unsupported current collection state"
+        );
         self.configuration.validate()?;
         let bytes = serde_json::to_vec(self)?;
         ensure!(
@@ -302,9 +346,18 @@ impl CollectionPlan {
                     required_previous = Some(state.counts.files);
                 }
                 state.configuration = configuration.clone();
+                state.version = if configuration
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.version == 1)
+                {
+                    1
+                } else {
+                    2
+                };
             } else {
                 state = Some(CollectionState {
-                    version: 1,
+                    version: 2,
                     configuration: configuration.clone(),
                     counts: Default::default(),
                 });

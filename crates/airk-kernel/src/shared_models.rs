@@ -116,6 +116,7 @@ impl Kernel {
             "shared model runtime must be disjoint from project source/data"
         );
         self.store = self.store.with_service_models(&runtime, default)?;
+        self.observe_retained_source_policy()?;
         Ok(self)
     }
     /// The native adapter supplies authenticated embedded assets. This binding

@@ -575,6 +575,7 @@ impl Kernel {
     /// are retired together before any new vectors are admitted.
     pub fn upgrade_service_semantics(&self) -> Result<SemanticReplacement> {
         self.source_policy_for_work()?;
+        self.require_current_vector_engine()?;
         ensure!(
             self.is_service_collection(),
             "service project owner required"

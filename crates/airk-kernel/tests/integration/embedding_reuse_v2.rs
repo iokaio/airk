@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Original local word-vector fixtures; no ONNX or pretrained-model qualification.
+//! Local word-vector fixtures exercise embedding reuse.
 use airk_core::SearchQuery;
 use airk_kernel::Kernel;
 use anyhow::{Context, Result};

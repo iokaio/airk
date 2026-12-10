@@ -236,6 +236,8 @@ pub struct Status {
     pub local_model_ready: bool,
     pub vectors_enabled: bool,
     pub indexed_vectors: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vector_identity: Option<airk_core::readiness::VectorIdentity>,
     pub vector_selection_digest: Option<airk_core::identity::Sha256Digest>,
     pub vector_eligible_artifacts: usize,
     pub vector_excluded_artifacts: usize,
@@ -443,6 +445,17 @@ impl Kernel {
             native_owner: Arc::new(std::sync::Mutex::new(None)),
         };
         if recover {
+            if kernel.store.plain_index_present()? {
+                // A previous producer is an explicit Management action. Opening this
+                // collection cannot enter the ordinary bootstrap recovery branch.
+                let check = kernel.require_current_vector_engine();
+                if check.as_ref().is_err_and(|error| {
+                    error.is::<airk_core::readiness::VectorEngineReindexRequired>()
+                        || error.is::<airk_store::current::plain::SharedModelRuntimeRequired>()
+                }) {
+                    check?;
+                }
+            }
             kernel.recover_runtime_bootstrap()?;
             if let Some(scope) = kernel.current_scope()? {
                 let needs_recovery = match kernel
@@ -654,10 +667,8 @@ impl Kernel {
     }
 
     fn vector_search(&self, query: &SearchQuery, hybrid: bool) -> Result<SearchResponse> {
-        ensure!(
-            self.vectors_enabled()?,
-            "vector search is disabled for this collection"
-        );
+        // The pinned current reader checks publication compatibility before the
+        // mode-specific vector policy, including a disabled selection.
         self.current_search(
             query,
             if hybrid {
