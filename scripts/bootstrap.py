@@ -230,14 +230,14 @@ def main(argv=None):
     environment["PATH"] = str(Path(commands["rustup"][0]).parent) + os.pathsep + environment.get("PATH", "")
     if not args.download:
         environment["CARGO_NET_OFFLINE"] = "true"
-    receipt = {"schema": "airk.contributor-bootstrap/1", "started_utc": datetime.now(timezone.utc).isoformat(),
+    receipt = {"schema": "airk.contributor-bootstrap/2", "started_utc": datetime.now(timezone.utc).isoformat(),
                "commit": subprocess.check_output(commands["git"] + ["-c", f"safe.directory={ROOT.as_posix()}", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                "host": {"os": platform.platform(), "architecture": platform.machine(), "logical_processors": os.cpu_count(),
                         "python": platform.python_version()},
                "limitations": ["Step durations are local observations, not controlled performance qualification.",
                                "Native build receipts retain exact source/payload identity; this commit alone does not describe dirty inputs.",
                                "No CPU model, RAM, storage type, affinity or physical I/O instrumentation is collected by this wrapper."],
-               "pins": selected, "download_permitted": args.download, "dependency_policy": None, "static_runtime": None,
+               "pins": selected, "download_permitted": args.download, "dependency_policy": None,
                "steps": [], "complete": False}
     try:
         for name, command in steps(args, commands, directory):

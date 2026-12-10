@@ -179,6 +179,7 @@ class BootstrapTests(unittest.TestCase):
                     self.assertEqual(MODULE.main(["--no-tests"]), code)
                 self.assertEqual(seen, ["dependency-policy", "runtime-build"] if code == 0 else ["dependency-policy"])
                 report = json.loads(next(Path(temporary).glob("artifacts/bootstrap/*/report.json")).read_text())
+                self.assertEqual(report["schema"], "airk.contributor-bootstrap/2")
                 self.assertEqual(report["dependency_policy"], policy)
                 self.assertEqual(report["complete"], code == 0)
                 self.assertFalse(report["dependency_policy"]["fresh_full_advisory_check"])
