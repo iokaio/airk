@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Golden capture must normalize machine paths and compare outputs exactly."""
+from hashlib import sha256
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -120,6 +122,57 @@ class CliGolden(unittest.TestCase):
         actual = [(row["id"], row["argv"], row["stdin"], row["error_format"])
                   for row in captured["cases"]]
         self.assertEqual(actual, expected)
+
+    def test_retained_windows_golden_rows_are_byte_identical_to_the_reviewed_base(self):
+        # SHA-256 of the original raw rows from b3279d989, in fixture order.
+        # The digest keeps this check independent of Git history on shallow CI checkouts.
+        preserved = {
+            "model-catalog",
+            "service-legacy-list-missing",
+            "service-logs-json",
+            "service-logs-missing-text",
+            "service-prepare-registration",
+            "service-record-error-missing",
+            "tools-call-help",
+            "tools-call-status-missing",
+            "tools-help-capabilities",
+            "tools-help-changes",
+            "tools-help-code-facts",
+            "tools-help-context",
+            "tools-help-diagnostics",
+            "tools-help-document-facts",
+            "tools-help-file-info",
+            "tools-help-help",
+            "tools-help-imports",
+            "tools-help-list-files",
+            "tools-help-outline",
+            "tools-help-parse",
+            "tools-help-projects",
+            "tools-help-query-scope",
+            "tools-help-read-file",
+            "tools-help-references",
+            "tools-help-relationships",
+            "tools-help-search",
+            "tools-help-status",
+            "tools-help-symbols",
+            "tools-list-json",
+            "usage-import-preview",
+        }
+        text = (ROOT / "fixtures" / "cli-golden" / "windows" / "airk.json").read_bytes().decode("utf-8")
+        decoder = json.JSONDecoder()
+        separator = re.compile(r"[\s,]*")
+        marker = '"cases": ['
+        offset = text.index(marker) + len(marker)
+        rows = []
+        for _ in json.loads(text)["cases"]:
+            start = separator.match(text, offset).end()
+            row, offset = decoder.raw_decode(text, start)
+            if row["id"] in preserved:
+                rows.append(((row["id"], row["error_format"]), text[start:offset].encode("utf-8")))
+        expected = {(case, mode) for case in preserved for mode in (False, True)}
+        self.assertCountEqual([identity for identity, _ in rows], expected)
+        self.assertEqual(sha256(b"".join(data for _, data in rows)).hexdigest(),
+                         "ebeb5e8e720fb433986764a5bbf9e99efa2ab045a876fd8ce30bef8412147e9d")
 
 
 class Differential(unittest.TestCase):
