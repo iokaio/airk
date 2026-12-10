@@ -465,7 +465,8 @@ ARG AIRK_QUALIFICATION=false
 RUN rustup show active-toolchain \
     && useradd --create-home --uid 10001 airkbuild \
     && chown -R airkbuild:airkbuild /build /usr/local/cargo /usr/local/rustup
-RUN sh scripts/container-build-user.sh python3 scripts/package-workbench-model.py
+# Model staging needs the build user but runs before the Cargo cache mounts.
+RUN runuser --user airkbuild -- python3 scripts/package-workbench-model.py
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \

@@ -365,6 +365,20 @@ class ContainerInputInventoryTests(unittest.TestCase):
                 copied.update(words[:-1])
         self.assertEqual(copied,expected)
 
+    def test_only_cargo_cache_mount_runs_use_the_cache_ownership_wrapper(self):
+        instructions = BUILD.docker_instructions((ROOT / "Dockerfile").read_text())
+        runs = [args for opcode, args in instructions if opcode == "RUN"]
+        [model] = [args for args in runs if "python3 scripts/package-workbench-model.py" in args]
+        self.assertEqual(shlex.split(model), [
+            "runuser", "--user", "airkbuild", "--", "python3", "scripts/package-workbench-model.py",
+        ])
+        wrappers = [args for args in runs if "sh scripts/container-build-user.sh" in args]
+        self.assertEqual(len(wrappers), 2)
+        for command in wrappers:
+            with self.subTest(command=command):
+                mounts = re.findall(r"--mount=type=cache,[^ ]*,target=([^, ]+)", command)
+                self.assertEqual(set(mounts), {"/usr/local/cargo/registry", "/usr/local/cargo/git", "/build/target"})
+
     @unittest.skipUnless(Path("/bin/sh").is_file(), "requires the container's POSIX shell")
     def test_static_inference_failure_reports_bounded_retained_evidence(self):
         [command] = [

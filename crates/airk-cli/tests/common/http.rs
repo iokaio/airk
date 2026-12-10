@@ -887,13 +887,14 @@ mod response_tests {
         let deadline = Instant::now() + Duration::from_millis(50);
         let exact = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"unaltered"}}});
         let expected = exact.clone();
+        let (allow_late_reply, await_timeout) = mpsc::channel();
         let worker = thread::spawn(move || {
             let Command::Send(actual, observed, reply) = receive.recv().unwrap() else {
                 panic!("unexpected command")
             };
             assert_eq!(actual, expected);
             assert_eq!(observed, deadline);
-            thread::sleep(Duration::from_millis(100));
+            await_timeout.recv().unwrap();
             assert!(
                 reply.send(Ok(vec![json!({"id":2})])).is_err(),
                 "late delivery must have no receiver"
@@ -905,6 +906,7 @@ mod response_tests {
             start.elapsed() < Duration::from_secs(1),
             "must not reset to fixture's 90 second budget"
         );
+        allow_late_reply.send(())?;
         worker.join().unwrap();
         Ok(())
     }

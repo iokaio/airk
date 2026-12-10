@@ -1488,13 +1488,16 @@ impl Fixture {
         let candidate = if matches!(gte_payload, GtePayload::Absent) {
             // The scorer resolves models relative to the running image. Copy
             // only the service into this test's fresh program layout.
-            #[cfg(target_os = "macos")]
-            let runtime = base.join("program/runtime/AIRK.app/Contents/MacOS");
-            #[cfg(not(target_os = "macos"))]
-            let runtime = base.join("program/runtime");
-            fs::create_dir_all(&runtime)?;
-            let image = runtime.join(airk_cli::install_files::main_name());
-            fs::copy(candidate, &image)?;
+            let image = base
+                .join("program/runtime")
+                .join(airk_cli::install_files::main_name());
+            fs::create_dir_all(
+                image
+                    .parent()
+                    .context("fixture service image parent missing")?,
+            )?;
+            fs::copy(candidate, &image)
+                .with_context(|| format!("copy fixture service into {}", image.display()))?;
             image
         } else {
             candidate
@@ -1803,7 +1806,10 @@ impl Fixture {
         // This enclosing fixture job contains the service, source watcher,
         // in-process inference provider and all 32 admitted resident workers. Each native
         // owner retains its own unchanged admission and descendant limits.
+        let address = airk_cli::local_ipc::endpoint(&self.control, "control")?;
         let mut changes = combined_reads::fixture_changes::FixtureChanges::watch(&self.control)?;
+        #[cfg(unix)]
+        changes.include_socket_directory(Path::new(&address))?;
         let mut service = OwnedProcess::start_with_process_limit(command, 32 + 3)?;
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -1870,7 +1876,7 @@ impl Fixture {
                     Err(error) => format!("{error:#}"),
                 };
                 format!(
-                    "service startup failed: {observation}; {}",
+                    "service startup failed at {address}: {observation}; {}",
                     fs::read_to_string(&log).unwrap_or_default()
                 )
             })?;

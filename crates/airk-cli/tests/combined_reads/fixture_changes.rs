@@ -39,6 +39,17 @@ impl FixtureChanges {
         })
     }
 
+    #[cfg(unix)]
+    pub(crate) fn include_socket_directory(&mut self, socket: &Path) -> Result<()> {
+        // The native socket may be published after the last control-root write.
+        let directory = socket
+            .parent()
+            .context("fixture control socket has no parent")?;
+        self._watcher
+            .watch(&directory.canonicalize()?, RecursiveMode::NonRecursive)?;
+        Ok(())
+    }
+
     pub(crate) async fn changed(&mut self, until: Instant) -> Result<()> {
         tokio::select! {
             biased;
@@ -64,5 +75,25 @@ async fn a_published_change_before_or_after_observation_wakes_the_fixture() -> R
     changed?;
     written?;
     assert_eq!(std::fs::read(output)?, b"second");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_socket_published_outside_the_control_root_wakes_startup() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let control = scratch.path().join("control");
+    let sockets = scratch.path().join("sockets");
+    std::fs::create_dir(&control)?;
+    std::fs::create_dir(&sockets)?;
+    let address = sockets.join("control.sock");
+    let mut changes = FixtureChanges::watch(&control)?;
+    changes.include_socket_directory(&address)?;
+    let listener = tokio::net::UnixListener::bind(address)?;
+    changes
+        .changed(Instant::now() + std::time::Duration::from_secs(5))
+        .await?;
+    assert!(listener.local_addr()?.as_pathname().is_some());
+    assert!(std::fs::read_dir(&control)?.next().is_none());
     Ok(())
 }

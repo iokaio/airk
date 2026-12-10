@@ -454,7 +454,13 @@ fn reviewed_payload_admits_only_legacy_and_split_install_inventory_schemas() -> 
     fs::create_dir(&source)?;
     let image = airk_cli::install_files::main_name();
     let contents = b"fictional externally supplied service image";
-    fs::write(source.join(image), contents)?;
+    let image_path = source.join(image);
+    fs::create_dir_all(
+        image_path
+            .parent()
+            .context("fixture service image parent missing")?,
+    )?;
+    fs::write(image_path, contents)?;
     let current_hash = format!("{:x}", Sha256::digest(contents));
     for (schema, admitted) in [(1, true), (2, true), (3, false)] {
         let destination = owner.path().join(format!("copy-{schema}"));
