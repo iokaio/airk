@@ -490,13 +490,15 @@ def metadata_rpc(invoke, method, deadline=None, *, expected_failure=None):
     return value
 
 
-def read_envelope(read, deadline, attempts=41, admission_only=False):
+def read_envelope(read, deadline, attempts=41, admission_only=False, *, accept_refusal=None):
     """Only complete typed rejection authorizes exact read replay; never transport errors."""
     for attempt in range(attempts):
         remaining(deadline, 120)
         envelope = read(deadline)
         remaining(deadline, 120)
         assert isinstance(envelope, dict), "Native read returned no object"
+        if envelope.get("isError") is True and accept_refusal and accept_refusal(envelope):
+            return envelope, attempt
         delay = read_retry_delay(envelope)
         if admission_only and not unsubmitted_busy(envelope):
             delay = None

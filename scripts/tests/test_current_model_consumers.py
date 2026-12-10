@@ -21,8 +21,7 @@ def load(name):
 
 
 POLICY, CLIENTS = load("model-policy"), load("check-service-clients")
-CURRENT_SMOKE = json.loads((ROOT / "fixtures/split/receipts/build_receipt_3.json").read_bytes())["base"]["embedded_model_smoke"]
-CURRENT_SMOKE["scorer"]["catalog_sha256"] = "11fda88493ae1529048e83772474879f99bdbe958d48e6c6ed1ac459e69123a7"
+CURRENT_SMOKE = json.loads((ROOT / "fixtures/models/native-smoke-observations.json").read_bytes())["observation"]
 
 
 class CurrentModelConsumers(unittest.TestCase):

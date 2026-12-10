@@ -869,14 +869,33 @@ class UpgradeFixtureOwnershipTests(unittest.TestCase):
             self.assertNotEqual(UPGRADE.semantic_jobs(database,"owned"),before)
             self.assertEqual(UPGRADE.semantic_jobs(database,"other"),[])
 
+    def test_reindex_refusal_preserves_both_bodies_revision_and_action(self):
+        token = "airk-r1:" + "a"*32 + ":4:" + "b"*64
+        refusal = {"code":"vector_engine_reindex_required","collection":"upgrade","indexed_revision":token,
+                   "expected_engine":"candle-cpu","action":"reindex","retryable":False,
+                   "message":"This index was built with a previous vector engine. Open Management and reindex it to search again."}
+        def envelope(error):
+            body = {"error":error}
+            return {"isError":True,"structuredContent":body,"content":[{"type":"text","text":json.dumps(body)}]}
+        self.assertTrue(UPGRADE.previous_engine_refusal(envelope(refusal), "upgrade", token))
+        self.assertFalse(UPGRADE.previous_engine_refusal(envelope({"code":"publication_busy"}), "upgrade", token))
+        for field, value in (("collection","other"), ("indexed_revision","other"), ("action","retry"),
+                             ("expected_engine","other"), ("recorded_engine","candle-cpu"), ("retryable",True)):
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "Previous-engine refusal"):
+                UPGRADE.previous_engine_refusal(envelope({**refusal, field:value}), "upgrade", token)
+        changed = envelope(refusal)
+        changed["content"][0]["text"] = "{}"
+        with self.assertRaisesRegex(RuntimeError, "Previous-engine refusal"):
+            UPGRADE.previous_engine_refusal(changed, "upgrade", token)
+
     def test_model_reference_cannot_claim_minilm_using_different_actual_assets(self):
-        catalog = json.loads((Path(__file__).parents[2] / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
+        manifest = (Path(__file__).parents[2] / "fixtures/vector-engine-predecessor/local-manifest.json").read_bytes()
         with tempfile.TemporaryDirectory() as temporary:
             control = Path(temporary)
             root = control / "model-files-1.4"; model = root / "sets" / ("a"*64)
             model.mkdir(parents=True)
             selected = {"shared":{"set":"a"*64},"legacy_identity":"b"*64,"pipeline_digest":"c"*64,"assets":{}}
-            contents = {"model.json":json.dumps(catalog["profiles"][0]["manifest"]).encode(),"model.onnx":b"not the approved weights","tokenizer.json":b"{}","LICENSE":b"fictional test license"}
+            contents = {"model.json":manifest,"model.fixture":b"not the approved weights","tokenizer.json":b"{}","LICENSE":b"fictional test license"}
             for name,content in contents.items():
                 (model/name).write_bytes(content)
                 selected["assets"][name] = {"bytes":len(content),"sha256":hashlib.sha256(content).hexdigest()}

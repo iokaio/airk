@@ -645,7 +645,7 @@ def registry_fixture_client(invoke, executable, control):
     return rpc
 
 
-def typed_https_read(read, retain, deadline):
+def typed_https_read(read, retain, deadline, *, accept_refusal=None):
     specification = importlib.util.spec_from_file_location("upgrade_typed_read", Path(__file__).with_name("check-service-clients.py"))
     reads = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(reads)
@@ -653,7 +653,7 @@ def typed_https_read(read, retain, deadline):
         value = read(until)
         retain(value)  # Preserve every actual outcome before retry classification.
         return value
-    return reads.read_envelope(observe, deadline)[0]
+    return reads.read_envelope(observe, deadline, accept_refusal=accept_refusal)[0]
 
 
 def semantic_body(envelope):
@@ -745,11 +745,15 @@ def retained_model(control):
     raw = references[0].read_bytes()
     selected = json.loads(raw)
     identity = selected.get("shared",{}).get("set","")
+    assets = selected.get("assets", {})
+    known = {"model.json", "tokenizer.json", "LICENSE"}
+    weights = set(assets) - known
     if (not re.fullmatch(r"[0-9a-f]{64}",identity)
             or not re.fullmatch(r"[0-9a-f]{64}",selected.get("legacy_identity",""))
             or not re.fullmatch(r"[0-9a-f]{64}",selected.get("pipeline_digest",""))
-            or set(selected.get("assets",{})) != {"model.json","model.onnx","tokenizer.json","LICENSE"}):
-        raise RuntimeError("Old semantic model is not a complete shared ONNX set")
+            or not known.issubset(assets) or len(weights) != 1
+            or not re.fullmatch(r"model\.[a-z0-9]{1,16}", next(iter(weights)))):
+        raise RuntimeError("Old semantic model is not a complete shared set")
     directory = root / "sets" / identity
     for entry in (root,directory.parent,directory):
         if entry.is_symlink() or getattr(entry.lstat(),"st_file_attributes",0)&0x400:
@@ -762,15 +766,16 @@ def retained_model(control):
                 or path.stat().st_size != asset["bytes"] or digest(path) != asset["sha256"]):
             raise RuntimeError("Old actual model asset differs from its set")
     manifest = json.loads((directory / "model.json").read_bytes())
-    catalog = json.loads((Path(__file__).resolve().parents[1] / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
-    matches = [profile for profile in catalog["profiles"] if profile["manifest"] == manifest]
-    if len(matches) != 1 or manifest.get("dimensions") != 384:
-        raise RuntimeError("Old actual model is not an approved pinned MiniLM export")
-    for asset in matches[0]["assets"]:
-        observed = selected["assets"].get(asset["name"],{})
-        if observed.get("sha256") != asset["sha256"] or observed.get("bytes") != asset["bytes"]:
+    expected = Path(__file__).resolve().parents[1] / "fixtures/vector-engine-predecessor/local-manifest.json"
+    if manifest != json.loads(expected.read_bytes()):
+        raise RuntimeError("Old model manifest differs from the retained predecessor")
+    for name, field, size in ((next(iter(weights)), "model_sha256", 45_469_884),
+                              ("tokenizer.json", "tokenizer_sha256", 466_247),
+                              ("LICENSE", "license_sha256", 11_358)):
+        if assets[name]["sha256"] != manifest[field] or assets[name]["bytes"] != size:
             raise RuntimeError("Old model set assets do not match the approved MiniLM manifest")
-    return {"reference_sha256":hashlib.sha256(raw).hexdigest(),"reference":selected,"manifest":manifest,"profile":matches[0]["id"]}
+    return {"reference_sha256":hashlib.sha256(raw).hexdigest(), "reference":selected, "manifest":manifest,
+            "profile":"minilm-l6-v2-fp16-v1"}
 
 
 def publication_identity(value, generation=None, collection=None):
@@ -838,6 +843,24 @@ def assert_semantic_query(body, mode, publication, pipeline, original):
         raise RuntimeError("Semantic query lost exact retained source coordinates/hash/text")
 
 
+def previous_engine_refusal(envelope, collection, revision):
+    if envelope.get("isError") is not True:
+        return False
+    body = envelope.get("structuredContent") or {}
+    error = body.get("error") or {}
+    if error.get("code") != "vector_engine_reindex_required":
+        return False
+    content = envelope.get("content")
+    if (not isinstance(content, list) or len(content) != 1 or content[0].get("type") != "text"
+            or json.loads(content[0]["text"]) != body or error.get("collection") != collection
+            or error.get("indexed_revision") != revision
+            or error.get("expected_engine") != "candle-cpu" or error.get("action") != "reindex"
+            or error.get("recorded_engine") == "candle-cpu" or error.get("retryable") is not False
+            or error.get("message") != "This index was built with a previous vector engine. Open Management and reindex it to search again."):
+        raise RuntimeError("Previous-engine refusal lost its indexed revision or Management action")
+    return True
+
+
 def verify_https_reconnect(invoke, binary, install, control, root, project, selected, configuration_receipt, original, semantic_before=None, command=None):
     """Reconnect through the tokenless native endpoint and exact retained Index."""
     spec = importlib.util.spec_from_file_location("upgrade_http_fixture", Path(__file__).with_name("http_fixture.py"))
@@ -895,24 +918,6 @@ def verify_https_reconnect(invoke, binary, install, control, root, project, sele
         def attempt(route, value):
             evidence["read_attempts"].append({"transport":route,"result":value})
             evidence_file.write_text(json.dumps(evidence,indent=2)+"\n",encoding="utf-8")
-        deadline = time.monotonic()+125
-        mcp = typed_https_read(lambda until:read("mcp",until),lambda value:attempt("mcp",value),deadline)
-        retain("mcp", mcp)
-        api = typed_https_read(lambda until:read("json_api",until),lambda value:attempt("json_api",value),deadline)
-        retain("json_api", api)
-        def body(envelope):
-            if envelope.get("isError") is True or len(envelope.get("content", [])) != 1:
-                raise RuntimeError("Upgraded HTTPS read failed or omitted its complete native body")
-            return json.loads(envelope["content"][0]["text"])
-        mcp_body, api_body = body(mcp), body(api)
-        if (transport.parity_envelope(mcp) != transport.parity_envelope(api)
-                or transport.parity_value(mcp_body) != transport.parity_value(api_body)):
-            raise RuntimeError("Upgraded MCP/JSON API complete read results differ")
-        hits = mcp_body.get("hits", [])
-        if not any(hit.get("citation", {}).get("path") == "README.md"
-                   and hit["citation"].get("content_hash") == hashlib.sha256(original).hexdigest()
-                   and original.decode().strip() in hit.get("text", "") for hit in hits):
-            raise RuntimeError("Upgraded HTTPS connection did not read the exact retained source revision")
         semantic_after = None
         if semantic_before is not None:
             if command is None:
@@ -935,32 +940,49 @@ def verify_https_reconnect(invoke, binary, install, control, root, project, sele
                     return network.api_read(tool,arguments)
                 network.send({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":tool,"arguments":arguments}})
                 return network.receive(10)["result"]
-            def actual_read(route,tool,arguments):
+            def actual_read(route,tool,arguments,accept_refusal=None):
                 def retain_attempt(value):
                     semantic_after["attempts"].append({"transport":route,"tool":tool,"arguments":arguments,"result":value})
                     retain("semantic",semantic_after)
-                return typed_https_read(lambda until:semantic_read(route,tool,arguments,until),retain_attempt,time.monotonic()+125)
-            status = actual_read("mcp","status",{"response_mode":"full"})
-            semantic_after["status"] = status
-            semantic_after["model"] = retained_model(control)
+                return typed_https_read(lambda until:semantic_read(route,tool,arguments,until),retain_attempt,time.monotonic()+125,accept_refusal=accept_refusal)
+            old_identity = semantic_before["identity"]
+            previous_revision = old_identity["publication"]["token"]
+            collection = project["collection"]
+            before_jobs = semantic_before["jobs"]
+            database = control / "service-1.4.sqlite3"
+            def refusal(envelope):
+                return previous_engine_refusal(envelope, collection, previous_revision)
+            for mode, before in semantic_before["queries"].items():
+                results = {route:actual_read(route, "search", before["arguments"], refusal)
+                           for route in ("mcp", "json_api", "cli")}
+                if (not all(refusal(value) for value in results.values()) or
+                        any(transport.parity_envelope(value) != transport.parity_envelope(results["mcp"])
+                            for value in results.values())):
+                    raise RuntimeError("A previous-engine read omitted the canonical reindex refusal")
+                semantic_after.setdefault("refusals", {})[mode] = results
+            if semantic_jobs(database, project["binding"]) != before_jobs:
+                raise RuntimeError("Upgrade or refused reads changed predecessor jobs before explicit reindex")
+            retain("semantic", semantic_after)
+            registry = registry_fixture_client(invoke, binary, control)
+            epoch = registry("request_epoch")
+            request = {"project":project["binding"], "kind":"rebuild", "caller":uuid.uuid4().hex,
+                       "key":{"namespace":epoch["namespace"], "epoch":epoch["epoch"], "nonce":uuid.uuid4().hex}}
+            rebuild = wait_semantic_job(registry, registry({"enqueue":request}), project["binding"], "rebuild")
+            semantic_after["explicit_reindex"] = rebuild
+            status = semantic_body(actual_read("mcp", "status", {"response_mode":"full"}))
+            published = publication_identity(status["publication"], status["generation"], collection)
+            if published["incarnation"] == old_identity["publication"]["incarnation"]:
+                raise RuntimeError("Explicit reindex kept the previous-engine incarnation")
+            captured = Path(__file__).resolve().parents[1] / "fixtures/models/native-smoke-observations.json"
+            pipeline = json.loads(captured.read_bytes())["observation"]["pipeline_digest"]
             for mode, before in semantic_before["queries"].items():
                 results = {route:actual_read(route,"search",before["arguments"]) for route in ("mcp","json_api","cli")}
                 if any(transport.parity_envelope(value) != transport.parity_envelope(results["mcp"]) for value in results.values()):
-                    raise RuntimeError("Current retained semantic CLI/HTTPS full-envelope parity differs")
-                observed = semantic_body(results["mcp"])
-                assert_semantic_query(observed,mode,semantic_before["identity"]["publication"],semantic_before["identity"]["pipeline_digest"],original)
-                if publication_identity(observed.get("publication"),observed.get("generation"),observed.get("collection")) != publication_identity(before["body"].get("publication"),before["body"].get("generation"),before["body"].get("collection")):
-                    raise RuntimeError("Retained semantic query changed publication")
-                def citations(value):
-                    return [{"citation":hit["citation"],"text":hit["text"]} for hit in value.get("hits",[])]
-                if not observed.get("hits") or citations(observed) != citations(before["body"]):
-                    raise RuntimeError("Retained semantic source/text/coordinate evidence changed")
+                    raise RuntimeError("Reindexed semantic CLI/HTTPS full-envelope parity differs")
+                assert_semantic_query(semantic_body(results["mcp"]), mode, published, pipeline, original)
                 semantic_after["queries"][mode] = results
-                retain("semantic",semantic_after)
-            semantic_after["identity"] = semantic_identity(semantic_body(status),semantic_after["model"],
-                {mode:semantic_body(results["mcp"]) for mode,results in semantic_after["queries"].items()})
-            if semantic_after["model"] != semantic_before["model"] or semantic_after["identity"] != semantic_before["identity"]:
-                raise RuntimeError("Upgrade changed retained model/pipeline/vector publication identity")
+            semantic_after["publication"] = published
+            semantic_after["pipeline_digest"] = pipeline
             provider = invoke(binary,"service","rpc","--runtime-dir",control,"--stdin",input=json.dumps("embedding_status"))
             observation = provider.get("provider",{})
             if (provider.get("status") != "embedding_status" or provider.get("available") is not True
@@ -972,10 +994,29 @@ def verify_https_reconnect(invoke, binary, install, control, root, project, sele
                 raise RuntimeError("Retained semantic queries did not use the actual native in-process provider")
             semantic_after["provider"] = provider
             semantic_after["jobs"] = semantic_jobs(control / "service-1.4.sqlite3",project["binding"])
-            if semantic_after["jobs"] != semantic_before["jobs"]:
-                raise RuntimeError("Upgrade or retained semantic reads changed/reissued index/vector/model jobs")
-            semantic_after["score_comparison"] = "Full current CLI/HTTPS results compared; old/new floating-point score equality is not assumed."
+            new_jobs = [job for job in semantic_after["jobs"] if job not in before_jobs]
+            if ([job["id"] for job in new_jobs] != [rebuild["completed"]["id"]]
+                    or [job for job in semantic_after["jobs"] if job in before_jobs] != before_jobs):
+                raise RuntimeError("Reindex changed other jobs or accepted duplicate work")
             retain("semantic",semantic_after)
+        deadline = time.monotonic()+125
+        mcp = typed_https_read(lambda until:read("mcp",until),lambda value:attempt("mcp",value),deadline)
+        retain("mcp", mcp)
+        api = typed_https_read(lambda until:read("json_api",until),lambda value:attempt("json_api",value),deadline)
+        retain("json_api", api)
+        def body(envelope):
+            if envelope.get("isError") is True or len(envelope.get("content", [])) != 1:
+                raise RuntimeError("Upgraded HTTPS read failed or omitted its complete native body")
+            return json.loads(envelope["content"][0]["text"])
+        mcp_body, api_body = body(mcp), body(api)
+        if (transport.parity_envelope(mcp) != transport.parity_envelope(api)
+                or transport.parity_value(mcp_body) != transport.parity_value(api_body)):
+            raise RuntimeError("Upgraded MCP/JSON API complete read results differ")
+        hits = mcp_body.get("hits", [])
+        if not any(hit.get("citation", {}).get("path") == "README.md"
+                   and hit["citation"].get("content_hash") == hashlib.sha256(original).hexdigest()
+                   and original.decode().strip() in hit.get("text", "") for hit in hits):
+            raise RuntimeError("Upgraded HTTPS connection did not read the exact retained source revision")
         return {"transport": "https", "read_scope": scope,
                 "endpoint": endpoint, "mcp": mcp, "json_api": api,
                 "same_original_source": True, "complete_mcp_api_parity": True,"retained_semantic":semantic_after}
