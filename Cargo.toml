@@ -83,6 +83,20 @@ incremental = false
 debug = 0
 incremental = false
 
+# The integration tests run the real Candle forwards against service deadlines.
+# Optimize the numerical kernels while keeping the private fixture's debug assertions.
+[profile.test.package.candle-core]
+opt-level = 3
+
+[profile.test.package.candle-nn]
+opt-level = 3
+
+[profile.test.package.gemm-common]
+opt-level = 3
+
+[profile.test.package.gemm-f32]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

@@ -13,6 +13,11 @@ path = "junit.xml"
 store-success-output = false
 store-failure-output = false
 
+# This fixture measures a bounded real inference request, so it needs the test host to itself.
+[[profile.ci.overrides]]
+filter = 'package(airk-cli) & binary(i4_fixture) & test(=isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit)'
+threads-required = "num-test-threads"
+
 [test-groups.storage-heavy]
 max-threads = 2
 
