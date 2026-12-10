@@ -131,7 +131,7 @@ selected diagnostics and final issue text. The text-only entry takes no indexed
 origin. The Decision 81 screen masks credential values in agent diagnostics
 and prompt labels at disclosure. It keeps the surrounding guidance and ordinary
 links, and masks URL userinfo, credential-bearing query values, and recognized
-standalone credential values. A recognized credential assignment masks the
+standalone credential values. Full-text decision trail rows use this same screen before checking the text for local paths. A recognized credential assignment masks the
 whole value through the line or the next separate field, including comma-bearing
 values and schemes with parameter lists. When a parameter could belong to the
 credential field, it is masked. Evidence keeps the filename rule, all three

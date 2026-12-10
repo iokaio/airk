@@ -33,12 +33,10 @@ use std::collections::BTreeMap;
 const FORMAT: database::StoreFormat = database::StoreFormat {
     database: "imports.sqlite3",
     marker: "wb_import_format",
-    version: "airk.workbench.import-store/2",
+    version: "airk.workbench.import-store/4",
     marker_query: "SELECT version FROM wb_import_format WHERE singleton=1",
     schema: include_str!("recipes-schema.sql"),
 };
-
-const MULTI_INDEX_ARCHIVE: &str = "airk.workbench.import-store/3";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -223,12 +221,14 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         &self,
         create: bool,
     ) -> Result<Option<(Connection, crate::store_fs::SetupDirectory)>> {
-        database::open_format_with_compatible_version(
-            &self.control_path,
-            &self.admission,
-            create,
-            FORMAT,
-            Some(MULTI_INDEX_ARCHIVE),
+        database::open_format(&self.control_path, &self.admission, create, FORMAT).map_err(
+            |error| {
+                if error.is::<database::UnsupportedStoreVersion>() {
+                    error.context(Refusal::UnsupportedArchiveVersion)
+                } else {
+                    error
+                }
+            },
         )
     }
 
@@ -302,7 +302,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 .collect();
             for ((item, facts), entry) in bundle.items().zip(&plan.items) {
                 if entry.outcome == Outcome::Imported {
-                    rows::insert(&tx, &origins, item, facts)?;
+                    rows::insert(&tx, bundle.schema(), &origins, item, facts)?;
                     after_insert()?;
                 }
             }

@@ -97,14 +97,11 @@ pub(in crate::service_runtime) async fn browser_recipe(
                 RecipeMutation::ExportClasses { mut classes } => {
                     require_recipe_classes(&classes)?;
                     classes.sort_by_key(|class| class.code());
-                    let origin = super::native_origin(
-                        listing.namespace,
+                    let export_scope = super::project::whole_index(&listing, super::NativeScope {
                         index_id,
-                        "Workbench".into(),
-                        definition.name.clone(),
-                        roots,
-                    )?;
-                    let export = repo.export_native(&scope, origin, classes)?;
+                        roots: roots.iter().map(|(id, _)| *id).collect(),
+                    }, "Workbench")?;
+                    let export = repo.export_scoped(&export_scope, classes, None)?;
                     let mut receipt = export.receipt();
                     receipt["bundle"] = json!(browser_bundle_text(&export.bundle)?);
                     repo.check_export_delivery(&export)?;
@@ -132,7 +129,7 @@ pub(in crate::service_runtime) async fn browser_recipe(
             } else if let Some(error) =
                 error.downcast_ref::<airk_core::workbench_records::transfer::Refusal>()
             {
-                error.code()
+                error.diagnostic()
             } else if error.to_string() == "record_removed" {
                 "record_removed"
             } else {

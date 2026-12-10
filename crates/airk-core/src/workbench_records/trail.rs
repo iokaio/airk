@@ -305,13 +305,18 @@ impl AgentDecisionStage {
         }
     }
 
-    fn validate(&self) -> Checked<()> {
-        require(self.text_matches(|text| {
+    pub fn has_safe_text(&self) -> bool {
+        self.text_matches(|text| {
             !text.is_empty()
                 && text.len() <= 4096
-                && !text.contains(['/', '\\'])
                 && !text.chars().any(char::is_control)
-        }))?;
+                && !crate::workbench_packet::decision_text_has_local_path(text)
+                && crate::workbench_packet::redact_agent_diagnostic(text) == text
+        })
+    }
+
+    fn validate(&self) -> Checked<()> {
+        require(self.has_safe_text())?;
         match self {
             Self::Prompt {
                 choices, labels, ..

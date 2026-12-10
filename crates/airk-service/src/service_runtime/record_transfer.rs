@@ -213,15 +213,9 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
         Ok::<_, anyhow::Error>(())
     };
     let result = match request {
-        Request::PreviewImport { input, classes } => {
-            let bundle = read_bundle(&input)?;
-            ensure!(!bundle.is_v3(), Refusal::DestinationProjectRequired);
-            preview_bundle(state, &repo, &bundle, classes, destination)?
-        }
-        Request::ApplyImport { input, review } => {
-            let bundle = read_bundle(&input)?;
-            ensure!(!bundle.is_v3(), Refusal::DestinationProjectRequired);
-            apply_bundle(state, &repo, &bundle, review, destination)?
+        Request::PreviewImport { input, .. } | Request::ApplyImport { input, .. } => {
+            read_bundle(&input)?;
+            return Err(Refusal::DestinationProjectRequired.into());
         }
         Request::Export {
             source,
@@ -230,8 +224,8 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
         } => {
             classes.sort_by_key(|class| class.code());
             let export = match source {
-                ExportSource::Archive { origin_scope } => {
-                    repo.export_archive(origin_scope, classes)?
+                ExportSource::Archive { .. } => {
+                    return Err(Refusal::DestinationProjectRequired.into());
                 }
                 ExportSource::Native { scope, workspace } => {
                     let listing = listing.context("Workbench catalog unavailable")?;

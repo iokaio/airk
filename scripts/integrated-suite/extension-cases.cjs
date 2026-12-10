@@ -515,19 +515,29 @@ const cases = {
     },
     async '12.8'(c) {
         const shim = path.join(c.profile, 'User', 'globalStorage', 'iokaio.airk', 'service-cli', 'bin');
-        await fs.writeFile(path.join(shim, 'airk.cmd'), '', { flag: 'wx' });
-        const env = { ...process.env, PATH: shim + path.delimiter + process.env.PATH };
-        const before = await c.process('where.exe', ['airk'], { env });
+        await fs.mkdir(shim, { recursive: true });
+        const wrapper = path.join(shim, 'airk.cmd');
+        const search = [shim, path.dirname(c.input.airk)].join(path.delimiter);
+        const env = { ...process.env, PATH: search + path.delimiter + process.env.PATH };
+        const first = async () => (await c.process('where.exe', ['airk'], { env })).stdout.trim().split(/\r?\n/)[0];
+        await fs.writeFile(wrapper, '', { flag: 'wx' });
         c.installed = await c.install();
-        await boot(c, { workspace: c.input.munarium, extraPath: shim });
+        await boot(c, { extraPath: search });
         await status(c, 'AIRK');
-        const after = await c.process('where.exe', ['airk'], { env });
-        const first = after.stdout.trim().split(/\r?\n/)[0];
-        await c.record('legacy-shim', { before: before.stdout, after: after.stdout, first, realCli: c.input.airk });
-        if (samePath(first, path.join(shim, 'airk.cmd'))) {
-            throw new CaseError('known issue', 'A legacy PATH shim still wins where.exe airk after VSIX installation and activation');
-        }
-        expect(samePath(first, c.input.airk), 'PATH resolved an unexpected AIRK executable');
+        expect(samePath(await first(), wrapper) && (await fs.readFile(wrapper)).length === 0,
+            'The foreign empty command was changed');
+        await c.close();
+        const launcher = path.join(process.env.LOCALAPPDATA, 'AIRK', 'launcher', 'airk-launcher.exe');
+        await fs.writeFile(wrapper, '@echo off\r\n"' + launcher + '" %*\r\nexit /b %errorlevel%\r\n');
+        expect(samePath(await first(), wrapper), 'Fixture wrapper is not first on PATH');
+        await boot(c, { extraPath: search });
+        await status(c, 'AIRK');
+        const after = await c.ui.until(async () => {
+            const resolved = await first();
+            return samePath(resolved, c.input.airk) && resolved;
+        }, 'verified shim retirement', 30_000);
+        await c.record('legacy-shim', { preservedEmptyCommand: true, after, realCli: c.input.airk });
+        expect(samePath(after, c.input.airk), 'PATH did not resolve the installed AIRK executable');
     },
     async '13.1'(c) {
         await boot(c, { workspace: c.input.munarium });

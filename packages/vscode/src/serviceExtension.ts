@@ -7,6 +7,7 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { retireLegacyShim } from './legacyShim';
 import { InstallerBootstrap, nativeCompletionMatches, type BootstrapChoice } from './airkctl/bootstrap/controller';
 import { SystemInstaller } from './airkctl/bootstrap/system';
 import { targetOf } from './airkctl/bootstrap/release';
@@ -183,6 +184,20 @@ class SplitExtension implements vscode.Disposable {
 
     async start(): Promise<void> {
         await this.airkctl.check();
+        if (process.platform === 'win32' && !vscode.env.remoteName && vscode.workspace.isTrusted
+            && nativeExecutionAllowed() && this.airkctl.installation) {
+            const storage = this.context.globalStorageUri.fsPath;
+            try {
+                if (await retireLegacyShim(storage)) {
+                    const collection = this.context.environmentVariableCollection;
+                    const entry = collection.get('PATH');
+                    const bin = path.join(storage, 'service-cli', 'bin');
+                    if (entry?.type === vscode.EnvironmentVariableMutatorType.Prepend && entry.value.toLowerCase() === (bin + ';').toLowerCase()) {
+                        collection.delete('PATH');
+                    }
+                }
+            } catch (error) { this.output.appendLine(String(error)); }
+        }
         await this.host.refresh(false);
     }
     folders(): string[] {

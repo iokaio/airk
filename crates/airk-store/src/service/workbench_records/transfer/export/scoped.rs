@@ -466,7 +466,10 @@ impl Selection {
     }
 }
 
-fn retain_portable_witnesses(db: &Connection, row: &mut WorkRecord) -> Result<()> {
+pub(in crate::service::workbench_records::transfer) fn retain_portable_witnesses(
+    db: &Connection,
+    row: &mut WorkRecord,
+) -> Result<()> {
     let (RecordBody::Activity { witnesses, .. } | RecordBody::SelectedEvidence { witnesses, .. }) =
         &mut row.body
     else {

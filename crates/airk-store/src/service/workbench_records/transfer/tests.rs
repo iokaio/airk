@@ -6,14 +6,31 @@ use crate::service::workbench_records::tests::{bind_fixture, installation};
 use serde_json::{Value, json};
 
 const TRANSFER: &str =
-    include_str!("../../../../../airk-core/tests/fixtures/workbench_records/transfer-v1.json");
+    include_str!("../../../../../airk-core/tests/fixtures/workbench_records/transfer-single-v3.json");
 const CASES: &str = include_str!(
-    "../../../../../airk-core/tests/fixtures/workbench_records/transfer-cases-v1.json"
+    "../../../../../airk-core/tests/fixtures/workbench_records/transfer-cases-v3.json"
 );
 const APPLY_AT: u64 = 1_796_150_200_000;
 
 fn destination() -> Sha256Digest {
     Sha256Digest::from_bytes([0xa2; 32])
+}
+
+fn sender_scope(bundle: &Bundle) -> Result<ExportScope> {
+    use airk_core::index_catalog::{PathScope, ScopeAtom};
+    let root = "src_0000000000000000000000000000000c".parse()?;
+    Ok(ExportScope {
+        namespace: airk_core::identity::Incarnation::from_bytes([0xa1; 16]),
+        members: vec![ExportMember {
+            index: "idx_0000000000000000000000000000000a".parse()?,
+            origin: bundle.manifest().origins[0].clone(),
+            scope: vec![ScopeAtom {
+                source_root_id: root,
+                kind: PathScope::Subtree,
+                path: String::new(),
+            }],
+        }],
+    })
 }
 
 fn case(cases: &Value, name: &str) -> Value {
@@ -30,7 +47,7 @@ fn case(cases: &Value, name: &str) -> Value {
 fn transfer_store_layout_matches_retained_contract() {
     assert_eq!(
         FORMAT.schema,
-        include_str!("../../../../tests/fixtures/workbench_records/import-store-v2.sql")
+        include_str!("../../../../tests/fixtures/workbench_records/import-store-v4.sql")
     );
 }
 
@@ -125,7 +142,10 @@ fn archive_refuses_retired_and_unknown_versions_without_changing_bytes() -> Resu
     use super::super::UnsupportedStoreVersion;
 
     let retained = Bundle::decode(TRANSFER.as_bytes())?;
-    let (item, facts) = retained.items().next().unwrap();
+    let (item, facts) = retained
+        .items()
+        .find(|(_, f)| !f.witnesses.is_empty())
+        .unwrap();
     let origin = retained
         .manifest()
         .origins
@@ -140,26 +160,47 @@ fn archive_refuses_retired_and_unknown_versions_without_changing_bytes() -> Resu
     let dir = control.join(database::STORE_DIR);
     std::fs::create_dir(&dir)?;
     let path = dir.join(FORMAT.database);
-    let mut db = Connection::open(&path)?;
-    db.execute_batch(include_str!(
-        "../../../../tests/fixtures/workbench_records/import-store-v1.sql"
-    ))?;
-    let tx = db.transaction()?;
-    rows::insert(
-        &tx,
-        &BTreeMap::from([(origin.origin_scope, origin)]),
-        item,
-        facts,
-    )?;
-    tx.commit()?;
-    drop(db);
-
-    for version in [
-        "airk.workbench.import-store/1",
-        "airk.workbench.import-store/999",
+    for (version, layout) in [
+        (
+            "airk.workbench.import-store/1",
+            include_str!("../../../../tests/fixtures/workbench_records/import-store-v1.sql"),
+        ),
+        (
+            "airk.workbench.import-store/2",
+            include_str!("../../../../tests/fixtures/workbench_records/import-store-v2.sql"),
+        ),
+        (
+            "airk.workbench.import-store/3",
+            include_str!("../../../../tests/fixtures/workbench_records/import-store-v2.sql"),
+        ),
+        (
+            "airk.workbench.import-store/999",
+            include_str!("../../../../tests/fixtures/workbench_records/import-store-v2.sql"),
+        ),
     ] {
         let db = Connection::open(&path)?;
+        db.execute_batch(layout)?;
         db.execute("UPDATE wb_import_format SET version=?1", [version])?;
+        let bytes = item.bytes()?;
+        let digest = transfer::raw_digest(&bytes);
+        db.execute(
+            "INSERT INTO wb_import_origin VALUES(?1,?2,?3)",
+            rusqlite::params![
+                origin.origin_scope.to_string(),
+                origin.workspace,
+                origin.index
+            ],
+        )?;
+        db.execute(
+            "INSERT INTO wb_import_item VALUES(?1,'record',?2,?3,NULL,?4,?5)",
+            rusqlite::params![
+                origin.origin_scope.to_string(),
+                item.key().id.to_string(),
+                facts.class.code(),
+                bytes,
+                digest.as_bytes().as_slice()
+            ],
+        )?;
         drop(db);
         let before = std::fs::read(&path)?;
         for refusal in [
@@ -169,14 +210,67 @@ fn archive_refuses_retired_and_unknown_versions_without_changing_bytes() -> Resu
             repo.apply_import(&bundle, &binding, destination())
                 .unwrap_err(),
             repo.remove_import(item.key()).unwrap_err(),
+            repo.export_scoped_archive(
+                &sender_scope(&retained)?,
+                origin.origin_scope,
+                vec![facts.class],
+            )
+            .err()
+            .expect("retired archive cannot re-export"),
         ] {
             assert!(
                 refusal.is::<UnsupportedStoreVersion>(),
                 "{version}: {refusal}"
             );
+            assert_eq!(
+                refusal.downcast_ref::<Refusal>(),
+                Some(&Refusal::UnsupportedArchiveVersion)
+            );
+            assert!(
+                refusal
+                    .to_string()
+                    .contains("airk.workbench.import-store/4")
+            );
         }
         assert_eq!(std::fs::read(&path)?, before, "{version}");
+        std::fs::remove_file(&path)?;
     }
+    Ok(())
+}
+
+#[test]
+fn transfer_v3_archive_round_trips_an_unbundled_portable_witness() -> Result<()> {
+    let (_installation, control) = installation();
+    let fixture = Bundle::decode(TRANSFER.as_bytes())?;
+    let class = RecordClass::SelectedEvidence;
+    let witness = "00000000000000000000000000000004".parse()?;
+    let (record, _) = fixture
+        .items()
+        .find(|(_, facts)| facts.class == class && facts.witnesses == [witness])
+        .expect("independent evidence fixture references the portable event");
+    let origin = record.key().origin_scope;
+    let bundle = Bundle::build(
+        APPLY_AT,
+        vec![class],
+        fixture.manifest().origins.clone(),
+        vec![record.clone()],
+    )?;
+    let review = ReviewBinding::new(&bundle, vec![class], destination())?;
+    {
+        let mut repo = bind_fixture(&control);
+        repo.clock = || Ok(APPLY_AT);
+        assert_eq!(
+            repo.apply_import(&bundle, &review, destination())?.items[0].outcome,
+            Outcome::Imported
+        );
+    }
+
+    let mut reopened = bind_fixture(&control);
+    reopened.clock = || Ok(APPLY_AT);
+    let export = reopened.export_scoped_archive(&sender_scope(&bundle)?, origin, vec![class])?;
+    assert_eq!(export.bundle.encode()?, bundle.encode()?);
+    assert_eq!(export.unbundled_references.len(), 1);
+    assert_eq!(export.unbundled_references[0].target.id, witness);
     Ok(())
 }
 
@@ -209,7 +303,11 @@ fn transfer_round_trip_reopens_excerpt_without_index_and_keeps_witness_unverifie
     );
     sender.apply_import(&bundle, &binding, destination())?;
 
-    let export = sender.export_archive(source_origin, bundle.manifest().classes.clone())?;
+    let export = sender.export_scoped_archive(
+        &sender_scope(&bundle)?,
+        source_origin,
+        bundle.manifest().classes.clone(),
+    )?;
     let reencoded = export.bundle.encode()?;
     let imported = Bundle::decode(&reencoded)?;
     let binding = ReviewBinding::new(
@@ -358,14 +456,14 @@ fn transfer_outline_export_contains_no_private_conversation_bytes() -> Result<()
     let classes = vec![RecordClass::Conversation];
     let binding = ReviewBinding::new(&bundle, classes.clone(), destination())?;
     repo.apply_import(&bundle, &binding, destination())?;
-    let full = repo.export_archive(origin, classes.clone())?;
+    let full = repo.export_scoped_archive(&sender_scope(&bundle)?, origin, classes.clone())?;
     assert_eq!(full.bundle.items().count(), 2);
     repo.set_policy(
         RecordClass::Conversation,
         ClassPolicy::default_for(RecordClass::Conversation),
     )?;
     assert!(repo.check_export_delivery(&full).is_err());
-    let outline = repo.export_archive(origin, classes)?;
+    let outline = repo.export_scoped_archive(&sender_scope(&bundle)?, origin, classes)?;
     assert_eq!(outline.omissions.len(), 1);
     assert_eq!(outline.omissions[0].reason, OmissionReason::CaptureExcluded);
     assert_eq!(outline.bundle.items().count(), 1);
@@ -398,7 +496,7 @@ fn transfer_refuses_predecessor_unknown_or_changed_manifest() {
         Bundle::decode(b"SQLite format 3\x00"),
         Err(Refusal::BundleUnrecognized)
     ));
-    let unknown = TRANSFER.replacen("airk.workbench.transfer/1", "airk.workbench.transfer/2", 1);
+    let unknown = TRANSFER.replacen("airk.workbench.transfer/3", "airk.workbench.transfer/2", 1);
     assert!(matches!(
         Bundle::decode(unknown.as_bytes()),
         Err(Refusal::UnsupportedBundleVersion)

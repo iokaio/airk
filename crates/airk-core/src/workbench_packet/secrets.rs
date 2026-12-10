@@ -115,11 +115,31 @@ pub fn detect_secret_text(text: &str) -> Option<SecretRule> {
 
 const REDACTED: &str = "[redacted]";
 
+static DIAGNOSTIC_URL: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r#"(?i)[a-z][a-z0-9+.-]*://[^\s<>"'\x60]+"#).expect("URL pattern")
+});
+
+/// Keep path separators only within ordinary HTTP(S) links in retained decision text.
+pub(crate) fn decision_text_has_local_path(text: &str) -> bool {
+    if text.contains('\\') {
+        return true;
+    }
+    let mut start = 0;
+    for url in DIAGNOSTIC_URL.find_iter(text) {
+        let (scheme, rest) = url.as_str().split_once("://").expect("matched URL");
+        if text[start..url.start()].contains('/')
+            || !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+            || rest.split(['/', '?', '#']).next().is_none_or(str::is_empty)
+        {
+            return true;
+        }
+        start = url.end();
+    }
+    text[start..].contains('/')
+}
+
 /// Mask credential values in bounded diagnostics and preserve their guidance.
 pub fn redact_agent_diagnostic(text: &str) -> Cow<'_, str> {
-    static URL: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)[a-z][a-z0-9+.-]*://[^\s<>"'\x60]+"#).expect("URL pattern")
-    });
     let invisible = |c: char| {
         (c.is_control() && !c.is_whitespace())
             || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
@@ -131,7 +151,7 @@ pub fn redact_agent_diagnostic(text: &str) -> Cow<'_, str> {
     };
     let lower = text.to_ascii_lowercase();
     let mut ranges = Vec::new();
-    let mut urls = URL.find_iter(&text).peekable();
+    let mut urls = DIAGNOSTIC_URL.find_iter(&text).peekable();
     for (at, delimiter) in lower.match_indices(['=', ':']) {
         while urls.peek().is_some_and(|url| at >= url.end()) {
             let url = urls.next().expect("peeked URL");

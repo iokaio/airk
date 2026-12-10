@@ -1,12 +1,10 @@
 # Imported Workbench records
 
-The coordinator approved the [Decision 82 recorded transfer contract](../../../../../../docs/campaigns/workbench-v2/record-transfer-v3-proposal.md)
-in `04ca3377d` on 6 December 2026. `airk.workbench.import-store/3`
-retains the exact /2 table layout and accepts both encodings. The first
-committed multi-index item upgrades the marker atomically with the item
-and its origin and root labels. An older build refuses the resulting
-archive. The upgrade preserves the exact bytes, digests, lifetimes and
-removal markers of previous imports.
+The private import archive uses `airk.workbench.import-store/4`. Each item
+stores the sender envelope from a validated `airk.workbench.transfer/3` bundle. Earlier archive
+markers do not establish that provenance. Opening one for preview, apply,
+reopen, removal or export returns `unsupported_archive_version` and preserves
+the file. Single-index and multi-index records use the same marker.
 
 The resident service admits explicit transfer requests. Store owns the
 archive, transactions, duplicate check and reopen. The archive is a
@@ -19,7 +17,7 @@ control root. Core owns portable item bytes and digest.
 
 Open through the admitted pinned Workbench directory and private-file
 checks. Validate the singleton marker and exact layout before reading an
-item or writing. Version 2 admits the two recipe classes in item rows.
+item or writing. The current format admits the two recipe classes in item rows.
 Readers and writers refuse absent, unknown or malformed markers and
 incompatible layouts without converting or clearing the archive. An eligible
 apply can bootstrap an absent archive through the owner's exclusive staging
@@ -31,7 +29,7 @@ reopen preserve absence.
 | `wb_import_format` | `singleton, version` |
 | `wb_import_origin` | `origin_scope, workspace, index_name` |
 | `wb_import_root` | `origin_scope, root_scope, root_name` |
-| `wb_import_item` | `origin_scope, kind, id, class, expires_at_ms, payload_json, payload_sha256` |
+| `wb_import_item` | `origin_scope, kind, id, class, expires_at_ms, payload_json, payload_sha256, sender_envelope` |
 | `wb_import_removed` | `origin_scope, kind, id` |
 
 The item and removal keys are `(origin_scope, kind, id)`. The origin
@@ -41,7 +39,7 @@ its raw 32-byte manifest item digest and original expiry. On read,
 verify the digest and agreement of identity, class and expiry with the
 decoded item. Validate label forms and require each referenced root to exist under
 its citation origin. For a legacy locator, use the owning origin. Enforce foreign keys. Search indexes can
-be rebuilt from these rows. [Retained version 2 SQL layout](../../../../tests/fixtures/workbench_records/import-store-v2.sql)
+be rebuilt from these rows. [Retained version 4 SQL layout](../../../../tests/fixtures/workbench_records/import-store-v4.sql)
 
 Store display labels for the first accepted use of each origin or root.
 Later exports can use renamed labels. They do not replace labels of an
@@ -62,13 +60,11 @@ locator's archived origin and verify the target's locator and class.
 ## Native export
 
 Skip local case and MCP read witness rows before scope, retention,
-capture or item limits. Neither native export path reports an omission
-or adds to any receipt count for these rows. Resolve each typed witness
+capture or item limits. These rows contribute no omissions or receipt counts. Resolve each typed witness
 reference from a scoped native record against its owning index in the
 same repository snapshot. Keep references to portable events only.
 Compute the review snapshot and portable item from the projected record.
-The receipt reads reference IDs from the resulting item facts. The
-legacy native exporter preserves its existing `/1` record references.
+The receipt reads reference IDs from the resulting item facts. All exports use the v3 envelope and archive re-export requires an explicit live scope.
 [Portable selection rules](../../../../../airk-core/src/workbench_records/transfer/CONTRACT.md#multi-index-records-and-trail-decision-82)
 
 ## Review and apply
@@ -175,4 +171,4 @@ without a source index. Refuse a predecessor database, unknown version,
 tampered item and escaped locator. Compare CLI and VS Code owner
 results. Exercise a browser download approved for one record and
 inspect the traffic for absent linked and prefetched bodies.
-[Expected cases](../../../../../airk-core/tests/fixtures/workbench_records/transfer-cases-v1.json)
+[Expected cases](../../../../../airk-core/tests/fixtures/workbench_records/transfer-cases-v3.json)

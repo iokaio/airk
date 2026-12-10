@@ -20,8 +20,7 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SCHEMA: &str = "airk.workbench.transfer/1";
-pub const SCHEMA_V3: &str = "airk.workbench.transfer/3";
+pub const SCHEMA: &str = "airk.workbench.transfer/3";
 const MAX_CITATIONS: usize = 64;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_ITEMS: usize = 512;
@@ -34,6 +33,8 @@ pub enum Refusal {
     BundleLimit,
     BundleUnrecognized,
     UnsupportedBundleVersion,
+    UnsupportedBundleV1,
+    UnsupportedArchiveVersion,
     UnsupportedPayloadVersion,
     BundleMalformed,
     ManifestMismatch,
@@ -44,11 +45,29 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    pub const fn diagnostic(self) -> &'static str {
+        match self {
+            Self::UnsupportedBundleV1 => {
+                "unsupported_bundle_version: airk.workbench.transfer/1 is unsupported; supported format: airk.workbench.transfer/3"
+            }
+            Self::UnsupportedBundleVersion => {
+                "unsupported_bundle_version: supported format: airk.workbench.transfer/3"
+            }
+            Self::UnsupportedArchiveVersion => {
+                "unsupported_archive_version: supported format: airk.workbench.import-store/4. Preserve the earlier archive and import the original v3 bundle into a fresh archive."
+            }
+            other => other.code(),
+        }
+    }
+
     pub const fn code(self) -> &'static str {
         match self {
             Self::BundleLimit => "bundle_limit",
             Self::BundleUnrecognized => "bundle_unrecognized",
-            Self::UnsupportedBundleVersion => "unsupported_bundle_version",
+            Self::UnsupportedBundleV1 | Self::UnsupportedBundleVersion => {
+                "unsupported_bundle_version"
+            }
+            Self::UnsupportedArchiveVersion => "unsupported_archive_version",
             Self::UnsupportedPayloadVersion => "unsupported_payload_version",
             Self::BundleMalformed => "bundle_malformed",
             Self::ManifestMismatch => "manifest_mismatch",
@@ -62,7 +81,7 @@ impl Refusal {
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.code())
+        f.write_str(self.diagnostic())
     }
 }
 
@@ -187,8 +206,7 @@ pub struct Manifest {
     pub classes: Vec<RecordClass>,
     pub origins: Vec<Origin>,
     pub entries: Vec<Entry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    omissions: Option<Vec<OmittedItem>>,
+    omissions: Vec<OmittedItem>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -423,10 +441,6 @@ impl Item {
 
 impl Bundle {
     pub fn decode(bytes: &[u8]) -> Checked<Self> {
-        Self::decode_versions(bytes, &[SCHEMA, SCHEMA_V3])
-    }
-
-    fn decode_versions(bytes: &[u8], supported: &[&str]) -> Checked<Self> {
         require(bytes.len() <= MAX_BYTES, Refusal::BundleLimit)?;
         check_depth(bytes)?;
         #[derive(Deserialize)]
@@ -438,8 +452,10 @@ impl Bundle {
         }
         let header: Header =
             serde_json::from_slice(bytes).map_err(|_| Refusal::BundleUnrecognized)?;
-        if !supported.contains(&header.schema.as_str()) {
-            return Err(if header.schema.starts_with("airk.workbench.transfer/") {
+        if header.schema != SCHEMA {
+            return Err(if header.schema == "airk.workbench.transfer/1" {
+                Refusal::UnsupportedBundleV1
+            } else if header.schema.starts_with("airk.workbench.transfer/") {
                 Refusal::UnsupportedBundleVersion
             } else {
                 Refusal::BundleUnrecognized
@@ -479,11 +495,6 @@ impl Bundle {
         classes.sort_by_key(|class| class.code());
         items.sort_by_key(Item::key);
         omissions.sort_by_key(OmittedItem::key);
-        let schema = if omissions.is_empty() && !items.iter().any(Item::is_multi_index) {
-            SCHEMA
-        } else {
-            SCHEMA_V3
-        };
         let mut origins: BTreeMap<_, _> = origins
             .into_iter()
             .map(|origin| (origin.origin_scope, origin))
@@ -519,11 +530,11 @@ impl Bundle {
             classes,
             origins: origins.into_values().collect(),
             entries,
-            omissions: (schema == SCHEMA_V3).then_some(omissions),
+            omissions,
         };
-        let manifest_sha256 = payload_digest(schema, &serde_json::to_vec(&manifest)?);
+        let manifest_sha256 = payload_digest(SCHEMA, &serde_json::to_vec(&manifest)?);
         let wire = WireBundle {
-            schema: schema.into(),
+            schema: SCHEMA.into(),
             manifest,
             manifest_sha256,
             items,
@@ -536,12 +547,7 @@ impl Bundle {
 
     fn validate(wire: &WireBundle) -> Checked<()> {
         let manifest = &wire.manifest;
-        let omissions = manifest.omissions.as_deref().unwrap_or_default();
-        require(
-            manifest.omissions.is_some() == (wire.schema == SCHEMA_V3)
-                && (wire.schema == SCHEMA_V3 || !wire.items.iter().any(Item::is_multi_index)),
-            Refusal::BundleMalformed,
-        )?;
+        let omissions = &manifest.omissions;
         require(
             wire.items.len().saturating_add(omissions.len()) <= MAX_ITEMS
                 && manifest.entries.len() <= MAX_ITEMS
@@ -639,21 +645,21 @@ impl Bundle {
                 Ok(facts)
             })
             .collect::<Checked<Vec<_>>>()?;
-        for omission in wire.manifest.omissions.as_deref().unwrap_or_default() {
+        for omission in &wire.manifest.omissions {
             omission.mark_used(&mut used)?;
         }
         require(used == roots, Refusal::ManifestMismatch)?;
         Ok(facts)
     }
 
+    pub fn schema(&self) -> &str {
+        &self.wire.schema
+    }
     pub fn manifest(&self) -> &Manifest {
         &self.wire.manifest
     }
-    pub fn is_v3(&self) -> bool {
-        self.wire.schema == SCHEMA_V3
-    }
     pub fn omissions(&self) -> &[OmittedItem] {
-        self.wire.manifest.omissions.as_deref().unwrap_or_default()
+        &self.wire.manifest.omissions
     }
     pub fn digest(&self) -> Sha256Digest {
         self.wire.manifest_sha256

@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
--- Logical layout for airk.workbench.import-store/2.
+-- Logical layout for airk.workbench.import-store/4.
 CREATE TABLE wb_import_format (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     version TEXT NOT NULL
 ) STRICT;
 INSERT INTO wb_import_format (singleton, version)
-VALUES (1, 'airk.workbench.import-store/2');
+VALUES (1, 'airk.workbench.import-store/4');
 
 CREATE TABLE wb_import_origin (
     origin_scope TEXT PRIMARY KEY CHECK (
@@ -42,6 +42,7 @@ CREATE TABLE wb_import_item (
         CASE kind WHEN 'record' THEN 1048576 ELSE 65536 END
     ),
     payload_sha256 BLOB NOT NULL CHECK (length(payload_sha256) = 32),
+    sender_envelope TEXT NOT NULL CHECK (sender_envelope = 'airk.workbench.transfer/3'),
     PRIMARY KEY (origin_scope, kind, id),
     FOREIGN KEY (origin_scope) REFERENCES wb_import_origin (origin_scope)
 ) STRICT, WITHOUT ROWID;

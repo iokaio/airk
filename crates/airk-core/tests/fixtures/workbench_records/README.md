@@ -16,6 +16,11 @@ It uses synthetic build, fixture and output digests and the UTF-8 literals
 `b98f1e23cec7da7394b0314fca6769923623facf1b5f7dee2113951d064a79dc`.
 The vector pins encoding and digest inputs before a writer is implemented.
 
+The v1 transfer file pins the typed refusal. The single-index v3 bundle
+and `transfer-cases-v3.json` pin the required empty omissions array and
+the manifest digest under the v3 domain, computed with Python SHA-256
+from the published framing and the hand-specified item bytes.
+
 The Decision 82 transfer fixtures use fixed portable identity inputs from
 `transfer-cases-v1.json`. The v2 bundle retains a Saved Query using the
 legacy `/1` envelope. The complete v3 bundle pins a mixed-index

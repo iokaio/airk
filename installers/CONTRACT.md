@@ -227,3 +227,7 @@ automatic selection, and `/NOCLIALIAS=1` are separate choices and conflict
 with the switch. `/AIRKOPERATION` recovery reuses the original option. The
 standard plan, acknowledgement, wrapper lease, native transaction, and
 receipt checks still apply.
+
+Windows installer and copy-only completion retire the exact obsolete VS Code
+AIRK wrapper and its user PATH entries. Copy-only setup adds no directory.
+[Shim ownership checks](../crates/airk-service/src/setup_role/CONTRACT.md#obsolete-vs-code-command-on-windows)

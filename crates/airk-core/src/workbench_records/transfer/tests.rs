@@ -4,9 +4,10 @@
 use super::*;
 use serde_json::Value;
 
-const INPUT: &str = include_str!("../../../tests/fixtures/workbench_records/transfer-v1.json");
+const INPUT: &str =
+    include_str!("../../../tests/fixtures/workbench_records/transfer-single-v3.json");
 const EXPECTED: &str =
-    include_str!("../../../tests/fixtures/workbench_records/transfer-cases-v1.json");
+    include_str!("../../../tests/fixtures/workbench_records/transfer-cases-v3.json");
 
 #[test]
 fn retained_transfer_manifest_and_origin_digests() -> anyhow::Result<()> {
@@ -42,13 +43,15 @@ fn retained_transfer_manifest_and_origin_digests() -> anyhow::Result<()> {
 }
 
 #[test]
-fn workbench_transfer_v3_legacy_gate_refuses_before_decoding_items() {
-    let v3 = include_str!("../../../tests/fixtures/workbench_records/transfer-v3.json");
-    assert!(matches!(
-        Bundle::decode_versions(v3.as_bytes(), &[SCHEMA]),
-        Err(Refusal::UnsupportedBundleVersion)
-    ));
-    assert!(Bundle::decode_versions(INPUT.as_bytes(), &[SCHEMA]).is_ok());
+fn workbench_transfer_refuses_v1_before_decoding_items() {
+    let v1 = include_bytes!("../../../tests/fixtures/workbench_records/transfer-v1.json");
+    for bytes in [v1.as_slice(), br#"{"schema":"airk.workbench.transfer/1"}"#] {
+        let refusal = Bundle::decode(bytes).err().expect("v1 refused");
+        assert_eq!(refusal, Refusal::UnsupportedBundleV1);
+        assert_eq!(refusal.code(), "unsupported_bundle_version");
+        assert!(refusal.to_string().contains("airk.workbench.transfer/1"));
+        assert!(refusal.to_string().contains("airk.workbench.transfer/3"));
+    }
 }
 
 #[test]
@@ -64,8 +67,8 @@ fn retained_transfer_refusals() {
         Err(Refusal::BundleLimit)
     ));
     let duplicate = INPUT.replacen(
-        r#""schema":"airk.workbench.transfer/1""#,
-        r#""schema":"airk.workbench.transfer/1","schema":"airk.workbench.transfer/1""#,
+        r#""schema":"airk.workbench.transfer/3""#,
+        r#""schema":"airk.workbench.transfer/3","schema":"airk.workbench.transfer/3""#,
         1,
     );
     assert!(matches!(

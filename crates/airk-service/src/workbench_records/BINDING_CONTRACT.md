@@ -504,8 +504,7 @@ also contributes a decision row. The host sends each stage using the same
 attested parent connection. The service correlates request and outcome
 using the decision ID and derives one event identity per stage. Outline
 keeps typed choices, answers and outcomes. The service withholds text
-under outline and screens paths and credential patterns before retaining
-any text under full capture.
+under outline. Full capture masks credentials in prompt text, labels and diagnostics, then checks for local paths. HTTP and HTTPS links can be reopened with their surrounding guidance in the saved trail.
 
 ### Turn-scoped MCP witnesses (decision 78)
 

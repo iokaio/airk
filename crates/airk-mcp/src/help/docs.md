@@ -83,7 +83,7 @@ words: install, installation, download, installer, setup, get started, getting s
 
 1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.
 2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.
-3. Open a fresh terminal so PATH changes apply. Run airk version --output json and airk service status --output json.
+3. Windows setup and the VS Code extension remove the recognized obsolete AIRK command wrapper. Copy-only setup adds no PATH entry. Open a fresh terminal so PATH changes apply. Run airk version --output json and airk service status --output json.
 4. Start the service on purpose with airk service start, then open Admin with airk open.
 5. Create an index (see index-folder), then connect an agent (see connect-agent).
 
@@ -1023,7 +1023,7 @@ In VS Code, open Workbench Management → Record settings and select the class. 
 
 In Project dispositions, choose the record index and enter a reviewer and note. Save the selected disposition with its source citations. Keep the ID from the receipt. Reopen the ID in the project to see which citations are available. Select Show note text or Show citation details to read that record. In the console, use `/record-action` with the project_disposition request. In VS Code, Run Workbench Record Request uses the current window scope.
 
-Use a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `{{client}} records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.
+With full Activity capture, decision prompts, labels and diagnostics retain ordinary web links and mask recognized credentials. Outline capture keeps the choices and outcomes. Use a saved reference to reopen a brief, decision, review note or selected excerpt. Check its saved revision and retention before citing it. To inspect or change recording and retention, run `{{client}} records settings show`, then use `settings set` with the displayed revision and the exact record class. Inspect disclosure using the `settings disclosure` subcommand on that same private channel. An expired record is unavailable. A surviving reference can report that its target is moved, missing or unresolved. A locally retained excerpt gives evidence about its original revision only.
 
 A reader can identify the retained record and the evidence it carries, including expiry or unresolved references. Use the record handling controls when the current interface provides them.
 
@@ -1350,7 +1350,7 @@ words: transfer records, export or import selected Workbench records
 
 In Admin, open Records in the project and choose a class to preview portable downloads. An explicit download retrieves one reviewed record. For bulk transfer, use `{{client}} records owner` with a `project_transfer` request on standard input, `/record-action` in the console, or open the request JSON and run Run Workbench Record Request in VS Code.
 
-Portable v3 keeps each admitted citation's source index and saved revision. If a citation falls outside the export scope, the receipt shows a typed omission and withholds the record body. Review an import against the target project before applying it. The receipt reports unavailable citations and duplicates. Earlier bundles stay importable. An older AIRK build refuses v3 bundles and a private archive upgraded by a multi-index import.
+Portable v3 keeps each admitted citation's source index and saved revision. If a citation falls outside the export scope, the receipt shows a typed omission and withholds the record body. Review an import against the target project before applying it. The receipt reports unavailable citations and duplicates. Import accepts only airk.workbench.transfer/3. A v1 file returns unsupported_bundle_version and names the supported format. Local case and MCP witness IDs stay on the exporting workstation. A private archive must use airk.workbench.import-store/4. If AIRK reports unsupported_archive_version, preserve the earlier archive and import the original v3 bundle into a fresh archive.
 
 ### Activity instruction
 

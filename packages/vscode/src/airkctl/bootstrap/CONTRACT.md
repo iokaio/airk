@@ -74,3 +74,9 @@ qualification, status,
 acquisition and execution. Retain the full existing Publication /3 checks
 and supported predecessor decode and trust routes. [Proposed service package
 and bootstrap contract](../../../../../docs/campaigns/workbench-v2/scoring-contract.md#service-package-and-editor-bootstrap)
+
+On a trusted local Windows activation with native execution enabled and a
+verified installation, check this extension's global storage for the old
+command wrapper. Use the installer's exact-byte ownership check and retire
+a matching terminal PATH prepend after removing the wrapper.
+[Shim ownership checks](../../../../../crates/airk-service/src/setup_role/CONTRACT.md#obsolete-vs-code-command-on-windows)

@@ -66,13 +66,9 @@ impl Registry {
                             false
                         }
                     });
-                let safe_text = row.decision.text_matches(|text| {
-                    !text.is_empty()
-                        && text.len() <= 4096
-                        && !text.contains(['/', '\\'])
-                        && !text.chars().any(char::is_control)
-                });
-                if ((outside || !safe_text) && row.decision.clear_text()) || masked {
+                if ((outside || !row.decision.has_safe_text()) && row.decision.clear_text())
+                    || masked
+                {
                     gaps.push(Gap {
                         kind: if outside {
                             GapKind::OutOfRoot

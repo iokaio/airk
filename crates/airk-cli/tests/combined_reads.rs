@@ -12149,7 +12149,7 @@ mod surface_closure {
             "index_ids":[destination_index],"project_ids":[destination]});
         for (code, bad) in [
             (
-                "bundle_malformed",
+                "unsupported_bundle_version: airk.workbench.transfer/1 is unsupported; supported format: airk.workbench.transfer/3",
                 json!({"schema":"airk.workbench.transfer/1"}).to_string(),
             ),
             ("bundle_limit", " ".repeat(60 * 1024 + 1)),

@@ -130,6 +130,9 @@ STARTS = {
         "one-shot: verified placed airk service-login-control status/register/"
         "unregister helper; original active setup/installation fences bind the "
         "request, parent retains install.lock, bounded awaited SMAppService result",
+    ("crates/airk-service/src/setup_role/mod.rs", "retire_old_editor_shim"):
+        "external: time-bounded system Windows PowerShell runs the embedded predecessor "
+        "shim verifier during Windows setup and removes only its proven command and PATH entry",
     ("crates/airk-service/src/setup_role/predecessor_roster.rs", "native_os"):
         "external: bounded awaited read-only native OS roster: fixed PowerShell "
         "task/registry/PATH observation, systemctl --user list queries or launchctl "

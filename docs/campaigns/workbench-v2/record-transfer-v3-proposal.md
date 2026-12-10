@@ -1,5 +1,7 @@
 # Decision 82 proposal · multi-index record transfer
 
+The 10 December 2026 decision supersedes the private archive marker in decision 82. The release also retires v1 portable bundles. The [portable transfer contract](../../../crates/airk-core/src/workbench_records/transfer/CONTRACT.md) requires v3 bundles, and the [archive contract](../../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md) requires a fresh v4 marker.
+
 **Status** — Approved on 6 December 2026 as the recorded Decision 82
 transfer contract. The coordinator approved the proposal in `04ca3377d`.
 The campaign calls the

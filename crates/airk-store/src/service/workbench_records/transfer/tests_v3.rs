@@ -19,8 +19,6 @@ use sha2::{Digest, Sha256};
 
 const COMPLETE: &str =
     include_str!("../../../../../airk-core/tests/fixtures/workbench_records/transfer-v3.json");
-const LEGACY: &str =
-    include_str!("../../../../../airk-core/tests/fixtures/workbench_records/transfer-v2.json");
 const PARTIAL: &str = include_str!(
     "../../../../../airk-core/tests/fixtures/workbench_records/transfer-v3-partial.json"
 );
@@ -175,10 +173,6 @@ fn workbench_transfer_v3_private_witnesses_leave_no_export_trace() -> Result<()>
     let narrow = test_export_scope(false)?;
     let member = &project.members[0];
     let indexes = [member.index, project.members[1].index];
-    let native_scope = crate::service::workbench_records::RecordScope::new(
-        member.index,
-        member.scope.iter().map(|atom| atom.source_root_id),
-    );
     let note = native_fixture(&repo)?;
     let citations: Vec<_> = note
         .body
@@ -248,9 +242,8 @@ fn workbench_transfer_v3_private_witnesses_leave_no_export_trace() -> Result<()>
         RecordClass::ReviewNote,
         RecordClass::SelectedEvidence,
     ];
-    let exports = || -> Result<[Export; 3]> {
+    let exports = || -> Result<[Export; 2]> {
         Ok([
-            repo.export_native(&native_scope, member.origin.clone(), classes.clone())?,
             repo.export_scoped(&narrow, classes.clone(), None)?,
             repo.export_scoped(&project, classes.clone(), None)?,
         ])
@@ -315,11 +308,11 @@ fn workbench_transfer_v3_private_witnesses_leave_no_export_trace() -> Result<()>
     }
     tx.commit()?;
 
-    let [legacy, partial, full] = exports()?;
+    let [partial, full] = exports()?;
     let after_single = single()?;
     for (before, after) in before
         .iter()
-        .zip([&legacy, &partial, &full])
+        .zip([&partial, &full])
         .chain([(&before_single, &after_single)])
     {
         assert_eq!(after.bundle.encode()?, before.bundle.encode()?);
@@ -331,17 +324,7 @@ fn workbench_transfer_v3_private_witnesses_leave_no_export_trace() -> Result<()>
         serde_json::to_string(&repo.preview_scoped_exports(&narrow, RecordClass::Activity)?)?;
     assert_eq!(trail_json, serde_json::to_string(&before_trail)?);
 
-    let expected_outside = json!({"key": null, "reason": "outside_scope"});
     for (export, schema, entries, citation_omissions, receipt_omissions, omitted_count, outline) in [
-        (
-            &legacy,
-            "airk.workbench.transfer/1",
-            510,
-            0,
-            json!([expected_outside, expected_outside]),
-            2,
-            1,
-        ),
         (
             &partial,
             "airk.workbench.transfer/3",
@@ -354,7 +337,7 @@ fn workbench_transfer_v3_private_witnesses_leave_no_export_trace() -> Result<()>
         (&full, "airk.workbench.transfer/3", 512, 0, json!([]), 0, 2),
         (
             &after_single,
-            "airk.workbench.transfer/1",
+            "airk.workbench.transfer/3",
             1,
             0,
             json!([]),
@@ -445,20 +428,6 @@ fn workbench_transfer_v3_private_witnesses_leave_no_export_trace() -> Result<()>
         assert_eq!(refusal.to_string(), "preview_changed");
     }
 
-    // Explicit legacy export retains the historic reference bytes and receipt links.
-    let (_, legacy_facts) = legacy
-        .bundle
-        .items()
-        .find(|(item, _)| item.key().id == evidence.id)
-        .context("missing legacy record")?;
-    assert_eq!(
-        legacy_facts.witnesses,
-        private_ids
-            .iter()
-            .map(|id| id.parse())
-            .chain([Ok(public_id)])
-            .collect::<Result<Vec<_>, _>>()?
-    );
     Ok(())
 }
 
@@ -540,7 +509,7 @@ fn workbench_transfer_v3_scope_fences_snapshot_file_and_receipt() -> Result<()> 
 }
 
 #[test]
-fn workbench_transfer_v3_archive_rolls_back_marker_and_replays_exact_bytes() -> Result<()> {
+fn workbench_transfer_v3_archive_rolls_back_items_and_replays_exact_bytes() -> Result<()> {
     let (_temp, control) = installation();
     let mut repo = bind_fixture(&control);
     repo.clock = || Ok(NOW);
@@ -552,17 +521,28 @@ fn workbench_transfer_v3_archive_rolls_back_marker_and_replays_exact_bytes() -> 
         },
     )?;
     let destination = Sha256Digest::from_bytes([5; 32]);
-    let legacy = Bundle::decode(LEGACY.as_bytes())?;
-    let binding = ReviewBinding::new(&legacy, vec![RecordClass::SavedQuery], destination)?;
+    let complete = Bundle::decode(COMPLETE.as_bytes())?;
+    let recipe = complete
+        .items()
+        .find(|(_, facts)| facts.class == RecordClass::SavedQuery)
+        .unwrap()
+        .0
+        .clone();
+    let single = Bundle::build(
+        NOW,
+        vec![RecordClass::SavedQuery],
+        complete.manifest().origins.clone(),
+        vec![recipe],
+    )?;
+    let binding = ReviewBinding::new(&single, vec![RecordClass::SavedQuery], destination)?;
     assert_eq!(
-        repo.apply_import(&legacy, &binding, destination)?.items[0].outcome,
+        repo.apply_import(&single, &binding, destination)?.items[0].outcome,
         Outcome::Imported
     );
     let marker = || -> Result<String> {
         let (db, _pin) = repo.connect_archive(false)?.unwrap();
         Ok(db.query_row(FORMAT.marker_query, [], |row| row.get::<_, String>(0))?)
     };
-    let complete = Bundle::decode(COMPLETE.as_bytes())?;
     let binding = ReviewBinding::new(&complete, complete.manifest().classes.clone(), destination)?;
     assert!(
         repo.apply_import_with(&complete, &binding, destination, || anyhow::bail!(
@@ -570,7 +550,7 @@ fn workbench_transfer_v3_archive_rolls_back_marker_and_replays_exact_bytes() -> 
         ))
         .is_err()
     );
-    assert_eq!(marker()?, "airk.workbench.import-store/2");
+    assert_eq!(marker()?, "airk.workbench.import-store/4");
     let applied = repo.apply_import(&complete, &binding, destination)?;
     assert_eq!(
         applied
@@ -584,14 +564,21 @@ fn workbench_transfer_v3_archive_rolls_back_marker_and_replays_exact_bytes() -> 
             Outcome::Imported
         ]
     );
-    assert_eq!(marker()?, "airk.workbench.import-store/3");
-    assert!(database::open_format(&repo.control_path, &repo.admission, false, FORMAT).is_err());
+    assert_eq!(marker()?, "airk.workbench.import-store/4");
     assert!(
         repo.apply_import(&complete, &binding, destination)?
             .items
             .iter()
             .all(|item| item.outcome == Outcome::AlreadyImported)
     );
+    let (db, _pin) = repo.connect_archive(false)?.unwrap();
+    let admitted: i64 = db.query_row(
+        "SELECT COUNT(*) FROM wb_import_item WHERE sender_envelope = 'airk.workbench.transfer/3'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(admitted, 3);
+    drop(db);
     let note_key = Key {
         origin_scope: OWNER.parse()?,
         id: "31313131313131313131313131313131".parse()?,

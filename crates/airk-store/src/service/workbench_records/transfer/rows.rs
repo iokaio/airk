@@ -53,7 +53,7 @@ pub(super) fn removed(db: &Connection, key: Key) -> Result<bool> {
 pub(super) fn item(db: &Connection, key: Key) -> Result<Option<(Origin, Item, ItemFacts)>> {
     let stored = db
         .query_row(
-            "SELECT class, expires_at_ms, payload_json, payload_sha256 FROM wb_import_item
+            "SELECT class, expires_at_ms, payload_json, payload_sha256, sender_envelope FROM wb_import_item
          WHERE origin_scope=?1 AND kind=?2 AND id=?3",
             params![
                 key.origin_scope.to_string(),
@@ -66,26 +66,24 @@ pub(super) fn item(db: &Connection, key: Key) -> Result<Option<(Origin, Item, It
                     row.get::<_, Option<i64>>(1)?,
                     row.get::<_, Vec<u8>>(2)?,
                     row.get::<_, Vec<u8>>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             },
         )
         .optional()?;
-    let Some((class, expiry, bytes, digest)) = stored else {
+    let Some((class, expiry, bytes, digest, sender_envelope)) = stored else {
         return Ok(None);
     };
+    ensure!(
+        sender_envelope == transfer::SCHEMA,
+        Refusal::UnsupportedArchiveVersion
+    );
     ensure!(
         transfer::raw_digest(&bytes).as_bytes().as_slice() == digest,
         "archive payload digest mismatch"
     );
     let origin = origin(db, key.origin_scope)?.context("missing archive origin")?;
     let (item, facts) = Item::decode_stored(&bytes)?;
-    if item.is_multi_index() {
-        let version = db.query_row(FORMAT.marker_query, [], |row| row.get::<_, String>(0))?;
-        ensure!(
-            version == MULTI_INDEX_ARCHIVE,
-            database::UnsupportedStoreVersion
-        );
-    }
     let cited = cited_origins(db, key.origin_scope, &facts)?;
     for locator in &facts.locators {
         let citation = locator.origin(key.origin_scope);
@@ -157,18 +155,13 @@ fn insert_origin(
 
 pub(super) fn insert(
     db: &Connection,
+    sender_envelope: &str,
     origins: &BTreeMap<Sha256Digest, &Origin>,
     item: &Item,
     facts: &ItemFacts,
 ) -> Result<()> {
     let key = item.key();
     let scope = key.origin_scope.to_string();
-    if item.is_multi_index() {
-        db.execute(
-            "UPDATE wb_import_format SET version=?1 WHERE singleton=1 AND version=?2",
-            [MULTI_INDEX_ARCHIVE, FORMAT.version],
-        )?;
-    }
     let used = std::iter::once(key.origin_scope)
         .chain(
             facts
@@ -183,10 +176,10 @@ pub(super) fn insert(
     let bytes = item.bytes()?;
     let digest = transfer::raw_digest(&bytes);
     db.execute(
-        "INSERT INTO wb_import_item(origin_scope,kind,id,class,expires_at_ms,payload_json,payload_sha256)
-         VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        "INSERT INTO wb_import_item(origin_scope,kind,id,class,expires_at_ms,payload_json,payload_sha256,sender_envelope)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         params![scope, key.kind.code(), key.id.to_string(), facts.class.code(),
-                facts.retention.expires_at_ms.map(i64::try_from).transpose()?, bytes, digest.as_bytes().as_slice()],
+                facts.retention.expires_at_ms.map(i64::try_from).transpose()?, bytes, digest.as_bytes().as_slice(), sender_envelope],
     )?;
     Ok(())
 }

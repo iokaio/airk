@@ -3,10 +3,11 @@
 
 mod scoped;
 
+pub(super) use scoped::retain_portable_witnesses;
 pub use scoped::{ExportMember, ExportRecord, ExportScope};
 
 use super::*;
-use crate::service::workbench_records::{RecordScope, rows as native};
+use crate::service::workbench_records::rows as native;
 use airk_core::{
     index_catalog::IndexId,
     workbench_records::{
@@ -74,71 +75,6 @@ pub struct UnbundledReference {
 }
 
 impl<A: RepositoryAdmission> RecordRepository<A> {
-    pub fn export_native(
-        &self,
-        scope: &RecordScope,
-        origin: Origin,
-        classes: Vec<RecordClass>,
-    ) -> Result<Export> {
-        self.read_snapshot(|snapshot| {
-            let mut selection = Selection::new(&snapshot, &classes)?;
-            if let Some(db) = snapshot.db {
-                for class in &classes {
-                    let mut statement = db.prepare_cached(
-                        "SELECT id,payload_json,payload_sha256 FROM wb_record WHERE index_id=?1 AND class=?2 ORDER BY id",
-                    )?;
-                    let mut found = statement.query(params![scope.index.to_string(), class.code()])?;
-                    while let Some(candidate) = found.next()? {
-                        let id: String = candidate.get(0)?;
-                        let bytes: Vec<u8> = candidate.get(1)?;
-                        let digest: Vec<u8> = candidate.get(2)?;
-                        let row = native::decode_enumerated_record(&bytes, &digest)?;
-                        ensure!(row.index_id == scope.index && row.id == id.parse()? && row.body.class() == *class,
-                            "Workbench export storage key mismatch");
-                        if row.is_multi_index_disposition() {
-                            selection.omit_outside_scope()?;
-                            continue;
-                        }
-                        let item = Item::from_record(origin.origin_scope, &row)?;
-                        let in_scope = scope.record_body(row.index_id, &row.body).is_ok();
-                        selection.offer(item, *class, row.body.capture(), row.retention, in_scope)?;
-                    }
-                }
-                if classes.contains(&RecordClass::Activity) {
-                    selection.add_events(db, scope, origin.origin_scope)?;
-                }
-            }
-            selection.finish(classes, origin)
-        })
-    }
-
-    pub fn export_archive(
-        &self,
-        origin_scope: Sha256Digest,
-        classes: Vec<RecordClass>,
-    ) -> Result<Export> {
-        self.read_snapshot(|snapshot| {
-            let mut selection = Selection::new(&snapshot, &classes)?;
-            let (mut db, _pin) = self
-                .connect_archive(false)?
-                .context("archive origin missing")?;
-            let tx = db.transaction()?;
-            let origin = rows::origin(&tx, origin_scope)?.context("archive origin missing")?;
-            rows::visit_keys(&tx, origin_scope, |key| {
-                let (_, item, facts) = rows::item(&tx, key)?.context("missing archive item")?;
-                if classes.contains(&facts.class) {
-                    if item.is_multi_index() {
-                        selection.omit_outside_scope()?;
-                    } else {
-                        selection.offer(item, facts.class, facts.capture, facts.retention, true)?;
-                    }
-                }
-                Ok(())
-            })?;
-            selection.finish(classes, origin)
-        })
-    }
-
     /// Recheck immediately before publishing a frozen bundle. A policy change
     /// or expiry requires a fresh selection so the result explains omissions.
     pub fn check_export_delivery(&self, export: &Export) -> Result<()> {
@@ -236,54 +172,8 @@ impl Selection {
         Ok(())
     }
 
-    fn add_events(
-        &mut self,
-        db: &Connection,
-        scope: &RecordScope,
-        origin: Sha256Digest,
-    ) -> Result<()> {
-        let mut statement = db.prepare_cached(
-            "SELECT id,payload_json,payload_sha256 FROM wb_trail_event WHERE index_id=?1 ORDER BY id",
-        )?;
-        let mut selected = statement.query([scope.index.to_string()])?;
-        while let Some(candidate) = selected.next()? {
-            let id: String = candidate.get(0)?;
-            let bytes: Vec<u8> = candidate.get(1)?;
-            let digest: Vec<u8> = candidate.get(2)?;
-            let row = native::decode_project_event(&bytes, &digest)?;
-            ensure!(
-                row.index_id == scope.index && row.id == id.parse()?,
-                "Workbench trail export storage key mismatch"
-            );
-            if private_witness(&row.event) {
-                continue;
-            }
-            if row.has_foreign_evidence() {
-                self.omit_outside_scope()?;
-                continue;
-            }
-            let in_scope = row
-                .event
-                .locators()
-                .iter()
-                .all(|loc| scope.locator(loc).is_ok());
-            self.offer(
-                Item::from_event(origin, &row)?,
-                RecordClass::Activity,
-                Some(row.capture),
-                row.retention,
-                in_scope,
-            )?;
-        }
-        Ok(())
-    }
-
     fn count(&self) -> usize {
         self.items.len() + self.omissions.len() + self.citation_omissions.len()
-    }
-
-    fn finish(self, classes: Vec<RecordClass>, origin: Origin) -> Result<Export> {
-        self.finish_scoped(classes, vec![origin])
     }
 
     fn finish_scoped(mut self, classes: Vec<RecordClass>, origins: Vec<Origin>) -> Result<Export> {

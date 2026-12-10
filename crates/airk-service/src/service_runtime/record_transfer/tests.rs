@@ -5,7 +5,7 @@ use super::*;
 use airk_core::workbench_records::transfer::Key;
 
 const FIXTURE: &[u8] =
-    include_bytes!("../../../../airk-core/tests/fixtures/workbench_records/transfer-v1.json");
+    include_bytes!("../../../../airk-core/tests/fixtures/workbench_records/transfer-single-v3.json");
 
 #[test]
 fn transfer_native_admission_preserves_private_archive_and_review_scope() -> Result<()> {
@@ -39,7 +39,21 @@ fn transfer_native_admission_preserves_private_archive_and_review_scope() -> Res
     assert!(!peer.join("workbench-records").exists());
     source.apply_import(&decoded, &kept, source_binding)?;
     let origin = decoded.manifest().origins[0].origin_scope;
-    let transfer = source.export_archive(origin, classes.clone())?;
+    let selected = airk_store::service::workbench_records::transfer::ExportScope {
+        namespace: Incarnation::from_bytes([0xa1; 16]),
+        members: vec![
+            airk_store::service::workbench_records::transfer::ExportMember {
+                index: "idx_0000000000000000000000000000000a".parse()?,
+                origin: decoded.manifest().origins[0].clone(),
+                scope: vec![airk_core::index_catalog::ScopeAtom {
+                    source_root_id: "src_0000000000000000000000000000000c".parse()?,
+                    kind: airk_core::index_catalog::PathScope::Subtree,
+                    path: String::new(),
+                }],
+            },
+        ],
+    };
+    let transfer = source.export_scoped_archive(&selected, origin, classes.clone())?;
     let output = peer.join("import.json");
     let parent = OpenedDirectory::open(&peer)?;
     airk_ipc::private_record::write_owner_at(

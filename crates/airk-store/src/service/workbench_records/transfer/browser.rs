@@ -74,7 +74,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 let id: String = candidate.get(0)?;
                 let bytes: Vec<u8> = candidate.get(1)?;
                 let digest: Vec<u8> = candidate.get(2)?;
-                let row = native::decode_enumerated_record(&bytes, &digest)?;
+                let mut row = native::decode_enumerated_record(&bytes, &digest)?;
                 ensure!(
                     row.id == id.parse()? && row.body.class() == class,
                     "Workbench export storage key mismatch"
@@ -84,6 +84,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 {
                     continue;
                 }
+                export::retain_portable_witnesses(db, &mut row)?;
                 ensure!(result.len() < transfer::MAX_ITEMS, Refusal::BundleLimit);
                 let (title, owner, source) = summary_fields(&row.body);
                 result.push(RecordSummary {
@@ -99,7 +100,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     citation_omission: None,
                     snapshot: airk_core::workbench_records::payload_digest(
                         airk_core::workbench_records::RECORD_SCHEMA,
-                        &bytes,
+                        &serde_json::to_vec(&row)?,
                     ),
                 });
             }
@@ -135,8 +136,9 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 );
             }
             ensure!(detail_available(class), "browser_record_class_unavailable");
-            let row =
+            let mut row =
                 native::enumerated_record(db, scope.index, id)?.ok_or(Refusal::PreviewChanged)?;
+            export::retain_portable_witnesses(db, &mut row)?;
             ensure!(
                 row.body.class() == class && !row.retention.expired_at(snapshot.now_ms),
                 Refusal::PreviewChanged

@@ -194,21 +194,34 @@ fn transfer_origin(owner: &RecordScope) -> airk_core::workbench_records::transfe
     .unwrap()
 }
 
+fn transfer_scope(owner: &RecordScope) -> transfer::ExportScope {
+    use airk_core::index_catalog::{PathScope, ScopeAtom};
+    transfer::ExportScope {
+        namespace: Incarnation::from_bytes([7; 16]),
+        members: vec![transfer::ExportMember {
+            index: owner.index,
+            origin: transfer_origin(owner),
+            scope: owner
+                .roots
+                .iter()
+                .map(|id| ScopeAtom {
+                    source_root_id: *id,
+                    kind: PathScope::Subtree,
+                    path: String::new(),
+                })
+                .collect(),
+        }],
+    }
+}
+
 #[test]
 fn single_index_export_counts_mixed_note_and_keeps_eligible_records() {
-    use transfer::OmissionReason;
-    let (_temp, repo, owner, _mixed, eligible) = transfer_rows();
+    let (_temp, repo, owner, mixed, eligible) = transfer_rows();
     let export = repo
-        .export_native(
-            &owner,
-            transfer_origin(&owner),
-            vec![RecordClass::ReviewNote],
-        )
+        .export_scoped(&transfer_scope(&owner), vec![RecordClass::ReviewNote], None)
         .unwrap();
-    assert_eq!(export.omissions.len(), 1);
-    assert_eq!(export.outside_scope_count(), 1);
-    assert_eq!(export.omissions[0].reason, OmissionReason::OutsideScope);
-    assert!(export.omissions[0].key.is_none());
+    assert_eq!(export.bundle.omissions().len(), 1);
+    assert_eq!(export.bundle.omissions()[0].id, mixed.id);
     assert_eq!(
         export
             .bundle
@@ -353,7 +366,6 @@ fn multi_index_trail_export_counts_each_foreign_row_and_preserves_eligible_activ
     let (_temp, control) = installation();
     let repo = bind_fixture(&control);
     let owner = scope();
-    let origin = transfer_origin(&owner);
     let local = launch();
     let session = local.session_id;
     let local_id = local.id;
@@ -389,7 +401,7 @@ fn multi_index_trail_export_counts_each_foreign_row_and_preserves_eligible_activ
         let retained = rows::project_event(&db, owner.index, located.id)?.unwrap();
         assert_eq!(retained.index_id, owner.index);
         assert_eq!(retained.event.locator().unwrap().index_id, foreign);
-        let Err(reason) = Item::from_event(origin.origin_scope, &retained) else {
+        let Err(reason) = Item::from_event(transfer_origin(&owner).origin_scope, &retained) else {
             panic!("foreign row exported")
         };
         assert_eq!(reason, Refusal::MultiIndexExportUnavailable);
@@ -418,9 +430,9 @@ fn multi_index_trail_export_counts_each_foreign_row_and_preserves_eligible_activ
             Some(&Refusal::PreviewChanged)
         );
     }
-    let result = repo.export_native(&owner, origin, vec![RecordClass::Activity])?;
-    assert_eq!(result.outside_scope_count(), 2);
-    assert!(result.omissions.iter().all(|item| item.key.is_none()));
+    let result = repo.export_scoped(&transfer_scope(&owner), vec![RecordClass::Activity], None)?;
+    assert_eq!(result.bundle.omissions().len(), 2);
+    assert_eq!(result.receipt()["outside_scope_count"], 2);
     assert_eq!(
         result
             .bundle

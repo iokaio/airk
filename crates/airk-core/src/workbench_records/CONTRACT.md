@@ -77,8 +77,7 @@ An answered resolution establishes delivery to the CLI's input, while an
 unresolved resolution leaves delivery unknown.
 
 Outline retains the stages and choices. Full text can also retain screened
-prompt text, option labels and vendor diagnostics. Known paths, secrets and
-text from an outside working folder are withheld by the recording owner.
+prompt text, option labels and vendor diagnostics. The recording owner masks recognized credentials, including URL userinfo and secret query values, before retention. Ordinary HTTP and HTTPS links keep their surrounding guidance. A local path or an outside working folder withholds the text and labels.
 The normal trail retention and scope rules apply.
 
 ## Trail event · airk.workbench.trail-event/1

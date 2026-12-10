@@ -82,7 +82,7 @@
   "bundles": [
     {
       "case": "unknown_recipe_bundle_version",
-      "from": "\"schema\":\"airk.workbench.transfer/1\"",
+      "from": "\"schema\":\"airk.workbench.transfer/3\"",
       "to": "\"schema\":\"airk.workbench.transfer/2\"",
       "refusal": "unsupported_bundle_version"
     },

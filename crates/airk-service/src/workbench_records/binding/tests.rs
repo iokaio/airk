@@ -655,6 +655,115 @@ fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result
     Ok(())
 }
 
+#[test]
+fn host_activity_reopens_url_guidance_and_masks_secrets() -> Result<()> {
+    use crate::workbench_records::ClassPolicy;
+    use airk_core::workbench_records::{
+        AgentDecision, AgentDecisionChoice, AgentDecisionStage, Capture, RecordClass,
+        WorkbenchAgentFailureReason,
+    };
+    use airk_ipc::workbench_recording::{HostActivity, TimedHostActivity};
+
+    let scratch = airk_ipc::test_support::PrivateTempDir::new()?;
+    let bound = binding(scratch.path().canonicalize()?);
+    let registry = Registry::new(bound.service_instance, scratch.path())?;
+    registry.repo.set_policy(
+        RecordClass::Activity,
+        ClassPolicy {
+            enabled: true,
+            capture: Some(Capture::FullText),
+            ..ClassPolicy::default_for(RecordClass::Activity)
+        },
+    )?;
+    let handle = registry.register_fixture(bound.clone(), || true)?;
+    let cases = [
+        (
+            "Visit https://auth.example/login",
+            Some("Visit https://auth.example/login"),
+        ),
+        (
+            "Visit https://auth.example/login?token=opaque&next=app",
+            Some("Visit https://auth.example/login?token=[redacted]&next=app"),
+        ),
+        (
+            "Visit https://alice:opaque@auth.example/login",
+            Some("Visit https://[redacted]@auth.example/login"),
+        ),
+        (
+            "Visit http://auth.example/login then use password opaque",
+            Some("Visit http://auth.example/login then use password [redacted]"),
+        ),
+        (
+            "Visit https://auth.example/login then present credentials opaque",
+            Some("Visit https://auth.example/login then present credentials [redacted]"),
+        ),
+        (
+            "Visit https://auth.example/login then use api key opaque",
+            Some("Visit https://auth.example/login then use api key [redacted]"),
+        ),
+        (
+            "Visit https://auth.example/login or open /private/local",
+            None,
+        ),
+        ("Visit file:///private/local", None),
+        (
+            r"Visit https://auth.example/login or C:\private\local",
+            None,
+        ),
+    ];
+    for (n, (input, _)) in cases.iter().enumerate() {
+        for decision in [
+            AgentDecisionStage::Prompt {
+                text: Some((*input).into()),
+                choices: vec![AgentDecisionChoice::Deny],
+                labels: Some(vec![(*input).into()]),
+            },
+            AgentDecisionStage::Feedback {
+                reason: WorkbenchAgentFailureReason::AgentError,
+                message: Some((*input).into()),
+            },
+        ] {
+            registry.append_process_activity(
+                handle,
+                bound.process_owner,
+                TimedHostActivity {
+                    observed_at_ms: 1,
+                    activity: HostActivity::AgentDecision(AgentDecision {
+                        decision_id: id(100 + u8::try_from(n)?),
+                        decision,
+                    }),
+                },
+            )?;
+        }
+    }
+    registry.close(handle)?;
+    let scope = RecordScope::new(bound.index, bound.roots.iter().copied());
+    registry.repo.read_snapshot(|snapshot| {
+        let head = snapshot.sequence_head(&scope, handle.session())?.unwrap();
+        let mut count = 0;
+        snapshot.scan_trail(&scope, handle.session(), 0, head, |row| {
+            let expected = cases[count / 2].1;
+            let Observation::AgentDecision(decision) = &row.event else {
+                panic!("expected decision")
+            };
+            match &decision.decision {
+                AgentDecisionStage::Prompt { text, labels, .. } => {
+                    assert_eq!(text.as_deref(), expected);
+                    assert_eq!(labels.as_ref().map(|labels| labels[0].as_str()), expected);
+                }
+                AgentDecisionStage::Feedback { message, .. } => {
+                    assert_eq!(message.as_deref(), expected)
+                }
+                AgentDecisionStage::Resolved { .. } => panic!("unexpected resolution"),
+            }
+            count += 1;
+            Ok(true)
+        })?;
+        assert_eq!(count, 2 * cases.len());
+        Ok(())
+    })
+}
+
 fn scope_observation(binding: &TurnBinding, located: bool) -> HostObservation {
     use airk_core::workbench_records::{Action, SourceLocator};
     let publication = RevisionToken {

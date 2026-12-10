@@ -3,6 +3,7 @@
 
 mod prepare;
 mod secrets;
+pub(crate) use secrets::decision_text_has_local_path;
 pub use secrets::{detect_secret_source, detect_secret_text, redact_agent_diagnostic};
 
 pub use prepare::{freeze_turn, validate_evidence_draft};

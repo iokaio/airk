@@ -126,6 +126,34 @@ fn own_image() -> Result<(PathBuf, Sha256Digest)> {
     Ok((path, digest))
 }
 
+#[cfg(windows)]
+fn retire_old_editor_shim() -> Result<()> {
+    use airk_host::native_command::{Invocation, execute, windows_tool};
+    let mut request = Invocation::new(
+        windows_tool("WindowsPowerShell/v1.0/powershell.exe")?,
+        &[
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"$ErrorActionPreference="Stop"; & ([ScriptBlock]::Create([Console]::In.ReadToEnd()))"#,
+        ],
+    );
+    request.input = Some(
+        concat!(
+            include_str!("predecessor_roster/legacy_shim.ps1"),
+            "\nInvoke-AirkLegacyShimSetup"
+        )
+        .as_bytes()
+        .to_vec(),
+    );
+    ensure!(
+        execute(&request)?.success,
+        "Old AIRK editor command cleanup did not complete"
+    );
+    Ok(())
+}
+
 fn canonical_or_same(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
@@ -2274,6 +2302,19 @@ impl Setup {
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         if airk_ipc::portable_fixture::selected().is_some() {
             return Ok(());
+        }
+        #[cfg(windows)]
+        if matches!(
+            self.operation.requested_by.as_str(),
+            "inno" | "airkctl-portable"
+        ) {
+            #[cfg(test)]
+            let fixture = in_place_journey::pointer().is_some();
+            #[cfg(not(test))]
+            let fixture = false;
+            if !fixture {
+                retire_old_editor_shim()?;
+            }
         }
         if self.operation.options.skip_path_alias_check {
             return Ok(());

@@ -255,7 +255,7 @@ These tests check how the extension finds, offers and recovers the AIRK service.
 | 12.5 | Incompatible or unverified service: a fixture record outside the extension's supported range, or a tampered record digest. | A recovery state that refuses to connect and names the reason. No install offer. No agent starts. |
 | 12.6 | Extension upgrade: install the previous candidate VSIX, then the new one, over the same profile. Use two candidates that understand the current install record. | The new version activates and reconnects to the same installation. Editor-local history from the same install ID is kept. |
 | 12.7 | Extension uninstall. | The service keeps running and stays healthy. No editor-owned helper processes remain. PATH is unchanged. The extension removes nothing from AIRK's installation. |
-| 12.8 | A leftover PATH shim from an old extension (`…\globalStorage\iokaio.airk\service-cli\bin`) is present. | Record whether installing the new VSIX or the service retires it, and what `where.exe airk` resolves. If the old shim still comes first, add a known-issues row. |
+| 12.8 | A leftover PATH shim from an old extension (`…\globalStorage\iokaio.airk\service-cli\bin`) is present. | Activation preserves an empty foreign command at the same path. With the original AIRK wrapper bytes, it removes the shim and `where.exe airk` resolves the installed binary already on PATH. |
 
 ## 13. VS Code extension on the real installed service (automated)
 

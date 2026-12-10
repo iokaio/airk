@@ -29,6 +29,7 @@ LOCK = "packages/vscode/package-lock.json"
 # that resolves outside this list.
 MODULES = (
     "extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serviceExtension.js",
+    "legacyShim.js", "legacyShimScript.js",
     "appearance.js", "appearanceView.js", "appearanceAssets.js", "serviceLifecycle.js",
  "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js",
     "nativeMetadataOwner.js", "generated/readBudget.js",

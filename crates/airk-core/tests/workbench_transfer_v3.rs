@@ -9,27 +9,19 @@ const PARTIAL: &str = include_str!("fixtures/workbench_records/transfer-v3-parti
 
 #[test]
 fn workbench_transfer_v3_retained_bundle_bytes() -> anyhow::Result<()> {
-    for (wire, digest, v3) in [
-        (
-            LEGACY,
-            "cf24983b1e00055e6bb1c05170b2cc69609de0cde04bd3c3acfe01068602cc03",
-            false,
-        ),
+    for (wire, digest) in [
         (
             COMPLETE,
             "c781f22be47db8e0bb764f47a766130d1db1522db4e068a406d52126abcc5c67",
-            true,
         ),
         (
             PARTIAL,
             "42746f82da46cc559da45b700939ed59a79073ce4e00732b6d9c3f17cf065fad",
-            true,
         ),
     ] {
         let decoded = Bundle::decode(wire.as_bytes())?;
         assert_eq!(decoded.encode()?, wire.trim_end_matches('\n').as_bytes());
         assert_eq!(decoded.digest().to_string(), digest);
-        assert_eq!(decoded.is_v3(), v3);
     }
     let complete = Bundle::decode(COMPLETE.as_bytes())?;
     let mut items = complete.items();
@@ -46,15 +38,9 @@ fn workbench_transfer_v3_retained_bundle_bytes() -> anyhow::Result<()> {
         "b0948bfe33c4f1641d079bdb80b317aa58c8e114c56a8d2716f3e8349b95141f"
     );
     assert_ne!(note.locators[0].publication, note.locators[1].publication);
-    assert_eq!(
-        items.next().unwrap().0.bytes()?,
-        Bundle::decode(LEGACY.as_bytes())?
-            .items()
-            .next()
-            .unwrap()
-            .0
-            .bytes()?
-    );
+    let recipe = items.next().unwrap().0;
+    let original: serde_json::Value = serde_json::from_str(LEGACY)?;
+    assert_eq!(serde_json::to_value(recipe)?, original["items"][0]);
     let (_, trail) = items.next().unwrap();
     assert_eq!(trail.locators, [note.locators[1].clone()]);
     let partial = Bundle::decode(PARTIAL.as_bytes())?;
@@ -86,6 +72,6 @@ fn workbench_transfer_v3_refuses_tampered_omissions_and_future_versions() {
     let downgraded = COMPLETE.replacen("airk.workbench.transfer/3", "airk.workbench.transfer/1", 1);
     assert!(matches!(
         Bundle::decode(downgraded.as_bytes()),
-        Err(Refusal::BundleMalformed)
+        Err(Refusal::UnsupportedBundleV1)
     ));
 }
