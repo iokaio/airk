@@ -27,11 +27,8 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/export/minilm/mixed-r3/runner.py -text
 /scripts/arbiter/export/minilm/mixed-r3/signed_dynamic.py -text
 /scripts/arbiter/export/minilm/mixed-r4/runner.py -text
-/scripts/arbiter/export/minilm/mixed-r4/safe_int8.py -text
 /scripts/arbiter/export/minilm/mixed-r5/runner.py -text
-/scripts/arbiter/export/minilm/mixed-r5/safe_int8.py -text
 /scripts/arbiter/export/minilm/mixed-r6/runner.py -text
-/scripts/arbiter/export/minilm/mixed-r6/safe_int8.py -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/CONTRACT-draft.md whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/grade_dev.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/launch.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
@@ -41,7 +38,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/export/minilm/native-parent-bag-r1/prepare_seal.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/run_native.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/runner.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/export/minilm/native-parent-bag-r1/safe_int8.py -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/stage.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/CONTRACT-draft.md whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/grade_dev.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
@@ -52,7 +48,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/prepare_seal.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/run_native.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/runner.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/safe_int8.py -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/stage.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/test_preparation.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/minilm/native-parent-bag-r1/superseded-six-role-preparation-r1/training_recipe.py -text
@@ -75,7 +70,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/export/minilm/visible-prefix-r1/prepare_native.py -text
 /scripts/arbiter/export/minilm/visible-prefix-r1/run_native.py -text
 /scripts/arbiter/export/minilm/visible-prefix-r1/runner.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/export/minilm/visible-prefix-r1/safe_int8.py -text
 /scripts/arbiter/export/minilm/visible-prefix-r1/stage.py -text
 /scripts/arbiter/export/minilm/visible-prefix-r1/test_grade_candidates.py -text
 /scripts/arbiter/export/minilm/visible-prefix-r1/training_recipe.py -text
@@ -105,19 +99,16 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-native-preparation-r1/numeric_probes.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r1/prepare_quant.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r1/quant_worker.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r1/quantize_context.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r1/test_quant.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r2/graph_closure.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r2/prepare_quant.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r2/projection_census.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r2/quant_worker.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r2/quantize_context.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r2/test_quant.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r3/graph_closure.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r3/prepare_quant.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r3/projection_census.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r3/quant_worker.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
-/scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r3/quantize_context.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r3/test_quant.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/full-stages-r4/export_scores_r4.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/export/qwen/qwen3-challengers-r1/full-stages-r4/full_reference_r4.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
@@ -1898,7 +1889,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/operational_history_r2/sources/3b13a12ee2d1c77ca39907a3d7ba3b3c1c9466d94486990fb573708d11a96dd6--run-context-fp32-storage-r1.py -text
 /scripts/arbiter/research/operational_history_r2/sources/3b2269a7ac6618604ffe6a88d6b41559a5298ca8832c3053c7a2083dee60f160--f10a-primary-verify-before-platform.py -text
 /scripts/arbiter/research/operational_history_r2/sources/3b2f2b68decc3af487d31334c54206b10a9a9782dafddf59c0d13c261be14ab4--p6b-reproduce-missing-grant.py -text
-/scripts/arbiter/research/operational_history_r2/sources/3b3d6e30f6adc3cf9ce2d770ce79704ae1251300d9ab3b81bb37e82552877af0--neo-cmake-policy-diagnosis.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/3b494db113890994b253e5b67a6e3f8458670c2cd932982418ae528eb5d2eebe--stop-failed-code-r1.py -text
 /scripts/arbiter/research/operational_history_r2/sources/3b65e61a57c484d2d33ca797f476d831673e940bf84409128113d2e0b14f3992--run-help-r56-generate.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/3b6aebddf4407da3c0e12c6d40106e58b068336c130718ebc7c7a7ee0398642e--p6f-resume-legacy-upgrade-editor-owner.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
@@ -2003,7 +1993,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/operational_history_r2/sources/48b5c0af53875f7043f0af111176ab1ae167b1f36c1d6fb5856cbb0b62db146f--test_wait_warm.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/48b8d495fab7f893caa4228b10de3a43ea1a6734a0b3a8bcda0cabaea6643c59--p14-local-checkpoint-tool-proposed-r1.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/48d1541988c964acf09abec6d4d607612cc5f7b67099001970c500a81159e41d--collect.py -text
-/scripts/arbiter/research/operational_history_r2/sources/48e40e26302b996e588b6638c2188e4f29611a4f5ff7aff4749b8ddb19bec15a--neo-cmake-state-diagnosis.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/48f13bc495cfb814986120570369e5fe091943f1752f192d91f91ce4d8ca74c9--run-windows-release-acceptance-r3.ps1 whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/490713823b61015ebe6a93a2b4d7252195c87d049ea82e20fa103243a94681aa--invoke.py -text
 /scripts/arbiter/research/operational_history_r2/sources/491be150338cf0a0ab77c6aabf4fc239b23477edf025c0fa41515bf571ebecaa--neo-final-owner.py -text
@@ -2212,7 +2201,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/operational_history_r2/sources/60b7a515d7488850d5163b0db899a5f2d1ff6219cb534c5335b9c0c1827587c9--run-mac-recovery-r126.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/60bd20c378119d3cbbe3b797ea0b04f116229487dff62c8b1233a2b2de9526db--p9-launch-neo-20261105-r13.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/60ea7ec58e5790ef61c8d7835fe2394a6f539f8a7d34929216b879c499e7f134--runner.source.py -text
-/scripts/arbiter/research/operational_history_r2/sources/61196e8c3c17a7bcf061992959623e1753bbcf078f8c3b82582fee3fb140316c--neo-cmake-startup-sample.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/611c1fe6c37675893a8f8bf027392183a3c5823a94b44222ee00cb98d21877cf--run-windows-native-long-path-r1.ps1 whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/61267004b5ac05456ad063c6f1eb29fd14588c9d51ed8f5cf31f0807f8d1cc29--p9-neo-run.py -text
 /scripts/arbiter/research/operational_history_r2/sources/6129db168dcf152ba76fe4052322f8bd887e0c2209bb7c6b79bfb50a60306cc8--prepare-p12-native-backend.py -text
@@ -2427,7 +2415,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/operational_history_r2/sources/77cdf32fa9f22c810a8360fa4cfec0ff26d5730add8874c52f3e33854af4598f--root_only_mac_r2_batch.sh whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/77fda45254d34e0aacadf9f593695731dad2144c42df49b1521a9652620823bf--summarize.py -text
 /scripts/arbiter/research/operational_history_r2/sources/7806bfb4bf09bf9c2d96fe834a091fa60095f5cfd51b83c883b1c715c476bcc6--refresh-vet-r107.py -text
-/scripts/arbiter/research/operational_history_r2/sources/7826c62db06e192f99f941e8e3798e5593bd26d890da76703ca23062bdee5fc5--neo-owned-cmake-diagnosis.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/7852155aec89350935f0b607dea9f5bddd711c2624c8557ca1d611f7f8e42d2a--ui-followup.py -text
 /scripts/arbiter/research/operational_history_r2/sources/7864b44fd1b6f3ff31abf05b2631d99e6f7d2b473acb495b314cadf6db88c5cc--test_package_offline_bundles.py -text
 /scripts/arbiter/research/operational_history_r2/sources/78c2d784a17e123a9891953f3d049b93b1f7984f66a61590872bfdf6b8bb435f--run-windows-debug-upgrade-r11.ps1 whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
@@ -3135,7 +3122,6 @@ third_party/models/minilm-v2-LICENSE.txt -text whitespace=-blank-at-eof
 /scripts/arbiter/research/operational_history_r2/sources/cd4ae73634bc82ed9a0026550c5665e8691fbde19553d5996997c97d80eb60c8--p9-neo-owner-20261105-r1.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/cd4f38ad606d4329c86df36ea26bf9c7bca3fe85fb8aa00b542b24b44bccb035--run-windows-debug-upgrade-r7.ps1 whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/cd56931f6881886a8bbd0a6ad9889fc714c16efa2e3ad4c7fa8e7dd0ec51a6c3--p14-collect-corpus-result-r1.py -text
-/scripts/arbiter/research/operational_history_r2/sources/cd8ae581f8ed2ec0713fba674794627566c678b9c38cf9a9c72a78d7d60f15e0--neo-cmake-exec-diagnosis.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/cdb5f363e21843d3eba673d6449bb2301b0d23ce9a3798db8a62f1e7331b3b40--mount-final-distribution-reviewed.py -text
 /scripts/arbiter/research/operational_history_r2/sources/cdbb2e0c4641f24c5114739fc65b5ebf3c2bfca4d9395a4a848191ac4ae27f9e--run-context-emissions-r10.py whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol -text
 /scripts/arbiter/research/operational_history_r2/sources/cdc49a7f7b1351d2c7596ce2deb979ef3a4e2941c22d3f273138ce02d043bde7--p10-neo-launch.py -text
