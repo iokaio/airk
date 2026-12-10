@@ -3,15 +3,20 @@ use super::*;
 use airk_core::workbench_skills::SkillAction;
 use std::fs;
 
+#[cfg(target_os = "macos")]
+use airk_ipc::test_support::PrivateTempDir as SkillScratch;
+#[cfg(not(target_os = "macos"))]
+use tempfile::TempDir as SkillScratch;
+
 struct Fixture {
-    _dir: tempfile::TempDir,
+    _dir: SkillScratch,
     home: PathBuf,
     state: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = SkillScratch::new().unwrap();
         let home = dir.path().join("profile");
         let state = dir.path().join("state");
         for path in [&home, &state] {

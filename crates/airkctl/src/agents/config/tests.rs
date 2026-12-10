@@ -342,7 +342,7 @@ fn late_config_publication_preserves_a_user_deletion() {
 
 #[test]
 fn late_config_publication_does_not_clobber_a_concurrently_created_file() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = airk_ipc::test_support::PrivateTempDir::new().unwrap();
     let file = directory.path().join("mcp.json");
     let result = io::with_before_publish(
         |path| std::fs::write(path, LATE_USER).unwrap(),

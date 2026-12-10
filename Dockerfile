@@ -281,6 +281,11 @@ COPY packages/admin/src/activityRequests.ts ./packages/admin/src/activityRequest
 COPY packages/admin/src/agents.tsx ./packages/admin/src/agents.tsx
 COPY packages/admin/src/api.ts ./packages/admin/src/api.ts
 COPY packages/admin/src/app.css ./packages/admin/src/app.css
+COPY packages/admin/src/browser.css ./packages/admin/src/browser.css
+COPY packages/admin/src/browserComposer.css ./packages/admin/src/browserComposer.css
+COPY packages/admin/src/workbenchSearch.css ./packages/admin/src/workbenchSearch.css
+COPY packages/ui/src/workbench/palette.css ./packages/ui/src/workbench/palette.css
+COPY packages/ui/src/workbench/shell.css ./packages/ui/src/workbench/shell.css
 COPY packages/admin/src/app.tsx ./packages/admin/src/app.tsx
 COPY packages/admin/src/catalogRequests.ts ./packages/admin/src/catalogRequests.ts
 COPY packages/admin/src/concurrencyNote.tsx ./packages/admin/src/concurrencyNote.tsx

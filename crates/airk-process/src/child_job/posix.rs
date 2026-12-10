@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 use crate::child_group::GroupChild;
 use crate::child_group::{peek, require_waitable_children};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -242,6 +242,11 @@ impl PosixJobChild {
         let mut bytes = [0; 4];
         let startup = control
             .read_exact(&mut bytes)
+            .map_err(|error| match error.kind() {
+                // SO_RCVTIMEO can expire with EAGAIN on a blocking socket.
+                io::ErrorKind::WouldBlock => io::Error::new(io::ErrorKind::TimedOut, error),
+                _ => error,
+            })
             .and_then(|()| control.set_nonblocking(true));
         let pid = u32::from_ne_bytes(bytes);
         if let Err(error) = startup {
@@ -249,7 +254,7 @@ impl PosixJobChild {
             // to clean up; killing the reaper would discard that ownership.
             drop(control);
             let _ = reaper.wait();
-            return Err(error.into());
+            return Err(error).context("receive the private Workbench reaper's startup identity");
         }
         ensure!(pid > 1, "invalid owned process identity");
         let stdin = reaper.stdin.take().map(pipe_file);

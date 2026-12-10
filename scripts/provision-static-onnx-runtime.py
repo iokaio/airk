@@ -1105,6 +1105,7 @@ def windows_command(command, tools, destination, stage):
     script.parent.mkdir(parents=True, exist_ok=True)
     text = (
         '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+        'set "VSCMD_SKIP_SENDTELEMETRY=1"\r\n'
         f'call "{vcvars}" {tools["windows_sdk"]} -vcvars_ver={tools["msvc_toolset"]} > "{toolchain_log}" 2>&1\r\n'
         'if errorlevel 1 exit /b %errorlevel%\r\n'
         # %%~$PATH:P is the first cl.exe found by cmd on the configured PATH.

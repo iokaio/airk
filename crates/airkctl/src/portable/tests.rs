@@ -55,7 +55,7 @@ fn portable_operation_has_explicit_ownership_and_no_os_integration() {
 
 #[test]
 fn runtime_tree_observation_retains_foreign_files_for_refusal() {
-    let root = tempfile::tempdir().unwrap();
+    let root = airk_ipc::test_support::PrivateTempDir::new().unwrap();
     std::fs::create_dir(root.path().join("nested")).unwrap();
     std::fs::write(root.path().join("nested/approved"), b"payload").unwrap();
     std::fs::write(root.path().join("foreign"), b"preserve").unwrap();

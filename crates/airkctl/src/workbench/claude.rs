@@ -1229,6 +1229,22 @@ mod tests {
     fn copilot_http_override_reaches_only_the_acp_child() {
         let key = "COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES";
         let parent_value = std::env::var_os(key);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let (reaper, owner) = {
+            // The libtest image is the fake agent. Only the package's real
+            // binary handles the private reaper role. Cargo can place libtest
+            // in deps/ or in a build-script output below the same profile.
+            let reaper = std::env::current_exe()
+                .unwrap()
+                .ancestors()
+                .find(|directory| directory.join(".cargo-lock").is_file())
+                .expect("Cargo test profile")
+                .join("airk")
+                .canonicalize()
+                .expect("build the airkctl package tests with the airk binary");
+            let owner = ChildJob::with_reaper(reaper.clone()).unwrap();
+            (reaper, owner)
+        };
         for (client, codex, expected) in [
             (Some(acp::Client::Copilot), false, json!([[key, "true"]])),
             (Some(acp::Client::Grok), false, json!([])),
@@ -1253,11 +1269,18 @@ mod tests {
                 .map(str::to_owned)
                 .into(),
             );
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let containment = Some((
+                &owner,
+                std::sync::Arc::new(ChildJob::with_reaper(reaper.clone()).unwrap()),
+            ));
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let containment = None;
             let link = Link::spawn_in(
                 &launch,
                 EditMode::FullAccess,
                 &History::Fresh,
-                None,
+                containment,
                 None,
                 None,
             )

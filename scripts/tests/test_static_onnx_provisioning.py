@@ -396,7 +396,8 @@ class StaticOrtPolicyTests(unittest.TestCase):
             for compiler, accepted in ((pinned, True), (newer, False)):
                 with self.subTest(compiler=compiler):
                     vcvars.write_text(
-                        '@echo off\nif not "%~1"=="10.0.26100.0" exit /b 1\n'
+                        '@echo off\nif not "%VSCMD_SKIP_SENDTELEMETRY%"=="1" exit /b 1\n'
+                        'if not "%~1"=="10.0.26100.0" exit /b 1\n'
                         'if not "%~2"=="-vcvars_ver" exit /b 1\n'
                         'if not "%~3"=="14.44.35207" exit /b 1\n'
                         f'set "PATH={compiler};{pinned};%PATH%"\nexit /b 0\n',
@@ -405,7 +406,8 @@ class StaticOrtPolicyTests(unittest.TestCase):
                     stage = "pinned" if accepted else "newer"
                     command = MODULE.windows_command(["echo", "build-started"], selected, root, stage)
                     log = root / "logs" / (stage + ".log")
-                    result = MODULE.run_owned(command, root, log, 10)
+                    environment = {**os.environ, "VSCMD_SKIP_SENDTELEMETRY": "0"}
+                    result = MODULE.run_owned(command, root, log, 10, environment)
                     self.assertEqual("build-started" in log.read_text(), accepted)
                     toolchain_log = log.with_name(stage + "-toolchain.log").read_text()
                     self.assertIn(str(compiler / "cl.exe"), toolchain_log)

@@ -48,7 +48,8 @@ observing or terminating the job needs another attempt.
 The POSIX Workbench job owns one vendor group or holds the coordinator
 and child domains for an entire turn. The launcher starts a reaper in
 a private session and creates the vendor process group before vendor
-code executes. Outer drain closes admission and signals every reaper.
+code executes. The private socket reports an expired startup read as a
+timeout. Outer drain closes admission and signals every reaper.
 A leaf stops independently. Owner loss closes the private launch socket.
 The reaper survives until it observes native drain. A leader exit is a
 separate observation.

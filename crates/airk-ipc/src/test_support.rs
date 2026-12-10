@@ -21,19 +21,15 @@ pub struct PrivateTempDir {
 
 impl PrivateTempDir {
     pub fn new() -> Result<Self> {
-        let executable = env::current_exe()?;
-        let parent = executable
-            .parent()
-            .context("test executable has no parent")?;
-        Self::new_in(parent)
+        Self::new_in(&fixture_parent()?)
     }
 
     /// Source discovery visits ancestor controls. Keep its scratch outside checkouts.
     pub fn outside_checkout() -> Result<Self> {
-        let parent = env::var_os("AIRK_PRIVATE_CENSUS_BASE")
-            .map(PathBuf::from)
-            .or_else(source_fixture_parent)
-            .context("no same-user parent for source fixture")?;
+        let parent = match env::var_os("AIRK_PRIVATE_CENSUS_BASE") {
+            Some(parent) => PathBuf::from(parent),
+            None => source_fixture_parent()?,
+        };
         require_outside_checkout(&parent)?;
         Self::new_in(&parent)
     }
@@ -64,14 +60,41 @@ impl PrivateTempDir {
     }
 }
 
-fn source_fixture_parent() -> Option<PathBuf> {
-    #[cfg(windows)]
+fn fixture_parent() -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
     {
-        env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        // Hosted checkouts and the user's home can have ACLs. The per-user
+        // temporary directory is outside that ancestry. Resolve the /var alias
+        // before the no-follow walk and still require the full fixture policy.
+        env::temp_dir()
+            .canonicalize()
+            .context("resolve the macOS per-user fixture parent")
     }
-    #[cfg(not(windows))]
+    #[cfg(not(target_os = "macos"))]
     {
-        env::var_os("HOME").map(PathBuf::from)
+        let executable = env::current_exe()?;
+        Ok(executable
+            .parent()
+            .context("test executable has no parent")?
+            .to_owned())
+    }
+}
+
+fn source_fixture_parent() -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        fixture_parent()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let variable = if cfg!(windows) {
+            "LOCALAPPDATA"
+        } else {
+            "HOME"
+        };
+        env::var_os(variable)
+            .map(PathBuf::from)
+            .context("no same-user parent for source fixture")
     }
 }
 
@@ -164,7 +187,8 @@ fn enter_git_test(outside_checkout: bool) -> bool {
             }));
         } else {
             assert!(!env::vars_os().any(|(key, _)| git_variable(&key)));
-            assert_eq!(fixture.parent(), executable.parent());
+            let expected = fixture_parent().expect("resolve isolated Git fixture parent");
+            assert_eq!(fixture.parent(), Some(expected.as_path()));
         }
         assert_eq!(
             home.file_name().and_then(std::ffi::OsStr::to_str),
@@ -252,6 +276,29 @@ mod tests {
             .err()
             .context("writable parent accepted")?;
         assert!(refusal.to_string().contains("foreign mutation"));
+        assert_eq!(parent.read_dir()?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn private_scratch_refuses_an_inheritable_acl_before_creating() -> Result<()> {
+        let fixture = PrivateTempDir::new()?;
+        let parent = fixture.path().join("acl-parent");
+        fs::create_dir(&parent)?;
+        let status = Command::new("/bin/chmod")
+            .args(["+a", "everyone allow list,directory_inherit"])
+            .arg(&parent)
+            .status()?;
+        assert!(status.success(), "add an ACL to the owned test parent");
+        let refusal = PrivateTempDir::new_in(&parent)
+            .err()
+            .context("parent with an inheritable ACL accepted")?;
+        assert!(
+            refusal
+                .to_string()
+                .contains("secret path has an extended ACL")
+        );
         assert_eq!(parent.read_dir()?.count(), 0);
         Ok(())
     }

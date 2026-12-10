@@ -236,6 +236,8 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/api.ts
 !packages/admin/src/app.css
 !packages/admin/src/app.tsx
+!packages/admin/src/browser.css
+!packages/admin/src/browserComposer.css
 !packages/admin/src/bundledHelp.tsx
 !packages/admin/src/catalogRequests.ts
 !packages/admin/src/concurrencyNote.tsx
@@ -529,6 +531,7 @@ scripts/dev/workbench-probes/**
 !packages/admin/src/WorkbenchRecordTransfer.tsx
 !packages/admin/src/workbenchSearch.ts
 !packages/admin/src/WorkbenchSearchScreen.tsx
+!packages/admin/src/workbenchSearch.css
 !packages/admin/src/workspaceDefaults.tsx
 !packages/admin/test/catalogExports.mjs
 !packages/admin/test/catalogJourney.mjs
@@ -550,6 +553,7 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/workbench/editorialReview.ts
 !packages/ui/src/workbench/editorialScreen.ts
 !packages/ui/src/workbench/instructions.ts
+!packages/ui/src/workbench/palette.css
 !packages/ui/src/workbench/projectTree.ts
 !packages/ui/src/workbench/projectTreeTypes.d.ts
 !packages/ui/src/workbench/recipes.ts
@@ -560,6 +564,7 @@ scripts/dev/workbench-probes/**
 !packages/ui/src/workbench/runEvidenceScreen.ts
 !packages/ui/src/workbench/runReview.ts
 !packages/ui/src/workbench/search.ts
+!packages/ui/src/workbench/shell.css
 !packages/ui/src/workbench/shell.ts
 !packages/ui/src/workbench/turnActivity.ts
 !packages/ui/src/workbench/turnTranscript.ts

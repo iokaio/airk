@@ -122,13 +122,28 @@ def external_rust_inputs(root):
     return found
 
 
-def relative_frontend_inputs(root):
-    """Conservative local import closure, including tsc's erased type inputs.
+def admin_source_inputs(root):
+    admin = root / "packages/admin"
+    producer = admin / "build.mjs"
+    source = producer.read_text(encoding="utf-8")
+    entries = re.findall(r"\bentryPoints\s*:\s*\[([^\]]*)\]", source)
+    if not entries or len(entries) != len(re.findall(r"\bentryPoints\s*:", source)):
+        raise AssertionError("Unreviewed Admin entry point form")
+    entrypoints = []
+    for entry in entries:
+        path = re.fullmatch(r"\s*join\(here((?:,\s*'[^']+')+)\)\s*,?\s*", entry)
+        if path is None:
+            raise AssertionError("Unreviewed Admin entry point: " + entry)
+        entrypoints.append(admin.joinpath(*re.findall(r"'([^']+)'", path[1])))
+    return relative_frontend_inputs(root, (
+        *entrypoints, producer, admin / "src/index.html", admin / "package.json",
+        admin / "package-lock.json", admin / "tsconfig.json",
+    ))
 
-    Pinned npm dependencies stay owned by package-lock; local TS/JSON/CSS inputs
-    must exist and remain under the repository. This is not a JS parser.
-    """
-    pending = list((root / "packages/admin/src").rglob("*.ts*"))
+
+def relative_frontend_inputs(root, entrypoints=()):
+    """Follow local imports and CSS asset references, including erased TS types."""
+    pending = [*entrypoints, *(root / "packages/admin/src").rglob("*.ts*")]
     # esbuild uses this package's browser map, while tsc consumes the generated
     # declaration. Seal both products plus their single canonical producer.
     codec = root / "packages/vscode/src/nativeMetadataCodec"
@@ -140,7 +155,9 @@ def relative_frontend_inputs(root):
         "packages/ui/src/nativeMetadataCodec.ts",
     )
     found = set()
-    pattern = re.compile(r"\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)[\"'](\.[^\"']+)[\"']")
+    script_import = re.compile(r"""\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*|new\s+URL\(\s*)["'](\.[^"']+)["']""")
+    css_import = re.compile(r"""@import\s+(["'])([^"']+)\1|url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)'"]+))\s*\)""",
+                            re.IGNORECASE)
     while pending:
         path = pending.pop().resolve()
         if not path.is_relative_to(root.resolve()):
@@ -148,10 +165,21 @@ def relative_frontend_inputs(root):
         name = path.relative_to(root.resolve()).as_posix()
         if name in found:
             continue
+        if not path.is_file():
+            raise AssertionError("Admin local input is missing: " + name)
         found.add(name)
+        if path.suffix == ".css":
+            css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+            references = (next(group for group in match.groups()[1:] if group is not None)
+                          for match in css_import.finditer(css))
+            # External URLs and fragment-only references add no local files.
+            pending.extend(path.parent / reference.split("#", 1)[0].split("?", 1)[0]
+                           for reference in references
+                           if not re.match(r"(?:[a-z][a-z0-9+.-]*:|//|#)", reference, re.IGNORECASE))
+            continue
         if path.suffix not in (".ts", ".tsx", ".mjs", ".js"):
             continue
-        for match in pattern.finditer(path.read_text(encoding="utf-8")):
+        for match in script_import.finditer(path.read_text(encoding="utf-8")):
             base = path.parent / match[1]
             if base.resolve() in (codec.resolve(), Path(str(codec) + ".js").resolve()):
                 package = json.loads((root / codec_inputs[0]).read_text(encoding="utf-8"))
@@ -217,6 +245,30 @@ class ContainerInputInventoryTests(unittest.TestCase):
             # The resolver checks repository containment before admitting inputs.
             with self.assertRaisesRegex(AssertionError, "escapes the repository"):
                 relative_frontend_inputs(root)
+
+    def test_admin_stylesheet_entrypoints_follow_nested_styles_and_asset_urls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            admin = root / "packages/admin"
+            entries = {
+                "build.mjs": "esbuild.build({entryPoints: [join(here, 'src', 'entry.css')]});",
+                "package.json": "{}",
+                "package-lock.json": "{}",
+                "tsconfig.json": "{}",
+                "src/index.html": "",
+                "src/entry.css": '@import url("./shared/base.css");',
+                "src/shared/base.css": "@import 'colors.css';",
+                "src/shared/colors.css": ".card { background: url(icon.svg?v=1#part); } /* url(absent.svg) */",
+                "src/shared/icon.svg": "<svg/>",
+            }
+            for name, text in entries.items():
+                path = admin / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            self.assertEqual(admin_source_inputs(root), {"packages/admin/" + name for name in entries})
+            (admin / "src/shared/icon.svg").unlink()
+            with self.assertRaisesRegex(AssertionError, "Admin local input is missing:.*icon.svg"):
+                admin_source_inputs(root)
 
     def copy_source_stage_inputs(self, stage, required, *, before_run=()):
         required = tuple(map(PurePosixPath, required))
@@ -438,7 +490,7 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
 
     def test_admin_relative_imports_are_copied_and_covered_by_the_runtime_source_seal(self):
         manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())
-        needed = relative_frontend_inputs(ROOT)
+        needed = admin_source_inputs(ROOT)
         admitted = set(manifest["files"])
         missing = {name for name in needed if name not in admitted and not any(name.startswith(tree + "/") for tree in manifest["trees"])}
         self.assertEqual(missing, set())
@@ -448,6 +500,10 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         self.assertEqual(unsealed, set())
         self.assertIn("packages/vscode/src/uiPilotContract.ts", needed)
         self.assertIn("packages/vscode/src/generated/i2.ts", needed)
+        with tempfile.TemporaryDirectory() as temporary:
+            stage = Path(temporary)
+            self.copy_source_stage_inputs(stage, needed, before_run=("python3 scripts/build-admin-assets.py",))
+            self.assertEqual(admin_source_inputs(stage), needed)
 
     def test_budget_metadata_and_native_semantic_fixture_have_exact_container_admission(self):
         manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())
