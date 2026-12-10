@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import runpy
 import struct
 import unittest
 
@@ -27,6 +28,15 @@ class Output:
 
 
 class Checkpoints(unittest.TestCase):
+    def test_publisher_fetch_and_converter_authenticate_the_same_sources(self):
+        fetcher = runpy.run_path(str(Path(__file__).resolve().parents[1] / "model-build-inputs.py"))
+        sources = {(s.model, s.name): s for s in fetcher["inventory"]()}
+        for model, (repo, revision, size, weight, tokenizer, config, *_) in converter.MODELS.items():
+            self.assertEqual(sources[model, "model.safetensors"].size, size)
+            for name, digest in (("model.safetensors", weight), ("config.json", config), ("tokenizer.json", tokenizer)):
+                source = sources[model, name]
+                self.assertEqual((source.repo, source.revision, source.digest), (repo, revision, digest))
+
     def test_binary16_rounding_and_positions(self):
         integers = struct.pack("<qq", 1, 2**60 + 1)
         values = struct.pack("<fff", 1 + 2**-11, 1 + 3*2**-11, -0.0)
