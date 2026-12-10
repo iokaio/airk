@@ -8,10 +8,8 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SCOPE_PAGE_BYTES, WINDOW_SCOPE_CLEARED_KEY, WINDOW_SCOPE_KEY, WindowScope, WindowScopeError, libraryCommands, windowScopeKey, type ScopeSession } from '../airkctl/features/windowScope';
-import { WindowAssistance, WindowHandoffs } from '../airkctl/features/windowAssistance';
 import { AirkctlToolSession, readFailureCode, selectionArguments, ToolCallError } from '../airkctl/tools';
 import { EvidenceClient } from '../explorerEvidence';
-import { SuggestionStore } from '../explorerSuggestions';
 
 const namespace = 'ab'.repeat(16);
 const idx = (n: number) => 'idx_' + n.toString(16).padStart(2, '0').repeat(16);
@@ -281,47 +279,7 @@ test('a scoped_read_unavailable read says the search scope is out of date with i
     unserved.dispose();
 });
 
-test('assistance drafts are subscribed only with assistance/1, fed to the Inbox and acknowledged through their sequence', async () => {
-    const frames: unknown[] = [];
-    const fake = { subscribe: async (topics: string[]) => { frames.push({ subscribe: { topics } }); return { status: 'subscribed', cursor: {} } as any; },
-        assistanceAck: async (through: number) => { frames.push({ assistance_ack: { through } }); return { status: 'acknowledged' } as any; } };
-    const store = new SuggestionStore({ binding: () => 'b', revisions: () => ({}), publication: () => undefined, ttlMs: () => 3_600_000 });
-    let capabilities: string[] | undefined;
-    const assistance = new WindowAssistance(fake, () => capabilities, store);
-    await assistance.start(); assert.deepEqual(frames, [], 'nothing is subscribed before the session answered hello');
-    capabilities = ['session/2'];
-    await assistance.start();
-    assert.deepEqual(frames, [{ subscribe: { topics: ['status', 'jobs'] } }], 'live status and job events without assistance/1 (U103)');
-    await assistance.event({ kind: 'session_lost', code: 'session_closed' }); frames.length = 0;
-    capabilities = ['session/2', 'assistance/1'];
-    await assistance.start(); await assistance.start();
-    assert.deepEqual(frames, [{ subscribe: { topics: ['assistance', 'status', 'jobs'] } }], 'one subscription per session child');
-    const draft = (sequence: number, key: string) => ({ kind: 'assistance_draft', cursor: {} as any, draft: { sequence, draft_id: 'aa'.repeat(16), kind: 'search',
-        draft: { schema_version: '1.0', idempotency_key: key, title: 'Find it', draft: { query: 'original' } } } }) as any;
-    await assistance.event(draft(1, 'first'));
-    await assistance.event(draft(1, 'first'));
-    await assistance.event(draft(2, 'second'));
-    await assistance.event({ ...draft(3, 'bad'), draft: { sequence: 3, draft_id: 'bb'.repeat(16), kind: 'unknown', draft: {} } });
-    assert.deepEqual(store.list().map(item => item.draft.idempotencyKey).sort(), ['first', 'second'], 'each draft reaches the Inbox once');
-    assert.deepEqual(frames.slice(1), [{ assistance_ack: { through: 1 } }, { assistance_ack: { through: 2 } }, { assistance_ack: { through: 3 } }],
-        'a repeat is not acknowledged twice; an unsupported draft is acknowledged so the queue moves');
-    await assistance.event({ kind: 'session_lost', code: 'session_closed' });
-    await assistance.start(); assert.deepEqual(frames.at(-1), { subscribe: { topics: ['assistance', 'status', 'jobs'] } }, 'a new session child subscribes again');
-});
-
-test('a handoff is published through the window with only the reviewed text and its identity', async () => {
-    const frames: unknown[] = [];
-    const handoffs = new WindowHandoffs({ handoffPublish: async (handoff: unknown, ttl: number) => { frames.push({ handoff_publish: { handoff, ttl_ms: ttl } }); return { status: 'handoff', handoff_id: '12'.repeat(16), expires_at_ms: 600 } as any; } }, () => 'file:///src/demo');
-    const value = await handoffs.share('studio', 3, 'Complete reviewed instructions', 'airk-r1:t');
-    assert.deepEqual(frames, [{ handoff_publish: { handoff: { kind: 'studio', draft_revision: 3, content: 'Complete reviewed instructions',
-        content_sha256: createHash('sha256').update('Complete reviewed instructions').digest('hex'), evidence_publication: 'airk-r1:t' }, ttl_ms: 600000 } }]);
-    assert.equal(value.token, '12'.repeat(16)); assert.equal(value.expires_unix_ms, 600);
-    assert.doesNotMatch(JSON.stringify(frames), /file:\/\//, 'no workspace path leaves the editor');
-    const refused = new WindowHandoffs({ handoffPublish: async () => ({ status: 'refused', code: 'handoff_capacity', retryable: true }) as any }, () => '');
-    await assert.rejects(refused.share('planner', 1, 'text'), (error: any) => error.code === 'handoff_capacity');
-});
-
-test('Recommendations and agent search drafts select their scope after reading the catalog at its current revision', async () => {
+test('Transient selections acquire their scope after reading the catalog at its current revision', async () => {
     let revision = 4;
     const s = session(() => revision), scope = new WindowScope(s.fake, ready, memento(), base);
     await scope.readSearchScope(); revision = 5;
@@ -592,26 +550,6 @@ test('R02 successful automatic switch grants B and explicit multi-index scope su
     assert.equal(f.scope.identity(), explicit);
     assert.equal(f.selects.length, calls, 'a selected multi-index scope does not resolve or grant the new backing index');
     assert.deepEqual(f.scope.readRoute(), { state: 'scope', automatic: false });
-});
-
-
-test('assistance generation retirement releases pending subscribe and fences old completions and acknowledgments',async()=>{
-    let release!: (value:any)=>void,subscriptions=0;
-    const old=new Promise<any>(resolve=>{release=resolve;}),acks:number[]=[];
-    const fake={subscribe:async()=>++subscriptions===1?old:{status:'subscribed',cursor:{}} as any,
-        assistanceAck:async(through:number)=>{acks.push(through);return {status:'acknowledged'} as any;}};
-    const assistance=new WindowAssistance(fake,()=>['session/2','assistance/1'],{submit:()=>({ok:false,code:'fixture',message:'fixture'})} as never);
-    const first=assistance.start();
-    await assistance.event({kind:'session_lost',code:'session_image_changed'});
-    const second=assistance.start();
-    assert.equal(subscriptions,2,'new child is not blocked behind old subscribe');
-    await second;release({status:'subscribed',cursor:{}});await first;
-    await assistance.start();assert.equal(subscriptions,2,'old finally cannot clear a newer subscription');
-    const event={kind:'assistance_draft',cursor:{} as any,draft:{sequence:1,draft_id:'aa'.repeat(16),kind:'unknown',draft:{}}} as any;
-    const pending=assistance.event(event);
-    await assistance.event({kind:'session_lost',code:'session_image_changed'});
-    await pending;
-    assert.deepEqual(acks,[],'queued old acknowledgment never crosses into the new child');
 });
 
 

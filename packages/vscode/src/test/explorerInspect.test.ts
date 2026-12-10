@@ -6,7 +6,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { parseCitations, parseWebviewMessage } from '../explorerContracts';
+import { parseCitations } from '../explorerContracts';
 import { explorerError } from '../explorerErrors';
 import { EvidenceFailure } from '../explorerEvidence';
 import { checkCitations, inspect } from '../explorerInspect';
@@ -64,8 +64,6 @@ test('selected-file inspection creates a project-bound reference from one indexe
         await assert.rejects(inspect({ call: async () => ({ publication: 'p', payload }) } as any, refs, project, undefined, () => false, 'a.ts'));
     }
     await assert.rejects(inspect({ call: async () => ({ payload: { content_hash: sha('a') } }) } as any, refs, project, undefined, () => false, 'a.ts'), /hash and publication/);
-    assert.ok(parseWebviewMessage({ v: 1, type: 'evidence.inspect', requestId: 'selected' }));
-    assert.equal(parseWebviewMessage({ v: 1, type: 'evidence.inspect', requestId: 'selected', path: '../foreign.ts' }), undefined);
 });
 
 test('citation parsing accepts the supported forms, skips URLs and flags paths outside the collection', () => {
@@ -143,11 +141,6 @@ test('checking citations reports real statuses from the index and the saved file
         assert.equal(historical.live, 'matches_index');
         assert.match(historical.liveMessage, /1970-01-01T/);
     } finally { await fs.rm(root, { recursive: true, force: true }); }
-});
-
-test('the retired changes messages are refused at the webview boundary', () => {
-    assert.equal(parseWebviewMessage({ v: 1, type: 'evidence.changes', requestId: 'c', since: 'airk-r1:abc:3:def', limit: 5 }), undefined);
-    assert.equal(parseWebviewMessage({ v: 1, type: 'evidence.changesMore', requestId: 'c', more: 'r1' }), undefined);
 });
 
 test('Checker never converts tool failures to absence and rejects mixed publications', async () => {

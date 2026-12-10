@@ -7,7 +7,7 @@ import { bindAppearance } from '../appearance';
 import type { AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
 import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
-import { canonical } from '../workbenchRender';
+import { canonical } from '../evidenceRows';
 import { AirkctlToolSession } from '../airkctl/tools';
 import { citationRead, defaultCodeSearch, type EvidenceRequest } from './evidenceReads';
 import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } from './evidencePanel';
@@ -108,6 +108,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (deps.native) this.native = deps.native;
     }
 
+    isOpen(): boolean { return !!this.panel; }
     snapshot(): SearchState { return structuredClone(this.state); }
 
     async open(query?: string, source?: vscode.Uri): Promise<void> {

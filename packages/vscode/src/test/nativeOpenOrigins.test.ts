@@ -4,7 +4,7 @@ import test from 'node:test';
 import {materializeNativeMetadata} from '../nativeMetadata';
 import {EvidenceClient} from '../explorerEvidence';
 import {combinedRows,originArgs,originatingResult} from '../explorerSearch';
-import {evidenceRows} from '../workbenchRender';
+import {evidenceRows} from '../evidenceRows';
 import type {LaunchSpec} from '../model';
 type Value=Record<string,any>;
 const index='idx_'+'12'.repeat(16),root='src_'+'23'.repeat(16),hash='34'.repeat(32);

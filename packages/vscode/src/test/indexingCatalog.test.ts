@@ -8,8 +8,6 @@ import { CatalogControl, IndexingCatalogController } from '../indexingCatalogCon
 import { IntentJournal, IntentStorage } from '../serviceIntents';
 import { ServiceClient, ServiceError } from '../serviceClient';
 import {isNativeReplyValidationFailure,isLocalTrackingFailure} from '../nativeOutcome';
-import { parseWebviewMessage } from '../explorerContracts';
-import { parseRoute } from '../explorerRoutes';
 import { validateIndexSetupSelection, validateIndexSetupApply, validateNativeIndexSetupDraft, validateIndexSetupReceipt, validateNativeLegacyBinding } from '../indexingCatalog';
 import { validateNativeSourceDraft, validateSourceMutationSelection } from '../indexingCatalog';
 import { catalogObject } from '../indexingCatalog';
@@ -35,7 +33,6 @@ test('recommendations retain complete native results and fence late owner change
     await controller.recommendations(async()=>result);controller.dismissRecommendations();assert.equal(controller.snapshot().recommendations,undefined);
     const dismissed=controller.recommendations(()=>new Promise(done=>{resolve=done;}));controller.dismissRecommendations();resolve(result);
     await assert.rejects(dismissed,/stale_catalog_view/);assert.equal(controller.snapshot().busy,false);assert.equal(controller.snapshot().recommendations,undefined);
-    assert.ok(parseWebviewMessage({v:1,type:'indexing.recommendations',requestId:'advice',arguments:{selection:{project_ids:[project],index_ids:[index]}}}));
 });
 function setupFixture(){
     const selection={key:request.key,expected_catalog_revision:1,name:'Explicit setup',primary_root:'/chosen/source',data_root:'/chosen/storage',collection:'fixture',additional_roots:[],setup_watch:false};
@@ -289,8 +286,6 @@ test('native source draft preserves exact frozen inputs and rejects changed sele
     for(const [native,choice] of [['AddRoot',{operation:'add_root',alias:'extra',path:'/extra'}],['RemoveRoot',{operation:'remove_root',alias:'extra'}],['TrimPath',{operation:'trim_path',source_root_id:source,kind:'subtree',path:'private'}],['UnblockPath',{operation:'unblock_path',rule_id:'deny_'+'12'.repeat(16)}]] as const){
         const fields=new RegExp(`    ${native} \\{([\\s\\S]*?)^    \\}`, 'm').exec(core);assert.ok(fields);assert.deepEqual(Object.keys(validateSourceMutationSelection(choice)).filter(key=>key!=='operation').sort(),[...fields![1].matchAll(/^        ([a-z_]+):/gm)].map(value=>value[1]).sort());
     }
-    assert.equal(parseWebviewMessage({v:1,type:'indexing.source.resolve',requestId:'resolve',generation:1,proof:{frontend:true}}),undefined);
-    assert.equal(parseWebviewMessage({v:1,type:'indexing.setup.resume',requestId:'resume',generation:1,id:nonce,draft:f.response.draft}),undefined);
 });
 
 test('permanent policy drafts bind explicit selectors to native plans and require complete worker fences',async()=>{
@@ -438,7 +433,6 @@ test('explicit retirement can supersede only native-qualified same-index trackin
     f.control.catalogRetirementReview=async selected=>({id:selected,response:{status:'catalog_index_retirement_evidence',index_id:index,evidence:{future_native_proof:'retained'}}});
     f.control.catalogStopTracking=async(review,valid)=>{assert.ok(valid());stopped++;return {local_tracking:'stopped_after_native_retirement',native_retirement_evidence:review.response};};
     await f.value.retirementRead(id,f.value.snapshot().generation);assert.equal(stopped,0);assert.equal(JSON.parse(catalogExport(f.value.snapshot())).retirementReview.response.evidence.future_native_proof,'retained');await f.value.stopTracking(f.value.snapshot().generation);assert.equal(stopped,1);assert.equal(f.value.snapshot().outcome?.local_tracking,'stopped_after_native_retirement');
-    assert.equal(parseWebviewMessage({v:1,type:'indexing.retirement.stopTracking',requestId:'retire-stop',generation:1,evidence:{}}),undefined);
 });
 function controller(initialDescriptor?:WindowContextDescriptor){
     let trusted=true,identity='owner';const calls:CatalogObject[]=[];
@@ -455,7 +449,6 @@ test('policy status is an explicit owner-fenced read retained completely in cata
     f.control.catalogPolicyStatus=async()=>{reads++;return status;};
     await f.value.detail('index',index);assert.equal(reads,0);await f.value.policyRead(f.value.snapshot().generation);assert.equal(reads,1);assert.equal(f.value.snapshot().policyStatus,status);assert.match(catalogExport(f.value.snapshot()),/future_native_status/);
     f.control.catalogPolicyStatus=()=>new Promise(done=>{resolve=done;});const late=f.value.policyRead(f.value.snapshot().generation);f.replace();resolve(status);await assert.rejects(late,/stale/);assert.equal(f.value.snapshot().policyStatus,undefined);
-    assert.equal(parseWebviewMessage({v:1,type:'indexing.policy.resume',requestId:'policy',generation:1,operation_id:nonce}),undefined,'frontend cannot inject its own resume proof');
 });
 test('catalog UI preserves complete native pages, details, preview and exports',async()=>{
     const f=controller();const rich=page({future_receipt:{coverage:['all native fields'],readiness:'retained'},continuation:{kind:'projects',namespace,revision:1,after:project,index_id:null,project_id:null}});
@@ -596,9 +589,6 @@ test('UI operation subset and serialized field catalogs agree with native Core c
     assert.throws(()=>validateCatalogOperation({...operation,expected_definition_revision:0}),/revision/);
     const service=readFileSync(resolve(__dirname,'../../../..','crates/airk-core/src/service.rs'),'utf8');
     for(const variant of ['CatalogPage','CatalogDetail','CatalogContext','CatalogPreview','CatalogApply','CatalogReceipt'])assert.match(service,new RegExp(`\\b${variant} \\{`));
-    assert.deepEqual(parseRoute('#indexing/library'),{workspace:'indexing',tab:'library'});
-    assert.deepEqual(parseRoute('#manage/projects'),{workspace:'manage',tab:'overview'});
-    assert.equal(parseWebviewMessage({v:1,type:'indexing.page',requestId:'x',kind:'sources',next:false,index:project}),undefined);
     const contextKinds=['folder','workspace','empty','untitled','legacy_pending'];
     const nativeCatalog=readFileSync(resolve(__dirname,'../../../..','crates/airk-core/src/index_catalog.rs'),'utf8');
     const kindBlock=/pub enum ContextKind \{([\s\S]*?)^\}/m.exec(nativeCatalog);assert.ok(kindBlock);
@@ -632,8 +622,6 @@ test('window associations use only the injected host identity, explicit reads an
     await assert.rejects(f.value.previewContext({project_ids:[],index_ids:[index]},generation),/invalid_context_selection/);
     assert.equal(JSON.stringify(f.value.snapshot().context),before);
     await assert.rejects(f.value.preview({operation:'set_context',expected_revision:null,context:created},generation),/requires_host_review/);
-    assert.equal(parseWebviewMessage({v:1,type:'indexing.context.read',requestId:'read',host:descriptor.host}),undefined);
-    assert.equal(parseWebviewMessage({v:1,type:'indexing.context.preview',requestId:'review',generation,selection:{project_ids:[],index_ids:[]},key:descriptor.key}),undefined);
 });
 function catalogObjectForTest(input:unknown):CatalogObject {assert.ok(input&&typeof input==='object'&&!Array.isArray(input));return input as CatalogObject;}
 

@@ -5,19 +5,11 @@
 // for a live service: they prove request shape, mapping and rendering, not that a running service
 // serves these tools.
 import { strict as assert } from 'node:assert';
-import { createRequire } from 'node:module';
-import Module from 'node:module';
-import * as path from 'node:path';
-import * as vm from 'node:vm';
 import { test } from 'node:test';
-import { buildSync } from 'esbuild';
 import { AirkctlToolSession, evidenceSelection } from '../airkctl/tools';
 import { agentFactRequest, agentFactView, agentFactViewOfTurn, AgentFactInputError, AGENT_REQUEST_SCHEMA, recordedAgentFactRequest, sessionsView, type AgentFactView } from '../agentFacts';
 import { runAgentFact } from '../explorerAgentFacts';
 import { EvidenceClient, EvidenceFailure } from '../explorerEvidence';
-import { parseWebviewMessage } from '../explorerContracts';
-import { parseWorkbenchMessage } from '../workbenchContracts';
-import { markdown } from '../workbenchRender';
 import type { LaunchSpec } from '../model';
 
 const project = 'ab'.repeat(32), hash = 'cd'.repeat(32);
@@ -187,11 +179,7 @@ test('a Workbench turn is recognized from its recorded request and reply alone',
         { schema: AGENT_REQUEST_SCHEMA, read: 'related', tool: 'airk_related_code', arguments: { target: 'a.ts', purpose: 'both' } }]) {
         assert.equal(recordedAgentFactRequest(tampered), undefined, JSON.stringify(tampered));
     }
-    // Copies and exports state the cuts before the complete request and reply that follow.
-    const turn = { id: 't1', at: 1, input: 'Covering tests · src/App/Widget.cs', format: 'structured' as const, request, envelope: testsReply() as Record<string, unknown> };
-    const text = markdown(turn);
-    assert.match(text, /### Covering tests for src\/App\/Widget\.cs · Widget/); assert.match(text, /Cut: 3 further test files also link/); assert.match(text, /Cut: The examination of test files stopped/);
-    assert.match(text, /Note: One linked test project has no catalog command\./); assert.match(text, /Complete original request/); assert.match(text, /"examination_truncated": true/);
+
 });
 
 // ---- Transport: the real session client, evidence client and mapper, with only the airk child faked.
@@ -236,143 +224,4 @@ test('a typed native refusal returns its view with the complete refusal; an unre
     const down = new EvidenceClient(spec, '1.8.209', { transport: () => ({ closed: false, close() {}, request: async () => { throw new Error('socket closed'); } } as never) });
     try { await assert.rejects(runAgentFact(down, agentFactRequest({ read: 'map' })), error => error instanceof EvidenceFailure && error.error.code === 'SERVICE_UNAVAILABLE'); }
     finally { down.dispose(); }
-});
-
-// ---- The renderer: index text is only ever text, and every disclosure is on the page.
-const rendererFile = path.resolve(__dirname, '../../src/explorerWebview/agentFactsView.tsx');
-function renderToTree(view: AgentFactView): { text: string; props: unknown[] } {
-    const code = buildSync({ entryPoints: [rendererFile], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', jsxImportSource: 'preact',
-        external: ['preact', 'preact/jsx-runtime'] }).outputFiles[0].text;
-    const module = { exports: {} as { AgentFacts(props: { view: AgentFactView }): unknown } };
-    vm.runInNewContext(code, { module, exports: module.exports, require: createRequire(rendererFile) });
-    const strings: string[] = [], props: unknown[] = [];
-    const walk = (node: unknown): void => {
-        if (node === null || node === undefined || typeof node === 'boolean') { return; }
-        if (typeof node === 'string' || typeof node === 'number') { strings.push(String(node)); return; }
-        if (Array.isArray(node)) { node.forEach(walk); return; }
-        const vnode = node as { type: string; props: Record<string, unknown> };
-        props.push({ type: vnode.type, props: Object.keys(vnode.props).filter(key => key !== 'children') });
-        walk(vnode.props.children);
-    };
-    walk(module.exports.AgentFacts({ view }));
-    return { text: strings.join('\n'), props };
-}
-test('the shared renderer shows cuts, refusals and rows as text and never builds markup from index text', () => {
-    const view = agentFactView(agentFactRequest({ read: 'map', focus: 'testing' }), mapReply());
-    const map = renderToTree(view);
-    assert.ok(map.text.includes('<script>alert(1)</script> [link](javascript:alert(2))'), 'index text is a plain text node');
-    assert.ok(map.text.includes('Cut to fit the map budget: components beyond the twelfth'));
-    assert.ok(map.text.includes('Complete native response'));
-    const allProps = JSON.stringify(map.props) + JSON.stringify(renderToTree(agentFactView(agentFactRequest({ read: 'tests', path: 'src/App/Widget.cs' }), testsReply())).props);
-    assert.ok(!allProps.includes('dangerouslySetInnerHTML') && !allProps.includes('"href"') && !allProps.includes('"src"'), 'no raw HTML, link or image is created');
-    const tests = renderToTree(agentFactView(agentFactRequest({ read: 'tests', path: 'src/App/Widget.cs' }), testsReply()));
-    for (const expected of ['3 further test files also link to this target and are not listed.', 'tests Widget_renders, Widget_clears', 'trust verified', 'precondition: Needs the .NET SDK 9']) {
-        assert.ok(tests.text.includes(expected), expected);
-    }
-    const refused = renderToTree(agentFactView(agentFactRequest({ read: 'tests', path: 'a.ts' }), { error: { code: 'scope_refused', message: 'Outside the scope.' } }));
-    assert.ok(refused.text.includes('scope_refused') && refused.text.includes(': Outside the scope.'));
-    const empty = renderToTree(sessionsView(sessionsOutcome({ result: { schema: 1, sessions: [], cleared: 0 } }) as never));
-    assert.ok(empty.text.includes('AIRK is tracking no client session.'));
-});
-
-// ---- The webview and Workbench message contracts for the new reads.
-test('the Explorer and Workbench accept exactly the new read messages', () => {
-    const ok = (fields: Record<string, unknown>) => parseWebviewMessage({ v: 1, requestId: 'r1', ...fields });
-    assert.ok(ok({ type: 'agent.tests' })); assert.ok(ok({ type: 'agent.tests', ref: 'h1', symbol: 'Widget' }));
-    assert.ok(ok({ type: 'agent.related', change: 'Make Widget refresh', purpose: 'trace', detail: true })); assert.ok(ok({ type: 'agent.related', ref: 'h1' }));
-    assert.ok(ok({ type: 'agent.map', focus: 'components' })); assert.ok(ok({ type: 'work.sessions' }));
-    for (const bad of [{ type: 'agent.map' }, { type: 'agent.map', focus: 'all' }, { type: 'agent.tests', path: 'a.ts' }, { type: 'agent.tests', symbol: '' }, { type: 'agent.related', purpose: 'other' },
-        { type: 'agent.related', change: 'x'.repeat(1025) }, { type: 'work.sessions', clear: true }, { type: 'agent.tests', ref: 'bad ref!' }]) {
-        assert.equal(ok(bad), undefined, JSON.stringify(bad));
-    }
-    const wb = (fields: Record<string, unknown>) => parseWorkbenchMessage({ type: 'agentFact', ...fields });
-    assert.ok(wb({ read: 'tests', path: 'src/a.ts', symbol: 'Widget' })); assert.ok(wb({ read: 'related', change: 'x', purpose: 'change', detail: false }));
-    assert.ok(wb({ read: 'map', focus: 'full' })); assert.ok(wb({ read: 'sessions' }));
-    for (const bad of [{ read: 'find' }, { read: 'map', focus: 'x' }, { read: 'tests', path: 5 }, { read: 'tests', clear: true }, { read: 'related', purpose: 'x' }, {}]) { assert.equal(wb(bad), undefined, JSON.stringify(bad)); }
-});
-
-// ---- Explorer controller: the active file, an outline row and the map reach the session with the right arguments.
-const disposable = { dispose() {} };
-const vscodeStub = { commands: { executeCommand: async () => undefined }, env: { clipboard: { writeText: async () => undefined } }, workspace: { textDocuments: [] as unknown[] },
-    Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }) }, ViewColumn: { Active: 1 }, EventEmitter: class { event = () => disposable; fire() {} dispose() {} },
-    window: { tabGroups: { all: [] as unknown[] }, showWarningMessage: async () => undefined } };
-const originalLoad = (Module as unknown as { _load: (...args: unknown[]) => unknown })._load;
-(Module as unknown as { _load: unknown })._load = function (this: unknown, name: string, ...rest: unknown[]) { return name === 'vscode' ? vscodeStub : originalLoad.call(this, name, ...rest); };
-const { ExplorerController } = require('../explorerController') as typeof import('../explorerController');
-const { SuggestionStore } = require('../explorerSuggestions') as typeof import('../explorerSuggestions');
-
-// The console state the shell tests give the controller: only what its first snapshot reads.
-const consoleState = { trusted: true, connected: true, busy: false, health: { state: 'live', checkedAt: 1, value: { observation: { policy: { accepting: true } } } },
-    version: '1.8.209-test', authority: 'Local execution host', responseMode: 'terse', selected: new Set([project]), pending: [], events: [], historyOmitted: false,
-    resources: { state: 'unavailable', checkedAt: 1 }, model: { state: 'unavailable', checkedAt: 1 }, sources: { state: 'unavailable', checkedAt: 1 },
-    bootstrap: { state: 'live', checkedAt: 1, value: {} }, currentProjects: new Set([project]),
-    page: { revision: 1, cached: true, observed_unix_ms: 7, after: null, projects: [{ project: { registration: { binding: project, root: '/src/demo', collection: 'demo' } } }] } };
-function controller(replies: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-    const calls: Array<{ tool: string; args: unknown; options: unknown }> = [];
-    const host = {
-        extensionUri: { path: '/ext' }, version: '1.8.209-test', trusted: () => true, workspaceTrusted: () => true,
-        specs: () => [{ command: '/launcher', root: '/src/demo', dataDir: '/data', collection: 'demo', name: 'demo', service: { installDir: '/install', project } }],
-        activeProject: () => project, onDidChangeSpecs: () => disposable, log: () => undefined, setStatusBar: () => undefined,
-        workspaceState: { get: <T>(_key: string, fallback?: T) => fallback as T, update: async () => undefined },
-        suggestions: new SuggestionStore({ binding: () => 'ab12ab12ab12ab12', revisions: () => ({}), publication: () => undefined, ttlMs: () => 3600_000 }),
-        control: { controller: { state: consoleState },
-            run: async () => undefined, retain: () => disposable, onDidChangeState: () => disposable },
-        ...extra,
-    };
-    class TestController extends ExplorerController {
-        protected override session(): never {
-            return { call: async (tool: string, args: unknown, options: unknown) => { calls.push({ tool, args: structuredClone(args), options }); return { payload: replies[tool] }; }, dispose() {} } as never;
-        }
-    }
-    const explorer = new TestController(host as never) as unknown as { dispatch(message: unknown): Promise<AgentFactView>; refs: { add(ref: unknown): string }; sourceFiles: Map<string, string>; dispose(): void };
-    explorer.sourceFiles.set(project, 'src/App/Widget.cs');
-    return { explorer, calls };
-}
-const message = (type: string, fields: Record<string, unknown> = {}) => ({ v: 1, requestId: 'r1', type, ...fields });
-
-test('Explorer reads use the active file, an outline row and the index, with the transport deadline and supersession', async () => {
-    const { explorer, calls } = controller({ airk_covering_tests: testsReply(), airk_related_code: relatedReply(), airk_session_map: mapReply() });
-    try {
-        const tests = await explorer.dispatch(message('agent.tests', { symbol: 'Widget' }));
-        assert.equal(tests.headline, 'Covering tests for src/App/Widget.cs · Widget'); assert.equal(tests.cuts.length, 2);
-        const row = explorer.refs.add({ project, path: 'src/App/Widget.cs', startLine: 12, endLine: 30, contentHash: hash, publication: 'airk-r1:p' });
-        await explorer.dispatch(message('agent.related', { ref: row }));
-        await explorer.dispatch(message('agent.related', { symbol: 'Widget.Render', purpose: 'trace' }));
-        await explorer.dispatch(message('agent.related', { change: 'Make Widget refresh on resume', detail: true }));
-        await explorer.dispatch(message('agent.tests', { ref: row, symbol: 'Render' }));
-        await explorer.dispatch(message('agent.map', { focus: 'full' }));
-        assert.deepEqual(calls.map(call => [call.tool, call.args]), [
-            ['airk_covering_tests', { path: 'src/App/Widget.cs', symbol: 'Widget' }],
-            ['airk_related_code', { target: 'src/App/Widget.cs:12' }],
-            ['airk_related_code', { target: 'Widget.Render', purpose: 'trace' }],
-            ['airk_related_code', { change: 'Make Widget refresh on resume', detail: true }],
-            ['airk_covering_tests', { path: 'src/App/Widget.cs', symbol: 'Render' }],
-            ['airk_session_map', { focus: 'full' }],
-        ]);
-        assert.deepEqual(calls[0].options, { timeout: 125000, supersede: 'agent:tests' }); assert.deepEqual(calls[1].options, { timeout: 125000, supersede: 'agent:related' });
-        assert.deepEqual(calls[5].options, { timeout: 125000, supersede: 'agent:map' });
-    } finally { explorer.dispose(); }
-});
-
-test('Explorer refuses a read with no file, a conflicting target or an unknown reference before any native call', async () => {
-    const { explorer, calls } = controller({});
-    try {
-        explorer.sourceFiles.delete(project);
-        await assert.rejects(explorer.dispatch(message('agent.tests')), (error: unknown) => error instanceof EvidenceFailure && error.error.code === 'INVALID_MESSAGE' && /Choose an indexed source file/.test(error.error.message));
-        await assert.rejects(explorer.dispatch(message('agent.related')), (error: unknown) => error instanceof EvidenceFailure && /Choose an indexed source file, name a symbol, or describe a change/.test(error.error.message));
-        await assert.rejects(explorer.dispatch(message('agent.tests', { ref: 'h999' })), (error: unknown) => error instanceof EvidenceFailure && error.error.code === 'UNKNOWN_REFERENCE');
-        assert.deepEqual(calls, []);
-    } finally { explorer.dispose(); }
-});
-
-test('Explorer tracked sessions come from airkctl agents sessions and are read only', async () => {
-    const outcomes: unknown[] = [];
-    const { explorer } = controller({}, { agentSessions: async () => { outcomes.push('read'); return sessionsOutcome(); } });
-    try {
-        const view = await explorer.dispatch(message('work.sessions'));
-        assert.equal(view.headline, '2 tracked sessions'); assert.deepEqual(outcomes, ['read']); assert.deepEqual(view.requested, ['agents', 'sessions', '--output', 'json'], 'no --clear is ever sent');
-    } finally { explorer.dispose(); }
-    const absent = controller({});
-    try { await assert.rejects(absent.explorer.dispatch(message('work.sessions')), (error: unknown) => error instanceof EvidenceFailure && error.error.code === 'CAPABILITY_DISABLED'); }
-    finally { absent.explorer.dispose(); }
 });

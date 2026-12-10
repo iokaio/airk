@@ -2,9 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {materializeNativeMetadata,NativeMetadataProjectionCache,nativeHeaderTemplateDigest,NATIVE_HEADER_REFERENCE} from '../nativeMetadata';
-import {object,Value} from '../workbenchContracts';
-import {CurrentTurnProjections,evidenceCards,renderExport} from '../workbenchRender';
-import {newSession} from '../workbenchSessions';
+import {object,Value,evidenceRows} from '../evidenceRows';
 const idx=(i:number)=>'idx_'+i.toString(16).padStart(32,'0');
 const pub=(n:number)=>({collection:'fixture',incarnation:'12'.repeat(16),generation:n,revision:'ab'.repeat(32),token:`airk-r1:${'12'.repeat(16)}:${n}:${'ab'.repeat(32)}`});
 function fixture(count=2):Value {
@@ -26,7 +24,7 @@ test('native header slots and exact index publication refs restore all32 distinc
   assert.deepEqual(body.publication,pub(i+1));assert.deepEqual(body.execution,{incomplete:i%2===0});assert.deepEqual(body.hits,member(raw,i).hits);
   assert.deepEqual(object((logical.ranking as Value[])[i].origin).publication,pub(i+1));
  }
- assert.equal(evidenceCards(logical).length,32);
+ assert.equal(evidenceRows(logical).length,32);
 });
 test('header validation refuses malformed definitions, typed slots, identities and cross-index publication references',()=>{
  const mutations:Array<(v:Value)=>void>=[
@@ -53,17 +51,11 @@ test('publication-only frames and legacy inline frames share the exact logical c
  const logical=materializeNativeMetadata(raw);assert.deepEqual(member(logical,1).publication,pub(2));
  const inline={schema:'airk.combined-read/1',members:[{index_id:idx(0),result:{publication:pub(1)}}]};assert.equal(materializeNativeMetadata(inline),inline);
 });
-test('Workbench display/cache/export adapter uses derived headers but retains raw templates, typed slots and receipt only in full original response',()=>{
+test('native projection cache materializes headers without modifying original metadata or receipt',()=>{
  const raw=fixture(),envelope={status:'complete',delivery_observation:{digest:'outer-raw'},steps:[{id:'__proto__',tool:'search',status:'complete',result:raw}]};
- const cache=new NativeMetadataProjectionCache(),session=newSession('ab'.repeat(32));session.turns=[{id:'turn',at:1,input:'query',format:'structured',envelope}];
+ const cache=new NativeMetadataProjectionCache();
  const view=cache.view(envelope);assert.ok(view.payload);assert.equal(view.payload.delivery_observation,undefined);
- const display=new CurrentTurnProjections().project(session.turns,()=>view.payload);assert.equal(display.cards.turn.length,2);assert.equal(display.cards.turn[1].publication,pub(2).token);
- const full=JSON.parse(renderExport(session,'json',undefined,undefined,()=>view.payload));assert.deepEqual(full.turns[0].envelope,envelope);
- const selected=JSON.parse(renderExport(session,'json','turn',['record-0'],()=>view.payload)).turns[0].envelope;
- assert.equal(selected.delivery_observation,undefined);assert.deepEqual(selected.evidence[0].origin.publication,pub(1));
- assert.deepEqual(selected.original_native_metadata[0].shared_values,raw.shared_values);
- assert.deepEqual(selected.original_native_metadata[0].members[0][NATIVE_HEADER_REFERENCE],member(raw)[NATIVE_HEADER_REFERENCE]);
- assert.ok(renderExport(session,'markdown',undefined,undefined,()=>view.payload).includes('outer-raw'));
+ assert.deepEqual(envelope.steps[0].result, raw);
  assert.equal(cache.view(envelope),view);cache.clear();assert.notEqual(cache.view(envelope),view);
 });
 

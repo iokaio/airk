@@ -5,13 +5,13 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import type { WebviewMessageOf } from '../explorerContracts';
+import type { SearchInput } from '../explorerSearch';
 import { EvidenceFailure } from '../explorerEvidence';
 import { appliedMode, locationLabel, bindOpenScoring, orderSearchHits, passageView, RefRegistry, relativePrefix, scoredSearch, scoringMessage, searchArgs, searchView } from '../explorerSearch';
 import { displayPath, inside, liveCheck, sourceFile } from '../explorerSource';
 
 const project = 'ab'.repeat(32), hash = 'ba'.repeat(32);
-const message = (fields: Partial<WebviewMessageOf<'search.run'>> = {}): WebviewMessageOf<'search.run'> =>
+const message = (fields: Partial<SearchInput> = {}): SearchInput =>
     ({ v: 1, type: 'search.run', requestId: 'r', query: 'refreshSession', mode: 'policy', limit: 2, maxBytes: 16384, fullChunks: false, ...fields });
 const failure = (code: string) => (error: unknown) => error instanceof EvidenceFailure && error.error.code === code;
 // Shape captured from a real 1.4.4 airk_search reply (vectors disabled, two hits).

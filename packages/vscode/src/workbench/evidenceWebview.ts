@@ -5,8 +5,8 @@ export const evidenceControls = '<details id="evidenceDesk"><summary>Evidence</s
     + '<button id="openImpact" type="button">Impact and agent facts</button>'
     + '<label for="evidenceIndex">Originating index</label><select id="evidenceIndex"></select>'
     + '<form id="evidenceRead"><label for="evidenceTool">Read operation</label><select id="evidenceTool"></select>'
-    + '<label for="evidenceArgs">Native arguments</label><textarea id="evidenceArgs" rows="8"></textarea>'
-    + '<button type="submit">Read workspace evidence</button></form>'
+    + '<label for="evidenceArgs">Native arguments</label><textarea id="evidenceArgs" maxlength="32768" rows="8"></textarea>'
+    + '<button type="submit">Read workspace evidence</button><button type="button" id="resetEvidence">Reset arguments</button></form>'
     + '<form id="evidenceBatch"><label for="evidenceCitations">Report text or reviewed citation JSON</label>'
     + '<textarea id="evidenceCitations" maxlength="65536" rows="4"></textarea><button type="submit">Check citations</button></form>'
     + '<p id="evidenceStatus" role="status"></p><div id="evidenceResult"></div>'
@@ -26,9 +26,14 @@ for (const [value, [label]] of Object.entries(evidenceReads)) {
     option.textContent = label;
     evidenceTool.append(option);
 }
-const resetEvidenceArgs = () => { evidenceArgs.value = JSON.stringify(evidenceReads[evidenceTool.value][1], null, 2); };
-evidenceTool.addEventListener('change', resetEvidenceArgs);
-resetEvidenceArgs();
+const evidenceDrafts = new Map();
+const loadEvidenceArgs = () => {
+    evidenceArgs.value = evidenceDrafts.get(evidenceTool.value) ?? JSON.stringify(evidenceReads[evidenceTool.value][1], null, 2);
+};
+evidenceArgs.addEventListener('input', () => evidenceDrafts.set(evidenceTool.value, evidenceArgs.value));
+evidenceTool.addEventListener('change', loadEvidenceArgs);
+$('resetEvidence').addEventListener('click', () => { evidenceDrafts.delete(evidenceTool.value); loadEvidenceArgs(); });
+loadEvidenceArgs();
 $('evidenceRead').addEventListener('submit', event => {
     event.preventDefault();
     try {

@@ -19,14 +19,12 @@ Module._load = function (name, ...args) {
     if (name === 'vscode') return vscode;
     return original.call(this, name, ...args);
 };
-let workbenchHtml, compactHtml, managementHtml, workbenchHelpHtml, renderSidebar, initialState, ManagementController;
+let workbenchHtml, managementHtml, workbenchHelpHtml, initialState, ManagementController;
 try {
     ({ workbenchHtml } = require('./out/workbench/webview.js'));
-    ({ workbenchHtml: compactHtml } = require('./out/workbenchView.js'));
     ({ managementHtml } = require('./out/management/webview.js'));
     ({ ManagementController } = require('./out/management/panel.js'));
     ({ workbenchHelpHtml } = require('./out/management/helpPanel.js'));
-    ({ renderSidebar } = require('./out/explorerSidebar.js'));
     ({ initialState } = require('./out/workbench/model.js'));
 } finally { Module._load = original; }
 
@@ -34,13 +32,9 @@ const { AirkctlSession, FrameReader } = require('./out/airkctl/session.js');
 const nonce = 'appearance-fixture';
 const asset = name => readFileSync(new URL('../../out/' + name, import.meta.url), 'utf8');
 const withScript = (html, name) => html.replace(' src="' + name + '"></script>', () => '>' + asset(name) + '</script>');
-const compact = () => withScript(compactHtml({ asWebviewUri: value => value, cspSource: 'vscode-resource:' }, {}, nonce)
-    .replace('<link rel="stylesheet" href="workbenchWebview.css">', () => '<style nonce="' + nonce + '">' + asset('workbenchWebview.css') + '</style>'), 'workbenchWebview.js');
 const management = () => managementHtml(nonce);
 const rows = [
     ['Workbench editor', () => workbenchHtml(nonce)],
-    ['Compact Workbench', compact],
-    ['Activity-bar dashboard', () => renderSidebar(undefined, 0, nonce, true)],
     ['Management view and editor', management],
     ['Workbench Help', () => withScript(workbenchHelpHtml(nonce, 'workbenchHelpWebview.js'), 'workbenchHelpWebview.js')],
 ];

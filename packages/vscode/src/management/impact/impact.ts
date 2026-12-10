@@ -7,7 +7,7 @@ import type { Airkctl } from '../../airkctl';
 import type { AirkctlExplorerHost } from '../../airkctl/features/explorerHost';
 import { AirkctlToolSession, ToolCallError } from '../../airkctl/tools';
 import { agentFactRequest, MAP_FOCI, RELATED_PURPOSES, SESSIONS_ARGV } from '../../agentFacts';
-import { changedPaths } from '../../explorerReview';
+import { changedPaths } from '../../reviewGitChanges';
 import { caseFold, displayPath } from '../../explorerSource';
 import { chooseWorkbenchExport } from '../../workbench/export';
 import type { WorkbenchExportPage } from '../../generated/i3';
@@ -228,15 +228,14 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
             if (readScope && operation && result.isError === false && result.structuredContent !== undefined) {
                 choices.push('Add current result to outgoing context');
             }
-            if (operation === 'review_changes') choices.push('Copy or save review export');
-            if (choices.length === 1) return;
+            choices.push('Copy or save retained results');
             const choice = await vscode.window.showQuickPick(choices, { title: 'AIRK Evidence desk' });
             if (!current()) return;
             if (choice === 'Add current result to outgoing context' && readScope && operation) {
                 await attach({ operation, read_scope_id: readScope },
                     JSON.stringify({ arguments: record(page.request).arguments, result: result.structuredContent }, null, 2), action.label);
             }
-            if (choice === 'Copy or save review export') await chooseWorkbenchExport(airkctl, 'evidence', pages, current);
+            if (choice === 'Copy or save retained results') await chooseWorkbenchExport(airkctl, 'evidence', pages, current);
         } catch (error) {
             void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
         } finally {

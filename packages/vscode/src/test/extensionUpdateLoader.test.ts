@@ -46,9 +46,9 @@ async function diskFixture() {
         'package.json': JSON.stringify({ name: 'airk', publisher: 'iokaio', version: '1.8.12' }),
         'out/airkctl/index.js': 'exports.facade=true;',
         'out/serviceExtension.js': 'exports.activate=async()=>({getServerDefinitions:async()=>[],whenReady:async()=>{}});',
-        'out/explorerController.js': 'exports.controller=true;',
-        'out/explorerWebview.js': '// fictional Explorer bundle',
-        'out/explorerWebview.css': '.fictional { color: inherit; }',
+        'out/management/panel.js': 'exports.controller=true;',
+        'out/workbenchHelpWebview.js': '// fictional Help bundle',
+        'out/workbench/webview.js': "exports.render = () => 'Workbench';",
         'node_modules/jsonc-parser/lib/umd/impl/string-intern.js': 'exports.intern=value=>value;',
     };
     const write = async () => {
@@ -64,11 +64,11 @@ test('update inventory captures exact source bytes and refuses an incomplete rep
     try {
         const captured = await readUpdatePayload(f.root);
         assert.equal(captured.version, '1.8.12');
-        assert.equal(captured.files.get('out/explorerWebview.js')!.toString(), f.files['out/explorerWebview.js']);
-        await fs.writeFile(path.join(f.root, 'out/explorerWebview.js'), '// unrelated replacement');
+        assert.equal(captured.files.get('out/workbenchHelpWebview.js')!.toString(), f.files['out/workbenchHelpWebview.js']);
+        await fs.writeFile(path.join(f.root, 'out/workbenchHelpWebview.js'), '// unrelated replacement');
         await assert.rejects(readUpdatePayload(f.root), /incomplete or changed/);
-        assert.equal(captured.files.get('out/explorerWebview.js')!.toString(), f.files['out/explorerWebview.js'], 'captured host graph cannot become mixed with later installation bytes');
-        await f.write(); await fs.unlink(path.join(f.root, 'out/explorerController.js'));
+        assert.equal(captured.files.get('out/workbenchHelpWebview.js')!.toString(), f.files['out/workbenchHelpWebview.js'], 'captured host graph cannot become mixed with later installation bytes');
+        await f.write(); await fs.unlink(path.join(f.root, 'out/management/panel.js'));
         await assert.rejects(readUpdatePayload(f.root), /ENOENT/);
     } finally { await f.close(); }
 });
@@ -236,9 +236,9 @@ test('reviewed manifest snapshot remains digest sealed and bounded even when ins
 test('update inventory rejects unlisted required files, unsafe paths and version disagreement', async () => {
     const f = await diskFixture();
     try {
-        delete f.files['out/explorerController.js']; await f.write();
-        await assert.rejects(readUpdatePayload(f.root), /missing out\/explorerController/);
-        f.files['out/explorerController.js'] = 'exports.controller=true;';
+        delete f.files['out/management/panel.js']; await f.write();
+        await assert.rejects(readUpdatePayload(f.root), /missing out\/management\/panel/);
+        f.files['out/management/panel.js'] = 'exports.controller=true;';
         f.files['out/../outside.js'] = 'exports.outside=true;'; await f.write();
         await assert.rejects(readUpdatePayload(f.root), /Invalid AIRK update inventory entry/);
         delete f.files['out/../outside.js']; f.files['native/manifest.json'] = JSON.stringify({ version: '1.8.12' }); await f.write();
@@ -309,7 +309,7 @@ function sessionFixture(options: { open?: boolean; settle?: () => Promise<void>;
             if (next.installationGeneration !== undefined && next.installationGeneration === options.failGeneration) { throw new Error('fictional installation generation failure'); }
             if (next.identity === options.activationGate?.identity) { options.activationGate.entered?.(); await options.activationGate.promise; }
             return { getServerDefinitions: async () => [next.identity] as any, whenReady: async () => {},
-                explorerHandoff: () => ({ open: options.open ?? true, route: 'indexing/library' }),
+                workbenchOpen: () => options.open ?? true,
                 prepareForUpdate: async () => {
                     if (next.identity !== options.prepareGate?.identity) { return; }
                     lifecycle.push(`prepare:${next.identity}`); options.prepareGate.entered();
@@ -348,7 +348,7 @@ test('installation generation must remain unchanged through candidate settlement
     } finally { await f.loader.stop(); }
 });
 
-test('automatic handoff disposes only the AIRK context, preserves its route and forwards the original API', async () => {
+test('automatic handoff disposes only the AIRK context, reopens its Workbench and forwards the original API', async () => {
     const f = sessionFixture(), api = await f.loader.start();
     try {
         assert.deepEqual(await api.getServerDefinitions(), ['first']);
@@ -356,7 +356,7 @@ test('automatic handoff disposes only the AIRK context, preserves its route and 
         await f.loader.refresh();
         assert.deepEqual(f.lifecycle, ['activate:first', 'deactivate:first', 'dispose:first', 'activate:second']);
         assert.deepEqual(await api.getServerDefinitions(), ['second']);
-        assert.deepEqual(calls, [{ command: 'airk.explorer.open', args: ['indexing/library'] }]);
+        assert.deepEqual(calls, [{ command: 'airk.workbench2.open', args: [] }]);
         assert.equal(calls.some(call => /reloadWindow|restartExtensionHost/.test(call.command)), false);
         assert.equal(f.host.subscriptions.length, 1, 'the original host owns only the stable loader');
         await f.loader.refresh();
@@ -389,7 +389,7 @@ test('throwing AIRK deactivation still disposes subscriptions before activating 
     } finally { await f.loader.stop(); }
 });
 
-test('a closed Explorer stays closed after a same-version update', async () => {
+test('a closed Workbench stays closed after a same-version update', async () => {
     const f = sessionFixture({ open: false }); await f.loader.start();
     try {
         f.next(payload(f.original.root, 'rebuilt')); await f.loader.refresh();
@@ -408,7 +408,7 @@ test('managed activation preserves frozen VS Code context invariants and uses ow
     } finally { f.loader.dispose(); await flush(); }
 });
 
-test('failure to reopen Explorer does not roll back or leak an activated successor context', async () => {
+test('failure to reopen Workbench does not roll back or leak an activated successor context', async () => {
     const f = sessionFixture(), api = await f.loader.start(), execute = vscode.commands.executeCommand;
     vscode.commands.executeCommand = async (command, ...args) => { calls.push({ command, args }); throw new Error('fictional tab reopen failure'); };
     try {
@@ -455,7 +455,7 @@ test('disposal during settling cannot create a replacement context', async () =>
     assert.deepEqual(f.lifecycle, ['activate:first', 'deactivate:first', 'dispose:first']); assert.deepEqual(calls, []);
 });
 
-test('disposal while successor activation waits closes its completed context without reopening Explorer', { timeout: 10000 }, async () => {
+test('disposal while successor activation waits closes its completed context without reopening Workbench', { timeout: 10000 }, async () => {
     let release!: () => void, entered!: () => void;
     const promise = new Promise<void>(resolve => { release = resolve; });
     const activationEntered = new Promise<void>(resolve => { entered = resolve; });

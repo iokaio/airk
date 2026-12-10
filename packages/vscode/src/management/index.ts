@@ -2,7 +2,7 @@
 import * as vscode from 'vscode';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
-import { MANAGEMENT_VIEW_ID, type ManagementScreen } from './contracts';
+import { type ManagementScreen } from './contracts';
 import { ManagementController } from './panel';
 import { registerImpactManagement, type ScreenEvidenceSink } from './impact/impact';
 import { WorkbenchHelpPanel } from './helpPanel';
@@ -28,7 +28,6 @@ export function registerManagementVscode(context: vscode.ExtensionContext, host:
         help,
         controller,
         registerImpactManagement(host, airkctl, addScreenEvidence),
-        vscode.window.registerWebviewViewProvider(MANAGEMENT_VIEW_ID, controller, { webviewOptions: { retainContextWhenHidden: true } }),
         vscode.commands.registerCommand('airk.management2.readScoringStatus', () => controller.readScoringStatus()),
         ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => screen === 'help' ? help.open() : controller.open(screen))),
     );

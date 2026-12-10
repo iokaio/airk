@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// build-explorer bundles the implementation in workbenchWebview/searchProjection.ts.
+// build-explorer bundles the implementation in editorWebview/searchProjection.ts.
 import type { WorkbenchOwnerEvent, WorkbenchTurnSnapshot } from '../generated/i2';
 import type { ActivityProjection } from './contracts';
 export function nativeCodeLocation(body: Record<string, unknown>, position: number, pointer: string, lines: {start:number; end:number}):

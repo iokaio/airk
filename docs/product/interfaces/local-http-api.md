@@ -101,7 +101,7 @@ service control directory. List the supported tools before selecting a read:
 Read tools need a scope on every call: `--index`/`-Index` (sent as
 `index_ids`) and `--set`/`-Set` (sent as `index_set_ids`) take ids or names and
 repeat; `--workspace`/`-Workspace <absolute-folder>` reads the default scope
-applied for that folder in the AIRK Explorer. A read with none is a
+applied for that folder in AIRK Management. A read with none is a
 `scope_required` tool error. The catalog call takes no scope. `airk tools
 call <tool> --index <id>` (or `--set`, `--workspace`) takes the same open read
 path, so its result equals the example's.

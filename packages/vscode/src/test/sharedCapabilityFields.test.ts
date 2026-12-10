@@ -2,9 +2,8 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import {sharedCapabilityDigest,SharedCapabilityDisplayCache,verifySharedCapabilityFields} from '../sharedCapabilityFields';
-import {materializeCapabilityMember,SHARED_CAPABILITY_REFERENCE} from '../workbenchRender';
-import {newSession} from '../workbenchSessions';
-import {object,Value} from '../workbenchContracts';
+import {materializeCapabilityMember,SHARED_CAPABILITY_REFERENCE} from '../nativeMetadataCodec';
+import {object,Value} from '../evidenceRows';
 
 function fixture(){
     const fields={adapters:[{id:'original'}],workbench:{operations:{'10':{type:'object'},'2':{type:'object'}}}},id=sharedCapabilityDigest(fields);
@@ -67,14 +66,14 @@ test('shared top-field names obey the same nonempty ASCII byte limit as the nati
     }
 });
 test('host bounds expanded member data and caches only verified common tables or explicit unavailable observations',()=>{
-    const f=fixture(),cache=new SharedCapabilityDisplayCache(),session=newSession('11'.repeat(32));
+    const f=fixture(),cache=new SharedCapabilityDisplayCache();
     const turn={id:'capabilities',at:1,input:'/capabilities',format:'structured' as const,envelope:{steps:[{id:'capabilities',result:f.result}]}};
-    session.turns.push(turn);
-    const first=cache.project(session.turns);assert.equal(first[turn.id].capabilities.state,'verified');
-    assert.equal(cache.project(session.turns)[turn.id],first[turn.id]);
+    const turns = [turn];
+    const first=cache.project(turns);assert.equal(first[turn.id].capabilities.state,'verified');
+    assert.equal(cache.project(turns)[turn.id],first[turn.id]);
     assert.ok(!JSON.stringify(first).includes('request_admission'),'per-member expanded bodies are never duplicated into the cache');
     const broken=structuredClone(turn.envelope);object(object((broken.steps[0].result.members[0]).result).structuredContent)[SHARED_CAPABILITY_REFERENCE]='ff'.repeat(32);turn.envelope=broken;
-    assert.equal(cache.project(session.turns)[turn.id].capabilities.state,'unavailable');
+    assert.equal(cache.project(turns)[turn.id].capabilities.state,'unavailable');
     const fields={description:'x'.repeat(64000)},id=sharedCapabilityDigest(fields),large={schema:'airk.combined-read/1',shared_values:{schema:'airk.shared-capability-fields/1',values:{[id]:fields}},members:[{index_id:'idx_'+'12'.repeat(16),result:{[SHARED_CAPABILITY_REFERENCE]:id,runtime:'y'.repeat(4096)}}]};
     assert.throws(()=>verifySharedCapabilityFields(large),/byte budget/);
     cache.clear();

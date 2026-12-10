@@ -15,26 +15,10 @@
     "isolatedModules": true,
     "skipLibCheck": false,
     "noEmit": true,
-    "types": [],
-    "paths": {
-      "airk-explorer-help": [
-        "./src/explorerWebview/helpCatalog.d.ts"
-      ]
-    }
+    "types": []
   },
   "include": [
-    "src/explorerWebview/**/*.ts",
-    "src/explorerWebview/**/*.tsx",
-    "src/explorerContracts.ts",
-    "src/explorerRoutes.ts",
-    "src/explorerFeatures.ts",
-    "src/explorerErrors.ts",
-    "src/explorerStatus.ts",
-    "src/explorerStrategies.ts",
-    "src/explorerDrafts.ts",
-    "src/workbenchWebview/**/*.tsx",
-    "src/workbenchWebview/**/*.ts",
-    "src/workbenchContracts.ts",
-    "src/workbenchRender.ts"
+    "src/editorWebview/**/*.tsx",
+    "src/editorWebview/**/*.ts"
   ]
 }

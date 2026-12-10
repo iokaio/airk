@@ -5,8 +5,6 @@
 // session exchange is a recorded fake; expected frames and argv are written
 // out here, never derived from the code under test.
 import { strict as assert } from 'node:assert';
-import Module from 'node:module';
-import type { SearchDraft } from '../explorerDrafts';
 import { test } from 'node:test';
 import { describeArgv, libraryCommands, WindowScope, type ScopeSelectionChange, type ScopeSession, WINDOW_SCOPE_KEY, WINDOW_SCOPE_CLEARED_KEY } from '../airkctl/features/windowScope';
 import { WindowAgents } from '../airkctl/features/windowAgents';
@@ -102,16 +100,7 @@ test('U110 applying a scope stores it as the workspace default of the window fol
     assert.deepEqual(calls, [['scope', 'default', '--workspace', '/work/app', '--workspace', '/work/lib', '--set', prj(1)]]);
 });
 
-function realExplorerHost() {
-    const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
-    const original = loader._load;
-    loader._load = function (name, ...args) { return name === 'vscode' ? {} : original.call(this, name, ...args); };
-    try {
-        return (require('../airkctl/features/explorerHost') as typeof import('../airkctl/features/explorerHost')).AirkctlExplorerHost;
-    } finally { loader._load = original; }
-}
-
-test('draft and recommended Search Apply preserve the saved default while Search scope Apply and Clear write it', async () => {
+test('transient scope selections preserve the saved default while Search scope Apply and Clear write it', async () => {
     const s = session();
     const remembered = { namespace, index_ids: [], project_ids: [prj(1)], explicit: false, union: true };
     const store = memento({ [WINDOW_SCOPE_KEY]: remembered });
@@ -125,26 +114,18 @@ test('draft and recommended Search Apply preserve the saved default while Search
         return {};
     } } }, () => [workspace], () => {});
     const listening = agents.followExplicitScope(scope);
-    const presented: { query: string; indexes: string[] }[] = [];
-    const host = Object.create(realExplorerHost().prototype) as import('../airkctl/features/explorerHost').AirkctlExplorerHost;
-    Object.assign(host, { windowScope: scope });
-    host.bindWorkbench({ prefillWindowSearch: async search => {
-        presented.push({ query: search.query, indexes: scope.managementSelection()!.index_ids });
-    } });
-    const search = { query: 'draft evidence', mode: 'lexical', limit: 12, maxBytes: 8192, fullChunks: false,
-        project_ids: [prj(2)], index_ids: [idx(4)] } satisfies SearchDraft;
     try {
         await scope.restore();
-        await host.prefillCombinedSearch(search);
+        await scope.selectTransient([prj(2)], [idx(4)]);
         await agents.settled();
-        assert.deepEqual(presented, [{ query: 'draft evidence', indexes: [idx(4)] }]);
+        assert.deepEqual(scope.managementSelection()?.index_ids, [idx(4)]);
         assert.deepEqual(calls, []);
         assert.equal(stored, prj(1));
         assert.deepEqual(store.values.get(WINDOW_SCOPE_KEY), remembered);
 
-        await host.prefillRecommendedSearch({ ...search, query: '', index_ids: [idx(5)] });
+        await scope.selectTransient([prj(2)], [idx(5)]);
         await agents.settled();
-        assert.deepEqual(presented.at(-1), { query: '', indexes: [idx(5)] });
+        assert.deepEqual(scope.managementSelection()?.index_ids, [idx(5)]);
         assert.deepEqual(calls, []);
         assert.equal(stored, prj(1));
         assert.deepEqual(store.values.get(WINDOW_SCOPE_KEY), remembered);

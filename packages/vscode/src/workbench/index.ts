@@ -10,6 +10,7 @@ import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
+    isOpen(): boolean;
     open(query?: string): Promise<void>;
     openFeedback(): Promise<void>;
     addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void>;
@@ -144,8 +145,29 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),
         vscode.commands.registerCommand('airk.feedback', () => panel.openFeedback()));
     return Object.assign(disposable, {
+        isOpen: () => panel.isOpen(),
         open: (query?: string) => panel.open(query),
         openFeedback: () => panel.openFeedback(),
         addScreenEvidence: panel.addScreenEvidence.bind(panel),
     });
+}
+
+/** VS Code requires a view for an Activity Bar container. Its only action opens the editor. */
+export function registerWorkbenchLauncher(open: () => Promise<void>, output: vscode.OutputChannel): vscode.Disposable {
+    const launcher = vscode.window.createTreeView<vscode.TreeItem>('airk.workbenchLauncher', {
+        treeDataProvider: { getChildren: () => [], getTreeItem: item => item },
+    });
+    const launch = async () => {
+        if (!launcher.visible) return;
+        try {
+            await open();
+            if (launcher.visible) await vscode.commands.executeCommand('workbench.action.closeSidebar');
+        } catch (error) {
+            output.appendLine('AIRK Workbench could not open: ' + (error instanceof Error ? error.message : String(error)));
+            void vscode.window.showErrorMessage('AIRK Workbench could not open. Use Open Workbench to retry.');
+        }
+    };
+    const subscription = launcher.onDidChangeVisibility(event => { if (event.visible) void launch(); });
+    if (launcher.visible) void launch();
+    return vscode.Disposable.from(subscription, launcher);
 }

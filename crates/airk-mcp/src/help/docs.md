@@ -206,7 +206,7 @@ Opening a folder does not index it. Choose one way:
 - VS Code: Indexes > Index library > Create an index for this folder.
 - CLI: from the folder, or with --root FOLDER, run airk library setup --name NAME. It prints a draft for review. Add --apply to apply it at once, or later run airk library setup-apply --draft-file FILE. Extra folders: --additional ALIAS=PATH. Watching: --watch on|off (on by default).
 
-Setup also creates an index set named after the index, so agents and the Explorer can read it at once. If indexing has not started, queue it with airk index and follow it with airk progress (see index-progress).
+Setup also creates an index set named after the index, so agents and the Workbench can read it at once. If indexing has not started, queue it with airk index and follow it with airk progress (see index-progress).
 
 ## index-progress
 title: How do I see indexing progress and whether it finished?
@@ -276,7 +276,7 @@ words: rebuild, reindex, repair, full rebuild, index --full, corrupt index, star
 - airk index queues ordinary indexing. Run it after changing what is indexed or when watching is off.
 - airk index --full is not a shortcut: a full rebuild needs a reviewed maintenance preview and separate approval, and the command refuses an unreviewed one.
 - airk inspect queues an inspection of the index and its configuration.
-- Repair plans are guarded native previews (Admin Recovery page, or Explorer Service); review every preview page before running one.
+- Repair plans are guarded native previews (Admin Recovery page, or Service in Management); review every preview page before running one.
 
 Do not delete index folders by hand. Your sources are never changed by a repair or rebuild.
 
@@ -284,7 +284,7 @@ Do not delete index folders by hand. Your sources are never changed by a repair 
 title: How do I leave files or folders out of an index?
 words: exclude, exclusions, ignore, skip files, node_modules, permanent exclusion, source policy, do not index, leave out
 
-Permanent exclusions belong to one index. In the Explorer open Indexes > Index detail > Sources, select a source root, an exact file or a directory subtree, review the complete operation and apply it. A subtree also blocks future files under it. An exclusion wins over includes and ignore rules, and evidence already published for it is removed. Original files are untouched.
+Permanent exclusions belong to one index. In Management open Indexes and select the index and its sources, select a source root, an exact file or a directory subtree, review the complete operation and apply it. A subtree also blocks future files under it. An exclusion wins over includes and ignore rules, and evidence already published for it is removed. Original files are untouched.
 
 Query filters such as airk search --exclude-path-prefix apply to that query only. Another index covering the same folder has its own policy.
 
@@ -336,7 +336,7 @@ words: scope default, workspace default, set scope, change scope, search scope, 
 - airk scope default --workspace ABSOLUTE_FOLDER --index ID --set ID sets the default of each --workspace folder (all options repeat). With no --index and no --set it clears the default.
 - airk scope defaults prints every stored default.
 
-The Explorer stores a window's applied search scope as the default of every folder in that window. Defaults persist across restarts and closed windows, and a change applies to the agent's next call without reconnecting. Run airk tools call --workspace FOLDER to see how an agent's call would resolve.
+Applying a scope in Management stores that scope as the default of every folder in that window. Defaults persist across restarts and closed windows, and a change applies to the agent's next call without reconnecting. Run airk tools call --workspace FOLDER to see how an agent's call would resolve.
 
 ## scope-required
 title: Why is a read refused with scope_required or scope_refused?
@@ -355,7 +355,7 @@ words: connect agent, connect claude code, connect codex, connect vs code, copil
 Start the service and create an index first. Then run:
 airk agents connect --client claude|codex|vscode [--user] [--project-folder FOLDER] [--scope NAME]
 
-By default it writes the project's configuration file; --user writes the user-level file instead. --scope sets the index set or index the agent reads. The Explorer's Agents page has the same Connect button.
+By default it writes the project's configuration file; --user writes the user-level file instead. --scope sets the index set or index the agent reads. Agents in Management has the same Connect button.
 
 Reload the entry in the client itself: Claude Code may need its MCP reconnect action, Codex a restart and VS Code a server restart. A saved entry does not prove the client loaded it. Connecting for Claude Code also installs AIRK's hooks (see hooks-what). To confirm, ask the agent something that needs find_code.
 
@@ -375,7 +375,7 @@ Other servers, comments, disabled states and policies are kept. For Claude Code,
 title: How do I set up the agent connection by hand?
 words: manual setup, manual entry, copy entry, agents manual, edit config myself, set up manually, paste config
 
-Run airk agents manual --client claude|codex|vscode --project-folder FOLDER --output json (add --user for the user-level file). It prints the exact file, its format and the complete entry without editing anything. Merge that entry into the file without replacing other settings. The Explorer and the Admin Agents page show the same text. Automatic setup can refuse a folder whose file and recovery copy cannot be protected; the manual entry is the way around that. Regenerate the entry if the service port changes (airk agents endpoint).
+Run airk agents manual --client claude|codex|vscode --project-folder FOLDER --output json (add --user for the user-level file). It prints the exact file, its format and the complete entry without editing anything. Merge that entry into the file without replacing other settings. Management and the Admin Agents page show the same text. Automatic setup can refuse a folder whose file and recovery copy cannot be protected; the manual entry is the way around that. Regenerate the entry if the service port changes (airk agents endpoint).
 
 ## connect-repair
 title: My agent entry is old or broken. How do I fix it?
@@ -389,7 +389,7 @@ airk agents endpoint prints the current URL; the port can change when the prefer
 title: How do I remove AIRK from my agent's configuration?
 words: disconnect agent, remove agent, remove entry, agents remove, unplug, delete mcp entry, undo connect
 
-airk agents remove removes AIRK's entries. Narrow it with --project-folder FOLDER, --no-user, or --entry with a complete entry copied from airk agents list; a target that changed since you listed it is refused. The Explorer's Agents page also removes an agent. Other servers and settings stay. Claude Code's hooks are separate: use airk agents hooks remove (see hooks-remove).
+airk agents remove removes AIRK's entries. Narrow it with --project-folder FOLDER, --no-user, or --entry with a complete entry copied from airk agents list; a target that changed since you listed it is refused. Agents in Management also removes an agent. Other servers and settings stay. Claude Code's hooks are separate: use airk agents hooks remove (see hooks-remove).
 
 ## agent-endpoint
 title: What is the MCP endpoint, and does it need a token?
@@ -555,7 +555,7 @@ words: help, help command, cli help, --help, documentation, reference, where is 
 
 - airk --help, or airk COMMAND --help, prints the exact flags of this build's parser.
 - airk tools call airk_help --args '{"question":"how do I install the hooks?"}' asks these documents.
-- Admin's Help page and the Explorer's Help screen are bundled and work offline.
+- Admin Help and Workbench Help are bundled and work offline.
 - docs/cli-reference.md in the source holds every airk command and its help text.
 
 ## hooks-what
@@ -754,23 +754,15 @@ words: local scoring settings, search reranking switch, screen context selection
 
 Search reranking and Screen context selection each default on. Their effective values and configuration revision appear under Local scoring. Disabling Search restores ordinary order. Disabling Screen context uses the unscored selection.
 
-## explorer-what
-title: What is the AIRK Explorer?
-words: explorer, vs code extension, airk explorer, open explorer, extension, editor ui, explorer screens, vscode
-
-The Explorer is the VS Code extension's window for AIRK; open it with AIRK: Open Explorer. Its main destinations are Overview, Search, Indexes, Activity, Agents, Service and Help; Explore evidence adds Code, Documents, Evidence and Review. Indexes holds Search scope and the Index library. Agents connects Claude Code, Codex and VS Code. Advanced management opens browser Admin.
-
-Applying a search scope stores it as the default of every folder in that window (see scope-default). Editing agent settings is done in Admin, not the Explorer. The extension is separate from the service and needs VS Code 1.140 or later; the CLI, Admin and agents work without it.
-
 ## workbench-what
 title: What is the AIRK Workbench?
-words: workbench, open workbench, evidence plan, parse, sidebar, plan steps, slash files, evidence transcript, airk parse
+words: workbench, open workbench, evidence plan, parse, management, plan steps, slash files, evidence transcript, airk parse
 
-The Workbench (v2) editor panel searches selected indexes and opens the cited result. Use AIRK: Open Workbench (v2), or Search Selection in Workbench (v2) from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.
+The Workbench (v2) editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench (v2), or use Search Selection in Workbench (v2) from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.
 
 Use **Themed** in the upper-right header to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.
 
-The earlier Workbench still appears in the secondary sidebar while its read-plan and export actions are retained. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.
+Use Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.
 
 ## admin-what
 title: What is Admin and how do I open it?
@@ -899,7 +891,7 @@ title: How do I tell whether an index is healthy and ready?
 words: index health, ready, readiness, not readable, publication, counts, semantic readiness, watcher failure, index status
 
 Read airk index status (or airk_status through airk tools call) for the selected collection. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.
-An index with no index set can report not readable: no index set. Review its memberships in Explorer's Indexes > Search scope or in Admin before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.
+An index with no index set can report not readable: no index set. Review its memberships in Management or in Admin before requesting evidence. Creating a set groups indexes; deleting that grouping keeps its member indexes and their data.
 Freshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check watch.failure, including root_limit or unavailable roots.
 The work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.
 

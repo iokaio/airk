@@ -24,9 +24,11 @@ function fixture(action: string) {
     const state = { selection: selection() as ReturnType<typeof selection> | undefined, workspace: root, git: 0,
         beforeChoices: async () => {}, beforeRead: async () => {}, beforeAttach: async () => {}, rootMatch: true, canonicalPath: root };
     const errors: string[] = [], reads: { name: string; arguments: unknown }[] = [], opened: unknown[] = [], attached: unknown[] = [];
+    const exports: unknown[] = [], clipboard: string[] = [];
     const choices = [action, 'components', 'Add current result to outgoing context'];
     const answers = ['wb_probe', ''];
     const stub = {
+        env: { clipboard: { writeText: async (value: string) => { clipboard.push(value); } } },
         workspace: { isTrusted: true, get workspaceFolders() { return [{ uri: { fsPath: state.workspace, scheme: 'file' } }]; },
             textDocuments: [{ uri: { fsPath: path.join(root, 'probe.rs'), scheme: 'file' }, isDirty: true }],
             openTextDocument: async (value: unknown) => value },
@@ -53,7 +55,7 @@ function fixture(action: string) {
     loader._load = (name, ...args) => name === 'vscode' ? stub : original.call(loader, name, ...args);
     let register: typeof import('../management/impact/impact').registerImpactManagement;
     try {
-        for (const file of ['../management/impact/impact', '../explorerReview', '../workbench/export']) {
+        for (const file of ['../management/impact/impact', '../reviewGitChanges', '../workbench/export']) {
             delete require.cache[require.resolve(file)];
         }
         ({ registerImpactManagement: register } = require('../management/impact/impact'));
@@ -64,7 +66,10 @@ function fixture(action: string) {
         loadChoices: () => state.beforeChoices(),
         searchScopeChoices: () => ({ namespace, revision, indexes: [{ id: first, backing: { root }, tombstone: false }] }),
         refused: () => {} };
-    const airkctl = { state: { kind: 'ready' }, session: {
+    const airkctl = { state: { kind: 'ready' }, oneShot: async (argv: string[], options: { input: string }) => {
+        exports.push({ argv, request: JSON.parse(options.input) });
+        return { class: 'success', stdout: 'projected native result' };
+    }, session: {
         closed: false,
         invoke: async (argv: string[]) => {
             reads.push({ name: argv[2], arguments: JSON.parse(argv[4]) });
@@ -80,7 +85,7 @@ function fixture(action: string) {
                 owner: true, enabled: true, aliases: [] } }] } }),
     } };
     register({ windowScope: scope } as never, airkctl as never, async (...item) => { attached.push(item); });
-    return { command, state, choices, reads, errors, opened, attached };
+    return { command, state, choices, reads, errors, opened, attached, exports, clipboard };
 }
 
 test('Impact uses the current WindowScope and attaches the exact native read', async () => {
@@ -162,4 +167,18 @@ test('Impact drops a late native result and refuses attachment after scope chang
     await attach.command();
     assert.equal(attach.opened.length, 1);
     assert.equal(attach.attached.length, 0);
+});
+test('session-map exports use the complete retained request and response', async () => {
+    const f = fixture('Read session map');
+    f.choices.splice(2, 1, 'Copy or save retained results', 'Complete retained result', 'Copy Markdown');
+    await f.command();
+    assert.deepEqual(f.errors, []);
+    assert.deepEqual(f.clipboard, ['projected native result']);
+    const captured = f.exports[0] as { argv: string[]; request: any };
+    assert.deepEqual(captured.argv, ['result', 'export', 'retained', '--output', 'json']);
+    assert.equal(captured.request.format, 'markdown');
+    assert.deepEqual(captured.request.selection, { mode: 'complete' });
+    assert.equal(captured.request.pages.length, 1);
+    assert.deepEqual(captured.request.pages[0].response, { isError: false, structuredContent: { focus: 'components' } });
+    assert.deepEqual(captured.request.pages[0].request, { name: 'airk_session_map', arguments: { focus: 'components', response_mode: 'full' } });
 });

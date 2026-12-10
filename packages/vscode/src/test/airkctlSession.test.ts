@@ -15,7 +15,6 @@ import {
 } from '../airkctl/session';
 import { sessionRefuses } from '../airkctl';
 import { exitClass, parseErrorLine, splitErrorLine } from '../airkctl/runner';
-import { WindowAssistance } from '../airkctl/features/windowAssistance';
 import { AirkctlToolSession, selectionArguments } from '../airkctl/tools';
 
 const repo = path.resolve(__dirname, '../../../..');
@@ -234,19 +233,18 @@ test('retiring a verified session child resets event subscription and discards i
     const session=new AirkctlSession({clientVersion:'1.9.0',launch:()=>{
         const expected=image;
         const child=new FakeChild((request,me)=>{
-            if(request.request.hello){me.send(hello(request,{executable_sha256:expected.sha256,capabilities:['session/2','assistance/1']}));}
+            if(request.request.hello){me.send(hello(request,{executable_sha256:expected.sha256,capabilities:['session/2','tools/1']}));}
             else if(request.request.subscribe){me.send({id:request.id,outcome:{status:'subscribed',cursor:{}}});}
             else if(request.request.invoke){me.send({id:request.id,outcome:{status:'invoked',exit_code:0,class:'success',stdout:'{}',stderr:''}});}
         });children.push(child);return child;
     }});
-    const assistance=new WindowAssistance(session,()=>session.hello?.capabilities,{submit:()=>({ok:false,code:'fixture',message:'fixture'})} as never);
-    session.onEvent(event=>{seen.push(event);void assistance.event(event);});
+    session.onEvent(event=>seen.push(event));
     try{
-        session.bind(image);await session.invoke(['status']);await assistance.start();
+        session.bind(image);await session.invoke(['status']);await session.subscribe(['status']);
         assert.equal(children[0].requests.filter(request=>request.request.subscribe).length,1);
         image={...IMAGE,sha256:'cd'.repeat(32)};session.bind(image);
         assert.deepEqual(seen,[{kind:'session_lost',code:'session_image_changed'}]);
-        await session.invoke(['status']);await assistance.start();
+        await session.invoke(['status']);await session.subscribe(['status']);
         assert.equal(children[1].requests.filter(request=>request.request.subscribe).length,1,'replacement must receive its own subscription');
         children[0].send({event:{kind:'resync',reason:'overflow'}});
         assert.equal(seen.length,1,'detached stdout cannot publish stale events');

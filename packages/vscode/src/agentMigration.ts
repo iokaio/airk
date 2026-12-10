@@ -5,7 +5,6 @@ import { isDeepStrictEqual } from 'node:util';
 import {httpUrl,recognizedHttpUrl,validateHttpConnection,type HttpConnectionInfo} from './serviceHttp';
 import { consolidateJson, consolidateToml } from './unifiedAgentConfig';
 import { LaunchSpec, unifiedEntry, httpServerFields, credentialHelperConnectionId, type HttpCredentialHelper } from './model';
-import { launchDescriptorPath } from './explorerAssistanceLaunch';
 import { readJsonConfig } from './agentConfig';
 import { parse } from 'jsonc-parser';
 
@@ -94,24 +93,16 @@ function recognized(spec: LaunchSpec, storage: string, command: unknown, args: u
         && rest[6] === '--service-project' && /^[a-f0-9]{64}$/.test(rest[7]) && rest[8] === 'mcp';
 }
 
-/** An Explorer Assistance entry this extension wrote: this installation's launcher and its launch descriptor. */
-function recognizedAssistance(spec: LaunchSpec, storage: string, command: unknown, args: unknown, verified: readonly string[] = []): boolean {
-    if (!spec.service || !ownLauncher(spec, command, verified) || !strings(args)) { return false; }
-    const rest = forwarded(spec, args);
-    return !!rest && rest.length === 3 && rest[0] === 'explorer-assistance' && rest[1] === '--descriptor' && same(rest[2], launchDescriptorPath(storage));
-}
-
 /** Consolidate only recognized connections in one guarded file save. */
 export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage: string, source: string, includeAssistance = true, warn: (message: string) => void = () => undefined, rebind = false, remove = false, previous?:LaunchSpec,selectedKey?:string,recognition:MigrationRecognition={}): string {
     if (!spec.service) { throw new Error('Registered service binding required.'); }
     if (Buffer.byteLength(source) > 1_048_576) { throw new Error('Configuration exceeds 1 MiB.'); }
-    const descriptor=launchDescriptorPath(storage);
     const verified=recognition.verifiedLaunchers??[];
     const matches=(command:unknown,args:unknown)=>recognized(spec,storage,command,args,rebind,verified)
         ||!!previous&&!!previous.service&&same(previous.root,spec.root)&&same(previous.service.installDir,spec.service!.installDir)
             &&previous.collection===spec.collection&&recognized(previous,storage,command,args,false,verified);
     const fields=spec.http?httpServerFields(agent==='copilot'?'vscode':agent,spec.http,agent==='codex'||agent==='claude'?recognition.helper:undefined):undefined;
-    const options={retrievalKey:selectedKey??`airk-${spec.collection}`,...(selectedKey?{onlyKey:true,targetKey:selectedKey,selectedFamily:selectedKey==='airk'?'unified' as const:'retrieval' as const}:{}),entry:unifiedEntry(spec,includeAssistance?descriptor:undefined),fields,warn,remove,
+    const options={retrievalKey:selectedKey??`airk-${spec.collection}`,...(selectedKey?{onlyKey:true,targetKey:selectedKey,selectedFamily:selectedKey==='airk'?'unified' as const:'retrieval' as const}:{}),entry:unifiedEntry(spec),fields,warn,remove,
         recognizes:(family:'retrieval'|'explorer'|'unified',fields:Record<string,unknown>)=>{
             if(spec.http&&family==='unified'&&typeof fields.url==='string'){
                 const candidate=sameEndpoint(fields.url,spec.http.endpoint.url)?spec:previous?.http&&sameEndpoint(fields.url,previous.http.endpoint.url)?previous:undefined;
@@ -122,15 +113,7 @@ export function migrateAgentConfig(agent: LocalAgent, spec: LaunchSpec, storage:
                 const stale=httpConfigurationConnectionId(agent,fields);
                 return !!stale&&!!recognition.staleHttpIds?.has(stale)&&airkHttpDeclaration(agent,fields,stale);
             }
-            if(family==='explorer')return recognizedAssistance(spec,storage,fields.command,fields.args,verified);
-            // A verified launcher's entry may name another profile's attachment
-            // descriptor; the HTTP replacement never carries that argument.
-            const verifiedCommand=typeof fields.command==='string'&&verified.some(launcher=>path.isAbsolute(launcher)&&same(launcher,String(fields.command)));
-            if(family==='retrieval'&&!verifiedCommand)return matches(fields.command,fields.args);
-            if(!strings(fields.args))return false;
-            const args=[...fields.args],at=args.indexOf('--explorer-descriptor');
-            if(at>=0){if(at!==args.length-2||!path.isAbsolute(args[at+1])||!same(args[at+1],descriptor)&&!verifiedCommand)return false;args.splice(at,2);}
-            return matches(fields.command,args);
+            return family !== 'explorer' && matches(fields.command,fields.args);
         }};
     const result=agent==='codex'?consolidateToml(source,options):consolidateJson(source,agent==='copilot'?'servers':'mcpServers',options);
     if(Buffer.byteLength(result)>1_048_576){throw new Error('Updated configuration would exceed 1 MiB; existing file preserved.');}

@@ -33,7 +33,7 @@ Workbench starts from what you are trying to settle:
 - **QA.** Compare an agent's report with what was observed on a build. Hold sign-off until a receipt covers the case, then accept it.
 - **Writer.** Check which sentence the sources support, and accept wording with a citation.
 
-Run **AIRK: Open Workbench (v2)**, or select text and run **AIRK: Search selection in Workbench (v2)**. Results cite the file, the location and the indexed revision, and open at the cited line.
+Select **AIRK** in the Activity Bar or run **AIRK: Open Workbench (v2)**. To search from a file, select text and run **AIRK: Search selection in Workbench (v2)**. Results cite the file, the location and the indexed revision, and open at the cited line.
 
 How an agent turn works:
 
@@ -72,7 +72,7 @@ The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `
 
 ## Manage AIRK from VS Code
 
-The redesigned **AIRK Management (v2)** view brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. The **AIRK: Appearance** setting applies across Workbench, Management and Help. Choose AIRK style or follow the active VS Code theme. **Open AIRK Admin** opens browser management.
+The **AIRK Management (v2)** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. The **AIRK: Appearance** setting applies across Workbench, Management and Help. Choose AIRK style or follow the active VS Code theme. **Open AIRK Admin** opens browser management.
 
 Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
 

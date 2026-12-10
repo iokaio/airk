@@ -27,43 +27,37 @@ LOCK = "packages/vscode/package-lock.json"
 # entry points: extension.js (main), extensionUpdateLoader.js and uninstallHook.js.
 # A new host module must be added here; stage_runtime_modules rejects any import
 # that resolves outside this list.
-MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serviceExtension.js",
-           "appearance.js", "appearanceView.js", "appearanceAssets.js", "serviceLifecycle.js",
-           "serviceDashboard.js", "serviceClient.js", "serviceHttp.js", "serviceConsoleView.js",
-           "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js", "nativeMetadataOwner.js", "nativeOutcome.js", "readRetry.js", "generated/readBudget.js", "model.js",
-           "privateDirectory.js", "mcpStdioSession.js", "nativeMessageLimits.js", "sourceVerification.js", "publications.js",
-           "agentConfig.js", "agentConfigHealth.js", "agentMigration.js", "agentReconnect.js", "agentToml.js",
-           "agentFacts.js", "explorerAgentFacts.js",
-           "unifiedAgentConfig.js",
-           "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js", "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js", "scoringPresentation.js",
-           "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js", "airkctl/verify.js",
-           "airkctl/version.js", "airkctl/agents/index.js", "airkctl/agents/jsonc.js",
-           "airkctl/agents/management.js", "airkctl/agents/managementHost.js", "airkctl/agents/managementWebview.js",
-           "airkctl/bootstrap/controller.js", "airkctl/bootstrap/release.js", "airkctl/bootstrap/system.js", "airkctl/bootstrap/provenance.js",
-           "airkctl/agents/recognizer.js", "airkctl/agents/toml.js", "airkctl/features/adminOpener.js",
-           "airkctl/features/explorerHost.js", "airkctl/features/liveStatus.js", "airkctl/features/windowAgents.js",
-           "airkctl/features/windowAssistance.js",
-           "airkctl/features/windowScope.js",
-           "airkctl/status/guidance.js",
-           "explorerSidebar.js", "explorerStatus.js", "explorerController.js", "explorerControl.js",
-           "explorerContracts.js", "uiPilotContract.js", "uiPilotHost.js", "uiPilotRuntime.js", "adminUiContract.js", "adminUiHost.js", "explorerErrors.js", "explorerEvidence.js", "explorerEvidenceCore.js", "explorerFeatures.js",
-           "explorerPanel.js", "explorerRoutes.js", "explorerSearch.js", "explorerSource.js",
-           "explorerWorkspaceIO.js", "explorerFacts.js", "explorerInspect.js", "explorerManagement.js",
-           "explorerCommands.js", "explorerAssistanceHost.js", "explorerAssistanceLaunch.js",
-           "explorerStrategies.js", "explorerStrategyRunner.js", "explorerStrategyRunnerCore.js", "explorerDrafts.js", "explorerSuggestions.js",
-           "explorerReview.js", "explorerReviewCore.js", "explorerPlanFiles.js", "explorerHandoffs.js",
-           "indexingCatalog.js", "indexingCatalogController.js",
-           "indexLibrary.js",
-           "workbench/index.js", "workbench/panel.js", "workbench/contracts.js", "workbench/model.js", "workbench/webview.js",
-           "workbench/evidencePanel.js", "workbench/evidenceReads.js", "workbench/evidenceWebview.js", "workbench/export.js",
-           "workbench/releaseInstructions.js", "workbench/searchProjection.js",
-           "workbench/reviewIntents.js", "workbench/reviewOperations.js",
-           "management/impact/impact.js", "management/catalog.js", "management/index.js", "management/panel.js", "management/contracts.js", "management/native.js", "management/helpPanel.js", "management/webview.js",
-           "management/serviceWebview.js", "management/serviceRequestPage.js",
-           "workbenchRecipes.js", "workbenchRecipeScope.js", "workbenchView.js", "workbenchContracts.js", "workbenchRender.js", "sharedCapabilityFields.js",
-           "workbenchSessions.js", "workbenchStrategies.js")
+MODULES = (
+    "extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serviceExtension.js",
+    "appearance.js", "appearanceView.js", "appearanceAssets.js", "serviceLifecycle.js",
+ "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js",
+    "nativeMetadataOwner.js", "generated/readBudget.js",
+ "sourceVerification.js",
+    "agentFacts.js", "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js",
+    "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",
+    "scoringPresentation.js", "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js",
+    "airkctl/verify.js", "airkctl/version.js", "airkctl/agents/index.js", "airkctl/agents/jsonc.js",
+    "airkctl/agents/management.js", "airkctl/agents/managementHost.js",
+    "airkctl/agents/managementWebview.js", "airkctl/bootstrap/controller.js",
+    "airkctl/bootstrap/release.js", "airkctl/bootstrap/system.js", "airkctl/bootstrap/provenance.js",
+    "airkctl/agents/recognizer.js", "airkctl/agents/toml.js", "airkctl/features/adminOpener.js",
+    "airkctl/features/explorerHost.js", "airkctl/features/windowAgents.js",
+    "airkctl/features/windowScope.js", "airkctl/status/guidance.js", "explorerContracts.js",
+ "adminUiContract.js", "adminUiHost.js", "explorerErrors.js",
+ "explorerEvidenceCore.js", "explorerSearch.js",
+    "explorerSource.js", "reviewGitChanges.js",
+    "indexingCatalog.js", "workbench/index.js", "workbench/panel.js", "workbench/contracts.js",
+    "workbench/model.js", "workbench/webview.js", "workbench/evidencePanel.js",
+    "workbench/evidenceReads.js", "workbench/evidenceWebview.js", "workbench/export.js",
+    "workbench/releaseInstructions.js", "workbench/searchProjection.js",
+    "workbench/reviewIntents.js", "workbench/reviewOperations.js", "management/impact/impact.js",
+    "management/catalog.js", "management/index.js", "management/panel.js", "management/contracts.js",
+    "management/native.js", "management/helpPanel.js", "management/webview.js",
+    "management/serviceWebview.js", "management/serviceRequestPage.js", "workbenchRecipes.js",
+    "workbenchRecipeScope.js", "evidenceRows.js",
+)
 # esbuild outputs; referenced by URI or path from host modules, never require()d.
-BUNDLES = ("explorerWebview.js", "explorerWebview.css", "explorerAssistance.js", "workbenchWebview.js", "workbenchWebview.css", "workbenchHelpWebview.js", "help-manifest.json")
+BUNDLES = ("workbenchHelpWebview.js", "help-manifest.json")
 MODEL_NOTICE_FILES = tuple("notices/all-MiniLM-L6-v2/" + name for name in (
     "LICENSE", "provenance.json"))
 # Host-only implementations that must never ship a second bundled copy.
@@ -79,7 +73,6 @@ JSONC_FILES = ("package.json", "LICENSE.md", "lib/umd/main.js", "lib/umd/impl/ed
                "lib/umd/impl/format.js", "lib/umd/impl/parser.js", "lib/umd/impl/scanner.js",
                "lib/umd/impl/string-intern.js")
 ILLUSTRATIONS = ("local-evidence.png", "index-to-context.png")
-PRODUCT_ILLUSTRATIONS = {"workbench-1.8.7-results.png": "workbench", "explorer-1.7.1.png": "explorer"}
 ICONS = ("airk.svg", "icon.png")
 
 
@@ -246,8 +239,6 @@ def stage_runtime_modules(compiled, destination):
             data = stream.read(4_194_305)
         if len(data) > 4_194_304:
             raise ValueError("Oversized runtime module: " + name)
-        if name == "uiPilotRuntime.js":
-            verify_pilot_runtime(data)
         if name == "nativeMetadataCodec.js":
             verify_metadata_runtime(data)
         if name == "airkctl/bootstrap/provenance.js":
@@ -262,28 +253,6 @@ def stage_runtime_modules(compiled, destination):
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-
-
-def pilot_runtime_source_seal(root=ROOT):
-    """Exact pure adapter inputs used by build-explorer.cjs; no mtime inference."""
-    result = hashlib.sha256(b"AIRK-UI-PILOT-RUNTIME-1\0")
-    for source in ("packages/ui/src/nativePilot.ts", "packages/ui/src/pilotContract.ts",
-                   "packages/vscode/src/uiPilotContract.ts", "packages/vscode/scripts/build-explorer.cjs"):
-        result.update(source.encode("utf-8"))
-        result.update(b"\0")
-        result.update((root / source).read_bytes())
-        result.update(b"\0")
-    return result.hexdigest()
-
-
-def verify_pilot_runtime(data, root=ROOT):
-    expected = ("/* SPDX-License-Identifier: Apache-2.0 */\n/* AIRK UI pilot runtime source-sha256: "
-                + pilot_runtime_source_seal(root) + " */\n").encode("ascii")
-    if not data.startswith(expected):
-        raise ValueError("UI pilot runtime is missing its current source seal; compile the extension")
-    text = data.decode("utf-8")
-    if re.search(r'''\b(?:require|import)\s*\(''', text):
-        raise ValueError("UI pilot runtime must not load external modules")
 
 
 def verify_metadata_runtime(data, root=ROOT):
@@ -361,17 +330,11 @@ def stage_bundles(compiled, destination, preact_version, help_source=None):
             marker = next((value for value in HOST_MARKERS if value in text), None)
             if marker:
                 raise ValueError("Bundle contains host implementation " + marker + ": " + name)
-        if name in ("explorerWebview.js", "workbenchWebview.js", "workbenchHelpWebview.js"):
+        if name == "workbenchHelpWebview.js":
             if re.search(r"\brequire\s*\(", text):
                 raise ValueError("Webview bundle must not require modules")
-            if not text.startswith("/*! AIRK Explorer webview. Includes Preact " + preact_version + " (MIT).\n"):
+            if not text.startswith("/*! AIRK Workbench webview. Includes Preact " + preact_version + " (MIT).\n"):
                 raise ValueError("Webview bundle lacks the pinned Preact notice")
-        if name == "explorerAssistance.js":
-            if not text.startswith("/*! AIRK Explorer Assistance MCP server "):
-                raise ValueError("Assistance bundle lacks its identifying banner")
-            loads = re.findall(r'''\b(?:require|import)\s*\(\s*(["'`]?)([^"'`)]*)''', text)
-            if any(not quote or not module.startswith("node:") for quote, module in loads):
-                raise ValueError("Assistance bundle may load Node built-ins only")
         bundles[name] = data
     destination.mkdir(parents=True, exist_ok=True)
     for name, data in bundles.items():
@@ -555,11 +518,6 @@ def stage_extension(stage, package):
         source = ROOT / "docs" / "images" / name
         if source.is_symlink() or not source.is_file() or source.stat().st_size > 2_097_152:
             raise ValueError("Invalid or oversized extension illustration: " + name)
-        shutil.copyfile(source, stage / "images" / name)
-    for name, component in PRODUCT_ILLUSTRATIONS.items():
-        source = ROOT / "docs" / component / "images" / name
-        if source.is_symlink() or not source.is_file() or source.stat().st_size > 2_097_152:
-            raise ValueError("Invalid or oversized product illustration: " + name)
         shutil.copyfile(source, stage / "images" / name)
     for name in ICONS:
         source = EXTENSION / "images" / name

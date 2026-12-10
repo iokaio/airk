@@ -121,34 +121,13 @@
           "title": "AIRK",
           "icon": "images/airk.svg"
         }
-      ],
-      "secondarySidebar": [
-        {
-          "id": "airk-workbench",
-          "title": "AIRK",
-          "icon": "images/airk.svg"
-        }
       ]
     },
     "views": {
       "airk": [
         {
-          "id": "airk.dashboard",
-          "name": "AIRK Workbench",
-          "type": "webview"
-        },
-        {
-          "id": "airk.management.v2",
-          "name": "AIRK Management (v2)",
-          "type": "webview"
-        }
-      ],
-      "airk-workbench": [
-        {
-          "id": "airk.workbench",
-          "name": "AIRK Workbench",
-          "icon": "images/airk.svg",
-          "type": "webview"
+          "id": "airk.workbenchLauncher",
+          "name": "AIRK Workbench"
         }
       ]
     },
@@ -266,45 +245,12 @@
           "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
         },
         {
-          "command": "airk.workbench.searchSelection",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-        },
-        {
-          "command": "airk.explorer.search",
-          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-        },
-        {
           "command": "airk.manageVscodeMcp",
           "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-        }
-      ],
-      "view/title": [
-        {
-          "command": "airk.workbench2.open",
-          "when": "view == airk.dashboard",
-          "group": "navigation"
         }
       ]
     },
     "commands": [
-      {
-        "command": "airk.explorer.open",
-        "title": "Open Explorer",
-        "category": "AIRK",
-        "icon": "$(search-view-icon)"
-      },
-      {
-        "command": "airk.explorer.search",
-        "title": "Search Indexed Evidence",
-        "category": "AIRK",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-      },
-      {
-        "command": "airk.explorer.showSuggestions",
-        "title": "Show Agent Suggestions",
-        "category": "AIRK",
-        "enablement": "isWorkspaceTrusted"
-      },
       {
         "command": "airk.openAdmin",
         "title": "Open AIRK Admin",
@@ -432,23 +378,6 @@
         "command": "airk.workbench2.searchSelection",
         "title": "AIRK: Search selection in Workbench (v2)",
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
-      },
-      {
-        "command": "airk.workbench.focus",
-        "title": "AIRK: Open Workbench"
-      },
-      {
-        "command": "airk.workbench.newSession",
-        "title": "AIRK: New Workbench Session"
-      },
-      {
-        "command": "airk.workbench.clearSessions",
-        "title": "AIRK: Clear Workbench Sessions"
-      },
-      {
-        "command": "airk.workbench.searchSelection",
-        "title": "AIRK: Search Selection in Workbench",
-        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       }
     ],
     "configuration": [
@@ -473,51 +402,21 @@
             "type": "boolean",
             "default": true,
             "scope": "machine",
-            "markdownDescription": "Allow this extension to start native AIRK processes (discovery, self-test, the service, MCP sessions, tools and usage reports). Turn off in User settings to inspect AIRK's settings and help without running any AIRK executable; workspace values are ignored. Views then report that native execution is off instead of inferring native status. This controls process execution only: it is not a sandbox and does not isolate the operating-system account. The editor-hosted Explorer Assistance endpoint follows `#airk.explorer.assistance.enabled#`. Run **AIRK: Enable Native Execution** to resume the normal verified-runtime path."
+            "markdownDescription": "Allow this extension to start native AIRK processes (discovery, self-test, the service, MCP sessions, tools and usage reports). Turn off in User settings to inspect AIRK's settings and help without running any AIRK executable; workspace values are ignored. Views then report that native execution is off instead of inferring native status. This controls process execution only: it is not a sandbox and does not isolate the operating-system account. Run **AIRK: Enable Native Execution** to resume the normal verified-runtime path."
           },
           "airk.appearance": {
             "type": "string",
-            "enum": ["airk", "vscode"],
-            "enumDescriptions": ["Use AIRK style.", "Follow the active VS Code theme."],
+            "enum": [
+              "airk",
+              "vscode"
+            ],
+            "enumDescriptions": [
+              "Use AIRK style.",
+              "Follow the active VS Code theme."
+            ],
             "default": "airk",
             "scope": "window",
             "description": "Appearance of AIRK Workbench and Management. VS Code high-contrast themes always use editor colors."
-          },
-          "airk.explorer.assistance.enabled": {
-            "type": "boolean",
-            "default": true,
-            "markdownDescription": "Enable Explorer help and reviewed UI drafts on the unified AIRK MCP connection, and publish this trusted window's private attachment endpoint. Native evidence tools remain available when this is off."
-          },
-          "airk.explorer.planner.directory": {
-            "type": "string",
-            "default": ".airk/plans",
-            "scope": "resource",
-            "markdownDescription": "Workspace-relative folder that the Planner's save dialog opens in. The dialog always lets you choose another location inside the workspace. `.airk` is excluded from native indexing, so saved plans do not become evidence."
-          },
-          "airk.explorer.suggestions.ttlHours": {
-            "type": "integer",
-            "default": 24,
-            "minimum": 1,
-            "maximum": 168,
-            "markdownDescription": "Hours an agent draft stays in the Explorer Suggestions Inbox before it expires. Drafts are kept in memory for this window only."
-          },
-          "airk.explorer.review.testPathPattern": {
-            "type": "string",
-            "default": "(^|/)(tests?|__tests__|specs?)/|[._-](test|spec)\\.[A-Za-z0-9]+$|_test\\.[A-Za-z0-9]+$",
-            "scope": "resource",
-            "markdownDescription": "Regular expression for collection-relative paths that Review › Tests and Review › Impact treat as test files. Matches are candidates; tests are never executed."
-          },
-          "airk.workbench.persistSessions": {
-            "type": "boolean",
-            "default": true,
-            "description": "Save Workbench sessions locally. Turning off removes saved sessions across all projects and scopes.",
-            "scope": "window"
-          },
-          "airk.workbench.persistResults": {
-            "type": "boolean",
-            "default": true,
-            "description": "Include evidence excerpts in locally saved Workbench sessions. Turning off removes saved results across all projects and scopes.",
-            "scope": "window"
           }
         }
       },
@@ -538,6 +437,12 @@
         "order": 2,
         "properties": {}
       }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "airk.workbenchLauncher",
+        "contents": "[Open Workbench](command:airk.workbench2.open)"
+      }
     ]
   },
   "browser": {
@@ -545,7 +450,7 @@
   },
   "scripts": {
     "vscode:uninstall": "node ./out/uninstallHook.js",
-    "compile": "node scripts/build-metadata-codec.cjs && tsc -p . && node scripts/build-bootstrap.cjs && tsc -p tsconfig.webview.json && tsc -p tsconfig.assistance.json && node scripts/build-explorer.cjs",
+    "compile": "node scripts/build-metadata-codec.cjs && tsc -p . && node scripts/build-bootstrap.cjs && tsc -p tsconfig.webview.json && node scripts/build-explorer.cjs",
     "test": "npm run compile && node --test out/test/*.test.js src/test/*.test.mjs",
     "test:status": "npm run compile && node --test out/test/airkctlDiscovery.test.js out/test/airkctlSession.test.js out/test/airkctlAgents.test.js"
   },

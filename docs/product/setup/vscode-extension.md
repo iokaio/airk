@@ -124,42 +124,13 @@ original sources and independent index data. Unknown files, links or ownership
 changes are preserved. See [retirement](service-project-retirement.md) and
 [installation lifecycle](service-installation.md).
 
-<a id="airk-explorer-150"></a>
+## AIRK Workbench
 
-## AIRK Explorer
+Select AIRK in the Activity Bar, click the AIRK status bar item or run **AIRK: Open Workbench (v2)**. Each window opens one Workbench editor panel. **Search Selection in Workbench (v2)** uses the selected text and opens the same panel. Results retain the selected indexes and indexed revision. Open a citation to inspect the source at its original location.
 
-Management → Service → Runtime → **Complete runtime diagnostics** offers
-**Open complete JSON**, **Copy complete JSON** and **Export complete JSON** for
-the full cached native bootstrap and diagnostic observation, with its capture
-timestamp. These host-owned actions do not start another native read. The saved
-observation is historical, not current health or process-cleanup proof. Service
-**Copy details** is a selected summary and points to the complete cached JSON.
+**Management (v2)** opens indexes, workspace scope, jobs and logs, service status, agent connections, Records and scoring. In Records, use Recipes to prepare a plan, review its scope, rerun saved inputs or export a receipt. **Workbench Help** works before you select a project.
 
-One AIRK Explorer panel is owned per VS Code window, across repeated commands,
-controllers and extension replacement. **×** dismisses update/connection/action
-notices; their identities are persisted so the same notice remains hidden across
-screens, panel reopen and window reload. New native work has its own identity;
-dismissing a notice does not cancel it or change its receipt.
-
-The managed extension loader detects a complete replacement payload, verifies
-its sealed local module graph/assets, disposes the previous AIRK host and drains
-local pending preference/session writes before activating the replacement. It
-reopens Explorer only when that window had it open and retains the route through
-the handoff. It does not reload VS Code or restart unrelated extensions. An
-incomplete or failed replacement retains an explicit failure/retry state rather
-than mixed old/new code. VS Code still owns declarative contribution updates.
-
-This loader cannot retrofit behavior into an older version already loaded before
-it existed. The first transition from such a host needs VS Code's supported
-extension update/restart action; later transitions use the active loader.
-Actual installed-editor acceptance is separate from source lifecycle fixtures.
-
-The native execution host and saved search scope are shown independently of the
-currently displayed source file. The saved index supplies Code outline,
-Evidence/Inspector, documents, review and strategies; a source picker does not
-silently grant access to another index. Help/About and local logs do not require
-an agent session. Suggestions remain reviewed UI drafts, not autonomous source
-edits or native indexing operations. See [Explorer documentation](../../history/campaigns/explorer/README.md).
+When the extension updates in place, the active loader verifies the replacement package, disposes the previous host and reopens the Workbench if it was open. An incomplete package leaves the active host in place and reports the failed update.
 
 ## Indexing and search selection
 
@@ -177,7 +148,7 @@ alone do not create grants. See [index setup](service-project-setup.md).
 
 ## Workbench result selection
 
-Workbench, Explorer and MCP use the same canonical native handlers and supported
+Workbench and MCP use the same canonical native handlers and supported
 inputs. Full structured results retain per-member origins, indexed/publication
 identity, coverage, readiness, continuations and typed retry/refusal details.
 Explicit cards/selections identify their subset. Reading a cached card does not
@@ -191,7 +162,7 @@ cannot inherit a wider credential. Administrative index setup/usage controls
 remain separate native operations. The native CLI's direct tools/shell execute
 the sealed main with the same selected installation and selector.
 
-See [Workbench implementation](../../history/campaigns/workbench-1.7/implementation.md) and
+See [Workbench design](../../campaigns/workbench-v2/design-recommendations-v2.md) and
 [read parity](../interfaces/read-interface-parity.md). Renderer/mock tests alone do not qualify
 actual native CLI, MCP or client transport parity.
 
@@ -217,11 +188,10 @@ Require actual initialization, tool discovery, status and a cited scoped read.
 
 ### Broken agent entries and Reconnect (1.8.22)
 
-Explorer checks recognized AIRK entries in project files, user-level files that
+The extension checks recognized AIRK entries in project files, user-level files that
 AIRK provably wrote, and the reconnect ledger that a pre-1.9.0 replacement
 captures before `--apply`. It warns once per set of findings when the window
-starts and after an installation. Findings appear in an Explorer banner, the
-status bar and Management → Agents.
+starts and after an installation. Review connection findings in Management → Agents.
 
 **Reconnect** asks once, then creates or reuses the index for each recorded
 folder and grants this window access. That grant makes the index the window's

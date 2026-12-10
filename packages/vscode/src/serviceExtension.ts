@@ -14,7 +14,6 @@ import { targetOf } from './airkctl/bootstrap/release';
 // `x.json` (extensionUpdateLoader.ts), and the packager applies the same rule.
 import { Airkctl, AirkctlCommandError, DOWNLOAD_URL, errorOf, type AirkctlState } from './airkctl/index';
 import { systemVerifyHost } from './airkctl/verify';
-import { AirkctlToolSession, evidenceSelection } from './airkctl/tools';
 import { AirkctlExplorerHost, projectRows } from './airkctl/features/explorerHost';
 import { describe } from './airkctl/states';
 import { AdminOpener, type AdminTarget } from './airkctl/features/adminOpener';
@@ -25,12 +24,8 @@ import {
     agentEntries, agentActionErrors, removableAgentEntry, sameAgentEntry, requireEntryRemoval, removeAgentEntries,
     retiredStdioWithoutIndex, sweepWithoutService, type Client, type RemovedEntry,
 } from './airkctl/agents/index';
-import { setEvidenceTransport } from './explorerEvidence';
-import { ExplorerSidebar } from './explorerSidebar';
-import { WorkbenchView } from './workbenchView';
-import type { ExplorerController } from './explorerController';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
-import { registerWorkbenchVscode } from './workbench/index';
+import { registerWorkbenchVscode, registerWorkbenchLauncher } from './workbench/index';
 import { registerManagementVscode } from './management/index';
 
 /** User scope only: a workspace cannot turn native execution back on. */
@@ -51,8 +46,6 @@ class SplitExtension implements vscode.Disposable {
     readonly admin: AdminOpener;
     readonly bootstrap: InstallerBootstrap;
     readonly definitions = new vscode.EventEmitter<void>();
-    private explorer?: Promise<ExplorerController>;
-    private explorerLoaded?: ExplorerController;
     private lastNotified?: string;
     private disposed = false;
     private bootstrapProgress?: vscode.Progress<{message?:string}>;
@@ -124,16 +117,11 @@ class SplitExtension implements vscode.Disposable {
             // Never receives the sign-in URL: the opener logs page and outcome only.
             log: line => this.output.appendLine(line),
         });
-        this.host = new AirkctlExplorerHost(context, this.airkctl, this.output, this.status, this.admin);
+        this.host = new AirkctlExplorerHost(context, this.airkctl, this.output);
         this.status.command = 'airk.workbench2.open';
         this.status.show();
         this.subscriptions.push(this.output, this.status, this.definitions, this.host,
             this.airkctl.onDidChangeState(state => this.stateChanged(state)));
-        // The selection is chosen per call (evidenceSelection): the window scope can change while the transport lives.
-        setEvidenceTransport((spec, client) => new AirkctlToolSession(this.airkctl.session,
-            () => evidenceSelection(spec, client, this.host.windowScope.active, this.host.windowScope.readRoute()),
-            { windowReadFailed: code => this.host.windowScope.refused(code), windowReadScope: () => this.host.windowScope.retryScope(),
-                serviceReadInterrupted: () => this.airkctl.noteReadInterruption() }));
     }
 
     private stateChanged(state: AirkctlState): void {
@@ -348,23 +336,10 @@ class SplitExtension implements vscode.Disposable {
         await this.host.refresh(false);
     }
 
-    explorerController(): Promise<ExplorerController> {
-        this.explorer ??= import('./explorerController').then(({ ExplorerController }) => {
-            if (this.disposed) { throw new Error('extension_disposed'); }
-            return this.explorerLoaded = new ExplorerController(this.host);
-        }).catch(error => { this.explorer = undefined; throw error; });
-        return this.explorer;
-    }
-    explorerHandoff(): { open: boolean; route?: string } {
-        return { open: this.explorerLoaded?.panelOpen ?? false, route: this.explorerLoaded?.assistanceStatus.active_route };
-    }
-
     dispose(): void {
         if (this.disposed) { return; }
         this.disposed = true;
         this.bootstrap.cancel();
-        setEvidenceTransport(undefined);
-        this.explorerLoaded?.dispose();
         this.airkctl.dispose();
         for (const item of this.subscriptions.splice(0)) { item.dispose(); }
     }
@@ -373,28 +348,15 @@ class SplitExtension implements vscode.Disposable {
 let active: SplitExtension | undefined;
 export function deactivate(): void { active?.dispose(); active = undefined; }
 
-export async function activate(context: vscode.ExtensionContext): Promise<{ getServerDefinitions(): Promise<vscode.McpServerDefinition[]>; whenReady(): Promise<void>; explorerHandoff(): { open: boolean; route?: string }; prepareForUpdate(): Promise<void> }> {
+export async function activate(context: vscode.ExtensionContext): Promise<{ getServerDefinitions(): Promise<vscode.McpServerDefinition[]>; whenReady(): Promise<void>; workbenchOpen(): boolean; prepareForUpdate(): Promise<void> }> {
     setNativeExecutionGate(nativeExecutionSetting);
     const extension = new SplitExtension(context); active = extension;
     context.subscriptions.push(extension);
-    const explorerOpen = (route?: unknown) => extension.explorerController().then(explorer => explorer.open(typeof route === 'string' ? route : undefined));
     const management = registerManagementVscode(context, extension.host, extension.airkctl,
         () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
     const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
     context.subscriptions.push(workbenchVscode,management);
-    const workbench = new WorkbenchView(context, extension.host);
-    extension.host.bindWorkbench(workbench);
-    context.subscriptions.push(workbench, vscode.window.registerWebviewViewProvider('airk.workbench', workbench, { webviewOptions: { retainContextWhenHidden: true } }));
-    const sidebar = new ExplorerSidebar({
-        commandUris: ['airk.explorer.open', 'airk.openAdmin', 'airk.serviceStart', 'airk.downloadService', 'airk.checkAgain', 'airk.setupAgent', 'airk.explorer.showSuggestions'],
-        folders: () => (vscode.workspace.workspaceFolders ?? []).filter(folder => ['file', 'vscode-remote'].includes(folder.uri.scheme)).length,
-        attach: async listener => (await extension.explorerController()).onSnapshot(listener),
-        open: () => workbenchVscode.open(),
-        hide: async () => { await vscode.commands.executeCommand('workbench.action.closeSidebar'); },
-        fallback: unavailable => { void vscode.commands.executeCommand('setContext', 'airk.explorerUnavailable', unavailable); },
-        search: query => { void workbenchVscode.open(query).catch(error => extension.output.appendLine(String(error))); },
-    });
-    context.subscriptions.push(sidebar, vscode.window.registerWebviewViewProvider('airk.dashboard', sidebar));
+    context.subscriptions.push(registerWorkbenchLauncher(workbenchVscode.open, extension.output));
     const safe = (action: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {
         try { return await action(...args); }
         catch (error) {
@@ -419,21 +381,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
         setupAgent: () => extension.connectAgent(),
         reconnectAgents: () => extension.reconnectAgents(),
         manageVscodeMcp: () => extension.manageVscodeMcp(),
-        // Explorer and Workbench.
-        'explorer.open': route => explorerOpen(route),
-        'explorer.showSuggestions': async () => (await extension.explorerController()).showInbox(),
-        'explorer.search': async query => {
-            const text = typeof query === 'string' ? query : await vscode.window.showInputBox({ title: 'AIRK: Search indexed evidence' });
-            if (text?.trim()) { (await extension.explorerController()).search(text); }
-        },
-        'workbench.focus': () => workbench.focus(),
-        'workbench.newSession': () => workbench.newSession(),
-        'workbench.clearSessions': () => workbench.clear(),
-        'workbench.searchSelection': async () => {
-            const editor = vscode.window.activeTextEditor;
-            const text = editor?.document.getText(editor.selection).slice(0, 4096);
-            await workbench.focus(text ? `/search ${JSON.stringify(text.replace(/\s+/g, ' '))}` : undefined);
-        },
     };
     for (const [name, action] of Object.entries(commands)) { context.subscriptions.push(vscode.commands.registerCommand(`airk.${name}`, safe(action))); }
     if (vscode.lm?.registerMcpServerDefinitionProvider) {
@@ -456,7 +403,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
     return {
         getServerDefinitions: async () => { await ready; return extension.provideDefinitions(); },
         whenReady: () => ready,
-        explorerHandoff: () => extension.explorerHandoff(),
-        prepareForUpdate: async () => { extension.dispose(); await workbench.finishPendingSaves(); },
+        workbenchOpen: () => workbenchVscode.isOpen(),
+        prepareForUpdate: async () => { extension.dispose(); },
     };
 }

@@ -72,7 +72,7 @@ Client labels default to CLI or unknown MCP. Known families are `vscode`, `claud
 
 In 1.4 service mode the project worker records usage, and the family comes from the MCP `initialize` `clientInfo.name` that the stdio frontend forwards. `AIRK_CLIENT` and `AIRK_USAGE_MODE` set on an MCP frontend process do not reach the worker and have no effect there. They apply only where the kernel runs in the same process (local CLI commands), or to every client when set in the service's own environment. To stop recording for a project, configure its usage mode instead.
 
-The reserved `airk-explorer` label identifies the AIRK Explorer's own evidence session in the VS Code extension. Searches a person runs in the Explorer are therefore reported as the `explorer` client and not mixed into coding-agent usage. A 1.4.x runtime cannot read a usage ledger that already contains the `explorer` key, so rolling a project back to 1.4.x after Explorer use leaves its usage reports unreadable until usage is cleared. Content kinds come from successfully compared sources; mixed sources stay mixed and unavailable comparisons stay unknown.
+Historical ledgers can retain the `explorer` client key for reads made in earlier extension versions. A 1.4.x runtime cannot read a ledger containing that key. Content kinds come from successfully compared sources; mixed sources stay mixed and unavailable comparisons stay unknown.
 
 Latency boundaries are 1 ms, 5 ms, 20 ms, 100 ms, 500 ms, 2 s and 16 s, followed by overflow. Exact percentiles are not reported. Cache outcomes remain unknown unless measured; adapters do not infer cache hits from latency.
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { parseWebviewMessage } from '../explorerContracts';
 import { EvidenceClient, EvidenceFailure, ToolResult } from '../explorerEvidence';
 import { FactHandles } from '../explorerFacts';
 import { RefRegistry } from '../explorerSearch';
@@ -100,15 +99,6 @@ test('Preview templates, missing parameters and unsafe scopes are refused before
     await assert.rejects(runStrategy({ strategy: template('bug'), params: { query: 'a', symbol: 'b', extra: 'c' }, scope: {} }, deps(session)), /Unknown parameter/);
     await assert.rejects(runStrategy({ strategy: template('bug'), params: { query: 'a', symbol: 'b' }, scope: { pathPrefix: '../outside' } }, deps(session)), /relative to the project/);
     assert.equal(calls.length, 0);
-});
-
-test('JSON message fields accept bounded plain objects only', () => {
-    const base = { v: 1, type: 'strategy.run', requestId: 'r1', params: {}, scope: {} };
-    assert.ok(parseWebviewMessage({ ...base, strategy: { a: 1 } }));
-    assert.equal(parseWebviewMessage({ ...base, strategy: [1] }), undefined);
-    assert.equal(parseWebviewMessage({ ...base, strategy: 'text' }), undefined);
-    assert.equal(parseWebviewMessage({ ...base, strategy: { big: 'x'.repeat(40000) } }), undefined);
-    assert.equal(parseWebviewMessage({ ...base, strategy: Object.create({ inherited: true }) }), undefined);
 });
 
 test('a failing fan-out settles started siblings and stops admitting new items before finalizing', async () => {

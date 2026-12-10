@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Editor capability adapter; all bounded review algorithms are shared with explicit browser inputs.
 import * as path from 'node:path';
-import {createHash} from 'node:crypto';
 import * as vscode from 'vscode';
 import {caseFold,displayPath,inside} from './explorerSource';
-import {createReviewOperations,DEFAULT_TEST_PATTERN,type ChangeKind,type ChangesReview} from './explorerReviewCore';
-export * from './explorerReviewCore';
+import type {ChangeKind, ChangesReview} from './explorerReviewCore';
 // Minimal shape of the built-in Git extension API (vscode.git, getAPI(1)).
 interface GitChange { readonly uri: vscode.Uri; readonly status: number; readonly originalUri?: vscode.Uri }
 interface GitRepository { readonly rootUri: vscode.Uri; readonly state: { readonly indexChanges: readonly GitChange[]; readonly workingTreeChanges: readonly GitChange[]; readonly mergeChanges: readonly GitChange[] } }
@@ -55,16 +53,3 @@ export async function changedPaths(root: string): Promise<{ git: ChangesReview['
     }
     return { git: 'available', changes: [...seen.values()].sort((a, b) => a.path.localeCompare(b.path)) };
 }
-
-const dirty = (file: string) => vscode.workspace.textDocuments.some(document => document.uri.scheme === 'file' && caseFold(document.uri.fsPath) === caseFold(file) && document.isDirty);
-
-function testPattern(): RegExp {
-    const configured = vscode.workspace.getConfiguration('airk').get<string>('explorer.review.testPathPattern', DEFAULT_TEST_PATTERN);
-    try { return new RegExp(typeof configured === 'string' && configured.trim() && configured.length <= 512 ? configured : DEFAULT_TEST_PATTERN); }
-    catch { return new RegExp(DEFAULT_TEST_PATTERN); }
-}
-
-const operations=createReviewOperations({changedPaths,dirty,testPattern,sha256:text=>createHash('sha256').update(text).digest('hex')});
-export const reviewChanges=operations.reviewChanges;
-export const reviewImpact=operations.reviewImpact;
-export const reviewTests=operations.reviewTests;

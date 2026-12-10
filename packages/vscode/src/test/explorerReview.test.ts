@@ -11,16 +11,21 @@ import { RefRegistry } from '../explorerSearch';
 import { EvidenceClient, EvidenceFailure } from '../explorerEvidence';
 import { explorerError } from '../explorerErrors';
 
+import { createReviewOperations, DEFAULT_TEST_PATTERN } from '../explorerReviewCore';
+
 const uri = (fsPath: string) => ({ fsPath });
-function load(repositories: unknown[], setting?: string) {
+function load(repositories: unknown[]) {
     const stub = {
         extensions: { getExtension: (id: string) => id === 'vscode.git' ? { isActive: true, exports: { getAPI: () => ({ repositories }) } } : undefined },
-        workspace: { textDocuments: [], getConfiguration: () => ({ get: (_key: string, fallback: unknown) => setting ?? fallback }) },
     };
     const loader = Module as unknown as { _load: (...args: any[]) => any }, original = loader._load;
     loader._load = function (request: string, ...args: any[]) { return request === 'vscode' ? stub : original.call(this, request, ...args); };
-    delete require.cache[require.resolve('../explorerReview')];
-    try { return require('../explorerReview') as typeof import('../explorerReview'); } finally { loader._load = original; }
+    delete require.cache[require.resolve('../reviewGitChanges')];
+    try {
+        const git = require('../reviewGitChanges') as typeof import('../reviewGitChanges');
+        return { ...git, ...createReviewOperations({ changedPaths: git.changedPaths, dirty: () => false,
+            testPattern: () => new RegExp(DEFAULT_TEST_PATTERN), sha256: text => hash(text) }) };
+    } finally { loader._load = original; }
 }
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const nativeReceiptFixture=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../../docs/research/contracts-v190/fixtures.json'),'utf8')).receipt_cases.find((entry:any)=>entry.name==='single_index_match_and_supplement').value;
@@ -237,16 +242,11 @@ test('Review preserves failed lookups and refuses mixed declarations/reference p
     assert.deepEqual(unavailable.candidates, [], 'mixed indexed references are never shown');
 });
 
-test('without Git or a repository Review says so, and the test-path setting falls back when invalid', async () => {
+test('review reports a missing repository and its default pattern matches test paths', async () => {
     const none = load([]);
     const context = { session: { call: async () => { throw new Error('no AIRK call expected'); } } as any, handles: new FactHandles(new RefRegistry()), project: 'ab'.repeat(32), root: os.tmpdir() };
     assert.equal((await none.reviewChanges(context)).git, 'no_repository');
-    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'package.json'), 'utf8'));
-    const properties = (Array.isArray(manifest.contributes.configuration) ? manifest.contributes.configuration[0] : manifest.contributes.configuration).properties;
-    assert.equal(properties['airk.explorer.review.testPathPattern'].default, none.DEFAULT_TEST_PATTERN, 'the setting default is the code default');
-    const pattern = new RegExp(none.DEFAULT_TEST_PATTERN);
+    const pattern = new RegExp(DEFAULT_TEST_PATTERN);
     for (const file of ['test/a.ts', 'src/__tests__/a.ts', 'a.test.ts', 'pkg/a_test.go', 'spec/a.rb', 'a.spec.js']) { assert.ok(pattern.test(file), file); }
     for (const file of ['src/testing.ts', 'src/attest.ts', 'contest/a.ts']) { assert.ok(!pattern.test(file), file); }
-    const broken = load([], '([');
-    assert.equal((await broken.reviewTests(context)).pattern, none.DEFAULT_TEST_PATTERN.replaceAll('/', '\\/'));
 });

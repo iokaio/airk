@@ -22,7 +22,7 @@ export interface UpdatePayload {
 interface ManagedApi {
     getServerDefinitions(): Promise<vscode.McpServerDefinition[]>;
     whenReady(): Promise<void>;
-    explorerHandoff?(): { open: boolean; route?: string };
+    workbenchOpen?(): boolean;
     prepareForUpdate?(): Promise<void>;
 }
 interface ManagedModule { activate(context: vscode.ExtensionContext): Promise<ManagedApi>; deactivate?(): void | Promise<void> }
@@ -114,7 +114,7 @@ export async function readUpdatePayload(root: string): Promise<UpdatePayload> {
         }
     }
     // The split VSIX carries no native runtime (plan §8.5): the inventory has no native entry.
-    for (const required of ['package.json', 'out/serviceExtension.js', 'out/explorerController.js', 'out/explorerWebview.js', 'out/explorerWebview.css', 'out/airkctl/index.js']) {
+    for (const required of ['package.json', 'out/serviceExtension.js', 'out/workbench/webview.js', 'out/workbenchHelpWebview.js', 'out/management/panel.js', 'out/airkctl/index.js']) {
         if (!files.has(required)) { throw new Error(`AIRK update is missing ${required}`); }
     }
     const manifest = JSON.parse(files.get('package.json')!.toString('utf8'));
@@ -299,7 +299,7 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
             || confirmed.installationGeneration !== next.installationGeneration) { return; }
         const prepared = this.load(confirmed), assets = await captureAssets(this.context, confirmed);
         if (this.disposed) { return; }
-        const previous = this.payload!, old = this.session, explorer = old?.api.explorerHandoff?.();
+        const previous = this.payload!, old = this.session, reopenWorkbench = old?.api.workbenchOpen?.();
         this.session = undefined; await this.closeSession(old); if (this.disposed) { return; }
         let replacement: Session;
         try {
@@ -310,7 +310,7 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
             replacement = await this.startSession(previous);
             if (this.disposed) { await this.closeSession(replacement); return; }
             this.session = replacement; this.payload = previous;
-            if (explorer?.open) { await this.reopen(explorer.route); }
+            if (reopenWorkbench) { await this.reopen(); }
             void vscode.window.showWarningMessage(`AIRK ${confirmed.version} could not load. The previous interface was restored.`, 'Retry AIRK update', 'Show update log').then(action => {
                 if (this.disposed) { return; }
                 if (action === 'Retry AIRK update') { this.failedIdentity = undefined; void this.refresh(); }
@@ -320,12 +320,12 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
         }
         if (this.disposed) { await this.closeSession(replacement); return; }
         this.session = replacement; this.payload = confirmed; this.failedIdentity = undefined; this.lastFailure = undefined;
-        if (explorer?.open) { await this.reopen(explorer.route); }
+        if (reopenWorkbench) { await this.reopen(); }
         this.output.appendLine(`AIRK ${confirmed.version} interface loaded automatically. The VS Code window was kept open.`);
     }
-    private async reopen(route?: string): Promise<void> {
-        try { await vscode.commands.executeCommand('airk.explorer.open', route); }
-        catch (error) { this.output.appendLine(`The updated AIRK interface loaded, but Explorer could not reopen: ${String(error)}. Use AIRK: Open Explorer.`); }
+    private async reopen(): Promise<void> {
+        try { await vscode.commands.executeCommand('airk.workbench2.open'); }
+        catch (error) { this.output.appendLine(`The updated AIRK interface loaded, but Workbench could not reopen: ${String(error)}. Use AIRK: Open Workbench.`); }
     }
     dispose(): void {
         void this.stop();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { HitView, PassageView, SearchResultView, SearchScopeSummary, SemanticState, WebviewMessageOf } from './explorerContracts';
+import type { HitView, PassageView, SearchResultView, SearchScopeSummary, SemanticState } from './explorerContracts';
 import { orderSearchHitsByRank } from './explorerContracts';
 import type { SearchLocation, SearchState } from './workbench/contracts';
 import type { WorkbenchSearchScoring } from './generated/i3';
@@ -7,7 +7,7 @@ import { VERIFIED_SCORING_LABEL, scoredTokens, scoringCoverageNotes } from './sc
 export { VERIFIED_SCORING_LABEL, SCORING_RELEVANCE, scoredPassageNote, scoringStatusFacts, scoringStatusLines } from './scoringPresentation';
 import { explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
-import { evidenceRows } from './workbenchRender';
+import { evidenceRows } from './evidenceRows';
 import { readResultBody } from './sourceVerification';
 import type { OpenDefaultSelection } from './explorerContracts';
 
@@ -335,7 +335,12 @@ export function relativePrefix(value: string | undefined): string | undefined {
     return prefix;
 }
 
-export function searchArgs(message: WebviewMessageOf<'search.run'>): Value {
+export interface SearchInput {
+    v: 1; type: 'search.run'; requestId: string; query: string; mode: 'policy' | 'lexical' | 'vector' | 'hybrid';
+    limit: number; maxBytes: number; fullChunks: boolean; limitPerIndex?: number; pathPrefix?: string;
+}
+
+export function searchArgs(message: SearchInput): Value {
     const prefix = relativePrefix(message.pathPrefix);
     return { query: message.query, limit: message.limit, ...(message.limitPerIndex !== undefined ? { limit_per_index: message.limitPerIndex } : {}),
         max_bytes: message.maxBytes, full_chunks: message.fullChunks,
@@ -378,7 +383,7 @@ function hitViews(project: string, payload: Value, publication: string | undefin
     });
 }
 
-export function searchView(project: string, message: WebviewMessageOf<'search.run'>, payload: Value, publication: string | undefined,
+export function searchView(project: string, message: SearchInput, payload: Value, publication: string | undefined,
     refs: RefRegistry, fallback: { semantic?: SemanticState; vectorsEnabled?: boolean }, rawPayload: Value = payload,
     scoring?: WorkbenchSearchScoring, complete = false): SearchResultView {
     const combined = payload.schema === 'airk.combined-read/1';

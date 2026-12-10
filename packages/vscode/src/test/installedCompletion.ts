@@ -4,9 +4,6 @@ import {strict as assert} from 'node:assert';
 import {serializeServers} from '../model';
 import {refreshHttpAgentConfig,type LocalAgent} from '../agentMigration';
 import {sameHttpAuthority,type HttpConnectionInfo} from '../serviceHttp';
-import {renderExport} from '../workbenchRender';
-import {toolFormFields,type WorkbenchSession} from '../workbenchContracts';
-import {materializeNativeMetadata} from '../nativeMetadata';
 type Row=Record<string,any>;
 export type InstalledAgent='codex'|'claude'|'copilot';
 
@@ -59,32 +56,4 @@ export function assertInstalledEnvelopeParity(mcp:Row,cli:Row):void {
         const copy={...raw};delete copy.resultType;return installedParityValue(copy);
     };
     assert.deepEqual(envelope(mcp),envelope(cli),'Complete native/MCP tool envelopes including future fields');
-}
-export function assertInstalledInputCatalog(operations:Row,displayed:Row):void {
-    assert.deepEqual([...displayed.names].sort(),Object.keys(operations).sort(),'Complete Workbench operation catalog');
-    assert.ok(displayed.forms&&typeof displayed.forms==='object','Every actual form must be inventoried');
-    assert.deepEqual(Object.keys(displayed.forms).sort(),Object.keys(operations).sort(),'Complete Workbench form catalog');
-    assert.ok(Object.hasOwn(operations,displayed.tool),'Selected operation is advertised');
-    const fields=(schema:Row)=>toolFormFields(schema).map(field=>{
-        const select=field.type==='boolean'||!!field.values;
-        return {label:field.label,tag:select?'SELECT':'INPUT',type:select?'select-one':field.type==='integer'?'number':'text',required:field.required,min:select?'':String(field.minimum??''),max:select?'':String(field.maximum??''),minLength:select?0:field.minLength??0,maxLength:select?4096:field.maxLength??4096,options:select?['',...(field.type==='boolean'?['true','false']:field.values??[])]:[]};
-    });
-    for(const name of Object.keys(operations))assert.deepEqual(displayed.forms[name],fields(operations[name]),'Complete supported form field/input constraints: '+name);
-    assert.deepEqual(displayed.fields,displayed.forms[displayed.tool],'Selected form field/input constraints');
-}
-export interface InstalledCopies {json:string;markdown:string;selectedJson?:string;selectedMarkdown?:string}
-export function installedWorkbenchCopy(session:WorkbenchSession,format:'json'|'markdown',selected=false):string {
-    const turn=session.turns.at(-1);assert.ok(turn,'Actual Workbench turn required');
-    const logical=(value:WorkbenchSession['turns'][number])=>materializeNativeMetadata(value.envelope??{});
-    return renderExport(session,format,selected?turn.id:undefined,selected?['record-0']:undefined,logical);
-}
-export function assertInstalledWorkbenchCopies(session:WorkbenchSession,copies:InstalledCopies,selected:boolean):void {
-    assert.ok(session.turns.length>0,'Actual Workbench turn required');
-    assert.deepEqual(JSON.parse(copies.json),JSON.parse(installedWorkbenchCopy(session,'json')),'Complete full JSON copy');
-    assert.equal(copies.markdown,installedWorkbenchCopy(session,'markdown'),'Complete full Markdown copy');
-    if(selected){
-        assert.ok(copies.selectedJson&&copies.selectedMarkdown,'Actual selected UI copies required');
-        assert.deepEqual(JSON.parse(copies.selectedJson),JSON.parse(installedWorkbenchCopy(session,'json',true)),'Explicit selected JSON copy');
-        assert.equal(copies.selectedMarkdown,installedWorkbenchCopy(session,'markdown',true),'Explicit selected Markdown copy');
-    }
 }
