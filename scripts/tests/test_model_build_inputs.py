@@ -34,7 +34,7 @@ class ModelBuildInputs(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.files = {f'{profile}/{name}': (profile + name).encode()
-                      for profile in ('model-u8', 'model-s8') for name in ('model.onnx', 'tokenizer.json', 'LICENSE')}
+                      for profile in ('encoder', 'scorer') for name in ('model.fp16.safetensors', 'config.json', 'tokenizer.json', 'LICENSE')}
         self.expected = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in self.files.items()}
         for name, data in self.files.items():
             path = self.root / 'source' / name
@@ -56,22 +56,22 @@ class ModelBuildInputs(unittest.TestCase):
         owner.unpack(archive, target, self.expected)
         owner.unpack(archive, target, self.expected)
         self.assertEqual({p.relative_to(target).as_posix(): p.read_bytes() for p in target.rglob('*') if p.is_file()}, self.files)
-        (target / 'model-u8/model.onnx').write_bytes(b'wrong')
+        (target / 'encoder/model.fp16.safetensors').write_bytes(b'wrong')
         with self.assertRaises(ValueError):
             owner.unpack(archive, target, self.expected)
 
     def test_source_change_during_archive_construction_refuses_a_candidate_result(self):
-        original = zipfile.ZipFile.writestr
+        original = zipfile.ZipFile.open
         calls = 0
         names = sorted(self.expected)
-        def write(archive, entry, data, *args, **kwargs):
+        def write(archive, entry, mode='r', *args, **kwargs):
             nonlocal calls
             calls += 1
-            if calls == 1:
+            if calls == 1 and mode == 'w':
                 path = self.root / 'source' / names[1]
                 path.write_bytes(b'x' * path.stat().st_size)
-            return original(archive, entry, data, *args, **kwargs)
-        with patch.object(zipfile.ZipFile, 'writestr', new=write), self.assertRaisesRegex(ValueError, 'Packaged model input digest differs'):
+            return original(archive, entry, mode, *args, **kwargs)
+        with patch.object(zipfile.ZipFile, 'open', new=write), self.assertRaisesRegex(ValueError, 'Packaged model input digest differs'):
             owner.bundle(self.root / 'source', self.root / 'changed.zip', self.expected)
 
     def test_extra_duplicate_traversal_and_changed_bytes_refused_before_publication(self):
