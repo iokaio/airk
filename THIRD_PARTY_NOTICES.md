@@ -2,7 +2,14 @@
 
 AIRK includes no vendored source from Munarium, VCP or `temp/`. The [inspiration record](docs/inspiration.md) describes the design inputs.
 
-AIRK uses the publisher checkpoints for [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) and [gte-reranker-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base), both under Apache License 2.0. AIRK converts their floating weights to FP16 for distribution. The service uses Candle 0.11.1 on CPU with FP32 arithmetic. The catalogs identify the weights and publisher revisions. [MiniLM catalog](crates/airk-retrieval/src/model_catalog.json) · [gte catalog](scripts/workbench-scoring/gte-catalog.json)
+AIRK uses three Candle 0.11.1 crates from Hugging Face, `candle-core`, `candle-nn` and `candle-transformers`. Each offers MIT or Apache License 2.0. AIRK distributes them under Apache License 2.0. The same upstream Apache license text covers all three crates. The `safetensors` 0.8.0 crate uses Apache License 2.0. [Dependency and license review](supply-chain/reviews/candle-cpu-2026-12-10.md)
+
+Both embedded checkpoints use Apache License 2.0.
+
+- Sentence Transformers published `all-MiniLM-L6-v2` at revision `10dbd2f06a8baf40ad285b037edda610c1b9a57c`. [Publisher checkpoint](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/10dbd2f06a8baf40ad285b037edda610c1b9a57c) · [MiniLM catalog](crates/airk-retrieval/src/model_catalog.json)
+- Alibaba-NLP published `gte-reranker-modernbert-base` at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. [Publisher checkpoint](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/tree/f7481e6055501a30fb19d090657df9ec1f79ab2c) · [gte catalog](scripts/workbench-scoring/gte-catalog.json)
+
+AIRK verifies the publisher files and reproducibly converts their FP32 learned weights to FP16 safetensors. The service verifies the converted weights against the catalog digests and widens them to FP32 when loading each model on CPU.
 
 Native packages and the extension carry the model licenses and catalog records under `notices/all-MiniLM-L6-v2/` and `notices/gte-reranker-modernbert-base/`. The gte notice credits the publisher and the ModernBERT authors.
 
