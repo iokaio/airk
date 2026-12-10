@@ -43,9 +43,10 @@ write as a charge. A registry contention error reported by the new owner
 during startup is a pre-query transient and carries no worker failure charge.
 
 The startup error is communicated on the in-process owner channel before the
-reply stream closes. Public log rows carry a fixed class or a numeric SQLite
-or filesystem code. The existing private failure-detail ring keeps the cause
-chain for startup, activation and accounting errors. A committed exhausted
+reply stream closes. Once the startup receiver has closed, the owner thread
+keeps the error for opt-in private exit diagnostics. Public log rows carry a
+fixed class or a numeric SQLite or filesystem code. The private failure-detail
+ring keeps the cause chain for startup, activation and accounting errors. A committed exhausted
 circuit returns `worker_start_exhausted` through both brokered Connect and
 selection admission. After inspecting its log, an operator can request a
 project worker restart to clear the saved count. A

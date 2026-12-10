@@ -533,9 +533,13 @@ impl ChildWorker {
                     derived,
                     hooks,
                 )
-                .map_err(|error| {
-                    let _ = failures.try_send(error);
-                    anyhow::anyhow!("project owner failed")
+                .map_err(|error| match failures.try_send(error) {
+                    Ok(()) => anyhow::anyhow!("project owner failed during startup"),
+                    // Once startup settled, the join is the remaining owner of
+                    // the cause. Do not replace it with a generic exit error.
+                    Err(
+                        mpsc::TrySendError::Disconnected(error) | mpsc::TrySendError::Full(error),
+                    ) => error,
                 });
                 drop(keep_replies);
                 result
