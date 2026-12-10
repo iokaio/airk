@@ -12251,3 +12251,96 @@ keeps rmcp 3.12.1 and removes Chrono. The owning HTTP contract and native
 regressions now specify the SDK response and retain the body and dispatch
 bounds. The focused Windows commands and results are under
 artifacts/dependency-policy/focused/.
+
+### 9 December 2026 — Static ONNX Runtime container failure in PR #84
+
+The `static-inference` stage now prints up to 32 KiB each from the available
+attempt receipt, configure log and build log before returning the provisioner's
+exit status. The regression executes the Dockerfile command in a POSIX shell
+and checks early failure, bounded output on a build failure and quiet success.
+
+[CI run 48450699337, container job](https://github.com/iokaio/airk/actions/runs/48450699337/job/148826334943)
+reported a build-stage failure after 1,122 seconds in the provisioning step.
+The authenticated BuildKit history artifact (SHA-256
+`1283474e8fec2dfa01846b7b366dfc5baf5aa580adaf3c99b9c9ecc04097cb80`)
+contains the same generic error. The Docker image reached compilation with
+Debian Bookworm and GCC 12.2.0. The provisioning step exited before the
+three-hour build timeout or the 90-minute job deadline.
+
+Keep building CPU-only ORT 1.30.0 from pinned source and keep the INT8 gte inputs.
+`AIRK_MODEL_BUILD_INPUT_ASSET_ID` names asset `847347420`, the authenticated
+MiniLM model ZIP in the [build-inputs-1.9 prerelease](https://github.com/iokaio/airk/releases/tag/build-inputs-1.9).
+The acquisition contract admits only MiniLM model, tokenizer and license files.
+It provides no prebuilt ORT libraries or native build receipt.
+
+Windows verified the interactive account, effective account and default owner
+as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The Ubuntu WSL build ran as the logged-in `tyler`, UID 1000. The initial
+reservation on C: covered 16 GiB of working files and 16 GiB of default WSL swap.
+C: and D: then had 459,267,952,640 and 1,952,217,739,264 free bytes, respectively,
+against 150 and 200 GiB floors. Ubuntu's user-owned `ext4.vhdx` and default
+`%TEMP%\swap.vhdx` are on C:. The Docker Desktop engine's Linux build uses a
+root-owned image build, so local reproduction used same-user WSL. The AIRK MCP
+binding was unavailable.
+
+
+The Docker build recipe, provisioners and lockfiles matched the nine Git blobs
+from synthetic CI merge `d1a42bbd774f8ff626fa642e040373a4ccbc325e`. A WSL build
+under PRoot used the CI's Debian image digest
+`sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc`,
+the exact 38 additional Debian packages from the job, and the authenticated
+ONNX Runtime source at `f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7`.
+`python3 -B scripts/provision-static-onnx-runtime.py --destination
+/build/static-onnx-runtime --download --download-tools --build --parallel 8`
+used digest-checked cached archives and rebuilt Ninja. ORT configured in
+93.736 s. The build failed and settled in 593.548 s. Debian GCC
+12.2.0-14+deb12u1 promoted `-Wrestrict` to an error when it inlined
+`GetFunctionIdentifier` in `function_utils.cc` and `model.cc`. The
+`char_traits.h:431:56` diagnostic reported a potential overlap in
+`__builtin_memcpy`, with a size of at least 9,223,372,036,854,775,810 bytes.
+A separate WSL run using relocated compiler packages failed earlier at
+`_Unwind_Resume`. The exact Debian userspace passed that link.
+
+The configure recipe limits `-Wno-error=restrict` to C++ with Debian GCC 12
+on Linux x64. Replaying the two recorded compiler commands with that flag
+and fresh output paths compiled both files and still emitted `-Wrestrict`.
+The focused compiles took 10.282 and 13.964 s. The source and model pins stay
+at their existing identities. A complete fixed image still needs a hosted
+container run.
+
+The container test stage explicitly selects the seven CPU feature names,
+verified against Cargo 1.100.1 metadata for 19 workspace packages. The
+container input roster drops the Windows CUDA capacity probe. The upstream
+ORT recipe checks the CMake cache before compilation and when verifying
+archives, and rejects enabled or missing alternate-provider gates. The
+real Bookworm cache passed that check, including all 22 gates used by
+the pinned upstream provider dispatcher.
+
+Device-discovery decision for this branch: retain the stock implementation.
+`onnxruntime_MINIMAL_BUILD=ON` compiles the Windows graphics enumeration
+out and removes ONNX-format model loading. The Apple code reports inferred
+devices from architecture and `uname`. Linux discovery reads DRM, PCI and
+accelerator sysfs. A CPU-only source projection could use upstream's
+`device_discovery_default.cc` and preserve the full CPU provider and model
+loader. That change would replace the archive digests and require native
+link and inference qualification. The MiniLM asset has no ORT archive to
+republish.
+
+Windows container-input and build-script tests ran 34 cases with two skips.
+WSL ran 56 static ONNX cases with three platform skips and passed the
+separate 13 aggregate and notices cases, five model provisioning cases,
+ten Neo adoption cases and six model-input cases. The final Windows check
+passed four focused cache, compiler-flag and build-order tests. The final
+WSL Dockerfile failure and context admission tests each passed. The
+digest-pinned actionlint 1.7.12 passed all nine workflows. The two
+remaining Python invocations were canceled and their processes settled
+when the owner narrowed validation. `pwsh -NoProfile -File scripts/check-repo.ps1`
+checked 5,266 public files, and `git diff --check` passed.
+
+`/home/tyler/airk-builds/ci-container-190/evidence/` retains the two
+reproductions, exact compiler commands and logs, and SHA-256 inventory.
+The Windows worktree's `temp/ci-container-190/ci-build-record/artifact.zip`
+retains the authenticated BuildKit record. Cleanup verified all owned
+writers had exited and removed 5,360,677,298 apparent bytes of disposable
+WSL inputs and build files. The guest reported 906,920,566,784 bytes free
+after cleanup, with 436,218,036,224 free on C: and 1,952,209,133,568 on D:.

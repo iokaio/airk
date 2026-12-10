@@ -46,6 +46,19 @@ STATIC_COMPONENTS = ("common", "flatbuffers", "framework", "graph", "lora", "mla
 OFF_OPTIONS = ("BUILD_SHARED_LIB", "BUILD_UNIT_TESTS", "BUILD_BENCHMARKS", "BUILD_FOR_NATIVE_MACHINE",
                "MINIMAL_BUILD", "DISABLE_CONTRIB_OPS", "DISABLE_ML_OPS", "ENABLE_PYTHON", "USE_CUDA",
                "USE_DML", "USE_VCPKG", "USE_TELEMETRY", "ENABLE_LTO", "USE_COREML", "USE_KLEIDIAI")
+# Pinned ORT's alternate provider and bridge gates must resolve to OFF before
+# building. Check the cache to preserve the existing provider flag recipe.
+NON_CPU_CMAKE_OPTIONS = (
+    "USE_ACL", "USE_AZURE", "USE_CANN", "USE_COREML", "USE_CUDA", "USE_DML",
+    "USE_DNNL", "USE_JSEP", "USE_KLEIDIAI", "USE_MIGRAPHX", "USE_NNAPI_BUILTIN",
+    "USE_NV", "USE_OPENVINO", "USE_QNN", "USE_RKNPU", "USE_SNPE", "USE_TENSORRT",
+    "USE_VITISAI", "USE_VSINPU", "USE_WEBGPU", "USE_WEBNN", "USE_WINML", "USE_XNNPACK",
+    "BUILD_CUDA_QUANT_PREPROCESS", "BUILD_DAWN_SHARED_LIBRARY", "BUILD_QNN_EP_STATIC_LIB",
+    "USE_CUDA_INTERFACE", "USE_DX_INTEROP", "USE_EP_API_ADAPTERS", "USE_EXTERNAL_DAWN",
+    "USE_NCCL", "USE_NV_INTERFACE", "USE_OPENVINO_INTERFACE", "USE_QMX_KLEIDIAI_COEXIST",
+    "USE_QNN_INTERFACE", "USE_TENSORRT_BUILTIN_PARSER", "USE_TENSORRT_INTERFACE",
+    "USE_VITISAI_INTERFACE",
+)
 # One already completed, reviewed C1 source build. Import never reruns it or
 # changes its original source/build times, native cleanup result or library hashes.
 LEGACY_C1 = {
@@ -976,7 +989,16 @@ def configure_argv(destination, target, tools):
     else:
         command.extend(["-DCMAKE_C_COMPILER=" + tools["compiler"]["path"], "-DCMAKE_CXX_COMPILER=" + tools["cxx"]["path"]])
         if architecture == "x86_64":
-            command.extend(["-DCMAKE_C_FLAGS=-march=x86-64 -mtune=generic", "-DCMAKE_CXX_FLAGS=-march=x86-64 -mtune=generic"])
+            baseline = "-march=x86-64 -mtune=generic"
+            cxx_flags = baseline
+            if operating_system == "Linux" and re.match(
+                r"^(?:\S+-)?g\+\+(?:-12)? \(Debian 12\.[^)]+\) 12\.",
+                tools["cxx"].get("version_output", ""),
+            ):
+                # Bookworm GCC 12 diagnoses ORT's inlined string concatenation
+                # as overlapping at -O3. Keep the warning and other -Werror checks.
+                cxx_flags += " -Wno-error=restrict"
+            command.extend(["-DCMAKE_C_FLAGS=" + baseline, "-DCMAKE_CXX_FLAGS=" + cxx_flags])
         if operating_system == "Darwin":
             command.extend(["-DCMAKE_OSX_ARCHITECTURES=" + ("arm64" if architecture == "aarch64" else "x86_64"),
                             "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + tools["macos_deployment_target"], "-DCMAKE_OSX_SYSROOT=" + tools["macos_sdk"]])
@@ -1149,6 +1171,15 @@ def verify_cmake_cache(path, command):
     return cache
 
 
+def verify_cpu_cmake_cache(path, command):
+    cache = verify_cmake_cache(path, command)
+    for option in NON_CPU_CMAKE_OPTIONS:
+        key = "onnxruntime_" + option
+        if cache.get(key) != "OFF":
+            raise ValueError("Static ORT requires this CMake option to be OFF: " + key)
+    return cache
+
+
 def library_inventory(destination, target, build_relative="b/Release", include_supplement=False):
     build = child(destination, build_relative)
     suffix = ".lib" if TARGETS[target][0] == "Windows" else ".a"
@@ -1227,8 +1258,10 @@ def build(args, destination, target):
             write_json(running, receipt, replace=True)
             if not successful(result):
                 raise ValueError("Static ORT " + stage + " failed; complete attempt/logs retained")
+            if stage == "configure":
+                verify_cpu_cmake_cache(destination / "b/Release/CMakeCache.txt", command)
         receipt["libraries"] = library_inventory(destination, target)
-        verify_cmake_cache(destination / "b/Release/CMakeCache.txt", command)
+        verify_cpu_cmake_cache(destination / "b/Release/CMakeCache.txt", command)
         receipt["notices"] = collect_notices(destination, target)
         receipt["result"] = "libraries_built_not_yet_model_or_static_link_qualified"
         receipt["elapsed_seconds"] = round(time.monotonic() - started, 3)
@@ -1291,7 +1324,7 @@ def verify_original_build(destination, target):
         raise ValueError("Static ORT build tool version differs")
     if receipt["configure_argv"] != configure_argv(destination, target, tools):
         raise ValueError("Static ORT configure policy changed")
-    verify_cmake_cache(destination / "b/Release/CMakeCache.txt", receipt["configure_argv"])
+    verify_cpu_cmake_cache(destination / "b/Release/CMakeCache.txt", receipt["configure_argv"])
     verify_static_build_argv(destination, tools, receipt["build_argv"])
     if [row["stage"] for row in receipt["commands"]] != ["configure", "build"] or not all(successful(row) for row in receipt["commands"]):
         raise ValueError("Static ORT actual build stages did not pass/settle")
@@ -1325,8 +1358,10 @@ def legacy_inputs(destination):
         verify_file(child(destination / "b/Release", row["path"].replace("\\", "/")), row)
     if len(library_inventory(destination, "x86_64-pc-windows-msvc")) != 82:
         raise ValueError("Original C1 library roster changed")
-    cache = verify_cmake_cache(destination / "b/Release/CMakeCache.txt", original["configure"] +
-                               ["-Donnxruntime_USE_COREML=OFF", "-Donnxruntime_USE_KLEIDIAI=OFF"])
+    cache = verify_cpu_cmake_cache(
+        destination / "b/Release/CMakeCache.txt",
+        original["configure"] + ["-Donnxruntime_USE_COREML=OFF", "-Donnxruntime_USE_KLEIDIAI=OFF"],
+    )
     if cache.get("CMAKE_MSVC_RUNTIME_LIBRARY") != "MultiThreadedDLL" or cache.get("CMAKE_SYSTEM_VERSION") != "10.0.26100.0":
         raise ValueError("Original C1 dynamic CRT/SDK policy differs")
     compiler_metadata = child(destination, "b/Release/CMakeFiles/3.31.6-msvc6/CMakeCXXCompiler.cmake")

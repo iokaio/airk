@@ -420,7 +420,6 @@
     "packages/vscode/src/workbench/evidenceReads.ts",
     "packages/vscode/src/workbenchRecipeScope.ts",
     "scripts/arbiter-answer-eval/tool_names.py",
-    "scripts/cuda-component-execution/wddm_capacity_snapshot.py",
     "scripts/dev/workbench-probes/fake_client.py"
   ]
 }

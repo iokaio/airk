@@ -117,10 +117,13 @@ class StaticOrtPolicyTests(unittest.TestCase):
                 invoked = stack.enter_context(patch.object(MODULE, "run_owned", side_effect=lambda *args: {
                     "exit_code": 0, "timed_out": False, "log_oversized": False, "owned_descendants_settled": True}))
                 stack.enter_context(patch.object(MODULE, "library_inventory", return_value=[]))
-                stack.enter_context(patch.object(MODULE, "verify_cmake_cache"))
+                cache_checks = []
+                stack.enter_context(patch.object(MODULE, "verify_cpu_cmake_cache",
+                                                 side_effect=lambda *_: cache_checks.append(invoked.call_count)))
                 stack.enter_context(patch.object(MODULE, "collect_notices", return_value=[]))
                 stack.enter_context(patch.object(MODULE, "finish_build", return_value={"verified": True}))
                 self.assertEqual(MODULE.build(SimpleNamespace(parallel=workers), root, WINDOWS), {"verified": True})
+                self.assertEqual(cache_checks, [1, 2])
                 command = invoked.call_args_list[1].args[0]
                 index = command.index("--target")
                 self.assertEqual(command[index + 1:index + 3], ["all", "re2"])
@@ -190,6 +193,25 @@ class StaticOrtPolicyTests(unittest.TestCase):
                 self.assertNotIn(flag, linux)
             self.assertFalse(any("march=native" in value or "Pyke" in value or "NuGet" in value for value in linux + mac + command))
 
+    def test_bookworm_demotes_only_the_reproduced_cxx_warning(self):
+        bookworm = "x86_64-linux-gnu-g++-12 (Debian 12.2.0-14+deb12u1) 12.2.0\n"
+        cases = (
+            ("x86_64-unknown-linux-gnu", bookworm, " -Wno-error=restrict"),
+            ("x86_64-unknown-linux-gnu", "g++ (Debian 13.3.0-1) 13.3.0\n", ""),
+            ("x86_64-unknown-linux-gnu", "Debian clang version 12.0.1\n", ""),
+            ("x86_64-apple-darwin", bookworm, ""),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            baseline = "-march=x86-64 -mtune=generic"
+            for target, version, expected in cases:
+                with self.subTest(target=target, version=version):
+                    selected = tools()
+                    selected["cxx"]["version_output"] = version
+                    command = MODULE.configure_argv(root, target, selected)
+                    self.assertIn("-DCMAKE_C_FLAGS=" + baseline, command)
+                    self.assertIn("-DCMAKE_CXX_FLAGS=" + baseline + expected, command)
+
     def test_actual_cmake_cache_must_match_static_policy(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory).resolve() / "CMakeCache.txt"
@@ -199,6 +221,32 @@ class StaticOrtPolicyTests(unittest.TestCase):
             cache.write_text("onnxruntime_BUILD_SHARED_LIB:BOOL=ON\nCMAKE_BUILD_TYPE:STRING=Release\n")
             with self.assertRaises(ValueError):
                 MODULE.verify_cmake_cache(cache, command)
+
+    def test_cpu_cache_rejects_an_enabled_or_missing_provider_gate(self):
+        # The pinned configure declares these provider, bridge and build gates
+        # even when none is enabled in the command.
+        options = """
+            USE_ACL USE_AZURE USE_CANN USE_COREML USE_CUDA USE_DML USE_DNNL USE_JSEP
+            USE_KLEIDIAI USE_MIGRAPHX USE_NNAPI_BUILTIN USE_NV USE_OPENVINO USE_QNN
+            USE_RKNPU USE_SNPE USE_TENSORRT USE_VITISAI USE_VSINPU USE_WEBGPU USE_WEBNN
+            USE_WINML USE_XNNPACK BUILD_CUDA_QUANT_PREPROCESS BUILD_DAWN_SHARED_LIBRARY
+            BUILD_QNN_EP_STATIC_LIB USE_CUDA_INTERFACE USE_DX_INTEROP USE_EP_API_ADAPTERS
+            USE_EXTERNAL_DAWN USE_NCCL USE_NV_INTERFACE USE_OPENVINO_INTERFACE
+            USE_QMX_KLEIDIAI_COEXIST USE_QNN_INTERFACE USE_TENSORRT_BUILTIN_PARSER
+            USE_TENSORRT_INTERFACE USE_VITISAI_INTERFACE
+        """.split()
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory).resolve() / "CMakeCache.txt"
+            config = "".join(f"onnxruntime_{option}:BOOL=OFF\n" for option in options)
+            cache.write_text(config)
+            MODULE.verify_cpu_cmake_cache(cache, [])
+            for option in options:
+                key = "onnxruntime_" + option
+                for replacement in (f"{key}:BOOL=ON\n", ""):
+                    with self.subTest(option=option, replacement=replacement):
+                        cache.write_text(config.replace(f"{key}:BOOL=OFF\n", replacement))
+                        with self.assertRaisesRegex(ValueError, key):
+                            MODULE.verify_cpu_cmake_cache(cache, [])
 
     def test_unapproved_urls_redirects_and_traversals_are_refused(self):
         for url in ("http://github.com/a/b.zip", "https://github.com.evil.invalid/a", "https://u:p@github.com/a", "https://github.com/a?token=secret", "https://github.com/a/%2e%2e/b"):

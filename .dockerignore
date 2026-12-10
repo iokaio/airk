@@ -434,8 +434,6 @@ packages/vscode/src/management/**
 packages/vscode/src/workbench/**
 !scripts/arbiter-answer-eval/
 scripts/arbiter-answer-eval/**
-!scripts/cuda-component-execution/
-scripts/cuda-component-execution/**
 !scripts/dev/
 scripts/dev/**
 !scripts/dev/workbench-probes/
@@ -584,7 +582,6 @@ scripts/dev/workbench-probes/**
 !packages/vscode/src/workbench/evidenceReads.ts
 !packages/vscode/src/workbenchRecipeScope.ts
 !scripts/arbiter-answer-eval/tool_names.py
-!scripts/cuda-component-execution/wddm_capacity_snapshot.py
 !scripts/dev/workbench-probes/fake_client.py
 temp/
 **/.airk/

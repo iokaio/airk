@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import tempfile
 import unittest
 
@@ -230,6 +231,37 @@ class ContainerInputInventoryTests(unittest.TestCase):
             elif selected and opcode == 'COPY':
                 copied.update(words[:-1])
         self.assertEqual(copied,expected)
+
+    @unittest.skipUnless(Path("/bin/sh").is_file(), "requires the container's POSIX shell")
+    def test_static_inference_failure_reports_bounded_retained_evidence(self):
+        [command] = [
+            args for opcode, args in BUILD.docker_instructions((ROOT / "Dockerfile").read_text())
+            if opcode == "RUN" and "python3 scripts/provision-static-onnx-runtime.py" in args
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "static runtime"
+            command = command.replace("destination=/build/static-onnx-runtime",
+                                      "destination=" + shlex.quote(str(destination)), 1)
+            early_failure = subprocess.run(["/bin/sh", "-c", "python3() { return 7; }; " + command],
+                                           capture_output=True, check=False)
+            self.assertEqual((early_failure.returncode, early_failure.stderr), (7, b""))
+
+            (destination / "logs").mkdir(parents=True)
+            (destination / "build-attempt.json").write_bytes(b'{"exit_code": 1}\n')
+            (destination / "logs/configure.log").write_bytes(b"CMake configure completed\n")
+            build_log = b"omit this prefix\n" + b"x" * 32768 + b"\ncompiler: fatal error\n"
+            (destination / "logs/build.log").write_bytes(build_log)
+            failure = subprocess.run(["/bin/sh", "-c", "python3() { return 23; }; " + command],
+                                     capture_output=True, check=False)
+            self.assertEqual((failure.returncode, failure.stdout), (23, b""))
+            self.assertIn(b'{"exit_code": 1}', failure.stderr)
+            self.assertIn(b"CMake configure completed", failure.stderr)
+            self.assertEqual(failure.stderr.split(b"--- Static ORT logs/build.log (tail) ---\n")[1],
+                             build_log[-32768:])
+
+            success = subprocess.run(["/bin/sh", "-c", "python3() { return 0; }; " + command],
+                                     capture_output=True, check=False)
+            self.assertEqual((success.returncode, success.stderr), (0, b""))
 
     def test_effective_context_admits_only_manifest_external_files_and_owning_trees(self):
         manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())

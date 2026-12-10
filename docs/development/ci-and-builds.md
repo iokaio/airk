@@ -77,8 +77,15 @@ CI/native/release static provisioning runs
 for the exact target and consumes its five verified environment fields through
 `--github-env`. Local runners may use `--environment-file`; never evaluate that
 JSON as shell code or import arbitrary environment keys. Modern builds reject
-missing/mismatched static input receipts. Original compiled library reuse keeps
-its original build identity and does not become a fresh build observation.
+missing/mismatched static input receipts. Before compiling and during receipt
+verification, the provisioner checks that the pinned ORT cache disables every
+alternate execution provider and its integration gates. Reuse preserves the
+original compiled-library build identity.
+
+On Linux x64 with Debian GCC 12, the provisioner leaves the `-Wrestrict`
+diagnostic in the build log and stops treating that diagnostic as an error.
+The workaround covers the inlined ORT string concatenation that fails under
+Bookworm's Release compiler. Other warnings remain subject to ORT's checks.
 
 Windows pinned Ninja and static ORT configure commands explicitly disable MSVC
 debug information for these Release-only builds with
@@ -115,9 +122,13 @@ invented. `verified_inputs_sha256` continues to bind the complete verified resul
 This is a consumer adaptation within the existing receipt shape, not a claim of
 final symbol-link or model qualification.
 
-The container uses a dedicated cached static-inference build stage. Production
-runtime contains no Python; the test/smoke target adds Python for actual HTTP
-checks under `--network none`. Its public-copy input receipt is
+The container uses a dedicated cached static-inference build stage. If static
+ORT provisioning fails, the build prints bounded tails from the available
+configure log, build log and attempt receipt before returning the original
+failure status.
+
+Only the test/smoke target installs Python for its HTTP checks under
+`--network none`. Its public-copy input receipt is
 `actual-public-container-copy-inputs/1`, not invented Git provenance. No sources,
 private state, credentials or build caches belong in exported artifacts. See the
 [container builder](../../scripts/build-service-container.py).
@@ -172,7 +183,7 @@ Jobs install the repository-pinned Rust compiler/components, Python 3.11 and Nod
 - PR CI runs the Linux x64, Windows x64 and Apple silicon native jobs. A promoted main run builds the missing Intel Mac pair and retains the three authenticated PR pairs from the exact merged tree. Full main and manual CI build all four pairs. The Intel Mac release build and its package checks do not establish Intel qualification. [CI planner](../../scripts/ci-plan.py)
 - Before each native build, CI acquires the pinned MiniLM archive from `AIRK_MODEL_BUILD_INPUT_ASSET_ID` (asset `847347420` for 1.9.0) and builds static CPU ONNX Runtime for the target, including `x86_64-apple-darwin`. The release runtime build acquires the pinned INT8 gte graph, config and tokenizer, and stages them with both notices. The existing workspace scoring tests read that staged five-file directory before CI seals the runtime handoff.
 - The VS Code job installs both lockfiles before compiling because the editor imports shared Management views from `packages/admin`. The same inputs are installed when native qualification repeats the extension suite.
-- The Linux container job builds the runtime image and runs the one-container collection smoke. Its opt-in workspace tests receive the same five verified gte files from the container's build cache. Container timing reports explicitly record this scope and contain no synthetic test results.
+- The Linux container job builds the runtime image and runs the one-container collection smoke. Its opt-in workspace tests select the CPU feature set and receive the same five verified gte files from the container's build cache. Container timing reports explicitly record this scope and contain no synthetic test results.
 
 Dispatch **Actions / CI** with `qualification` enabled to restore workspace Clippy/tests/doctests on every native host, the full real native extension lifecycle and multi-project suite, container workspace tests/doctests, and the long workload, performance and fault campaigns. Those campaigns include the 200-edit retention plateau, large-catalog measurements, multi-page maintenance backlog, ignored real-model performance regressions, model retrieval, code benchmark, ranking/recall, quota/relocation lifecycle, usage calibration and process-termination checks. Full qualification uses `--ignore-default-filter`; its assertions and workloads remain intact. Local `cargo test` is still unfiltered. A local container qualification build uses `docker build --build-arg AIRK_QUALIFICATION=true .`; default container builds omit the duplicate workspace suite.
 

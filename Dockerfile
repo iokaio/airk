@@ -26,7 +26,17 @@ COPY scripts/provision-static-onnx-tools.py scripts/static-onnx-tools-lock.json 
 COPY scripts/provision-static-cmake-source.py scripts/static-cmake-source-lock.json ./scripts/
 COPY scripts/static-onnx-link-closure.py ./scripts/
 COPY scripts/static-onnx-aggregate.py ./scripts/
-RUN python3 scripts/provision-static-onnx-runtime.py --destination /build/static-onnx-runtime --download --download-tools --build --parallel 2
+RUN destination=/build/static-onnx-runtime; \
+    python3 scripts/provision-static-onnx-runtime.py --destination "$destination" --download --download-tools --build --parallel 2 \
+    || { status=$?; \
+        for evidence in build-attempt.json logs/configure.log logs/build.log; do \
+          if [ -f "$destination/$evidence" ]; then \
+            printf '\n--- Static ORT %s (tail) ---\n' "$evidence" >&2; \
+            tail -c 32768 "$destination/$evidence" >&2; \
+          fi; \
+        done; \
+        exit "$status"; \
+      }
 
 FROM toolchain AS source
 COPY --from=static-inference /build/static-onnx-runtime /build/static-onnx-runtime
@@ -444,7 +454,6 @@ COPY packages/vscode/src/workbench/reviewIntents.ts ./packages/vscode/src/workbe
 COPY packages/vscode/src/workbench/evidenceReads.ts ./packages/vscode/src/workbench/evidenceReads.ts
 COPY packages/vscode/src/workbenchRecipeScope.ts ./packages/vscode/src/workbenchRecipeScope.ts
 COPY scripts/arbiter-answer-eval/tool_names.py ./scripts/arbiter-answer-eval/tool_names.py
-COPY scripts/cuda-component-execution/wddm_capacity_snapshot.py ./scripts/cuda-component-execution/wddm_capacity_snapshot.py
 COPY scripts/dev/workbench-probes/fake_client.py ./scripts/dev/workbench-probes/fake_client.py
 RUN python3 scripts/build-admin-assets.py --output /build/artifacts/admin/admin-assets.json
 
@@ -462,9 +471,10 @@ RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,u
     && mkdir -p /build/ci-report \
     && case "$AIRK_QUALIFICATION" in \
       true) export AIRK_TEST_GTE_PAYLOAD=/build/temp/gte-embedded \
+        && cpu_features=bundled-model,gte-model-tests,local-inference,parser-training,stage-timing,test-i4-fixture,test-support \
         && cp scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md "$AIRK_TEST_GTE_PAYLOAD/" \
-        && python3 scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --all-features --locked --offline --no-run \
-        && python3 scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --all-features --locked --offline --ignore-default-filter \
+        && python3 scripts/ci-metrics.py run --name test-compile -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --no-run \
+        && python3 scripts/ci-metrics.py run --name test-execution -- cargo nextest run --profile ci --workspace --features "$cpu_features" --locked --offline --ignore-default-filter \
         && python3 scripts/ci-metrics.py run --name doctests -- cargo test --doc --workspace --locked --offline \
         && python3 scripts/ci-metrics.py summary \
         && cp target/nextest/ci/junit.xml artifacts/ci/timings.jsonl /build/ci-report/ ;; \
