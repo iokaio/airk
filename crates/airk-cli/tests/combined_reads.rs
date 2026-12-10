@@ -10507,7 +10507,10 @@ mod surface_closure {
         assert_eq!(members.len(), 2);
         for (member, index) in members.iter().zip(&fixture.indexes[..2]) {
             assert_eq!(member["index_id"], json!(index));
-            assert_eq!(member["outcome"], "complete");
+            assert_eq!(
+                member["outcome"], "complete",
+                "scope member {index}: {member}"
+            );
         }
     }
 
