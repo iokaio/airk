@@ -121,6 +121,14 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
     } else if let ControlMethod::ToolsCall { tool, .. } = method {
         // The tool keeps its native read allowance plus 10 seconds for this reply.
         airk_core::read_attempt::read_budget_for_tool(tool) + Duration::from_secs(10)
+    } else if matches!(
+        method,
+        ControlMethod::WorkbenchScoring {
+            request: airk_core::workbench_scoring::Request::ScoreScreenContext { .. }
+        }
+    ) {
+        // Allow the 12-second scorer budget and delivery of a partial result.
+        Duration::from_secs(15)
     } else if method.is_registry_observation() {
         airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET + Duration::from_secs(2)
     } else {

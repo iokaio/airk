@@ -84,7 +84,7 @@ In Management, **Copy or save…** offers JSON and Markdown for either the compl
 
 AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and CPU scoring readiness. You can turn off either scoring setting independently.
 
-Indexing and scoring run on the CPU on every platform. The service embeds MiniLM for retrieval and gte for scoring. Nothing else needs to be installed. Search and Screen context offer up to eight leading candidates for scoring. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
+Indexing and scoring run on the CPU on every platform. The service embeds MiniLM for retrieval and gte for scoring. Nothing else needs to be installed. AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. The same limits apply to Screen context. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 
 ## Code and documents in one index
 

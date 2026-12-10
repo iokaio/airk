@@ -54,7 +54,7 @@ export function nativeContextSelection(value: unknown, draftIds?: ReadonlySet<st
         || scoring.state === 'scored' && ids(scoring.ranked_item_ids) && scoring.ranked_item_ids.length > 0
             && typeof scoring.ordinary_count === 'number' && Number.isSafeInteger(scoring.ordinary_count)
             // The scored prefix may stop early at the time limit (decision 86).
-            && scoring.eligible_count === Math.min(8, scoring.ordinary_count)
+            && scoring.eligible_count === Math.min(10, scoring.ordinary_count)
             && scoring.ranked_item_ids.length <= scoring.eligible_count
             && scoredTokens(scoring.scored_query_tokens, 256)
             && (scoring.truncated == null || Array.isArray(scoring.truncated)

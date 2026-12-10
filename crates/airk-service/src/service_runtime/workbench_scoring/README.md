@@ -15,10 +15,12 @@ log record gives the required host bytes (`host`), requested service bytes
 An unknown observation is marked `unknown`. The model holds the reservation
 through synchronous compute and teardown.
 
-The compiler offers up to eight pairs at their natural width. It limits
+The compiler offers up to ten pairs at their natural width. It limits
 queries to 16,384 bytes and 256 tokens, and takes a UTF-8-safe passage prefix
 of at most 8,192 bytes. The pair includes three special tokens and at most
-512 tokens in total. Results disclose shortened queries and passages.
+512 tokens in total. The request has 6 seconds when every compiled pair is
+at most 256 tokens, or 12 seconds when any is longer. Results disclose
+shortened queries and passages.
 
 The CPU backbone checks cancellation between attention and feed-forward
 operations. On deadline, the service may deliver the completed prefix in

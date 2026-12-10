@@ -894,6 +894,11 @@ function Read-ScoredOrder($Envelope, [string]$Text, [bool]$ExpectScored) {
     Require ($order.state -eq 'scored' -and $order.availability -eq 'verified' -and $ranks.Count -gt 0 -and
         @($ranks | Sort-Object -Unique).Count -eq $ranks.Count -and
         @($ranks | Where-Object { $_ -lt 1 -or $_ -gt $order.ordinary_count }).Count -eq 0) 'Scoring did not disclose valid original positions.'
+    Require ($order.eligible_count -eq [Math]::Min($gte.candidate_limit, $order.ordinary_count) -and
+        @($ranks | Where-Object { $_ -gt $ranks.Count }).Count -eq 0) 'Scoring did not retain the expected leading candidate prefix.'
+    if ($ranks.Count -lt $order.eligible_count) {
+        Require ($Text.Contains("Scored $($ranks.Count) of the first $($order.eligible_count) results before the time limit")) 'Scoring did not disclose its partial result.'
+    }
     $positionLine = [regex]::Match($Text, 'Scored order[^\r\n]*Original positions and scores:\s*(.*?)\. Passage numbers')
     $textRanks = @([regex]::Matches($positionLine.Groups[1].Value, '(\d+)\s+\([-+]?\d+(?:\.\d+)?\)') |
         ForEach-Object { [int]$_.Groups[1].Value })

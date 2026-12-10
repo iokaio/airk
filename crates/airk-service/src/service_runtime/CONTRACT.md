@@ -301,7 +301,7 @@ The Workbench scoring owner verifies the embedded gte files at load and reports 
 
 Before loading gte, the service reserves 1,280 MiB for one scoring lane or 1,536 MiB for two lanes sharing the same weights. Admission checks the service limit and existing reservations and requires another 256 MiB of observed free host memory for the operating system. If two lanes are eligible, the service tries both, then one. If even one cannot be admitted, including when free host memory is unknown, the public reason is `insufficient_host_memory`. The service logs the required host headroom, requested charge, service limit, existing reservations and last observed available bytes, or `unknown`. It holds the reservation through synchronous scoring and teardown. [Workbench scoring contract](../../../../docs/campaigns/workbench-v2/scoring-contract.md#cpu-pool-and-memory-admission)
 
-An open full `find_code` read uses the same scoring presentation for CLI and MCP regardless of the usage client label. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The metadata reports scored positions or the ordinary retrieval reason under the admitted scope.
+An open full `find_code` read uses the same scoring presentation for CLI and MCP regardless of the usage client label. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The scorer uses the same request budget for Search and Screen context. It offers up to 10 candidates and uses 6 seconds if all compiled pairs are at most 256 tokens or 12 seconds if any exceeds 256. The metadata reports the completed prefix or the ordinary retrieval reason under the admitted scope.
 
 ## Setup fences are typed (23 November 2026, change-log entry 67)
 

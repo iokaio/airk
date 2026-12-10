@@ -1,6 +1,6 @@
 # Embedded CPU models
 
-AIRK uses MiniLM to turn text into 384-dimensional vectors and gte to rerank Workbench results. The service embeds each publisher's pinned FP16 safetensors, widens the learned weights to FP32 once at load and runs inference on the CPU with Candle 0.11.1. Installed clients use the models in the service.
+AIRK uses MiniLM to turn text into 384-dimensional vectors and gte to rerank Workbench results. The service embeds each publisher's pinned FP16 safetensors, widens the learned weights to FP32 once at load and runs inference on the CPU with Candle 0.11.1. Installed clients use the models in the service. AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. The same limits apply to Screen context. The service counts the query and passage together after truncation and uses 12 seconds if any pair exceeds 256 tokens.
 
 ## Reindex after upgrading
 

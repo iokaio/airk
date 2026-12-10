@@ -493,17 +493,17 @@ test('owner Prepare preserves native context fallback and refuses a scored ID ou
     } finally { fixture.client.close(); fixture.session.dispose(); }
     const first = hex('1'), second = hex('2');
     const scores = { ordinary_selected_item_ids: [first], scoring: { state: 'scored', ranked_item_ids: [second, first],
-        ordinary_count: 3, eligible_count: 3, profile_sha256: 'b'.repeat(64),
+        ordinary_count: 12, eligible_count: 10, profile_sha256: 'b'.repeat(64),
         truncated: [{ item_id: second, scored_passage_tokens: 300 }] } };
     const lines = contextScoringLines(nativeContextSelection(scores, new Set([first, second])), id => id === first ? 'History' : 'References');
     assert.deepEqual(lines, [
-        'Scored 2 of 3 eligible screen items, in relevance order: References (' + second + '), History (' + first + ').'
-            + ' Scored 2 of the first 3 screen items before the time limit; the rest are unscored.'
+        'Scored 2 of 12 eligible screen items, in relevance order: References (' + second + '), History (' + first + ').'
+            + ' Scored 2 of the first 10 screen items before the time limit; the rest are unscored.'
             + ' Long passages were scored on their first tokens: References (' + second + ') (300 tokens).',
         'Unscored selection: History (' + first + ').',
     ]);
-    // An eligible count other than the leading min(8, ordinary) is refused, as is a shortened item that was not scored.
-    for (const bad of [{ eligible_count: 2 }, { truncated: [{ item_id: hex('7'), scored_passage_tokens: 300 }] },
+    // An eligible count other than the leading min(10, ordinary) is refused, as is a shortened item that was not scored.
+    for (const bad of [{ eligible_count: 8 }, { truncated: [{ item_id: hex('7'), scored_passage_tokens: 300 }] },
         { truncated: [{ item_id: second, scored_passage_tokens: 0 }] }, { scored_query_tokens: 257 }]) {
         assert.throws(() => nativeContextSelection({ ...scores, scoring: { ...scores.scoring, ...bad } }), /does not match this preview/);
     }

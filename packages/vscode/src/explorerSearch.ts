@@ -75,7 +75,7 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
     const rows = Array.isArray(value.scored) ? value.scored.map(obj) : [];
     if (value.state !== 'scored' || !Array.isArray(hits) || value.ordinary_count !== hits.length || rows.length === 0
         // The scored prefix may stop early at the time limit (decision 86).
-        || value.eligible_count !== Math.min(8, hits.length) || rows.length > value.eligible_count
+        || value.eligible_count !== Math.min(10, hits.length) || rows.length > value.eligible_count
         || !scoredTokens(value.scored_query_tokens, 256) || rows.some(row => !scoredTokens(row.scored_passage_tokens, 509))
         || !['verified', 'unverified'].includes(String(value.availability))
         || typeof value.profile_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.profile_sha256)

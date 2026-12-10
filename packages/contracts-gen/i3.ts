@@ -1338,7 +1338,7 @@ export type WorkbenchContextScoring = {
     state: "ordinary";
 } | {
     /**
-     * The leading candidates offered for scoring, at most eight.
+     * The leading candidates offered for scoring, at most ten.
      */
     eligible_count: number;
     ordinary_count: number;
@@ -1550,7 +1550,7 @@ export type WorkbenchScoringVerification = "unchecked" | "verified" | "missing" 
 export type WorkbenchSearchScoring = {
     availability: WorkbenchScoringAvailability;
     /**
-     * The leading hits offered for scoring, at most eight.
+     * The leading hits offered for scoring, at most ten.
      */
     eligible_count: number;
     ordinary_count: number;

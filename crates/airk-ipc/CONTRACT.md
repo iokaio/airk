@@ -95,6 +95,10 @@ delivery. A typed `registry_busy` response includes the minimum retry delay.
 The optional control retry loop honors that delay and the original deadline.
 A legacy `registry_busy` failure keeps its existing retry schedule.
 
+Screen-context scoring has a 15-second response allowance. This gives the
+service time to finish the 12-second scoring request and deliver its partial
+result. Scoring status keeps the ordinary five-second response allowance.
+
 ## Interface
 
 `airk-cli` re-exports the crate as `ipc` and keeps the old paths
@@ -126,8 +130,9 @@ carries the shared Workbench owner frames. Match Hello against the registered
 generation before exposing it to the browser. Metadata relays and native
 Admin dispatch refuse registration.
 
-The connection can be idle. After the first byte of a frame, the remainder
-has a five-second deadline. Request payloads are capped at 192 KiB and
+The service allows up to 20 seconds for a context-enabled Prepare reply so
+the helper can score and assemble the context. The connection can be idle.
+After the first byte of a frame, the remainder has a five-second deadline. Request payloads are capped at 192 KiB and
 replies at 2 MiB. Invalid or truncated frames, a wrong reply ID and EOF end
 the connection. Each mutating relay writes under the exact selection guard
 at the native write and flush boundary. No failed exchange retries a Send.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 <#
 .SYNOPSIS
-Record one native eight-pair scorer measurement per Candle thread count.
+Record one native ten-pair scorer measurement per Candle thread count.
 #>
 [CmdletBinding()]
 param(
@@ -21,7 +21,7 @@ foreach ($count in $Threads | Select-Object -Unique) {
         -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $report -RedirectStandardError $errors
     if ($process.ExitCode -ne 0) { throw "Scorer measurement failed for $count threads. See $errors." }
     $receipt = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-    if ($receipt.timing.pairs -ne 8 -or $receipt.timing.candle_pool_threads -ne $count) {
+    if ($receipt.timing.pairs -ne 10 -or $receipt.timing.candle_pool_threads -ne $count) {
         throw "Unexpected native measurement in $report."
     }
 }

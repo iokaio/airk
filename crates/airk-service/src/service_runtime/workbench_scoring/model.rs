@@ -6,7 +6,10 @@ use airk_core::workbench_scoring::{
 };
 use airk_retrieval::workbench_scoring::{GteClassifier, GteCompiler, GtePair};
 use anyhow::{Result, ensure};
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct Bundle {
@@ -38,6 +41,16 @@ impl Bundle {
             config: assets[GTE_CONFIG],
             tokenizer: assets[GTE_TOKENIZER],
         })
+    }
+}
+
+pub(super) const MAX_SCORING_BUDGET: Duration = Duration::from_secs(12);
+
+fn request_budget(pairs: &[GtePair]) -> Duration {
+    if pairs.iter().any(|pair| pair.input_ids.len() > 256) {
+        MAX_SCORING_BUDGET
+    } else {
+        Duration::from_secs(6)
     }
 }
 
@@ -105,7 +118,7 @@ impl Resident {
         query: &str,
         input: &[String],
         stop: &CancellationToken,
-        deadline: Instant,
+        select_deadline: impl FnOnce(Duration) -> Instant,
     ) -> Result<Scored, ReadRefusal> {
         let route = GteRoute::Cpu;
         if input.is_empty() || input.len() > route.max_pairs() {
@@ -120,6 +133,7 @@ impl Resident {
             .map(|text| self.compiler.pair(&query, text, route))
             .collect::<Result<Vec<_>>>()
             .map_err(|_| ReadRefusal::Budget)?;
+        let deadline = select_deadline(request_budget(&pairs));
         let expired = || stop.is_cancelled() || Instant::now() >= deadline;
         let run = |pair: &GtePair| {
             self.model.forward(&pair.input_ids, || {
@@ -352,6 +366,22 @@ mod tests {
             snapshot.memory_reserved_bytes
         );
         Ok(())
+    }
+
+    #[test]
+    fn gte_request_budget_uses_the_longest_compiled_pair() {
+        let pair = |tokens| GtePair {
+            input_ids: vec![0; tokens],
+            scored_passage_tokens: None,
+        };
+        assert_eq!(
+            request_budget(&[pair(24), pair(256), pair(100)]),
+            Duration::from_secs(6)
+        );
+        assert_eq!(
+            request_budget(&[pair(24), pair(257), pair(256)]),
+            Duration::from_secs(12)
+        );
     }
 
     #[test]

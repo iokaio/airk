@@ -49,7 +49,7 @@ pub enum ContextScoring {
         #[schemars(with = "Vec<String>")]
         ranked_item_ids: Vec<Incarnation>,
         ordinary_count: usize,
-        /// The leading candidates offered for scoring, at most eight.
+        /// The leading candidates offered for scoring, at most ten.
         eligible_count: usize,
         /// Items scored on a shortened passage. Each item keeps its full text.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -184,7 +184,7 @@ pub enum SearchScoring {
         profile_sha256: Sha256Digest,
         availability: Availability,
         ordinary_count: usize,
-        /// The leading hits offered for scoring, at most eight.
+        /// The leading hits offered for scoring, at most ten.
         eligible_count: usize,
         /// The scored hits, best first. Fewer than `eligible_count` means the
         /// time limit ended scoring early; the rest keep their ordinary order.

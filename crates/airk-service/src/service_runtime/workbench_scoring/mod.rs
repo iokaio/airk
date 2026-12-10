@@ -148,11 +148,11 @@ async fn screen_context(
     }
     #[cfg(feature = "local-inference")]
     {
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
 
         let started = Instant::now();
         let context = airk_mcp::read_attempt::ReadAttemptContext::new(
-            started + Duration::from_millis(airk_core::workbench_scoring::GTE_COLD_MS),
+            started + runtime::SCORING_REPLY_BUDGET,
             tokio_util::sync::CancellationToken::new(),
         );
         let job = runtime::Job {

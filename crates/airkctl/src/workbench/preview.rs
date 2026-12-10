@@ -126,10 +126,11 @@ fn context_selection(
         // already be inside a Tokio runtime, so the synchronous client runs
         // on a separate thread under the same owner and deadline.
         std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let method = ControlMethod::WorkbenchScoring { request };
+            let deadline = std::time::Instant::now() + airk_ipc::control::response_budget(&method);
             crate::service::request_fenced_until(
                 &root,
-                ControlMethod::WorkbenchScoring { request },
+                method,
                 env!("CARGO_PKG_VERSION"),
                 instance,
                 Some(deadline),

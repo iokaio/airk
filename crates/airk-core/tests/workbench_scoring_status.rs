@@ -52,17 +52,17 @@ use airk_core::workbench_scoring::{ContextScoring, ScoringUse, SearchScoring, co
 
 #[test]
 fn coverage_notes_disclose_an_early_stop_shortened_passages_and_a_shortened_query() {
-    assert!(coverage_notes(ScoringUse::Search, 8, 8, &[], None).is_empty());
+    assert!(coverage_notes(ScoringUse::Search, 10, 10, &[], None).is_empty());
     assert_eq!(
         coverage_notes(
             ScoringUse::Search,
             5,
-            8,
+            10,
             &[("passage 2".into(), 480), ("passage 4".into(), 253)],
             Some(256),
         ),
         [
-            "Scored 5 of the first 8 results before the time limit; the rest are in ordinary order.",
+            "Scored 5 of the first 10 results before the time limit; the rest are in ordinary order.",
             "Long passages were scored on their first tokens: passage 2 (480 tokens), passage 4 (253 tokens).",
             "The query was scored on its first 256 tokens.",
         ]
@@ -80,7 +80,7 @@ fn scored_results_carry_the_eligible_count_and_optional_shortening_on_the_wire()
     });
     let whole = json!({
         "state": "scored", "scope": scope, "profile_sha256": "a".repeat(64),
-        "availability": "verified", "ordinary_count": 12, "eligible_count": 8,
+        "availability": "verified", "ordinary_count": 12, "eligible_count": 10,
         "scored": [{"ordinary_rank": 2, "score": 0.75}, {"ordinary_rank": 1, "score": 0.25}]
     });
     let decoded: SearchScoring = serde_json::from_value(whole.clone()).unwrap();

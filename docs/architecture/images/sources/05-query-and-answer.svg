@@ -38,8 +38,8 @@
 <path d="M948 536 V674" stroke="#a66312" stroke-width="4"/>
 <text x="965" y="554" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">Built-in gte scorer</text>
 <text x="965" y="583" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">On by default; can be switched off</text>
-<text x="965" y="610" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Reorders up to eight candidates</text>
-<text x="965" y="637" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Pinned fingerprints; CPU fallback</text>
+<text x="965" y="610" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Reorders up to 10 candidates</text>
+<text x="965" y="637" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">6 or 12 seconds per request</text>
 <path d="M1315,355 L1315,435 L440,435 L440,520" fill="none" stroke="#60758b" stroke-width="2.1"/>
 <polygon points="440,520 435,509 445,509" fill="#60758b"/>
 <path d="M820,605 L930,605" fill="none" stroke="#a66312" stroke-width="2.1" stroke-dasharray="7 6"/>

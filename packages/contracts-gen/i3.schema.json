@@ -5070,7 +5070,7 @@
           "additionalProperties": false,
           "properties": {
             "eligible_count": {
-              "description": "The leading candidates offered for scoring, at most eight.",
+              "description": "The leading candidates offered for scoring, at most ten.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
@@ -5874,7 +5874,7 @@
               "$ref": "#/$defs/WorkbenchScoringAvailability"
             },
             "eligible_count": {
-              "description": "The leading hits offered for scoring, at most eight.",
+              "description": "The leading hits offered for scoring, at most ten.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"

@@ -66,7 +66,7 @@ def figures(D):
     d.box(1090,195,450,160,'Partition first',['Exact immutable-index roster','One original deadline','Member results kept intact'])
     d.arrow([(510,275),(575,275)]);d.arrow([(1025,275),(1090,275)])
     d.box(60,520,760,170,'Each index Kernel retrieves candidates',['Canonical records and exact citations','Lexical and MiniLM vector retrieval','Ordinary order is always available.'])
-    d.box(930,520,610,170,'Built-in gte scorer',['On by default; can be switched off','Reorders up to eight candidates','Pinned fingerprints; CPU fallback'],AMBER,'#fff7e9')
+    d.box(930,520,610,170,'Built-in gte scorer',['On by default; can be switched off','Reorders up to 10 candidates','6 or 12 seconds per request'],AMBER,'#fff7e9')
     d.arrow([(1315,355),(1315,435),(440,435),(440,520)])
     d.arrow([(820,605),(930,605)],both=True,dashed=True,color=AMBER)
     d.box(60,820,450,140,'Whole composition',['All members and full results','Unknown work holds capacity','One original global budget'])

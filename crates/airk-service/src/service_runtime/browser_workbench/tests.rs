@@ -25,6 +25,47 @@ fn pid_reuse_browser_helper_cannot_reuse_a_dead_registration() -> anyhow::Result
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn browser_context_prepare_can_deliver_after_the_ordinary_reply_deadline() -> Result<()> {
+    use airk_core::workbench_owner::WorkbenchOwnerReply;
+    use std::time::Duration;
+
+    let id = Incarnation::from_bytes([1; 16]);
+    let scope = "02".repeat(32);
+    let prepare = serde_json::from_value(json!({"prepare_turn":{
+        "conversation_id":id, "viewed_revision":id, "adapter_id":"codex", "working_directory":".",
+        "history":{"kind":"fresh"}, "turn_kind":"work", "edit_mode":"read_only",
+        "captured_scope":{"project_ids":[], "index_ids":[], "identity":scope,
+            "member_availability":"report",
+            "selection":{"owner":"admin", "scope_identity":scope, "catalog_revision":1}},
+        "draft":{"revision":id, "read_scope_id":scope, "destination":"fixture",
+            "prompt":"review", "context_enabled":true, "attachment_budget_bytes":null,
+            "history":[], "skill":null, "evidence":[]}
+    }}))?;
+    let (mut output, mut host) = tokio::io::duplex(4096);
+    let (replies, mut incoming) = mpsc::channel(1);
+    let wait = tokio::spawn(async move { relay(&mut output, &mut incoming, prepare, None).await });
+    let frame: WorkbenchOwnerRequestFrame = read_helper_frame(&mut host, HELPER_REQUEST_BYTES)
+        .await?
+        .context("expected context Prepare")?;
+    tokio::time::advance(Duration::from_secs(13)).await;
+    tokio::task::yield_now().await;
+    assert!(!wait.is_finished());
+    replies
+        .send(WorkbenchOwnerOutputFrame::Reply(WorkbenchOwnerReply {
+            id: frame.id,
+            outcome: WorkbenchOwnerOutcome::Refused {
+                code: "fixture".into(),
+                retryable: false,
+            },
+        }))
+        .await?;
+    assert!(
+        matches!(wait.await??, WorkbenchOwnerOutcome::Refused { code, .. } if code == "fixture")
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Result<()> {
     let project: QueryProjectId = "prj_01010101010101010101010101010101".parse()?;

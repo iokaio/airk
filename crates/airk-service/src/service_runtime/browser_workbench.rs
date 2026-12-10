@@ -26,7 +26,8 @@ use airk_endpoint::admin_contract::local::workbench::{
     feedback::{BrowserFeedbackRequest, BrowserFeedbackResult},
 };
 use airk_ipc::workbench::{
-    HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES, HELPER_REQUEST_BYTES, read_helper_frame,
+    HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES, HELPER_REQUEST_BYTES, owner_reply_budget,
+    read_helper_frame,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -632,6 +633,7 @@ async fn relay(
     fence: Option<&Scope>,
 ) -> Result<WorkbenchOwnerOutcome> {
     let id = new_instance_id()?;
+    let reply_budget = owner_reply_budget(&request, HELPER_FRAME_DEADLINE);
     let frame = WorkbenchOwnerRequestFrame {
         id,
         request: serde_json::value::to_raw_value(&request)?,
@@ -643,7 +645,7 @@ async fn relay(
         HELPER_REQUEST_BYTES,
     )
     .await?;
-    tokio::time::timeout(HELPER_FRAME_DEADLINE, async {
+    tokio::time::timeout(reply_budget, async {
         loop {
             match replies
                 .recv()

@@ -20,6 +20,7 @@ use airk_core::{
 };
 use airk_ipc::{
     frame::{read_frame_limited, write_frame_limited},
+    workbench::owner_reply_budget,
     workbench_recording::{self as wire, Authorization},
 };
 use std::{
@@ -414,8 +415,9 @@ impl Broker {
                     };
                 request.preview_binding = Some(Box::new(binding.clone()));
                 // The window observation has its own budget. Start the owner reply clock at relay.
-                let outcome =
-                    self.relay(Request::PrepareTurn(request), Instant::now() + DEADLINE)?;
+                let request = Request::PrepareTurn(request);
+                let reply_budget = owner_reply_budget(&request, DEADLINE);
+                let outcome = self.relay(request, Instant::now() + reply_budget)?;
                 if let Outcome::TurnPrepared { result, .. } = &outcome
                     && let TurnOutcome::Ready { request, .. } = &result.outcome
                 {

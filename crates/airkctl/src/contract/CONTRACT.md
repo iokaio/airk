@@ -1161,4 +1161,4 @@ Linux and macOS broker the same Workbench owner frames over an inherited
 private Unix socket. The host verifies that both streams identify its
 live native launcher before reading owner frames.
 
-**CPU scoring in I2.** Scored Search reports `eligible_count` and optional `scored_query_tokens`. A shortened position carries `scored_passage_tokens`. Scored Screen context reports `eligible_count`, optional `truncated` items and optional `scored_query_tokens`. An ordinary-order result carries the native read refusal. The scoring status is available through I3 and the owner channel. [Decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)
+**CPU scoring in I2.** Scored Search reports `eligible_count` and optional `scored_query_tokens`. A shortened position carries `scored_passage_tokens`. Scored Screen context reports `eligible_count`, optional `truncated` items and optional `scored_query_tokens`. Both `eligible_count` fields can report up to 10. An ordinary-order result carries the native read refusal. The scoring status is available through I3 and the owner channel. [Decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)

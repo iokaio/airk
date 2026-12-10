@@ -5,14 +5,14 @@ use super::model::{self, Bundle, Resident};
 use airk_core::{
     agent_assist::settings::SettingsApply,
     service::ControlResponse,
-    workbench_scoring::{GTE_COLD_MS, GTE_WARM_MS, GteRoute, ReadRefusal, ScoringUse},
+    workbench_scoring::{GTE_COLD_MS, GTE_LANE_WAIT_MS, GteRoute, ReadRefusal, ScoringUse},
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use std::{
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 
 pub(in crate::service_runtime) struct Owner<T = Resident> {
@@ -102,7 +102,7 @@ pub(super) trait ScoreJob<T>: Send + 'static {
         model: &mut Option<T>,
         options: &CancellationToken,
         context: &ReadAttemptContext,
-        deadline: Instant,
+        deadline: &mut ScoreDeadline,
         verified: &mut bool,
     ) -> Result<Score, ReadRefusal>;
 }
@@ -193,20 +193,22 @@ impl ScoreJob<Resident> for Job {
         model: &mut Option<Resident>,
         options: &CancellationToken,
         context: &ReadAttemptContext,
-        deadline: Instant,
+        deadline: &mut ScoreDeadline,
         verified: &mut bool,
     ) -> Result<Score, ReadRefusal> {
         self.check_live(context)?;
         if model.is_none() {
-            *model = Some(self.open(deadline, verified)?);
+            *model = Some(self.open(deadline.end, verified)?);
         }
         self.check_live(context)?;
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline.end {
             return Err(ReadRefusal::TimedOut);
         }
         let resident = model.as_mut().ok_or(ReadRefusal::Runtime)?;
         let inputs = &self.inputs[..self.inputs.len().min(GteRoute::Cpu.max_pairs())];
-        let scored = resident.score(&self.query, inputs, options, deadline)?;
+        let scored = resident.score(&self.query, inputs, options, |budget| {
+            deadline.select(budget)
+        })?;
         Ok(Score {
             eligible: inputs.len(),
             logits: scored.logits,
@@ -295,6 +297,26 @@ pub(super) struct Score {
 /// After the deadline terminates the in-flight pair, the worker has this long
 /// to hand back the completed prefix.
 const PREFIX_HANDBACK: Duration = Duration::from_millis(250);
+pub(super) const SCORING_REPLY_BUDGET: Duration =
+    model::MAX_SCORING_BUDGET.saturating_add(PREFIX_HANDBACK);
+
+/// Model opening and pair compilation start under the request's maximum budget.
+/// As soon as the pair widths are known, the worker sets the deadline for
+/// both inference and the owner waiting for its result.
+pub(super) struct ScoreDeadline {
+    end: Instant,
+    selection: Option<(Instant, oneshot::Sender<Instant>)>,
+}
+
+impl ScoreDeadline {
+    fn select(&mut self, budget: Duration) -> Instant {
+        if let Some((started, notify)) = self.selection.take() {
+            self.end = self.end.min(started + budget);
+            let _ = notify.send(self.end);
+        }
+        self.end
+    }
+}
 
 impl<T: Send + 'static> Owner<T> {
     fn custody(&self) -> std::sync::MutexGuard<'_, Custody<T>> {
@@ -385,7 +407,7 @@ impl<T: Send + 'static> Owner<T> {
             permit = self.lane.clone().acquire_owned() => drop(permit.map_err(|_| ReadRefusal::Busy)?),
         }
         let (job, context) = request(Instant::now());
-        self.score(job, &context).await
+        self.run(job, &context, false).await
     }
 
     pub(super) async fn score(
@@ -393,31 +415,44 @@ impl<T: Send + 'static> Owner<T> {
         job: impl ScoreJob<T>,
         context: &ReadAttemptContext,
     ) -> Result<Score, ReadRefusal> {
+        self.run(job, context, true).await
+    }
+
+    async fn run(
+        &self,
+        job: impl ScoreJob<T>,
+        context: &ReadAttemptContext,
+        use_pair_budget: bool,
+    ) -> Result<Score, ReadRefusal> {
         let admitted = self
             .admission
             .clone()
             .try_acquire_owned()
             .map_err(|_| ReadRefusal::Busy)?;
         let (started, ticket) = job.admission();
-        let warm_deadline = context
+        let lane_deadline = context
             .deadline()
-            .min(started + Duration::from_millis(GTE_WARM_MS));
+            .min(started + Duration::from_millis(GTE_LANE_WAIT_MS));
         let lane = tokio::select! {
             biased;
             () = self.closing.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
             () = ticket.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
             () = context.cancellation().cancelled() => return Err(ReadRefusal::TimedOut),
-            () = tokio::time::sleep_until(warm_deadline.into()) => return Err(ReadRefusal::Busy),
+            () = tokio::time::sleep_until(lane_deadline.into()) => return Err(ReadRefusal::Busy),
             permit = self.lane.clone().acquire_owned() => permit.map_err(|_| ReadRefusal::Busy)?,
         };
         job.check_live(context)?;
         let model = self.custody().idle.take();
-        let deadline = if model.is_some() {
-            warm_deadline
+        let ceiling = if use_pair_budget {
+            model::MAX_SCORING_BUDGET
         } else {
-            context
-                .deadline()
-                .min(started + Duration::from_millis(GTE_COLD_MS))
+            Duration::from_millis(GTE_COLD_MS)
+        };
+        let end = context.deadline().min(started + ceiling);
+        let (notify, mut selected) = oneshot::channel();
+        let mut deadline = ScoreDeadline {
+            end,
+            selection: use_pair_budget.then_some((started, notify)),
         };
         let stop = CancellationToken::new();
         let _stop_on_drop = stop.clone().drop_guard();
@@ -437,7 +472,7 @@ impl<T: Send + 'static> Owner<T> {
                 &mut model,
                 &options,
                 &native_context,
-                deadline,
+                &mut deadline,
                 &mut verified,
             );
 
@@ -456,7 +491,7 @@ impl<T: Send + 'static> Owner<T> {
                 custody.observation.verified = false;
                 custody.observation.model_refusal = Some(reason);
                 drop(model.take());
-            } else if matches!(output, Err(ReadRefusal::Runtime)) && Instant::now() < deadline {
+            } else if matches!(output, Err(ReadRefusal::Runtime)) && Instant::now() < deadline.end {
                 drop(model.take());
             }
             custody.park(&worker_ticket, &mut model)?;
@@ -466,19 +501,27 @@ impl<T: Send + 'static> Owner<T> {
                 Ok(score)
             })
         });
-        tokio::select! {
-            biased;
-            () = self.closing.cancelled() => Err(ReadRefusal::ConfigurationChanged),
-            () = ticket.cancelled() => Err(ReadRefusal::ConfigurationChanged),
-            () = context.cancellation().cancelled() => Err(ReadRefusal::TimedOut),
-            result = &mut task => result.map_err(|_| ReadRefusal::Runtime)?,
-            () = tokio::time::sleep_until(deadline.into()) => {
-                // The deadline ends scoring, not the result: stop the pair
-                // in flight and take the prefix the worker already scored.
-                stop.cancel();
-                match tokio::time::timeout(PREFIX_HANDBACK, &mut task).await {
-                    Ok(result) => result.map_err(|_| ReadRefusal::Runtime)?,
-                    Err(_) => Err(ReadRefusal::TimedOut),
+        let timer = tokio::time::sleep_until(end.into());
+        tokio::pin!(timer);
+        let mut awaiting_selection = use_pair_budget;
+        loop {
+            tokio::select! {
+                biased;
+                () = self.closing.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
+                () = ticket.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
+                () = context.cancellation().cancelled() => return Err(ReadRefusal::TimedOut),
+                result = &mut task => return result.map_err(|_| ReadRefusal::Runtime)?,
+                Ok(chosen) = &mut selected, if awaiting_selection => {
+                    awaiting_selection = false;
+                    timer.as_mut().reset(chosen.into());
+                }
+                () = &mut timer => {
+                    // Stop the in-flight pairs and collect the finished prefix.
+                    stop.cancel();
+                    return match tokio::time::timeout(PREFIX_HANDBACK, &mut task).await {
+                        Ok(result) => result.map_err(|_| ReadRefusal::Runtime)?,
+                        Err(_) => Err(ReadRefusal::TimedOut),
+                    };
                 }
             }
         }
@@ -560,7 +603,7 @@ mod tests {
                 model: &mut Option<Resident>,
                 stop: &CancellationToken,
                 _: &ReadAttemptContext,
-                _: Instant,
+                _: &mut ScoreDeadline,
                 _: &mut bool,
             ) -> Result<Score, ReadRefusal> {
                 let mut stage = 0;
@@ -647,6 +690,8 @@ mod tests {
         ticket: CancellationToken,
         started: Instant,
         hold: Option<std::sync::mpsc::Receiver<()>>,
+        selected: Mutex<Option<oneshot::Sender<()>>>,
+        stopped: Mutex<Option<oneshot::Sender<()>>>,
     }
 
     impl ScoreJob<()> for PrefixJob {
@@ -665,14 +710,29 @@ mod tests {
         fn attempt(
             &self,
             model: &mut Option<()>,
-            _options: &CancellationToken,
+            options: &CancellationToken,
             _context: &ReadAttemptContext,
-            deadline: Instant,
+            deadline: &mut ScoreDeadline,
             _verified: &mut bool,
         ) -> Result<Score, ReadRefusal> {
             *model = Some(());
-            // The third pair is in flight when the deadline arrives.
-            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            // The third pair is in flight until the owner cancels it.
+            deadline.select(Duration::from_secs(6));
+            self.selected
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(())
+                .unwrap();
+            tokio::runtime::Handle::current().block_on(options.cancelled());
+            self.stopped
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(())
+                .unwrap();
             if let Some(hold) = &self.hold {
                 let _ = hold.recv();
             }
@@ -688,30 +748,42 @@ mod tests {
     fn prefix_request(
         scorer: &Owner<()>,
         hold: Option<std::sync::mpsc::Receiver<()>>,
-    ) -> (PrefixJob, ReadAttemptContext) {
-        // A resident model and a request admitted just under the warm budget
-        // ago: its deadline is 40 ms away without any test-side waiting.
+    ) -> (
+        PrefixJob,
+        ReadAttemptContext,
+        oneshot::Receiver<()>,
+        oneshot::Receiver<()>,
+    ) {
+        // A resident model and a request using the injected Tokio clock.
         let ticket = scorer.ticket();
         scorer.custody().park(&ticket, &mut Some(())).unwrap();
-        let started =
-            Instant::now() + Duration::from_millis(40) - Duration::from_millis(GTE_WARM_MS);
+        let started = tokio::time::Instant::now().into_std();
         let context = ReadAttemptContext::new(
             Instant::now() + Duration::from_secs(30),
             CancellationToken::new(),
         );
+        let (selected, did_select) = oneshot::channel();
+        let (stopped, did_stop) = oneshot::channel();
         let job = PrefixJob {
             ticket: scorer.ticket(),
             started,
             hold,
+            selected: Mutex::new(Some(selected)),
+            stopped: Mutex::new(Some(stopped)),
         };
-        (job, context)
+        (job, context, did_select, did_stop)
     }
 
-    #[tokio::test]
-    async fn the_deadline_returns_the_scored_prefix_instead_of_a_timeout() {
-        let scorer = Owner::<()>::default();
-        let (job, context) = prefix_request(&scorer, None);
-        let score = scorer.score(job, &context).await.unwrap();
+    #[tokio::test(start_paused = true)]
+    async fn gte_the_deadline_returns_the_scored_prefix_instead_of_a_timeout() {
+        let scorer = Arc::new(Owner::<()>::default());
+        let (job, context, selected, stopped) = prefix_request(&scorer, None);
+        let active = scorer.clone();
+        let result = tokio::spawn(async move { active.score(job, &context).await });
+        selected.await.unwrap();
+        tokio::time::advance(Duration::from_secs(6) + Duration::from_millis(1)).await;
+        stopped.await.unwrap();
+        let score = result.await.unwrap().unwrap();
         assert_eq!(
             score,
             Score {
@@ -724,15 +796,18 @@ mod tests {
         assert!(scorer.observe().active);
     }
 
-    #[tokio::test]
-    async fn a_worker_that_does_not_hand_back_in_time_is_a_timeout() {
-        let scorer = Owner::<()>::default();
+    #[tokio::test(start_paused = true)]
+    async fn gte_a_worker_that_does_not_hand_back_in_time_is_a_timeout() {
+        let scorer = Arc::new(Owner::<()>::default());
         let (release, hold) = std::sync::mpsc::channel();
-        let (job, context) = prefix_request(&scorer, Some(hold));
-        assert_eq!(
-            scorer.score(job, &context).await,
-            Err(ReadRefusal::TimedOut)
-        );
+        let (job, context, selected, stopped) = prefix_request(&scorer, Some(hold));
+        let active = scorer.clone();
+        let result = tokio::spawn(async move { active.score(job, &context).await });
+        selected.await.unwrap();
+        tokio::time::advance(Duration::from_secs(6) + Duration::from_millis(1)).await;
+        stopped.await.unwrap();
+        tokio::time::advance(PREFIX_HANDBACK + Duration::from_millis(1)).await;
+        assert_eq!(result.await.unwrap(), Err(ReadRefusal::TimedOut));
         // The worker still owns the lane until it settles.
         assert!(scorer.busy());
         release.send(()).unwrap();
@@ -788,7 +863,7 @@ mod tests {
             model: &mut Option<Model>,
             _options: &CancellationToken,
             _context: &ReadAttemptContext,
-            _deadline: Instant,
+            _deadline: &mut ScoreDeadline,
             _verified: &mut bool,
         ) -> Result<Score, ReadRefusal> {
             if let Some((released, seen)) = &self.predecessor {

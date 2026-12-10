@@ -90,8 +90,7 @@ impl Search {
             return Ok(());
         }
         self.require_scope_live(context)?;
-        let limit = airk_core::workbench_scoring::GteRoute::Cpu.max_pairs();
-        let Some((count, passages)) = self.passages(result, limit) else {
+        let Some((count, passages)) = self.passages(result) else {
             return Err(SelectionRead::Refused(SCOPE_UNAVAILABLE));
         };
         if count == 0 {
@@ -148,7 +147,8 @@ impl Search {
         Ok(())
     }
 
-    fn passages(&self, result: &Value, limit: usize) -> Option<(usize, Vec<String>)> {
+    fn passages(&self, result: &Value) -> Option<(usize, Vec<String>)> {
+        let limit = airk_core::workbench_scoring::GteRoute::MAX_PAIRS;
         let body = canonical_body(result)?;
         if body["schema"] == airk_core::combined_reads::COMBINED_READ_SCHEMA {
             self.combined_passages(&body, limit).ok()
@@ -445,12 +445,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scope_absence_and_crossed_window_reply_refuse_scoring() {
-        let search = search();
-        let mut result = json!({"structuredContent":{"hits":[]}});
-        assert!(search.passages(&result, 4).is_none());
-        result["structuredContent"]["scope_observation"] = json!({
+    fn member_scope(search: &Search) -> Value {
+        json!({
             "schema":1, "qualifier":"selected_subset", "fingerprint":"01".repeat(32),
             "selection": search.scope.observation(),
             "members": [{
@@ -459,11 +455,44 @@ mod tests {
                     "membership_revision":CatalogRevision::INITIAL}],
                 "source_revision":CatalogRevision::INITIAL, "policy_epoch":0, "policy_digest":null
             }]
-        });
-        assert_eq!(search.passages(&result, 4), Some((0, Vec::new())));
+        })
+    }
+
+    #[test]
+    fn gte_search_offers_only_the_first_ten_of_twelve_results() {
+        let mut search = search();
+        search.code = true;
+        let hits: Vec<_> = (1..=12)
+            .map(|rank| {
+                json!({
+                    "path": format!("src/item{rank}.rs"), "name": format!("item{rank}"),
+                    "line": rank, "kind": "definition", "role": "source", "live": "unchecked",
+                    "first_uses": [], "tests": []
+                })
+            })
+            .collect();
+        let result =
+            json!({"structuredContent":{"scope_observation":member_scope(&search),"results":hits}});
+        let (ordinary, passages) = search.passages(&result).unwrap();
+        assert_eq!(ordinary, 12);
+        assert_eq!(
+            passages,
+            (1..=10)
+                .map(|rank| format!("item{rank}\n\n"))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn scope_absence_and_crossed_window_reply_refuse_scoring() {
+        let search = search();
+        let mut result = json!({"structuredContent":{"hits":[]}});
+        assert!(search.passages(&result).is_none());
+        result["structuredContent"]["scope_observation"] = member_scope(&search);
+        assert_eq!(search.passages(&result), Some((0, Vec::new())));
         result["structuredContent"]["scope_observation"]["selection"]["scope_identity"] =
             json!("af".repeat(32));
-        assert!(search.passages(&result, 4).is_none());
+        assert!(search.passages(&result).is_none());
     }
 
     #[test]

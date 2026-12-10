@@ -1,7 +1,7 @@
 # gte on macOS
 
 Run the native scorer qualification on the arm64 service image. The timed
-command records one eight-pair request and grades all ten query groups
+command records one ten-pair request and grades all ten query groups
 against the publisher and Darwin arm64 controls. Keep its JSON output
 outside the Cargo target. [Native scorer qualification](../../../crates/airk-service/src/scoring_qualification/README.md)
 

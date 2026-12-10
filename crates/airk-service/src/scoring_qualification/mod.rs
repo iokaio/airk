@@ -2,7 +2,7 @@
 //! Native verification entry points for the built-in gte scorer.
 
 /// Verify the embedded classifier and evaluate frozen panel row zero.
-/// With timing enabled, also grade all 30 logits and measure one eight-pair request.
+/// With timing enabled, also grade all 30 logits and measure one ten-pair request.
 #[cfg(feature = "local-inference")]
 pub fn verify_runtime(timing: bool) -> anyhow::Result<serde_json::Value> {
     crate::service_runtime::verify_workbench_runtime(timing)

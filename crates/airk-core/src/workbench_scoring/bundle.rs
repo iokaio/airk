@@ -19,7 +19,8 @@ pub const GTE_MAX_PASSAGE_BYTES: usize = 8192;
 /// A query keeps its first 256 tokens for scoring, so every passage keeps at
 /// least 253 of the 512 compiled positions (decision 86).
 pub const GTE_MAX_QUERY_TOKENS: usize = 256;
-pub const GTE_WARM_MS: u64 = 2000;
+/// Maximum wait to acquire the single scorer lane.
+pub const GTE_LANE_WAIT_MS: u64 = 2000;
 pub const GTE_COLD_MS: u64 = 10_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,7 +34,7 @@ impl GteRoute {
 
     pub const fn max_pairs(self) -> usize {
         match self {
-            Self::Cpu => 8,
+            Self::Cpu => 10,
         }
     }
 

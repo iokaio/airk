@@ -166,6 +166,13 @@ test('local scoring retains the original passages and toggles order without anot
     assert.throws(() => scoredSearch(meta, original, { ...capture, identity: '7'.repeat(64) }), failure('EVIDENCE_MISMATCH'));
     assert.throws(() => scoredSearch(meta, original, { ...capture, indexes: ['idx_' + '7'.repeat(32)] }), failure('EVIDENCE_MISMATCH'));
     assert.throws(() => scoredSearch({ ...meta, ordinary_count: 4, eligible_count: 4 }, original, capture), failure('EVIDENCE_MISMATCH'));
+    const twelve = { ...original, hits: Array.from({ length: 12 }, (_, i) => ({ ...original.hits[0], text: String(i + 1) })) };
+    const firstTen = { ...meta, ordinary_count: 12, eligible_count: 10 };
+    const prefix = scoredSearch(firstTen, twelve, capture)!;
+    assert.deepEqual(orderSearchHits(twelve.hits, prefix, false).map(hit => hit.text),
+        ['2', '1', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']);
+    assert.match(scoringMessage(prefix), /Scored 2 of the first 10 results before the time limit; the rest are in ordinary order/);
+    assert.throws(() => scoredSearch({ ...firstTen, eligible_count: 8 }, twelve, capture), failure('EVIDENCE_MISMATCH'));
     original.scope_observation.members[0].source_root_ids = [];
     assert.throws(() => scoredSearch(meta, original, capture), failure('EVIDENCE_MISMATCH'));
 });

@@ -97,7 +97,7 @@ pub(crate) fn run(timing: bool) -> Result<Value> {
         let passages: Vec<String> = inputs
             .iter()
             .flat_map(|group| group.passages.iter().cloned())
-            .take(8)
+            .take(10)
             .collect();
         let before = Instant::now();
         let scored = resident
@@ -105,12 +105,12 @@ pub(crate) fn run(timing: bool) -> Result<Value> {
                 &inputs[0].query,
                 &passages,
                 &CancellationToken::new(),
-                before + Duration::from_secs(60),
+                |_| before + Duration::from_secs(60),
             )
-            .map_err(|reason| anyhow::anyhow!("eight-pair sample refused: {reason:?}"))?;
-        ensure!(scored.logits.len() == 8, "eight-pair sample stopped early");
+            .map_err(|reason| anyhow::anyhow!("ten-pair sample refused: {reason:?}"))?;
+        ensure!(scored.logits.len() == 10, "ten-pair sample stopped early");
         report["timing"] = json!({
-            "pairs": 8, "input": "gte-inputs.json query 0 and passages 0..7 in panel order",
+            "pairs": 10, "input": "gte-inputs.json query 0 and passages 0..9 in panel order",
             "elapsed_ms": before.elapsed().as_secs_f64() * 1000.0, "lanes": lanes,
             "candle_pool_threads": candle_core::utils::get_num_threads(),
         });
@@ -141,12 +141,13 @@ fn panel(resident: &Resident, inputs: &[Group; 10], fp32: &[f64; 30]) -> Result<
     let mut failed_rows = Vec::new();
     let mut maximum = [(0.0_f64, 0usize); 4];
     for (group, input) in inputs.iter().enumerate() {
+        let deadline = Instant::now() + Duration::from_secs(60);
         let result = resident
             .score(
                 &input.query,
                 &input.passages,
                 &CancellationToken::new(),
-                Instant::now() + Duration::from_secs(60),
+                |_| deadline,
             )
             .map_err(|reason| anyhow::anyhow!("panel group {group} refused: {reason:?}"))?;
         ensure!(
@@ -269,13 +270,9 @@ mod tests {
         let resident = open(lanes, Instant::now() + Duration::from_millis(GTE_COLD_MS))?;
         let inputs = vec![" z".repeat(508); lanes];
         let run = || {
+            let deadline = Instant::now() + Duration::from_secs(60);
             resident
-                .score(
-                    "Question",
-                    &inputs,
-                    &CancellationToken::new(),
-                    Instant::now() + Duration::from_secs(60),
-                )
+                .score("Question", &inputs, &CancellationToken::new(), |_| deadline)
                 .map_err(|r| anyhow::anyhow!("long pair refused: {r:?}"))
         };
         let scored = run()?;
@@ -299,6 +296,59 @@ mod tests {
             delta <= charge,
             "observed peak grew by {delta} bytes against {charge} reserved"
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "run once on an optimized build to measure the short and long request budgets"]
+    fn gte_measure_ten_short_and_long_pairs() -> anyhow::Result<()> {
+        use super::*;
+
+        let lanes = preferred_lanes(
+            std::thread::available_parallelism().map_or(1, usize::from),
+            airk_core::service_resources::ResourcePreset::Balanced,
+        );
+        let resident = open(lanes, Instant::now() + Duration::from_millis(GTE_COLD_MS))?;
+        for (label, passages, expected_budget) in [
+            (
+                "short",
+                vec!["A local index stores source paths.".to_owned(); 10],
+                Duration::from_secs(6),
+            ),
+            (
+                "long",
+                vec![
+                    "The local index stores paths and collects evidence for each search request. "
+                        .repeat(80);
+                    10
+                ],
+                Duration::from_secs(12),
+            ),
+        ] {
+            let started = Instant::now();
+            let score = resident.score(
+                "Where are the source paths?",
+                &passages,
+                &CancellationToken::new(),
+                |budget| {
+                    assert_eq!(budget, expected_budget);
+                    started + budget
+                },
+            );
+            let elapsed = started.elapsed();
+            let count = match score {
+                Ok(scored) => scored.logits.len(),
+                Err(airk_core::workbench_scoring::ReadRefusal::TimedOut) => 0,
+                Err(reason) => anyhow::bail!("{label} pair measurement failed: {reason:?}"),
+            };
+            if label == "short" {
+                assert_eq!(count, 10);
+            }
+            println!(
+                "10 {label} pairs: {:.3} s, {count} scored",
+                elapsed.as_secs_f64()
+            );
+        }
         Ok(())
     }
 

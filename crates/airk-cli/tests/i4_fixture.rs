@@ -222,11 +222,11 @@ fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Re
     scoring_through_private_installation()
 }
 
-/// Decision 86 through a real private service: eight long candidates are
+/// Real private service: ten long candidates are
 /// scored on shortened passages in rank order, and a request that reaches the
 /// time limit returns its scored prefix instead of a timeout.
 ///
-/// `AIRK_TEST_SCORING_CORPUS` may name a source folder; its first eight
+/// `AIRK_TEST_SCORING_CORPUS` may name a source folder; its first ten
 /// text files of 4 KiB or more then supply the passages, read-only.
 #[cfg(all(
     debug_assertions,
@@ -240,7 +240,7 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{ContextCandidate, ContextScoring, Request},
     };
-    use anyhow::ensure;
+    use anyhow::{Context, ensure};
     use std::{
         path::{Path, PathBuf},
         time::{Duration, Instant},
@@ -265,7 +265,7 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
             {
                 found.push(path);
             }
-            if found.len() >= 8 {
+            if found.len() >= 10 {
                 break;
             }
         }
@@ -276,7 +276,7 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
         Some(root) => {
             let mut files = Vec::new();
             text_files(Path::new(&root), &mut files)?;
-            ensure!(files.len() == 8, "the corpus needs eight text files");
+            ensure!(files.len() == 10, "the corpus needs ten text files");
             files
                 .into_iter()
                 .map(|path| {
@@ -292,7 +292,7 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
                 })
                 .collect::<anyhow::Result<_>>()?
         }
-        None => (0..8)
+        None => (0..10)
             .map(|index| {
                 let line = format!(
                     "Section {index} explains how the service schedules indexing work and reports each finished job to its owner.\n"
@@ -312,9 +312,11 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
         // Wait for the startup warm-up, so the request below is a warm one.
         let ready = Instant::now() + Duration::from_secs(15);
         loop {
-            let status = service.request(ControlMethod::WorkbenchScoring {
-                request: Request::Status,
-            })?;
+            let status = service
+                .request(ControlMethod::WorkbenchScoring {
+                    request: Request::Status,
+                })
+                .context("read scorer status before the long-pair request")?;
             if matches!(&status, ControlResponse::WorkbenchScoring { scoring }
                 if scoring.availability.is_some())
             {
@@ -323,7 +325,7 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
             ensure!(Instant::now() < ready, "the scorer did not warm up");
             std::thread::yield_now();
         }
-        let ids: Vec<_> = (0..8)
+        let ids: Vec<_> = (0..10)
             .map(|index| Incarnation::from_bytes([0x90 + index; 16]))
             .collect();
         let mut reports = Vec::new();
@@ -332,20 +334,22 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
             "Where are finished jobs reported?",
         ] {
             let started = Instant::now();
-            let response = service.request(ControlMethod::WorkbenchScoring {
-                request: Request::ScoreScreenContext {
-                    query: query.into(),
-                    ordinary_count: 8,
-                    candidates: ids
-                        .iter()
-                        .zip(&passages)
-                        .map(|(item_id, (_, text))| ContextCandidate {
-                            item_id: *item_id,
-                            text: text.clone(),
-                        })
-                        .collect(),
-                },
-            })?;
+            let response = service
+                .request(ControlMethod::WorkbenchScoring {
+                    request: Request::ScoreScreenContext {
+                        query: query.into(),
+                        ordinary_count: 12,
+                        candidates: ids
+                            .iter()
+                            .zip(&passages)
+                            .map(|(item_id, (_, text))| ContextCandidate {
+                                item_id: *item_id,
+                                text: text.clone(),
+                            })
+                            .collect(),
+                    },
+                })
+                .context("score ten long Screen context candidates")?;
             let elapsed = started.elapsed();
             let ControlResponse::WorkbenchContextScoring {
                 scoring:
@@ -364,10 +368,10 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
                     serde_json::to_string(&response)?
                 );
             };
-            // Independent expectations. Eight candidates were offered; the
+            // Independent expectations. Ten of the twelve candidates were offered; the
             // scored ones are the leading ones, each once.
-            assert_eq!((ordinary_count, eligible_count), (8, 8));
-            assert!((1..=8).contains(&ranked_item_ids.len()));
+            assert_eq!((ordinary_count, eligible_count), (12, 10));
+            assert!((1..=10).contains(&ranked_item_ids.len()));
             let mut scored = ranked_item_ids.clone();
             scored.sort();
             assert_eq!(scored, ids[..ranked_item_ids.len()]);
@@ -379,9 +383,9 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
                 assert!((253..=508).contains(&row.scored_passage_tokens));
             }
             assert_eq!(scored_query_tokens, None);
-            // The warm limit is 2 s; the reply follows it within the 250 ms
-            // handback and the local round trip.
-            assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
+            // The long-pair limit is 12 s, followed by the existing handback
+            // allowance and the same local round-trip tolerance.
+            assert!(elapsed < Duration::from_secs(14), "{elapsed:?}");
             reports.push(serde_json::json!({
                 "query": query,
                 "elapsed_ms": elapsed.as_secs_f64() * 1000.0,
@@ -395,8 +399,9 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
         }
         Ok(reports)
     })();
-    service.shutdown()?;
+    let shutdown = service.shutdown();
     let reports = outcome?;
+    shutdown.context("shut down the private long-pair scoring fixture")?;
     eprintln!(
         "gte long-passage run: {}",
         serde_json::json!({

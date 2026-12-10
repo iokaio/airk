@@ -118,12 +118,12 @@ The service executable includes `Alibaba-NLP/gte-reranker-modernbert-base` in bo
 
 The service verifies the model inputs against the lengths and SHA-256 digests in its catalogs. Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle.
 
-- **Up to eight candidates.** Search and Screen context offer their first eight eligible candidates in ordinary rank order.
+- **Up to 10 candidates.** AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. Screen context uses the same limits. A request qualifies for 12 seconds when any compiled query-passage pair exceeds 256 tokens after truncation.
 - **Long passages are scored on their first tokens.** The model reads 512 tokens for each pair of query and passage. A longer passage is scored on the leading tokens that fit, and a query on its first 256. The result names each item scored this way. Every result keeps its full text, location and ordinary position.
-- **The time limit keeps the scored prefix.** Scoring has 2 seconds once the model is loaded, and 10 seconds when a request must load it. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and leaves the rest in ordinary order.
+- **The time limit keeps the scored prefix.** At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and leaves the rest in ordinary order.
 - **Threads follow the service preset.** At startup, AIRK sizes the shared inference pool from the service CPU budget and honors existing `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS` settings. Restart the service to apply a changed CPU budget.
 
-On the development workstation (Threadripper PRO 5975WX) the eight-pair reference request took 449 ms. The same request on Mac Neo took 807 ms. Both runs used four inference threads.
+In the 10 December 2026 Candle comparison, the original eight-pair reference request took 449 ms on the development workstation (Threadripper PRO 5975WX) and 807 ms on Mac Neo. Both runs used four inference threads. [Measured inputs](../campaigns/workbench-v2/onnx-removal-plan.md#native-measurements-on-10-december-2026)
 
 If scoring produces zero scores, AIRK gives the reason and returns ordinary Search order or unscored Screen context. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../campaigns/workbench-v2/scoring-contract.md)
 
@@ -223,7 +223,7 @@ The Workbench issue register also retains dated candidate findings and test-harn
 - **Agent scope over MCP.** An MCP read that has only a workspace path returns `scope_required` until you save a default with `airk scope default` or pass an explicit index or set. CLI reads can infer the single index that covers the current folder.
 - **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../history/campaigns/arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
 - **Agent answer text in full-text trails.** The streamed answer is shown to you unchanged. With full-text recording on, the retained trail uses its existing partial secret filter rather than the shared diagnostic redactor. Deferred until after 1.9.
-- **Scoring speed.** A long request can reach the time limit before all eight results are scored. The result says how many were scored.
+- **Scoring speed.** A long request can reach the time limit before all 10 results are scored. The result says how many were scored.
 - **Intel Mac qualification.** The retained scoring check ran under Rosetta on Apple silicon. Scoring on a physical Intel Mac remains unqualified.
 - **Case witnesses.** Version 1 supports only a direct native executable that reads the fixture on stdin and writes Manuscript DOCX on stdout, within 60 seconds, a 256 MiB executable, a 1 MiB fixture and an 8 MiB document. Other cases return `custody_unavailable` before launch.
 - **Python test counts.** Python `unittest` has no qualified runner, and a pytest console report does not establish its pass count. Review these runs as indexed logs.
