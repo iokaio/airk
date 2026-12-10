@@ -159,6 +159,43 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn gte_compiles_all_frozen_panel_rows_at_their_natural_widths() -> Result<()> {
+        #[derive(Deserialize)]
+        struct Group {
+            query: String,
+            passages: [String; 3],
+        }
+        #[derive(Deserialize)]
+        struct Pair {
+            indices: [usize; 1],
+            width: usize,
+            input_ids: Vec<i64>,
+            attention_mask: Vec<i64>,
+        }
+        let inputs: [Group; 10] = serde_json::from_slice(include_bytes!(
+            "../../../../fixtures/inference-reference/gte-inputs.json"
+        ))?;
+        let expected: [Pair; 30] = serde_json::from_slice(include_bytes!(
+            "../../../../scripts/workbench-scoring/gte-panel-tensors.json"
+        ))?;
+        let compiler = compiler()?;
+        for (row, witness) in expected.iter().enumerate() {
+            let group = &inputs[row / 3];
+            let query = compiler.query(&group.query)?;
+            let pair = compiler.pair(&query, &group.passages[row % 3], GteRoute::Cpu)?;
+            assert_eq!(witness.indices, [row]);
+            assert_eq!(pair.input_ids, witness.input_ids, "panel row {row}");
+            assert_eq!(pair.input_ids.len(), witness.width);
+            assert_eq!(witness.attention_mask, vec![1; witness.width]);
+            assert_eq!(
+                (query.scored_tokens, pair.scored_passage_tokens),
+                (None, None)
+            );
+        }
+        Ok(())
+    }
+
     /// Independent expectations: " z" is one token (1182), "Question" is
     /// one token, and the pair template adds three special tokens.
     #[test]

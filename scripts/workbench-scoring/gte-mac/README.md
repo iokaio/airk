@@ -1,27 +1,9 @@
-# gte macOS qualification probe
+# gte on macOS
 
-The probe reproduces the Darwin arm64 INT8 witness with the static CPU runtime. It records process memory, timing and logits for each frozen batch.
-
-Build from a verified arm64 ONNX Runtime 1.30.0 source and static archive and
-the matching locked nlohmann JSON headers. The CPU build command is:
-
-```sh
-xcrun clang++ -std=c++20 -O2 -fobjc-arc -mmacosx-version-min=13.3 \
-  -I "$ort/source/include/onnxruntime/core/session" \
-  -I "$ort/b/Release/_deps/nlohmann_json-src/include" \
-  scripts/workbench-scoring/gte-mac/probe.mm "$ort/aggregate/libonnxruntime.a" \
-  -framework Foundation -o "$probe"
-```
-
-```sh
-"$probe" cpu "$inputs/model_int8.onnx" "$inputs/padded4.json"
-```
-
-Use `padded8.json` for the eight-pair diagnostic and `serial.json` to
-compare scalar logits across all pairs. Each timing plan has 22 batches.
-The percentiles exclude the first batch and use the remaining 21 samples.
-Store reports under the private run root. Native scorer and installed-client
-qualification use the service and package owners.
+Run the native scorer qualification on the arm64 service image. The timed
+command records one eight-pair request and grades all ten query groups
+against the publisher and Darwin arm64 controls. Keep its JSON output
+outside the Cargo target. [Native scorer qualification](../../../crates/airk-service/src/scoring_qualification/README.md)
 
 ## Unsigned macOS packaging candidates
 

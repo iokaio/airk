@@ -10,7 +10,7 @@ use std::{path::Path, sync::Arc};
 #[cfg(test)]
 mod embedded_tests;
 
-/// An old ONNX publication is retained evidence, not a compatible vector space.
+/// Check whether a recorded MiniLM profile still matches the active model catalog.
 pub(crate) fn semantic_upgrade_pending(
     store: &FileStore,
     objects: Option<&ModelObjectSet>,
@@ -20,16 +20,16 @@ pub(crate) fn semantic_upgrade_pending(
     };
     if !objects
         .assets
-        .contains_key(&airk_core::model_objects::ModelAssetName::ModelOnnx)
+        .contains_key(&airk_core::model_objects::ModelAssetName::ModelFp16Safetensors)
     {
         return Ok(false);
     }
     let observed = if objects.shared.is_some() {
         store.shared_model_source(objects).and_then(|source| {
-            airk_retrieval::model::onnx_asset_metadata_uses_active_catalog(&source, objects)
+            airk_retrieval::model::minilm_asset_metadata_uses_active_catalog(&source, objects)
         })
     } else {
-        airk_retrieval::model::onnx_object_metadata_uses_active_catalog(store.directory(), objects)
+        airk_retrieval::model::minilm_object_metadata_uses_active_catalog(store.directory(), objects)
     };
     match observed {
         Ok(active) => Ok(!active),
@@ -47,7 +47,7 @@ pub(crate) fn semantic_upgrade_pending(
                     shared.owner == airk_store::service::model_files::model_scope(runtime)?,
                     "shared model belongs to another runtime"
                 );
-                if !airk_retrieval::model::onnx_asset_references_may_be_active(objects)? {
+                if !airk_retrieval::model::minilm_asset_references_may_be_active(objects)? {
                     return Ok(true);
                 }
             }
@@ -119,7 +119,7 @@ impl Kernel {
         Ok(self)
     }
     /// The native adapter supplies authenticated embedded assets. This binding
-    /// permits metadata reads and remote inference, not a local ORT engine.
+    /// permits metadata reads and delegates computation to the native owner.
     pub fn with_embedded_service_models(
         self,
         runtime: &Path,

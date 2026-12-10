@@ -8,7 +8,6 @@ use airk_core::{
     workbench_scoring::{GTE_COLD_MS, GTE_WARM_MS, GteRoute, ReadRefusal, ScoringUse},
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
-use ort::session::RunOptions;
 use std::{
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
@@ -84,14 +83,6 @@ impl<T> Custody<T> {
     }
 }
 
-struct StopOnDrop(Arc<RunOptions>);
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        let _ = self.0.terminate();
-    }
-}
-
 pub(super) struct Job {
     pub owner: Weak<super::super::State>,
     pub started: Instant,
@@ -109,11 +100,32 @@ pub(super) trait ScoreJob<T>: Send + 'static {
     fn attempt(
         &self,
         model: &mut Option<T>,
-        options: &RunOptions,
+        options: &CancellationToken,
         context: &ReadAttemptContext,
         deadline: Instant,
         verified: &mut bool,
     ) -> Result<Score, ReadRefusal>;
+}
+
+fn log_memory_refusal(
+    log: &airk_host::service_logs::Log,
+    service_limit: u64,
+    reserved: u64,
+    available: Option<u64>,
+) {
+    let required_host = model::FIRST_LANE_BYTES + (256 << 20);
+    let charge = model::FIRST_LANE_BYTES;
+    let free = available.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+    // The structured log accepts lowercase ASCII, digits and underscores, up to 128 bytes.
+    let code = format!(
+        "gte_host_{required_host}_charge_{charge}_limit_{service_limit}_reserved_{reserved}_available_{free}"
+    );
+    log.record_code(
+        airk_core::service_logs::LogKind::ModelFailed,
+        None,
+        None,
+        Some(&code),
+    );
 }
 
 impl Job {
@@ -126,28 +138,26 @@ impl Job {
         else {
             return Err(ReadRefusal::Runtime);
         };
-        if observation
-            .configuration
-            .memory_bytes
-            .is_some_and(|bytes| bytes < (1536 << 20))
-        {
-            return Err(ReadRefusal::InsufficientHostMemory);
-        }
-        // Charge the sessions to the service resource reservation, which
-        // also checks freshly observed free memory, before any graph loads.
+        // Let the accounting actor test both the service limit and fresh OS headroom.
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| ReadRefusal::Runtime)?;
-        let (policy, reservation) = model::admit_sessions(
-            model::ThreadPolicy::for_host(
-                observation.logical_cpus,
-                observation.configuration.preset,
-            ),
+        let (policy, reservation) = model::admit_lanes(
+            model::preferred_lanes(observation.logical_cpus, observation.configuration.preset),
             |bytes| {
                 runtime
                     .block_on(state.supervisor.reserve_optional(bytes))
                     .ok()
             },
-        )?;
-        let bundle = Bundle::load(&model::executable()?, GteRoute::Cpu, deadline)?;
+        )
+        .inspect_err(|_| {
+            log_memory_refusal(
+                &state.log,
+                observation.memory_limit_bytes,
+                observation.memory_reserved_bytes,
+                airk_kernel::service_resource_observations::available_memory()
+                    .or(observation.available_memory_bytes),
+            );
+        })?;
+        let bundle = Bundle::load(deadline)?;
         *verified = true;
         if Instant::now() >= deadline {
             return Err(ReadRefusal::TimedOut);
@@ -181,7 +191,7 @@ impl ScoreJob<Resident> for Job {
     fn attempt(
         &self,
         model: &mut Option<Resident>,
-        options: &RunOptions,
+        options: &CancellationToken,
         context: &ReadAttemptContext,
         deadline: Instant,
         verified: &mut bool,
@@ -241,9 +251,6 @@ pub(in crate::service_runtime) fn prewarm(
     } else {
         return;
     };
-    if !model::executable().is_ok_and(|image| model::model_dir(&image).is_ok()) {
-        return;
-    }
     let owner = Arc::downgrade(state);
     let expected_revision = settings.revision.clone();
     let warming = Arc::clone(state);
@@ -286,7 +293,7 @@ pub(super) struct Score {
 }
 
 /// After the deadline terminates the in-flight pair, the worker has this long
-/// to hand back the scored prefix. One ORT node is a few milliseconds.
+/// to hand back the completed prefix.
 const PREFIX_HANDBACK: Duration = Duration::from_millis(250);
 
 impl<T: Send + 'static> Owner<T> {
@@ -412,9 +419,9 @@ impl<T: Send + 'static> Owner<T> {
                 .deadline()
                 .min(started + Duration::from_millis(GTE_COLD_MS))
         };
-        let options = Arc::new(RunOptions::new().map_err(|_| ReadRefusal::Runtime)?);
-        let _stop = StopOnDrop(options.clone());
-        let stop = options.clone();
+        let stop = CancellationToken::new();
+        let _stop_on_drop = stop.clone().drop_guard();
+        let options = stop.clone();
         let custody = self.custody.clone();
         let native_context = context.clone();
         let worker_ticket = ticket.clone();
@@ -468,7 +475,7 @@ impl<T: Send + 'static> Owner<T> {
             () = tokio::time::sleep_until(deadline.into()) => {
                 // The deadline ends scoring, not the result: stop the pair
                 // in flight and take the prefix the worker already scored.
-                let _ = stop.terminate();
+                stop.cancel();
                 match tokio::time::timeout(PREFIX_HANDBACK, &mut task).await {
                     Ok(result) => result.map_err(|_| ReadRefusal::Runtime)?,
                     Err(_) => Err(ReadRefusal::TimedOut),
@@ -482,6 +489,157 @@ impl<T: Send + 'static> Owner<T> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn gte_memory_refusal_logs_byte_counts_and_preserves_the_public_reason() -> anyhow::Result<()> {
+        use airk_core::workbench_scoring::ContextScoring;
+        let dir = tempfile::tempdir()?;
+        let control = dir.path().join("private-control");
+        airk_host::local_ipc::prepare_root(&control)?;
+        let (log, writer) = airk_host::service_logs::Log::start(
+            control.clone(),
+            airk_core::identity::Incarnation::from_bytes([1; 16]),
+        );
+        for available in [Some(1_342_177_280), None] {
+            log_memory_refusal(&log, 4_294_967_296, 536_870_912, available);
+        }
+        drop(writer);
+        let records = airk_host::service_logs::recent(&control, 8)?.records;
+        let mut codes: Vec<_> = records
+            .into_iter()
+            .map(|r| (r.kind, r.code.unwrap()))
+            .collect();
+        codes.sort_by(|a, b| a.1.cmp(&b.1));
+        let prefix =
+            "gte_host_1610612736_charge_1342177280_limit_4294967296_reserved_536870912_available_";
+        assert_eq!(
+            codes,
+            [
+                (
+                    airk_core::service_logs::LogKind::ModelFailed,
+                    format!("{prefix}1342177280")
+                ),
+                (
+                    airk_core::service_logs::LogKind::ModelFailed,
+                    format!("{prefix}unknown")
+                ),
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(ContextScoring::Ordinary {
+                reason: ReadRefusal::InsufficientHostMemory
+            })?,
+            serde_json::json!({"state":"ordinary", "reason":"insufficient_host_memory"})
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "gte-model-tests")]
+    #[tokio::test]
+    async fn gte_settings_revocation_during_a_long_pair_holds_the_charge_until_settled()
+    -> anyhow::Result<()> {
+        use airk_core::{identity::Incarnation, service_resources::ResourceConfiguration};
+        use airk_kernel::service_resources::Resources;
+        struct LongPair {
+            ticket: CancellationToken,
+            entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+            resume: Mutex<std::sync::mpsc::Receiver<()>>,
+        }
+        impl ScoreJob<Resident> for LongPair {
+            fn admission(&self) -> (Instant, CancellationToken) {
+                (Instant::now(), self.ticket.clone())
+            }
+            fn settings_current(&self) -> bool {
+                !self.ticket.is_cancelled()
+            }
+            fn check_live(&self, _: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+                Ok(())
+            }
+            fn attempt(
+                &self,
+                model: &mut Option<Resident>,
+                stop: &CancellationToken,
+                _: &ReadAttemptContext,
+                _: Instant,
+                _: &mut bool,
+            ) -> Result<Score, ReadRefusal> {
+                let mut stage = 0;
+                model.as_ref().unwrap().qualify_long_pair(|| {
+                    stage += 1;
+                    if stage == 3 {
+                        // Attention in block zero has returned. Hold the handoff so the
+                        // test observes custody while real synchronous compute is pending.
+                        self.entered
+                            .lock()
+                            .unwrap()
+                            .take()
+                            .unwrap()
+                            .send(())
+                            .unwrap();
+                        self.resume
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(10))
+                            .unwrap();
+                    }
+                    if stop.is_cancelled() {
+                        Err(ReadRefusal::TimedOut)
+                    } else {
+                        Ok(())
+                    }
+                })?;
+                panic!("revoked long pair completed")
+            }
+        }
+        let owner = Arc::new(Owner::default());
+        let resources = Resources::new(ResourceConfiguration::default(), 8, Some(16 << 30))?;
+        let before = resources.snapshot().memory_reserved_bytes;
+        let charge = resources.reserve_optional(
+            Incarnation::from_bytes([1; 16]),
+            model::FIRST_LANE_BYTES,
+            Some(8 << 30),
+        )?;
+        let bundle = Bundle::load(Instant::now() + Duration::from_secs(60))
+            .map_err(|r| anyhow::anyhow!("{r:?}"))?;
+        let resident =
+            Resident::open(bundle, 1, Some(charge)).map_err(|r| anyhow::anyhow!("{r:?}"))?;
+        let ticket = owner.ticket();
+        owner.custody().park(&ticket, &mut Some(resident)).unwrap();
+        let (entered, at_boundary) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume) = std::sync::mpsc::channel();
+        let job = LongPair {
+            ticket,
+            entered: Mutex::new(Some(entered)),
+            resume: Mutex::new(resume),
+        };
+        let active = Arc::clone(&owner);
+        let task = tokio::spawn(async move {
+            active
+                .score(
+                    job,
+                    &ReadAttemptContext::new(
+                        Instant::now() + Duration::from_secs(30),
+                        CancellationToken::new(),
+                    ),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(10), at_boundary).await??;
+        let current = owner.reset_resources();
+        assert!(!current.is_cancelled());
+        assert_eq!(task.await?, Err(ReadRefusal::ConfigurationChanged));
+        assert_eq!(owner.lane.available_permits(), 0);
+        assert_eq!(
+            resources.snapshot().memory_reserved_bytes,
+            before + model::FIRST_LANE_BYTES
+        );
+        resume_tx.send(())?;
+        let _settled =
+            tokio::time::timeout(Duration::from_secs(10), owner.lane.acquire()).await??;
+        assert_eq!(resources.snapshot().memory_reserved_bytes, before);
+        assert!(owner.custody().idle.is_none());
+        Ok(())
+    }
 
     /// A job whose worker scores two of four pairs before the deadline, then
     /// either hands the prefix back or stays blocked until released.
@@ -507,7 +665,7 @@ mod tests {
         fn attempt(
             &self,
             model: &mut Option<()>,
-            _options: &RunOptions,
+            _options: &CancellationToken,
             _context: &ReadAttemptContext,
             deadline: Instant,
             _verified: &mut bool,
@@ -628,7 +786,7 @@ mod tests {
         fn attempt(
             &self,
             model: &mut Option<Model>,
-            _options: &RunOptions,
+            _options: &CancellationToken,
             _context: &ReadAttemptContext,
             _deadline: Instant,
             _verified: &mut bool,

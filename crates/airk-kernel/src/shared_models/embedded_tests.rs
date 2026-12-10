@@ -183,11 +183,12 @@ fn same_runtime_retired_manifest_arms_the_shared_semantic_upgrade_fence() -> Res
     let metadata = store.directory().join("objects/models");
     fs::create_dir_all(&metadata)?;
     let selected = airk_retrieval::model_catalog::selected_profile()?;
-    let retain = |manifest: &airk_retrieval::model::OnnxManifest| -> Result<ModelObjectSet> {
+    let retain = |manifest: &airk_retrieval::model::MiniLmManifest| -> Result<ModelObjectSet> {
         let raw = serde_json::to_vec(manifest)?;
         let mut refs = std::collections::BTreeMap::new();
         for (name, digest) in [
-            (ModelAssetName::ModelOnnx, &manifest.model_sha256),
+            (ModelAssetName::ModelFp16Safetensors, &manifest.model_sha256),
+            (ModelAssetName::ConfigJson, &manifest.config_sha256),
             (ModelAssetName::TokenizerJson, &manifest.tokenizer_sha256),
             (ModelAssetName::License, &manifest.license_sha256),
         ] {
@@ -233,7 +234,7 @@ fn same_runtime_retired_manifest_arms_the_shared_semantic_upgrade_fence() -> Res
     );
     assert!(
         !metadata
-            .join(old.assets[&ModelAssetName::ModelOnnx].sha256.to_string())
+            .join(old.assets[&ModelAssetName::ModelFp16Safetensors].sha256.to_string())
             .exists(),
         "metadata fence read weights"
     );
@@ -258,11 +259,12 @@ fn missing_retired_shared_metadata_is_pending_but_missing_active_metadata_stays_
     fs::write(source.join("memo.md"), b"original source remains unchanged")?;
     let profile = airk_retrieval::model_catalog::selected_profile()?;
     let build =
-        |manifest: &airk_retrieval::model::OnnxManifest| -> Result<(Vec<u8>, ModelObjectSet)> {
+        |manifest: &airk_retrieval::model::MiniLmManifest| -> Result<(Vec<u8>, ModelObjectSet)> {
             let raw = serde_json::to_vec(manifest)?;
             let mut refs = BTreeMap::new();
             for (name, digest) in [
-                (ModelAssetName::ModelOnnx, &manifest.model_sha256),
+                (ModelAssetName::ModelFp16Safetensors, &manifest.model_sha256),
+                (ModelAssetName::ConfigJson, &manifest.config_sha256),
                 (ModelAssetName::TokenizerJson, &manifest.tokenizer_sha256),
                 (ModelAssetName::License, &manifest.license_sha256),
             ] {
