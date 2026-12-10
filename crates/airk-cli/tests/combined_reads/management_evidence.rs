@@ -278,7 +278,12 @@ impl<'a> Comparison<'a> {
                     && editor_reply["error"]["code"] == native["error"]["code"]
                     && cli_error["native"] == native["error"]
                     && editor_reply["error"]["native"] == native["error"],
-                "{tool}: CLI or I2 failed to retain the native pre-query refusal"
+                "{tool}: CLI or I2 failed to retain the native pre-query refusal\n\
+                 arguments: {args}\nCLI exit: {}\nCLI error: {cli_error}\n\
+                 editor error: {}\nnative error: {}",
+                local.status,
+                editor_reply["error"],
+                native["error"],
             );
         }
         self.cursors = match [
