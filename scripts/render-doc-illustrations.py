@@ -71,7 +71,7 @@ def main():
         if ordinal < 3:
             arrow(draw, (x + 308, 380), (x + 331, 380))
     card(draw, (56, 533, 473, 703), "Coverage", ["Freshness at inventory time", "Partial and unknown stay visible"])
-    card(draw, (492, 533, 909, 703), "Controls", ["Index Now, pause and resume", "Choose mode and storage"])
+    card(draw, (492, 533, 909, 703), "Controls", ["Pause indexing or Resume indexing", "Queue reindex"])
     card(draw, (928, 533, 1384, 703), "Traceability", ["Path, hash and original location", "Reindex to include later changes"])
     draw.text((58, 748), "Explanatory diagram, not an editor screenshot. Coverage is separate from retrieval quality.", font=font(22), fill=MUTED)
     image.save(OUTPUT / "index-to-context.png", optimize=True)
