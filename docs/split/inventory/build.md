@@ -45,9 +45,9 @@ file: `test_service_runtime_build.py`.
 | Line | Current assumption | Required change |
 |---|---|---|
 | :48-65 `cargo_binary(name, profile, features)` | Hard-codes `-p airk-cli --bin <name>`; one call at :462 with `"airk"`, `local-inference` [V] | Add a `package` parameter. Build `airk` (`airk-cli`, later `airk-service` per U34) with `local-inference`. Build `airkctl` from its own crate (U27) with no features, in the same staging and under the same source identity [I]. |
-| :68-76 `check_lightweight_dependencies()` | Defined but **never called** in `main()`; only mocked at `test_service_runtime_build.py:335`. Checks `airk-cli --no-default-features` [V] | Retarget it to `-p airkctl` and call it during the build. Forbid `ort*`, `tokenizers`, `tract-*`. Enforce the U27 edge set (`airk-core`, `airk-process`, `airk-ipc` only) against a checked-in expectation [I]. |
+| :68-76 `check_lightweight_dependencies()` | Defined but **never called** in `main()`; only mocked at `test_service_runtime_build.py:335`. Checks `airk-cli --no-default-features` [V] | Retarget it to `-p airkctl` and call it during the build. Reject inference and tokenizer dependencies in the client. Enforce the U27 edge set (`airk-core`, `airk-process`, `airk-ipc` only) against a checked-in expectation [I]. |
 | :40-45 `verify_embedded_models`; :223-234 `verify_model_smoke` | Run `executables[0]` with `--verify-bundled-models` / `--verify-model-smoke` [V] | Pin both to the **service** image by name, not by index. Index 0 must not silently become `airkctl` after a reorder (S). |
-| :207-220 `verify_static_imports` | Called once at :475 on `executables[0]` [V] | Run it on both images. `airk`: no external ORT. `airkctl`: no ORT import and no inference symbols (S + C). |
+| :207-220 `verify_static_imports` | Called once at :475 on `executables[0]` [V] | Inspect imports on both images and reject inference symbols in the CLI. |
 | :242-263 `source_identity()` | Roster is Cargo files, `crates`, a few scripts, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `third_party`. **No frontend inputs** [V] | Add `packages/ui/**`, `packages/admin/**`, their `package.json`/lock files, the esbuild config, the contract-generator inputs and outputs, the admin build script, the Node toolchain pin, and the admin asset inventory (A, §10.5.4). Any frontend-only change must change this digest. |
 | :280-293 `seal_install_payload` | `airk-install.json` schema 1 inventories every staged file [V] | Both executables enter automatically once staged. Add the admin inventory digest to the build receipt, not the install manifest, unless I4 says otherwise [I]. |
 | :296-308 `write_pair_metadata` | `airk-runtime.json` schema 2 holds `airk_sha256` only. `--version` must print `"<stem> <version>"` [V] | Define a new pair schema (3) with `airk_sha256` and `airkctl_sha256`. `airkctl --version` must print `airkctl <version>`, which is an I2 output contract. Gate it by version; never infer a missing image. |
@@ -56,7 +56,7 @@ file: `test_service_runtime_build.py`.
 | :379-396 `macos_bundle_files` | `CFBundleExecutable=airk`; LaunchAgents run `airk runtime login-serve` [V] | `airkctl` is nested code in `Contents/MacOS` (§9.5). The LaunchAgent arguments follow the I1 role catalog (the `login-serve` role name is an I1 item) [I]. |
 | :399-416 `arrange_macos_bundle` | Moves `("airk","airk-embed")` into the bundle [V] | Move `airk` and `airkctl`. |
 | :418-435 `sign_development_macos_bundle` | Ad-hoc signs the bundle [V] | Ad-hoc sign the nested `airkctl` before the bundle. |
-| :483-490 build receipt (`airk-build.json`, schema 1, ≤16 KiB) | Records source, profile, runtime, rustc, ORT and smoke results [V] | Add an `admin_assets` block: bundle digest, inventory digest, Node/npm versions, lock digests. Add an `airkctl` import report. Check the 16 KiB bound again (A). |
+| :483-490 build receipt (`airk-build.json`, schema 1, ≤16 KiB) | Records source, profile, runtime, rustc and embedded model smoke results [V] | Add an `admin_assets` block: bundle digest, inventory digest, Node/npm versions, lock digests. Add an `airkctl` import report. Check the 16 KiB bound again (A). |
 | :462-495 `main()` | One compile, then the checks [V] | Order: verify the sealed admin bundle → build `airk` (embedding it) → build `airkctl` → arrange → checks → metadata → seal (§A.17). |
 
 ## A.2 Packaging and transfer (P)
@@ -75,14 +75,14 @@ file: `test_service_runtime_build.py`.
 | File:line | Assumption | Class | Required change | Tests |
 |---|---|---|---|---|
 | `local-build.py:132-150` | `runtime_executables(...)[0]` (:134). Single-main check and message "single-main inventory" (:138-141). Forbidden set (:142). One `BIN` placeholder (:146-150) [V] | P/A | Build the admin bundle first, through the builder. Check the pair. Add `CTL_BIN`. `airkctl` must not be in the forbidden set. Update `scripts/local-build-README.md`. | `test_local_build.py` (asserts `runtime/airk.exe`) |
-| `build.ps1:20`, `build.sh:13-15` | Require only cargo and python [V] | A | Require pinned Node/npm when the admin bundle is built. Fix the stale "each process" comment. | none (add a static case to `test_windows_static_entrypoints.py`) |
-| `build-windows.ps1:37` | `npm ci` for `packages/vscode` only [V] | A | Run admin/ui `npm ci` and the admin build before clippy/test/runtime build (:50-56). | `test_windows_static_entrypoints.py` |
+| `build.ps1:20`, `build.sh:13-15` | Require only cargo and python [V] | A | Require pinned Node/npm when the admin bundle is built. Fix the stale "each process" comment. | none (add a static case to the Windows entry-point tests) |
+| `build-windows.ps1:37` | `npm ci` for `packages/vscode` only [V] | A | Run admin/ui `npm ci` and the admin build before clippy/test/runtime build (:50-56). | the Windows entry-point tests |
 | `build-windows.ps1:57` | `AIRK_TEST_BINARY = runtime/airk.exe` [V] | P | Use the split variables (§A.14). | same |
 | `build-windows.ps1:60-65` | `--binary` to check-transformer-model, benchmark-code, check-document-tables, check-storage-lifecycle, check-usage-inputs [V] | C/P | Use `--runtime-dir` (§A.14). | same |
 | `build-windows.ps1:77` | `package-extension.py --target --native-dir` [V] | V | Universal VSIX, no native input. | same |
 | `build-windows.ps1:104,108` | `result.json` and summary name one native executable [V] | P | Name both images. | same |
 | `dev-check.py:40-58` | fmt and clippy only [V] | A | If any crate embeds the admin bundle, add the canonical admin build (input-digest cached) before clippy, printed in `--dry-run`. No shipping stub [I]. | `test_dev_check.py` |
-| `ci-local.ps1:64,68,69,81` | Builder (:64), presence of `airk.exe` only (:68), VSIX compile (:69), `AIRK_TEST_BINARY` (:81) [V] | P/A/V | Admin build before :64. Require `airkctl.exe`. Split the test variables. Universal VSIX. | `test_windows_static_entrypoints.py` |
+| `ci-local.ps1:64,68,69,81` | Builder (:64), presence of `airk.exe` only (:68), VSIX compile (:69), `AIRK_TEST_BINARY` (:81) [V] | P/A/V | Admin build before :64. Require `airkctl.exe`. Split the test variables. Universal VSIX. | the Windows entry-point tests |
 | `scripts/dev/receipt_runner.py:153,173-175` | Sets `AIRK_TEST_BINARY`/`AIRK_NATIVE_TEST_BINARY` to `runtime/airk` [V] | P | Set both split variables. | `test_receipt_runner.py` |
 | `scripts/dev/cli_golden.py:11,140,186,198` | `program = binary.stem`, captured from `airk` [V] | C | Capture against `airkctl`. The original `airk` goldens keep their source identity (Phase 4 done-when). | `test_cli_golden.py` |
 | New `build-local-installers.ps1`, `build-local-service-installer.ps1`, `build-local-vsix.ps1` (U37) | Not present [V] | P/A/V | Thin wrappers over the canonical owners (§A.17, Part B). | new cases in `test_local_build.py` or a new `test_local_wrappers.py` (§10.5.5) |
@@ -99,7 +99,7 @@ file: `test_service_runtime_build.py`.
 | `ci-windows-sign.py:18-25` `guard()` | Hosted main + `workflow_dispatch` + exact workflow ref [V] | U | **Unchanged** (U70). | `test_ci_windows_signing.py:42` |
 | `ci-windows-sign.py:28-42,54-73` single-helper path | `airk.exe` only (:29,41,59) [V] | P | Historical non-pair path. The pair path is used for the split. Keep it or delete it with evidence. | same |
 | `ci-windows-sign.py:76-96,99-111` `record_pair`/`signing_files` | Iterate `signing_names` [V] | P | Get both images through the roster; no other edit. | same (:18) |
-| `ci-macos-sign.py:121` component regex `(?:airk\|airk-embed\|airk-launcher-image\|libonnxruntime\.dylib)` | [V] | P | Admit `airkctl`. | `test_ci_macos_signing.py` |
+| `ci-macos-sign.py` signed component inventory | [V] | P | Admit `airkctl`. | `test_ci_macos_signing.py` |
 | `ci-macos-sign.py:126,180,191,196` | `paths=["airk"]`, one `executable_sha256`, model smoke, `check-service-install.py` call [V] | P/S | Add the `airkctl` digest. Smoke stays on `airk`. Inherits A.9. | same (:342) |
 | `verify-authenticode.ps1` | Per-binary publisher/EKU/timestamp check [V] | U | Reused unchanged for both images, the uninstaller and the installer. | `test_ci_windows_signing.py:69` |
 
@@ -192,7 +192,7 @@ Proposal:
 |---|---|---|---|
 | `ci-plan.py:14-21` `NATIVE_ROWS.executable` | One executable per row (`airk`, `airk.exe`, `AIRK.app/Contents/MacOS/airk`) [V] | Add `cli_executable`, or prefer `--runtime-dir` consumers (§A.14). | `test_ci_plan.py` |
 | `ci-plan.py:22-23` `PR_TARGETS`/`MAIN_TARGETS` | [V] | Unchanged (host policy §10.5.3). | same |
-| `ci-plan.py:26-31` `FULL_MAIN_INPUTS`/`PREFIXES` | Cargo/toolchain/CI/ORT inputs [V] | Add the frontend lock files and Node pin if a main-only Node cache is added [I]. | same (:155) |
+| `ci-plan.py:26-31` `FULL_MAIN_INPUTS`/`PREFIXES` | Cargo, toolchain, CI and model inputs [V] | Add the frontend lock files and Node pin if a main-only Node cache is added [I]. | same (:155) |
 | `ci-plan.py:83-106` `classify()` | Plan keys `native/container/extension/contracts`. `packages/vscode/` → extension, and also native unless `.md`/`media/`. `scripts/` (non-test) → everything. `docs/images/` → extension+contracts. Docs `.md` → nothing. **`packages/ui/`, `packages/admin/` are not classified, so they fall to "everything"** [V] | Add reviewed rules: `packages/ui/` → extension + admin + native + container; `packages/admin/` → admin + native + container. `packages/vscode/` → extension, and drop native once the VSIX is UI-only and the I2 session integration lives in native/CLI tests (§10.5.3). Add the new paths, deletions, renames and unknown-path cases to `test_ci_plan.py` **before** narrowing. | same |
 | `ci-plan.py:80,84,121,131-135,146` | Hard-coded plan key set; gate rejects any other key set [V] | Add an `admin` key only if a separate job is created (§A.17). | same (:79 asserts the `required.needs` list) |
 | `ci-candidates.py:52-56,108-110,114,143,169-171,200,240-248,270-281,418-434,476,488` | `kinds=("native","vsix")` × targets. "Exactly eight artifacts". Rehearsal `airk-vsix-<target>`. Release inputs "exactly twelve". `len(assets) != 16`. `--kind vsix --target` [V] | 4 native + 1 universal VSIX. Recount release inputs (4 native + 4 source + 1 VSIX = 9 [I]) and assets (installers included). Native stays per target. Authenticate run/attempt, commit/tree and digest set. | `test_ci_candidates.py` (:38, :278-282, :380-382), `test_release_promotion.py` |
@@ -238,7 +238,7 @@ Proposal:
 
 | File:line | Assumption | Required change | Tests |
 |---|---|---|---|
-| `license-notices.py:58,68-70,136-146` | Inventory from `cargo metadata` (so `airkctl` is covered automatically); the BOM appends only ONNX Runtime [V] | Add notices and BOM components for npm packages embedded in `airk` (Preact and any runtime dependency) from the admin lock. Build-only tools (esbuild) are excluded. Package notices per artifact (§10.5.2). | `test_license_declarations.py`, `test_sbom.py` |
+| `license-notices.py:58,68-70,136-146` | Inventory from `cargo metadata` (so `airkctl` is covered automatically); the BOM includes both model components [V] | Add notices and BOM components for npm packages embedded in `airk` (Preact and any runtime dependency) from the admin lock. Build-only tools (esbuild) are excluded. Package notices per artifact (§10.5.2). | `test_license_declarations.py`, `test_sbom.py` |
 | `dependency-audit.py:95-102,301-305` | Input snapshot and `npm audit` cover `packages/vscode` only [V] | Loop over every frontend lock. | `test_dependency_audit.py`, `test_supply_chain.py` |
 | `.github/workflows/dependency-audit.yml:12-13,29-30` | Path triggers on the vscode manifest and lock only [V] | Add `packages/admin/**`, `packages/ui/**` manifests and locks. | `test_dependency_audit.py` |
 
@@ -385,7 +385,7 @@ payload and worker images. Class S.
 | `check-service-clients.py` and drivers | `test_service_clients.py`, `test_retrieval_quality.py`, `test_service_source_fairness.py` |
 | `check-service-install.py` | `test_service_install.py` |
 | `check-self-spawn.py` / `check-process-topology.py` | `test_check_self_spawn.py` / `test_check_process_topology.py` |
-| `local-build.py`, `build-windows.ps1`, `ci-local.ps1`, new U37 wrappers | `test_local_build.py`, `test_windows_static_entrypoints.py` (+ wrapper cases) |
+| `local-build.py`, `build-windows.ps1`, `ci-local.ps1`, new U37 wrappers | `test_local_build.py`, the Windows entry-point tests (+ wrapper cases) |
 | `dev-check.py` | `test_dev_check.py` |
 | `scripts/dev/receipt_runner.py`, `cli_golden.py` | `test_receipt_runner.py`, `test_cli_golden.py` |
 | `license-notices.py` / `dependency-audit.py` | `test_license_declarations.py`, `test_sbom.py` / `test_dependency_audit.py`, `test_supply_chain.py` |
@@ -422,7 +422,7 @@ step fails (or, worse, silently embeds nothing):
 
 | Site | Where to insert step 3 [I] |
 |---|---|
-| `ci.yml` `native-build` | After the static ORT prepare (:203), before the first cargo invocation (:206). Requires Node setup (already at :191-195 [V]). |
+| `ci.yml` `native-build` | After verifying the model cache and before Cargo starts. Requires Node setup (already at :191-195 [V]). |
 | `ci.yml` `native` | No compile; it restores the sealed pair. `ci-runtime restore` re-verifies the admin digest (A.2). |
 | `ci.yml` `quick` | No compile [V]. Extend `release-version.py check` to the frontend manifests. |
 | `ci.yml` `extension` | Shared UI build/test, and the universal VSIX. |

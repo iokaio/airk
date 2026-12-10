@@ -40,7 +40,7 @@ The AIRK Explorer webview bundle `out/explorerWebview.js` includes [Preact](http
 
 The explicit service bootstrap bundles Apache-2.0 [Sigstore JavaScript](https://github.com/sigstore/sigstore-js) verification packages `@sigstore/verify` 3.1.1, `@sigstore/bundle` 4.0.0, `@sigstore/core` 3.2.1 and `@sigstore/protobuf-specs` 0.5.0, plus MIT-licensed [SnappyJS](https://github.com/zhipeng-jia/snappyjs) 0.7.0 (Copyright (c) 2016 Zhipeng Jia). Their complete license texts and original source notices are retained in the sealed `out/airkctl/bootstrap/provenance.js` bundle. It includes public Sigstore certificate/key material exported with TUF verification; it downloads no runtime trust root and includes no native addon or end-user developer tool.
 
-The VSIX also embeds the native helper's Rust dependency notice bundle and AIRK legal files.
+The universal VSIX includes AIRK's license, publisher notices for both models and their provenance. The native service contains the weights.
 
 Review the generated inventory for missing/custom licenses and distribution obligations before publishing. Regenerate it when dependencies change. Compiler/system libraries and base-image packages are separate distribution inputs requiring an SBOM/license review at release qualification.
 

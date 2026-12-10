@@ -1716,8 +1716,8 @@ inputs refuse. This is an input-closure correction authorized by the plan's
 R25 repair; it changes validation source identities, not product-state or
 index digests. Generated `OUT_DIR` MiniLM assets remain owned by the host build
 script and verified model catalog/provisioner; generated Admin tables remain
-owned by the HTTPS build script and checked Admin inventory. Static ORT keeps
-its independent verified archive/tool/link-closure identity. New constructed
+owned by the HTTPS build script and checked Admin inventory. The model catalogs bind both embedded checkpoints by SHA-256.
+New constructed
 embed forms need an explicit owner/audit case rather than an assumed literal
 resolution. The resolver is not a Rust macro expansion engine.
 
@@ -1982,29 +1982,6 @@ children. Crossed/non-numeric intervals refuse. A field name alone never
 registers transport observation authority.
 
 
-### Windows pinned CMake compiler-process policy (2026-11-14)
-
-Windows pinned Ninja and static ORT configure commands require
-`-DCMAKE_POLICY_DEFAULT_CMP0141=NEW`,
-`-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=`,
-`-DCMAKE_POLICY_DEFAULT_CMP0137=NEW`, and
-`-DCMAKE_TRY_COMPILE_CONFIGURATION=Release`. These Release-only builds explicitly
-disable MSVC debug information in main objects and whole-project `try_compile`,
-including Ninja's enabled IPO check. Compiler probes use the production Release
-configuration so their linker does not request Debug PDB generation. An inert
-`/pdb` output filename alone is not a request to generate a PDB.
-The earlier Embedded setting emitted `/Z7` into every Release component: its
-natural complete build exceeded the unchanged two-GiB aggregate bound and does
-not qualify. Its artifacts and failed aggregate observation remain unchanged.
-The empty setting requires a fresh configure/build/aggregate chain; configure
-smokes alone do not qualify complete ORT production artifacts. IPO/LTO and
-compiler/SDK/runtime selection remain enabled and pinned. Actual argv, cache,
-bootstrap and static build receipts bind these choices; no receipt schema
-changes. Non-Windows argv is unchanged. The five-second owned-member cleanup
-bound, forced-cleanup refusal and two-GiB aggregate bound stay strict. Historical
-failed attempts remain failed evidence; corrected builds use fresh destinations.
-
-
 **Evidence tools hub (P6, 2026-11-14).** `search/tools` is an inert, addressable
 editor route under Search. Existing Code, Documents, Inspector, Checker, Indexed
 Changes and Review routes and their command/deep-link owners
@@ -2100,15 +2077,6 @@ result shapes, native authority and digest formats are unchanged. All retained
 guided route literals remain independently checked. Shared browser Search reuses
 the existing pure Workbench UI budget owner; its exact module and Search screen
 are allowlisted for that named bundled presentation, not host/session code.
-
-
-Static ORT compilation accepts `--parallel 2` (the unchanged default) or the
-explicit `--parallel 8` choice for hosts with measured CPU/RAM headroom. Pinned
-Ninja bootstrap remains at two workers. The existing build receipt records the
-exact worker count in its canonical argv; verification accepts only these two
-counts and compares the entire command, including targets/order, with no extra
-flags. This throughput choice does not change artifact-size, lifetime, cleanup,
-retry or qualification bounds and does not rehabilitate earlier failed runs.
 
 
 The single lossless native-metadata validator lives in

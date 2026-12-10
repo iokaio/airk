@@ -56,6 +56,8 @@ def archive_payload(file, expected_digest):
             "airk-update.json", "readme.md", "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md",
             "node_modules/jsonc-parser/LICENSE.md",
             "images/airk.svg", "images/icon.png", "images/local-evidence.png", "images/index-to-context.png",
+            "notices/gte-reranker-modernbert-base/LICENSE-Apache-2.0.txt",
+            "notices/gte-reranker-modernbert-base/NOTICE.md", "notices/gte-reranker-modernbert-base/provenance.json",
             "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json",
         }
         if set(payload) != expected:

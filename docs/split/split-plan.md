@@ -425,7 +425,7 @@ service transport. Neither product imports the other's implementation.
   `packages/vscode`. The generated catalogs change owner (§10.4).
 - **Transitive boundaries.** Check resolved Cargo features/dependencies and
   frontend bundle inputs, not just direct imports. `airkctl` must build without
-  models, ORT or the service's native dependencies. `packages/ui` imports no
+  model weights or the service's native dependencies. `packages/ui` imports no
   VS Code, Node filesystem/process, browser-service or IPC adapter. Test-only
   seams cannot become production bypasses.
 
@@ -1154,7 +1154,7 @@ pwsh -NoProfile -File scripts/build-local-vsix.ps1 -ForceBuild
   build or service installation. Produce the universal VSIX (U29).
 - **Prerequisites and provisioning.** Check the pinned Rust, Node/npm, Python,
   PowerShell, Windows build tools, Inno Setup and configured signing access
-  before an expensive step. Use the existing model/static-ORT provisioners.
+  before an expensive step. Use the verified model provisioner.
   Downloads are explicit;
   offline mode accepts only verified cached inputs. No global PATH/tool changes.
 - **Outputs.** Print absolute paths to the installable EXE and VSIX, version,
@@ -1464,7 +1464,7 @@ only where one actually exists for the same compatible artifact. Optional manual
 offline bundles remain secondary; they are not required installer payloads.
 
 The current AIRK-derived native exports must not be equated with a publisher's
-BF16 checkpoint or another community ONNX graph. If their exact authenticated
+BF16 checkpoint or another community conversion. If their exact authenticated
 bytes are not available from an approved public source, keep those profiles
 unavailable. Source-origin/redirect/part/backup contract changes require the normal
 recorded decision and native fixtures before consumers. This records the required

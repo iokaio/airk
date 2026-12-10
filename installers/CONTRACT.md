@@ -25,7 +25,7 @@ placed file. The release candidate manifest binds both receipts. The CLI
 verifies the C7 images, signatures and payload inventory through native I4. The default
 portable setup leaves PATH, login startup and certificate trust alone.
 
-The built-in INT8 Workbench model files and notices are covered by C7 and I4 ([decision 86](../docs/campaigns/workbench-v2/decisions.md))
+The embedded Workbench scoring weights and their publisher notices are covered by C7 and I4 ([decision 86](../docs/campaigns/workbench-v2/decisions.md))
 inventories. Windows and Linux install the `models/workbench-scoring/` subtree
 beside `service/`. macOS seals that subtree under `AIRK.app/Contents/Resources/`
 before app signing and notarization. Windows Authenticode applies to the pair,
@@ -112,7 +112,7 @@ Unix original-operation recovery preserves the native UTF-8 scalar for all five 
 The local Windows installer driver accepts either its existing explicit
 `--force-build` path or `--runtime-dir` with `--admin-inventory`. The consume path
 uses the canonical complete C7 runtime validator and exact current checkout,
-platform/version, static ORT and Rust-bound Admin closure. Missing metadata or
+platform/version, embedded model smoke and Rust-bound Admin closure. Missing metadata or
 proof is refused; no metadata is synthesized and no Cargo/npm command runs.
 The complete verified pair is copied into fresh owned signing input. Its original
 images and metadata hashes are recorded in the local receipt's additive
