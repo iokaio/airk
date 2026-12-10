@@ -37,7 +37,7 @@ CAMPAIGN = ROOT / "artifacts/v190/final-plan/exec-20261116T052942Z"
 EVALUATION = CAMPAIGN / "answer-eval-r1"
 FIXTURES = EVALUATION / "fixture"
 NATIVE = ROOT / "scripts/arbiter/evaluation/run_compact_answer.py"
-OWNER = ROOT / "scripts/provision-static-onnx-runtime.py"
+OWNER = Path(__file__).with_name("process_owner.py")
 SELECTOR = "service_runtime::evaluation_fixture_tests::actual_private_arbiter_fixture_software_v2"
 HANDLE_SCHEMA = "airk.private.answer-eval-fixture-handle/1"
 OWNER_VARIABLE = "AIRK_ANSWER_EVAL_FIXTURE_OWNER"
@@ -1585,7 +1585,7 @@ def worker(args):
               "deadline_utc": (datetime.datetime.now(datetime.timezone.utc)
                                + datetime.timedelta(seconds=seconds - SHUTDOWN_MARGIN)).isoformat(),
               "helpers": {"fixture.py": sha256(Path(__file__)), "run_compact_answer.py": sha256(NATIVE),
-                          "provision-static-onnx-runtime.py": sha256(OWNER)},
+                          OWNER.name: sha256(OWNER)},
               "indexes": {}, "stages": {}}
     if writable:
         handle["mutable_workspaces"] = write_json(life / "workspace-admission.json", writable)

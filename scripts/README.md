@@ -65,3 +65,5 @@ original checkout-root DACL to LocalApplicationData and protects the root
 from inheriting new grants from its parent. Children inherit the checkout
 policy according to their own inheritance settings. Use TICK-ProbeTICK to inspect
 repository-relative files and directories for remaining grants.
+
+The private evaluation fixture uses [process_owner.py](arbiter-answer-eval/process_owner.py) to launch its observer, retain a bounded log and record descendant settlement on its host.
