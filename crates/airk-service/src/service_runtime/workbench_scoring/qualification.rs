@@ -2,10 +2,13 @@
 //! Exercise the packaged classifier and grade its raw and public scores.
 
 use super::{
+    CATALOG,
     model::{Bundle, Resident, preferred_lanes},
     presentation,
 };
-use airk_core::workbench_scoring::GTE_COLD_MS;
+use airk_core::workbench_scoring::{
+    GTE_COLD_MS, GTE_MODEL, GTE_REVISION, GteCatalog, GteRoute, raw_digest,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -64,6 +67,8 @@ fn open(lanes: usize, deadline: Instant) -> Result<Resident> {
 }
 
 pub(crate) fn run(timing: bool) -> Result<Value> {
+    GteCatalog::decode(CATALOG)?;
+    let catalog_digest = raw_digest(CATALOG);
     let inputs = groups()?;
     let fp32 = oracle()?;
     let start = Instant::now();
@@ -82,6 +87,8 @@ pub(crate) fn run(timing: bool) -> Result<Value> {
     );
     let mut report = json!({
         "backend": "cpu", "engine": "candle-cpu", "candle_version": "0.11.1",
+        "model": GTE_MODEL, "revision": GTE_REVISION,
+        "catalog_sha256": catalog_digest, "profile_sha256": GteRoute::Cpu.digest(catalog_digest),
         "logit": logit, "reference_logit": fp32[0], "tolerance": LOGIT_TOLERANCE,
         "tolerance_passed": true, "cold_load_ms": load_ms,
         "peak_resident_bytes": peak_rss_bytes().context("gte peak resident memory unavailable")?,
@@ -213,7 +220,7 @@ pub(crate) fn run_threads(args: &[String]) -> Result<Value> {
         args.is_empty(),
         "set the native pool size before launching this measurement"
     );
-    crate::scoring_qualification::verify_runtime(true)
+    run(true)
 }
 
 #[cfg(windows)]
@@ -312,7 +319,7 @@ mod tests {
             "../../../../../fixtures/inference-reference/gte-panel-fp32.json"
         ))?;
         assert_eq!(super::oracle()?, reference.scores_in_panel_order);
-        let report = crate::scoring_qualification::verify_runtime(true)?;
+        let report = super::run_threads(&[])?;
         assert_eq!(report["model"], airk_core::workbench_scoring::GTE_MODEL);
         assert_eq!(
             report["revision"],
