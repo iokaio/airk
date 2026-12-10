@@ -203,6 +203,18 @@ class ModelBuildInputs(unittest.TestCase):
                 self.assertEqual(list(self.destination.iterdir()), [])
         self.sleeps.assert_not_called()
 
+    def test_existing_staged_name_is_preserved(self):
+        stage = self.destination.parent / "minilm-model.safetensors"
+        sentinel = b"existing staged bytes"
+        stage.write_bytes(sentinel)
+
+        with self.assertRaises(FileExistsError):
+            owner.download(self.publisher, self.first, stage)
+
+        self.assertEqual(stage.read_bytes(), sentinel)
+        self.assertEqual(self.publisher.requests, [])
+        self.sleeps.assert_not_called()
+
     def test_transient_http_error_and_interrupted_body_restart_the_file(self):
         self.publisher.routes[self.path] = [
             (503, {}, b""), (200, {"Content-Length": str(len(self.body))}, self.body[:3]),

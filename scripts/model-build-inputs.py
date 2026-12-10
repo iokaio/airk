@@ -108,31 +108,37 @@ def network_call(operation, *args):
         raise TransientNetworkError(str(error)) from None
 
 
+def download_once(opener, source, output):
+    with network_call(open_source, opener, source) as response:
+        length = response.headers.get("Content-Length")
+        if response.status != 200 or (length is not None and int(length) != source.size):
+            raise ValueError(f"Unexpected response status or length for {source.model}/{source.name}")
+        digest = hashlib.sha256()
+        received = 0
+        while block := network_call(response.read, min(1024 * 1024, source.size - received + 1)):
+            received += len(block)
+            if received > source.size:
+                raise ValueError(f"Oversized {source.model}/{source.name}")
+            digest.update(block)
+            output.write(block)
+        if received < source.size and length is not None:
+            raise TransientNetworkError("Connection closed before the declared length")
+        if received != source.size or digest.hexdigest() != source.digest:
+            raise ValueError(f"Length or SHA-256 mismatch for {source.model}/{source.name}")
+
+
 def download(opener, source, stage):
-    for attempt in range(3):
-        try:
-            with network_call(open_source, opener, source) as response:
-                length = response.headers.get("Content-Length")
-                if response.status != 200 or (length is not None and int(length) != source.size):
-                    raise ValueError(f"Unexpected response status or length for {source.model}/{source.name}")
-                digest = hashlib.sha256()
-                received = 0
-                with stage.open("wb") as output:
-                    while block := network_call(response.read, min(1024 * 1024, source.size - received + 1)):
-                        received += len(block)
-                        if received > source.size:
-                            raise ValueError(f"Oversized {source.model}/{source.name}")
-                        digest.update(block)
-                        output.write(block)
-                if received < source.size and length is not None:
-                    raise TransientNetworkError("Connection closed before the declared length")
-                if received != source.size or digest.hexdigest() != source.digest:
-                    raise ValueError(f"Length or SHA-256 mismatch for {source.model}/{source.name}")
-            return
-        except TransientNetworkError as error:
-            if attempt == 2:
-                raise ValueError(f"Failed to fetch {source.model}/{source.name} after 3 attempts: {error}") from None
-            time.sleep(2**attempt)
+    with stage.open("xb") as output:
+        for attempt in range(3):
+            try:
+                download_once(opener, source, output)
+                return
+            except TransientNetworkError as error:
+                if attempt == 2:
+                    raise ValueError(f"Failed to fetch {source.model}/{source.name} after 3 attempts: {error}") from None
+                output.seek(0)
+                output.truncate()
+                time.sleep(2**attempt)
 
 
 def is_redirected(path):
@@ -178,8 +184,8 @@ def fetch(destination, opener=None):
             download(opener, source, staged)
             pending.append((staged, path))
         for staged, path in pending:
+            unlinked_path(path.parent).mkdir(exist_ok=True)
             unlinked_path(path)
-            path.parent.mkdir(exist_ok=True)
             staged.replace(path)
 
 
