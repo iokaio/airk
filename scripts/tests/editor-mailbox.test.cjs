@@ -9,18 +9,24 @@ async function cleanup(root){
     await fs.rm(actual,{recursive:true,force:true});
 }
 
-test('atomic repeated replacement exposes complete JSON without changing original values',async()=>{
-    const {root,file}=await fixture();
-    try{
-        const value={sequence:0,native:{complete:true,items:Array.from({length:300},(_,i)=>({id:i,text:'fictional '.repeat(40)}))}},original=structuredClone(value);
-        await publishMailbox(file,value);let stopped=false,reads=0;
-        // Actual editor mailboxes poll at 100 ms. Keep a concurrent, faster
-        // bounded poll without continuously starving Windows rename admission.
-        const reader=(async()=>{while(!stopped){const observed=await readMailbox(file);assert.ok(observed&&Number.isInteger(observed.sequence));assert.deepEqual(observed.native,value.native);reads++;await new Promise(resolve=>setTimeout(resolve,5));}})();
-        try{for(let sequence=1;sequence<=24;sequence++)await publishMailbox(file,{...value,sequence});}finally{stopped=true;await reader;}
-        assert.ok(reads>0);assert.deepEqual(value,original);assert.equal((await readMailbox(file)).sequence,24);
-        assert.deepEqual(await fs.readdir(root),['reply.json']);
-    }finally{await cleanup(root);}
+test('concurrent readers retain every immutable reply while new sequences publish', async () => {
+    const {root} = await fixture();
+    try {
+        const files = Array.from({length: 24}, (_, i) => path.join(root, 'reply-' + i + '.json'));
+        const data = {text: 'fictional '.repeat(2048)};
+        await publishMailbox(files[0], {sequence: 0, data});
+        const held = await fs.open(files[0], 'r');
+        try {
+            await Promise.all(files.slice(1).map(async (file, i) => {
+                const expected = {sequence: i + 1, data};
+                await publishMailbox(file, expected);
+                assert.deepEqual(await readMailbox(file), expected);
+                assert.deepEqual(await readMailbox(files[0]), {sequence: 0, data});
+            }));
+            assert.deepEqual(JSON.parse(await held.readFile('utf8')), {sequence: 0, data});
+        } finally { await held.close(); }
+        assert.deepEqual((await fs.readdir(root)).sort(), files.map(f => path.basename(f)).sort());
+    } finally { await cleanup(root); }
 });
 
 test('missing alone is undefined; malformed JSON and oversized messages remain failures',async()=>{
@@ -28,7 +34,7 @@ test('missing alone is undefined; malformed JSON and oversized messages remain f
     try{
         assert.equal(await readMailbox(file),undefined);
         await fs.writeFile(file,'{"incomplete":');await assert.rejects(readMailbox(file),SyntaxError);
-        await publishMailbox(file,{preserved:true});const original=await fs.readFile(file);
+        await fs.unlink(file);await publishMailbox(file,{preserved:true});const original=await fs.readFile(file);
         await assert.rejects(publishMailbox(file,{large:'x'.repeat(100)},{maxBytes:32}),/byte budget/);
         assert.deepEqual(await fs.readFile(file),original);assert.deepEqual(await fs.readdir(root),['reply.json']);
         await assert.rejects(readMailbox(file,{maxBytes:2}),/byte budget/);
@@ -36,7 +42,7 @@ test('missing alone is undefined; malformed JSON and oversized messages remain f
     }finally{await cleanup(root);}
 });
 
-test('exclusive stage collision and rename failure preserve foreign files',async()=>{
+test('exclusive stage collision and publication failure preserve foreign files',async()=>{
     const {root,file}=await fixture(),uuid='12345678-1234-4234-8234-123456789abc',stage=path.join(root,`.reply.json.${uuid}.stage`),random=crypto.randomUUID;
     try{
         await publishMailbox(file,{original:true});await fs.writeFile(stage,'foreign collision',{flag:'wx'});
@@ -51,37 +57,31 @@ test('exclusive stage collision and rename failure preserve foreign files',async
     }finally{crypto.randomUUID=random;await cleanup(root);}
 });
 
-test('Windows transient rename refusals retain complete staged bytes; unrelated errors are never retried',{skip:process.platform!=='win32'},async()=>{
-    const {root,file}=await fixture(),rename=fs.rename;
-    try{
-        await publishMailbox(file,{original:true});let calls=0;
-        fs.rename=async(...args)=>{if(++calls<=2)throw Object.assign(new Error('temporary reader sharing refusal'),{code:'EPERM'});return rename(...args);};
-        await publishMailbox(file,{complete:true});assert.equal(calls,3);assert.deepEqual(await readMailbox(file),{complete:true});
-        const permanent=Object.assign(new Error('permanent rename refusal'),{code:'EINVAL'});calls=0;
-        fs.rename=async()=>{calls++;throw permanent;};
-        await assert.rejects(publishMailbox(file,{mustNotPublish:true}),error=>error===permanent);
-        assert.equal(calls,1);assert.deepEqual(await readMailbox(file),{complete:true});assert.deepEqual(await fs.readdir(root),['reply.json']);
-        const busy=Object.assign(new Error('persistent Windows sharing refusal'),{code:'EPERM'});calls=0;
-        fs.rename=async()=>{calls++;throw busy;};
-        await assert.rejects(publishMailbox(file,{mustNotPublish:true}),error=>error===busy);
-        assert.equal(calls,7,'One initial attempt and exactly six bounded additional attempts');
-        assert.deepEqual(await readMailbox(file),{complete:true});assert.deepEqual(await fs.readdir(root),['reply.json']);
-    }finally{fs.rename=rename;await cleanup(root);}
+test('two publishers of one sequence preserve the first complete publication', async () => {
+    const {root, file} = await fixture();
+    try {
+        const results = await Promise.allSettled([1, 2].map(sequence => publishMailbox(file, {sequence})));
+        assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+        const loser = results.find(r => r.status === 'rejected');
+        assert.equal(loser.reason.code, 'EEXIST');
+        assert.equal((await readMailbox(file)).sequence, results.findIndex(r => r.status === 'fulfilled') + 1);
+        assert.deepEqual(await fs.readdir(root), ['reply.json']);
+    } finally { await cleanup(root); }
 });
 
 test('stage cleanup failure is disclosed without replacing the original publication error',async()=>{
-    const {root,file}=await fixture(),rename=fs.rename,unlink=fs.unlink;
+    const {root,file}=await fixture(),link=fs.link,unlink=fs.unlink;
     const primary=Object.assign(new Error('original publication refusal'),{code:'EINVAL'}),cleanupFailure=Object.assign(new Error('owned stage cleanup refused'),{code:'EACCES'});
     try{
         await publishMailbox(file,{original:true});
-        fs.rename=async()=>{throw primary;};fs.unlink=async()=>{throw cleanupFailure;};
+        fs.link=async()=>{throw primary;};fs.unlink=async()=>{throw cleanupFailure;};
         await assert.rejects(publishMailbox(file,{unpublished:true}),error=>error===primary);
         assert.equal(primary.cause,cleanupFailure);assert.deepEqual(primary.cleanupErrors,[cleanupFailure]);
         assert.deepEqual(await readMailbox(file),{original:true});
         const retained=(await fs.readdir(root)).filter(name=>name.endsWith('.stage'));
         assert.equal(retained.length,1,'An unremoved owned stage remains explicit failed-cleanup evidence');
         assert.deepEqual(JSON.parse(await fs.readFile(path.join(root,retained[0]),'utf8')),{unpublished:true});
-    }finally{fs.rename=rename;fs.unlink=unlink;await cleanup(root);}
+    }finally{fs.link=link;fs.unlink=unlink;await cleanup(root);}
 });
 
 test('read close failure preserves malformed JSON as primary and still rejects a successful read',async()=>{
