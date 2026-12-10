@@ -311,22 +311,23 @@ impl Resources {
         let inference_threads =
             inference_threads(&configuration, cpus, ordinary_limit, service_bytes);
         let resident_limit = resident_limit(ordinary_limit, inference_threads, service_bytes);
-        let scorer_bytes = GTE_FIRST_LANE_BYTES
-            + u64::from(cpus >= GTE_SECOND_LANE_MIN_CPUS) * GTE_EXTRA_LANE_BYTES;
-        let with_scorer = service_bytes
+        let first_lane = service_bytes
             + model_bytes(inference_threads)
-            + WORK_BYTES
             + resident_limit.min(4) as u64 * RESIDENT_BYTES
-            + scorer_bytes;
-        // Keep the default Balanced service able to run the scorer beside a
-        // minimum job and its existing query reserve. Derive worker limits
-        // from the ordinary budget so they cannot consume the scorer allowance.
+            + GTE_FIRST_LANE_BYTES;
+        let scorer_floor = first_lane
+            + WORK_BYTES
+            + u64::from(cpus >= GTE_SECOND_LANE_MIN_CPUS) * GTE_EXTRA_LANE_BYTES;
+        // Repair a default Balanced limit that otherwise excludes the first
+        // scorer lane, leaving room for a minimum job and the ordinary query
+        // reserve. Larger defaults and explicit configurations keep their limit.
         let limit = if cfg!(feature = "local-inference")
             && configuration.memory_bytes.is_none()
             && configuration.preset == ResourcePreset::Balanced
-            && memory.is_some_and(|total| with_scorer <= total / 2)
+            && first_lane > ordinary_limit
+            && memory.is_some_and(|total| scorer_floor <= total / 2)
         {
-            ordinary_limit.max(with_scorer)
+            scorer_floor
         } else {
             ordinary_limit
         };

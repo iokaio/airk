@@ -22,8 +22,9 @@ Background grants preserve enough unallocated resident capacity for up to four q
 **Resident-project caps (user decision, 6 December 2026).** AIRK keeps a conservative number of projects in memory at a time, below what the memory budget alone would admit. With Balanced or Responsive, machines detecting below 15 GiB keep 1 project, 15 to below 30 GiB keep 2, 30 to below 60 GiB keep 4, and 60 GiB or more keep 8. Throughput doubles these numbers. The thresholds sit below the nominal 16, 32 and 64 GiB because the OS reports slightly less than the installed memory. A cap only lowers the budget's resident count and never raises it. It applies only when a new project is opened; query headroom and background-job admission still use the budget's computed count. An explicit memory override (`memory_bytes`) is not capped: its own budget decides how many projects stay resident. A project that arrives when the cap is reached waits with `resident_capacity`. The [service resources contract](../../../crates/airk-kernel/src/service_resources/CONTRACT.md) gives the arithmetic.
 
 With local inference and the default Balanced memory policy, the automatic
-ceiling grows when necessary to accommodate gte beside the existing encoder,
-service, query reserve and one minimum background job. The automatic floor
+ceiling grows when the first gte lane cannot fit beside the existing encoder,
+service and query reserve. The resulting floor also leaves room for one
+minimum background job. The automatic floor
 includes room for a second scorer lane from eight logical CPUs onward. That floor
 requires known memory and must fit within half the detected capacity.
 The ordinary preset budget still determines encoder and resident capacity.
