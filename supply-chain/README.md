@@ -55,6 +55,8 @@ and exemptions belong in the same reviewed diff as the dependency change.
 Retiring stale approvals can be a separate reviewed cleanup; this checker only
 reports them and never rewrites the baseline.
 
+The [10 December CPU inference dependency review](reviews/candle-cpu-2026-12-10.md) records the source identities, feature checks and time-limited exceptions for the two embedded models.
+
 ## Existing coverage and remaining backlog
 
 The following counts describe the **3 November 2026 adoption baseline**, not
