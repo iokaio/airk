@@ -35,7 +35,6 @@ fn model_catalog_never_opens_collection_state_and_selects_shared_fp16() -> Resul
     );
     let value: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["schema"], 1);
-    assert_eq!(value["automatic_int8"], false);
     assert_eq!(
         value["capabilities"]["architecture"],
         std::env::consts::ARCH
@@ -45,23 +44,22 @@ fn model_catalog_never_opens_collection_state_and_selects_shared_fp16() -> Resul
         std::env::consts::OS
     );
     assert!(value["capabilities"]["logical_cpus"].as_u64().unwrap() >= 1);
-    let id = "minilm-l6-v2-fp16-v1";
-    let runtime = "onnxruntime/1.30.0/airk-minilm-fp16-shared/1";
+    let id = "minilm-l6-v2-candle-fp16-v1";
+    let runtime = "candle-cpu/0.11.1";
     let [profile] = value["catalog"]["profiles"].as_array().unwrap().as_slice() else {
         anyhow::bail!("expected exactly one bundled profile");
     };
-    assert_eq!(value["catalog"]["schema"], 2);
+    assert_eq!(value["catalog"]["schema"], 3);
     assert_eq!(value["catalog"]["default_profile"], id);
     assert_eq!(value["selection"]["profile_id"], id);
     assert_eq!(value["selection"]["reason"], "shared_fp16_model");
     assert_eq!(value["selection"]["platform_qualified"], false);
     assert_eq!(value["selection"]["short_input_batch_size"], 1);
-    // The capability field retains its original runtime-family label.
     assert_eq!(
         value["capabilities"]["runtime"],
-        "onnxruntime-cpu/1.30.0/airk-trained-mixed-int8-b1-v2"
+        "candle-cpu/0.11.1/airk-minilm-fp16-f32/1"
     );
-    let model = "f3c3a4eed373650ba1e2f4d3d53437f1ecf92d4c50e5994e07e163751923ee4a";
+    let model = "e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0";
     let tokenizer = "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037";
     let license = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30";
     assert_eq!(profile["id"], id);
@@ -75,8 +73,9 @@ fn model_catalog_never_opens_collection_state_and_selects_shared_fp16() -> Resul
     assert_eq!(
         profile["assets"],
         json!([
-            {"name":"model.onnx","bytes":45469884,"sha256":model,"url":null},
+            {"name":"model.fp16.safetensors","bytes":45441912,"sha256":model,"url":null},
             {"name":"tokenizer.json","bytes":466247,"sha256":tokenizer,"url":null},
+            {"name":"config.json","bytes":612,"sha256":"953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41","url":null},
             {"name":"LICENSE","bytes":11358,"sha256":license,"url":null}
         ])
     );

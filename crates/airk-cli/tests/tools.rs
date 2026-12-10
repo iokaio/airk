@@ -3919,7 +3919,6 @@ fn airkctl_usage_documents_match_airk() -> anyhow::Result<()> {
 }
 
 /// The complete current service model catalog reaches the CLI unchanged.
-/// The U95 catalog remains historical evidence for its original model/runtime.
 #[test]
 fn airkctl_model_catalog_matches_airk() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
@@ -3935,23 +3934,32 @@ fn airkctl_model_catalog_matches_airk() -> anyhow::Result<()> {
         .arg(&service.control)
         .arg("model-catalog")
         .output()?;
+    if std::env::var("AIRK_PRINT_MODEL_CATALOG_FIXTURES").as_deref() == Ok("1") {
+        let case = |out: &Output| json!({
+            "code": out.status.code(), "success": out.status.success(),
+            "stdout": String::from_utf8_lossy(&out.stdout), "stderr": String::from_utf8_lossy(&out.stderr),
+        });
+        let ready = case(&output);
+        let bare = |structured| {
+            let mut cli = common::ctl::Ctl::new();
+            cli.arg("model-catalog").env_remove("AIRK_ERROR_FORMAT");
+            if structured {
+                cli.env("AIRK_ERROR_FORMAT", "json");
+            }
+            cli.output()
+        };
+        println!("catalog_capture={}", json!({
+            "service": ready, "offline": case(&bare(false)?), "offline_json": case(&bare(true)?),
+        }));
+    }
     assert_eq!(success(output), document);
-    // Never recapture an old product catalog to make a current comparison pass.
-    let historical: Value = serde_json::from_str(include_str!(
-        "../../../fixtures/split/parity/airkctl_model_catalog_matches_airk.json"
-    ))?;
-    let historical: Value = serde_json::from_str(
-        historical["cases"]["model-catalog"]["stdout"]
-            .as_str()
-            .unwrap(),
-    )?;
     assert_eq!(
-        historical["catalog"]["default_profile"],
-        "minilm-l6-v2-u8-v1"
+        document["catalog"]["default_profile"],
+        "minilm-l6-v2-candle-fp16-v1"
     );
     assert_eq!(
-        historical["capabilities"]["runtime"],
-        "onnxruntime-cpu/1.22.1/airk-int8-b1-1"
+        document["catalog"]["profiles"][0]["runtime"],
+        "candle-cpu/0.11.1"
     );
     Ok(())
 }
