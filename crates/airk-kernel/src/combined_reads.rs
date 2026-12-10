@@ -473,7 +473,11 @@ fn compose_inner(
     map_collection: Option<&str>,
 ) -> Result<CombinedReadResult> {
     request.selection.validate()?;
-    let allocations = request.budgets.allocate(&request.selection)?;
+    let allocations = if agent.is_some() {
+        request.budgets.allocate(&request.selection)?
+    } else {
+        request.budgets.allocate_member_reads(&request.selection)?
+    };
     ensure!(
         request.observed_to_unix_ms >= request.observed_from_unix_ms,
         "invalid combined observation interval"

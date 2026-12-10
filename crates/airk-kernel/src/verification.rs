@@ -13,6 +13,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+enum VerificationDeadline {
+    Budget(Option<Instant>),
+    Request(Instant),
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -236,7 +241,7 @@ impl Kernel {
         controls: VerificationControls,
         allocation: Option<VerificationAllocation>,
     ) -> Result<Value> {
-        self.verify_scoped_projection_budgeted(project, value, controls, allocation, None)
+        self.verify_scoped_projection_budgeted(project, value, controls, allocation, None, None)
     }
 
     /// Metadata bytes share the outer composition allocation just as source
@@ -248,6 +253,7 @@ impl Kernel {
         controls: VerificationControls,
         allocation: Option<VerificationAllocation>,
         receipt_bytes_budget: Option<usize>,
+        request_deadline: Option<Instant>,
     ) -> Result<Value> {
         use airk_core::scoped_reads::ScopeReadRefused;
         anyhow::ensure!(self.scoped_read_fingerprint()?.is_some(), ScopeReadRefused);
@@ -277,7 +283,16 @@ impl Kernel {
         // the owner's current head.
         value["verification_owner_publication"] = serde_json::to_value(publication)?;
         if let Some(requested) = controls.resolve()? {
-            let budget = allocation.map_or(Ok(requested), |share| share.apply(requested))?;
+            let budget = allocation.map_or(Ok(requested), |mut share| {
+                if request_deadline.is_some() {
+                    anyhow::ensure!(
+                        share.deadline_ms == VerificationAllocation::REQUEST_DEADLINE,
+                        "missing request deadline allocation"
+                    );
+                    share.deadline_ms = requested.deadline_ms;
+                }
+                share.apply(requested)
+            })?;
             let receipt_budget = receipt_bytes_budget.unwrap_or(MAX_RECEIPT_BYTES);
             anyhow::ensure!(
                 (1024..=MAX_RECEIPT_BYTES).contains(&receipt_budget),
@@ -292,7 +307,10 @@ impl Kernel {
             let receipt = self.verify_returned_sources_allocated_before(
                 &value,
                 budget,
-                None,
+                request_deadline.map_or(
+                    VerificationDeadline::Budget(None),
+                    VerificationDeadline::Request,
+                ),
                 receipt_budget_for_reply(&sizing)?.min(receipt_budget),
                 true,
             )?;
@@ -380,7 +398,7 @@ impl Kernel {
         self.verify_returned_sources_allocated_before(
             value,
             budget,
-            outer_deadline,
+            VerificationDeadline::Budget(outer_deadline),
             receipt_bytes_budget,
             false,
         )
@@ -390,7 +408,7 @@ impl Kernel {
         &self,
         value: &Value,
         budget: VerificationBudget,
-        outer_deadline: Option<Instant>,
+        clock: VerificationDeadline,
         receipt_bytes_budget: usize,
         allow_zero: bool,
     ) -> Result<VerificationReceipt> {
@@ -433,8 +451,16 @@ impl Kernel {
         limits.receipt_bytes_budget = receipt_bytes_budget;
         let observed_from_unix_ms = now_ms();
         let began = Instant::now();
-        let deadline = began + Duration::from_millis(budget.deadline_ms);
-        let deadline = outer_deadline.map_or(deadline, |outer| outer.min(deadline));
+        let deadline = match clock {
+            VerificationDeadline::Request(deadline) => {
+                limits.deadline_ms = deadline.saturating_duration_since(began).as_millis() as u64;
+                deadline
+            }
+            VerificationDeadline::Budget(outer) => {
+                let deadline = began + Duration::from_millis(budget.deadline_ms);
+                outer.map_or(deadline, |outer| outer.min(deadline))
+            }
+        };
         limits.effective_deadline_ms = deadline.saturating_duration_since(began).as_millis() as u64;
         let inventory = ReferenceInventory::collect(value);
         anyhow::ensure!(

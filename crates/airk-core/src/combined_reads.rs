@@ -633,6 +633,22 @@ impl SharedBudgets {
         );
         Ok(())
     }
+    /// Ordinary combined evidence reads give each verifier the request ceiling.
+    /// Source and byte allocations still partition the original totals.
+    pub fn allocate_member_reads(
+        &self,
+        selection: &ResolvedSelection,
+    ) -> Result<Vec<MemberAllocation>> {
+        let mut allocations = self.allocate(selection)?;
+        if self.verification_deadline_ms > 0 {
+            for allocation in &mut allocations {
+                allocation.verification_deadline_ms =
+                    crate::read_attempt::READ_OPERATION_BUDGET.as_millis() as u64;
+            }
+        }
+        Ok(allocations)
+    }
+
     pub fn allocate(&self, selection: &ResolvedSelection) -> Result<Vec<MemberAllocation>> {
         self.validate()?;
         selection.validate()?;

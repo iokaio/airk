@@ -112,6 +112,24 @@ Cheap checks: `combined_reads::tests::context::`,
 disabled-stage preservation, worst-stage roster sizing and retained unknown
 custody; they do not establish live transport or model qualification.
 
+## Combined source verification
+
+The 10 December 2026 owner decision sets no performance requirement for
+combined reads. Each eligible member verifies its own evidence under the
+original request deadline. A member beginning later uses the time remaining
+on that same deadline. There is no separate verification clock or division
+of that time between members. The existing source, byte and receipt shares
+still bound verification work. The member allocation states the original
+operation ceiling, and the member receipt reports actual remaining time.
+
+A canonical hard error ends the read in member order. Scope, exact
+publication and stale-revision checks still fence verification and
+delivery. When the deadline has expired before submission, an eligible
+projection reports the typed `verification_deadline_exhausted` observation.
+Report retains unverified evidence and its reason. Require reports failure
+when the evidence does not satisfy verification. Each member's source
+outcomes and reasons remain literal across transports.
+
 ## Decision 89 · Member publications
 
 An admitted combined member pins its selected service incarnation. Its first indexed read attaches the source policy and installed scope to one `CurrentRead`. Evidence lookup, rendering and source projection share that transaction. A later publication can commit while the member finishes. Each use checks reader liveness, including the source policy and scope revocation fences. A refused acquisition retains no transaction. The last accepted handler releases the request reader and the service object when it settles.

@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Execute member reads and compose the outcomes in canonical member order.
 use super::*;
+use airk_core::{
+    combined_reads::MemberAllocation,
+    native_reads::NativeRead,
+    verification::{VerificationAllocation, VerificationControls, VerificationMode},
+};
+use tokio::time::Instant as TimerInstant;
+
+#[cfg(test)]
+mod tests;
 
 /// The read-wide inputs every member read of one combined read shares.
 struct MemberPlan<'a> {
@@ -15,7 +24,7 @@ struct MemberPlan<'a> {
     enabled: bool,
     verification: airk_core::verification::VerificationControls,
     verification_budget: Option<airk_core::verification::VerificationBudget>,
-    verification_deadline: &'a std::sync::Mutex<Option<Instant>>,
+    deadline: Instant,
     member_count: usize,
     context: &'a airk_mcp::read_attempt::ReadAttemptContext,
 }
@@ -57,6 +66,42 @@ pub(super) async fn observe_member(
     }
 }
 
+async fn verify_member_projection<F>(
+    result: Value,
+    shares: MemberAllocation,
+    controls: VerificationControls,
+    member_count: usize,
+    deadline: TimerInstant,
+    submit: impl FnOnce(NativeRead) -> F,
+) -> Value
+where
+    F: Future<Output = Result<Value>>,
+{
+    let mode = controls.verification.unwrap_or(VerificationMode::Report);
+    let request = NativeRead::VerifyProjection {
+        value: canonical_body(&result),
+        controls,
+        allocation: Some(VerificationAllocation {
+            max_sources: shares.verification_max_sources,
+            max_bytes: shares.verification_max_bytes,
+            deadline_ms: VerificationAllocation::REQUEST_DEADLINE,
+        }),
+        receipt_bytes_budget: Some(32768 / member_count),
+    };
+    match tokio::time::timeout_at(deadline, async {
+        if TimerInstant::now() >= deadline {
+            return None;
+        }
+        Some(submit(request).await)
+    })
+    .await
+    {
+        Ok(Some(Ok(value))) => native_envelope(value),
+        Ok(None) => verification_not_submitted(&result, mode),
+        Ok(Some(Err(_))) | Err(_) => verification_uncertainty(&result, mode),
+    }
+}
+
 impl<S: Session> Backend<S> {
     /// One member of a combined read (U107: run concurrently by
     /// `member_runner`, consumed in canonical order). The member's own
@@ -69,7 +114,6 @@ impl<S: Session> Backend<S> {
         member: &Member<S::Authority, S::Child>,
         allocation: &airk_core::combined_reads::MemberAllocation,
     ) -> Result<MemberRead> {
-        use airk_core::verification::{VerificationAllocation, VerificationMode};
         let budgets = plan.budgets;
         let started = plan.started;
         let context = plan.context;
@@ -215,58 +259,19 @@ impl<S: Session> Backend<S> {
             }
         }
         if plan.enabled && plan.verification_budget.is_some() && !result_failed(&result) {
-            let projection = canonical_body(&result);
-            let controls = airk_core::verification::VerificationControls {
-                verification: Some(
-                    plan.verification_budget
-                        .map_or(VerificationMode::Off, |budget| budget.mode),
-                ),
+            let controls = VerificationControls {
+                verification: plan.verification_budget.map(|budget| budget.mode),
                 ..plan.verification
             };
-            let deadline = *plan
-                .verification_deadline
-                .lock()
-                .map_err(|_| ScopeReadRefused)?
-                .get_or_insert_with(|| {
-                    Instant::now() + Duration::from_millis(budgets.verification_deadline_ms)
-                });
-            let deadline = deadline.min(started + Duration::from_millis(budgets.deadline_ms));
-            let remaining_ms = deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis()
-                .min(u128::from(u64::MAX)) as u64;
-            let allocation = VerificationAllocation {
-                max_sources: allocation.verification_max_sources,
-                max_bytes: allocation.verification_max_bytes,
-                deadline_ms: allocation.verification_deadline_ms.min(remaining_ms),
-            };
-            result = if let Some(window) = verification_window(deadline, allocation.deadline_ms) {
-                match tokio::time::timeout(
-                    window,
-                    child.call_native_with_context(
-                        airk_core::native_reads::NativeRead::VerifyProjection {
-                            value: projection,
-                            controls,
-                            allocation: Some(allocation),
-                            receipt_bytes_budget: Some(32768 / plan.member_count),
-                        },
-                        context.narrowed(Instant::now() + window),
-                    ),
-                )
-                .await
-                {
-                    Ok(Ok(value)) => native_envelope(value),
-                    Ok(Err(_)) | Err(_) => verification_uncertainty(
-                        &result,
-                        controls.verification.unwrap_or(VerificationMode::Report),
-                    ),
-                }
-            } else {
-                verification_not_submitted(
-                    &result,
-                    controls.verification.unwrap_or(VerificationMode::Report),
-                )
-            };
+            result = verify_member_projection(
+                result,
+                *allocation,
+                controls,
+                plan.member_count,
+                TimerInstant::from_std(plan.deadline),
+                |request| child.call_native_with_context(request, context.narrowed(plan.deadline)),
+            )
+            .await;
         }
         let is_error = result_failed(&result);
         let result = canonical_body(&result);
@@ -325,7 +330,6 @@ impl<S: Session> Backend<S> {
             context,
             ..
         } = admission;
-        use airk_core::verification::VerificationControls;
         use airk_kernel::combined_reads::{
             CompositionRequest, compose, compose_capabilities, compose_session_map,
         };
@@ -497,7 +501,7 @@ impl<S: Session> Backend<S> {
             verification_deadline_ms: verification_budget.map_or(0, |budget| budget.deadline_ms),
             limit_per_index,
         };
-        let allocations = budgets.allocate(&before.resolved)?;
+        let allocations = budgets.allocate_member_reads(&before.resolved)?;
         let started = Instant::now();
         let mut observed_from_unix_ms = now_ms();
         let mut observed_to_unix_ms = observed_from_unix_ms;
@@ -578,9 +582,9 @@ impl<S: Session> Backend<S> {
         let mut child_cursors = BTreeMap::new();
         let mut resumable = properties.contains_key("cursor");
         let mut verification_failed_members = Vec::new();
-        // U107: one verification window for the whole read, opened by the
-        // first member that verifies, as the serial loop opened it.
-        let verification_deadline = std::sync::Mutex::new(None::<Instant>);
+        let deadline = context
+            .deadline()
+            .min(started + Duration::from_millis(budgets.deadline_ms));
         let plan = MemberPlan {
             tool,
             args: &args,
@@ -593,7 +597,7 @@ impl<S: Session> Backend<S> {
             enabled,
             verification,
             verification_budget,
-            verification_deadline: &verification_deadline,
+            deadline,
             member_count: before.members.len(),
             context: &context,
         };

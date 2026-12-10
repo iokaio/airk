@@ -2348,7 +2348,7 @@ fn logical_comparison_copy(raw: &Value) -> Result<Value> {
 }
 
 /// Only these per-member receipt fields contain an elapsed allowance, not
-/// the configured shared verification budget. Every other field remains literal.
+/// the admitted request ceiling. Every other field remains literal.
 fn normalize_member_verification_timing(logical: &mut Value) -> Result<()> {
     if logical["schema"] != "airk.combined-read/1" {
         return Ok(());
@@ -2382,7 +2382,8 @@ fn normalize_member_verification_timing(logical: &mut Value) -> Result<()> {
             "crossed verification member allocation"
         );
         ensure!(
-            allocation.verification_deadline_ms <= airk_core::verification::MAX_DEADLINE_MS
+            allocation.verification_deadline_ms
+                <= airk_core::read_attempt::READ_OPERATION_BUDGET.as_millis() as u64
                 && receipt.limits.deadline_ms <= allocation.verification_deadline_ms
                 && receipt.limits.effective_deadline_ms <= receipt.limits.deadline_ms,
             "verification receipt exceeded its admitted deadline"

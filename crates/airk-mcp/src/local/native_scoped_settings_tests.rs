@@ -390,6 +390,45 @@ async fn native_final_projection_verification_uses_only_its_installed_owner() ->
         true
     );
     assert_eq!(result["hits"], projection["hits"]);
+
+    let request = NativeRead::VerifyProjection {
+        value: projection.clone(),
+        controls: VerificationControls {
+            verification_deadline_ms: Some(4000),
+            ..controls
+        },
+        allocation: Some(airk_core::verification::VerificationAllocation {
+            max_sources: 1,
+            max_bytes: 4096,
+            deadline_ms: airk_core::verification::VerificationAllocation::REQUEST_DEADLINE,
+        }),
+        receipt_bytes_budget: Some(8192),
+    };
+    assert!(
+        scoped
+            .read_native(request.clone(), binding)
+            .await
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    let verified = scoped
+        .read_native_with_context(
+            request,
+            binding,
+            crate::read_attempt::ReadAttemptContext::new(
+                std::time::Instant::now() + std::time::Duration::from_secs(45),
+                Default::default(),
+            ),
+        )
+        .await?;
+    let receipt = &verified["source_verification"];
+    assert_eq!(receipt["status"], "verified", "{verified}");
+    assert_eq!(receipt["sources"][0]["state"], "matched", "{verified}");
+    assert_eq!(receipt["limits"]["max_sources"], 1);
+    assert_eq!(receipt["limits"]["max_bytes"], 4096);
+    let remaining = receipt["limits"]["deadline_ms"].as_u64().unwrap();
+    assert!((30_001..=45_000).contains(&remaining), "{verified}");
+    assert_eq!(receipt["limits"]["effective_deadline_ms"], remaining);
     assert!(
         owner
             .read_native(
