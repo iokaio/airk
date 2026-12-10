@@ -66,6 +66,8 @@ A vector-bearing publication with a previous engine returns `vector_engine_reind
 
 ## Acceptance and qualification
 
+The coordinator will schedule the installed Windows split-to-split upgrade after the owner approves the backup and uninstall procedure for the occupied per-user installation. Use the signed AIRK Service 1.8.229 predecessor at `C:\Users\tdotn\orca\workspaces\airk\wb-gte-packaging\artifacts\windows-gte-1.8.229-rc\installer\airk-service-1.8.229-x86_64-pc-windows-msvc-installer.exe`. On 10 December its Authenticode signature verified as Ioka LLC and its SHA-256 was `4d73578d138202d0c5b6938c0a0b0dd828a02233c58c6078a1d79033a7c0955c`. The installed run must preserve the existing indexed revision through the refusal and observe a replacement only after the user selects Reindex in Management.
+
 | Check | Evidence required from the finished migration |
 | --- | --- |
 | MiniLM fidelity | Exactly 218 vectors in fixture order, 384 finite f32 per vector, absolute L2 norm error ≤ 1e-5. Compute cosine in f64 for **every** row and require ≥ 0.999. Report minimum and worst row ID. Check the blank-prefix case separately, exact truncation counts and stable results for indexed/query and multi-lane paths. |

@@ -49,6 +49,56 @@ fn model_smoke_reports_both_embedded_cpu_models() -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(feature = "bundled-model", feature = "gte-model-tests"))]
+#[test]
+#[ignore = "measure both embedded CPU models with the frozen qualification inputs"]
+fn measure_resident_models_on_frozen_inputs() -> Result<()> {
+    use airk_host::bundled_assets::EmbeddedAssets;
+    use std::{sync::Arc, time::Instant};
+
+    let fixture = tempfile::tempdir()?;
+    let runtime = fixture.path().join("runtime");
+    airk_cli::local_ipc::prepare_root(&runtime)?;
+    let lease = Arc::new(airk_store::service::ServiceLease::acquire(&runtime)?);
+    let texts: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../fixtures/inference-reference/minilm-inputs.json"
+    ))?;
+    ensure!(texts.len() == 218);
+    airk_kernel::inference_owner::run_service_inference(lease, || -> Result<()> {
+        let start = Instant::now();
+        let encoder = airk_retrieval::model::EmbeddingModel::open_native_assets(
+            &EmbeddedAssets,
+            &EmbeddedAssets::plan()?,
+        )?;
+        let cold = start.elapsed();
+        let start = Instant::now();
+        for row in &texts {
+            let vector = encoder
+                .embed_text(row["text"].as_str().context("missing fixture text")?)?
+                .context("missing fixture vector")?;
+            ensure!(vector.len() == 384 && vector.iter().all(|x| x.is_finite()));
+        }
+        let elapsed = start.elapsed();
+        let scorer = airk_service::scoring_qualification::verify_runtime(true)?;
+        ensure!(scorer["tolerance_passed"] == true && scorer["timing"]["pairs"] == 8);
+        ensure!(scorer["peak_resident_bytes"].as_u64().unwrap_or_default() > 0);
+        // Keep the encoder resident through the scorer's process peak observation.
+        drop(encoder);
+        eprintln!(
+            "resident_model_measurement={}",
+            serde_json::json!({
+                "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+                "embedding_inputs": "fixtures/inference-reference/minilm-inputs.json",
+                "texts": texts.len(), "minilm_cold_load_ms": cold.as_secs_f64() * 1000.0,
+                "texts_per_second": texts.len() as f64 / elapsed.as_secs_f64(),
+                "scorer": scorer,
+            })
+        );
+        Ok(())
+    })??;
+    Ok(())
+}
+
 #[cfg(all(unix, feature = "bundled-model", feature = "local-inference"))]
 #[test]
 fn embedded_model_smoke_creates_private_runtime_under_inherited_unix_umasks() -> Result<()> {
