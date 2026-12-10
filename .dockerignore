@@ -42,6 +42,8 @@ packages/vscode/**
 third_party/licenses/**
 !third_party/models/
 third_party/models/**
+!third_party/research/
+third_party/research/**
 !tools/parser-train/
 tools/parser-train/**
 !docs/research/contracts-v190/
@@ -106,6 +108,13 @@ packages/vscode/src/test/fixtures/**
 !crates/**
 !third_party/licenses/**
 !third_party/models/**
+!third_party/research/ARBITER-RESEARCH-NOTICES.md
+!third_party/research/C-UDA-1.0.md
+!third_party/research/CoCLR-MIT-LICENSE.txt
+!third_party/research/CodeSearchNet-MIT-LICENSE.txt
+!third_party/research/ContextBench-Apache-2.0-LICENSE.txt
+!third_party/research/TechQA-CDLA-Permissive-1.0.pdf
+!third_party/research/provenance.json
 !fixtures/split/parity/**
 !fixtures/split/ui_pilot/**
 !.cargo/config.toml

@@ -409,6 +409,13 @@
     "packages/vscode/src/workbench/evidenceReads.ts",
     "packages/vscode/src/workbenchRecipeScope.ts",
     "scripts/arbiter-answer-eval/tool_names.py",
-    "scripts/dev/workbench-probes/fake_client.py"
+    "scripts/dev/workbench-probes/fake_client.py",
+    "third_party/research/ARBITER-RESEARCH-NOTICES.md",
+    "third_party/research/C-UDA-1.0.md",
+    "third_party/research/CoCLR-MIT-LICENSE.txt",
+    "third_party/research/CodeSearchNet-MIT-LICENSE.txt",
+    "third_party/research/ContextBench-Apache-2.0-LICENSE.txt",
+    "third_party/research/TechQA-CDLA-Permissive-1.0.pdf",
+    "third_party/research/provenance.json"
   ]
 }

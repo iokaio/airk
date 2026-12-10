@@ -66,6 +66,8 @@ COPY scripts/workbench-scoring/gte-reference.json ./scripts/workbench-scoring/gt
 COPY scripts/container-build-user.sh ./scripts/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY third_party/models ./third_party/models
+# Both model scripts load this policy before acquiring or provisioning assets.
+COPY fixtures/models/model-policy.json ./fixtures/models/model-policy.json
 ARG AIRK_MODEL_INPUTS_ASSET_ID
 RUN --mount=type=secret,id=github_token,required=true \
     python3 scripts/model-build-inputs.py acquire --asset-id "$AIRK_MODEL_INPUTS_ASSET_ID" --destination /build/model-assets --token-file /run/secrets/github_token \
@@ -74,6 +76,14 @@ ENV AIRK_BUNDLED_MODEL_DIR=/build/model-assets
 ENV LIBONNXRUNTIME_NO_PKG_CONFIG=1 ORT_SKIP_DOWNLOAD=1 ORT_PREFER_DYNAMIC_LINK=0 \
     ORT_LIB_LOCATION=/build/static-onnx-runtime/b ORT_LIB_PROFILE=Release
 COPY third_party/licenses ./third_party/licenses
+# Runtime sealing authenticates these exact research and licensing records.
+COPY third_party/research/ARBITER-RESEARCH-NOTICES.md ./third_party/research/ARBITER-RESEARCH-NOTICES.md
+COPY third_party/research/C-UDA-1.0.md ./third_party/research/C-UDA-1.0.md
+COPY third_party/research/CoCLR-MIT-LICENSE.txt ./third_party/research/CoCLR-MIT-LICENSE.txt
+COPY third_party/research/CodeSearchNet-MIT-LICENSE.txt ./third_party/research/CodeSearchNet-MIT-LICENSE.txt
+COPY third_party/research/ContextBench-Apache-2.0-LICENSE.txt ./third_party/research/ContextBench-Apache-2.0-LICENSE.txt
+COPY third_party/research/TechQA-CDLA-Permissive-1.0.pdf ./third_party/research/TechQA-CDLA-Permissive-1.0.pdf
+COPY third_party/research/provenance.json ./third_party/research/provenance.json
 
 # Exact transitive Admin and generated metadata inputs.
 COPY packages/admin/src/ReviewScreen.tsx ./packages/admin/src/ReviewScreen.tsx
@@ -120,7 +130,6 @@ COPY packages/ui/src/nativeSessionLifetime.ts ./packages/ui/src/nativeSessionLif
 COPY packages/ui/src/apiPort.ts ./packages/ui/src/apiPort.ts
 COPY packages/admin/src/generatedActions.ts ./packages/admin/src/generatedActions.ts
 COPY fixtures/split/i4/inno_handoff.json ./fixtures/split/i4/inno_handoff.json
-COPY fixtures/models/model-policy.json ./fixtures/models/model-policy.json
 COPY fixtures/split/native_admin/chunks.json ./fixtures/split/native_admin/chunks.json
 COPY fixtures/split/catalog/split_grouping.json ./fixtures/split/catalog/split_grouping.json
 COPY fixtures/split/i4/wrapper_utf8_operation.json ./fixtures/split/i4/wrapper_utf8_operation.json

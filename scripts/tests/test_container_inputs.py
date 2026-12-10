@@ -2,9 +2,11 @@
 """Keep the container's exact external input graph complete without running Docker."""
 import importlib.util
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import runpy
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -215,6 +217,85 @@ class ContainerInputInventoryTests(unittest.TestCase):
             # The resolver checks repository containment before admitting inputs.
             with self.assertRaisesRegex(AssertionError, "escapes the repository"):
                 relative_frontend_inputs(root)
+
+    def copy_source_stage_inputs(self, stage, required, *, before_run=()):
+        required = tuple(map(PurePosixPath, required))
+        copied = {}
+        source_stage = False
+        for opcode, arguments in BUILD.docker_instructions((ROOT / "Dockerfile").read_text()):
+            if opcode == "FROM":
+                if source_stage:
+                    if before_run:
+                        self.fail(f"No source stage RUN matched {before_run}")
+                    break
+                source_stage = shlex.split(arguments)[-2:] == ["AS", "source"]
+            if not source_stage:
+                continue
+            if opcode == "RUN" and before_run and all(command in arguments for command in before_run):
+                break
+            if opcode != "COPY":
+                continue
+            words = shlex.split(arguments)
+            if words[0].startswith("--from="):
+                continue
+            target = PurePosixPath(words[-1])
+            for source in map(PurePosixPath, words[:-1]):
+                if (ROOT / source).is_dir():
+                    for path in required:
+                        if path.is_relative_to(target):
+                            copied[path] = source / path.relative_to(target)
+                else:
+                    destination = target / source.name if words[-1].endswith("/") else target
+                    if destination in required:
+                        copied[destination] = source
+        else:
+            self.fail("The source stage did not end at the expected instruction")
+
+        rules = (ROOT / ".dockerignore").read_text().splitlines()
+        for path in required:
+            self.assertIn(path, copied, f"{path} is missing at its point of use in the container")
+            self.assertTrue(context_admitted(copied[path].as_posix(), rules))
+            destination = stage / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / copied[path], destination)
+
+    def test_model_acquisition_loads_its_policy_from_the_files_copied_before_run(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            stage = Path(temporary)
+            self.copy_source_stage_inputs(stage, (
+                "scripts/model-build-inputs.py",
+                "scripts/provision-local-model.py",
+                "scripts/int8-policy.py",
+                "fixtures/models/model-policy.json",
+                "crates/airk-retrieval/src/model_catalog.json",
+            ), before_run=("python3 scripts/model-build-inputs.py acquire", "python3 scripts/provision-local-model.py"))
+
+            # Exercise the real catalog and policy reads without an asset download.
+            acquire = runpy.run_path(str(stage / "scripts/model-build-inputs.py"))
+            provision = runpy.run_path(str(stage / "scripts/provision-local-model.py"))
+            provision["validate_asset_bindings"]()
+            inventory = acquire["inventory"]()
+            profile = provision["PROFILE"]["id"]
+            self.assertTrue({
+                f"{profile}/LICENSE", f"{profile}/model.onnx", f"{profile}/tokenizer.json",
+            }.issubset(inventory))
+
+    def test_runtime_copy_contains_the_research_notices_sealed_by_the_build_stage(self):
+        script = "scripts/license-notices.py"
+        owner = runpy.run_path(str(ROOT / script))
+        with tempfile.TemporaryDirectory() as temporary:
+            stage = Path(temporary)
+            self.copy_source_stage_inputs(stage, (
+                script,
+                "crates/airk-retrieval/src/model_catalog.json",
+                *("third_party/models/" + name for name in owner["MODEL_COMPANIONS"]),
+                *owner["RESEARCH_COMPANIONS"],
+            ))
+            notices = runpy.run_path(str(stage / script))
+            notices["stage_model_notices"](stage, stage / "notices")
+            sealed = notices["stage_research_notices"](stage, stage / "notices")
+            self.assertTrue(sealed)
+            self.assertTrue(all((stage / name).is_file() for name in sealed))
 
     def test_static_inference_stage_copies_the_complete_current_producer_helpers(self):
         expected = {'scripts/provision-static-onnx-runtime.py','scripts/static-onnx-runtime-lock.json',
