@@ -1,0 +1,53 @@
+{
+  "$defs": {
+    "VectorEngineReindexRequired": {
+      "additionalProperties": false,
+      "description": "Stable refusal shared by evidence and Management surfaces.",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "collection": {
+          "type": "string"
+        },
+        "expected_engine": {
+          "type": "string"
+        },
+        "indexed_revision": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "recorded_engine": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "collection",
+        "indexed_revision",
+        "expected_engine",
+        "action",
+        "retryable"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "roots": [
+    "VectorEngineReindexRequired"
+  ],
+  "title": "AIRK vector publication refusal",
+  "vector_engine_contract": 1
+}
