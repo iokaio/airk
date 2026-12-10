@@ -49,3 +49,25 @@ also goes to stderr in the selected error format.
 On 10 December 2026 the owner approved the 1.9.1 follow-up to make the
 provider bridge refuse before attempting to load a provider library while
 preserving the C API ABI.
+
+## Windows toolchain process settlement
+
+A successful pinned MSVC build command may leave one owned process alive at
+the five-second settlement deadline. Its resolved image must be the exact
+`vctip.exe` from the selected Visual Studio installation's MSVC `14.44.35207`
+`bin/Hostx64/x64` directory. Require valid Authenticode from Microsoft
+Corporation and record the PID, resolved image path, SHA-256 and signer. The
+hosted MSVC probe also verifies any pre-existing VCTIP it sees. The Visual
+Studio diagnostics opt-out was applied in a hosted run where VCTIP survived.
+
+The build runner retains the job's kill-on-close protection through the
+toolchain command and its ordinary cleanup window. At the deadline, it
+requires one authenticated survivor, applies a one-active-process cap,
+confirms membership again and clears kill-on-close. The survivor stays
+associated with the capped job after the last AIRK handle closes. An outer
+runner job can still clean up processes when the VM job ends. AIRK does not
+terminate the accepted helper. A mixed or unverified job takes the ordinary
+failure cleanup path, which can terminate all of its members. Forced
+cleanup cannot qualify a build.
+This exception applies to the pinned toolchain build launcher only.
+[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Authenticode signature checks](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature)

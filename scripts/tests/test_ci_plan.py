@@ -12,17 +12,14 @@ spec.loader.exec_module(plan)
 
 
 class PlanTests(unittest.TestCase):
-    def test_hosted_msvc_opt_out_and_probe_precede_native_builds(self):
+    def test_hosted_msvc_probe_precedes_native_builds_without_registry_changes(self):
         workflows = Path(__file__).parents[2] / ".github/workflows"
         hosted_windows = "if: runner.os == 'Windows' && runner.environment == 'github-hosted'"
         for name in ("ci.yml", "qualification.yml"):
             with self.subTest(workflow=name):
                 text = (workflows / name).read_text(encoding="utf-8")
-                policy, remainder = text.split("      - name: Opt out of Visual Studio optional diagnostics\n", 1)[1].split(
-                    "\n      - ", 1)
-                self.assertIn(hosted_windows, policy)
-                self.assertIn(r"reg.exe add 'HKLM\SOFTWARE\Policies\Microsoft\VisualStudio\SQM' /v OptIn /t REG_DWORD /d 0", policy)
-                before, after = remainder.split("      - name: Probe pinned MSVC compile and link process settlement\n", 1)
+                self.assertNotIn(r"Microsoft\VisualStudio\SQM", text)
+                before, after = text.split("      - name: Probe pinned MSVC compile and link process settlement\n", 1)
                 self.assertIn("python scripts/build-admin-assets.py", before)
                 probe, build = after.split("\n      - ", 1)
                 self.assertIn(hosted_windows, probe)

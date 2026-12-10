@@ -458,9 +458,18 @@ def prepare(destination, target, download=False):
     return destination
 
 
+class WindowsBuildCommand(list):
+    """A command using the recorded, pinned Visual Studio toolchain."""
+
+    def __init__(self, argv, vctip_image):
+        super().__init__(argv)
+        self.vctip_image = vctip_image
+
+
 def run_owned(argv, cwd, log, timeout, environment=None):
     """Own a build/tool child; its finite positive observer limit stays at 10800s."""
-    return _run_owned(argv, cwd, log, timeout, environment, 10800)
+    vctip = argv.vctip_image if isinstance(argv, WindowsBuildCommand) else None
+    return _run_owned(argv, cwd, log, timeout, environment, 10800, vctip)
 
 
 def run_evaluation_fixture(argv, cwd, log, timeout, environment=None):
@@ -474,7 +483,7 @@ def run_evaluation_fixture(argv, cwd, log, timeout, environment=None):
     return _run_owned(argv, cwd, log, timeout, environment, 21600)
 
 
-def _run_owned(argv, cwd, log, timeout, environment, maximum_timeout):
+def _run_owned(argv, cwd, log, timeout, environment, maximum_timeout, vctip=None):
     """Shared launch mechanism; the two named entrypoints own duration policy."""
     argv = [str(value) for value in argv]
     if (not argv or any("\0" in value for value in argv)
@@ -485,7 +494,7 @@ def _run_owned(argv, cwd, log, timeout, environment, maximum_timeout):
     started = time.monotonic()
     with log.open("xb") as output:
         if os.name == "nt":
-            result = run_windows_owned(argv, cwd, output, timeout, environment)
+            result = run_windows_owned(argv, cwd, output, timeout, environment, vctip)
         else:
             result = run_unix_owned(argv, cwd, output, timeout, environment)
     result.update({"argv": argv, "log": str(log), "elapsed_seconds": round(time.monotonic() - started, 3)})
@@ -652,7 +661,89 @@ def run_unix_owned(argv, cwd, output, timeout, environment):
             "darwin_group_censuses": censuses, "cleanup_errors": cleanup_errors}
 
 
-def run_windows_owned(argv, cwd, output, timeout, environment):
+def windows_process_image(pid):
+    """Read the image of a running process without termination rights."""
+    from ctypes import wintypes as w
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    kernel.OpenProcess.restype = w.HANDLE
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        if ctypes.get_last_error() == 87:  # Exited before the image query.
+            return None
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        path, size = ctypes.create_unicode_buffer(32768), w.DWORD(32768)
+        if not kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return path.value
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def vctip_file_evidence(path):
+    # Hold the executable against writes and replacement during trust and hash checks.
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = r"""
+$ErrorActionPreference = 'Stop'
+$path = $env:AIRK_VCTIP_IMAGE
+$file = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+try {
+    $signature = Get-AuthenticodeSignature -LiteralPath $path
+    $cert = $signature.SignerCertificate
+    if ($signature.Status -ne 'Valid' -or $null -eq $cert) { exit 3 }
+    $signer = $cert.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+    $hash = Get-FileHash -InputStream $file -Algorithm SHA256
+    @{status='Valid'; signer=$signer; self_signed=($cert.Subject -eq $cert.Issuer); sha256=$hash.Hash.ToLowerInvariant()} |
+        ConvertTo-Json -Compress
+} finally {
+    $file.Dispose()
+}
+"""
+    environment = {**os.environ, "AIRK_VCTIP_IMAGE": str(path), "PSModulePath": str(powershell.parent / "Modules")}
+    result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+                            env=environment, capture_output=True, text=True, timeout=10)
+    if result.returncode != 0:
+        return None
+    return json.loads(result.stdout)
+
+
+def verified_vctip(pid, image, expected, *, resolve=None, inspect=None):
+    if image is None or expected is None:
+        return None
+    resolve = resolve or (lambda path: Path(path).resolve(strict=True))
+    inspect = inspect or vctip_file_evidence
+    try:
+        actual = resolve(image)
+        expected_path = resolve(expected)
+        if (str(expected_path).casefold() != str(expected).casefold()
+                or str(actual).casefold() != str(expected_path).casefold()):
+            return None
+        proof = inspect(actual)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if (not proof or proof.get("status") != "Valid" or proof.get("signer") != "Microsoft Corporation"
+            or proof.get("self_signed") is not False or not re.fullmatch(r"[0-9a-f]{64}", proof.get("sha256", ""))):
+        return None
+    return {"pid": pid, "image": str(actual), "sha256": proof["sha256"], "signer": proof["signer"]}
+
+
+def sole_vctip(members, active, attest):
+    """Only an exact final job census can admit one live helper."""
+    if active == 1 and len(members) == 1:
+        return attest(members[0])
+    return None
+
+
+def vctip_notice(evidence):
+    return (f"MSVC telemetry helper left running: PID {evidence['pid']}, {evidence['image']}, "
+            f"SHA-256 {evidence['sha256']}, signer {evidence['signer']}")
+
+
+def run_windows_owned(argv, cwd, output, timeout, environment, vctip=None):
     """Drain actual owned members within one five-second cleanup deadline.
 
     Leader exit alone is not job settlement. Retain native member handles for
@@ -718,6 +809,7 @@ def run_windows_owned(argv, cwd, output, timeout, environment):
     attributes_initialized = False
     emergency_members = []
     observed_members = {}
+    tolerated_vctip = None
     try:
         limits = ExtendedLimits()
         limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -770,8 +862,8 @@ def run_windows_owned(argv, cwd, output, timeout, environment):
         code = w.DWORD()
         checked(api.GetExitCodeProcess(info.process, ctypes.byref(code)))
         # A signaled leader can leave a console host finishing natural shutdown.
-        # Observe every actual job member under the SAME five-second cleanup
-        # deadline; names/images never exempt a member from the empty-job proof.
+        # Observe every actual job member under the same five-second deadline.
+        # The pinned-toolchain VCTIP exception is evaluated at the final census.
         cleanup_end = time.monotonic() + 5
         accounting = JobAccounting()
 
@@ -840,6 +932,41 @@ def run_windows_owned(argv, cwd, output, timeout, environment):
                     api.CloseHandle(handle)
                 raise
 
+        def authorize_vctip(members, active):
+            if vctip is None or code.value != 0:
+                return None
+
+            handles = []
+
+            def attest(pid):
+                handles.extend(retain_owned_members([pid]))
+                if len(handles) != 1:
+                    return None
+                path, size = ctypes.create_unicode_buffer(32768), w.DWORD(32768)
+                if not api.QueryFullProcessImageNameW(handles[0], 0, path, ctypes.byref(size)):
+                    return None
+                return verified_vctip(pid, path.value, vctip)
+
+            try:
+                evidence = sole_vctip(members, active, attest)
+                if evidence is None:
+                    return None
+                # Keep the process handle against PID reuse. Windows cannot detach
+                # an assigned process, so cap the job and confirm membership again
+                # before disarming kill-on-close.
+                limits.basic.flags = 0x2000 | 0x8
+                limits.basic.active = 1
+                checked(api.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+                final_members, final_count = observe_job()
+                if final_count != 1 or final_members != [evidence["pid"]]:
+                    return None
+                limits.basic.flags = 0x8
+                checked(api.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+                return evidence
+            finally:
+                for handle in handles:
+                    api.CloseHandle(handle)
+
         forced = timed_out or oversized
         if forced:
             checked(api.TerminateJobObject(job, 77))
@@ -850,6 +977,11 @@ def run_windows_owned(argv, cwd, output, timeout, environment):
                 break
             if time.monotonic() >= cleanup_end:
                 if not forced:
+                    tolerated_vctip = authorize_vctip(members, active)
+                    if tolerated_vctip is not None:
+                        settled = True
+                        break
+
                     # Retain actual handles BEFORE forcing: immediate accounting
                     # can disappear before inherited log handles finish closing.
                     emergency_members.extend(retain_owned_members(members))
@@ -881,6 +1013,11 @@ def run_windows_owned(argv, cwd, output, timeout, environment):
                   "owned_job_observed_member_images": list(observed_members.values()),
                   "owned_job_final_active_processes": active, "owned_job_final_member_pids": members,
                   "parent_assigned_to_job": False, "child_assigned_before_resume": True}
+        if tolerated_vctip is not None:
+            result["tolerated_vctip"] = tolerated_vctip
+            print(vctip_notice(tolerated_vctip), flush=True)
+            output.seek(0, os.SEEK_END)
+            output.write(("\n" + vctip_notice(tolerated_vctip) + "\n").encode("utf-8"))
         if not settled:
             result["cleanup_refusal"] = "Owned job did not settle within the original five-second cleanup deadline"
         return result
@@ -889,7 +1026,7 @@ def run_windows_owned(argv, cwd, output, timeout, environment):
         # by ALL retained handles. It never upgrades the qualification result.
         emergency_end = time.monotonic() + 5
         try:
-            if info.process:
+            if info.process and tolerated_vctip is None:
                 if assigned:
                     if "retain_owned_members" in locals():
                         emergency_members.extend(retain_owned_members(job_members(emergency_end)))
@@ -1120,7 +1257,9 @@ def windows_command(command, tools, destination, stage):
     )
     with script.open("x", newline="") as output:
         output.write(text)
-    return [str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/cmd.exe"), "/d", "/c", str(script)]
+    argv = [str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/cmd.exe"), "/d", "/c", str(script)]
+    vctip_image = compiler.with_name("vctip.exe") if tools["msvc_toolset"] == WINDOWS_MSVC_TOOLSET else None
+    return WindowsBuildCommand(argv, vctip_image)
 
 
 class WindowsToolchainMismatch(ValueError):

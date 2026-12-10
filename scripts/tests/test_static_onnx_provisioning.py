@@ -6,7 +6,7 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import runpy
 import subprocess
 import sys
@@ -418,17 +418,45 @@ class StaticOrtPolicyTests(unittest.TestCase):
                         with self.assertRaisesRegex(MODULE.WindowsToolchainMismatch, "unpinned cl.exe"):
                             MODULE.require_build_stage(result, log, stage)
 
-    def test_msvc_probe_refuses_active_or_forced_helpers_after_a_zero_exit(self):
+    def test_vctip_exception_requires_the_exact_valid_signed_image_and_sole_pid(self):
+        pin = r"C:\VS\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\vctip.exe"
+        proof = {"status": "Valid", "signer": "Microsoft Corporation", "self_signed": False, "sha256": "a" * 64}
+        inspect = unittest.mock.Mock(return_value=proof)
+        def attest(pid, image=pin, observe=inspect):
+            return MODULE.verified_vctip(pid, image, pin, resolve=PureWindowsPath, inspect=observe)
+
+        admitted = {"pid": 42, "image": pin.upper(), "signer": "Microsoft Corporation", "sha256": "a" * 64}
+        self.assertEqual(attest(42, pin.upper()), admitted)
+        inspect.reset_mock()
+        self.assertIsNone(attest(42, r"C:\other\vctip.exe"))
+        self.assertIsNone(MODULE.verified_vctip(
+            42, pin, pin, resolve=lambda _: PureWindowsPath(r"C:\redirected\vctip.exe"), inspect=inspect,
+        ))
+        self.assertIsNone(attest(42, r"C:\VS\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\other.exe"))
+        inspect.assert_not_called()
+        for rejected in ({"status": "NotSigned"}, {"self_signed": True}, {"signer": "Someone Else"}):
+            with self.subTest(rejected=rejected):
+                self.assertIsNone(attest(42, observe=lambda _: {**proof, **rejected}))
+        self.assertEqual(MODULE.sole_vctip([42], 1, attest)["pid"], 42)
+        self.assertIsNone(MODULE.sole_vctip([42, 43], 2, attest))
+        self.assertIsNone(MODULE.sole_vctip([42], 2, attest))
+
+    def test_msvc_probe_refuses_untrusted_or_forced_helpers_after_a_zero_exit(self):
         probe = runpy.run_path(str(Path(__file__).parents[1] / "dev/check-msvc-processes.py"))
-        require = probe["require_no_helpers"]
+        require = probe["require_no_unverified_helpers"]
         log = Path("compile.log")
+        evidence = {"pid": 42, "image": r"C:\VS\vctip.exe", "sha256": "a" * 64, "signer": "Microsoft Corporation"}
         settled = {"exit_code": 0, "owned_descendants_settled": True, "owned_job_forced_termination": False,
                    "owned_job_observed_member_images": [{"image": r"C:\VS\VCTIP.EXE"}, {"image": None}]}
-        require("compile", settled, set(), log)
+        attest = lambda pid: evidence if pid == 42 else None
+        self.assertEqual(require("compile", settled, {42: "vctip.exe"}, log, attest), evidence)
+        self.assertEqual(require("compile", {**settled, "tolerated_vctip": evidence}, {}, log, attest), evidence)
         with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"compile: .*vctip\.exe"):
-            require("compile", {**settled, "owned_job_forced_termination": True}, set(), log)
-        with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"link: mspdbsrv\.exe"):
-            require("link", settled, {"mspdbsrv.exe"}, log)
+            require("compile", {**settled, "owned_job_forced_termination": True}, {}, log, attest)
+        for active in ({43: "vctip.exe"}, {43: "mspdbsrv.exe"}, {42: "vctip.exe", 43: "vctip.exe"}):
+            with self.subTest(active=active):
+                with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"link: unexpected live helpers"):
+                    require("link", settled, active, log, attest)
 
     def test_msvc_probe_checks_for_telemetry_after_the_pinned_link(self):
         probe = runpy.run_path(str(Path(__file__).parents[1] / "dev/check-msvc-processes.py"))
@@ -445,11 +473,13 @@ class StaticOrtPolicyTests(unittest.TestCase):
                 "windows_msvc": unittest.mock.Mock(return_value=(root, compiler_bin)),
                 "plain": Path, "windows_command": unittest.mock.Mock(),
                 "run_owned": unittest.mock.Mock(return_value=settled), "require_build_stage": unittest.mock.Mock(),
+                "windows_process_image": unittest.mock.Mock(return_value=r"C:\other\vctip.exe"),
+                "verified_vctip": unittest.mock.Mock(return_value=None), "write_json": unittest.mock.Mock(),
             }
             with patch.object(runpy, "run_path", return_value=core), patch.dict(run_probe.__globals__, {
-                "running_helpers": unittest.mock.Mock(side_effect=[set(), {"vctip.exe"}]),
+                "running_helpers": unittest.mock.Mock(side_effect=[{}, {43: "vctip.exe"}]),
             }), patch("builtins.print"):
-                with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"link: vctip\.exe"):
+                with self.assertRaisesRegex(probe["MsvcLingeringProcess"], r"link: unexpected live helpers.*vctip\.exe"):
                     run_probe(root / "probe")
             core["windows_msvc"].assert_called_once_with(None, "14.44.35207", "nmake.exe")
             build_commands = [call.args[0] for call in core["windows_command"].call_args_list]
@@ -457,6 +487,62 @@ class StaticOrtPolicyTests(unittest.TestCase):
             self.assertIn("/c", build_commands[0])
             self.assertIn("/DEBUG:NONE", build_commands[1])
             core["require_build_stage"].assert_called_once_with(settled, root / "probe/logs/compile.log", "MSVC probe compile")
+
+    @unittest.skipUnless(os.name == "nt", "native Windows job limits")
+    def test_tolerated_process_survives_closing_the_job_handle(self):
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel.CreateEventW.restype = wintypes.HANDLE
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.SetEvent.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        name = rf"Local\airk-msvc-test-{os.getpid()}-{os.urandom(8).hex()}"
+        event = kernel.CreateEventW(None, True, False, name)
+        self.assertTrue(event)
+        stop = None
+        try:
+            worker = """import ctypes, sys
+from ctypes import wintypes
+k = ctypes.WinDLL('kernel32')
+k.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+k.OpenEventW.restype = wintypes.HANDLE
+k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+event = k.OpenEventW(0x100000, False, sys.argv[1])
+assert event and k.WaitForSingleObject(event, 20000) == 0
+"""
+            # Use the GUI-subsystem interpreter. A console subsystem fixture
+            # can keep its conhost alive, which the one-helper rule rejects.
+            interpreter = Path(sys.executable).with_name("pythonw.exe")
+            self.assertTrue(interpreter.is_file())
+            child_argv = [str(interpreter), "-c", worker, name]
+            leader = f"import subprocess; subprocess.Popen({child_argv!r})"
+            command = MODULE.WindowsBuildCommand([str(interpreter), "-c", leader], interpreter)
+
+            def attest(pid, image, expected):
+                self.assertEqual(Path(image).resolve(), expected.resolve())
+                return {"pid": pid, "image": image, "sha256": "a" * 64, "signer": "Microsoft Corporation"}
+
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with patch.object(MODULE, "verified_vctip", side_effect=attest):
+                    result = MODULE.run_owned(command, root, root / "probe.log", 10)
+                self.assertTrue(MODULE.successful(result), result)
+                self.assertEqual(result["owned_job_final_active_processes"], 1)
+                stop = kernel.OpenProcess(0x100000, False, result["tolerated_vctip"]["pid"])
+                self.assertTrue(stop)
+                self.assertEqual(kernel.WaitForSingleObject(stop, 0), 258)
+                self.assertTrue(kernel.SetEvent(event))
+                self.assertEqual(kernel.WaitForSingleObject(stop, 5000), 0)
+        finally:
+            kernel.SetEvent(event)
+            if stop:
+                kernel.CloseHandle(stop)
+            kernel.CloseHandle(event)
 
     def test_stage_error_reports_owned_descendants_after_a_zero_exit(self):
         with tempfile.TemporaryDirectory() as directory:

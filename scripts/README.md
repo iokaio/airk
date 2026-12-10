@@ -39,9 +39,10 @@ numeric process lookups outside the native peer owner.
 
 On Windows, the [pinned MSVC process probe](dev/check-msvc-processes.py)
 accepts an unused directory through `--destination`. It compiles and links a
-trivial Release program and retains the commands and logs there. It reports
-when VCTIP or the PDB server survives the check. GitHub-hosted Windows builds
-apply the [Visual Studio diagnostics policy](../docs/development/windows-local-build.md#visual-studio-telemetry-policy) before running it.
+trivial Release program and retains the commands, logs and process receipts
+there. The probe permits one Authenticode-verified VCTIP at the pinned path.
+It reports unexpected surviving helpers, including the PDB server.
+[Windows build process policy](../docs/development/windows-local-build.md#visual-studio-telemetry-policy)
 
 The Python suite under `scripts/tests/` runs with
 `python -m unittest discover -s scripts/tests -v`. The downloads-page and

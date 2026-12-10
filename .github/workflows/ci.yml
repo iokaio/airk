@@ -212,12 +212,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci-runtime.py resume --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }} --transfer artifacts/runtime-transfer/${{ matrix.target }}
-      - name: Opt out of Visual Studio optional diagnostics
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && steps.resume.outputs.restored != 'true'
-        shell: pwsh
-        run: |
-          reg.exe add 'HKLM\SOFTWARE\Policies\Microsoft\VisualStudio\SQM' /v OptIn /t REG_DWORD /d 0 /f /reg:64
-          exit $LASTEXITCODE
       - name: Install pinned compiler and checks
         if: steps.resume.outputs.restored != 'true'
         run: rustup show

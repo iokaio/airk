@@ -21,9 +21,10 @@ workflow runs only when lockfiles or the advisory policy change, weekly, and on
 request; routine CI is unchanged. Prior release and qualification records retain
 their original scope.
 
-Container compilation and ownership tests run as UID/GID 10001. Every cache-using
-build step first repairs only its three mounted Cargo/target cache directories,
-then drops privileges before running Cargo or tests. This covers fresh,
+Container compilation and ownership tests run as UID/GID 10001. The model
+staging step uses the same build user before the Cargo cache mounts are present.
+Every cache-using build step repairs its three mounted Cargo and target cache
+directories, then drops privileges before running Cargo or tests. This covers fresh,
 recreated and restored root-owned mounts; an earlier cached `chown` layer cannot
 establish ownership for a later mount. Cache mounts are locked while in use. The
 small `python scripts/check-container-build-cache.py` regression reproduces the
@@ -99,14 +100,15 @@ Before starting configure or build, the Windows launcher verifies that the first
 fails in CI or extended qualification, a separate artifact retains the Ninja
 and ORT configure, build and Windows toolchain logs for the failing target.
 
-Before any native compilation in the Windows build jobs, GitHub-hosted CI and
-extended qualification set the machine policy
-`HKLM\SOFTWARE\Policies\Microsoft\VisualStudio\SQM` with `OptIn` set to `DWORD 0`.
-This is the documented opt-out for optional Visual Studio diagnostics. The
-pinned compiler and linker then compile and link a Release fixture in owned
-jobs. The probe checks for surviving VCTIP and PDB server processes and reports
-`AIRK_MSVC_LINGERING_PROCESS` on failure. Apply the same policy manually when
-preparing a local Windows build host. [Microsoft VSCEIP registry settings](https://learn.microsoft.com/en-us/visualstudio/ide/visual-studio-experience-improvement-program#registry-settings) · [Local Windows builds](windows-local-build.md#visual-studio-telemetry-policy)
+GitHub-hosted CI and extended qualification compile and link a Release fixture
+with the pinned MSVC tools before static provisioning. The observed compiler
+telemetry helper can outlive both calls despite the Visual Studio diagnostics
+policy. The probe and static builds permit one surviving helper only when its
+canonical path is the pinned toolset's `bin/Hostx64/x64/vctip.exe` and Windows
+reports a valid Microsoft Corporation Authenticode signature. The receipt
+records its PID, image path, SHA-256 and signer. The probe reports
+`AIRK_MSVC_LINGERING_PROCESS` for other observed lingering helpers.
+[Hosted policy result](https://github.com/iokaio/airk/actions/runs/48540529398/job/149134490853) · [Local Windows builds](windows-local-build.md#visual-studio-telemetry-policy)
 
 Windows pinned Ninja and static ORT configure commands explicitly disable MSVC
 debug information for these Release-only builds with
@@ -117,9 +119,11 @@ can exceed the unchanged two-GiB aggregate bound; it is not selected.
 `CMAKE_TRY_COMPILE_CONFIGURATION=Release` also selects the production build
 configuration for compiler probes, avoiding Debug linker PDB generation.
 A compiler PDB server may otherwise remain in the owned job after configure
-returns. Natural complete job settlement is still required within the existing
-five-second cleanup bound; forced cleanup never qualifies a build. Failed
-receipts are retained unchanged, and corrected builds use fresh destinations.
+returns. Every other job member must settle naturally within five seconds.
+Build tooling leaves a verified sole VCTIP associated with its job, caps the
+job at one active process and removes kill-on-close before releasing its
+handles. Forced cleanup never qualifies a build. Failed receipts are retained,
+and corrected builds use fresh destinations. [Static provisioning contract](../../scripts/static-onnx-runtime/CONTRACT.md#windows-toolchain-process-settlement)
 
 On Mac arm64, an explicit `--build-cmake-source` together with
 `--download-tools` builds the same pinned CMake 3.31.6 from its authenticated
