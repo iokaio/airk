@@ -422,34 +422,22 @@ impl Catalog<'_> {
             let until = Instant::now() + Duration::from_secs(60);
             loop {
                 let observation = self.http_ok("catalog.source_observation", observe.clone())?;
-                let finished = &observation["result"]["observation"]["completion"];
-                if finished.is_object() {
+                let saved = &observation["result"]["observation"];
+                ensure!(
+                    saved["begin"]["metadata"]["operation_id"] == *begin,
+                    "source change observation differs from the accepted begin: {observation}"
+                );
+                ensure!(
+                    saved["job"]["state"] != "failed",
+                    "reviewed source Configure job failed: {observation}"
+                );
+                if saved["completion"].is_object() {
                     break;
                 }
                 ensure!(
                     Instant::now() < until,
                     "source change did not complete: {observation}"
                 );
-                let job = &observation["result"]["observation"]["job"];
-                if job["state"] == "succeeded" {
-                    let (status, mut resolved) = self.editor.call(
-                        "catalog.source_resolve",
-                        &json!({"catalog_source_change_resolve":{"begin_operation":begin}}),
-                    )?;
-                    if super::registry_unknown(&resolved) {
-                        resolved = self.http_ok("catalog.source_observation", observe.clone())?;
-                    } else {
-                        ensure!(
-                            status == 200 && resolved["ok"] == true,
-                            "source resolution refused: {resolved}"
-                        );
-                    }
-                    ensure!(
-                        resolved["result"]["observation"]["completion"].is_object(),
-                        "source resolution omitted the saved completion: {resolved}"
-                    );
-                    break;
-                }
             }
             self.compare_read("catalog.source_observation", observe)?;
             let page_input = json!({"catalog_page":{"request":{"kind":"sources","index_id":id,"project_id":null,
