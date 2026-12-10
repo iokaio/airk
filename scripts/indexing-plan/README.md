@@ -144,3 +144,17 @@ The compact ASCII JSON header lists dtype, shape and offsets in that order and
 ends with spaces to the next eight-byte boundary. An eight-byte little-endian
 header length precedes it. The converter preserves I64 values and rounds finite
 FP32 values to IEEE binary16, nearest with ties to even.
+
+The 10 December 2026 conversion used converter SHA-256
+`7d07d9d59d19f964e986342d379db367651db3cc31cc664c945fc142c1d5610a`.
+Two conversions into independent empty directories produced identical files
+and identical full tensor receipts for each publisher checkpoint.
+
+| Model | Output bytes | Weight SHA-256 | Tensor receipt SHA-256 |
+| --- | ---: | --- | --- |
+| MiniLM, 103 F16 tensors and one I64 position buffer | 45,441,912 | `e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0` | `b34f2e60e3294c8a31ddf0fe86e2f407b71f7ab1f0f238e857dbd83dc32e5772` |
+| gte, 138 F16 tensors | 299,225,378 | `901033a8ca704cbed3c715a6011d8b474380cd110534445d6d51cf11dd85ddd1` | `2cf5c81e9fa3d46487d03585ce42a4f985b9a220c4285334c44b5d7c3966bf97` |
+
+The receipt records every output tensor's name, dimensions, dtype and byte
+range, the publisher revision and input SHA-256, and the tokenizer,
+configuration and license hashes.

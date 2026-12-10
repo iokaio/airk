@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit offline extraction of verified embedded model assets.
-/// Exercise the embedded graph inside an exact private native service fixture.
+/// Exercise the embedded encoder inside a private native service fixture.
 /// This does not register projects, publish an index, or touch the user's runtime.
 #[cfg(all(feature = "bundled-model", feature = "local-inference"))]
 pub fn verify_model_smoke() -> Result<serde_json::Value> {
@@ -309,7 +309,10 @@ pub fn verify_inventory() -> Result<serde_json::Value> {
     let scorer = airk_core::workbench_scoring::GteCatalog::decode(include_bytes!(
         "../../../scripts/workbench-scoring/gte-catalog.json"
     ))?;
-    ensure!(GTE.len() == scorer.files.len(), "unexpected embedded scorer inventory");
+    ensure!(
+        GTE.len() == scorer.files.len(),
+        "unexpected embedded scorer inventory"
+    );
     for row in &scorer.files {
         gte_asset(&row.path)?;
     }
@@ -329,6 +332,18 @@ pub fn verify_inventory() -> Result<serde_json::Value> {
 #[cfg(all(test, feature = "local-inference", feature = "bundled-model"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_checkpoint_runs_through_the_native_service_owner() -> Result<()> {
+        let report = verify_model_smoke()?;
+        ensure!(report["engine"] == "candle-cpu" && report["candle_version"] == "0.11.1");
+        ensure!(report["dimensions"] == 384 && report["repeat_equal"] == true);
+        ensure!(
+            report["weight_sha256"]
+                == "e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0"
+        );
+        Ok(())
+    }
 
     #[test]
     fn unknown_scorer_asset_is_refused() {

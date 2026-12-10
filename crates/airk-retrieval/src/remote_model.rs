@@ -152,7 +152,8 @@ impl RemoteModel {
         workers: usize,
         memory: usize,
     ) -> Result<(Vec<Vec<f32>>, EmbeddingCacheStats)> {
-        let (vectors, stats) = self.batch(texts, workers, memory)?;
+        let (vectors, stats) =
+            model::remote_minilm_batch(texts, |bounded| self.batch(bounded, workers, memory))?;
         Ok((
             vectors
                 .into_iter()
@@ -166,14 +167,13 @@ impl RemoteModel {
         text: &str,
         memory: usize,
     ) -> Result<(Option<Vec<f32>>, EmbeddingCacheStats)> {
-        let text = if self.is_minilm() {
+        if self.is_minilm() {
             if model::minilm_input_is_blank(text) {
                 return Ok((None, EmbeddingCacheStats::default()));
             }
-            model::minilm_input_prefix(text)
-        } else {
-            text
-        };
+            let (mut vectors, stats) = self.embed_batch_measured(&[text], 1, memory)?;
+            return Ok((vectors.pop(), stats));
+        }
         let (mut vectors, stats) = self.batch(&[text], 1, memory)?;
         Ok((vectors.pop().flatten(), stats))
     }
