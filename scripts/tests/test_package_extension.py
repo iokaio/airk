@@ -259,8 +259,7 @@ class VsixContracts(unittest.TestCase):
                     "dependencies": package.runtime_package(manifest)["dependencies"]}), encoding="utf-8")
                 (root / "README.md").write_text("AIRK packaging fixture", encoding="utf-8")
                 (root / "LICENSE").write_text("Fixture legal file", encoding="utf-8")
-                for name in ("out/fixture.js", "out/airkctl/agents/fixture.js", "images/fixture.png",
-                             "images/fixture.svg", "NOTICE", "THIRD_PARTY_NOTICES.md",
+                for name in ("out/extension.js", "images/icon.png", "images/airk.svg", "NOTICE", "THIRD_PARTY_NOTICES.md",
                              *(name for name in package.runtime_package(manifest)["files"]
                                if name.startswith("out/") and "*" not in name)):
                     file = root / name

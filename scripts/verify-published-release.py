@@ -184,7 +184,10 @@ def verify_split(directory, version, platform, commit, authenticode):
         pins = legal.model_notice_sources(Path(__file__).resolve().parents[1])
         checks.expect(all(inventory.get("notices/" + name) == expected for name, (_, expected) in pins.items()),
                       "both embedded model catalogs and license notices match the reviewed inputs")
-        receipts.validate_build_receipt(json.loads(archive.read("airk-build.json")))
+        build = json.loads(archive.read("airk-build.json"))
+        checks.expect(accepted(receipts.validate_build_receipt, build)
+                      and build.get("embedded_model_smoke") == native_manifest.get("embedded_model_smoke"),
+                      "the build receipt and native manifest bind the same embedded model smoke")
         checks.expect(not mismatched and names == set(inventory) | {"airk-install.json"},
                       f"all {len(inventory)} pair files match their install inventory, with nothing else")
         checks.expect((inventory.get(images["airk"]), inventory.get(images["airkctl"]))

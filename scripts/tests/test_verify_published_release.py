@@ -23,6 +23,15 @@ CASES = {"linux-x64": ("x86_64-unknown-linux-gnu", {"airksvc": "service/airksvc"
          "win32-x64": ("x86_64-pc-windows-msvc", {"airksvc.exe": "service/airksvc.exe", "airk.exe": "bin/airk.exe"}, "exe")}
 
 
+MODEL_NOTICES = {
+    "all-MiniLM-L6-v2/LICENSE": "third_party/models/minilm-LICENSE.txt",
+    "all-MiniLM-L6-v2/provenance.json": "crates/airk-retrieval/src/model_catalog.json",
+    "gte-reranker-modernbert-base/LICENSE-Apache-2.0.txt": "scripts/workbench-scoring/LICENSE-Apache-2.0.txt",
+    "gte-reranker-modernbert-base/NOTICE.md": "scripts/workbench-scoring/NOTICE.md",
+    "gte-reranker-modernbert-base/provenance.json": "scripts/workbench-scoring/gte-catalog.json",
+}
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -42,7 +51,8 @@ def release_set(root, platform, channel="stable", vsix_extra=None, member_change
     target, placements, extension = CASES[platform]
     pair = {name: b"fictional " + name.encode() for name in placements}
     pair.update({"LICENSE": b"license", "NOTICE": b"notice", "THIRD_PARTY_NOTICES.md": b"third party",
-                 "airk-runtime.json": b"{}", "airk-build.json": b"{}"})
+                 "airk-runtime.json": b"{}", "airk-build.json": json.dumps(base("build_receipt_3")).encode()})
+    pair.update({"notices/" + name: (ROOT / source).read_bytes() for name, source in MODEL_NOTICES.items()})
     pair["airk-install.json"] = json.dumps({"schema": 2, "files": {name: sha(data) for name, data in pair.items()}}).encode()
     native = root / f"airk-{VERSION}-{target}.zip"
     write_zip(native, pair)
