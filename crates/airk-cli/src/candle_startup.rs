@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Initialize Candle's process-wide CPU settings before the service starts a thread.
 use airk_cli::role_admission::{self, RoleRequest};
+use airk_host::service_resource_policy::{InvalidStoredResourceConfiguration, load_stored};
 use anyhow::Result;
 use std::path::PathBuf;
 
@@ -40,7 +41,15 @@ pub(super) unsafe fn configure() -> Result<()> {
         && root.try_exists()?
     {
         airk_cli::local_ipc::require_existing_root(&root)?;
-        settings = airk_host::service_resource_policy::load_stored(&root)?;
+        match load_stored(&root) {
+            Ok(stored) => settings = stored,
+            Err(error) if error.is::<InvalidStoredResourceConfiguration>() => {
+                eprintln!(
+                    "Using default Candle CPU pool sizing while the saved resource configuration is invalid"
+                );
+            }
+            Err(error) => return Err(error),
+        }
     }
     let budget = airk_kernel::service_resources::Resources::detect(settings)?
         .snapshot()

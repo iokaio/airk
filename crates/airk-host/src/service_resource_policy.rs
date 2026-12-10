@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded configuration under the authenticated private service runtime directory.
 use airk_core::service_resources::ResourceConfiguration;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     future::Future,
     io::{Read, Write},
@@ -61,6 +61,18 @@ pub fn query_concurrency(root: &Path) -> usize {
 pub fn load(root: &Path) -> Result<ResourceConfiguration> {
     load_stored(root)
 }
+/// The bounded saved policy was read successfully but could not be decoded or validated.
+#[derive(Debug)]
+pub struct InvalidStoredResourceConfiguration;
+
+impl std::fmt::Display for InvalidStoredResourceConfiguration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("invalid stored resource configuration")
+    }
+}
+
+impl std::error::Error for InvalidStoredResourceConfiguration {}
+
 /// The stored configuration for a carrier that copies it to a successor.
 pub fn load_stored(root: &Path) -> Result<ResourceConfiguration> {
     let path = root.join("resources-1.4.json");
@@ -73,8 +85,11 @@ pub fn load_stored(root: &Path) -> Result<ResourceConfiguration> {
     let mut bytes = Vec::new();
     file.take(4097).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 4096, "oversize resource configuration");
-    let configuration: ResourceConfiguration = serde_json::from_slice(&bytes)?;
-    configuration.validate()?;
+    let configuration: ResourceConfiguration =
+        serde_json::from_slice(&bytes).context(InvalidStoredResourceConfiguration)?;
+    configuration
+        .validate()
+        .context(InvalidStoredResourceConfiguration)?;
     Ok(configuration)
 }
 pub fn save(root: &Path, configuration: &ResourceConfiguration) -> Result<()> {
@@ -98,6 +113,32 @@ pub fn save(root: &Path, configuration: &ResourceConfiguration) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_policy_errors_distinguish_invalid_content_from_size_refusal() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("resources-1.4.json");
+        for bytes in [
+            b"{invalid}".to_vec(),
+            serde_json::to_vec(&ResourceConfiguration {
+                query_concurrency: 0,
+                ..ResourceConfiguration::default()
+            })?,
+        ] {
+            std::fs::write(&path, bytes)?;
+            assert!(
+                load_stored(directory.path())
+                    .unwrap_err()
+                    .is::<InvalidStoredResourceConfiguration>()
+            );
+        }
+        std::fs::write(&path, vec![b' '; 4097])?;
+        let error = load_stored(directory.path()).unwrap_err();
+        assert!(!error.is::<InvalidStoredResourceConfiguration>());
+        assert_eq!(error.to_string(), "unsafe resource configuration");
+        Ok(())
+    }
+
     #[tokio::test]
     async fn http_capacity_is_live_isolated_and_inherited_without_reading_policy() -> Result<()> {
         use std::sync::atomic::{AtomicUsize, Ordering};

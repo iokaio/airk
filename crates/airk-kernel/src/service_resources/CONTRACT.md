@@ -47,6 +47,10 @@ The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware re
 - Background work leaves headroom for up to four residents not yet started, limited to the computed (uncapped) resident limit. The cap does not change query headroom, job admission, optional reservations or pressure.
 - Lowering the limit keeps existing charges until completion or confirmed process exit.
 
+Malformed saved resource configuration still permits the control service to start.
+Candle sizes its CPU pools from the default configuration while the supervisor
+reports the configuration error, fences admission and accepts an explicit repair.
+
 ## Default Balanced admission (eight processors)
 
 | Memory | Limit | Computed residents | Effective residents |
