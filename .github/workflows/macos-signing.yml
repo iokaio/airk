@@ -52,8 +52,6 @@ jobs:
         run: |
           python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model
           python scripts/provision-local-model.py --destination target/local-vector-model
-      - name: Prepare pinned static CPU inference inputs
-        run: python scripts/provision-static-onnx-runtime.py --destination target/static-onnx-runtime/${{ matrix.target }} --target ${{ matrix.target }} --download --download-tools --build --parallel 2 --github-env
       # Build order (split §10.5.3): the admin bundle is checked before native compilation.
       - name: Check the locked admin bundle before the native build
         run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json

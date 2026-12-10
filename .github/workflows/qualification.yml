@@ -64,10 +64,6 @@ jobs:
       # compilation; `airk` embeds crates/airk-cli/admin-assets and a stale bundle must stop the build.
       - name: Check the locked admin bundle before the native build
         run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json
-      - name: Probe pinned MSVC compile and link process settlement
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
-        shell: pwsh
-        run: python scripts/dev/check-msvc-processes.py --destination "$env:RUNNER_TEMP/airk-msvc-probe"
       - name: Prepare pinned bundled model build inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,26 +72,6 @@ jobs:
         run: |
           python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model
           python scripts/provision-local-model.py --destination target/local-vector-model
-      - name: Prepare pinned static CPU inference inputs
-        id: static-ort
-        run: python scripts/provision-static-onnx-runtime.py --destination target/static-onnx-runtime/${{ matrix.target }} --target ${{ matrix.target }} --download --download-tools --build --parallel 2 --github-env
-      - name: Retain static ORT and Ninja failure logs
-        if: failure() && steps.static-ort.outcome == 'failure'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-qualification-static-build-logs-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            target/static-onnx-runtime/${{ matrix.target }}/logs/configure.log
-            target/static-onnx-runtime/${{ matrix.target }}/logs/configure-toolchain.log
-            target/static-onnx-runtime/${{ matrix.target }}/logs/build.log
-            target/static-onnx-runtime/${{ matrix.target }}/logs/build-toolchain.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-configure.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-configure-toolchain.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-build.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-build-toolchain.log
-          if-no-files-found: warn
-          retention-days: 7
-      # Also provisions the embedded gte scorer cache on GitHub runners (package-workbench-model.py).
       - name: Build the verified split native runtime pair
         run: python scripts/build-service-runtime.py --destination artifacts/qualification/runtime --profile release
       - name: Fixed corpus scale and optional pinned public repository

@@ -220,7 +220,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         timeout-minutes: 8
         with:
-          shared-key: native-${{ matrix.target }}-debug0-${{ hashFiles('scripts/provision-static-onnx-runtime.py', 'scripts/static-onnx-runtime-lock.json', 'scripts/provision-static-onnx-tools.py', 'scripts/static-onnx-tools-lock.json', 'scripts/static-onnx-link-closure.py') }}
+          shared-key: native-${{ matrix.target }}-debug0
           cache-workspace-crates: false
           cache-on-failure: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -241,10 +241,6 @@ jobs:
         run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json
       - name: Record runner capacity before native compilation
         run: python scripts/ci-diagnostics.py --output artifacts/ci/runner-before.json
-      - name: Probe pinned MSVC compile and link process settlement
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && steps.resume.outputs.restored != 'true'
-        shell: pwsh
-        run: python scripts/dev/check-msvc-processes.py --destination "$env:RUNNER_TEMP/airk-msvc-probe"
       - name: Prepare pinned bundled model build inputs
         if: steps.resume.outputs.restored != 'true'
         env:
@@ -254,26 +250,6 @@ jobs:
         run: |
           python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model
           python scripts/provision-local-model.py --destination target/local-vector-model
-      - name: Prepare pinned static CPU inference inputs
-        id: static-ort
-        if: steps.resume.outputs.restored != 'true'
-        run: python scripts/provision-static-onnx-runtime.py --destination target/static-onnx-runtime/${{ matrix.target }} --target ${{ matrix.target }} --download --download-tools --build --parallel 2 --github-env
-      - name: Retain static ORT and Ninja failure logs
-        if: failure() && steps.static-ort.outcome == 'failure'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-ci-static-build-logs-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            target/static-onnx-runtime/${{ matrix.target }}/logs/configure.log
-            target/static-onnx-runtime/${{ matrix.target }}/logs/configure-toolchain.log
-            target/static-onnx-runtime/${{ matrix.target }}/logs/build.log
-            target/static-onnx-runtime/${{ matrix.target }}/logs/build-toolchain.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-configure.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-configure-toolchain.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-build.log
-            target/static-onnx-runtime/${{ matrix.target }}/tools/logs/ninja-build-toolchain.log
-          if-no-files-found: warn
-          retention-days: 7
       - name: Verify native child ownership before workspace qualification
         if: steps.resume.outputs.restored != 'true'
         run: cargo nextest run --profile ci -p airk-process --locked --target ${{ matrix.target }}
@@ -287,7 +263,7 @@ jobs:
         run: |
           cargo tree --locked -p airkctl --target ${{ matrix.target }} --edges normal --prefix none --format '{p}' > "$RUNNER_TEMP/airkctl-dependencies.txt"
           test -s "$RUNNER_TEMP/airkctl-dependencies.txt"
-          if awk '{print $1}' "$RUNNER_TEMP/airkctl-dependencies.txt" | grep -Ex 'ort|ort-sys|tokenizers|tract-.*'; then
+          if awk '{print $1}' "$RUNNER_TEMP/airkctl-dependencies.txt" | grep -Ex 'candle-.*|safetensors|tokenizers|tract-.*'; then
             echo "::error::airkctl depends on an inference crate"
             exit 1
           fi

@@ -12,45 +12,6 @@ spec.loader.exec_module(plan)
 
 
 class PlanTests(unittest.TestCase):
-    def test_hosted_msvc_probe_precedes_native_builds_without_registry_changes(self):
-        workflows = Path(__file__).parents[2] / ".github/workflows"
-        hosted_windows = "if: runner.os == 'Windows' && runner.environment == 'github-hosted'"
-        for name in ("ci.yml", "qualification.yml"):
-            with self.subTest(workflow=name):
-                text = (workflows / name).read_text(encoding="utf-8")
-                self.assertNotIn(r"Microsoft\VisualStudio\SQM", text)
-                before, after = text.split("      - name: Probe pinned MSVC compile and link process settlement\n", 1)
-                self.assertIn("python scripts/build-admin-assets.py", before)
-                probe, build = after.split("\n      - ", 1)
-                self.assertIn(hosted_windows, probe)
-                self.assertIn("python scripts/dev/check-msvc-processes.py", probe)
-                self.assertNotIn("python scripts/provision-static-onnx-runtime.py", before)
-                self.assertIn("python scripts/provision-static-onnx-runtime.py", build)
-
-    def test_static_build_failure_retains_only_the_compiler_and_toolchain_logs(self):
-        workflows = Path(__file__).parents[2] / ".github/workflows"
-        root = "target/static-onnx-runtime/${{ matrix.target }}/"
-        expected = {
-            root + "logs/configure.log",
-            root + "logs/configure-toolchain.log",
-            root + "logs/build.log",
-            root + "logs/build-toolchain.log",
-            root + "tools/logs/ninja-configure.log",
-            root + "tools/logs/ninja-configure-toolchain.log",
-            root + "tools/logs/ninja-build.log",
-            root + "tools/logs/ninja-build-toolchain.log",
-        }
-        for path in ("ci.yml", "qualification.yml"):
-            with self.subTest(workflow=path):
-                text = (workflows / path).read_text(encoding="utf-8")
-                provision, upload = text.split("      - name: Retain static ORT and Ninja failure logs\n", 1)
-                provision = provision.rsplit("      - name: Prepare pinned static CPU inference inputs\n", 1)[1]
-                self.assertIn("id: static-ort", provision)
-                upload = upload.split("\n      - ", 1)[0]
-                self.assertIn("if: failure() && steps.static-ort.outcome == 'failure'\n", upload)
-                paths = upload.split("          path: |\n", 1)[1].split("\n          if-no-files-found:", 1)[0]
-                self.assertEqual({line.strip() for line in paths.splitlines()}, expected)
-
     def test_current_native_selection_uses_shipping_features_and_separate_component_compile(self):
         workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         regression = next(line for line in workflow.splitlines() if "--name platform-regressions --" in line)
@@ -68,21 +29,18 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("--test explorer_assistance", regression)
         self.assertIn("cargo check -p airk-cli --no-default-features --all-targets --locked --target ${{ matrix.target }}",workflow)
         extended = (Path(__file__).parents[2] / ".github/workflows/qualification.yml").read_text(encoding="utf-8")
-        self.assertNotIn("provision-onnx-runtime.py",extended)
         self.assertIn("target: x86_64-unknown-linux-gnu",extended)
         self.assertIn("target: x86_64-pc-windows-msvc",extended)
-        self.assertIn("--target ${{ matrix.target }} --download --download-tools --build --parallel 2 --github-env",extended)
         self.assertIn("--destination artifacts/qualification/runtime --profile release",extended)
         # Reviewed literals: the same admin check, node pin and model input acquisition as
         # ci.yml, all before native compilation; the split pair's service and CLI images.
         admin = extended.index("run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json")
         acquire = extended.index('python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model')
         model = extended.index("python scripts/provision-local-model.py --destination target/local-vector-model\n")
-        static = extended.index("python scripts/provision-static-onnx-runtime.py")
         build = extended.index("python scripts/build-service-runtime.py")
         self.assertLess(extended.index("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38"), admin)
         self.assertIn("node-version: '24.15.0'", extended)
-        self.assertTrue(admin < acquire < model < static < build)
+        self.assertTrue(admin < acquire < model < build)
         self.assertNotIn("provision-local-model.py --destination target/local-vector-model --download", extended)
         self.assertIn("MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}", extended)
         for os_name, service, cli in (("ubuntu-24.04", "airksvc", "airk"), ("windows-2025", "airksvc.exe", "airk.exe")):
@@ -115,7 +73,7 @@ class PlanTests(unittest.TestCase):
             self.assertLess(admin, build.index(later), later)
         self.assertIn("cargo nextest run --profile ci -p airkctl --locked --target ${{ matrix.target }}", build)
         self.assertIn("cargo tree --locked -p airkctl", build)
-        self.assertIn("grep -Ex 'ort|ort-sys|tokenizers|tract-.*'", build)
+        self.assertIn("grep -Ex 'candle-.*|safetensors|tokenizers|tract-.*'", build)
         self.assertIn("cargo clippy -p airkctl --all-targets --locked --target ${{ matrix.target }} -- -D warnings", build)
 
     def test_docs_and_extension_content(self):
@@ -291,8 +249,6 @@ class PlanTests(unittest.TestCase):
                       ["crates/airk-core/src/lib.rs", "Cargo.lock"]):
             with self.subTest(paths=paths):
                 self.assertTrue(plan.requires_full_main(paths))
-        for filename in ("provision-static-onnx-runtime.py", "static-onnx-runtime-lock.json", "provision-static-onnx-tools.py", "static-onnx-tools-lock.json", "static-onnx-link-closure.py"):
-            self.assertTrue(plan.requires_full_main(["scripts/" + filename]))
         for paths in (["crates/airk-core/src/lib.rs"], ["docs/a.md"], ["packages/vscode/src/native.ts", "scripts/ci-plan.py"]):
             with self.subTest(paths=paths):
                 self.assertFalse(plan.requires_full_main(paths))
