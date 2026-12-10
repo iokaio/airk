@@ -51,35 +51,11 @@ approved work finishes. A completed deferred count survives source passes
 and ordinary enrichment until a new approved repair or retirement of the
 affected vector pipeline.
 
-## Active-model replacement at the same runtime
+## Model and engine changes
 
-The current original MiniLM catalog restores exact publisher graph bytes under
-new v3 profile identities and the unchanged current ORT1.30 provider/options.
-The former checkpoint515… trained-v2 candidate is not a qualified baseline.
+A MiniLM publication records the active CPU engine and the descriptor digest. The service checks predecessor metadata before opening a model, cache, graph or source. A previous engine with committed vectors returns `vector_engine_reindex_required` for ordinary reads and enrichment. Work that was pending at upgrade cannot republish the index. A previous lexical-only publication can still serve lexical reads.
 
-The shared upgrade-pending predicate checks complete active-catalog manifest
-admission as well as runtime identity. Both active precisions remain recognized;
-new setup still enforces CPU-selected product defaults. A retired same-runtime
-manifest cannot advertise Ready or enter semantic search/incremental enrichment.
-Bounded authenticated model metadata is sufficient; readiness never opens
-weights/tokenizer/graph or reads live sources. The exact actual-owner evaluation
-lease remains limited to its normal thread-local sealed manifest.
-
-Only genuine io::NotFound for a captured shared model with a verified matching
-runtime owner and sealed graph/tokenizer/license closure that cannot be active
-may become Pending when old embedded metadata is absent. Missing possibly-active
-metadata, malformed/hash-changed content, aliases, foreign scope and other errors
-remain errors. This fallback grants no inference authority or success coverage.
-
-Service ModelSetup calls upgrade_service_semantics/replace_semantic_state:
-retained text/facts/locations survive one atomic new graph/cache publication;
-forced vector recomputation resumes in existing bounded service turns. Sources
-remain read-only, disabled policy remains disabled, and retired vectors/cache
-keys cannot mix with the new pipeline. When retained state is unavailable, the
-existing reviewed full-rebuild owner handles replacement; no automatic destructive
-fallback is added. Backend availability, current data coverage and release/platform
-qualification are independent facts. CAL/A6 requires the actual selected new
-pipeline and observed full readiness before capture or fitting.
+Management Reindex runs the existing replacement job against the registered sources and saved settings. The previous revision continues to report the refusal until the replacement switches atomically. Within the same engine, the catalog still authenticates metadata before loading a changed model.
 
 ## Pipelined semantic batches and multi-batch service turns (22 November 2026)
 

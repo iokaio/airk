@@ -551,6 +551,22 @@ impl SessionScope {
         ensure!(!self.revoked.load(Ordering::Acquire), ScopeReadRefused);
         Ok(())
     }
+    /// A refused publication exposes only its index identity and revision. Resolve the
+    /// caller's authority against the roots in that same pinned publication first.
+    pub(crate) fn require_refused_publication(
+        &self,
+        primary: &str,
+        roots: &BTreeMap<String, String>,
+        full_index: bool,
+    ) -> Result<()> {
+        self.live()?;
+        let compiled = self.authority.compile(primary, roots)?;
+        ensure!(
+            !full_index || compiled.covers_sources(primary, roots),
+            ScopeReadRefused
+        );
+        self.live()
+    }
     /// Genesis has no published aliases. The authority is checked against
     /// the index's source configuration instead (change-log entry 67), so a
     /// multi-root scope whose roots are configured waits for the first

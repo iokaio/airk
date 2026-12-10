@@ -48,3 +48,7 @@ on pending captured source bytes. A time-based flush can publish an earlier,
 smaller batch. After a flush the file threshold doubles up to 4,096. A later
 corpus capacity refusal preserves earlier committed batches, and coverage
 counts every eligible file that still lacks current evidence.
+
+## Explicit vector-engine replacement
+
+A vector-bearing publication from the previous engine stays selected until Management Reindex succeeds. Ordinary source indexing, reconciliation, recovery and vector setup check that publication before admitting source or inference work. The explicit rebuild copies the saved settings to a new incarnation. It computes the selected vectors, verifies source coverage and retained data, and compares the old revision before switching the active slot. Failed or canceled replacement work leaves the previous revision selected.

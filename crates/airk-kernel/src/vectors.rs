@@ -10,11 +10,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VectorPolicy {
+#[serde(deny_unknown_fields, bound(deserialize = "M: Deserialize<'de>"))]
+struct VectorPolicy<M = airk_core::model_objects::ModelObjectSet> {
     enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    model: Option<airk_core::model_objects::ModelObjectSet>,
+    model: Option<M>,
     // Saved user configuration survives derived-index rebuilds. Absence means
     // no explicit exclusions, preserving an existing collection's enable switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -226,7 +226,40 @@ impl Kernel {
         self.current_scope()?;
         let bytes = self.store.vector_policy_bytes(&self.root_id())?;
         let policy = match bytes {
-            Some(bytes) => serde_json::from_slice::<VectorPolicy>(&bytes)?,
+            Some(bytes) => {
+                use airk_core::model_objects::RecordedModelSet;
+                let saved: VectorPolicy<Box<serde_json::value::RawValue>> =
+                    serde_json::from_slice(&bytes)?;
+                let model = match saved
+                    .model
+                    .as_deref()
+                    .map(|model| RecordedModelSet::decode(model.get().as_bytes(), false))
+                    .transpose()?
+                {
+                    Some(RecordedModelSet::Current(model)) => Some(model),
+                    Some(RecordedModelSet::Previous(previous)) => {
+                        let runtime = self
+                            .store
+                            .shared_model_runtime()
+                            .context("unbound shared model policy")?;
+                        let reference = previous
+                            .shared
+                            .context("selected model policy lacks a service owner")?;
+                        anyhow::ensure!(
+                            reference.owner
+                                == airk_store::service::model_files::model_scope(runtime)?,
+                            "shared model belongs to another runtime"
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                VectorPolicy {
+                    enabled: saved.enabled,
+                    model,
+                    selection: saved.selection,
+                }
+            }
             None => VectorPolicy {
                 enabled: true,
                 model: None,

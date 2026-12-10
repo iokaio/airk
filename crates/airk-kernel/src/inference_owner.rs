@@ -16,7 +16,7 @@ impl NativeInferenceOwner {
         Ok(Self(ownership))
     }
     /// Controlled original-weight baseline under the same native adapter. A
-    /// fresh private database captures distinct ORT1.30/weight pipeline IDs.
+    /// fresh private database captures the evaluated weight and pipeline identities.
     #[cfg(feature = "test-support")]
     pub fn run_encoder_evaluation<T>(
         &self,

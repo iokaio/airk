@@ -213,8 +213,14 @@ impl Kernel {
             // A diagnostic reopen in this process shares the native owner's
             // live binding. A failed retained read cannot erase that authority.
             // Confirmed retained digests still fence conflicting empty policy.
-            Err(_) if !runtime.authoritative => runtime.retained_policy_unknown = true,
-            Err(_) => (),
+            Err(error) => {
+                if let Some(authority) = error.downcast_ref::<airk_store::current::collection::RefusedPublicationAuthority>() {
+                    runtime.retained_policy_digest = authority.source_policy_digest;
+                    runtime.retained_policy_unknown = false;
+                } else if !runtime.authoritative {
+                    runtime.retained_policy_unknown = true;
+                }
+            }
         }
         Ok(())
     }
