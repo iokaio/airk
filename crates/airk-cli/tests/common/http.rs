@@ -802,7 +802,7 @@ fn decode_http_body(
     Ok(messages)
 }
 
-fn retain_http_failure(
+pub(crate) fn retain_http_failure(
     control: &Path,
     connection: Incarnation,
     sequence: u64,

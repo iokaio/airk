@@ -203,6 +203,9 @@ pub(crate) trait Invoker: Send + Sync {
 
 type Connect = Arc<dyn Fn() -> Option<Arc<dyn Service>> + Send + Sync>;
 
+#[cfg(feature = "test-support")]
+type FixtureAdminFailureObserver = Arc<dyn Fn(Incarnation, String) + Send + Sync>;
+
 pub struct Options {
     /// `--service-runtime-dir`; without it the install record's control
     /// directory is found at `hello`.
@@ -223,6 +226,8 @@ pub struct Options {
     pub(crate) owner: Option<OwnerProbe>,
     pub(crate) connect: Option<Connect>,
     pub(crate) invoker: Option<Arc<dyn Invoker>>,
+    #[cfg(feature = "test-support")]
+    fixture_admin_failure: Option<FixtureAdminFailureObserver>,
 }
 
 impl Options {
@@ -240,7 +245,18 @@ impl Options {
             owner: None,
             connect: None,
             invoker: None,
+            #[cfg(feature = "test-support")]
+            fixture_admin_failure: None,
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_fixture_admin_failure(
+        mut self,
+        observe: impl Fn(Incarnation, String) + Send + Sync + 'static,
+    ) -> Self {
+        self.fixture_admin_failure = Some(Arc::new(observe));
+        self
     }
 
     #[cfg(feature = "test-support")]
@@ -355,6 +371,8 @@ where
         owner,
         connect,
         invoker,
+        #[cfg(feature = "test-support")]
+        fixture_admin_failure,
     } = options;
     let (sender, receiver) = event_channel();
     let waker = sender.clone();
@@ -412,6 +430,8 @@ where
             scope_mutation: Mutex::new(()),
             scope: Mutex::new(ScopeState::default()),
             admin: admin::Admin::default(),
+            #[cfg(feature = "test-support")]
+            fixture_admin_failure,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             owner_renewals: workbench.renewals.clone(),
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -1056,6 +1076,8 @@ fn split_error_line(stderr: String) -> (String, Option<ErrorLine>) {
 
 struct Shared {
     admin: admin::Admin,
+    #[cfg(feature = "test-support")]
+    fixture_admin_failure: Option<FixtureAdminFailureObserver>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     owner_renewals: crate::workbench::broker::OwnerRenewals,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

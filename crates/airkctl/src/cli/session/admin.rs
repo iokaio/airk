@@ -163,7 +163,27 @@ impl Admin {
 }
 
 impl Worker {
+    #[cfg(feature = "test-support")]
+    fn observe_admin_failure(&self, request: &Request, detail: impl FnOnce() -> String) {
+        if let Some(observe) = &self.shared.fixture_admin_failure {
+            observe(request.id, detail());
+        }
+    }
+
+    fn admin_transport_failure(&self, _request: &Request, _error: ErrorLine) -> SessionOutcome {
+        #[cfg(feature = "test-support")]
+        self.observe_admin_failure(_request, || {
+            serde_json::to_string(&_error).unwrap_or_else(|_| _error.code.clone())
+        });
+        unknown()
+    }
+
     fn admin_nonchunk(&self, request: &Request, response: ControlResponse) -> Box<SessionOutcome> {
+        #[cfg(feature = "test-support")]
+        self.observe_admin_failure(request, || match &response {
+            ControlResponse::Failure { code } => format!("native refusal {code}"),
+            _ => "unexpected native Admin response kind".into(),
+        });
         if matches!(response, ControlResponse::Failure { code } if code == "admin_session_invalid")
         {
             self.shared.admin.session_ended(request.generation);
@@ -172,7 +192,7 @@ impl Worker {
             Box::new(unknown())
         }
     }
-    fn admin_live(&self, request: &Request) -> Result<(), Box<SessionOutcome>> {
+    fn admin_deadline(&self, request: &Request) -> Result<std::time::Instant, Box<SessionOutcome>> {
         if request.cancelled.load(Ordering::SeqCst) {
             return Err(Box::new(SessionOutcome::Cancelled));
         }
@@ -181,15 +201,18 @@ impl Worker {
         {
             return Err(Box::new(unknown()));
         }
+        let sampled = std::time::Instant::now();
         let now = self
             .shared
             .clock
             .now_ns()
             .map_err(|_| refused("native_monotonic_unavailable"))?;
-        if now >= request.deadline_ns {
-            return Err(Box::new(failed(SessionFailure::SessionDeadlineExceeded)));
-        }
-        Ok(())
+        request
+            .deadline_ns
+            .checked_sub(now)
+            .filter(|remaining| *remaining != 0)
+            .and_then(|remaining| sampled.checked_add(std::time::Duration::from_nanos(remaining)))
+            .ok_or_else(|| Box::new(failed(SessionFailure::SessionDeadlineExceeded)))
     }
     fn admin_cached(&self, instance: Incarnation) -> Option<Cached> {
         self.shared
@@ -205,7 +228,7 @@ impl Worker {
         snapshot: &Snapshot,
         request: &Request,
     ) -> Result<Cached, Box<SessionOutcome>> {
-        self.admin_live(request)?;
+        self.admin_deadline(request)?;
         let Some(instance) = snapshot.instance else {
             return Err(Box::new(refused("service_unavailable")));
         };
@@ -218,16 +241,17 @@ impl Worker {
             .opening
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        self.admin_live(request)?;
+        let deadline = self.admin_deadline(request)?;
         if let Some(cached) = self.admin_cached(instance) {
             return Ok(cached);
         }
         let response = service
-            .request(
+            .request_until(
                 ControlMethod::AdminNativeOpen {
                     deadline_ns: request.deadline_ns,
                 },
                 instance,
+                Some(deadline),
             )
             .map_err(|_| refused("admin_session_unavailable"))?;
         let ControlResponse::AdminNativeOpened {
@@ -241,7 +265,7 @@ impl Worker {
             instance: service_instance,
             secret: session,
         };
-        if service_instance != instance || self.admin_live(request).is_err() {
+        if service_instance != instance || self.admin_deadline(request).is_err() {
             let _ = service.request(
                 ControlMethod::AdminNativeClose {
                     session: cached.secret,
@@ -273,10 +297,21 @@ impl Worker {
         chunk: NativeAdminChunk,
         meta: &mut Option<(u16, u64, u64)>,
     ) -> Result<SessionOutcome, Box<SessionOutcome>> {
-        self.admin_live(request)?;
-        let end = chunk.validate().map_err(|_| unknown())?;
+        self.admin_deadline(request)?;
+        let end = chunk.validate().map_err(|_error| {
+            #[cfg(feature = "test-support")]
+            self.observe_admin_failure(request, || format!("native chunk validation: {_error:#}"));
+            unknown()
+        })?;
         let expected = meta.unwrap_or((chunk.http_status, chunk.total_bytes, 0));
         if (chunk.http_status, chunk.total_bytes, chunk.offset) != expected {
+            #[cfg(feature = "test-support")]
+            self.observe_admin_failure(request, || {
+                format!(
+                    "native chunk metadata ({}, {}, {}) differs from {expected:?}",
+                    chunk.http_status, chunk.total_bytes, chunk.offset,
+                )
+            });
             return Err(Box::new(unknown()));
         }
         *meta = Some((chunk.http_status, chunk.total_bytes, end));
@@ -302,14 +337,14 @@ impl Worker {
                 let result = (|| {
                     let mut meta = request.meta.lock().unwrap_or_else(PoisonError::into_inner);
                     let cached = self.admin_session(snapshot, &request)?;
-                    self.admin_live(&request)?;
+                    let deadline = self.admin_deadline(&request)?;
                     let service = self
                         .service
                         .as_ref()
                         .ok_or_else(|| refused("service_unavailable"))?;
                     request.dispatched.store(true, Ordering::SeqCst);
                     let response = service
-                        .request(
+                        .request_until(
                             ControlMethod::AdminNativeCall {
                                 session: cached.secret,
                                 request_id: request.id,
@@ -318,8 +353,9 @@ impl Worker {
                                 deadline_ns: request.deadline_ns,
                             },
                             cached.instance,
+                            Some(deadline),
                         )
-                        .map_err(|_| unknown())?;
+                        .map_err(|error| self.admin_transport_failure(&request, error))?;
                     let ControlResponse::AdminNativeChunk { chunk } = response else {
                         return Err(self.admin_nonchunk(&request, response));
                     };
@@ -345,7 +381,7 @@ impl Worker {
                 effects.admin_deadline_ns = Some(request.deadline_ns);
                 let result = (|| {
                     let mut meta = request.meta.lock().unwrap_or_else(PoisonError::into_inner);
-                    self.admin_live(&request)?;
+                    self.admin_deadline(&request)?;
                     if meta.is_none_or(|(_, _, next)| next != offset) {
                         return Err(Box::new(refused("admin_response_offset_mismatch")));
                     }
@@ -353,20 +389,21 @@ impl Worker {
                         .instance
                         .ok_or_else(|| refused("service_unavailable"))?;
                     let cached = self.admin_cached(instance).ok_or_else(unknown)?;
-                    self.admin_live(&request)?;
+                    let deadline = self.admin_deadline(&request)?;
                     let response = self
                         .service
                         .as_ref()
                         .ok_or_else(unknown)?
-                        .request(
+                        .request_until(
                             ControlMethod::AdminNativeRead {
                                 session: cached.secret,
                                 request_id: target,
                                 offset,
                             },
                             instance,
+                            Some(deadline),
                         )
-                        .map_err(|_| unknown())?;
+                        .map_err(|error| self.admin_transport_failure(&request, error))?;
                     let ControlResponse::AdminNativeChunk { chunk } = response else {
                         return Err(self.admin_nonchunk(&request, response));
                     };

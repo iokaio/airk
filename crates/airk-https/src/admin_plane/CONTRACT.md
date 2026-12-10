@@ -75,6 +75,11 @@ events by their sequence. Recovery does not reissue Send, Stop or a permission a
 
 The retired page credentials and leases remain historical. Keep the private native Admin channel, its
 existing I1/I2 wire, deadlines, request custody and canonical dispatch.
+A browser UsageDocument enters the same service handler directly under the
+original HTTP read context. Its result retains the standard native Admin
+projection. The I2 bridge carries its original request deadline into the
+I1 open, call and every continuation read. A paged document keeps that
+single deadline across the outer exchange and continuation requests.
 The browser cannot enter that private slot or use it as admission.
 [I3 admission proposal](../../../airk-endpoint/src/admin_contract/CONTRACT.md#local-trust-under-decision-20)
 · [Design and deletion inventory](../../../../docs/campaigns/workbench-v2/local-trust.md)

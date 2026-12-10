@@ -153,6 +153,7 @@ impl Drop for AdminRequestPermit {
 #[derive(Clone)]
 pub struct AdminPlane {
     dispatch: Dispatch,
+    usage_document: Option<Dispatch>,
     instance: Incarnation,
     clock: Clock,
     random: Random,
@@ -300,6 +301,7 @@ impl AdminPlane {
     ) -> Self {
         Self {
             dispatch,
+            usage_document: None,
             instance,
             clock,
             random,
@@ -323,6 +325,12 @@ impl AdminPlane {
             delivery_guard_factory: None,
             read_parent: None,
         }
+    }
+
+    /// Use the instance's canonical UsageDocument handler without an I1 hop.
+    pub fn with_usage_document(mut self, dispatch: Dispatch) -> Self {
+        self.usage_document = Some(dispatch);
+        self
     }
 
     /// Internal service policy factory; no browser or native request can supply it.
@@ -1128,9 +1136,18 @@ impl AdminPlane {
                 _ => return Err(AdminCode::AdminMalformedRequest),
             }
         }
-        let response = (self.dispatch)(method)
-            .await
-            .map_err(|_| AdminCode::AdminInternal)?;
+        let response = match (&self.usage_document, &self.read_parent) {
+            (Some(dispatch), Some(parent)) if matches!(method, ControlMethod::UsageDocument { .. }) => {
+                let context = parent.clone().for_call(operation);
+                tokio::select! {
+                    biased;
+                    _ = context.cancellation().cancelled() => return Err(AdminCode::AdminInternal),
+                    _ = tokio::time::sleep_until(context.deadline().into()) => return Err(AdminCode::AdminInternal),
+                    response = dispatch(method) => response,
+                }
+            }
+            _ => (self.dispatch)(method).await,
+        }.map_err(|_| AdminCode::AdminInternal)?;
         Ok(native_request(operation, response, None, identity))
     }
 

@@ -10,6 +10,7 @@ struct BridgeService {
     bytes: Vec<u8>,
     read_refusal: Mutex<Option<&'static str>>,
     deadlines: Mutex<Vec<u64>>,
+    transport_budgets: Mutex<Vec<Duration>>,
 }
 impl BridgeService {
     fn new() -> Arc<Self> {
@@ -21,6 +22,7 @@ impl BridgeService {
             bytes: serde_json::to_vec(&json!({"future_native":["é中",true,1],"ok":true})).unwrap(),
             read_refusal: Mutex::new(None),
             deadlines: Mutex::new(Vec::new()),
+            transport_budgets: Mutex::new(Vec::new()),
         })
     }
     fn record(&self, name: &'static str) {
@@ -63,9 +65,20 @@ impl Service for BridgeService {
         &self,
         method: ControlMethod,
         expected: Incarnation,
-        _deadline: Option<std::time::Instant>,
+        deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine> {
         assert_eq!(expected, E1.parse().unwrap());
+        if matches!(
+            method,
+            ControlMethod::AdminNativeOpen { .. }
+                | ControlMethod::AdminNativeCall { .. }
+                | ControlMethod::AdminNativeRead { .. }
+        ) {
+            let remaining = deadline
+                .expect("native exchange must carry the I2 deadline")
+                .saturating_duration_since(std::time::Instant::now());
+            self.transport_budgets.lock().unwrap().push(remaining);
+        }
         Ok(match method {
             ControlMethod::WindowOpen { .. } => ControlResponse::WindowOpened {
                 window_id: id(2).parse().unwrap(),
@@ -182,10 +195,16 @@ fn native_admin_session_chunks_preserve_raw_body_and_never_expose_secret_frames(
     let chunk: NativeAdminChunk =
         serde_json::from_value(first["outcome"]["chunk"].clone()).unwrap();
     let offset = chunk.validate().unwrap();
+    clock.advance(700);
     let last = client.ask(&frame(
         11,
         json!({"admin_read":{"target":id(10),"offset":offset}}),
     ));
+    let budgets = service.transport_budgets.lock().unwrap().clone();
+    assert_eq!(budgets.len(), 3);
+    assert!(budgets[0] <= Duration::from_secs(1));
+    assert!(budgets[1] <= Duration::from_secs(1));
+    assert!(budgets[2] <= Duration::from_millis(300));
     let mut assembly = airk_core::native_admin::NativeAdminAssembly::default();
     assert!(assembly.push(&chunk).unwrap().is_none());
     let last: NativeAdminChunk = serde_json::from_value(last["outcome"]["chunk"].clone()).unwrap();

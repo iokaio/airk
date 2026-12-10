@@ -45,6 +45,72 @@ fn plane(instance: u8) -> (AdminPlane, Arc<AtomicU64>) {
     (plane, now)
 }
 
+#[tokio::test(start_paused = true)]
+async fn usage_document_uses_the_browser_deadline_without_a_nested_i1_call() {
+    use std::time::Duration;
+
+    let (plane, _) = plane(91);
+    let project = airk_core::identity::Sha256Digest::from_bytes([7; 32]);
+    let request = || ControlMethod::UsageDocument {
+        project,
+        read: airk_core::service::UsageDocumentRead::Settings {
+            view: airk_core::native_reads::SettingsView::ExtractionPolicy,
+        },
+    };
+    let plane = plane.with_usage_document(Arc::new(move |method| {
+        Box::pin(async move {
+            assert!(matches!(
+                method,
+                ControlMethod::UsageDocument { project: observed, read: airk_core::service::UsageDocumentRead::Settings { view: airk_core::native_reads::SettingsView::ExtractionPolicy } }
+                    if observed == project
+            ));
+            // A paged document can finish after the old forwarding ceiling.
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            Ok(ControlResponse::UsageDocument { document: json!({"retained":true}) })
+        })
+    }));
+    let parent = |seconds| {
+        airk_mcp::read_attempt::ReadAttemptContext::new(
+            (tokio::time::Instant::now() + Duration::from_secs(seconds)).into_std(),
+            Default::default(),
+        )
+    };
+    let reply = plane
+        .with_read_parent(parent(20))
+        .read(
+            "usage.document",
+            None,
+            request(),
+            None,
+            SelectedReadCaller::Browser,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.status().as_u16(), 200);
+    let document: Value = serde_json::from_slice(
+        &http_body_util::BodyExt::collect(reply.into_body())
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(document["result"]["document"], json!({"retained":true}));
+
+    let started = tokio::time::Instant::now();
+    let result = plane
+        .with_read_parent(parent(6))
+        .read(
+            "usage.document",
+            None,
+            request(),
+            None,
+            SelectedReadCaller::Browser,
+        )
+        .await;
+    assert!(matches!(result, Err(AdminCode::AdminInternal)));
+    assert_eq!(started.elapsed(), Duration::from_secs(6));
+}
+
 #[test]
 fn secret_text_is_canonical_unpadded_base64url() {
     assert_eq!(

@@ -337,6 +337,7 @@ impl AdminPlane {
         });
         let view = Self {
             dispatch: guarded,
+            usage_document: None,
             instance: self.instance,
             clock: self.clock.clone(),
             random: self.random.clone(),

@@ -1429,9 +1429,11 @@ fn scoring_owner_control(method: &ControlMethod) -> bool {
 fn admin_dispatch(
     control: std::path::PathBuf,
     instance: airk_core::identity::Incarnation,
+    log: Option<airk_host::service_logs::Log>,
 ) -> airk_https::admin_plane::Dispatch {
     Arc::new(move |method: ControlMethod| {
         let control = control.clone();
+        let log = log.clone();
         Box::pin(async move {
             if matches!(
                 &method,
@@ -1447,7 +1449,20 @@ fn admin_dispatch(
                     code: "owner_control_required".into(),
                 });
             }
-            request_for_instance(&control, method, instance).await
+            let usage_document = matches!(method, ControlMethod::UsageDocument { .. });
+            let started = Instant::now();
+            let result = request_for_instance(&control, method, instance).await;
+            if usage_document && let (Some(log), Err(error)) = (log, &result) {
+                log.try_record_service_error(
+                    "admin_usage_dispatch",
+                    "admin_usage_i1_exchange_failed",
+                    format!(
+                        "forwarding elapsed_ms={} error={error:#}",
+                        started.elapsed().as_millis()
+                    ),
+                );
+            }
+            result
         })
     })
 }
@@ -1704,10 +1719,27 @@ async fn run_resident(
     // The A2 read runs in process; `State` is bound once it exists.
     let reader_state: Arc<std::sync::OnceLock<std::sync::Weak<State>>> =
         Arc::new(std::sync::OnceLock::new());
+    let usage_state = reader_state.clone();
     let admin = airk_https::admin_plane::AdminPlane::new(
-        admin_dispatch(root.canonicalize()?, instance),
+        admin_dispatch(root.canonicalize()?, instance, Some(log.clone())),
         instance,
     )
+    .with_usage_document(Arc::new(move |method| {
+        let state = usage_state.get().and_then(std::sync::Weak::upgrade);
+        Box::pin(async move {
+            let Some(state) =
+                state.filter(|state| !state.draining.load(std::sync::atomic::Ordering::Acquire))
+            else {
+                return Ok(ControlResponse::Failure {
+                    code: "service_draining".into(),
+                });
+            };
+            let ControlMethod::UsageDocument { project, read } = method else {
+                anyhow::bail!("expected a usage document read");
+            };
+            Ok(usage::document(&state.control_root, project, read).await)
+        })
+    }))
     .with_scope_check(admin_scope_check(root.canonicalize()?));
     let log_catalog = root.canonicalize()?;
     let log_state = reader_state.clone();
@@ -1971,6 +2003,7 @@ mod connection_failure_tests {
         let forward = admin_dispatch(
             temp.path().join("unavailable-owner-control"),
             Incarnation::from_bytes([15; 16]),
+            None,
         );
         let denied = forward(ControlMethod::WorkbenchRecordDisclosure {
             full_text: Some(true),

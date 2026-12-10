@@ -21,6 +21,7 @@ struct Editor {
     stream: TcpStream,
     next: u64,
     worker: Option<std::thread::JoinHandle<u8>>,
+    native_failure: std::sync::Arc<std::sync::Mutex<Option<(Incarnation, String)>>>,
 }
 
 fn registry_unknown(envelope: &Value) -> bool {
@@ -86,7 +87,13 @@ impl Editor {
         options.control_root = Some(control.to_owned());
         options.capabilities = vec!["admin-management/1".into()];
         let command_discovery = discovery.clone();
-        let options = options.with_fixture_discovery(move || command_discovery());
+        let native_failure = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let observed = native_failure.clone();
+        let options = options
+            .with_fixture_discovery(move || command_discovery())
+            .with_fixture_admin_failure(move |request, detail| {
+                *observed.lock().unwrap() = Some((request, detail));
+            });
         let worker = std::thread::spawn(move || {
             airkctl::install::with_fixture_discovery(
                 move || discovery(),
@@ -97,6 +104,7 @@ impl Editor {
             stream,
             next: 1,
             worker: Some(worker),
+            native_failure,
         };
         let (_, hello) = editor.frame(json!({"hello":{"protocol":SESSION_PROTOCOL,
             "client":{"name":"catalog-management","version":"1"},"i2_contracts":[I2_CONTRACT]}}))?;
@@ -120,16 +128,26 @@ impl Editor {
     }
 
     fn call_once(&mut self, op: &str, input: &Value) -> Result<(u16, Value)> {
+        let started = std::time::Instant::now();
         let (target, mut response) =
             self.frame(json!({"admin_call":{"operation":op,"body":input,"deadline_ms":20000}}))?;
         let mut assembly = NativeAdminAssembly::default();
+        let mut offset = 0;
         loop {
-            ensure!(
-                response["status"] == "admin_chunk",
-                "editor response to {op}: {response}"
-            );
+            if response["status"] != "admin_chunk" {
+                let detail = self
+                    .native_failure
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .filter(|(request, _)| *request == target);
+                anyhow::bail!(
+                    "editor response to {op} for {input} at offset {offset} after {:?}: {response}; I1 diagnostic: {detail:?}",
+                    started.elapsed()
+                );
+            }
             let chunk: NativeAdminChunk = serde_json::from_value(response["chunk"].clone())?;
-            let offset = chunk.validate()?;
+            offset = chunk.validate()?;
             if let Some(envelope) = assembly.push(&chunk)? {
                 return Ok((chunk.http_status, envelope));
             }
@@ -262,8 +280,30 @@ impl Catalog<'_> {
     }
 
     fn both(&mut self, operation: &str, body: &Value) -> Result<(u16, Value)> {
+        let started = std::time::Instant::now();
         let browser = self.browser(operation, body)?;
-        let editor = self.editor.call(operation, body)?;
+        let browser_ms = started.elapsed().as_millis();
+        let editor = self.editor.call(operation, body);
+        if editor.as_ref().map_or(true, |editor| editor != &browser) {
+            let editor_evidence = match &editor {
+                Ok(editor) => json!(editor),
+                Err(error) => json!({"error":format!("{error:#}")}),
+            };
+            let capture = serde_json::to_vec(&json!({
+                "operation":operation, "request":body, "http":browser, "http_ms":browser_ms,
+                "editor":editor_evidence,
+            }))?;
+            common::http::retain_http_failure(
+                &self.service.control,
+                Incarnation::from_bytes([14; 16]),
+                0,
+                operation,
+                &capture,
+            )?;
+        }
+        let editor = editor.with_context(|| {
+            format!("HTTP response to {operation} in {browser_ms} ms for {body}: {browser:?}")
+        })?;
         ensure!(
             browser == editor,
             "complete {operation} responses differ for {body}: {browser:?} {editor:?}"
