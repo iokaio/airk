@@ -675,8 +675,8 @@ class VsixContracts(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "release bundle failed owner verification"):
                     package.verify_bootstrap_release_runtime(captured)
 
-    @unittest.skipUnless((package.EXTENSION / "out" / "extension.js").is_file(), "compiled extension unavailable")
     def test_actual_compiled_runtime_imports_are_all_staged(self):
+        package.verify_compiled_inputs()
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory) / "out"
             package.stage_runtime_modules(package.EXTENSION / "out", stage)
@@ -687,9 +687,8 @@ class VsixContracts(unittest.TestCase):
             self.assertEqual(contracts, [1])
             self.assertIn("session/2", capabilities)
 
-    @unittest.skipUnless(shutil.which("node") and (package.EXTENSION / "out" / "extension.js").is_file(),
-                         "Node and the compiled extension are required")
     def test_compiled_runtime_graph_is_accepted_by_vsce_and_the_real_update_loader(self):
+        package.verify_compiled_inputs()
         # stage_extension follows literal imports in every compiled host module and checks the sealed inventory.
         # Reachability alone must never grant a new module permission to ship or load.
         with tempfile.TemporaryDirectory() as directory:
@@ -772,8 +771,8 @@ class VsixContracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid or oversized bundle"):
                 package.stage_bundles(compiled, Path(directory) / "missing", "10.0.0", help_source)
 
-    @unittest.skipUnless((package.EXTENSION / "out" / "workbenchHelpWebview.js").is_file(), "compiled webview unavailable")
     def test_actual_bundles_stage_with_the_pinned_preact_notice(self):
+        package.verify_compiled_inputs()
         manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory) / "out"

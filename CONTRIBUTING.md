@@ -170,6 +170,8 @@ model on CPU on every platform, and embeddings run on the CPU pool
 
 Run from the repository root with pinned toolchains and provisioned inputs. Select the affected crate/features/tests; these commands are a menu, not a mandatory full run for every edit.
 
+Restore the locked Admin and extension dependencies and run `npm run compile --prefix packages/vscode` before full Python discovery under `scripts/tests`. The extension compile recreates its disposable `out/` directory and records the hashes of its sources and emitted files. The VSIX staging tests and packager check that receipt against the current checkout.
+
 | Purpose | Command |
 |---|---|
 | Format / verify | `cargo fmt --all`; `cargo fmt --all -- --check` |
