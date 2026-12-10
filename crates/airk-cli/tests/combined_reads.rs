@@ -6885,7 +6885,8 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
         .as_str()
         .context("refusal message")?;
     ensure!(
-        message.contains("agents connect --scope") && !message.contains("list_scopes"),
+        message.contains("agents connect --client <client> --scope")
+            && !message.contains("list_scopes"),
         "{message}"
     );
     // A configured scope (X-AIRK-Scope): the same complete read as the pipe.
