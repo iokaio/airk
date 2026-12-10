@@ -4,7 +4,7 @@ AIRK uses local models. Current installers bundle the two pinned trained MiniLM
 exports; the service owns their shared inference sessions. Explicit custom model
 directories remain inputs to the collection-owned storage path described here.
 Published generations preserve verified immutable model objects and their exact
-pipeline identity. See [bundled model policy](../../product/indexing/onnx-models.md) for current build
+pipeline identity. See [bundled model policy](../../product/indexing/embedded-models.md) for current build
 inputs and the explicit rebuild required by historical embedding pipelines.
 
 ## Storage and identity
@@ -16,8 +16,8 @@ Their checksummed `model-objects.json` component contains a canonical version 1
 digest, the existing model identity, and fixed asset names with raw SHA-256
 digests and byte lengths.
 
-Word-vector models require `model.json` and `vocabulary.json`. ONNX models
-require `model.json`, `model.onnx`, `tokenizer.json`, and `LICENSE`. Arbitrary
+Word-vector models require `model.json` and `vocabulary.json`. MiniLM uses
+`model.json`, `model.fp16.safetensors`, `config.json`, `tokenizer.json`, and `LICENSE`. Arbitrary
 asset paths and incomplete or additional asset sets are rejected. Existing
 model format, tokenizer, graph, pooling, and input limits still apply.
 
@@ -48,7 +48,7 @@ and object paths reject linked directory ancestors and nonregular assets.
 
 The generation manifest authenticates the model-reference sidecar. Readers
 hold the generation's canonical lease while opening referenced objects and
-verify their lengths, hashes, and pipeline identity. ONNX and word-vector
+verify their lengths, hashes, and pipeline identity. MiniLM and word-vector
 loaders consume the verified assets directly without recreating a temporary
 model directory. No live model-directory fallback is used for a shared-object
 generation.
@@ -76,7 +76,7 @@ used.
 
 Original tiny word-vector fixtures exercise sharing, metadata-only changes,
 corruption, quota failures, reader protection, lexical-only operation, legacy
-inline compatibility, and relocation. These fixtures do not establish ONNX
+inline compatibility, and relocation. These fixtures do not establish MiniLM
 model quality or qualify an arbitrary user-provided model. Platform and test
 receipts belong in the implementation ledger after the corresponding local
 gates complete.

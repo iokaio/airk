@@ -7,20 +7,16 @@ revision, verify and fetch a Git bundle into a separate checkout on the Neo.
 Compare `id -u` with `stat -f %u /dev/console` over SSH before each batch. Reserve
 space for the Cargo target, package staging and receipts after checking `df -kP`
 on the destination volume. Use the pinned Rust toolchain, Xcode Command Line
-Tools, Node 24.15.0, Python 3.11 or later and cargo-nextest 0.9.148. Run the
+Tools, Node 24.15.0, CPython 3.13.7 with NumPy 2.3.2 and cargo-nextest 0.9.148. Run the
 following from the source root on Apple Silicon. For Intel, use an Intel host,
-`x86_64-apple-darwin` and its matching static ORT receipt.
+`x86_64-apple-darwin`.
 
 Set `lane` to an empty, human-owned directory on the audited volume outside the
-checkout, `ort_env` to the matching verified static ORT environment JSON, `minilm`
-to the retained model profile parent, and `gte` to the verified Workbench model
-cache. For native tests, create `native_lane` in the logged-in user's Darwin
+checkout and `models` to the verified model cache. For native tests, create `native_lane` in the logged-in user's Darwin
 per-user temporary directory from `getconf DARWIN_USER_TEMP_DIR`. Resolve it to
 its physical path and verify the ancestry has no extended ACLs or foreign write
 grants. Some tests create private fixtures beside their executables. The
-[CI build order](ci-and-builds.md#split-products-admin-bundle-service-pair-and-universal-vsix-unreleased) and
-[static ORT provisioning](../../scripts/provision-static-onnx-runtime.py) describe
-how to prepare these inputs.
+[CI build guide](ci-and-builds.md) describes the remaining prerequisites.
 
 ```sh
 set -eu
@@ -29,22 +25,19 @@ test "$(id -u)" = "$(stat -f %u /dev/console)"
 export MACOSX_DEPLOYMENT_TARGET=13.3 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
 # Let Cargo create and tag its disposable target directory.
 export CARGO_TARGET_DIR="$native_lane/cargo" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-export AIRK_BUNDLED_MODEL_DIR="$minilm" AIRK_TEST_MODEL_DIR="$minilm/minilm-l6-v2-fp16-v1"
-export AIRK_GTE_MODEL_CACHE="$gte" AIRK_PROCESS_DIAGNOSTICS=1 PYTHONDONTWRITEBYTECODE=1
+export AIRK_BUNDLED_MODEL_DIR="$models"
+export AIRK_TEST_MODEL_DIR="$models/minilm-l6-v2-candle-fp16-v1"
+export AIRK_TEST_GTE_PAYLOAD="$models/gte-reranker-modernbert-base"
+export AIRK_PROCESS_DIAGNOSTICS=1 PYTHONDONTWRITEBYTECODE=1
 export TMPDIR="$native_lane/tmp" AIRK_PRIVATE_CENSUS_BASE="$native_lane/census"
 mkdir "$lane/evidence" "$lane/staging" "$TMPDIR" "$AIRK_PRIVATE_CENSUS_BASE"
 mkdir -p artifacts
 ulimit -Sn 4096
 target=aarch64-apple-darwin
 
-with_ort() {
-  python3 -B scripts/static-runtime-environment.py --environment-file "$ort_env" --target "$target" -- "$@"
-}
-
-python3 -B scripts/provision-local-model.py --destination "$minilm"
-python3 -B scripts/package-workbench-model.py --cache "$gte"
+python3 -I -B scripts/provision-local-model.py --destination "$models"
 python3 -B scripts/build-admin-assets.py --output "$lane/evidence/admin.json"
-with_ort python3 -B scripts/build-service-runtime.py --profile release \
+python3 -B scripts/build-service-runtime.py --profile release \
   --destination "$lane/runtime" --staging-parent "$lane/staging" --admin-inventory "$lane/evidence/admin.json"
 python3 -B scripts/package-native.py --target "$target" --runtime-dir "$lane/runtime" \
   --output artifacts/macos-readiness-native
@@ -62,14 +55,14 @@ Both smokes stage the original macOS pair and its sealed manifest.
 python3 -B scripts/check-service-clients.py --runtime-dir "$lane/runtime" --files 16 --model \
   --report "$lane/evidence/clients.json"
 python3 -B scripts/check-service-install.py --runtime "$lane/runtime"
-with_ort cargo clippy -p airk-cli --no-default-features --all-targets --locked --timings --target "$target" -- -D warnings
+cargo clippy -p airk-cli --no-default-features --all-targets --locked --timings --target "$target" -- -D warnings
 cargo clippy -p airkctl --all-targets --locked --timings --target "$target" -- -D warnings
 cargo nextest run --profile ci --test-threads 2 -p airk-process -p airkctl --locked --timings --target "$target"
-with_ort cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features \
+cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features \
   --features local-inference --lib --test native_read_retry --test legacy_native --test pdf_worker \
   --test unix_guardian --test native_worker_storage --test combined_reads \
   --locked --timings --target "$target"
-with_ort cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference \
+cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference \
   -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service \
   --no-default-features --features local-inference --lib --locked --timings --target "$target"
 ```
@@ -85,7 +78,7 @@ notarization and installed acceptance use the [release workflow](release-workflo
 
 When the coordinator schedules the Neo, transfer the reviewed
 `prep/macos-readiness` revision by Git bundle into a clean checkout. Use the
-identity, disk and environment setup above through `with_ort`. Use a fresh
+identity, disk and environment setup above. Use a fresh
 `lane` and a fresh `native_lane` for the test target and private fixture paths.
 Retain the exact source identities for the rerun checkout and the runtime.
 
@@ -153,38 +146,9 @@ build SDK is separately recorded; using a newer SDK is not oldest-OS acceptance.
 | Apple Silicon | `aarch64-apple-darwin` | `darwin-arm64` |
 | Intel | `x86_64-apple-darwin` | `darwin-x64` |
 
-The modern payload contains `AIRK.app/Contents/MacOS/airk`, with embedded pinned
-MiniLM/tokenizer assets and statically linked CPU ORT 1.22.1. There is no separate
-`airk-embed`, copied `airk-launcher-image`, dynamic ORT library or external default
-model payload. The main remains inside its signed app. Static channel plists,
-legal notices and signed resources remain inventoried. Runtime schema 2 binds
-one executable; the complete installer inventory independently binds all files.
-Native project workers may use the same image: one distributed executable does
-not promise a single OS process for every workload.
+The service and CLI stay inside `AIRK.app/Contents/MacOS/`. Both models are embedded in the service. The builder inspects native imports, verifies the model inventory, runs the model smoke and seals the app resources and legal notices in the install manifest. [Model provisioning](../product/indexing/embedded-models.md)
 
-## Verified model and static ORT inputs
-
-Provision verified inputs before Cargo; compilation cannot substitute an ambient
-ORT installation or download model assets. For Apple Silicon (substitute the
-Intel target on that native host):
-
-```sh
-python3 scripts/provision-local-model.py --destination target/local-vector-model --download
-python3 scripts/provision-static-onnx-runtime.py --target aarch64-apple-darwin --destination target/static-onnx-runtime/aarch64-apple-darwin --download --download-tools --build --parallel 2 --environment-file artifacts/local/static-ort-environment.json
-```
-
-The environment JSON contains a receipt and an `environment` object. A reviewed
-runner must supply only its five verified child-environment values:
-`LIBONNXRUNTIME_NO_PKG_CONFIG`, `ORT_SKIP_DOWNLOAD`, `ORT_PREFER_DYNAMIC_LINK`,
-`ORT_LIB_LOCATION` and `ORT_LIB_PROFILE`. Do not source/evaluate the JSON as shell
-code or export the entire wrapper. Hosted runners use `--github-env`; local
-scripts must not forge a GitHub command-file context. The runtime builder
-revalidates the receipt/archive identities and all five values. The historical
-`provision-onnx-runtime.py` dynamic NuGet libraries cannot satisfy this build.
-See [static provisioning](../../scripts/provision-static-onnx-runtime.py) and
-[contributor prerequisites](../../CONTRIBUTING.md).
-
-After setting that verified child environment, one coordinated Cargo owner runs:
+With the verified model cache selected, one coordinated Cargo owner runs:
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode

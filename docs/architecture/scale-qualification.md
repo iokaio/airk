@@ -30,7 +30,7 @@ The report records wall time, operating-system CPU and resident-memory observati
 
 The index directory starts fresh, but the harness does not flush operating-system caches. Repeated queries have fresh process caches and uncontrolled operating-system caches. Results therefore cannot be labeled cold-device or warm-server latency. Process sampling uses a 20 ms interval, which also limits short-command timing precision. Logical index totals include all retained generations, source objects and ancillary state at the end of the workload.
 
-The transformer adapter has a separate [real-model and independent numerical qualification](../product/indexing/onnx-models.md). This scale harness deliberately installs no embedding model: it measures persistent lexical/exact storage, streaming ingestion and revision lifecycle independently of model inference. A larger-than-memory vector qualification needs a separately sized graph, real model/corpus judgments and cache/device measurements.
+The transformer adapter has a separate [real-model and independent numerical qualification](../product/indexing/embedded-models.md). This scale harness deliberately installs no embedding model: it measures persistent lexical/exact storage, streaming ingestion and revision lifecycle independently of model inference. A larger-than-memory vector qualification needs a separately sized graph, real model/corpus judgments and cache/device measurements.
 
 ## Windows 1.1.0 real-workspace indexing and MCP checks
 

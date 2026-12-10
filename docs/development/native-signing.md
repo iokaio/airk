@@ -23,7 +23,7 @@ python scripts/build-local-service-installer.py --runtime-dir <tested-pair> --ad
 
 The equivalent PowerShell flags are `-RuntimeDir`, `-AdminInventory` and `-Iscc`.
 This explicit mode runs no Cargo or npm command. It checks the complete canonical
-runtime against this checkout, its static ORT inputs and the sealed Admin
+runtime against this checkout, its embedded-model cache and the sealed Admin
 inventory, then signs fresh copies and runs the existing canonical post-sign
 import, model and metadata checks before assembling the installer. The receipt
 binds the original pair metadata and images; the original pair remains unchanged.
@@ -41,27 +41,7 @@ The public signing identities live in one reviewed file, `scripts/signing-identi
 
 ## Current split runtime signing contract
 
-The split runtime has the `airk` service and the lightweight `airk` client.
-Its schema-3 pair metadata and schema-2 build receipt bind both images and the
-sealed Admin bundle. The service embeds the selected default MiniLM/tokenizer
-assets and statically linked CPU ORT. On Mac both images stay inside
-`AIRK.app/Contents/MacOS/`. Sign the tested runtime through `--runtime-dir`;
-a bare no-feature `cargo build` is not the distributable.
-The builder's development ad-hoc signature establishes no Developer ID or Apple
-notarization trust. Release signing verifies both exact images and the enclosing app,
-Developer ID/team, hardened runtime and timestamp, then notarizes/staples the app
-and reseals the complete external inventories. There is no modern embedding
-executable, dynamic ORT library or separately copied launcher image to sign.
-Legal notices, static startup resources, tickets and complete native/VSIX
-verification remain required. See [the Mac build guide](macos-build.md).
-
-Static ORT legal texts use bounded packaged filenames under
-`notices/static-onnx-runtime/<component>/LICENSE-<source-path-sha256>.txt`.
-Their schema-2 inventory preserves every original upstream path, byte count and
-content hash, plus the producer receipt and dependency-lock hashes. Packaging
-and release verification use the same mapping and complete dependency-coverage
-checks. This keeps deep upstream documentation paths within the unchanged
-native install path limit without omitting or modifying any legal text.
+The build receipt (schema 3) binds the `airksvc` service, the lightweight `airk` CLI, the sealed Admin assets and the embedded model smoke. On Mac both images stay under `AIRK.app/Contents/MacOS/`. Sign the tested runtime through `--runtime-dir`. Release signing verifies both images and their enclosing app, including the Developer ID, team, hardened runtime and timestamp. It then notarizes and staples the app and reseals the complete external inventories. The native payload includes the publisher licenses and provenance for MiniLM and gte. [Mac build guide](macos-build.md)
 
 ### Historical schema-1 layouts
 

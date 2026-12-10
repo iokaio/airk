@@ -27,9 +27,9 @@ claiming installed acceptance. Keep native and extension versions and lockfiles
 synchronized for each candidate. Compatibility work begins after 1.9, using 1.9
 as its first baseline. [Installation and recovery](docs/product/setup/service-installation.md#workbench-clean-reinstall)
 
-**Candidate source prerequisites:** build a matched `airk` service and lightweight `airk` pair. The service uses `local-inference` with one authenticated FP16 MiniLM ONNX asset, its pinned tokenizer and license, and statically linked CPU ORT 1.30.0. AIRK 1.9 runs indexing and scoring on the CPU on every platform ([decision 86](docs/campaigns/workbench-v2/decisions.md)). The no-feature main/library target remains a lightweight component-check configuration, not the modern distributable. The `embedding-worker` feature and `airk-embed` target have been removed from this tree; schema-1 pair fixtures remain explicit pre-baseline reset/component coverage; no helper, launcher image or dynamic ORT library belongs in a current schema-3 matched-pair payload. Workbench's separate fixed intent scorer still has no ONNX dependency.
+**Candidate builds** use a matched `airksvc` service and lightweight `airk` CLI. The service runs MiniLM and gte on the CPU with Candle 0.11.1. It embeds both models as pinned FP16 safetensors.
 
-Before Cargo inference checks or builds, provision the pinned offline profile with `python scripts/provision-local-model.py --destination target/local-vector-model --profile minilm-l6-v2-fp16-v1 --source-directory <approved-model-inputs>`. `AIRK_BUNDLED_MODEL_DIR` may point to the parent of an already verified profile directory. Provision static ORT with `python scripts/provision-static-onnx-runtime.py --target <native-target> --destination target/static-onnx-runtime/<native-target> --download --download-tools --build --parallel 2`. Supply only its five verified child-environment values: `LIBONNXRUNTIME_NO_PKG_CONFIG`, `ORT_SKIP_DOWNLOAD`, `ORT_PREFER_DYNAMIC_LINK`, `ORT_LIB_LOCATION` and `ORT_LIB_PROFILE`. `--environment-file <path>` writes the verified result for a local runner; `--github-env` is restricted to the real GitHub runner command file. The runtime builder revalidates the archive/build receipt and every value. The old `provision-onnx-runtime.py` dynamic NuGet package cannot satisfy modern static linkage. These are explicit build-time downloads, never Cargo model/network substitution. See [model provisioning](docs/product/indexing/onnx-models.md) and [current build gates](docs/development/ci-and-builds.md). Source implementation is unpublished; actual native model/import and final package qualification remain required.
+Prepare the cache before Cargo with `python -I -B scripts/provision-local-model.py --source-directory <publisher-inputs> --destination <cache>`. Set `AIRK_BUNDLED_MODEL_DIR` to the absolute cache path for subsequent commands. To verify a populated cache, omit `--source-directory`. [Model provisioning](docs/product/indexing/embedded-models.md) · [Build gates](docs/development/ci-and-builds.md)
 
 Contributions to code, extraction fixtures, retrieval quality and documentation are welcome. Read the [architecture](docs/architecture/architecture.md) and [roadmap](docs/history/superseded/roadmap.md) before choosing a change. Small focused pull requests are easiest to review; discuss changes to collection identity, index formats, MCP contracts and default dependencies in an issue first.
 
@@ -70,7 +70,7 @@ pwsh -NoProfile -File scripts/build-local-vsix.ps1 -ForceBuild                # 
 
 Set `$reviewedIscc` to the path returned by the [Inno Setup provisioner](scripts/inno-setup/README.md).
 
-- **Service installer** (`build-local-service-installer.py`): checks Cargo, rustc, Node/npm, PowerShell 7, Git and the authenticated Inno Setup closure; runs the admin bundle check (`scripts/build-admin-assets.py`: `npm ci` and `npm run check` in `packages/admin`); builds one matched `release-local` pair of `airk` with shipping inference and lightweight `airk` through `build-service-runtime.py`'s Cargo owner (with the `airk` dependency proof and the verified static ORT inputs described above); stages the §9.5 layout and compiles `installers/windows/airk-service.iss`. By default, the implemented local Artifact Signing adapter (`scripts/local_signing.py`) uses the existing Azure CLI credential and pinned `scripts/signing-identity.json` policy/client to sign fresh copies of both images, the Inno uninstaller and the outer EXE. It verifies the signed runtime before sealing the payload and retains local signing receipts; unavailable signing access fails the build. `-Unsigned` explicitly produces a labeled `...-UNSIGNED-installer.exe` packaging check that setup refuses to install. Output: `artifacts/local-service-installer/<time>/`.
+- **Service installer** (`build-local-service-installer.py`): checks Cargo, rustc, Node/npm, PowerShell 7, Git and the authenticated Inno Setup closure; runs the admin bundle check (`scripts/build-admin-assets.py`: `npm ci` and `npm run check` in `packages/admin`); builds one matched `release-local` pair of `airk` with shipping inference and lightweight `airk` through `build-service-runtime.py`'s Cargo owner (with the `airk` dependency proof and the verified model cache); stages the §9.5 layout and compiles `installers/windows/airk-service.iss`. By default, the implemented local Artifact Signing adapter (`scripts/local_signing.py`) uses the existing Azure CLI credential and pinned `scripts/signing-identity.json` policy/client to sign fresh copies of both images, the Inno uninstaller and the outer EXE. It verifies the signed runtime before sealing the payload and retains local signing receipts; unavailable signing access fails the build. `-Unsigned` explicitly produces a labeled `...-UNSIGNED-installer.exe` packaging check that setup refuses to install. Output: `artifacts/local-service-installer/<time>/`.
 - **VSIX** (`build-local-vsix.py`): checks Node/npm and Git; runs `npm ci --ignore-scripts` in `packages/vscode`, the I2 generated-type drift check (`python scripts/dev/contract_types.py i2 --check`), `npm run compile`, then `scripts/package-extension.py`. It needs no native build and no installed service, but final packaging still requires the genuine current-tag qualified native publication capture matching the compiled model catalog. Output: `artifacts/local-vsix/<time>/`.
 - Both refuse a version before the split threshold (`split_receipts.SPLIT_VERSION`, 1.8.24). The 1.9.0 source version meets it; honor the agreed version increment rather than bumping again for each local build.
 - A separate tested Windows pair can be signed with `sign-native.py --local-artifact-signing --runtime-dir <tested-pair>` and consumed by `package-native.py --local-artifact-signing --signed-dir <signed-copy>`. These explicit flags retain local provenance; default hosted readers still refuse local receipts. The EXE wrapper selects its local adapter automatically. See [native signing](docs/development/native-signing.md) for complete commands and unchanged trust/qualification gates.
@@ -161,7 +161,7 @@ The sign-off belongs to the authorized human contributor. Do not invent author i
 
 ### CPU-only runtime in 1.9
 
-1.9 ships the CPU runtime only. Workbench scoring uses the built-in INT8 gte
+1.9 ships the CPU runtime only. Workbench scoring uses the embedded FP16 gte
 model on CPU on every platform, and embeddings run on the CPU pool
 ([decision 86](docs/campaigns/workbench-v2/decisions.md)).
 
@@ -191,7 +191,7 @@ The diagnostic verifies service, CLI, and source identities and captures both na
 
 Nextest is pinned to `0.9.148`; the `ci` profile disables retries and excludes long campaigns by default. Final qualification restores excluded campaigns with `--ignore-default-filter` when using Nextest and runs doctests separately.
 
-Build the matched debug pair with `python scripts/build-service-runtime.py --destination <matched-debug-pair-dir> --profile debug` after provisioning model/static ORT inputs and sealing Admin assets. See [required qualification](CONTRIBUTING.md#required-qualification) and [split build order](docs/development/ci-and-builds.md). The builder stages matching `airksvc`/`airk` images and metadata; do not mix binaries from separate builds. Packaging consumes tested artifacts; full local build wrappers are in CONTRIBUTING.md.
+Build the matched debug pair with `python scripts/build-service-runtime.py --destination <matched-debug-pair-dir> --profile debug` after provisioning both model checkpoints and sealing Admin assets. See [required qualification](CONTRIBUTING.md#required-qualification) and [split build order](docs/development/ci-and-builds.md). The builder stages matching `airksvc`/`airk` images and metadata; do not mix binaries from separate builds. Packaging consumes tested artifacts; full local build wrappers are in CONTRIBUTING.md.
 
 Do not run `cargo check` before an equivalent Clippy run; it compiles the same code twice.
 
@@ -203,7 +203,7 @@ Select checks by changed behavior and the claim being made, using the owning con
 |---|---|---|
 | Prose or agent instructions | Relevant content and links, repository check for root `AGENTS.md` and absence of root `CLAUDE.md`, and whitespace | Documentation consistency, not runtime behavior |
 | Rust in one crate | Format, scoped dev-check and focused regressions, including refusal/recovery; report selected count | Selected crate behavior in the tested configuration |
-| Built-in Workbench scorer | [Model qualification](#built-in-workbench-scoring) with the verified five-file cache and `gte-model-tests` | Tokenizer, INT8 inference, ordering, memory and the Windows fixture layout |
+| Built-in Workbench scorer | [Model qualification](#built-in-workbench-scoring) with the verified five-file cache and `gte-model-tests` | Tokenizer, CPU inference, ordering, memory and the Windows fixture layout |
 | Platform-only Rust | Scoped Clippy first on that platform, then affected regressions | Changed platform path only |
 | Component interface/state/invariants/lock order/test commands | Applicable checks plus owning CONTRACT.md update | Contract and implementation remain aligned |
 | Shared native contract | Reviewed contract and fixtures landed before consumers; affected consumer checks | Agreed shape/semantics and exercised consumers |
@@ -216,12 +216,7 @@ Select checks by changed behavior and the claim being made, using the owning con
 
 ### Built-in Workbench scoring
 
-Run the model lane with `gte-model-tests` and the same static ORT inputs as
-the service build. Set `AIRK_TEST_GTE_PAYLOAD` to the absolute path of a
-private cache verified against the [five-file catalog](scripts/workbench-scoring/gte-catalog.json).
-The enabled tokenizer and inference tests fail when this input is missing.
-Set `AIRK_TEST_I4_GTE_PAYLOAD` to the verified cache for the Windows
-production-layout I4 smoke.
+Run the model lane with `gte-model-tests` and the service build's `AIRK_BUNDLED_MODEL_DIR`. For tests that open the gte cache directly, set `AIRK_TEST_GTE_PAYLOAD` to the absolute path of its `gte-reranker-modernbert-base` directory. Use the verified service pair for the Windows production-layout smoke.
 
 ```console
 cargo nextest run --profile ci -p airk-retrieval -p airk-service --lib --features airk-retrieval/gte-model-tests,airk-service/gte-model-tests --locked --timings -E "test(gte_)"

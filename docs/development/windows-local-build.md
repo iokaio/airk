@@ -4,7 +4,7 @@ The current local manual-test working version is **1.8.14**. Its [working-build 
 
 The [1.8.7 predecessor record](../releases/release-1.8.7.md) consolidates the earlier unpublished 1.8.0-1.8.6 work and retains its dated preparation and publication evidence. At that preparation checkpoint, the stable version was [1.7.6](../releases/release-1.7.6.md). These and the prior 1.4.x build records retain their original scope.
 
-Version 1.8.14 uses one native executable with embedded MiniLM and static CPU ONNX Runtime. MCP clients connect to the service's loopback HTTP endpoint (`http://127.0.0.1:<port>/mcp`); there is no persistent launcher or semantic helper process. Native index/source workers still have their existing process isolation. The Windows service manager starts the approved main image directly. See the [local HTTP API](../product/interfaces/local-http-api.md) for discovery, port fallback and the guards that remain.
+The Windows service embeds MiniLM and the gte reranker. MCP clients connect to the service's loopback HTTP endpoint (`http://127.0.0.1:<port>/mcp`); there is no persistent launcher or semantic helper process. Native index/source workers still have their existing process isolation. The Windows service manager starts the approved main image directly. See the [local HTTP API](../product/interfaces/local-http-api.md) for discovery, port fallback and the guards that remain.
 
 Recognized existing agent configurations can migrate only when their original saved authority and configuration preimage are verified. Ambiguous configurations require review; migration must not invent a grant or narrow a multi-project connection to the active folder. Restart external clients after their connection changes. Serialization tests are not installed-client qualification; retain actual editor and platform results separately.
 
@@ -33,35 +33,14 @@ Historical October 25 manual-test checkpoint: cleanup, help and live-status chan
 
 Historical October 25 onboarding follow-up: automatic trusted-workspace setup was covered by extension regressions and package closure checks. The current working build uses [explicit index setup and search selection](../product/setup/service-project-setup.md); opening a trusted folder does not register or index it. Earlier installed-editor receipts and the manual-dialog harness below retain their original VSIX scope.
 
-The main executable embeds both pinned INT8 MiniLM exports and links the pinned CPU ONNX Runtime 1.22.1 archives. The historical dynamic `provision-onnx-runtime.py` output cannot satisfy this build. Cargo does not provision the model or ORT libraries.
-
-From the repository root in PowerShell 7, an existing verified input cache can be used without downloading model/ORT inputs:
+From the repository root, run the Windows build with a verified cache in `AIRK_BUNDLED_MODEL_DIR`. For a first build, pass the directory containing the two publisher checkpoints.
 
 ```powershell
-pwsh -NoProfile -File scripts/build-windows.ps1
+pwsh -NoProfile -File scripts/build-windows.ps1 -ModelSourceDirectory C:\build-inputs\publishers
 ```
 
-### Visual Studio telemetry policy
+The builder checks both embedded inventories, inspects imports and runs `airksvc.exe --verify-model-smoke`. The build receipt binds those checks to the service, CLI and sealed Admin assets. [Offline inputs](../product/indexing/embedded-models.md)
 
-The Visual Studio optional diagnostics policy controls data collection.
-A hosted toolchain still launched VCTIP with the policy opted out. AIRK's
-build probe and static build steps verify the exact `vctip.exe` in the pinned
-MSVC toolset and allow that single Microsoft-signed process to continue after
-a successful command. Every other owned toolchain process must exit within the
-existing settlement deadline. Local builds leave the machine policy to the
-developer or administrator. [Microsoft diagnostics policy](https://learn.microsoft.com/en-us/visualstudio/ide/visual-studio-experience-improvement-program#registry-settings) · [Windows CI build checks](ci-and-builds.md)
-
-For initial provisioning, explicitly allow downloads and the pinned static native build:
-
-```powershell
-pwsh -NoProfile -File scripts/build-windows.ps1 -DownloadInputs
-```
-
-`-DownloadInputs` provisions model assets and the pinned native tools/source, then builds static ORT with `--target all re2 --parallel 2`. The default persistent native cache is `target/static-onnx-runtime/x86_64-pc-windows-msvc`; use `-StaticOrtDirectory <absolute-directory>` for another verified cache. Without the switch, missing or invalid inputs fail verification. Cargo/npm dependency restoration can still require network access; this switch controls model/ORT provisioning only.
-
-The provisioner emits `static-onnx-environment.json`. `static-runtime-environment.py` revalidates that report against the actual archives, notices, receipts and link closure, then supplies exactly `LIBONNXRUNTIME_NO_PKG_CONFIG=1`, `ORT_SKIP_DOWNLOAD=1`, `ORT_PREFER_DYNAMIC_LINK=0`, `ORT_LIB_LOCATION=<cache>/b` and `ORT_LIB_PROFILE=Release` to build children. It does not change the caller's environment. A historical cache missing the excluded `re2` archive needs the explicit `provision-static-onnx-runtime.py --destination <cache> --target x86_64-pc-windows-msvc --supplement-link-closure` operation before verification; do not rename another library or fabricate a receipt.
-
-The script builds the Windows x64 release executable and matching VSIX, runs the configured Rust/script/extension checks and native model retrieval gate, and verifies package closure. The runtime builder checks the actual Windows imports for external ORT DLL dependencies and runs `airk.exe --verify-bundled-models` and `airk.exe --verify-model-smoke`. Those checks and static input identities are retained in the runtime build receipt. A failed check stops packaging. No signing or Marketplace credentials are needed; the script does not publish.
 The existing npm test step compiles the current extension before Python packaging
 contracts inspect its runtime module closure. Stale output from an earlier build
 cannot substitute for that compilation, and the wrapper adds no duplicate compile.
@@ -84,9 +63,9 @@ pwsh -NoProfile -File scripts/tests/test-windows-version-resource.ps1 -RuntimeDi
 
 - Windows x64 and PowerShell 7.
 - Git, rustup and the repository-pinned Rust toolchain.
-- Visual Studio C++ tools with MSVC 14.44.35207 and Windows SDK 10.0.26100.0 for the pinned static native build.
+- Visual Studio C++ tools with MSVC and the Windows SDK for the native Rust target.
 - Node.js 24.15.0 (the CI version) and npm; VSCE requires Node 22 or newer.
-- Python 3.11+ via `py` or `python`, for notices and archive verification.
+- CPython 3.13.7 and NumPy 2.3.2 to convert the pinned publisher weights.
 - Initial network access for locked Cargo/npm dependencies and missing Rust components.
 - VS Code 1.140+ with its `code` launcher on PATH, only for editor testing/review.
 
@@ -114,7 +93,7 @@ pwsh -NoProfile -File scripts/build-windows.ps1 -SkipChecks
 
 Compilation, real-model/DiskANN verification, embedded-model and static-import validation and native/VSIX archive verification still run. `result.json` explicitly records that routine checks were skipped and points to the vector verification report.
 
-For constrained-CPU checks against a newly built runtime, `scripts/ci-local.ps1` uses the same verified static cache and accepts `-DownloadInputs` / `-StaticOrtDirectory`. Reuse an already sealed runtime explicitly with `-SkipBuild -RuntimeDir <runtime-directory>`; this does not qualify it as a fresh build. Fresh builds use a new run directory and preserve previous outputs.
+For constrained-CPU checks against a newly built runtime, `scripts/ci-local.ps1` uses the same verified model cache and accepts `-ModelSourceDirectory`. Reuse an already sealed runtime explicitly with `-SkipBuild -RuntimeDir <runtime-directory>`; this does not qualify it as a fresh build. Fresh builds use a new run directory and preserve previous outputs.
 
 ## Connect this checkout for local agent testing
 

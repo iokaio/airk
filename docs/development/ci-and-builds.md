@@ -21,9 +21,7 @@ workflow runs only when lockfiles or the advisory policy change, weekly, and on
 request; routine CI is unchanged. Prior release and qualification records retain
 their original scope.
 
-Container compilation and ownership tests run as UID/GID 10001. The model
-staging step uses the same build user before the Cargo cache mounts are present.
-Every cache-using build step repairs its three mounted Cargo and target cache
+Container compilation and ownership tests run as UID/GID 10001. Every cache-using build step repairs its three mounted Cargo and target cache
 directories, then drops privileges before running Cargo or tests. This covers fresh,
 recreated and restored root-owned mounts; an earlier cached `chown` layer cannot
 establish ownership for a later mount. Cache mounts are locked while in use. The
@@ -44,13 +42,9 @@ Historical Mac loader-contract coverage compiles a tiny helper/library fixture t
 
 The full extension suite's two simultaneous-project scenarios declare their required resident capacity on the disposable service through `configure_resources`, verify admission and stay within detected host memory. An 8 GiB host's default 2 GiB service budget intentionally has one resident slot; waiting longer cannot satisfy a two-live-project test under that budget. Production defaults and low-budget admission checks remain unchanged. Mock onboarding/trust fixtures use canonical temporary roots so the real uninstall-receipt directory guard stays enabled on macOS.
 
-Current native builds embed the single pinned FP16 MiniLM asset. Provision the authenticated offline files under `target/local-vector-model` or the parent named by `AIRK_BUNDLED_MODEL_DIR` before Cargo checks and builds. Use the matching verified static ONNX Runtime. 1.9 ships the CPU runtime only ([decision 86](../campaigns/workbench-v2/decisions.md)). Cargo performs no model or runtime download. See [model provisioning](../product/indexing/onnx-models.md).
-
-The modern builder compiles only `airk` with `local-inference`, which embeds the approved assets. Its schema-2 `airk-runtime.json` binds that one executable; the separate complete installer inventory still binds every legal/resource/build file. No embedding executable, launcher copy, external model or ORT library belongs in a modern payload. Schema-1 historical pair receipts remain strictly decoded for predecessor qualification. The build inspects actual native imports and runs both embedded inventory verification and `--verify-model-smoke`; the archive packager repeats the real embedded model smoke after extraction. These checks are distinct from client parity, process ancestry, minimum-OS and numerical-oracle qualification.
+AIRK embeds both publisher checkpoints as verified FP16 safetensors in the service. The build inspects both native executables and rejects inference symbols in the lightweight CLI. The service checks its full embedded inventory and runs MiniLM twice on the same text and gte on a frozen pair. The versioned smoke result follows the two binaries into the signed candidate. [Embedded models](../product/indexing/embedded-models.md)
 
 On macOS the modern main stays inside `AIRK.app`. Signing seals and verifies that exact bundle, then reseals the runtime/build/installer metadata outside it. The 1.8.8–1.8.13 standalone copied-launcher checks remain historical format checks. Modern signing must preserve the exact channel plists and the complete native/VSIX/promotion/Marketplace inventory graph; it never copies the sealed main out of its app or drops final signed payload verification.
-
-The opt-in kernel vector-component qualification selects the S8 profile on ARM64 and the U8 profile on x64. Its `AIRK_TEST_MODEL_DIR` must match the native CPU policy; selecting the other verified export is still refused. The Neo P6 campaign exposed and corrected the previous x64-only fixture selection without changing the component workloads, assertions or routine CI selection.
 
 The [CI workflow](../../.github/workflows/ci.yml) uses standard GitHub-hosted runners. No self-hosted machine, Docker account, Azure account, Apple account, custom repository secret or repository variable is needed for the current builds. GitHub supplies the job token and artifact-upload authorization automatically. Repository Actions must be enabled and permitted to use the SHA-pinned actions, including rust-cache, install-action and the Docker cache-mount adapter.
 
@@ -59,7 +53,7 @@ Main requires PRs and the stable `Required checks` / `signed-off` gates. Use **A
 ## Current 1.8.14 source gates
 
 The implementation is unpublished. No older hosted run, source-only test,
-reused static-library receipt or renderer mock qualifies a new native installer.
+previous build receipt or renderer mock qualifies a new native installer.
 The [working record](../releases/release-1.8.14.md) records actual commands, identities,
 failures/skips and remaining Windows/Mac Neo acceptance. Keep dated evidence
 below attributable to its original source and payload.
@@ -73,87 +67,7 @@ Registry contract 13 requires in-process-provider/embedded-source semantics
 regardless of schema-12 physical DDL compatibility; target capability checks,
 checkpoint recovery and old-process ownership must be exercised by native tests.
 
-CI/native/release static provisioning runs
-`provision-static-onnx-runtime.py --download --download-tools --build --parallel 2`
-for the exact target and consumes its five verified environment fields through
-`--github-env`. Local runners may use `--environment-file`; never evaluate that
-JSON as shell code or import arbitrary environment keys. Modern builds reject
-missing/mismatched static input receipts. Before compiling and during receipt
-verification, the provisioner checks that the pinned ORT cache disables every
-alternate execution provider and its integration gates. Reuse preserves the
-original compiled-library build identity. Current builds use the
-[CPU device-discovery projection](../../scripts/static-onnx-runtime/CONTRACT.md)
-and authenticate its source selection before reusing an archive.
-
-On Linux x64 with Debian GCC 12, the provisioner leaves the `-Wrestrict`
-diagnostic in the build log and stops treating that diagnostic as an error.
-The workaround covers the inlined ORT string concatenation that fails under
-Bookworm's Release compiler. Other warnings remain subject to ORT's checks.
-
-On Windows, Ninja and static ORT use MSVC `14.44.35207` and Windows SDK
-`10.0.26100.0`. The provisioners check the conventional VS2022 locations and
-then consult the installed Visual Studio locator for side-by-side or newer IDE
-installations that contain the exact toolset. An explicit `--vs-root` selects
-one installation. The build receipts identify the selected compiler and tools.
-Before starting configure or build, the Windows launcher verifies that the first
-`cl.exe` on PATH belongs to the selected MSVC toolset. When static provisioning
-fails in CI or extended qualification, a separate artifact retains the Ninja
-and ORT configure, build and Windows toolchain logs for the failing target.
-
-GitHub-hosted CI and extended qualification compile and link a Release fixture
-with the pinned MSVC tools before static provisioning. The observed compiler
-telemetry helper can outlive both calls despite the Visual Studio diagnostics
-policy. The probe and static builds permit one surviving helper only when its
-canonical path is the pinned toolset's `bin/Hostx64/x64/vctip.exe` and Windows
-reports a valid Microsoft Corporation Authenticode signature. The receipt
-records its PID, image path, SHA-256 and signer. The probe reports
-`AIRK_MSVC_LINGERING_PROCESS` for other observed lingering helpers.
-[Hosted policy result](https://github.com/iokaio/airk/actions/runs/48540529398/job/149134490853) · [Local Windows builds](windows-local-build.md#visual-studio-telemetry-policy)
-
-Windows pinned Ninja and static ORT configure commands explicitly disable MSVC
-debug information for these Release-only builds with
-`CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=` and policies CMP0141/CMP0137 set to NEW.
-The empty setting reaches whole-project compiler/IPO checks without disabling
-IPO/LTO. Embedded `/Z7` would inflate every static component with debug data and
-can exceed the unchanged two-GiB aggregate bound; it is not selected.
-`CMAKE_TRY_COMPILE_CONFIGURATION=Release` also selects the production build
-configuration for compiler probes, avoiding Debug linker PDB generation.
-A compiler PDB server may otherwise remain in the owned job after configure
-returns. Every other job member must settle naturally within five seconds.
-Build tooling leaves a verified sole VCTIP associated with its job, caps the
-job at one active process and removes kill-on-close before releasing its
-handles. Forced cleanup never qualifies a build. Failed receipts are retained,
-and corrected builds use fresh destinations. [Static provisioning contract](../../scripts/static-onnx-runtime/CONTRACT.md#windows-toolchain-process-settlement)
-
-On Mac arm64, an explicit `--build-cmake-source` together with
-`--download-tools` builds the same pinned CMake 3.31.6 from its authenticated
-official source when the vendor executable cannot start. This separate owned
-tool build preserves the vendor bundle and signature evidence, uses bundled
-libraries and the selected local compiler/SDK, and never installs or changes
-platform trust. Its source, license, commands, effective library flags and
-output hash remain in the tool receipt. Static ORT 1.30 automatically aggregates
-the authenticated completed component archives before emitting its environment;
-`--verify` stays read-only and refuses a missing aggregate with the explicit
-`--aggregate-static` recovery command.
-
-The existing build-receipt field `static_link_closure_sha256` identifies the
-verified consumer-link inputs. Legacy ORT 1.22 retains its original split-library
-closure digest unchanged. For ORT 1.30 it hashes the genuine `static_aggregate`
-descriptor with the same canonical JSON digest scheme, including the authenticated
-aggregate receipt and its original input plan, command and output identity. The
-descriptor must match the exact on-disk receipt and its SHA-256. Missing, mixed
-legacy/aggregate or tampered identities refuse; no legacy library closure is
-invented. `verified_inputs_sha256` continues to bind the complete verified result.
-This is a consumer adaptation within the existing receipt shape, not a claim of
-final symbol-link or model qualification.
-
-The container uses a dedicated cached static-inference build stage. It exports
-the complete static ORT handoff alongside the build receipts. The Cargo test
-and release stages reverify the handoff before applying its five settings to
-their non-root build commands. If static
-ORT provisioning fails, the build prints bounded tails from the available
-configure log, build log and attempt receipt before returning the original
-failure status.
+CI and qualification acquire the pinned publisher files and convert them offline with CPython 3.13.7 and NumPy 2.3.2. The container runs the same conversion in its model-inputs stage and copies the verified cache to `/build/model-assets`. Both Cargo stages inherit `AIRK_BUNDLED_MODEL_DIR`.
 
 Only the test/smoke target installs Python for its HTTP checks under
 `--network none`. Its public-copy input receipt is
@@ -209,7 +123,7 @@ Jobs install the repository-pinned Rust compiler/components, Python 3.11 and Nod
 - Every native host runs the short `airk-process` ownership regressions and a separate `cargo check -p airk-cli --no-default-features --all-targets` lightweight component gate. Routine Windows and both Mac CLI regressions select the actual shipping features with `--no-default-features --features local-inference`, at most two test processes, and the library plus `native_read_retry`, `legacy_native`, `pdf_worker`, `unix_guardian`, `native_worker_storage` and `combined_reads` integration binaries. They cover installer behavior, inference-owner receipts, typed contention, source preservation and native process regressions without compiling the entire workspace test matrix. The earlier 157-test lightweight Windows inventory is historical evidence; it does not identify the current shipping-feature test set.
 - All four hosts must build the release runtime, exercise short direct-client/shared offline-model and DOCX/XLSX smoke, verify managed installation and registered MCP before first publication, and verify each native archive and the universal VSIX. The VSIX includes digest-verified listing illustrations. The managed-install/MCP smoke runs once per host, followed by two extra cold-client regression passes retained after the earlier Intel setup-deadline regression. Qualification runs three full passes; no failed pass is retried.
 - PR CI runs the Linux x64, Windows x64 and Apple silicon native jobs. A promoted main run builds the missing Intel Mac pair and retains the three authenticated PR pairs from the exact merged tree. Full main and manual CI build all four pairs. The Intel Mac release build and its package checks do not establish Intel qualification. [CI planner](../../scripts/ci-plan.py)
-- Before each native build, CI acquires the pinned MiniLM archive from `AIRK_MODEL_BUILD_INPUT_ASSET_ID` (asset `847347420` for 1.9.0) and builds static CPU ONNX Runtime for the target, including `x86_64-apple-darwin`. The release runtime build acquires the pinned INT8 gte graph, config and tokenizer, and stages them with both notices. The existing workspace scoring tests read that staged five-file directory before CI seals the runtime handoff.
+- Before native compilation, CI acquires the pinned publisher inputs from the nominated release asset and verifies the converted MiniLM and gte checkpoints against their catalogs.
 - The VS Code job installs both lockfiles before compiling because the editor imports shared Management views from `packages/admin`. The same inputs are installed when native qualification repeats the extension suite.
 - The Linux container job builds the runtime image and runs the one-container collection smoke. Its opt-in workspace tests select the CPU feature set and receive the same five verified gte files from the container's build cache. Container timing reports explicitly record this scope and contain no synthetic test results.
 
@@ -236,14 +150,7 @@ records the exact native target and the split pair's images (`executable` is the
 sets up Node 24.15.0 and runs the same Admin bundle check as CI
 (`build-admin-assets.py`), then acquires the model build inputs
 (`model-build-inputs.py acquire`, from the `model_inputs_asset_id` input or the
-`AIRK_MODEL_BUILD_INPUT_ASSET_ID` variable) before `provision-local-model.py`,
-provisions static ORT with `--download --download-tools --build --parallel 2
---github-env`, and builds the verified split runtime pair; on GitHub runners
-that build also provisions the embedded gte scorer cache. The scale, fault and
-transformer harnesses take `--binary` (the service) and `--airkctl` (the CLI).
-It does not use the
-historical dynamic ORT provisioner and does not replace four-host or installed
-client qualification.
+`AIRK_MODEL_BUILD_INPUT_ASSET_ID` variable), provisions both embedded models and builds the split runtime pair. The scale, fault and transformer harnesses take `--binary` (the service) and `--airkctl` (the CLI).
 
 On October 29, 2026, at the repository owner's request, main stopped rebuilding the targets that the merged PR had already tested. Measured runs for one change had built the full matrix twice: PR CI 40824252870 took 41 minutes and main CI 40828289966 took 38 minutes on the same tree. The releases that followed took 7 and 2 minutes. In the 16 failed CI runs from October 25 to 29, Windows failed most often (10 runs), so it stays in the PR gate. Every CI failure on macOS Intel coincided with an Apple Silicon failure, so Intel moved after merge, where it is also the slowest host. Main CI 40985769764 then failed on Windows in the pinned quick-status smoke, while PR CI 40980983335 passed on the identical tree. That fixture treated a documented typed read refusal as fatal. Shared retry helpers, repeated smoke passes and a local four-processor runner now target that class of failure; see [focused status regressions](#focused-status-and-mac-loader-regressions).
 
@@ -366,7 +273,7 @@ Successful native jobs upload an artifact named `airk-native-<target>-<commit>-<
 
 The manifest is a build record, not a signature or a complete reproducible-build attestation. Current dependency notice gaps remain documented in [third-party notices](../../THIRD_PARTY_NOTICES.md). Public release qualification, signing and installed-editor tests are separate from candidate construction. Before 1.8.24 the same run also uploaded per-target `airk-vsix-<target>-<commit>-<run-id>-<attempt>` artifacts. Current split CI uploads one `airk-vsix-universal-<commit>-<run-id>-<attempt>` with no native code; its manifest binds the compiled interface payload, npm lock and shared Help bytes. Per-target native candidates remain separate. The extension package includes the pinned MIT-licensed `jsonc-parser` runtime and its original license for configuration editing; build dependencies remain excluded. See [extension deployment](extension-deployment.md) and [Windows local builds](windows-local-build.md).
 
-To reproduce a candidate locally, first provision/verify the pinned model and static ORT inputs as described in [CONTRIBUTING](../../CONTRIBUTING.md), and pass the verified five-variable child environment. The following runtime/package commands require those prerequisites and the target matching your Rust host:
+To reproduce a native candidate, prepare the verified model cache and choose the Rust target matching your host. [Contributor prerequisites](../../CONTRIBUTING.md)
 
 ```console
 python scripts/build-service-runtime.py --profile release --destination artifacts/runtime/x86_64-pc-windows-msvc
@@ -469,7 +376,7 @@ Under repository **Settings → Actions → General**, require approval for work
 
 The separate [Signed macOS candidates workflow](../../.github/workflows/macos-signing.yml) consumes only the four documented macOS environment secrets, on an explicit dispatch from main. The [GitHub release workflow](../../.github/workflows/github-release.yml) promotes authenticated main CI artifacts, signs Windows through Azure OIDC and both Mac architectures through the Apple environment, then optionally publishes the complete verified download set under a clean package-version tag. [Native signing instructions](native-signing.md) describe provisioning, cleanup and artifact verification. Ordinary CI and Extension release do not consume native-signing secrets. Marketplace publication remains separate. See [release workflow](release-workflow.md), [extension deployment](extension-deployment.md) and [macOS build instructions](macos-build.md).
 
-The separate [Extended qualification workflow](../../.github/workflows/qualification.yml) is manual only. It measures a configurable original corpus on Windows/Linux and runs abrupt-publication recovery; optional inputs add the pinned public CPython corpus and transformer qualification. Its split runtime pair always requires the checked Admin bundle, the pinned embedded model and static ORT build inputs. It uploads numeric reports only, never source trees, model assets or index state. This longer workflow is separate from required PR checks and is not automatically started by a code change. GUI/agent-host qualification remains separate from signing. Both hosted Mac
+The separate [Extended qualification workflow](../../.github/workflows/qualification.yml) is manual only. It measures a configurable original corpus on Windows/Linux and runs abrupt-publication recovery; optional inputs add the pinned public CPython corpus and transformer qualification. Its split runtime pair always requires the checked Admin bundle and both verified model checkpoints. It uploads numeric reports only, never source trees, model assets or index state. This longer workflow is separate from required PR checks and is not automatically started by a code change. GUI/agent-host qualification remains separate from signing. Both hosted Mac
 signing workflows now share a schema-2 post-sign gate: after removing temporary
 signing credentials, execute the actual signed app's embedded-model smoke and
 the canonical private service-install fixture, then check that its full runtime
@@ -542,7 +449,7 @@ The process tests launch small Node children to verify actual exit codes, typed 
 
 Session reads in native tests go through `requestWithReadRetry` or `observeQuickStatus`, which repeat only a complete typed hint within the original deadline and report any other failure with a bounded copy of the reply. [The contract test](../../scripts/tests/test_native_read_contract.py) rejects unexplained raw native MCP calls and error assertions that omit the reply.
 
-To reproduce hosted Windows timing, run `pwsh -File scripts/ci-local.ps1 -Cores 4 -Repeat 5` (add `-Load 2` for competing CPU work). Use `-SkipBuild -RuntimeDir <path>` to qualify a separately staged pair while preserving the default runtime directory. It restricts itself and every child process, including detached service roles, to the requested processors, then repeats the routine native smokes without retries. The loader test runs a real ad-hoc signed helper/library pair on macOS and explicitly skips other hosts; it does not qualify ONNX inference.
+To reproduce hosted Windows timing, run `pwsh -File scripts/ci-local.ps1 -Cores 4 -Repeat 5` (add `-Load 2` for competing CPU work). Use `-SkipBuild -RuntimeDir <path>` to qualify a separately staged pair while preserving the default runtime directory. It restricts itself and every child process, including detached service roles, to the requested processors, then repeats the routine native smokes without retries. The loader test runs a real ad-hoc signed helper/library pair on macOS and explicitly skips other hosts..
 
 The extension's `nativeSmoke` test was removed with the extension's native runtime (split Phase 6); the UI-only extension reads no `AIRK_TEST_BINARY`. Native client, session and semantic-inference coverage runs through `python scripts/check-service-clients.py --runtime-dir <runtime-directory> --files 16 --model --report <report.json>`; a loader or status pass alone does not establish semantic readiness. For the U93 split-pair client smoke, add `--preserve-pair-metadata`. The cold-client and full service fixtures stage the original verified pair directly. The report records the starting `airk-install.json` SHA-256 after confirming it still matches at completion. The current installer journey separately requires the matching packaged service and CLI.
 
@@ -573,29 +480,8 @@ These measurements use an owned explicitly selected service, not the installed l
 
 ### Authenticated trained-model build inputs
 
-Native candidates from 1.9.0 retain exactly five model notice files: `LICENSE`, `TRAINING-NOTICES.md`, `training-provenance.json`, `CC-BY-4.0.txt` and `provenance.json` under `notices/all-MiniLM-L6-v2/`. Packaging verifies the four companion digests owned by `license-notices.py` and exact current model-catalog bytes for `provenance.json`; missing, extra or changed files are refused even when the runtime install inventory was resealed. Historical versions retain their original two-file notice contract. Validation reads the existing pair without rewriting it.
-
-The trained MiniLM v2 catalog has build-only asset URLs. CI acquires the exact public model/tokenizer/license roster using `model-build-inputs.py acquire`, an official repository release-asset ID nominated by `model_inputs_asset_id` or `AIRK_MODEL_BUILD_INPUT_ASSET_ID`, and a contents-read GitHub credential. The API asset ID, uploaded state, size and SHA-256 are checked before extraction; every extracted file must also match the native-emitted model policy. The ZIP contains only the two catalog profile directories with `model.onnx`, `tokenizer.json` and `LICENSE`. Canonical `model.json` files are written by the existing provisioner. Training data, private qualification fixtures and parent receipts are excluded.
+Native candidates carry the MiniLM publisher license and catalog, and the gte publisher license, attribution and catalog. Packaging and release verification check the exact bytes. CI reads the publisher inputs from the authenticated release asset named by `model_inputs_asset_id` or `AIRK_MODEL_BUILD_INPUT_ASSET_ID`.
 
 Docker uses the same acquisition helper with a required BuildKit `github_token` secret and the nominated `AIRK_MODEL_INPUTS_ASSET_ID` build argument. Credentials are never image build arguments or copied inputs. A local Docker build therefore needs the authenticated official asset nomination and `--secret id=github_token,env=GH_TOKEN`. Staging that build-only asset is separate from publishing a product release.
 
 Campaign publication first rehearses the signed assembly with publication disabled, then qualifies that exact retained bundle. The final manual release nominates both the exact source SHA and its earlier `signed_run_id`; it downloads and verifies the original assembly and preserves its original release run, attempt and asset bytes. Fresh signing, packaging and assembly jobs are skipped in this publication path. Actual GitHub API run/workflow/artifact provenance and the complete four-target extended CI producer remain mandatory.
-
-
-The build machine gets both Workbench graphs, the tokenizer and the configuration
-from the publisher revision in the [gte catalog](../../scripts/workbench-scoring/gte-catalog.json).
-Run `python -B scripts/package-workbench-model.py` to populate or verify the
-ignored build cache. Set `AIRK_GTE_MODEL_CACHE` when using an existing verified
-cache. The native builder stages those inputs with the tracked license and
-attribution. The service installer and the matching portable archive carry
-all six files. Release assembly verifies their catalog pins and publishes
-them as part of each verified service payload. The universal VSIX contains
-only the UI and host client.
-
-Static ORT compilation accepts `--parallel 2` (the unchanged default) or the
-explicit `--parallel 8` choice for hosts with measured CPU/RAM headroom. Pinned
-Ninja bootstrap remains at two workers. The existing build receipt records the
-exact worker count in its canonical argv; verification accepts only these two
-counts and compares the entire command, including targets/order, with no extra
-flags. This throughput choice does not change artifact-size, lifetime, cleanup,
-retry or qualification bounds and does not rehabilitate earlier failed runs.

@@ -10,14 +10,11 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
   evaluation, analysis, versioned recipes and source provenance.
 - [Local build workflow](local-build-README.md): application build and packaging.
   The Windows standalone packager extracts the compiled installer and checks
-  its placed model, images and C7 receipts. The extracted service image reports
+  its signed images, notices and C7 receipts. The extracted service image reports
   build health through `observe-runtime-build` without running Setup.
-- `python -B scripts/package-workbench-model.py` provisions or verifies build
-  inputs for the built-in gte reranker. It keeps the publisher INT8 graph,
-  tokenizer and config in `temp/gte-embedded/` by default. Set
-  `AIRK_GTE_MODEL_CACHE` to use another verified build cache. The producer
-  stages those files and the tracked Apache license and attribution against
-  the [scorer catalog](workbench-scoring/gte-catalog.json) (decision 86).
+- `python -I -B scripts/provision-local-model.py --source-directory <inputs> --destination <cache>`
+  converts the pinned MiniLM and gte publisher checkpoints. Set `AIRK_BUNDLED_MODEL_DIR`
+  to the verified cache before compiling the service. [Model inputs](../docs/product/indexing/embedded-models.md)
 - `python -B scripts/package-portable.py --native-dir <C7 publish dir>
   --vsix-dir <matching VSIX publish dir> --output artifacts/<fresh dir>`
   produces a Windows or macOS ZIP or a Linux tar.gz with the selected
@@ -36,13 +33,6 @@ A source migration or passing lightweight test is not model or release qualifica
 Repository checks run [the Linux peer custody lint](dev/check-native-peer-custody.py).
 It checks the Workbench attestation sources for Linux start ticks or direct
 numeric process lookups outside the native peer owner.
-
-On Windows, the [pinned MSVC process probe](dev/check-msvc-processes.py)
-accepts an unused directory through `--destination`. It compiles and links a
-trivial Release program and retains the commands, logs and process receipts
-there. The probe permits one Authenticode-verified VCTIP at the pinned path.
-It reports unexpected surviving helpers, including the PDB server.
-[Windows build process policy](../docs/development/windows-local-build.md#visual-studio-telemetry-policy)
 
 The Python suite under `scripts/tests/` runs with
 `python -m unittest discover -s scripts/tests -v`. The downloads-page and
