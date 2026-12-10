@@ -14,12 +14,12 @@ Admission compares a sum of reservations with the memory limit. The reservations
 | Charge | Counted | Size |
 |---|---|---|
 | Service and watcher | once per service | 32 MiB plus 1/64 of detected memory, 128–768 MiB |
-| Shared embedding model | once per service | 512 MiB for one session, plus 200 MiB per further inference thread ever granted |
+| Shared embedding model | once per service | 384 MiB for the first MiniLM lane, plus 96 MiB per additional lane ever granted |
 | Optional native compute (for example a scorer) | once per reservation, service level | the size the native owner requests; at most 16 reservations |
 | Resident project | once per resident worker | 512 MiB: the worker's baseline and one bounded query materialization |
 | Running job | once per grant | 768 MiB, plus the bounded extra-extractor charge per further extraction thread |
 
-No shared model is charged per project. The built-in scoring session runs on CPU (decision 86) and is not charged to a project. It refuses to open when the configured service memory limit is under 1,536 MiB, and its thread count follows the resource preset.
+No shared model is charged per project. The built-in scoring session runs on CPU (decision 86) and is not charged to a project. It reserves 1,280 MiB for the first Candle lane and 256 MiB for a second. The host observation must cover that charge plus 256 MiB of headroom. The configured service memory limit and current reservations apply independently. Its thread count follows the resource preset.
 
 ## Resident limit and caps
 
