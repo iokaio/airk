@@ -27,6 +27,57 @@ fn call_refusal(error: &anyhow::Error, context: &ReadAttemptContext) -> Value {
     })
 }
 
+/// Resolve an unspecified index among the members that can serve a document.
+async fn locate_document_member<'a, T, F>(
+    members: &'a [T],
+    path: &str,
+    context: &ReadAttemptContext,
+    mut probe: impl FnMut(&'a T) -> F,
+) -> std::result::Result<&'a T, Value>
+where
+    F: std::future::Future<Output = Result<Value>>,
+{
+    use airk_core::readiness::VectorEngineReindexRequired;
+    let mut found = None;
+    let mut admissible = None;
+    for member in members {
+        let result = match probe(member).await {
+            Ok(result) => result,
+            Err(error)
+                if Instant::now() < context.deadline()
+                    && error.is::<VectorEngineReindexRequired>() =>
+            {
+                continue;
+            }
+            Err(error) => return Err(call_refusal(&error, context)),
+        };
+        let body = canonical_body(&result);
+        if result_failed(&result) {
+            match body["error"]["code"].as_str() {
+                Some("scoped_read_unavailable" | "scope_refused") => continue,
+                Some(VectorEngineReindexRequired::CODE) => {
+                    let valid = serde_json::from_value::<VectorEngineReindexRequired>(
+                        body["error"].clone(),
+                    )
+                    .is_ok_and(|refusal| refusal.validate().is_ok());
+                    if valid {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            return Err(refusal(IndexUnavailable));
+        }
+        admissible = Some(member);
+        if body.pointer("/read/resolved_path").and_then(Value::as_str) == Some(path)
+            && found.replace(member).is_some()
+        {
+            return Err(refusal(OriginatingIndexRequired));
+        }
+    }
+    found.or(admissible).ok_or_else(|| refusal(ScopeRefused))
+}
+
 impl<S: Session> Backend<S> {
     pub(super) async fn execute_document(
         &self,
@@ -55,56 +106,17 @@ impl<S: Session> Backend<S> {
         } else if let [member] = before.members.as_slice() {
             member
         } else {
-            let mut found = None;
-            let mut admissible = None;
-            for member in &before.members {
-                let probe = match self
-                    .document_member_call(
-                        member,
-                        "airk_file_info",
-                        json!({"path": request.path, "response_mode": "full"}),
-                        context,
-                    )
-                    .await
-                {
-                    Ok(result) => result,
-                    Err(error) => return Ok(call_refusal(&error, context)),
-                };
-                let body = canonical_body(&probe);
-                if result_failed(&probe) {
-                    if matches!(
-                        body["error"]["code"].as_str(),
-                        Some("scoped_read_unavailable" | "scope_refused")
-                    ) {
-                        continue;
-                    }
-                    if body["error"]["code"]
-                        == airk_core::readiness::VectorEngineReindexRequired::CODE
-                    {
-                        let refusal: airk_core::readiness::VectorEngineReindexRequired =
-                            serde_json::from_value(body["error"].clone())?;
-                        refusal.validate()?;
-                        return self
-                            .finalize(
-                                &before.delivery,
-                                native_envelope(refusal.receipt()),
-                                context.deadline(),
-                            )
-                            .await;
-                    }
-                    return Ok(refusal(IndexUnavailable));
-                }
-                admissible = Some(member);
-                if body.pointer("/read/resolved_path").and_then(Value::as_str)
-                    == Some(request.path.as_str())
-                    && found.replace(member).is_some()
-                {
-                    return Ok(refusal(OriginatingIndexRequired));
-                }
-            }
-            match found.or(admissible) {
-                Some(member) => member,
-                None => return Ok(refusal(ScopeRefused)),
+            let probe = |member| {
+                self.document_member_call(
+                    member,
+                    "airk_file_info",
+                    json!({"path": request.path, "response_mode": "full"}),
+                    context,
+                )
+            };
+            match locate_document_member(&before.members, &request.path, context, probe).await {
+                Ok(member) => member,
+                Err(result) => return Ok(result),
             }
         };
         let result = match self
@@ -151,5 +163,53 @@ impl<S: Session> Backend<S> {
             ),
         )
         .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn document_probe_skips_previous_engine_members_on_either_side_of_the_owner() {
+        use airk_core::readiness::VectorEngineReindexRequired;
+        let token = "airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476".parse().unwrap();
+        let old = VectorEngineReindexRequired::new("local".into(), token, None);
+        let context = ReadAttemptContext::new(
+            Instant::now() + std::time::Duration::from_secs(5),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let path = "sample.md";
+        let probe = |member: &&str| {
+            std::future::ready(match *member {
+                "old" => Ok(native_envelope(old.receipt())),
+                "old-transport" => Err(anyhow::Error::new(old.clone())),
+                "current" => Ok(native_envelope(json!({"read":{"resolved_path":path}}))),
+                _ => Ok(refusal(ScopeRefused)),
+            })
+        };
+        for members in [
+            ["old", "current", "old-transport"],
+            ["old-transport", "old", "current"],
+        ] {
+            assert_eq!(
+                locate_document_member(&members, path, &context, probe)
+                    .await
+                    .unwrap(),
+                &"current"
+            );
+        }
+        let denied = locate_document_member(&["old", "outside"], path, &context, probe)
+            .await
+            .unwrap_err();
+        assert_eq!(canonical_body(&denied)["error"]["code"], "scope_refused");
+        let ambiguous =
+            locate_document_member(&["current", "old", "current"], path, &context, probe)
+                .await
+                .unwrap_err();
+        assert_eq!(
+            canonical_body(&ambiguous)["error"]["code"],
+            "originating_index_required"
+        );
     }
 }
