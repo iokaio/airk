@@ -29,7 +29,10 @@ pub(crate) fn semantic_upgrade_pending(
             airk_retrieval::model::minilm_asset_metadata_uses_active_catalog(&source, objects)
         })
     } else {
-        airk_retrieval::model::minilm_object_metadata_uses_active_catalog(store.directory(), objects)
+        airk_retrieval::model::minilm_object_metadata_uses_active_catalog(
+            store.directory(),
+            objects,
+        )
     };
     match observed {
         Ok(active) => Ok(!active),

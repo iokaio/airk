@@ -31,22 +31,40 @@ impl VectorEngineReindexRequired {
     pub const CODE: &'static str = "vector_engine_reindex_required";
     pub const MESSAGE: &'static str = "This index was built with a previous vector engine. Open Management and reindex it to search again.";
 
-    pub fn new(collection: String, indexed_revision: crate::identity::RevisionToken, recorded_engine: Option<String>) -> Self {
+    pub fn new(
+        collection: String,
+        indexed_revision: crate::identity::RevisionToken,
+        recorded_engine: Option<String>,
+    ) -> Self {
         Self {
-            code: Self::CODE.into(), message: Self::MESSAGE.into(), collection, indexed_revision,
-            expected_engine: crate::embedding::CANDLE_ENGINE_ID.into(), recorded_engine,
-            action: "reindex".into(), retryable: false,
+            code: Self::CODE.into(),
+            message: Self::MESSAGE.into(),
+            collection,
+            indexed_revision,
+            expected_engine: crate::embedding::CANDLE_ENGINE_ID.into(),
+            recorded_engine,
+            action: "reindex".into(),
+            retryable: false,
         }
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        let identifier = |s: &str| (1..=64).contains(&s.len()) && s.bytes().all(|c|
-            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'));
-        anyhow::ensure!(identifier(&self.collection)
-            && self.recorded_engine.as_deref().is_none_or(identifier)
-            && self.code == Self::CODE && self.message == Self::MESSAGE
-            && self.expected_engine == crate::embedding::CANDLE_ENGINE_ID
-            && self.action == "reindex" && !self.retryable, "invalid previous-engine refusal");
+        let identifier = |s: &str| {
+            (1..=64).contains(&s.len())
+                && s.bytes().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_')
+                })
+        };
+        anyhow::ensure!(
+            identifier(&self.collection)
+                && self.recorded_engine.as_deref().is_none_or(identifier)
+                && self.code == Self::CODE
+                && self.message == Self::MESSAGE
+                && self.expected_engine == crate::embedding::CANDLE_ENGINE_ID
+                && self.action == "reindex"
+                && !self.retryable,
+            "invalid previous-engine refusal"
+        );
         Ok(())
     }
 

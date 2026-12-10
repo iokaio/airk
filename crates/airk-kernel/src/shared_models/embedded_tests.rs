@@ -234,7 +234,11 @@ fn same_runtime_retired_manifest_arms_the_shared_semantic_upgrade_fence() -> Res
     );
     assert!(
         !metadata
-            .join(old.assets[&ModelAssetName::ModelFp16Safetensors].sha256.to_string())
+            .join(
+                old.assets[&ModelAssetName::ModelFp16Safetensors]
+                    .sha256
+                    .to_string()
+            )
             .exists(),
         "metadata fence read weights"
     );

@@ -1490,7 +1490,10 @@ async fn previous_vector_engine_receipt_survives_mcp_and_combined_member_deliver
     let wire = serde_json::to_value(airk_mcp::response::error_result(&refusal.into()))?;
     assert_eq!(wire["isError"], true);
     assert_eq!(wire["structuredContent"], expected);
-    assert_eq!(serde_json::from_str::<Value>(wire["content"][0]["text"].as_str().unwrap())?, expected);
+    assert_eq!(
+        serde_json::from_str::<Value>(wire["content"][0]["text"].as_str().unwrap())?,
+        expected
+    );
     assert_eq!(canonical_body(&wire), expected);
     let read = agent::receive_member(
         tokio::time::Instant::now() + Duration::from_secs(5),

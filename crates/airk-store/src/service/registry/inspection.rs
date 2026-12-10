@@ -166,7 +166,7 @@ mod tests {
         };
         let snapshot = InspectionSnapshot {
             vector_engine_error: None,
-        quota_policy_digest: None,
+            quota_policy_digest: None,
             project: project.binding,
             incarnation: Incarnation::from_bytes([7; 16]),
             publication: None,

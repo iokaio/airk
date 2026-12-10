@@ -3935,10 +3935,12 @@ fn airkctl_model_catalog_matches_airk() -> anyhow::Result<()> {
         .arg("model-catalog")
         .output()?;
     if std::env::var("AIRK_PRINT_MODEL_CATALOG_FIXTURES").as_deref() == Ok("1") {
-        let case = |out: &Output| json!({
-            "code": out.status.code(), "success": out.status.success(),
-            "stdout": String::from_utf8_lossy(&out.stdout), "stderr": String::from_utf8_lossy(&out.stderr),
-        });
+        let case = |out: &Output| {
+            json!({
+                "code": out.status.code(), "success": out.status.success(),
+                "stdout": String::from_utf8_lossy(&out.stdout), "stderr": String::from_utf8_lossy(&out.stderr),
+            })
+        };
         let ready = case(&output);
         let bare = |structured| {
             let mut cli = common::ctl::Ctl::new();
@@ -3948,9 +3950,12 @@ fn airkctl_model_catalog_matches_airk() -> anyhow::Result<()> {
             }
             cli.output()
         };
-        println!("catalog_capture={}", json!({
-            "service": ready, "offline": case(&bare(false)?), "offline_json": case(&bare(true)?),
-        }));
+        println!(
+            "catalog_capture={}",
+            json!({
+                "service": ready, "offline": case(&bare(false)?), "offline_json": case(&bare(true)?),
+            })
+        );
     }
     assert_eq!(success(output), document);
     assert_eq!(

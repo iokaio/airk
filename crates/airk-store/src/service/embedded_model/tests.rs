@@ -113,7 +113,11 @@ fn embedded_metadata_keeps_content_identity_but_requires_exact_runtime_and_full_
 fn metadata_budget_and_actual_digest_are_checked_on_every_read() -> Result<()> {
     let (plan, source) = fixture();
     let binding = EmbeddedModelBinding::new(plan, source.clone())?;
-    assert!(binding.read_asset(ModelAssetName::ModelFp16Safetensors, 1024).is_err());
+    assert!(
+        binding
+            .read_asset(ModelAssetName::ModelFp16Safetensors, 1024)
+            .is_err()
+    );
     assert!(binding.read_asset(ModelAssetName::ModelJson, 1).is_err());
     assert_eq!(
         source.reads.lock().unwrap().len(),

@@ -402,11 +402,17 @@ mod tests {
         assert_eq!(fs::read(source.join("sample.md"))?, sample);
         // Losing the marker on a version-two matrix is corruption.
         let database = rusqlite::Connection::open(next.store.directory().join("index.sqlite3"))?;
-        assert_eq!(database.execute("DELETE FROM meta WHERE key='vector_engine'", [])?, 1);
+        assert_eq!(
+            database.execute("DELETE FROM meta WHERE key='vector_engine'", [])?,
+            1
+        );
         drop(database);
         let corrupt = next.status_summary().unwrap_err();
         assert!(!corrupt.is::<VectorEngineReindexRequired>());
-        assert!(corrupt.to_string().contains("publication engine marker"), "{corrupt:#}");
+        assert!(
+            corrupt.to_string().contains("publication engine marker"),
+            "{corrupt:#}"
+        );
         Ok(())
     }
 

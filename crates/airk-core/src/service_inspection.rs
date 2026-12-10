@@ -106,12 +106,18 @@ impl InspectionSnapshot {
                 .is_none_or(|token| token.incarnation == self.incarnation),
             "inspection publication differs from incarnation"
         );
-        ensure!(self.vector_engine_error.is_some() == (self.failure == Some(InspectionFailure::VectorEngineReindexRequired)),
-            "inspection refusal differs from reported failure");
+        ensure!(
+            self.vector_engine_error.is_some()
+                == (self.failure == Some(InspectionFailure::VectorEngineReindexRequired)),
+            "inspection refusal differs from reported failure"
+        );
         if let Some(error) = &self.vector_engine_error {
             error.validate()?;
-            ensure!(self.index_state == IndexState::Unavailable && self.publication == Some(error.indexed_revision),
-                "inspection refusal differs from publication");
+            ensure!(
+                self.index_state == IndexState::Unavailable
+                    && self.publication == Some(error.indexed_revision),
+                "inspection refusal differs from publication"
+            );
         }
         ensure!(
             match self.index_state {
