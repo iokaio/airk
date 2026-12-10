@@ -12346,6 +12346,25 @@ WSL inputs and build files. The guest reported 906,920,566,784 bytes free
 after cleanup, with 436,218,036,224 free on C: and 1,952,209,133,568 on D:.
 
 
+### 9 December 2026 — WDDM container input removal verified
+
+Commit `db7dd9b4826129bf5f9b49ca09c9db73ef82005e` removed the
+`wddm_capacity_snapshot.py` COPY, the Docker context allow rules and the
+container input manifest entry. The helper surveyed Windows A6000 adapter
+capacity through DXGI and GPU counters for the retired GPU campaign. The CPU
+container has no caller for it. The cleanup branch at `ca1bf5ae31` deletes the
+helper and leaves the Dockerfile at the common base, so integrating the CI fix
+carries the COPY removal into the merged Dockerfile.
+
+On Windows as `TYAI\tdotn` (SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`), the two focused unittest
+modules `scripts.tests.test_container_inputs` and
+`scripts.tests.test_container_runtime_build` selected 25 cases in 62.402 s.
+Twenty-three passed. The POSIX log-tail case and the symlink case skipped
+under the Windows runner. WSL was unavailable under the execution identity
+rule because Administrators owns the relocated distribution directory and VHD.
+The decision 91 diff under `crates/airk-store` is empty.
+
 ### 9 December 2026 — CPU-only ONNX Runtime device discovery
 
 The owner authorized the [static ORT source projection](../../../scripts/static-onnx-runtime/CONTRACT.md)
