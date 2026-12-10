@@ -915,8 +915,19 @@ impl ChildWorker {
         let reply = self
             .output
             .recv_timeout(Duration::from_secs(3))
-            .context("native catalog exchange outcome unknown")?;
-        self.settle_catalog_reply(reply)?
+            .context("native catalog exchange outcome unknown")
+            .inspect_err(|error| {
+                if let Some(identity) = self.identity {
+                    trace_worker_control_failure(identity.project, "catalog reply", error);
+                }
+            })?;
+        self.settle_catalog_reply(reply)
+            .flatten()
+            .inspect_err(|error| {
+                if let Some(identity) = self.identity {
+                    trace_worker_control_failure(identity.project, "catalog settlement", error);
+                }
+            })
     }
 }
 

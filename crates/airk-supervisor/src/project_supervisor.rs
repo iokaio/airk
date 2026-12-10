@@ -1163,6 +1163,15 @@ fn reconcile_worker_circuit(
     }
 }
 
+fn trace_worker_control_failure(project: ProjectBinding, phase: &str, error: &anyhow::Error) {
+    if airk_host::process_diagnostics::directory().is_some() {
+        eprintln!(
+            "airk: project {project} {phase} failed at {:?} ms: {error:#}",
+            unix_ms()
+        );
+    }
+}
+
 fn record_worker_error(
     root: &Path,
     operation: &str,
@@ -2457,7 +2466,11 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             Ok(true) => {},
                             Ok(false) => continue,
                             Err(error) if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::Draining)) => continue,
-                            Err(_) => { failed_renewals.push(*project); continue; },
+                            Err(error) => {
+                                trace_worker_control_failure(*project, "catalog renewal poll", &error);
+                                failed_renewals.push(*project);
+                                continue;
+                            },
                         }
                         if pool_control_failure.is_some() {
                             continue;
@@ -2471,6 +2484,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             Ok(Some((access, pending))) => {
                                 let registered = access.is_some();
                                 if let Err(error) = worker.configure_pool(access, pending) {
+                                    trace_worker_control_failure(*project, "pool configuration", &error);
                                     if clean_disconnected_exit(&mut worker.child, &error) {
                                         clean_renewals.insert(*project);
                                     }
@@ -2501,6 +2515,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                 .map_err(Into::into)
                         });
                         if let Err(error) = renewed {
+                            trace_worker_control_failure(*project, "worker renewal", &error);
                             if clean_disconnected_exit(&mut worker.child, &error) {
                                 clean_renewals.insert(*project);
                             }
@@ -3057,7 +3072,11 @@ WorkerAdmission {
                             Ok(true) => {},
                             Ok(false) => continue,
                             Err(error) if matches!(error.downcast_ref::<ConnectionSetupPending>(), Some(ConnectionSetupPending::Draining)) => continue,
-                            Err(_) => { failed.push(*project); continue; },
+                            Err(error) => {
+                                trace_worker_control_failure(*project, "catalog work poll", &error);
+                                failed.push(*project);
+                                continue;
+                            },
                         }
                         if worker.last_status.elapsed() < Duration::from_secs(1) {
                             continue;
@@ -3166,6 +3185,7 @@ WorkerAdmission {
                                 }
                             }
                             Err(error) => {
+                                trace_worker_control_failure(*project, "work status", &error);
                                 let clean = clean_disconnected_exit(&mut worker.child, &error);
                                 if clean {
                                     clean_exits.insert(*project);
@@ -3181,6 +3201,7 @@ WorkerAdmission {
                         let project = grant.identity.project;
                         if let Some(worker) = workers.get_mut(&project) {
                             if let Err(error) = worker.run_job(grant) {
+                                trace_worker_control_failure(project, "run job", &error);
                                 if clean_disconnected_exit(&mut worker.child, &error) {
                                     clean_exits.insert(project);
                                 }

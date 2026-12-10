@@ -238,16 +238,22 @@ fn deletion_read_diagnostics(f: &Fixture) -> String {
     let codes = airk_host::service_logs::recent(&f.control, 32).map(|page| {
         page.records
             .into_iter()
-            .filter_map(|record| record.code.map(|code| (record.kind, record.project, code)))
+            .map(|record| (record.kind, record.project, record.code))
             .collect::<Vec<_>>()
     });
     let mut detail = format!("recent native diagnostic codes={codes:?}");
-    if airk_host::process_diagnostics::directory().is_some()
-        && let Ok(stderr) = fs::read_to_string(f.owner.path().join("service.log"))
-    {
+    if airk_host::process_diagnostics::directory().is_some() {
         use std::fmt::Write as _;
-        for line in stderr.lines().rev().take(16) {
-            let _ = write!(detail, "\n{line}");
+        let bindings = f.registrations.iter().map(|entry| entry.binding);
+        let _ = write!(
+            detail,
+            "\nfixture backings={:?}",
+            bindings.collect::<Vec<_>>()
+        );
+        if let Ok(stderr) = fs::read_to_string(f.owner.path().join("service.log")) {
+            for line in stderr.lines().rev().take(24).rev() {
+                let _ = write!(detail, "\n{line}");
+            }
         }
     }
     detail
