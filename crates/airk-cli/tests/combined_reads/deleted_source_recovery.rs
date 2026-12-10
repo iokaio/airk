@@ -191,14 +191,9 @@ async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Re
     mcp.transport.fresh_tcp()?;
     let wire = mcp.call(id, "airk_search", query)?;
     if cli["isError"] == true || wire["result"]["isError"] == true {
-        let codes = airk_host::service_logs::recent(&f.control, 32).map(|page| {
-            page.records
-                .into_iter()
-                .filter_map(|record| record.code.map(|code| (record.kind, record.project, code)))
-                .collect::<Vec<_>>()
-        });
         anyhow::bail!(
-            "healthy selected member refused at read {id}: CLI={cli}; MCP={wire}; recent native diagnostic codes={codes:?}"
+            "healthy selected member refused at read {id}: CLI={cli}; MCP={wire}; {}",
+            deletion_read_diagnostics(f)
         );
     }
     // U110: the MCP read names its index per call; it compares with the same
@@ -237,6 +232,25 @@ async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Re
             .context("healthy publication token missing")?
             .into(),
     )
+}
+
+fn deletion_read_diagnostics(f: &Fixture) -> String {
+    let codes = airk_host::service_logs::recent(&f.control, 32).map(|page| {
+        page.records
+            .into_iter()
+            .filter_map(|record| record.code.map(|code| (record.kind, record.project, code)))
+            .collect::<Vec<_>>()
+    });
+    let mut detail = format!("recent native diagnostic codes={codes:?}");
+    if airk_host::process_diagnostics::directory().is_some()
+        && let Ok(stderr) = fs::read_to_string(f.owner.path().join("service.log"))
+    {
+        use std::fmt::Write as _;
+        for line in stderr.lines().rev().take(16) {
+            let _ = write!(detail, "\n{line}");
+        }
+    }
+    detail
 }
 
 // Missing storage is a failed member under Report, not an RPC or whole-union
@@ -1602,7 +1616,8 @@ async fn retire_default_union_and_review_same_project(
             value
                 .get("isError")
                 .is_none_or(|flag| flag == &json!(false)),
-            "fresh default evidence failed: {value}"
+            "fresh default evidence failed: {value}; {}",
+            deletion_read_diagnostics(f)
         );
     }
     policy_parity(
