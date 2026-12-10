@@ -1,11 +1,11 @@
 # Workbench reranking model
 
 Alibaba-NLP published `gte-reranker-modernbert-base` at revision
-`f7481e6055501a30fb19d090657df9ec1f79ab2c`. AIRK distributes the publisher's
-INT8 ONNX graph, tokenizer and configuration byte for byte.
-[gte model card](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/blob/f7481e6055501a30fb19d090657df9ec1f79ab2c/README.md)
+`f7481e6055501a30fb19d090657df9ec1f79ab2c`. AIRK converts the published FP32
+weights to FP16 safetensors and distributes the original tokenizer and configuration.
+[Publisher model card](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/blob/f7481e6055501a30fb19d090657df9ec1f79ab2c/README.md)
 
-The reranker is based on ModernBERT, developed by Answer.AI, LightOn and their
+The reranker uses ModernBERT, developed by Answer.AI, LightOn and their
 collaborators. [ModernBERT model card](https://huggingface.co/answerdotai/ModernBERT-base/blob/8949b909ec900327062f0ebf497f51aef5e6f0c8/README.md)
 [ModernBERT paper](https://arxiv.org/abs/2412.13663)
 

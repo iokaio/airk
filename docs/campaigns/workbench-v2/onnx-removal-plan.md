@@ -56,6 +56,14 @@ Propose the stable Core error **`vector_engine_reindex_required`** with index id
 
 Only an explicit Management reindex creates a new operation. Use the existing rebuild owner for source read-only work, budgets, progress, cancellation, restart and atomic new revision publication. Block old background setup/recovery/watch triggers before queuing or writing. While a rebuild is incomplete, retain the refusal on the old publication. On successful completion expose the new engine/digest and search results. Prove no embeddings, cache writes, enqueued rebuilds or generation change occur on installation, service restart, opening Management or attempted search.
 
+### Contract decision, 10 December 2026
+
+Core owns `CANDLE_ENGINE_ID` (`candle-cpu`) and `CANDLE_ENGINE_VERSION` (`0.11.1`). New MiniLM publications use model object set version 2. The set records `engine_id`, `legacy_identity` and `pipeline_digest = descriptor.identity()`. Its five assets are `model.json`, `config.json`, `model.fp16.safetensors`, `tokenizer.json` and `LICENSE`. MiniLM manifest schema 3 binds the config hash along with the other assets. The word-vector provider has a separate identity.
+
+Embedding descriptor version 1 keeps its digest framing. For MiniLM the inference frame commits `candle-cpu/0.11.1/airk-minilm-fp16-f32/1`, architecture and OS. The model frame authenticates the whole manifest. The other frames bind tokenization, input preparation, masked f64 pooling and f64 normalization. Architecture and OS distinguish pipelines. The publication engine marker and version distinguish engines.
+
+A vector-bearing publication with a previous engine returns `vector_engine_reindex_required`, its collection and indexed revision, expected engine, recorded engine when known, and action `reindex`. Every surface displays “This index was built with a previous vector engine. Open Management and reindex it to search again.” Multi-index requests retain the existing per-member scope rules. Management uses the existing replacement rebuild job. The previous publication stays selected until the replacement commits.
+
 ## Acceptance and qualification
 
 | Check | Evidence required from the finished migration |

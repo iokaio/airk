@@ -13,6 +13,7 @@ fn fixture(root: &Path) -> Result<(PathBuf, ModelObjectSet)> {
     ];
     let mut set = ModelObjectSet {
         version: 1,
+        engine_id: String::new(),
         shared: None,
         pipeline_digest: Sha256Digest::from_bytes([2; 32]),
         legacy_identity: Sha256Digest::from_bytes([3; 32]).to_string(),

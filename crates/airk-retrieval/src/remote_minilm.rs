@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! ONNX facade without local inference dependencies. The native host supplies transport.
+//! MiniLM facade without local inference dependencies. The native host supplies transport.
 use crate::{
     embedding_worker::{self, ModelLocation, RemoteSession, Request, Response},
-    model::{self, EmbeddingCacheStats, OnnxManifest, PlanningTokens},
+    model::{self, EmbeddingCacheStats, MiniLmManifest, PlanningTokens},
 };
 use airk_core::model_objects::ModelObjectSet;
 use anyhow::{Result, bail, ensure};
 use std::{path::Path, sync::Arc};
 
-pub struct OnnxModel {
-    pub(crate) manifest: OnnxManifest,
+pub struct MiniLmModel {
+    pub(crate) manifest: MiniLmManifest,
     pub(crate) identity: String,
     session: Arc<dyn RemoteSession>,
 }
 
-impl OnnxModel {
+impl MiniLmModel {
     fn connect(location: ModelLocation, bytes: &[u8]) -> Result<Self> {
-        let (manifest, identity) = model::onnx_manifest(bytes)?;
+        let (manifest, identity) = model::minilm_manifest(bytes)?;
         crate::model_catalog::approved_manifest(&manifest)?;
         let session = embedding_worker::connector()?.open(location, &identity)?;
         Ok(Self {
@@ -129,10 +129,10 @@ impl OnnxModel {
         text: &str,
         memory: usize,
     ) -> Result<(Option<Vec<f32>>, EmbeddingCacheStats)> {
-        if model::onnx_input_is_blank(text) {
+        if model::minilm_input_is_blank(text) {
             return Ok((None, EmbeddingCacheStats::default()));
         }
-        let bounded = model::onnx_input_prefix(text);
+        let bounded = model::minilm_input_prefix(text);
         let (mut vectors, execution) = self.embed_batch_measured(&[bounded], 1, memory)?;
         Ok((vectors.pop(), execution))
     }

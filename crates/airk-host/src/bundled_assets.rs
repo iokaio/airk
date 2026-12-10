@@ -94,10 +94,36 @@ use std::{fs, io::Write};
 #[cfg(feature = "bundled-model")]
 include!(concat!(env!("OUT_DIR"), "/bundled_model.rs"));
 
+/// Return a borrowed scorer asset after checking its signed catalog binding.
+#[cfg(feature = "bundled-model")]
+pub fn gte_asset(name: &str) -> Result<&'static [u8]> {
+    use anyhow::Context;
+    let catalog = airk_core::workbench_scoring::GteCatalog::decode(include_bytes!(
+        "../../../scripts/workbench-scoring/gte-catalog.json"
+    ))?;
+    let row = catalog
+        .files
+        .iter()
+        .find(|r| r.path == name)
+        .context("unknown gte asset")?;
+    let bytes = GTE
+        .iter()
+        .find(|(key, _)| *key == name)
+        .context("missing embedded gte asset")?
+        .1;
+    ensure!(
+        bytes.len() as u64 == row.bytes
+            && airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(bytes).into())
+                == row.sha256,
+        "embedded gte asset differs from its catalog: {name}"
+    );
+    Ok(bytes)
+}
+
 fn manifest_bytes() -> Result<&'static [u8]> {
     Ok(include_bytes!(concat!(
         env!("OUT_DIR"),
-        "/minilm-l6-v2-fp16-v1/model.json"
+        "/minilm-l6-v2-candle-fp16-v1/model.json"
     )))
 }
 pub fn manifest() -> Result<serde_json::Value> {

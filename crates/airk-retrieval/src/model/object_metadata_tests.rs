@@ -8,19 +8,20 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(onnx: bool) -> Result<Self> {
+    fn new(minilm: bool) -> Result<Self> {
         let collection =
             tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?;
-        let mut assets = if onnx {
+        let mut assets = if minilm {
             BTreeMap::from([
                 (
-                    ModelAssetName::ModelOnnx,
+                    ModelAssetName::ModelFp16Safetensors,
                     b"original opaque model fixture".to_vec(),
                 ),
                 (
                     ModelAssetName::TokenizerJson,
                     b"original opaque tokenizer fixture".to_vec(),
                 ),
+                (ModelAssetName::ConfigJson, b"original config".to_vec()),
                 (
                     ModelAssetName::License,
                     b"original fixture license".to_vec(),
@@ -33,14 +34,15 @@ impl Fixture {
             )])
         };
         let asset_hash = |name| format!("{:x}", Sha256::digest(&assets[&name]));
-        let (bytes, descriptor, identity) = if onnx {
-            let manifest = OnnxManifest {
-                schema: 2,
+        let (bytes, descriptor, identity) = if minilm {
+            let manifest = MiniLmManifest {
+                schema: 3,
+                config_sha256: asset_hash(ModelAssetName::ConfigJson),
                 name: "original metadata fixture".into(),
                 license: "Apache-2.0".into(),
                 source: "https://example.invalid/original-metadata".into(),
                 revision: "original-v1".into(),
-                model_sha256: asset_hash(ModelAssetName::ModelOnnx),
+                model_sha256: asset_hash(ModelAssetName::ModelFp16Safetensors),
                 tokenizer_sha256: asset_hash(ModelAssetName::TokenizerJson),
                 license_sha256: asset_hash(ModelAssetName::License),
                 dimensions: 2,
@@ -52,8 +54,8 @@ impl Fixture {
                 output: "last_hidden_state".into(),
             };
             let bytes = serde_json::to_vec(&manifest)?;
-            let descriptor = descriptor_from_manifest(DescriptorManifest::Onnx(&manifest))?;
-            let identity = onnx_manifest(&bytes)?.1;
+            let descriptor = descriptor_from_manifest(DescriptorManifest::MiniLm(&manifest))?;
+            let identity = minilm_manifest(&bytes)?.1;
             (bytes, descriptor, identity)
         } else {
             let manifest = crate::vector::ModelManifest {
@@ -83,7 +85,13 @@ impl Fixture {
             );
         }
         let set = ModelObjectSet {
-            version: 1,
+            version: 2,
+            engine_id: if minilm {
+                airk_core::embedding::CANDLE_ENGINE_ID
+            } else {
+                airk_core::embedding::WORD_ENGINE_ID
+            }
+            .into(),
             shared: None,
             pipeline_digest: descriptor.identity()?,
             legacy_identity: identity,
@@ -117,8 +125,8 @@ impl Fixture {
 
 #[test]
 fn metadata_descriptor_matches_full_inspection_without_reading_other_assets() -> Result<()> {
-    for onnx in [false, true] {
-        let fixture = Fixture::new(onnx)?;
+    for minilm in [false, true] {
+        let fixture = Fixture::new(minilm)?;
         assert_eq!(
             inspect_objects_cache_descriptor(fixture.collection.path(), &fixture.set)?,
             fixture.descriptor
@@ -127,7 +135,7 @@ fn metadata_descriptor_matches_full_inspection_without_reading_other_assets() ->
             descriptor_from_objects_metadata(fixture.collection.path(), &fixture.set)?,
             fixture.descriptor
         );
-        if !onnx {
+        if !minilm {
             assert!(
                 EmbeddingModel::open_objects(fixture.collection.path(), &fixture.set)?
                     .embed_text("original")?
@@ -154,8 +162,8 @@ fn metadata_descriptor_matches_full_inspection_without_reading_other_assets() ->
 
 #[test]
 fn metadata_descriptor_authenticates_manifest_and_every_declared_asset() -> Result<()> {
-    for onnx in [false, true] {
-        let fixture = Fixture::new(onnx)?;
+    for minilm in [false, true] {
+        let fixture = Fixture::new(minilm)?;
         for name in fixture
             .set
             .assets
@@ -195,7 +203,7 @@ fn metadata_descriptor_authenticates_manifest_and_every_declared_asset() -> Resu
 
 #[test]
 fn metadata_descriptor_rejects_invalid_or_changed_contracts_and_bounds() -> Result<()> {
-    for onnx in [false, true] {
+    for minilm in [false, true] {
         for (key, value) in [
             ("dimensions", serde_json::json!(0)),
             ("dimensions", serde_json::json!(2049)),
@@ -205,14 +213,14 @@ fn metadata_descriptor_rejects_invalid_or_changed_contracts_and_bounds() -> Resu
             ("schema", serde_json::json!(9)),
             ("unknown", serde_json::json!(true)),
         ] {
-            let mut fixture = Fixture::new(onnx)?;
+            let mut fixture = Fixture::new(minilm)?;
             fixture.replace_metadata(|metadata| metadata[key] = value)?;
             assert!(
                 descriptor_from_objects_metadata(fixture.collection.path(), &fixture.set).is_err(),
-                "{key} (onnx={onnx})"
+                "{key} (minilm={minilm})"
             );
         }
-        let mut fixture = Fixture::new(onnx)?;
+        let mut fixture = Fixture::new(minilm)?;
         fixture
             .set
             .assets
@@ -222,9 +230,9 @@ fn metadata_descriptor_rejects_invalid_or_changed_contracts_and_bounds() -> Resu
         assert!(descriptor_from_objects_metadata(fixture.collection.path(), &fixture.set).is_err());
     }
     let mut word = Fixture::new(false)?;
-    let onnx = Fixture::new(true)?;
+    let minilm = Fixture::new(true)?;
     let metadata = word.set.assets[&ModelAssetName::ModelJson].clone();
-    word.set.assets = onnx.set.assets.clone();
+    word.set.assets = minilm.set.assets.clone();
     word.set.assets.insert(ModelAssetName::ModelJson, metadata);
     assert!(descriptor_from_objects_metadata(word.collection.path(), &word.set).is_err());
     Ok(())
@@ -232,8 +240,8 @@ fn metadata_descriptor_rejects_invalid_or_changed_contracts_and_bounds() -> Resu
 
 #[test]
 fn verified_byte_source_planning_matches_existing_assets_without_directory_staging() -> Result<()> {
-    for onnx in [false, true] {
-        let fixture = Fixture::new(onnx)?;
+    for minilm in [false, true] {
+        let fixture = Fixture::new(minilm)?;
         let source = ObjectAssets {
             collection: fixture.collection.path(),
             set: &fixture.set,
@@ -260,8 +268,8 @@ fn shared_model_metadata_is_lazy_even_with_native_inference_enabled() -> Result<
             Ok(self.0.clone())
         }
     }
-    for onnx in [false, true] {
-        let fixture = Fixture::new(onnx)?;
+    for minilm in [false, true] {
+        let fixture = Fixture::new(minilm)?;
         let source = MetadataOnly(fs::read(fixture.path(ModelAssetName::ModelJson))?);
         let shared = fixture.set.shared_with(Sha256Digest::from_bytes([7; 32]))?;
         let model = EmbeddingModel::open_shared(&source, &shared)?;
@@ -280,11 +288,11 @@ fn shared_model_metadata_is_lazy_even_with_native_inference_enabled() -> Result<
 }
 
 #[test]
-fn retained_v1_onnx_metadata_preserves_original_runtime_pipeline_without_relabeling() -> Result<()>
+fn retained_v1_minilm_metadata_preserves_original_runtime_pipeline_without_relabeling() -> Result<()>
 {
     let mut fixture = Fixture::new(true)?;
     let bytes = fs::read(fixture.path(ModelAssetName::ModelJson))?;
-    let original_runtime = "onnxruntime-cpu/1.22.1/airk-int8-b1-1";
+    let original_runtime = "previous-test-engine/1";
     let mut expected = fixture.descriptor.clone();
     expected.inference = framed_digest(
         b"airk-inference/1",
@@ -299,18 +307,8 @@ fn retained_v1_onnx_metadata_preserves_original_runtime_pipeline_without_relabel
     identity.update(&bytes);
     fixture.set.pipeline_digest = expected.identity()?;
     fixture.set.legacy_identity = format!("{:x}", identity.finalize());
-    let observed = descriptor_from_objects_metadata(fixture.collection.path(), &fixture.set)?;
-    assert_eq!(observed, expected);
-    assert!(!onnx_descriptor_uses_current_runtime(&observed));
-    assert!(onnx_descriptor_uses_current_runtime(&fixture.descriptor));
-    assert_ne!(
-        observed, fixture.descriptor,
-        "historical vector bytes must never acquire the current runtime identity"
-    );
-    assert_eq!(
-        inspect_objects_cache_descriptor(fixture.collection.path(), &fixture.set)?,
-        expected
-    );
+    assert!(descriptor_from_objects_metadata(fixture.collection.path(), &fixture.set).is_err());
+    assert!(!minilm_descriptor_uses_current_runtime(&expected));
     let mut forged = fixture.set.clone();
     forged.legacy_identity = fixture.set.pipeline_digest.to_string();
     assert!(descriptor_from_objects_metadata(fixture.collection.path(), &forged).is_err());
@@ -324,27 +322,27 @@ fn shared_fp16_profile_preserves_current_runtime_compatibility() -> Result<()> {
     let [profile] = catalog.profiles.as_slice() else {
         anyhow::bail!("expected exactly one shared FP16 profile");
     };
-    assert_eq!(profile.id, "minilm-l6-v2-fp16-v1");
-    let descriptor = descriptor_from_manifest(DescriptorManifest::Onnx(&profile.manifest))?;
-    assert!(onnx_descriptor_uses_current_runtime(&descriptor));
+    assert_eq!(profile.id, "minilm-l6-v2-candle-fp16-v1");
+    let descriptor = descriptor_from_manifest(DescriptorManifest::MiniLm(&profile.manifest))?;
+    assert!(minilm_descriptor_uses_current_runtime(&descriptor));
     assert_eq!(
         descriptor.inference,
         framed_digest(
             b"airk-inference/1",
             &[
-                b"onnxruntime/1.30.0/airk-minilm-fp16-shared/1",
+                b"candle-cpu/0.11.1/airk-minilm-fp16-f32/1",
                 std::env::consts::ARCH.as_bytes(),
                 std::env::consts::OS.as_bytes(),
             ],
         )
     );
     let foreign = descriptor_for_platform(
-        DescriptorManifest::Onnx(&profile.manifest),
-        RETAINED_ONNX_RUNTIME_V1,
+        DescriptorManifest::MiniLm(&profile.manifest),
+        "previous-test-engine/1",
         std::env::consts::ARCH,
         std::env::consts::OS,
     )?;
-    assert!(!onnx_descriptor_uses_current_runtime(&foreign));
+    assert!(!minilm_descriptor_uses_current_runtime(&foreign));
     let word = Fixture::new(false)?;
     assert_eq!(
         descriptor_from_objects_metadata(word.collection.path(), &word.set)?,
@@ -359,7 +357,7 @@ fn shared_fp16_profile_preserves_current_runtime_compatibility() -> Result<()> {
 }
 
 #[test]
-fn lazy_shared_retained_onnx_info_keeps_original_identity_and_runtime_without_opening_weights()
+fn lazy_shared_retained_minilm_info_keeps_original_identity_and_runtime_without_opening_weights()
 -> Result<()> {
     struct MetadataOnly(Vec<u8>);
     impl ModelAssetSource for MetadataOnly {
@@ -373,7 +371,7 @@ fn lazy_shared_retained_onnx_info_keeps_original_identity_and_runtime_without_op
     }
     let mut fixture = Fixture::new(true)?;
     let bytes = fs::read(fixture.path(ModelAssetName::ModelJson))?;
-    let old_runtime = "onnxruntime-cpu/1.22.1/airk-int8-b1-1";
+    let old_runtime = "previous-test-engine/1";
     let mut expected = fixture.descriptor.clone();
     expected.inference = framed_digest(
         b"airk-inference/1",
@@ -389,15 +387,7 @@ fn lazy_shared_retained_onnx_info_keeps_original_identity_and_runtime_without_op
     fixture.set.pipeline_digest = expected.identity()?;
     fixture.set.legacy_identity = format!("{:x}", identity.finalize());
     let shared = fixture.set.shared_with(Sha256Digest::from_bytes([7; 32]))?;
-    let model = EmbeddingModel::open_shared(&MetadataOnly(bytes), &shared)?;
-    assert_eq!(model.cache_descriptor()?, expected);
-    assert_eq!(model.identity(), fixture.set.legacy_identity);
-    assert_eq!(model.specification(), old_runtime);
-    assert!(
-        model
-            .embed_text("metadata never admits old native execution")
-            .is_err()
-    );
+    assert!(EmbeddingModel::open_shared(&MetadataOnly(bytes), &shared).is_err());
     Ok(())
 }
 
@@ -411,17 +401,12 @@ fn unowned_model_setup_preserves_product_cpu_selection_with_or_without_native_in
     let [profile] = catalog.profiles.as_slice() else {
         anyhow::bail!("expected exactly one shared FP16 profile");
     };
-    assert_eq!(profile.id, "minilm-l6-v2-fp16-v1");
+    assert_eq!(profile.id, "minilm-l6-v2-candle-fp16-v1");
     require_selected_model_manifest(&serde_json::to_vec(&profile.manifest)?)?;
 
-    let retired: crate::model_catalog::ModelCatalog =
-        serde_json::from_str(include_str!("../model_catalog_v1.json"))?;
-    for profile in retired.profiles {
-        assert!(
-            require_selected_model_manifest(&serde_json::to_vec(&profile.manifest)?).is_err(),
-            "a retired INT8 graph must not acquire evaluation authority"
-        );
-    }
+    let mut retired = serde_json::to_value(&profile.manifest)?;
+    retired["schema"] = 2.into();
+    assert!(require_selected_model_manifest(&serde_json::to_vec(&retired)?).is_err());
     let mut foreign = serde_json::to_value(&profile.manifest)?;
     foreign["model_sha256"] = "00".repeat(32).into();
     assert!(
@@ -434,15 +419,16 @@ fn unowned_model_setup_preserves_product_cpu_selection_with_or_without_native_in
 #[test]
 fn same_runtime_unapproved_model_metadata_requires_upgrade_without_payload_reads() -> Result<()> {
     let fixture = Fixture::new(true)?;
-    assert!(onnx_descriptor_uses_current_runtime(&fixture.descriptor));
+    assert!(minilm_descriptor_uses_current_runtime(&fixture.descriptor));
     for name in [
-        ModelAssetName::ModelOnnx,
+        ModelAssetName::ModelFp16Safetensors,
+        ModelAssetName::ConfigJson,
         ModelAssetName::TokenizerJson,
         ModelAssetName::License,
     ] {
         fs::remove_file(fixture.path(name))?;
     }
-    assert!(!onnx_object_metadata_uses_active_catalog(
+    assert!(!minilm_object_metadata_uses_active_catalog(
         fixture.collection.path(),
         &fixture.set
     )?);
@@ -468,17 +454,17 @@ fn active_manifest_metadata_is_lazy_and_same_runtime_weight_change_cannot_mix_ca
         }
     }
     let profile = crate::model_catalog::selected_profile()?;
-    let build = |manifest: &OnnxManifest| -> Result<(OnlyMetadata, ModelObjectSet)> {
+    let build = |manifest: &MiniLmManifest| -> Result<(OnlyMetadata, ModelObjectSet)> {
         let bytes = serde_json::to_vec(manifest)?;
         let mut refs = BTreeMap::from([
             (
-                ModelAssetName::ModelOnnx,
+                ModelAssetName::ModelFp16Safetensors,
                 ModelObjectRef {
                     sha256: manifest.model_sha256.parse()?,
                     bytes: profile
                         .assets
                         .iter()
-                        .find(|asset| asset.name == "model.onnx")
+                        .find(|asset| asset.name == "model.fp16.safetensors")
                         .context("known catalog asset absent")?
                         .bytes,
                 },
@@ -509,6 +495,13 @@ fn active_manifest_metadata_is_lazy_and_same_runtime_weight_change_cannot_mix_ca
             ),
         ]);
         refs.insert(
+            ModelAssetName::ConfigJson,
+            ModelObjectRef {
+                sha256: manifest.config_sha256.parse()?,
+                bytes: 612,
+            },
+        );
+        refs.insert(
             ModelAssetName::ModelJson,
             ModelObjectRef {
                 sha256: Sha256Digest::from_bytes(Sha256::digest(&bytes).into()),
@@ -519,9 +512,11 @@ fn active_manifest_metadata_is_lazy_and_same_runtime_weight_change_cannot_mix_ca
         Ok((OnlyMetadata(bytes), set))
     };
     let (source, current) = build(&profile.manifest)?;
-    assert!(onnx_asset_metadata_uses_active_catalog(&source, &current)?);
+    assert!(minilm_asset_metadata_uses_active_catalog(
+        &source, &current
+    )?);
     assert!(
-        onnx_asset_metadata_uses_active_catalog(&OnlyMetadata(b"{}".to_vec()), &current).is_err(),
+        minilm_asset_metadata_uses_active_catalog(&OnlyMetadata(b"{}".to_vec()), &current).is_err(),
         "corrupt active metadata must remain an error"
     );
     let mut other = profile.manifest;
@@ -529,14 +524,17 @@ fn active_manifest_metadata_is_lazy_and_same_runtime_weight_change_cannot_mix_ca
     let (old_source, mut old) = build(&other)?;
     // Exercise cache separation even when different weights use the same runtime.
     let same_runtime = descriptor_for_platform(
-        DescriptorManifest::Onnx(&other),
-        ONNX_FP16_RUNTIME,
+        DescriptorManifest::MiniLm(&other),
+        minilm_runtime(),
         std::env::consts::ARCH,
         std::env::consts::OS,
     )?;
     old.pipeline_digest = same_runtime.identity()?;
-    old.legacy_identity = onnx_identity(&other, ONNX_FP16_RUNTIME)?;
-    assert!(!onnx_asset_metadata_uses_active_catalog(&old_source, &old)?);
+    old.legacy_identity = minilm_identity(&other, minilm_runtime())?;
+    assert!(!minilm_asset_metadata_uses_active_catalog(
+        &old_source,
+        &old
+    )?);
     assert_ne!(current.pipeline_digest, old.pipeline_digest);
     let a = descriptor_from_asset_metadata(&source, &current)?;
     let b = descriptor_from_asset_metadata(&old_source, &old)?;
@@ -570,7 +568,8 @@ fn active_manifest_rejects_resealed_wrong_neural_lengths_without_payload_reads()
     let raw = serde_json::to_vec(&profile.manifest)?;
     let mut references = BTreeMap::new();
     for name in [
-        ModelAssetName::ModelOnnx,
+        ModelAssetName::ModelFp16Safetensors,
+        ModelAssetName::ConfigJson,
         ModelAssetName::TokenizerJson,
         ModelAssetName::License,
     ] {
@@ -596,11 +595,14 @@ fn active_manifest_rejects_resealed_wrong_neural_lengths_without_payload_reads()
     );
     let correct = plan_from_asset_references(&raw, references.clone())?;
     let source = OnlyMetadata(raw.clone());
-    assert!(onnx_asset_metadata_uses_active_catalog(&source, &correct)?);
+    assert!(minilm_asset_metadata_uses_active_catalog(
+        &source, &correct
+    )?);
     let owner = Sha256Digest::from_bytes([41; 32]);
     let sealed_correct = correct.shared_with(owner)?;
     for name in [
-        ModelAssetName::ModelOnnx,
+        ModelAssetName::ModelFp16Safetensors,
+        ModelAssetName::ConfigJson,
         ModelAssetName::TokenizerJson,
         ModelAssetName::License,
     ] {
@@ -618,7 +620,7 @@ fn active_manifest_rejects_resealed_wrong_neural_lengths_without_payload_reads()
         assert_eq!(wrong.pipeline_digest, correct.pipeline_digest);
         assert!(descriptor_from_asset_metadata(&source, &wrong).is_ok());
         assert!(
-            onnx_asset_metadata_uses_active_catalog(&source, &wrong).is_err(),
+            minilm_asset_metadata_uses_active_catalog(&source, &wrong).is_err(),
             "{name:?}"
         );
     }

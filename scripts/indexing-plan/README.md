@@ -24,11 +24,10 @@ service.
 
 ### Build the harness
 
-Build through the verified static runtime environment, as
-[the model document](../../docs/product/indexing/onnx-models.md) describes:
+Provision the offline model cache below, then build the harness.
 
 ```console
-python scripts/static-runtime-environment.py --environment-file <verified-report> -- cargo test -p airk-kernel --test vector_performance --features airk-core/stage-timing --locked --offline --timings --no-run
+cargo test -p airk-kernel --test vector_performance --features airk-core/stage-timing --locked --offline --timings --no-run
 ```
 
 Without the feature the harness still runs and the receipts' stage lists are
@@ -122,43 +121,26 @@ python -I -B -m unittest discover -s scripts/indexing-plan
 
 The tests cover the script's own logic and run no harness.
 
-## `export_minilm_fp16.py`
+## Offline model cache
 
-Prepares the pinned publisher MiniLM weight-only FP16 input. The exporter
-stores each of the 101 FP16 initializers once and adds Cast nodes back to
-FP32 before the original encoder operations. A Python ORT check compares
-it with explicit FP32 widening at four token widths and reports drift
-against the original FP32 graph. The fixed source batch size is one.
-
-- **Input:** publisher acquisition folder, pinned original FP32 export and
-  receipt, and the original Apache-2.0 license. Use the provisioned Python
-  environment with ONNX, NumPy and CPU ONNX Runtime.
-- **Output:** one weight-only ONNX, matching tokenizer, license, manifest and
-  proof receipt in a fresh, owner-checked private folder outside Git.
+Use CPython 3.13.7 with NumPy 2.3.2. Place the publisher's `model.safetensors`,
+`tokenizer.json` and `config.json` under `<inputs>/minilm/` and `<inputs>/gte/`.
+The converter pins the publisher revisions, file hashes and license texts in
+[convert_checkpoints.py](convert_checkpoints.py).
 
 ```console
-python -I -B scripts/indexing-plan/export_minilm_fp16.py --source <publisher-inputs> --reference <original-fp32-export> --license third_party/models/minilm-v2-LICENSE.txt --output <empty-private-folder>
+python -I -B scripts/provision-local-model.py --source-directory <inputs> --destination <cache>
+python -I -B scripts/provision-local-model.py --destination <cache>
 ```
 
-## Provisioning the reviewed FP16 build input
+Set `AIRK_BUNDLED_MODEL_DIR` to `<cache>` for the service build. The first command
+converts missing models and verifies both directories. The second verifies an existing
+cache. Each model directory holds one `model.fp16.safetensors`.
 
-Provisioning uses the authenticated export retained with the model. The local build input carries
-its exact graph and tokenizer plus the Apache-2.0 `LICENSE` from the shipped
-publisher MiniLM profile. The license bytes and tokenizer match that profile,
-and `model.json` changes only the model digest from the shipped schema-2 ABI.
-Provisioning checks the export receipt and all input hashes before publishing
-the input files. No model download or native execution occurs.
-
-Create and ownership-check a fresh private build-input root and its
-`minilm-l6-v2-fp16-v1` subdirectory, then run:
-
-```console
-python -I -B scripts/indexing-plan/provision_minilm_fp16.py --export-bundle <reviewed-export-bundle> --shipped-license <original-profile-LICENSE> --destination <private-build-input-root>
-```
-
-Set `AIRK_BUNDLED_MODEL_DIR` to the parent build-input root. Once the native
-policy contains this exact profile, `scripts/provision-local-model.py` can
-verify the prepared directory or stage it into another owned root. For an
-INT8 historical run, use the exact former `fixtures/models/model-policy.json`
-from commit `766ca68f` with `--historical-policy <capture>` and explicitly
-provide `--profile <old-id>` and `--source-directory <authentic-old-profile>`.
+For a receipt with the full tensor index, run
+`python -I -B scripts/indexing-plan/convert_checkpoints.py <minilm|gte> <publisher-directory> <empty-directory> --receipt <new-json-file>`.
+Integer buffers precede floating buffers. Names are sorted within each group.
+The compact ASCII JSON header lists dtype, shape and offsets in that order and
+ends with spaces to the next eight-byte boundary. An eight-byte little-endian
+header length precedes it. The converter preserves I64 values and rounds finite
+FP32 values to IEEE binary16, nearest with ties to even.

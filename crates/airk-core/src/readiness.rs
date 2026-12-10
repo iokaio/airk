@@ -3,6 +3,41 @@
 use crate::identity::Sha256Digest;
 use serde::{Deserialize, Serialize};
 
+/// Stable refusal shared by evidence and Management surfaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorEngineReindexRequired {
+    pub collection: String,
+    pub indexed_revision: crate::identity::RevisionToken,
+    pub recorded_engine: Option<String>,
+}
+
+impl VectorEngineReindexRequired {
+    pub const CODE: &'static str = "vector_engine_reindex_required";
+    pub const MESSAGE: &'static str = "This index was built with a previous vector engine. Open Management and reindex it to search again.";
+
+    pub fn receipt(&self) -> serde_json::Value {
+        let mut error = serde_json::json!({
+            "code": Self::CODE,
+            "message": Self::MESSAGE,
+            "collection": self.collection,
+            "indexed_revision": self.indexed_revision,
+            "expected_engine": crate::embedding::CANDLE_ENGINE_ID,
+            "action": "reindex",
+            "retryable": false
+        });
+        if let Some(engine) = &self.recorded_engine {
+            error["recorded_engine"] = engine.clone().into();
+        }
+        serde_json::json!({"error": error})
+    }
+}
+impl std::fmt::Display for VectorEngineReindexRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(Self::MESSAGE)
+    }
+}
+impl std::error::Error for VectorEngineReindexRequired {}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct IndexProgress {
     pub collection: String,
