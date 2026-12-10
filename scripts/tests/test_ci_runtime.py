@@ -94,10 +94,13 @@ class RuntimeTransferTests(unittest.TestCase):
         (original / "airk-install.json").write_text(json.dumps(install), encoding="utf-8")
         transfer = self.root / "mac-transfer"
         destination = self.root / "mac-restored"
-        with patch.object(runtime, "identity", return_value={**IDENTITY, "target": target}), patch.object(self.builder, "inference_assets", return_value={}):
+        with patch.object(runtime, "identity", return_value={**IDENTITY, "target": target}):
             runtime.seal(original, transfer, target)
             runtime.restore(transfer, destination, target)
             self.assertEqual(runtime.package.inventory(original), runtime.package.inventory(destination))
+            with zipfile.ZipFile(transfer / "runtime.zip") as archive:
+                for name in (main, helper, launcher):
+                    self.assertEqual((archive.getinfo(name).external_attr >> 16) & 0o777, 0o755)
             if os.name != "nt":
                 self.assertEqual((destination / launcher).stat().st_mode & 0o777, 0o755)
             # Simulate a producer dropping only the standalone image's execute
