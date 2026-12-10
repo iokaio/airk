@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Run from the evaluator's PowerShell 7 session with the native model and ORT inputs set.
+# Run from the evaluator's PowerShell 7 session with the verified embedded model cache set.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ExpectedSid,

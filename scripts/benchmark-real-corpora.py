@@ -161,9 +161,8 @@ def verify_runtime(runtime, approved):
     stem = 'AIRK.app/Contents/MacOS/' if pair['os'] == 'macos' else ''
     suffix = '.exe' if pair['os'] == 'windows' else ''
     if modern:
-        forbidden = {'airk-embed'+suffix,'airk-launcher'+suffix,'airk-service'+suffix,'airk-index'+suffix,'airk-source'+suffix,
-                     'onnxruntime.dll','libonnxruntime.so','libonnxruntime.dylib'}
-        require(not any(PurePosixPath(name).name in forbidden for name in files),'runtime_retired_process_payload')
+        forbidden = {'airk-embed'+suffix,'airk-launcher'+suffix,'airk-service'+suffix,'airk-index'+suffix,'airk-source'+suffix}
+        require(not any(PurePosixPath(name).name in forbidden or PurePosixPath(name).suffix in {'.dll', '.so', '.dylib'} for name in files),'runtime_retired_process_payload')
     executables = ([('airksvc','airk_sha256'),('airk','airkctl_sha256')] if split else
                    [('airk','airk_sha256')] if modern else [('airk','airk_sha256'),('airk-embed','embed_sha256')])
     for name, key in executables:

@@ -652,10 +652,10 @@ class SemanticLoadContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "airk-runtime.json").write_text('{"schema":2}')
-            native_policy = json.loads((Path(__file__).resolve().parents[2] / 'fixtures/models/model-policy.json').read_bytes())
-            profile = native_policy['catalog']['profiles'][0]
-            smoke = {"schema":1,"source":"embedded","engine":"onnxruntime-cpu/1.30.0","dimensions":profile['manifest']['dimensions'],
-                     "execution_providers":["CPUExecutionProvider"], "repeat_equal":True,"profile":profile['id'],"pipeline_digest":self.pipeline,"legacy_identity":"ef"*32}
+            source = Path(__file__).resolve().parents[2] / "fixtures/split/receipts/build_receipt_3.json"
+            smoke = json.loads(source.read_bytes())["base"]["embedded_model_smoke"]
+            smoke["pipeline_digest"] = self.pipeline
+            smoke["scorer"]["catalog_sha256"] = "11fda88493ae1529048e83772474879f99bdbe958d48e6c6ed1ac459e69123a7"
             (root / "airk-build.json").write_text(json.dumps({"embedded_model_smoke":smoke}))
             self.assertEqual(SERVICE.semantic_pipeline(root),self.pipeline)
             for key, value in (("source","ambient"),("engine","historical-unapproved-engine"),("profile","foreign"),("pipeline_digest","invalid"),("repeat_equal",False)):

@@ -327,7 +327,7 @@ def local_model_workload(root, state, run):
     return {"model": manifest, "vocabulary_bytes": len(vocabulary), "cold": cold,
             "unchanged": warm, "edit": edited, "query": query,
             "source_digest": digest, "logical_state_bytes": SCALE.logical_bytes(state),
-            "quality": "unqualified; original two-token vectors only, no ONNX or pretrained model"}
+            "quality": "unqualified; original two-token vectors only"}
 
 
 def benchmark(binary, directory, files, edits, workers, reads, local_model=False):

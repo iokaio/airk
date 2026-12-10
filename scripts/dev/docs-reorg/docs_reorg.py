@@ -50,7 +50,7 @@ MAX_BYTES = 8 * 1024 * 1024
 
 LINK_SUFFIXES = {".md", ".html"}
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".gz",
-                   ".onnx", ".woff", ".woff2", ".ttf", ".icns", ".bmp", ".webp", ".lock", ".bin", ".exe", ".dll"}
+                   ".safetensors", ".woff", ".woff2", ".ttf", ".icns", ".bmp", ".webp", ".lock", ".bin", ".exe", ".dll"}
 SCHEME = re.compile(rb"^[A-Za-z][A-Za-z0-9+.-]*:")
 INLINE = re.compile(rb"\]\(\s*(<[^>\r\n]*>|[^)\s]+)")
 REFDEF = re.compile(rb"^[ ]{0,3}\[[^\]\r\n]+\]:[ \t]*(<[^>\r\n]*>|\S+)", re.MULTILINE)

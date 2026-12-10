@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Service-owned in-process retention migration. Tiny word vectors are not ONNX qualification.
+//! Service-owned in-process retention migration. The fixture uses tiny word vectors.
 use super::*;
 use airk_core::{
     graph_storage::GraphRecordReader,
@@ -500,7 +500,7 @@ async fn actual_helper_retention_migration_rebinds_evidence_without_new_embeddin
     write_retention_observations(
         "helper-retention.json",
         &observations,
-        "Native operation counters are cumulative; subtract only observed adjacent phases. Existing native resource counter semantics exclude overlapped intervals and may omit CPU counters; absent is unknown, not zero. Wall time covers existing Configure/Index/Vectors/idle work, excluding quota observation. Logical quota includes retained history, not physical disk or service peak RSS. This actual tiny wordvector provider is not ONNX/default-model qualification; no extra model runs were added.",
+        "Native operation counters are cumulative; subtract only observed adjacent phases. Existing native resource counter semantics exclude overlapped intervals and may omit CPU counters; absent is unknown, not zero. Wall time covers existing Configure/Index/Vectors/idle work, excluding quota observation. Logical quota includes retained history, not physical disk or service peak RSS. This measurement covers the tiny word-vector provider.",
     )?;
     Ok(())
 }

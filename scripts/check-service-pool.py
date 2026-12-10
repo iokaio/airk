@@ -182,8 +182,8 @@ def main():
             print("Canonical registration passed without project-local model provisioning.", flush=True)
 
             epoch = rpc("request_epoch")
-            # Explicit trusted setup is a durable service job. The helper installs
-            # one shared set directly from embedded bytes; no project owns weights.
+            # Explicit trusted setup is a durable service job. The service binds
+            # the embedded default without extracting a project-local checkpoint.
             for project in projects:
                 accepted = rpc({"enqueue": {"project": project["binding"], "caller": uuid.uuid4().hex,
                     "key": {"namespace": epoch["namespace"], "epoch": epoch["epoch"], "nonce": uuid.uuid4().hex},
@@ -258,17 +258,15 @@ def main():
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"Loaded model prevented old-incarnation retirement: {maintenance}")
                 time.sleep(0.2)
-            sets = [path for path in (runtime / "model-files-1.4" / "sets").iterdir()
-                    if len(path.name) == 64 and path.is_dir()]
             for project in projects:
                 data = Path(project["data_root"])
                 if (data / "models").exists() or any(data.glob("collections-1.4/**/objects/models/*")):
                     raise RuntimeError("Project retained an unexpected model-weight copy")
-            if len(sets) != 1 or not (sets[0] / "model.onnx").is_file() or not (sets[0] / "installed.json").is_file():
-                raise RuntimeError("Compatible projects did not share one immutable model-file set")
+            if any((runtime / "model-files-1.4").rglob("*.safetensors")):
+                raise RuntimeError("The embedded default extracted a second copy of its weights")
             if rpc("embedding_status").get("loads") != 1:
                 raise RuntimeError("Retirement unnecessarily discarded the compatible loaded model")
-            print("Replacement preserved direct clients and one MiniLM load; old incarnation retired while shared files stayed pinned.", flush=True)
+            print("Replacement preserved direct clients and one MiniLM load; old incarnation retired while the embedded model stayed loaded.", flush=True)
 
             before = bridges[0].published_status()["publication"]
             plan = rpc({"plan_create": {"caller": uuid.uuid4().hex,

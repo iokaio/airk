@@ -137,8 +137,8 @@ def verify_runtime(runtime, approved):
     require(manifest['files'].get(prefix + 'airksvc' + suffix) == pair['airk_sha256'], 'Main executable identity differs')
     require(manifest['files'].get(prefix + 'airk' + suffix) == pair['airkctl_sha256'], 'Matched airk executable identity differs')
     forbidden = {'airk-embed' + suffix, 'airk-launcher' + suffix, 'airk-service' + suffix, 'airk-index' + suffix,
-                 'airk-source' + suffix, 'onnxruntime.dll', 'libonnxruntime.so', 'libonnxruntime.dylib'}
-    require(not any(Path(name).name in forbidden for name in manifest['files']), 'Payload contains an obsolete runtime role')
+                 'airk-source' + suffix}
+    require(not any(Path(name).name in forbidden or Path(name).suffix in {'.dll', '.so', '.dylib'} for name in manifest['files']), 'Payload contains an obsolete runtime role')
     return {'cli': runtime / (prefix + 'airk' + suffix), 'cli_sha256': pair['airkctl_sha256'],
             'version': pair['version'], 'main_sha256': pair['airk_sha256']}
 

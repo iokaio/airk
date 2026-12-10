@@ -504,7 +504,7 @@ fn embedded_default_setup_is_shared_without_extraction_and_preserves_custom_inpu
     assert_eq!(configured.state, JobState::Succeeded);
     service.wait(enqueue(service.project.binding).id);
     assert_eq!(fs::read(custom.join("model.json"))?, original_definition);
-    // An edited ONNX definition must fail before replacing the working model.
+    // An edited model definition must fail before replacing the working model.
     let mut definition: Value = serde_json::from_slice(&original_definition)?;
     definition["max_tokens"] = 128.into();
     let edited_definition = serde_json::to_vec(&definition)?;

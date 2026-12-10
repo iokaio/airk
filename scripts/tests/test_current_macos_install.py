@@ -70,7 +70,7 @@ class CurrentMacInstallTests(unittest.TestCase):
 
     def test_literal_cached_tools_are_not_airk_images_even_below_airk_build_and_source_folders(self):
         text="""  100 501 /Users/tylerjensen/airk-builds/timing-1.6.4.PutU1P/python/cpython-3.13.18-macos-aarch64-none/bin/python3.13
-  101 501 /Users/tylerjensen/airk-builds/one-airk-static-ort-1814-1794087059/tools/cmake-3.31.6-macos-universal/CMake.app/Contents/bin/cmake
+  101 501 /Users/tylerjensen/airk-builds/legacy-native-inputs-1814-1794087059/tools/cmake-3.31.6-macos-universal/CMake.app/Contents/bin/cmake
   102 501 /Users/tylerjensen/airk-builds/timing-1.6.4.PutU1P/tools/node-v24.15.0-darwin-arm64/bin/node
   103 501 /Users/Some Human/airk-builds/source with spaces/third party/python3.13
   104 501 /Users/Some Human/code/airk/source with spaces/airk-source-tool

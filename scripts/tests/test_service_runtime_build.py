@@ -342,9 +342,7 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
                 self.assertEqual(arguments[1], "--version")
                 return f"{Path(arguments[0]).stem} 9.8.7\n"
 
-            # The CPU build reads the static ORT owner beside ORT_LIB_LOCATION.
             with (mock.patch.object(builder, "ROOT", root),
-                  mock.patch.dict(builder.os.environ, {"ORT_LIB_LOCATION": str(root / "aggregate")}),
                   mock.patch.object(builder, "load_script"),
                   mock.patch.object(builder, "verify_embedded_models"),
                   mock.patch.object(builder, "check_lightweight_dependencies"),

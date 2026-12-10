@@ -127,7 +127,6 @@ HISTORY = (
     ("scripts/arbiter/research/javascript_history_r1/sources/", "Archived JavaScript source"),
     ("scripts/arbiter/research/non_script_history_r3/sources/", "Archived non-script source"),
     ("scripts/arbiter/research/operational_history_r2/sources/", "Archived operational source"),
-    ("scripts/arbiter/research/ort_dependency_recovery_r1/sources/", "Archived ORT dependency source"),
     ("scripts/arbiter/research/proposals/", "Archived research proposals"),
     ("scripts/arbiter/research/source_rescue_r1/sources/", "Archived recovered source"),
 )

@@ -29,7 +29,7 @@ SCHEMA = "airk.private.topical-index/1"
 SKIP_FOLDERS = frozenset({".git", "node_modules", "bin", "obj", "target", "dist", "build", "out", ".vs", ".idea", "__pycache__",
                           ".venv", "venv", "wwwroot", "coverage", ".next", "vendor", "packages"})
 BINARY = frozenset("""png jpg jpeg gif ico bmp webp svgz pdf docx doc xlsx xls pptx ppt zip gz tar 7z rar exe dll pdb so dylib
-    bin obj class jar woff woff2 ttf otf eot mp3 mp4 mov avi wav db sqlite lock snap nupkg msi cab onnx safetensors""".split())
+    bin obj class jar woff woff2 ttf otf eot mp3 mp4 mov avi wav db sqlite lock snap nupkg msi cab safetensors""".split())
 MAX_FILE_BYTES = 1_500_000
 CONFIG = frozenset("json toml yaml yml ini cfg conf config props targets csproj fsproj vbproj wixproj sln xml env editorconfig".split())
 DOCUMENT = frozenset("md markdown txt rst adoc".split())
