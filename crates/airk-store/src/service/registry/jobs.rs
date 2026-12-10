@@ -1163,6 +1163,33 @@ impl ServiceRegistry {
             },
         )
     }
+    /// Retire earlier automatic and ordinary work while the fenced worker owns
+    /// a publication requiring an explicit replacement. The registration, pause,
+    /// watch policy and accepted Management rebuild are retained.
+    pub fn refuse_previous_vector_jobs(&mut self, lease: &ProjectLease) -> Result<usize> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        worker_epoch(&tx, &self.root, lease)?;
+        let outcome = serde_json::to_vec(&JobOutcome::Failed {
+            code: airk_core::readiness::VectorEngineReindexRequired::CODE.into(),
+        })?;
+        let changed = tx.execute(
+            "UPDATE service_jobs SET state='failed',outcome=?1 WHERE project=?2
+             AND state IN ('pending','running') AND kind IN
+             ('model_setup','index','vectors','reconcile','recover','repair','verify','maintain')",
+            params![outcome, lease.binding.to_string()],
+        )?;
+        super::background::audit::automatic::settle_terminal(&tx, lease.binding)?;
+        super::maintenance::settle_project_jobs(
+            &tx,
+            lease.binding,
+            super::maintenance::clock_ms()?,
+        )?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
     pub fn recover_jobs_with_rebuild_receipt(
         &mut self,
         lease: &ProjectLease,
@@ -2530,6 +2557,45 @@ mod tests {
                 .state,
             JobState::Pending
         );
+        Ok(())
+    }
+
+    #[test]
+    fn refused_predecessor_jobs_preserve_pause_and_explicit_rebuild() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let caller = Incarnation::from_bytes([7; 16]);
+        let mut registry = ServiceRegistry::open(root.path(), caller)?;
+        let project =
+            ProjectRegistration::new("/source".into(), "/state".into(), "fixture".into())?;
+        registry.register(&project)?;
+        let (namespace, epoch) = registry.request_epoch()?;
+        let mut key = RequestKey {
+            namespace,
+            epoch,
+            nonce: caller,
+        };
+        let old = registry.enqueue(project.binding, caller, &key, JobKind::ModelSetup)?;
+        let mut lease = ProjectLease::acquire(root.path(), project.binding)?;
+        registry.admit_worker(&mut lease)?;
+        assert_eq!(registry.claim_job(&lease)?.unwrap().id, old.id);
+        drop(lease);
+        key.nonce = Incarnation::from_bytes([8; 16]);
+        let explicit = registry.enqueue(project.binding, caller, &key, JobKind::Rebuild)?;
+        registry.pause(project.binding, true)?;
+        let mut lease = ProjectLease::acquire(root.path(), project.binding)?;
+        registry.admit_worker(&mut lease)?;
+        assert_eq!(registry.refuse_previous_vector_jobs(&lease)?, 1);
+        registry.recover_jobs(&lease)?;
+        assert_eq!(
+            registry.job(old.id)?.outcome,
+            Some(JobOutcome::Failed {
+                code: "vector_engine_reindex_required".into()
+            })
+        );
+        assert_eq!(registry.refuse_previous_vector_jobs(&lease)?, 0);
+        assert!(registry.claim_job(&lease)?.is_none());
+        registry.pause(project.binding, false)?;
+        assert_eq!(registry.claim_job(&lease)?.unwrap().id, explicit.id);
         Ok(())
     }
 

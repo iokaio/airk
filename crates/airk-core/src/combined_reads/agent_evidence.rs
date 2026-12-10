@@ -66,6 +66,12 @@ pub fn sanitize_agent_member_error(
     native: &serde_json::Value,
     scope: &[ScopeAtom],
 ) -> serde_json::Value {
+    if native["code"] == crate::readiness::VectorEngineReindexRequired::CODE
+        && let Ok(refusal) = crate::readiness::VectorEngineReindexRequired::deserialize(native)
+        && refusal.validate().is_ok()
+    {
+        return refusal.receipt();
+    }
     let mut public = agent_member_error(native["code"].as_str().unwrap_or_default());
     if let Some(detail) = native
         .get("detail")

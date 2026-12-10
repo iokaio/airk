@@ -12,6 +12,12 @@ fn refusal(code: AgentToolErrorCode) -> Value {
 }
 
 fn call_refusal(error: &anyhow::Error, context: &ReadAttemptContext) -> Value {
+    if Instant::now() < context.deadline()
+        && let Some(refusal) =
+            error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
+    {
+        return native_envelope(refusal.receipt());
+    }
     refusal(if Instant::now() >= context.deadline() {
         SourceUnverified
     } else if error.is::<ScopeReadRefused>() {
@@ -71,6 +77,20 @@ impl<S: Session> Backend<S> {
                         Some("scoped_read_unavailable" | "scope_refused")
                     ) {
                         continue;
+                    }
+                    if body["error"]["code"]
+                        == airk_core::readiness::VectorEngineReindexRequired::CODE
+                    {
+                        let refusal: airk_core::readiness::VectorEngineReindexRequired =
+                            serde_json::from_value(body["error"].clone())?;
+                        refusal.validate()?;
+                        return self
+                            .finalize(
+                                &before.delivery,
+                                native_envelope(refusal.receipt()),
+                                context.deadline(),
+                            )
+                            .await;
                     }
                     return Ok(refusal(IndexUnavailable));
                 }

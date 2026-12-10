@@ -208,6 +208,13 @@ fn verify_turn_bytes(blocked_large: bool, working_memory_bytes: u64) -> u64 {
     }
 }
 
+fn previous_vector_publication(kernel: &Kernel) -> Result<bool> {
+    let selected = kernel.refresh_service_snapshot()?;
+    Ok(selected
+        .require_current_vector_engine()
+        .is_err_and(|error| error.is::<airk_core::readiness::VectorEngineReindexRequired>()))
+}
+
 fn observe_native_integrity(
     kernel: &Kernel,
     registry: &mut ServiceRegistry,
@@ -216,6 +223,9 @@ fn observe_native_integrity(
     identity: WorkerIdentity,
     max_verify_bytes: Option<u64>,
 ) -> Result<bool> {
+    if previous_vector_publication(kernel)? {
+        return Ok(false);
+    }
     kernel.require_service_current_format()?;
     match max_verify_bytes {
         Some(max_bytes) => {
@@ -226,6 +236,9 @@ fn observe_native_integrity(
     kernel.try_arm_native_owner(registry, lease, bound, identity)
 }
 fn record_watch_roots(kernel: &Kernel, registry: &mut ServiceRegistry, lease: &ProjectLease) {
+    if previous_vector_publication(kernel).unwrap_or(false) {
+        return;
+    }
     let roots = kernel
         .refresh_service_snapshot()
         .and_then(|selected| selected.configured_roots());
@@ -847,7 +860,7 @@ fn reconcile_semantic_setup(
     lease: &airk_store::service::ProjectLease,
     engine: airk_core::identity::Sha256Digest,
 ) -> Result<()> {
-    if registry.semantic_setup_canceled(lease)? {
+    if previous_vector_publication(kernel)? || registry.semantic_setup_canceled(lease)? {
         return Ok(());
     }
     let project = lease.identity().0;
@@ -1005,9 +1018,15 @@ pub(crate) async fn serve(
             .install(Path::new(&registration.data_root), identity)?,
     }
     airk_kernel::service_execution::checkpoint()?;
+    let previous_vectors = previous_vector_publication(&kernel)?;
+    if previous_vectors {
+        registry.refuse_previous_vector_jobs(&lease)?;
+    }
     let receipt = kernel.service_rebuild_receipt()?;
     registry.recover_jobs_with_rebuild_receipt(&lease, receipt.as_ref())?;
-    source_configuration::recover(&kernel, &mut registry, &lease, init.engine)?;
+    if !previous_vectors {
+        source_configuration::recover(&kernel, &mut registry, &lease, init.engine)?;
+    }
     // A crash after the accepted Configure result settles but before catalog
     // bookkeeping must not require replaying a policy change or clearing its deny.
     if scopes_required
@@ -1042,7 +1061,8 @@ pub(crate) async fn serve(
     airk_kernel::service_execution::checkpoint()?;
     // Recovery is durable desired work, admitted by the service rather than an
     // unaccounted startup replay. Failed recovery leaves the owner reachable.
-    if kernel.service_recovery_required().unwrap_or(false)
+    if !previous_vectors
+        && kernel.service_recovery_required().unwrap_or(false)
         && !registry.source_failure_blocked(init.project)?
     {
         registry.enqueue_internal(
@@ -1054,10 +1074,11 @@ pub(crate) async fn serve(
     }
     let pending_retirements = kernel.pending_service_retirements()?;
     let previous_maintenance = registry.maintenance_observation(init.project)?;
-    if pending_retirements > 0
-        || previous_maintenance
-            .as_ref()
-            .is_none_or(|value| !value.objects_checked)
+    if !previous_vectors
+        && (pending_retirements > 0
+            || previous_maintenance
+                .as_ref()
+                .is_none_or(|value| !value.objects_checked))
     {
         registry.record_maintenance(
             &lease,
@@ -1193,6 +1214,19 @@ pub(crate) async fn serve(
                     airk_kernel::service_execution::run(allowance.clone(), || {
                         job_storage.check()?;
                         airk_kernel::service_execution::checkpoint()?;
+                        if !matches!(
+                            job.kind,
+                            JobKind::Rebuild
+                                | JobKind::Inspect
+                                | JobKind::PlanInspect
+                                | JobKind::Configure
+                        ) && previous_vector_publication(&kernel)?
+                        {
+                            return Ok(JobOutcome::Failed {
+                                code: airk_core::readiness::VectorEngineReindexRequired::CODE
+                                    .into(),
+                            });
+                        }
                         let warned = std::rc::Rc::new(std::cell::Cell::new(false));
                         if job.kind == JobKind::Configure {
                             let mut work = registry

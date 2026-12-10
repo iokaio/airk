@@ -1477,6 +1477,53 @@ async fn release_at<T>(
     }
 }
 
+#[tokio::test]
+async fn previous_vector_engine_receipt_survives_mcp_and_combined_member_delivery() -> Result<()> {
+    use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
+    use airk_core::readiness::VectorEngineReindexRequired;
+    use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
+    let request = open_find_request(2, 8)?;
+    let allocations = request.budgets.allocate(&request.selection)?;
+    let token = "airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476".parse()?;
+    let refusal = VectorEngineReindexRequired::new("local".into(), token, None);
+    let expected = refusal.receipt();
+    let wire = serde_json::to_value(airk_mcp::response::error_result(&refusal.into()))?;
+    assert_eq!(wire["isError"], true);
+    assert_eq!(wire["structuredContent"], expected);
+    assert_eq!(serde_json::from_str::<Value>(wire["content"][0]["text"].as_str().unwrap())?, expected);
+    assert_eq!(canonical_body(&wire), expected);
+    let read = agent::receive_member(
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        true,
+        async { Ok(wire) },
+    )
+    .await?;
+    assert_eq!(read.result, expected);
+    let input = AgentMemberInput {
+        index_id: allocations[0].index_id,
+        read,
+        elapsed_ms: None,
+    };
+    let reply = serde_json::to_value(compose_agent(
+        &request,
+        AgentCodeOperation::FindCode,
+        vec![input],
+    )?)?;
+    assert_eq!(
+        reply["members"][0]["index_id"],
+        json!(allocations[0].index_id)
+    );
+    assert_eq!(reply["members"][0]["outcome"], "failed");
+    assert_eq!(reply["members"][0]["result"], expected);
+    assert_eq!(
+        reply["members"][1]["index_id"],
+        json!(allocations[1].index_id)
+    );
+    assert_eq!(reply["members"][1]["outcome"], "unqueried");
+    assert_eq!(reply["partial"], true);
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn two_open_find_members_preserve_rank_or_disclose_both_deadlines() -> Result<()> {
     use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
