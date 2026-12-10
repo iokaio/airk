@@ -16,6 +16,28 @@ use std::{
     path::Path,
 };
 
+/// Materialize a catalog-authenticated safetensors envelope once on the CPU.
+/// Learned tensors widen one at a time. MiniLM position IDs retain integer precision.
+#[cfg(feature = "local-inference")]
+pub fn materialize_fp32(
+    verified_weights: &[u8],
+) -> Result<std::collections::HashMap<String, candle_core::Tensor>> {
+    use candle_core::{DType, Device, safetensors::SliceSafetensors};
+    let input = SliceSafetensors::new(verified_weights)?;
+    let mut weights = std::collections::HashMap::new();
+    for (name, _) in input.tensors() {
+        let tensor = input.load(&name, &Device::Cpu)?;
+        let value = match tensor.dtype() {
+            DType::F16 => tensor.to_dtype(DType::F32)?,
+            DType::I64 if name == "embeddings.position_ids" && tensor.dims() == [1, 512] => tensor,
+            _ => anyhow::bail!("unexpected tensor type or dimensions for {name}"),
+        };
+        weights.insert(name, value);
+    }
+    ensure!(!weights.is_empty(), "empty checkpoint");
+    Ok(weights)
+}
+
 pub(crate) struct DirectoryAssets<'a>(pub &'a Path);
 impl ModelAssetSource for DirectoryAssets<'_> {
     fn read_asset(&self, name: ModelAssetName, maximum: u64) -> Result<Vec<u8>> {
