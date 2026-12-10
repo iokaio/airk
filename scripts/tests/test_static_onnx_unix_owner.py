@@ -15,16 +15,18 @@ SPEC.loader.exec_module(MODULE)
 
 class UnixOwnerTests(unittest.TestCase):
     def test_exact_zombie_batch_is_one_bounded_read_and_rejects_crossed_or_missing_rows(self):
-        valid = b"42 40 501 Z\n43 40 501 ZN\n"
+        valid = b"42 40 501 Z<s\n43 40 501 ZN\n"
         with patch.object(MODULE.os, "getuid", return_value=501, create=True), patch.object(MODULE.time, "monotonic", return_value=10):
             for output, accepted in ((valid, True), (b"42 41 501 Z\n43 40 501 Z\n", False),
                                      (b"42 40 502 Z\n43 40 501 Z\n", False), (b"42 40 501 S\n43 40 501 Z\n", False),
+                                     (b"42 40 501 Z?\n43 40 501 Z\n", False),
                                      (b"42 40 501 Z\n", False), (b"42 40 501 Z\n42 40 501 Z\n", False)):
                 result = types.SimpleNamespace(returncode=0, stdout=output, stderr=b"")
                 with patch.object(MODULE.subprocess, "run", return_value=result) as invoke:
                     if accepted:
                         self.assertEqual(len(MODULE.darwin_zombie_members([42, 43], 40, 11)), 2)
-                        self.assertEqual(invoke.call_args.args[0][2], "42,43")
+                        self.assertEqual(invoke.call_args.args[0], ["/bin/ps", "-ww", "-p", "42,43",
+                                                                   "-o", "pid=", "-o", "pgid=", "-o", "uid=", "-o", "stat="])
                         self.assertEqual(invoke.call_args.kwargs["timeout"], 1)
                     else:
                         with self.assertRaises(ValueError):

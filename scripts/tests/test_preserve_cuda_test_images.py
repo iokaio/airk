@@ -225,7 +225,7 @@ class RuntimePolicyBatchControls(unittest.TestCase):
         self.assertEqual(called.call_count,1)
 
     def test_census_reobserves_every_identity_after_metadata(self):
-        root=Path('C:/literal'); paths=[root/'a.dll',root/'b.dll']; events=[]
+        root=m.ROOT/'inert-runtime-census'; paths=[root/'a.dll',root/'b.dll']; events=[]
         def observed(path):
             events.append(('identity',path.name))
             return custody(path.name)['identity']
@@ -240,7 +240,7 @@ class RuntimePolicyBatchControls(unittest.TestCase):
         self.assertEqual(events,[('identity','a.dll'),('identity','b.dll'),('batch',None),('identity','a.dll'),('identity','b.dll')])
 
     def test_census_postbatch_stat_drift_refuses(self):
-        root=Path('C:/literal'); path=root/'a.dll'; old=custody()['identity']
+        root=m.ROOT/'inert-runtime-census'; path=root/'a.dll'; old=custody()['identity']
         for key in ['file_id','mtime_ns','bytes','links','volume']:
             changed={**old,key:999}
             with patch.object(m.Path,'resolve',return_value=root), patch.object(m.Path,'is_dir',return_value=True), patch.object(m.Path,'iterdir',side_effect=lambda:iter([path])), patch.object(m,'pin',return_value=custody()['pin']), patch.object(m,'identity',side_effect=[old,changed]), patch.object(m,'regular'), patch.object(m,'runtime_policies',return_value=[custody()['policy']]):
@@ -378,6 +378,7 @@ class OriginalProvenanceDeadline(unittest.TestCase):
 
 class FreshPreservation(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(m, 'USER_ROOT', m.ROOT / 'inert-preservation-base'))
         self.root = m.USER_ROOT / 'inert-fresh'
         self.runtime = m.USER_ROOT / 'inert-runtime'
         self.env_path = self.root / 'environment.json'

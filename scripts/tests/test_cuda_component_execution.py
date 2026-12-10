@@ -2,6 +2,8 @@
 """Literal refusal controls; no process launch, fixtures, cache or GPU work."""
 import ctypes
 import importlib.util
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -24,9 +26,17 @@ class HostCustody(unittest.TestCase):
             self.assertFalse(m.finite(value))
 
     def test_token_owner_actual_read_only(self):
-        if __import__('os').name != 'nt':
+        if os.name != 'nt':
             self.skipTest('Windows token observation')
-        self.assertEqual(m.token_owner(ctypes.c_void_p(-1)), m.SID)
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        observed = subprocess.check_output(
+            [str(powershell), '-NoProfile', '-NonInteractive', '-Command',
+             '[Security.Principal.WindowsIdentity]::GetCurrent().Owner.Value'],
+            text=True, timeout=15,
+        ).strip()
+        if observed != m.SID:
+            self.skipTest('real token custody case needs the recorded campaign account and default owner')
+        self.assertEqual(m.token_owner(ctypes.c_void_p(-1)), observed)
 
 
 class JobReadback(unittest.TestCase):

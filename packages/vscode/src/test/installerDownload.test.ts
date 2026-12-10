@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {SystemInstaller,assessMacInstaller,type InstallerSystemPorts} from '../airkctl/bootstrap/system';
 import {SIGNING_IDENTITY} from '../airkctl/signingIdentity';
@@ -13,7 +14,7 @@ const repository=path.resolve(__dirname,'../../../..');
 const sha=(raw:Buffer)=>createHash('sha256').update(raw).digest('hex');
 const json=(value:unknown)=>Buffer.from(JSON.stringify(value));
 async function fixture(){
-    const directory=await fs.mkdtemp(path.join(repository,'artifacts/bootstrap-adapter-'));
+    const directory=await fs.mkdtemp(path.join(await fs.realpath(tmpdir()),'airk-bootstrap-adapter-'));
     const cases=JSON.parse(await fs.readFile(path.join(repository,'fixtures/split/receipts/publication_2.json'),'utf8'));
     const publication=structuredClone(cases.cases.find((row:any)=>row.kind==='release'&&row.accepted&&row.input.channel==='stable').input);
     const target='x86_64-pc-windows-msvc',name='airk-1.8.35-x86_64-pc-windows-msvc-installer.exe';

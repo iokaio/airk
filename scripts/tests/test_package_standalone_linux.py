@@ -131,6 +131,16 @@ SPLIT_FIXED = {"bin/airk", "service/airksvc", "notices/LICENSE", "notices/NOTICE
 def split_layout(payload):
     return SPLIT_FIXED | {name for name in payload if name.startswith("notices/")}
 SH = shutil.which("sh")
+
+
+def gnu_sha256sum():
+    for name in ("sha256sum", "gsha256sum"):
+        tool = shutil.which(name)
+        if tool:
+            version = subprocess.run([tool, "--version"], capture_output=True, timeout=5)
+            if version.returncode == 0 and version.stdout.startswith(b"sha256sum (GNU coreutils)"):
+                return tool
+    return None
 # Field order of airk_core::install_record::SetupOperation (canonical bytes are declaration order).
 OPERATION_FIELDS = ["schema", "operation_id", "kind", "created_unix_ms", "expires_unix_ms", "requested_by",
                     "acknowledgements", "locations", "payload_inventory_sha256", "options"]
@@ -389,7 +399,17 @@ class LinuxServiceInstaller(unittest.TestCase):
         log.unlink(missing_ok=True)
         home = self.base / "home"
         (home / ".local/bin").mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, "PATH": str(Path(SH).parent) + os.pathsep + os.environ.get("PATH", ""),
+        checksum = gnu_sha256sum()
+        if checksum is None:
+            self.skipTest('Linux installer execution requires GNU sha256sum with --strict and --status')
+        tool_path = Path(checksum).parent
+        if Path(checksum).name == 'gsha256sum':
+            tool_path = self.base / 'linux-tools'
+            tool_path.mkdir(exist_ok=True)
+            alias = tool_path / 'sha256sum'
+            if not alias.is_symlink():
+                alias.symlink_to(checksum)
+        env = {**os.environ, "PATH": os.pathsep.join((str(tool_path), str(Path(SH).parent), os.environ.get("PATH", ""))),
                "HOME": str(home), "AIRK_FAKE_LOG": str(log), "AIRK_FAKE_REMOVED": "false",
                "AIRK_FAKE_PROBLEM": "", **environment}
         result = subprocess.run([SH, str(stage / "install.sh"), *arguments], capture_output=True, text=True,

@@ -37,6 +37,7 @@ class StaticToolTests(unittest.TestCase):
         return archive, {"archive_root": "tool", "program": "CMake.app/Contents/bin/cmake",
                          "bytes": archive.stat().st_size, "sha256": CORE.digest(archive)}
 
+    @unittest.skipIf(os.name == 'nt', 'Darwin vendor frameworks require POSIX directory symlink semantics')
     def test_vendor_framework_links_complete_additively_without_changing_regular_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

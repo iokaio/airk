@@ -12063,3 +12063,102 @@ skips, using `test_downloads_site.py`, `test_help_site.py` and
 `test_published_help.py`. Local receipts are under
 `temp/release-190/pr84-main-merge/`. The signed merge stays local for the
 coordinator to integrate into PR #84.
+
+### 9 December 2026 — Restore PR #84 Contracts and VS Code CI
+
+`fix/ci-190` starts at PR #84 merge `e95d6a1653344b09d77efd838e6160cd6fcafb36`.
+Run `48450699337` logged Python failures/errors of 24/15 on Ubuntu
+(`148826335073`), 37/17 on Windows (`148826335025`), and 43/36 on both the
+Apple silicon (`148826334991`) and Intel (`148826335092`) macOS runners.
+The Ubuntu extension job (`148826334927`) had 11 failures. The native
+build jobs were skipped after Contracts failed.
+
+- The six installer-download tests expected an ignored `artifacts/` directory.
+  Clean Windows and Ubuntu checkouts reproduced the missing-directory failures.
+  The tests now own a temporary directory. The five other Ubuntu extension
+  failures used signed-session fixtures with Windows paths on POSIX. The
+  path, receipt and digest now describe the same fictional host installation.
+  The 1.9 version pin was compatible with the expected installer metadata.
+- Checkpoint command receipts preserve the original Windows path syntax and
+  the real token case checks the recorded campaign account. Their host or
+  account prerequisites now give explicit skips. The actual token case
+  still compares the production observer against an independent owner probe.
+  The remaining CUDA cases run with native absolute paths for the handoff,
+  rebuild manifest and preservation fixture and with a stat mock scoped to
+  the input being exercised. Python 3.11 lacks `Path.is_junction()`. The
+  Windows D guard uses `lstat()` and refuses symlinks and Windows reparse
+  points, with a new regression covering files, links and missing paths.
+- Contracts now sets `TMPDIR`, `TMP` and `TEMP` to the canonical runner temp
+  directory before starting Python discovery. The original Mac `/var` and
+  Windows short-name aliases disagreed with resolved keys in macOS installer
+  approval/signature/notary fixtures, runtime upgrade and Git configuration,
+  runtime source seals, Windows signing, runtime staging, client discovery,
+  standalone Windows packaging and Workbench window scope. The same aliases
+  failed private fixture admission before the retrieval receipt's intended
+  failure and tripped the static runtime link-closure, notices and environment
+  custody guards. All pathname, signature, file-set and receipt assertions
+  stay in force.
+- Shell wrapper tests use Bash for macOS and the Linux wrapper's `sh`.
+  Linux installer execution tests select GNU `sha256sum` (including the
+  `gsha256sum` name) or skip with the missing prerequisite. The vendor CMake
+  framework test requires POSIX symlink semantics and skips on Windows.
+- The hosted macOS process tests reported only a false settlement assertion.
+  The baseline passed the same exit and cleanup probes on Mac Neo, so the
+  precise hosted failure remains unconfirmed. The Darwin observer now accepts
+  the documented `ps` status modifiers with explicit output columns, while
+  retaining its zombie, PID, group, owner and completeness checks. Its
+  regression exercises the status grammar and the integration tests print
+  the specific cleanup refusal on failure.
+
+No tests or scripts were removed. Decision 86 keeps the internal MiniLM
+`gpu-cuda` build feature. The documented `provision-cuda-static.py` and
+`cuda-runtime-environment.py` CLI and handoff owners still call the checkpoint,
+fresh Windows D and incremental verification owners. The archived-input
+`build/rebuild.py` CLI validates the historical manifest structure without
+executing it, and the documented `preserve-cuda-test-images.py` CLI
+authenticates the retained Cargo test-image roster. The repository and
+release workflows contain no opt-in to CUDA. The release still stages the
+CPU runtime.
+
+Validation used clean copies of the PR source without ignored inputs. The
+Windows account and default owner were `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The provisioned Ubuntu 24.04
+WSL distribution used its registered default human account `tyler`, UID/GID
+1000. Mac Neo SSH and the logged-in human agreed on UID 501 (`tylerjensen`)
+before each batch. The installed AIRK, indexed repositories and user editor
+stayed outside the runs.
+
+- `python -B -m unittest discover -s scripts/tests -v` passed on clean Windows
+  Python 3.13 (1,836 selected, 1,807 passed, 29 skipped, 356.517 s) and
+  Ubuntu WSL Python 3.12.3 (1,836 selected, 1,786 passed, 50 skipped,
+  122.175 s). After the final custody changes, targeted reruns selected 65
+  tests on each host and covered every changed test module from that pass
+  plus the new junction regression. Windows passed 65 in 15.287 s and Ubuntu
+  passed 61 with four platform skips in 2.275 s.
+- Full Python discovery on the final source with Python 3.11.9 on Mac Neo
+  passed on both arm64 (62.961 s) and x86_64 under Rosetta (99.062 s).
+  Each selected 1,837 tests, passed 1,770 and skipped 67. Both runs used
+  macOS 26.5.1. Hosted macOS 15 and physical Intel still need a CI rerun.
+- `npm test --prefix packages/vscode` with pinned Node 24.15.0 selected
+  1,166 tests on each host. Windows passed 1,164 with two skips. Ubuntu WSL
+  passed 1,145 with 21 skips. There were no failures in either final run.
+- `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 5,266 public
+  files and 362 Help mappings with four existing pending entries. Digest-verified
+  actionlint 1.7.12 passed all nine workflow files. `git diff --check`
+  and self-review passed.
+
+The scoped clones, temporary dependency installs and package caches were
+owner-audited and removed after their writers settled. The WSL VHD was on
+C: and the default swap file was absent at admission. The volume started
+with 498,688,057,344 free bytes, a 4 GiB WSL budget, 48 GiB concurrent
+allowance and 50 GiB operating floor. Windows clone cleanup reclaimed
+359,526,664 logical bytes, with 487,086,288,896 actual C: free bytes after
+the Windows cleanup. WSL reclaimed 846,832,557 logical bytes. The Mac batch
+used 1,195,100 KiB of scratch, about 143 MiB beyond the initial 1 GiB
+estimate. It finished above the 20 GiB floor with 113,994,852 KiB free.
+Receipts under `temp/ci-190/` include the baseline and final test logs,
+Intel hosted job log and the three ownership/cleanup records.
+
+The coordinator can integrate this local commit and rerun Contracts on the
+four hosted targets. The native build and installed checks still depend on
+that hosted run.

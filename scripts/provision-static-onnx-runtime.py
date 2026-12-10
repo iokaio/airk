@@ -481,7 +481,8 @@ def darwin_zombie_members(pids, group, deadline):
     remaining = deadline - time.monotonic()
     if not 0 < remaining <= 2 or len(pids) > 1024 or len(set(pids)) != len(pids):
         raise ValueError("Darwin owned zombie observation budget exceeded")
-    result = subprocess.run(["/bin/ps", "-p", ",".join(str(pid) for pid in pids), "-o", "pid=,pgid=,uid=,stat="],
+    result = subprocess.run(["/bin/ps", "-ww", "-p", ",".join(str(pid) for pid in pids),
+                             "-o", "pid=", "-o", "pgid=", "-o", "uid=", "-o", "stat="],
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=remaining,
                             env={**os.environ, "LC_ALL": "C"})
     if result.returncode != 0 or len(result.stdout) > 64 * 1024 or len(result.stderr) > 4096:
@@ -491,7 +492,9 @@ def darwin_zombie_members(pids, group, deadline):
     for line in result.stdout.decode("ascii", errors="strict").splitlines():
         values = line.split()
         if (len(values) != 4 or not values[0].isdigit() or int(values[0]) not in pids or values[0] in seen
-                or values[1:3] != [str(group), str(os.getuid())] or not values[3].startswith("Z") or not values[3].isalpha()):
+                or values[1:3] != [str(group), str(os.getuid())]
+                # Darwin ps(1) places scheduling and terminal flags after the state.
+                or not re.fullmatch(r"Z[+<>AELNSsVWX]*", values[3])):
             raise ValueError("Darwin owned zombie identity/status changed")
         seen.add(values[0])
         rows.append({"pid": int(values[0]), "pgid": group, "uid": os.getuid(), "status": 5, "observation": "os_ps_exact_zombie"})

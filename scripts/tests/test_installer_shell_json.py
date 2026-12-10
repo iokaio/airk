@@ -10,7 +10,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 GIT_BASH = Path('C:/Program Files/Git/bin/bash.exe')
-SHELL = str(GIT_BASH) if os.name == 'nt' and GIT_BASH.is_file() else shutil.which('sh')
+BASH = str(GIT_BASH) if os.name == 'nt' and GIT_BASH.is_file() else shutil.which('bash')
+SH = BASH if os.name == 'nt' else shutil.which('sh')
 FIELDS = ['schema', 'operation_id', 'kind', 'created_unix_ms', 'expires_unix_ms', 'requested_by', 'acknowledgements', 'locations', 'payload_inventory_sha256', 'options']
 
 
@@ -19,7 +20,13 @@ def function(text, name):
     return text[start:text.index('\n}', start) + 2]
 
 
-@unittest.skipUnless(SHELL, 'POSIX shell is unavailable')
+def installer_shell(case, wrapper):
+    shell = BASH if wrapper.startswith('installers/macos/') else SH
+    if shell is None:
+        case.skipTest(f'the declared installer interpreter for {wrapper} is unavailable')
+    return shell
+
+
 class ShellCanonicalOperation(unittest.TestCase):
     def test_both_real_serializers_preserve_unicode_quotes_and_backslashes(self):
         for name, requested_by in [('installers/linux/install.sh.in', 'install-sh'), ('installers/macos/Install AIRK.command.in', 'dmg')]:
@@ -38,7 +45,7 @@ class ShellCanonicalOperation(unittest.TestCase):
                 assignments = '\n'.join('j_' + role + '=$(json_path "$(cat "' + (root / role).as_posix() + '")")' for role in locations)
                 script = 'set -eu\numask 077\nexport LC_ALL=C\n' + encoder + '\n' + assignments + '\n' + serializer + '\nsequence=0\nwork="$CASE_WORK"\ninventory_sha256=' + ('5' * 64) + '\nwrite_operation install false false false\n'
                 (root / 'case.sh').write_text(script, encoding='utf-8', newline='')
-                result = subprocess.run([SHELL, (root / 'case.sh').as_posix()], cwd=root, env={**os.environ, 'CASE_WORK': (root / 'work').as_posix()}, capture_output=True, timeout=30)
+                result = subprocess.run([installer_shell(self, name), (root / 'case.sh').as_posix()], cwd=root, env={**os.environ, 'CASE_WORK': (root / 'work').as_posix()}, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
                 raw = (root / 'work/operation-1/operation.json').read_bytes()
                 operation = json.loads(raw)
@@ -50,7 +57,6 @@ class ShellCanonicalOperation(unittest.TestCase):
                 self.assertEqual((root / 'work/operation-1/operation-request.json').read_bytes(), raw)
 
 
-@unittest.skipUnless(SHELL, 'POSIX shell is unavailable')
 class ShellOriginalRecovery(unittest.TestCase):
     def test_native_location_scalar_preserves_trailing_lf_empty_and_failure(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
@@ -62,7 +68,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                         helper = function((ROOT / wrapper).read_text(encoding='utf-8'), 'recovery_location')
                         script = 'set -eu\nrecovery_field() { cat "$CASE_ROOT/scalar"; return '+str(code)+'; }\n'+helper+'\nprogram=unassigned\nif recovery_location program; then printf success > "$CASE_ROOT/result"; else printf "%s" "$?" > "$CASE_ROOT/result"; fi\nprintf "%s" "$program" > "$CASE_ROOT/observed"\n'
                         (root / 'case.sh').write_text(script, encoding='utf-8', newline='')
-                        result = subprocess.run([SHELL, (root / 'case.sh').as_posix()], env={**os.environ, 'CASE_ROOT':root.as_posix()}, capture_output=True, timeout=30)
+                        result = subprocess.run([installer_shell(self, wrapper), (root / 'case.sh').as_posix()], env={**os.environ, 'CASE_ROOT':root.as_posix()}, capture_output=True, timeout=30)
                         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
                         self.assertEqual((root / 'result').read_bytes(), b'success' if code == 0 else b'73')
                         self.assertEqual((root / 'observed').read_bytes(), value.encode('utf-8') if code == 0 else b'unassigned')
@@ -78,7 +84,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     original='/private/original request é/operation-request.json'
                     script='set -eu\nwork="$CASE_ROOT"\nimage="$CASE_ROOT/native.sh"\nunattended='+('true' if silent else 'false')+'\npackage_dir="/verified original"\ninstaller_dir="/verified original"\nfail() { exit 81; }\n'+function(text,'lease_wrapper')+'\nlease_wrapper "'+original+'"\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
-                    result=subprocess.run([SHELL,(root / 'case.sh').as_posix()],env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
+                    result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     self.assertEqual(result.returncode,0,result.stderr.decode('utf-8','replace'))
                     expected=['__airk_role','setup','--operation',original,'--wrapper-lease-script','/verified original/'+('Install AIRK.command' if 'macos' in wrapper else 'install.sh')]
                     if silent: expected.append('--wrapper-silent')
@@ -91,7 +97,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                 request=root / 'operation-request.json'
                 request.write_bytes(b'opaque original request')
                 for arguments in [['--no-start'], ['--program-dir', '/foreign'], ['--acknowledge-reset']]:
-                    result=subprocess.run([SHELL, (ROOT / wrapper).as_posix(), '--resume', request.as_posix(), *arguments], capture_output=True, timeout=30)
+                    result=subprocess.run([installer_shell(self, wrapper), (ROOT / wrapper).as_posix(), '--resume', request.as_posix(), *arguments], capture_output=True, timeout=30)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(b'overrides are forbidden', result.stderr)
                     self.assertEqual(request.read_bytes(), b'opaque original request')
@@ -132,7 +138,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     end=text.index('\nsupport=',start) if 'macos' in wrapper else text.index('\nd_program=',start)
                     script='set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
-                    result=subprocess.run([SHELL,(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
+                    result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     success = b'Original native removal completed; retained diagnostics are preserved.'
                     if image_removed:
                         self.assertEqual(result.returncode, 1)
@@ -172,7 +178,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     script = 'set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\nunattended=true\ninventory_sha256=' + '5' * 64 + '\n' + projection + '\nrun_setup() { printf "%s" "$operation" > "$CASE_ROOT/prepared"; }\nsetup_failure() { :; }\n' + prepare
                     script += '\nfor role in program data state cache logs; do eval "value=\\$$role"; printf "%s" "$value" > "$CASE_ROOT/observed-$role"; done\n'
                     (root / 'case.sh').write_text(script, encoding='utf-8', newline='')
-                    result = subprocess.run([SHELL, (root / 'case.sh').as_posix()], cwd=root, env={**os.environ, 'CASE_ROOT': root.as_posix()}, capture_output=True, timeout=30)
+                    result = subprocess.run([installer_shell(self, wrapper), (root / 'case.sh').as_posix()], cwd=root, env={**os.environ, 'CASE_ROOT': root.as_posix()}, capture_output=True, timeout=30)
                     self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
                     self.assertEqual((root / 'operation-request.json').read_bytes(), original)
                     self.assertEqual((root / 'prepared').exists(), not completed)

@@ -374,7 +374,7 @@ class OwnedObserverPolicyTests(unittest.TestCase):
                 root, root / "evaluation.log", 19200)
             self.assertEqual(result["exit_code"], 7)
             self.assertFalse(result["timed_out"])
-            self.assertTrue(result["owned_descendants_settled"])
+            self.assertTrue(result["owned_descendants_settled"], result.get("cleanup_errors", result.get("cleanup_refusal")))
             self.assertIn("private evaluation observer", (root / "evaluation.log").read_text())
             if os.name == "nt":
                 self.assertFalse(result["parent_assigned_to_job"])
@@ -387,7 +387,7 @@ class OwnedStaticBuildProcessTests(unittest.TestCase):
             root = Path(directory).resolve()
             result = MODULE.run_owned([sys.executable, "-c", "print('owned child'); raise SystemExit(3)"], root, root / "child.log", 10)
             self.assertEqual(result["exit_code"], 3)
-            self.assertTrue(result["owned_descendants_settled"])
+            self.assertTrue(result["owned_descendants_settled"], result.get("cleanup_errors", result.get("cleanup_refusal")))
             self.assertIn("owned child", (root / "child.log").read_text())
             if os.name == "nt":
                 self.assertFalse(result["parent_assigned_to_job"])
@@ -408,7 +408,7 @@ class OwnedStaticBuildProcessTests(unittest.TestCase):
                     self.assertEqual(result["exit_code"], 0)
                     self.assertFalse(result["timed_out"])
                     self.assertFalse(result["owned_job_forced_termination"])
-                    self.assertTrue(result["owned_descendants_settled"])
+                    self.assertTrue(result["owned_descendants_settled"], result.get("cleanup_errors", result.get("cleanup_refusal")))
                     self.assertEqual(result["owned_job_final_active_processes"], 0)
                     self.assertEqual(result["owned_job_final_member_pids"], [])
                     self.assertNotIn("cleanup_refusal", result)
@@ -464,7 +464,7 @@ class OwnedStaticBuildProcessTests(unittest.TestCase):
         self.assertEqual(result["exit_code"], 0)
         self.assertTrue(result["owned_job_forced_termination"])
         self.assertFalse(MODULE.successful(result))
-        self.assertTrue(result["owned_descendants_settled"])
+        self.assertTrue(result["owned_descendants_settled"], result.get("cleanup_errors", result.get("cleanup_refusal")))
         self.assertEqual(result["owned_job_final_active_processes"], 0)
         self.assertEqual(result["owned_job_final_member_pids"], [])
         self.assertTrue(any(row.get("observer_error") == "MemoryError" for row in result["owned_job_observed_member_images"]))
@@ -476,7 +476,7 @@ class OwnedStaticBuildProcessTests(unittest.TestCase):
             result = MODULE.run_owned([sys.executable, "-c", script], root, root / "timeout.log", 1)
             self.assertTrue(result["timed_out"])
             self.assertNotEqual(result["exit_code"], 0)
-            self.assertTrue(result["owned_descendants_settled"])
+            self.assertTrue(result["owned_descendants_settled"], result.get("cleanup_errors", result.get("cleanup_refusal")))
             if os.name == "nt":
                 self.assertTrue(result["owned_job_forced_termination"])
 

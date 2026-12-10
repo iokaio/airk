@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Literal read-only checkpoint validation controls; no filesystem fixtures."""
-import ast,copy,importlib.util,subprocess,unittest
+import ast,copy,importlib.util,os,subprocess,unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
@@ -52,6 +52,7 @@ class VerificationControls(unittest.TestCase):
   with self.assertRaises(ValueError):material.verify_input_closure(o,[row('same'),row('same')])
   o.source_inventory=lambda p:[{'path':'unexpected'}]
   with self.assertRaises(ValueError):material.verify_mirror_closure(o,Path('C:/mirror'),[{'path':'expected'}])
+ @unittest.skipUnless(os.name == 'nt', 'historical Windows command receipt requires Windows absolute path semantics')
  def test_command_request_exact_historical_shape(self):
   result=material.command_request(['C:/Windows/System32/cmd.exe','/d','/c','C:/a b/build.cmd'],Path('C:/cwd'),Path('C:/out'),'stage')
   self.assertEqual(result,{'schema':'airk.private.process-tree-command/1','executable':'C:/Windows/System32/cmd.exe','arguments':'/d /c "C:/a b/build.cmd"','cwd':str(Path('C:/cwd')),'stdout':str(Path('C:/out/logs/stage-tree.stdout.log')),'stderr':str(Path('C:/out/logs/stage-tree.stderr.log')),'result':str(Path('C:/out/stage-tree-result.json')),'started':str(Path('C:/out/stage-tree-started.json')),'started_event':None,'done_event':None})

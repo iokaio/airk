@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import types
 
 HERE = Path(__file__).resolve().parent
@@ -30,11 +31,21 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def linked(path):
+    try:
+        facts = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(facts.st_mode) or bool(
+        getattr(facts, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
 def plain(path):
     require(path.is_absolute() and path.resolve(strict=True) == path and path.is_file(),
             f"canonical existing input required: {path}")
     for part in (path, *path.parents):
-        require(not part.is_symlink() and not part.is_junction(), f"linked input refused: {part}")
+        require(not linked(part), f"linked input refused: {part}")
     return path
 
 
@@ -63,7 +74,7 @@ def exact_output(value):
     root = Path(value)
     require(root == OUTPUT and root.is_absolute() and root.resolve(strict=False) == root, "unexpected CUDA output")
     for part in (root, *root.parents):
-        require(not part.is_symlink() and not part.is_junction(), f"linked CUDA output: {part}")
+        require(not linked(part), f"linked CUDA output: {part}")
     return root
 
 

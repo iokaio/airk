@@ -3,6 +3,8 @@
 import datetime as dt
 import importlib.util
 from pathlib import Path
+import stat
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +37,17 @@ class Limits(unittest.TestCase):
         for root in (d.OUTPUT.parent, d.OUTPUT.with_name("cu19"), d.OUTPUT / "..", Path("cu18")):
             with self.subTest(root=root), self.assertRaises(ValueError):
                 d.exact_output(root)
+
+    def test_link_detection_rejects_symlinks_and_windows_reparse_points(self):
+        item = Path("inert")
+        for mode, attributes, linked in (
+            (stat.S_IFLNK, 0, True),
+            (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT, True),
+            (stat.S_IFDIR, 0, False),
+        ):
+            with self.subTest(mode=mode, attributes=attributes), patch.object(
+                    Path, "lstat", return_value=SimpleNamespace(st_mode=mode, st_file_attributes=attributes)):
+                self.assertEqual(d.linked(item), linked)
 
     def test_archive_input_must_be_original_leaf(self):
         with self.assertRaises(ValueError):

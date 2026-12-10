@@ -7,7 +7,8 @@ ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('rebuild_inputs',ROOT/'scripts/cuda-static-runtime/build/rebuild.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 def value():
  pin={'path':str(ROOT/'scripts/literal.py'),'bytes':1,'sha256':'a'*64}
- return {'schema':'airk.cuda-parent-rebuild-input/1','repository_root':str(ROOT),'campaign_cutoff_utc':'2030-01-02T00:00:00+00:00','stages':[{'name':name,'source':dict(pin),'input_contract':{**pin,'path':'C:/inputs/'+name+'.json'},'argv':['literal-not-executed',name]} for name in ['r8','r12','flash','llm','final','compose','aggregate']],'inputs':[dict(pin)],'output_directories':['C:/fresh/output'],'qualification':False}
+ return {'schema':'airk.cuda-parent-rebuild-input/1','repository_root':str(ROOT),'campaign_cutoff_utc':'2030-01-02T00:00:00+00:00','stages':[{'name':name,'source':dict(pin),'input_contract':{**pin,'path':str(FIXTURE_ROOT/'inputs'/f'{name}.json')},'argv':['literal-not-executed',name]} for name in ['r8','r12','flash','llm','final','compose','aggregate']],'inputs':[dict(pin)],'output_directories':[str(FIXTURE_ROOT/'fresh/output')],'qualification':False}
+FIXTURE_ROOT=ROOT/'inert-cuda-rebuild'
 NOW=datetime.datetime(2030,1,1,tzinfo=datetime.timezone.utc)
 class RebuildManifestControls(unittest.TestCase):
  def test_structure_never_claims_execution_or_qualification(self):
@@ -31,7 +32,7 @@ class RebuildManifestControls(unittest.TestCase):
    v=value()
    if mutation=='pin':v['inputs'][0]['sha256']='placeholder'
    elif mutation=='qualification':v['qualification']=True
-   else:v['output_directories']=['C:/fresh/../other']
+   else:v['output_directories']=[str(FIXTURE_ROOT/'fresh/../other')]
    with self.assertRaises(ValueError):m.validate_manifest(v,ROOT,NOW)
 
  def test_oversized_manifest_read_is_bounded_before_hash_or_inputs(self):

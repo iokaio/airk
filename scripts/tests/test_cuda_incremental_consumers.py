@@ -5,12 +5,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
 HERE=Path(__file__).resolve().parents[2] if Path(__file__).parent.name=='tests' else Path(__file__).resolve().parent
+FIXTURE_ROOT=HERE/'inert-cuda-incremental'
+DESTINATION=FIXTURE_ROOT/'destination'
+CHILD=FIXTURE_ROOT/'child'
+PROPOSAL=FIXTURE_ROOT/'proposal'
+REPOSITORY=FIXTURE_ROOT/'repo'
+
 def load(name):
  spec=importlib.util.spec_from_file_location(name.replace('-','_'),HERE/'scripts'/(name+'.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 runtime=load('cuda-static-runtime');env=load('cuda-runtime-environment');agg=load('cuda-static-aggregate');stage=load('cuda-provider-staging');cli=load('provision-cuda-static')
 def proof(version=3):
  b={'schema':'airk.cuda-static-build-proof/'+str(version),'build_receipt':{'sha256':'c'*64},'qualification':False,'activation_pins_available':False}
- if version==3:b['new_aggregate']={'path':'C:/destination/aggregate/onnxruntime.lib','bytes':42,'sha256':'d'*64}
+ if version==3:b['new_aggregate']={'path':str(DESTINATION/'aggregate/onnxruntime.lib'),'bytes':42,'sha256':'d'*64}
  return b
 def aggregate(build):
  return {'schema':'airk.cuda-static-aggregate-proof/1','producer_proof_sha256':runtime.canonical(build),'output':{'path':'aggregate/onnxruntime.lib','bytes':42,'sha256':'d'*64},'receipt_sha256':'c'*64,'qualification':False}
@@ -36,7 +42,7 @@ class ConsumerControls(unittest.TestCase):
  def handoff(self):
   b=proof()
   with patch.object(env,'_load',return_value=runtime):
-   return env.incremental_handoff_value(Path('C:/destination'),Path('C:/child'),Path('C:/proposal'),'c'*64,b,aggregate(b))
+   return env.incremental_handoff_value(DESTINATION,CHILD,PROPOSAL,'c'*64,b,aggregate(b))
  def test_environment5_exact_shape_and_no_activation(self):
   v=self.handoff();self.assertEqual(v['schema'],'airk.cuda-static-environment/5')
   self.assertEqual(set(v['request']),{'destination','incremental_root','incremental_proposal','receipt_sha256'})
@@ -55,7 +61,7 @@ class ConsumerControls(unittest.TestCase):
   return result,owner
  def test_verify_environment5_reopens_exact_shared_owner(self):
   result,owner=self.verify(self.handoff());self.assertEqual(result['gpu_build'],proof())
-  owner.verify_incremental_bundle.assert_called_once_with(Path('C:/destination'),'C:\\child','C:\\proposal','c'*64,'C:/repo')
+  owner.verify_incremental_bundle.assert_called_once_with(DESTINATION,str(CHILD),str(PROPOSAL),'c'*64,'C:/repo')
  def test_environment5_rejects_extra_or_old_request_keys(self):
   for key in ['producer_file','composite_root','unexpected']:
    v=self.handoff();v['request'][key]='C:/old'
@@ -74,15 +80,15 @@ class ConsumerControls(unittest.TestCase):
  def test_cli_projects_incremental_handoff_from_one_bundle_without_relink(self):
   b=proof()
   a=aggregate(b)
-  destination=Path('C:/destination')
+  destination=DESTINATION
   owner=SimpleNamespace(verify_incremental_bundle=Mock(return_value={'build':b,'aggregate':a}))
   legacy=SimpleNamespace(verify_aggregate=Mock(),aggregate=Mock())
   core=SimpleNamespace(plain=lambda path:path)
   runtime_loader=SimpleNamespace(load=lambda *args:core)
   modules={'cuda-static-runtime':runtime_loader,'cuda-static-aggregate':legacy,
            'cuda-runtime-environment':env,'cuda-static-incremental':owner}
-  argv=['provision','--repo-root','C:/repo','--destination',str(destination),
-        '--incremental-root','C:/child','--incremental-proposal','C:/proposal',
+  argv=['provision','--repo-root',str(REPOSITORY),'--destination',str(destination),
+        '--incremental-root',str(CHILD),'--incremental-proposal',str(PROPOSAL),
         '--receipt-sha256','c'*64]
   with patch.object(sys,'argv',argv),patch.object(cli,'load',side_effect=modules.__getitem__),patch('builtins.print') as printed:
    cli.main()
@@ -90,7 +96,7 @@ class ConsumerControls(unittest.TestCase):
    with patch.object(sys,'argv',[*argv,'--aggregate']),self.assertRaisesRegex(ValueError,'consumer relink refused'):
     cli.main()
   owner.verify_incremental_bundle.assert_called_once_with(
-   destination,Path('C:/child'),Path('C:/proposal'),'c'*64,Path('C:/repo'))
+   destination,CHILD,PROPOSAL,'c'*64,REPOSITORY)
   legacy.verify_aggregate.assert_not_called()
   legacy.aggregate.assert_not_called()
 
@@ -134,15 +140,15 @@ class ConsumerControls(unittest.TestCase):
 
  def test_actual_environment_path_uses_authenticated_fresh_aggregate_pin(self):
   b=proof();a=aggregate(b)
-  value=env.environment(Path('C:/destination'),b,a)
-  self.assertEqual(value['ORT_LIB_LOCATION'],str(Path('C:/destination/aggregate')))
+  value=env.environment(DESTINATION,b,a)
+  self.assertEqual(value['ORT_LIB_LOCATION'],str(DESTINATION/'aggregate'))
   for change in ['old-root','mismatch-sha','old-output']:
    changed=copy.deepcopy(b);altered=copy.deepcopy(a)
-   if change=='old-root':changed['new_aggregate']['path']='C:/cu8/gpu-aggregate/onnxruntime.lib'
+   if change=='old-root':changed['new_aggregate']['path']=str(FIXTURE_ROOT/'parent/gpu-aggregate/onnxruntime.lib')
    elif change=='mismatch-sha':altered['output']['sha256']='f'*64
    else:altered['output']['path']='gpu-aggregate/onnxruntime.lib'
    altered['producer_proof_sha256']=runtime.canonical(changed)
-   with self.assertRaises(ValueError):env.environment(Path('C:/destination'),changed,altered)
+   with self.assertRaises(ValueError):env.environment(DESTINATION,changed,altered)
  def test_actual_legacy_environment_locations_are_unchanged(self):
   for version in [1,2]:
    b=proof(version);self.assertEqual(env.environment(Path('C:/old'),b,aggregate(b))['ORT_LIB_LOCATION'],str(Path('C:/old/gpu-aggregate')))

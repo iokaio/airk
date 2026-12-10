@@ -45,6 +45,7 @@ class FreshProvision(unittest.TestCase):
             "provision", "--destination", str(self.root), "--fresh-aggregate-receipt", str(self.receipt),
             "--receipt-sha256", self.receipt_pin["sha256"],
         ]
+        self.source_stat = Path.stat
         self.clock = 100
         self.deadline = 850
         self.events = []
@@ -85,7 +86,11 @@ class FreshProvision(unittest.TestCase):
         self.events.append("open-new")
         return Target()
 
-    def stat(self, path):
+    def stat(self, path, *args, **kwargs):
+        # pathlib on Python 3.11 and 3.12 can stat the real CLI source while
+        # resolving the parser's default repository path.
+        if path == SCRIPTS / 'provision-cuda-static.py':
+            return self.source_stat(path, *args, **kwargs)
         self.assertEqual(path, self.receipt)
         return SimpleNamespace(st_size=self.receipt_pin["bytes"])
 
@@ -202,6 +207,7 @@ class FreshProvision(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.main(self.fresh_args("--write-environment", str(self.target)))
         self.opened.assert_not_called()
+        self.source_stat = Path.stat
         self.clock = 100
         self.verify.side_effect = self.handoff
         self.fail_write = OSError("write failed")

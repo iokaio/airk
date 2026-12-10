@@ -91,6 +91,44 @@ function windowsInstall(): Fake {
     return { files, hashes: 0 };
 }
 
+// The real session binder uses the Node host's absolute-path rules. Keep the
+// Windows signing tests on their Windows fixture and give sessions a host-native path.
+function sessionInstall() {
+    const fixture = windowsInstall();
+    let host = fakeHost('win32', fixture);
+    let pointerFile = fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!;
+    const pointer = decodePointer(pointerFile.bytes!);
+    let recordFile = fixture.files.get(path.win32.join(pointer.program, pointer.record).toLowerCase())!;
+    if (process.platform !== 'win32') {
+        const original = decodeRecord(recordFile.bytes!, pointer);
+        const program = '/home/fixture/.local/lib/airk';
+        const record = {
+            ...original,
+            target: 'x86_64-unknown-linux-gnu',
+            executables: {
+                airkctl: { ...original.executables.airkctl, path: 'bin/airk' },
+                airk: { ...original.executables.airk, path: 'service/airksvc' },
+            },
+            locations: { program, data: '/home/fixture/data', state: '/home/fixture/state',
+                cache: '/home/fixture/cache', logs: '/home/fixture/logs' },
+            signing: { platform: 'linux', signed: false, integrity: 'record-sha256' },
+            installed_by: { ...original.installed_by, installer: 'install_sh' },
+        };
+        recordFile = { kind: 'file', bytes: Buffer.from(canonical(record)) };
+        pointerFile = { kind: 'file', bytes: Buffer.from(canonical({
+            ...pointer, program, record_sha256: createHash('sha256').update(recordFile.bytes!).digest('hex'),
+        })) };
+        fixture.files.clear();
+        host = fakeHost('linux', fixture);
+        fixture.files.set(pointerPath(host.home, host.platform), pointerFile);
+        fixture.files.set(path.posix.join(program, pointer.record), recordFile);
+        fixture.files.set(path.posix.join(program, record.executables.airkctl.path), {
+            kind: 'file', size: record.executables.airkctl.bytes, sha256: record.executables.airkctl.sha256, mode: 0o700,
+        });
+    }
+    return { host, pointerFile, recordFile, installId: pointer.install_id };
+}
+
 test('no pointer is "not installed"; a pre-split root is reported, never used', async () => {
     const fake: Fake = { files: new Map(), hashes: 0 };
     assert.deepEqual(await new AirkctlVerifier(fakeHost('win32', fake)).verify(), { state: 'not_found', predecessor: false, pointer: pointerPath('C:\\Users\\fixture', 'win32') });
@@ -227,10 +265,8 @@ test('User native execution off overrides workspace on before every AIRK launch'
 
 test('disabling native execution while image verification waits prevents the Admin launch', async () => {
     const settings = { globalValue: true, workspaceValue: true };
-    const fixture = windowsInstall();
-    const host = fakeHost('win32', fixture);
+    const { host, installId } = sessionInstall();
     const pointer = pointerPath(host.home, host.platform);
-    const installId = decodePointer(fixture.files.get(pointer.toLowerCase())!.bytes!).install_id;
     let started!: () => void, released!: () => void;
     const start = new Promise<void>(resolve => { started = resolve; });
     const release = new Promise<void>(resolve => { released = resolve; });
@@ -356,8 +392,7 @@ test('a verified pointer with a contradictory version or unknown status cannot o
 });
 
 test('a stopped window sees an external start through local status polling only', async () => {
-    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
-    const installId = decodePointer(fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!.bytes!).install_id;
+    const { host, installId } = sessionInstall();
     const installed = serviceStatus(installId);
     const commands: string[][] = [], states: string[] = [];
     let now = 1000, running = false, trusted = true;
@@ -397,8 +432,7 @@ test('a stopped window sees an external start through local status polling only'
 });
 
 test('version and status each require a valid canonical install ID before a session can bind', async () => {
-    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
-    const installId = decodePointer(fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!.bytes!).install_id;
+    const { host, installId } = sessionInstall();
     const attempts: string[] = [];
     let versionId: string | undefined = installId, statusId: string | undefined = installId;
     const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, gate: () => undefined, noticePollMs: 0,
@@ -431,8 +465,7 @@ test('version and status each require a valid canonical install ID before a sess
 });
 
 test('only a typed status loss from the verified install can be observed as stopped', async () => {
-    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
-    const installId = decodePointer(fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!.bytes!).install_id;
+    const { host, installId } = sessionInstall();
     let errorCode = 'service_channel_disconnected', versionId: string | undefined = installId;
     let statusCalls = 0;
     const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, gate: () => undefined, noticePollMs: 0,
@@ -458,10 +491,8 @@ test('only a typed status loss from the verified install can be observed as stop
 });
 
 test('a changed canonical record fences an active one-shot and rebinds before use even with the same install ID', async () => {
-    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
-    const pointerFile = fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!;
+    const { host, pointerFile, recordFile } = sessionInstall();
     const pointer = decodePointer(pointerFile.bytes!);
-    const recordFile = fixture.files.get(path.win32.join(pointer.program, pointer.record).toLowerCase())!;
     const original = decodeRecord(recordFile.bytes!, pointer);
     const statePath = original.locations.state;
     const changedRecord = { ...original, locations: { ...original.locations,
