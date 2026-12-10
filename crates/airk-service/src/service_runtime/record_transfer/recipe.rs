@@ -97,10 +97,14 @@ pub(in crate::service_runtime) async fn browser_recipe(
                 RecipeMutation::ExportClasses { mut classes } => {
                     require_recipe_classes(&classes)?;
                     classes.sort_by_key(|class| class.code());
-                    let export_scope = super::project::whole_index(&listing, super::NativeScope {
-                        index_id,
-                        roots: roots.iter().map(|(id, _)| *id).collect(),
-                    }, "Workbench")?;
+                    let export_scope = super::project::whole_index(
+                        &listing,
+                        super::NativeScope {
+                            index_id,
+                            roots: roots.iter().map(|(id, _)| *id).collect(),
+                        },
+                        "Workbench",
+                    )?;
                     let export = repo.export_scoped(&export_scope, classes, None)?;
                     let mut receipt = export.receipt();
                     receipt["bundle"] = json!(browser_bundle_text(&export.bundle)?);

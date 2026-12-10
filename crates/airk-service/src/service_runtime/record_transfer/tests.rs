@@ -4,8 +4,9 @@
 use super::*;
 use airk_core::workbench_records::transfer::Key;
 
-const FIXTURE: &[u8] =
-    include_bytes!("../../../../airk-core/tests/fixtures/workbench_records/transfer-single-v3.json");
+const FIXTURE: &[u8] = include_bytes!(
+    "../../../../airk-core/tests/fixtures/workbench_records/transfer-single-v3.json"
+);
 
 #[test]
 fn transfer_native_admission_preserves_private_archive_and_review_scope() -> Result<()> {

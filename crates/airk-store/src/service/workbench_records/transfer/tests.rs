@@ -5,8 +5,9 @@ use super::*;
 use crate::service::workbench_records::tests::{bind_fixture, installation};
 use serde_json::{Value, json};
 
-const TRANSFER: &str =
-    include_str!("../../../../../airk-core/tests/fixtures/workbench_records/transfer-single-v3.json");
+const TRANSFER: &str = include_str!(
+    "../../../../../airk-core/tests/fixtures/workbench_records/transfer-single-v3.json"
+);
 const CASES: &str = include_str!(
     "../../../../../airk-core/tests/fixtures/workbench_records/transfer-cases-v3.json"
 );
