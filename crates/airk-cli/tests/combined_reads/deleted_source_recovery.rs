@@ -251,7 +251,7 @@ fn deletion_read_diagnostics(f: &Fixture) -> String {
             bindings.collect::<Vec<_>>()
         );
         if let Ok(stderr) = fs::read_to_string(f.owner.path().join("service.log")) {
-            for line in stderr.lines().rev().take(24).rev() {
+            for line in stderr.lines().rev().take(24) {
                 let _ = write!(detail, "\n{line}");
             }
         }
