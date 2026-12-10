@@ -111,21 +111,19 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 
 ### Bundled gte scorer
 
-The service installer and the portable archives include `Alibaba-NLP/gte-reranker-modernbert-base` (decision 74). Search reranking and Screen context selection work offline and are both on by default. Each can be turned off on its own:
+The service executable includes `Alibaba-NLP/gte-reranker-modernbert-base` in both installer and portable releases. Search reranking and Screen context selection work offline and are both on by default. Each can be turned off on its own:
 
 - `airk scoring status` shows the model, its verification and CPU scoring readiness.
 - `airk scoring off` turns off Search reranking. `airk scoring off --screen-context` turns off Screen context selection.
 
-Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71).
-
-Indexing and scoring run on the CPU on every platform. Scoring uses the built-in INT8 model. The user decided this on 7 December 2026 (decision 86). Nothing else needs to be installed, and the installers are smaller than the earlier candidates because they carry one model file.
+The service verifies the model inputs against the lengths and SHA-256 digests in its catalogs. Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle.
 
 - **Up to eight candidates.** Search and Screen context offer their first eight eligible candidates in ordinary rank order.
 - **Long passages are scored on their first tokens.** The model reads 512 tokens for each pair of query and passage. A longer passage is scored on the leading tokens that fit, and a query on its first 256. The result names each item scored this way. Every result keeps its full text, location and ordinary position.
 - **The time limit keeps the scored prefix.** Scoring has 2 seconds once the model is loaded, and 10 seconds when a request must load it. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and leaves the rest in ordinary order.
-- **Threads follow the service preset.** Scoring uses up to half the logical processors under Balanced and Throughput, or a quarter under Responsive, with a minimum of one and a maximum of eight threads. Two sessions can score in parallel from four threads up when the memory budget permits.
+- **Threads follow the service preset.** At startup, AIRK sizes the shared inference pool from the service CPU budget and honors existing `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS` settings. Restart the service to apply a changed CPU budget.
 
-On the development workstation (Threadripper PRO 5975WX), a warm request of eight 512-token pairs took about 1.2 s with the shipped policy. Limited to 4 cores, it took about 1.9 s. A real service run over eight long munarium passages scored all eight on shortened spans in about 1.5 s. Slower machines will reach the 2 s limit sooner and report a shorter scored prefix. [Workbench ledger](../campaigns/workbench-v2/ledger.md) · [Scoring contract](../campaigns/workbench-v2/scoring-contract.md)
+On the development workstation (Threadripper PRO 5975WX) the eight-pair reference request took 449 ms. The same request on Mac Neo took 807 ms. Both runs used four inference threads.
 
 If scoring produces zero scores, AIRK gives the reason and returns ordinary Search order or unscored Screen context. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../campaigns/workbench-v2/scoring-contract.md)
 
@@ -135,9 +133,9 @@ The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernB
 
 Windows uninstall asks whether to **Keep my indexes and settings (recommended)** or **Remove everything** (decision 77). Silent uninstall keeps data by default. Deleting data needs both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Keep-data removes the program, the login registration and the PATH entry.
 
-A later installer setup or copy-only (portable) setup under the same account adopts the kept data, in either direction, after its format checks pass. Nothing is reindexed. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+A later installer setup or copy-only (portable) setup under the same account adopts the kept data, in either direction, after its format checks pass. If an index contains vectors from the previous engine, open Management and choose **Reindex** to search it again. Data in a format this build cannot read is refused with a clear message, and is never reset without your consent. [Keep indexes when uninstalling](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
-Copy-only setup runs AIRK from an extracted archive with no installer. The archive root holds the whole payload: the programs under `runtime/` and, on Windows and Linux, the model files under `models/` (decision 75).
+Copy-only setup runs AIRK from an extracted archive. Point setup at the archive root. The programs live under `runtime/`, and the service contains both models on every platform. [Portable package contract](../../installers/CONTRACT.md#portable-packages)
 
 ### Record browsing and multi-index transfer (portable v3)
 

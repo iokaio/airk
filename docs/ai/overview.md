@@ -10,7 +10,7 @@ Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[
 - **[current]** Browser Admin and Workbench run on loopback. The optional universal VSIX installs manually through **Extensions → … → Install from VSIX…**. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. [Extension guide](../../packages/vscode/README.md)
 - **[current]** Workbench can start Claude Code, Codex, GitHub Copilot, Grok or Antigravity for a user-approved turn. [Agent CLI details](../releases/release-1.9.0.md#agent-clis-and-permission-levels)
 - **[current]** The service uses SQLite WAL for the local registry. A supported 1.8.x registry converts once when it first opens after upgrade. Older versions cannot open the converted registry. [Upgrade compatibility](../releases/release-1.9.0.md#upgrade-and-compatibility)
-- **[current]** Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform. Scoring is on by default and runs offline to reorder Search results and select Screen context. Indexed retrieval uses a separate bundled MiniLM encoder, also on CPU. [Workbench decisions 74 and 86](../campaigns/workbench-v2/decisions.md)
+- **[current]** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. MiniLM encodes indexed text. By default gte reranks Search results and selects Screen context offline. [Embedded CPU models](../product/indexing/embedded-models.md) · [Workbench scoring](../campaigns/workbench-v2/scoring-contract.md)
 
 ## Why it was created
 

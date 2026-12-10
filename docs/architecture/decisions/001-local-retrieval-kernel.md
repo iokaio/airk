@@ -2,6 +2,8 @@
 
 **Partial supersession, 2026-10-21 (1.2.5 candidate):** The Tantivy choice below is historical. SQLite FTS5 now owns lexical retrieval inside the current database; DiskANN remains the vector engine. See the [replacement rationale](../../history/index-sharding-review.md#decision-replace-tantivy-with-sqlite-fts5) and [current runtime](../current-index-runtime.md).
 
+**Partial supersession, 10 December 2026.** Candle 0.11.1 replaces ONNX for local transformer inference. The service embeds the MiniLM encoder and gte scorer as FP16 weights and runs them on the CPU at FP32. [Embedded CPU models](../../product/indexing/embedded-models.md)
+
 Status: accepted for the scaffold and intended architecture.
 
 ## Context

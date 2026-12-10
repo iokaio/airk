@@ -6,7 +6,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 
 **Current source version: 1.9.0.** The release notes track publication and qualification. [1.9.0 release notes](releases/release-1.9.0.md)
 
-In 1.9, Workbench uses CPU-only INT8 scoring, and the service registry uses SQLite WAL. Workbench supports Claude Code, Codex, GitHub Copilot, Grok and Antigravity. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
+Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The 1.9 service registry uses SQLite WAL. Workbench supports Claude Code, Codex, GitHub Copilot, Grok and Antigravity. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
 
 For AIRK 1.8.7, the publication record covers the GitHub and Marketplace releases. The developer workflow record explains the build reuse and Darwin diagnostics that shipped with it. [1.8.7 publication](releases/release-1.8.7.md#publication-2026-11-02) · [CI history](development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
 
@@ -53,7 +53,7 @@ The folders under `campaigns/` and `history/campaigns/` use the names the work w
 
 | Name | What it was | Status |
 | --- | --- | --- |
-| [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, where a person gathers evidence, asks a chosen agent CLI for help and saves a decision. Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform. [Workbench decisions](campaigns/workbench-v2/decisions.md) | Active since 1 December 2026 |
+| [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, where a person gathers evidence, asks a chosen agent CLI for help and saves a decision. The service embeds MiniLM for indexing and gte for offline scoring on every platform. [Workbench decisions](campaigns/workbench-v2/decisions.md) | Active since 1 December 2026 |
 | [Bearing](history/campaigns/bearing/FAILURE.md) | Putting one relevant repository fact into an agent's context through agent hooks | Closed as a failure, 1 December 2026 |
 | [Arbiter](history/campaigns/arbiter/README.md) | Optional local models that rerank and gather evidence, with the agent-cost studies that tested them | Closed 29 November 2026; the legacy model stack was removed on 4 December 2026 |
 | [Split](split/split-plan.md) | Separating the service, the command-line client and a UI-only extension | Closed, November 2026 |

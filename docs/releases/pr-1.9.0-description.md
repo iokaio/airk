@@ -13,7 +13,7 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 - **Agent CLIs and permission levels.** Full access, Auto and Ask before editing, mapped to Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Grok and Antigravity are offered in Full access only.
 - **Agent prompts and feedback.** Folder trust, permission, sign-in, usage and configuration prompts reach the user. AIRK relays only the user's choice and never answers for them.
 - **Six-tool MCP catalog.** `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`, over plain HTTP on loopback with no token.
-- **Bundled gte scorer.** Offline Search reranking and Screen context selection, on by default, verified by build-pinned fingerprints. The built-in CPU INT8 model scores up to eight leading candidates and discloses shortened passages. At the deadline it keeps the scores for the consecutive leading candidates that finished. The preset and logical processor count determine the thread budget, capped at eight (decision 86).
+- **Offline Workbench scoring.** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. Search reranking and Screen context selection default on. The gte scorer considers up to eight leading candidates, discloses shortened passages and retains the consecutive leading scores available at the deadline. The service sets its inference thread budget at startup.
 - **Installation.** `airk` and `airksvc` replace `airkctl` with a clean break. Windows upgrades current-format installations in place. Uninstall can keep data, and installer or copy-only setup adopts it.
 - **Records.** Saved dispositions, case acceptance, saved queries and read plans. Browse project records across indexes in the browser, console or CLI. Portable v3 transfers multi-index records and triggers a one-way import-archive upgrade on the first such import (decision 82).
 - **File changes in Trail.** AIRK compares the turn's write folder before and after the process tree runs. The trail shows changes by any person or process in that folder and discloses incomplete coverage (decision 88).
@@ -28,7 +28,7 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 - Admin Edge bookmark and Evidence watch deadline fixes preserve the original assertions. The hook evidence recheck uses a controlled clock in its regression.
 - Registry clients surface unknown outcomes and check recovery with the original key where supported. Fixtures settle every registry request. The service publishes quota reservations atomically and can retire owned roots after a writer leaves a partial reservation.
 - The background scorer reloads when settings or resources change during warm-up. Native fixture reads wait for readiness. Records Help explains cross-index browsing and opening record details.
-- Hosted workflows acquire authenticated model build inputs using `AIRK_MODEL_BUILD_INPUT_ASSET_ID`. [Build-input asset receipt](../campaigns/workbench-v2/ledger.md#8-december-2026--hosted-model-build-input-asset)
+- Hosted workflows fetch the six original MiniLM and gte files from Hugging Face at pinned publisher revisions. They verify each file’s length and SHA-256, convert the FP32 weights to FP16 and verify the converted digests before building the service. [Authenticated model build inputs](../development/ci-and-builds.md#authenticated-trained-model-build-inputs)
 
 ## Version and build identities
 
@@ -64,7 +64,7 @@ All decisions are in [Workbench decisions](../campaigns/workbench-v2/decisions.m
 | Agent prompts and feedback | 81 |
 | Record browsing and multi-index transfer | 82 |
 | Index split removal | 85 |
-| CPU-only INT8 scoring | 86 |
+| CPU scoring, truncation and deadline behavior | 86, with the embedded-model change of 10 December 2026 |
 | Sole repository agent rules file | 87 |
 | Turn file-change witness | 88 |
 | Combined reads | 89 |

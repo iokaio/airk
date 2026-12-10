@@ -1,6 +1,6 @@
-# macOS CPU scoring measurements
+# macOS CPU scoring measurements before the candle migration
 
-AIRK 1.9 indexes and scores on the CPU on every platform. On the 8 GiB A18 Pro Mac Neo running macOS 26.5.1, the built-in INT8 gte model and static ONNX Runtime 1.30.0 produced the following warm medians.
+**Historical measurements, superseded 10 December 2026.** The earlier 1.9 candidate used an INT8 gte model and static ONNX Runtime 1.30.0. The table records its warm medians on the 8 GiB A18 Pro Mac Neo running macOS 26.5.1. For the current service, see the [candle measurements](onnx-removal-plan.md#native-measurements-on-10-december-2026).
 
 | Pairs | Tokens per pair | Warm median |
 | ---: | ---: | ---: |

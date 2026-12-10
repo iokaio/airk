@@ -43,7 +43,7 @@ Older documents use earlier names, and an automated rename left some passages am
 | `airkctl` | `airk`, shortcut `rk`. The crate folder is still `crates/airkctl` | Decision 19 |
 | "`airk` is the service only and `airk` is the client" | The first is `airksvc`, the second `airk` | Decision 19 |
 | collection, project | Usually an index; see the [terms](../architecture/airk-architecture.md#9-terms-used-in-this-guide) | Architecture guide |
-| Answer, Gather Context, Focus, Arbiter | Retired model features. Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform. | [Workbench decisions 72, 74 and 86](../campaigns/workbench-v2/decisions.md) |
+| Answer, Gather Context, Focus, Arbiter | Retired model features. The embedded gte model now scores Search and Screen context on the CPU. | [Workbench scoring contract](../campaigns/workbench-v2/scoring-contract.md) |
 | `answer`, and catalogs of 16, 27, 28 or 29 MCP tools | Earlier tool catalogs. The current agent catalog has six tools | Decisions 8 and 64 |
 | Explorer | The VS Code interface since 1.5.0 | [Extension guide](../product/setup/vscode-extension.md) |
 | Repository-root `CLAUDE.md` | [AGENTS.md](../../AGENTS.md) supplies the standing agent rules for Codex and Claude Code | [Decision 87](../campaigns/workbench-v2/decisions.md) |
