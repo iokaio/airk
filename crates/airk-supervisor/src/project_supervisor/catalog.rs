@@ -897,6 +897,7 @@ impl ChildWorker {
             "native read worker is retiring"
         );
         self.require_catalog_ready()?;
+        let scoped_setup = matches!(&expected, Expected::Install(_) | Expected::Grant { .. });
         self.catalog_gate = Some(gate.clone());
         self.catalog_pending = Some(Pending {
             gate: gate.clone(),
@@ -916,10 +917,19 @@ impl ChildWorker {
             .output
             .recv_timeout(Duration::from_secs(3))
             .context("native catalog exchange outcome unknown")
-            .inspect_err(|error| {
+            .map_err(|error| {
+                let error = if scoped_setup {
+                    // A closed, cleanly exited owner can no longer use an
+                    // installed scope or deliver the grant. No query was sent.
+                    // Keep the pending exchange until the owner is reaped.
+                    self.catalog_transport_error(error)
+                } else {
+                    error
+                };
                 if let Some(identity) = self.identity {
-                    trace_worker_control_failure(identity.project, "catalog reply", error);
+                    trace_worker_control_failure(identity.project, "catalog reply", &error);
                 }
+                error
             })?;
         self.settle_catalog_reply(reply)
             .flatten()
@@ -1733,6 +1743,76 @@ mod tests {
         );
         worker.exiting = true;
         assert!(!worker.catalog_poll_ready()?);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_scoped_grant_after_clean_exit_is_setup_draining() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("runtime");
+        local_ipc::prepare_root(&root)?;
+        let (gate, identity, scope, caller) = fixture()?;
+
+        for scoped_setup in [true, false] {
+            let (mut worker, release) = super::super::tests::held_thread_owner(
+                &root,
+                identity,
+                crate::worker_scope::WorkerScope::new(),
+            )?;
+            let (input, mut commands) = crate::worker_transport::channel(1);
+            worker.input = Some(Box::new(input));
+            let (replies, output) = mpsc::sync_channel(1);
+            worker.output = output;
+            let (command, expected) = if scoped_setup {
+                (
+                    WorkerCommand::GrantScoped {
+                        identity,
+                        caller,
+                        scope,
+                    },
+                    Expected::Grant {
+                        worker: identity,
+                        scope,
+                        caller,
+                    },
+                )
+            } else {
+                (
+                    WorkerCommand::RevokeScope { identity, scope },
+                    Expected::RevokeSelection {
+                        worker: identity,
+                        scope,
+                    },
+                )
+            };
+            std::thread::scope(|threads| -> Result<()> {
+                let peer = threads.spawn(move || -> Result<()> {
+                    assert!(match commands.recv()? {
+                        Some(WorkerCommand::GrantScoped { .. }) => scoped_setup,
+                        Some(WorkerCommand::RevokeScope { .. }) => !scoped_setup,
+                        _ => false,
+                    });
+                    release.send(())?;
+                    drop(replies);
+                    Ok(())
+                });
+                let error = worker
+                    .catalog_exchange(command, &gate, expected)
+                    .err()
+                    .context("the peer sent no reply")?;
+                peer.join().expect("join command peer")?;
+                assert_eq!(
+                    error
+                        .downcast_ref::<ConnectionSetupPending>()
+                        .map(|state| state.code()),
+                    scoped_setup.then_some(ConnectionSetupPending::Draining.code()),
+                );
+                assert!(error.is::<mpsc::RecvTimeoutError>());
+                assert!(worker.catalog_pending.is_some());
+                assert!(!gate.worker_was_reaped(identity)?);
+                Ok(())
+            })?;
+        }
         Ok(())
     }
 

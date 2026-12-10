@@ -45,7 +45,11 @@ during startup is a pre-query transient and carries no worker failure charge.
 A catalog control carrier can disconnect as its idle owner closes. When the
 supervisor observes that exact owner exit successfully, connection setup reports
 the existing draining state until the normal reap path retires the owner and
-its scope. An accepted command with a missing reply retains its unknown outcome. An unknown exit or an invalid reply retains its failure disposition.
+its scope. A missing reply to a scoped install or grant after a confirmed
+successful exit is still pre-query setup. That owner can no longer use the
+scope or deliver the grant. Its pending exchange remains owned until reap.
+Other accepted commands with missing replies retain their unknown outcomes.
+An unknown exit or an invalid reply retains its failure disposition.
 A worker already in resource drain receives no new catalog polling or work
 grants.
 
