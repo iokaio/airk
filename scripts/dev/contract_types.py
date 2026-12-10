@@ -23,6 +23,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = {
+    "vector_engine": ROOT / "packages/contracts-gen/vector_engine.schema.json",
     "i2": ROOT / "packages/vscode/src/generated/i2.schema.json",
     "i3": ROOT / "packages/contracts-gen/i3.schema.json",
     "workbench_packet": ROOT / "packages/contracts-gen/workbench_packet.schema.json",

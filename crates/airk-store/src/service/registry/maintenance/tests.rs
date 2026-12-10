@@ -199,6 +199,7 @@ fn owner(
 }
 fn snapshot(project: ProjectBinding) -> InspectionSnapshot {
     InspectionSnapshot {
+        vector_engine_error: None,
         quota_policy_digest: None,
         project,
         incarnation: Incarnation::from_bytes([3; 16]),

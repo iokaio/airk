@@ -4,31 +4,46 @@ use crate::identity::Sha256Digest;
 use serde::{Deserialize, Serialize};
 
 /// Stable refusal shared by evidence and Management surfaces.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct VectorEngineReindexRequired {
+    code: String,
+    message: String,
     pub collection: String,
+    #[schemars(with = "String")]
     pub indexed_revision: crate::identity::RevisionToken,
+    expected_engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_engine: Option<String>,
+    action: String,
+    retryable: bool,
 }
 
 impl VectorEngineReindexRequired {
     pub const CODE: &'static str = "vector_engine_reindex_required";
     pub const MESSAGE: &'static str = "This index was built with a previous vector engine. Open Management and reindex it to search again.";
 
-    pub fn receipt(&self) -> serde_json::Value {
-        let mut error = serde_json::json!({
-            "code": Self::CODE,
-            "message": Self::MESSAGE,
-            "collection": self.collection,
-            "indexed_revision": self.indexed_revision,
-            "expected_engine": crate::embedding::CANDLE_ENGINE_ID,
-            "action": "reindex",
-            "retryable": false
-        });
-        if let Some(engine) = &self.recorded_engine {
-            error["recorded_engine"] = engine.clone().into();
+    pub fn new(collection: String, indexed_revision: crate::identity::RevisionToken, recorded_engine: Option<String>) -> Self {
+        Self {
+            code: Self::CODE.into(), message: Self::MESSAGE.into(), collection, indexed_revision,
+            expected_engine: crate::embedding::CANDLE_ENGINE_ID.into(), recorded_engine,
+            action: "reindex".into(), retryable: false,
         }
-        serde_json::json!({"error": error})
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let identifier = |s: &str| (1..=64).contains(&s.len()) && s.bytes().all(|c|
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'));
+        anyhow::ensure!(identifier(&self.collection)
+            && self.recorded_engine.as_deref().is_none_or(identifier)
+            && self.code == Self::CODE && self.message == Self::MESSAGE
+            && self.expected_engine == crate::embedding::CANDLE_ENGINE_ID
+            && self.action == "reindex" && !self.retryable, "invalid previous-engine refusal");
+        Ok(())
+    }
+
+    pub fn receipt(&self) -> serde_json::Value {
+        serde_json::json!({"error": self})
     }
 }
 impl std::fmt::Display for VectorEngineReindexRequired {

@@ -165,7 +165,8 @@ mod tests {
             fencing_generation: epoch,
         };
         let snapshot = InspectionSnapshot {
-            quota_policy_digest: None,
+            vector_engine_error: None,
+        quota_policy_digest: None,
             project: project.binding,
             incarnation: Incarnation::from_bytes([7; 16]),
             publication: None,
