@@ -83,10 +83,12 @@ class HostedSigningContracts(unittest.TestCase):
         self.assertNotIn("AIRK_TEST_BINARY:", workflow)
         build = workflow.index("python scripts/build-service-runtime.py --profile release")
         suite = workflow.index("run: npm test --prefix packages/vscode")
+        staging = workflow.index("run: python -m unittest discover -s scripts/tests -v")
         transport = workflow.index("uses: ./.github/actions/macos-ticket-network")
         sign = workflow.index("run: python scripts/ci-macos-sign.py --target ${{ matrix.target }} --pair")
         self.assertLess(build, suite)
-        self.assertLess(suite, transport)
+        self.assertLess(suite, staging)
+        self.assertLess(staging, transport)
         self.assertLess(transport, sign)
 
     def test_signer_can_resolve_chain_and_restores_search_list_on_success_or_failure(self):
