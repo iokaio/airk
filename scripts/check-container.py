@@ -336,8 +336,8 @@ def enroll_container_http(name, install, control, selection, identifier, records
         docker("exec",name,"python3","-c",cleanup,path,hashlib.sha256(payload.encode()).hexdigest(),timeout=5)
 
 
-def owned_container(name, token):
-    observed = docker("inspect", name, check=False)
+def owned_container(name, token, *, timeout=60):
+    observed = docker("inspect", name, check=False, timeout=timeout)
     if observed.returncode:
         if any(observed.stderr.strip().endswith(f"No such {kind}: {name}") for kind in ("container", "object")):
             return None
@@ -346,6 +346,63 @@ def owned_container(name, token):
     if (container["Config"].get("Labels") or {}).get("io.airk.fixture") != token:
         raise RuntimeError("Container ownership changed; preserved foreign container")
     return container["Id"]
+
+
+def report_container_failure(name, token):
+    """Collect a short tail from the verified public fixture before cleanup."""
+    try:
+        identity = owned_container(name, token, timeout=5)
+    except Exception:
+        print("Container diagnostics unavailable: could not verify fixture ownership.", file=sys.stderr, flush=True)
+        return
+    if identity is None:
+        print("Container diagnostics unavailable: fixture container absent.", file=sys.stderr, flush=True)
+        return
+
+    state = "exit code unavailable"
+    try:
+        observed = docker("inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}",
+                          identity, check=False, timeout=5)
+        status = re.fullmatch(r"(true|false) ([0-9]{1,10})", observed.stdout.strip())
+        if observed.returncode == 0 and status:
+            state = "exit code unavailable while running" if status[1] == "true" else f"exit code {status[2]}"
+    except Exception:
+        pass
+    print(f"Container state ({state}).", file=sys.stderr, flush=True)
+
+    try:
+        logs = docker("logs", "--tail", "24", identity, check=False, timeout=5)
+    except Exception:
+        print("Container logs unavailable.", file=sys.stderr, flush=True)
+        return
+    if logs.returncode:
+        print("Container logs unavailable.", file=sys.stderr, flush=True)
+        return
+
+    # The fixture sends only public inputs and no credentials. Suppress
+    # credential-bearing lines and prevent log text from issuing CI commands.
+    sensitive = re.compile(
+        r"\b(?:authorization|bearer|cookies?|credentials?|password|passwd|secret|"
+        r"token|api[_ -]?key|private[_ -]?key)\b|://[^/\s]+@",
+        re.IGNORECASE,
+    )
+    tail = []
+    remaining = 4096
+    for line in reversed((logs.stdout + "\n" + logs.stderr).splitlines()):
+        if not line:
+            continue
+        line = "".join(char for char in line if char.isprintable())
+        if sensitive.search(line) or token in line:
+            line = "[credential-bearing line omitted]"
+        if len(line) > 4090:
+            line = "[overlong line omitted]"
+        rendered = "  | " + line + "\n"
+        remaining -= len(rendered.encode("utf-8"))
+        if remaining < 0:
+            break
+        tail.append(rendered)
+    print("Container log tail:", file=sys.stderr)
+    print("".join(reversed(tail)) or "  | (empty)\n", end="", file=sys.stderr, flush=True)
 
 
 def remove_owned_container(name, token):
@@ -734,6 +791,7 @@ def main():
         assert published_status("project-a")["files"] == 2
     except BaseException as error:
         evidence["failure"] = {"type": type(error).__name__, "message": str(error)}
+        report_container_failure(name, token)
         raise
     finally:
         try:
@@ -747,6 +805,8 @@ def main():
                 docker("volume", "rm", volume)
         except BaseException as error:
             evidence["cleanup_failure"] = {"type": type(error).__name__, "message": str(error)}
+            if not evidence.get("failure"):
+                report_container_failure(name, token)
             raise
         finally:
             evidence["status"] = "failed" if evidence.get("failure") or evidence.get("cleanup_failure") else "passed"

@@ -437,6 +437,70 @@ class ContainerCheckTests(unittest.TestCase):
             self.assertEqual(selection_inputs, {})
             self.assertFalse(any(record.get("transport") == "native_http_setup_input" for record in result["records"]))
 
+    def test_startup_failure_reports_bounded_logs_and_exit_before_cleanup(self):
+        token = None
+        events = []
+        error = subprocess.CalledProcessError(1, ["docker", "exec"])
+
+        def docker(*args, check=True, timeout=60):
+            nonlocal token
+            output = ""
+            if args[:2] == ("volume", "create"):
+                token = args[3].split("=", 1)[1]
+            elif args[:2] == ("volume", "inspect"):
+                output = json.dumps([{"Labels": {"io.airk.fixture": token}}])
+            elif args[0] == "exec":
+                raise error
+            elif args[:2] == ("inspect", "--format"):
+                self.assertEqual(args[2:], ("{{.State.Running}} {{.State.ExitCode}}", "owned-id"))
+                self.assertEqual(timeout, 5)
+                output = "false 37\n"
+            elif args[0] == "inspect":
+                output = json.dumps([{"Id": "owned-id", "Config": {"Labels": {"io.airk.fixture": token}}}])
+            elif args[0] == "logs":
+                self.assertEqual(args[1:], ("--tail", "24", "owned-id"))
+                self.assertEqual(timeout, 5)
+                events.append("logs")
+                return subprocess.CompletedProcess(
+                    args, 0, "old line\n" + ("x" * 300 + "\n") * 25,
+                    "y" * 6000 + "\n" + token + "\nAuthorization: Bearer private-value\n"
+                    "::error::terminal control\nError: incorrect service image\n",
+                )
+            elif args[0] == "rm":
+                self.assertIn("exit code 37", diagnostics.getvalue())
+                events.append("remove")
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        diagnostics = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "report.json"
+            with patch.object(smoke, "docker", side_effect=docker), \
+                 patch("sys.argv", ["check-container.py", "--report", str(report)]), \
+                 contextlib.redirect_stderr(diagnostics), self.assertRaises(subprocess.CalledProcessError) as caught:
+                smoke.main()
+            self.assertIs(caught.exception, error)
+            self.assertEqual(json.loads(report.read_text())["status"], "failed")
+        self.assertEqual(events, ["logs", "remove"])
+        printed = diagnostics.getvalue()
+        self.assertIn("  | Error: incorrect service image\n", printed)
+        self.assertIn("  | ::error::terminal control\n", printed)
+        self.assertIn("[overlong line omitted]", printed)
+        self.assertIn("[credential-bearing line omitted]", printed)
+        self.assertNotIn("private-value", printed)
+        self.assertNotIn(token, printed)
+        self.assertNotIn("old line", printed)
+        self.assertLessEqual(len(printed.split("Container log tail:\n", 1)[1].encode()), 4096)
+
+    def test_failure_diagnostics_never_read_a_foreign_container(self):
+        observed = json.dumps([{"Id": "foreign-id", "Config": {"Labels": {"io.airk.fixture": "foreign"}}}])
+        diagnostics = io.StringIO()
+        with patch.object(smoke, "docker", return_value=subprocess.CompletedProcess([], 0, observed, "")) as docker, \
+             contextlib.redirect_stderr(diagnostics):
+            smoke.report_container_failure("fixture-name", "fixture-token")
+        docker.assert_called_once_with("inspect", "fixture-name", check=False, timeout=5)
+        self.assertIn("could not verify fixture ownership", diagnostics.getvalue())
+        self.assertNotIn("foreign-id", diagnostics.getvalue())
+
     def test_cleanup_accepts_only_missing_owned_container(self):
         name = "airk-scaffold-check-fixture"
         for error, absent in (
