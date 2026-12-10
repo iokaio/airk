@@ -289,14 +289,22 @@ impl Session for SelectionScope {
             selected.clone(),
         );
         Box::pin(async move {
+            let timing = crate::combined_status_timing::current();
             tokio::task::spawn_blocking(move || {
-                read_selection_snapshot(
+                if let Some(timing) = &timing {
+                    timing.mark("selection_snapshot_worker_started");
+                }
+                let snapshot = read_selection_snapshot(
                     &root,
                     &selection_ref,
                     &window,
                     &selected,
                     require_whole_corpus,
-                )
+                );
+                if let Some(timing) = &timing {
+                    timing.mark("selection_snapshot_worker_finished");
+                }
+                snapshot
             })
             .await?
         })

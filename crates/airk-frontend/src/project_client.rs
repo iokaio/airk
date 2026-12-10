@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A query client obtains one grant, then communicates only with the project worker.
 use crate::{
-    control_client,
+    combined_status_timing as status_timing, control_client,
     local_ipc::{self, Stream},
     project_protocol::{self as protocol, Accepted, Query},
 };
@@ -399,7 +399,15 @@ impl Connection {
         // stopped while idle reports `previous_workers_draining` until it exits;
         // each attempt takes a fresh in-process grant and submits no query.
         retry_setup(
-            || Self::connect_selection_once(root, project, client, owner, ticket, session),
+            || async {
+                let result =
+                    Self::connect_selection_once(root, project, client, owner, ticket, session)
+                        .await;
+                if let Err(error) = &result {
+                    status_timing::setup_error(session.index_id, || setup_log_code(error));
+                }
+                result
+            },
             Duration::from_secs(30),
             8,
             Duration::from_millis(100),
@@ -417,7 +425,9 @@ impl Connection {
         let _admitted = owner
             .after_evidence_wait(ticket)
             .and_then(|fresh| owner.admit_ticket(&fresh))?;
+        status_timing::mark("member_grant_started", Some(session.index_id));
         let grant = (session.connect)().await?;
+        status_timing::mark("member_grant_received", Some(session.index_id));
         let scope = grant
             .scope
             .context("selection connection omitted its native authority")?;
@@ -436,14 +446,17 @@ impl Connection {
             "brokered worker identity mismatch"
         );
         let role = protocol::role(grant.identity.worker);
-        Self::attach(
+        status_timing::mark("member_attach_started", Some(session.index_id));
+        let result = Self::attach(
             root,
             &role,
             grant,
             client,
             airk_host::read_attempt::supported(env!("CARGO_PKG_VERSION")),
         )
-        .await
+        .await;
+        status_timing::mark("member_attach_finished", Some(session.index_id));
+        result
     }
     /// Hand an admitted grant to its worker over the private host-worker
     /// endpoint (the only serialized carrier of a selection scope, N3).
@@ -1239,6 +1252,11 @@ impl Backend {
                     .bind_initial_pinned_scope(self.root.clone(), self.project, &context)
                     .await?;
             }
+            let index = self
+                .selection_session
+                .as_ref()
+                .map(|session| session.index_id);
+            status_timing::mark("member_broker_started", index);
             // Capture logical receipt and actual-authority generation before any
             // evidence-channel wait. A later grant returns its own fresh ticket.
             let mut ticket = self.status.request_ticket(self.project, source_expires);
@@ -1256,6 +1274,7 @@ impl Backend {
             let queue_expires = source_expires
                 .unwrap_or_else(|| Instant::now() + Duration::from_secs(2))
                 .min(Instant::now() + Duration::from_secs(2));
+            status_timing::mark("member_channel_wait_started", index);
             let waited = tokio::select! {
                 biased;
                 _ = self.status.when_closed() => return Ok(query_admission_closed()),
@@ -1263,6 +1282,7 @@ impl Backend {
                     tokio::time::Instant::from_std(queue_expires), self.state.acquire(airk_host::service_resource_policy::query_concurrency(&self.root)),
                 ) => state,
             };
+            status_timing::mark("member_channel_wait_finished", index);
             let mut state = match waited {
                 Ok(state) => state,
                 Err(_) => {
@@ -1407,6 +1427,7 @@ impl Backend {
                 Ok(permit) => permit,
                 Err(_) => return Ok(source_scope_superseded()),
             };
+            status_timing::mark("member_query_started", index);
             let result = match operation {
                 ChildOperation::Native(request) => {
                     connection.read_native_with_context(request, context).await
@@ -1423,6 +1444,7 @@ impl Backend {
                     .await
                 }
             };
+            status_timing::mark("member_query_finished", index);
             if result.is_ok() {
                 let receipt = connection.status_receipt();
                 state.status_receipt = receipt;

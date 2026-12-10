@@ -284,8 +284,14 @@ async fn combined_status_observation_has_one_two_second_window_and_unknown_evide
         fn call(&self, _: String, _: Map<String, Value>) -> RemoteFuture<'_> {
             Box::pin(async move {
                 self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_secs(20)).await;
-                Ok(json!({"unexpected":"late status"}))
+                crate::combined_status_timing::mark(
+                    "member_grant_started",
+                    self.selection
+                        .index_ids
+                        .as_ref()
+                        .and_then(|ids| ids.first().copied()),
+                );
+                std::future::pending().await
             })
         }
     }
@@ -293,7 +299,9 @@ async fn combined_status_observation_has_one_two_second_window_and_unknown_evide
         selection: fixture().combined_scope().expect("a combined session"),
         calls: std::sync::atomic::AtomicUsize::new(0),
     });
-    let backend = crate::unified_mcp::with_runtime_readiness(None, PathBuf::new(), owner.clone());
+    let logs = tempfile::tempdir()?;
+    let control = logs.path().canonicalize()?.join("control");
+    let backend = crate::unified_mcp::with_runtime_readiness(None, control.clone(), owner.clone());
     let result = tokio::time::timeout(
         Duration::from_secs(5),
         backend.call_with_capacity("airk_status".into(), Map::new(), 16),
@@ -307,6 +315,19 @@ async fn combined_status_observation_has_one_two_second_window_and_unknown_evide
     assert_eq!(body["publication_vector"], Value::Null);
     assert_eq!(body["member_observations"]["members"], Value::Null);
     assert_eq!(owner.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(!result.to_string().contains("member_grant_started"));
+    let private = String::from_utf8(airk_host::service_logs::export_raw(&control)?)?;
+    let trace: Value =
+        serde_json::from_str(private.lines().next().context("status timing record")?)?;
+    assert_eq!(trace["operation"], "combined_status_timing");
+    assert_eq!(trace["failure"]["code"], "combined_status_timeout");
+    let detail = trace["failure"]["detail"]["chain"]
+        .as_str()
+        .context("status timing detail")?;
+    assert!(detail.contains("observation_deadline_us="));
+    assert!(detail.contains("frontend_observation_started"));
+    assert!(detail.contains("member_grant_started index="));
+    assert!(detail.contains("frontend_observation_finished"));
     backend.shutdown().await?;
     Ok(())
 }

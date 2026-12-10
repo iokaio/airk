@@ -102,6 +102,7 @@ impl<S: Session> Backend<S> {
             return Ok(MemberRead::Skipped);
         }
         let member_started = Instant::now();
+        crate::combined_status_timing::mark("member_read_started", Some(member.index.id));
         let child = self.child(member)?;
         let mut child_args = plan.args.clone();
         // U107: a read control of the combined owner, never a native argument.
@@ -152,6 +153,7 @@ impl<S: Session> Backend<S> {
             &self.selection.requested(),
         )
         .await;
+        crate::combined_status_timing::mark("member_read_returned", Some(member.index.id));
         if let Some(expected) = plan.origin {
             let body = canonical_body(&result);
             let actual = publication_token(&body).map(str::to_owned);
@@ -604,12 +606,14 @@ impl<S: Session> Backend<S> {
         for (member, allocation) in before.members.iter().zip(&allocations) {
             reads.push(Box::pin(self.read_member(&plan, member, allocation)));
         }
+        crate::combined_status_timing::mark("member_fanout_started", None);
         let outcomes = member_runner::run_in_order(
             capacity.clamp(1, before.members.len().max(1)),
             reads,
             MemberRead::stops,
         )
         .await;
+        crate::combined_status_timing::mark("member_fanout_finished", None);
         for outcome in outcomes {
             match outcome? {
                 MemberRead::Skipped => {}
@@ -726,11 +730,15 @@ impl<S: Session> Backend<S> {
         }
         let result = json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":response.error.is_some() || verification_failed});
         check_public_reply(&result)?;
-        self.finalize(
-            &before.delivery,
-            result,
-            started + Duration::from_millis(budgets.deadline_ms),
-        )
-        .await
+        crate::combined_status_timing::mark("delivery_check_started", None);
+        let result = self
+            .finalize(
+                &before.delivery,
+                result,
+                started + Duration::from_millis(budgets.deadline_ms),
+            )
+            .await;
+        crate::combined_status_timing::mark("delivery_check_finished", None);
+        result
     }
 }

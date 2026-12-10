@@ -10741,6 +10741,25 @@ mod surface_closure {
             &json!({}),
         )
         .await?;
+        if result["error"]["code"] == "combined_status_timeout" {
+            match airk_host::service_logs::export_raw(&fixture.control) {
+                Ok(raw) => {
+                    for line in String::from_utf8_lossy(&raw).lines() {
+                        if let Ok(record) = serde_json::from_str::<Value>(line)
+                            && record["operation"] == "combined_status_timing"
+                        {
+                            eprintln!(
+                                "{}",
+                                record["failure"]["detail"]["chain"]
+                                    .as_str()
+                                    .unwrap_or(line)
+                            );
+                        }
+                    }
+                }
+                Err(error) => eprintln!("combined status timing unavailable: {error:#}"),
+            }
+        }
         assert_set_scope_members(&fixture, &result);
         fixture.assert_sources_unchanged()
     }

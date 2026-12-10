@@ -11,6 +11,7 @@ pub use ipc::endpoint as local_ipc;
 pub use ipc::frame as service_ipc;
 pub mod client_requests;
 pub mod combined_frontend;
+mod combined_status_timing;
 pub mod console_client;
 pub mod project_client;
 pub mod service_frontend;

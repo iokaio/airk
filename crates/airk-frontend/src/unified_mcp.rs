@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unified transport composition; the broker and kernel never own UI behavior.
+use crate::combined_status_timing::CombinedStatusTiming;
 use airk_core::service::{ProjectBinding, ProjectRegistration};
 use airk_mcp::{
     remote::{RemoteFuture, RemoteTools},
@@ -787,7 +788,9 @@ impl RemoteTools for Native {
             if airk_core::tool_names::operation(&tool) == "status"
                 && let Some(selection) = self.backend.combined_scope()
             {
+                let timing = CombinedStatusTiming::new();
                 if let Some(install) = &self.install {
+                    timing.mark("frontend_prepare_started");
                     match wait_with_read_context(
                         &context,
                         Instant::now() + Duration::from_secs(10),
@@ -813,29 +816,38 @@ impl RemoteTools for Native {
                         }
                     }
                 }
-                return match wait_with_read_context(
+                timing.mark("frontend_observation_started");
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let observation = wait_with_read_context(
                     &context,
-                    Instant::now() + Duration::from_secs(2),
+                    deadline,
                     self.backend.call_with_read_context(
                         tool,
                         arguments,
                         capacity,
                         context.narrowed(std::time::Instant::now() + Duration::from_secs(2)),
                     ),
-                )
-                .await
-                {
+                );
+                return match timing.observe(observation).await {
                     Ok(result) => Ok(result),
-                    Err(error) => Ok(combined_status_unavailable(
-                        &selection,
-                        if error.is::<airk_mcp::remote::PreparationExpired>() {
+                    Err(error) => {
+                        let code = if error.is::<airk_mcp::remote::PreparationExpired>() {
                             "combined_status_timeout"
                         } else {
                             "combined_status_observation_unavailable"
-                        },
-                        "observation",
-                        None,
-                    )),
+                        };
+                        timing.record_failure(
+                            &self.control,
+                            deadline.min(context.deadline()),
+                            code,
+                        );
+                        Ok(combined_status_unavailable(
+                            &selection,
+                            code,
+                            "observation",
+                            None,
+                        ))
+                    }
                 };
             }
             if let Some(install) = &self.install {

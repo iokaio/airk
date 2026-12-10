@@ -80,11 +80,13 @@ impl<S: Session> Backend<S> {
             };
             let require_whole_corpus =
                 matches!(native.as_str(), "airk_status" | "airk_diagnostics");
-            let before = match self
+            crate::combined_status_timing::mark("selection_snapshot_started", None);
+            let snapshot = self
                 .selection
                 .snapshot_with_corpus_requirement(&self.control, &selected, require_whole_corpus)
-                .await
-            {
+                .await;
+            crate::combined_status_timing::mark("selection_snapshot_finished", None);
+            let before = match snapshot {
                 Ok(before) => before,
                 Err(error)
                     if error
