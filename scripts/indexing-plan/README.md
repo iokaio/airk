@@ -123,19 +123,23 @@ The tests cover the script's own logic and run no harness.
 
 ## Offline model cache
 
-Use CPython 3.13.7 with NumPy 2.3.2. Place the publisher's `model.safetensors`,
-`tokenizer.json` and `config.json` under `<inputs>/minilm/` and `<inputs>/gte/`.
-The converter pins the publisher revisions, file hashes and license texts in
-[convert_checkpoints.py](convert_checkpoints.py).
+Hosted builds fetch the original FP32 checkpoints from the two pinned Hugging Face
+revisions. The fetch command uses the Python standard library and public HTTPS.
+It checks the size and SHA-256 of each publisher's `model.safetensors`,
+`tokenizer.json` and `config.json` before placing them under `<inputs>/minilm/`
+and `<inputs>/gte/`. A rerun verifies and reuses existing files. The converter
+takes both license texts from the repository.
 
 ```console
+python -I -B scripts/model-build-inputs.py fetch --destination <inputs>
 python -I -B scripts/provision-local-model.py --source-directory <inputs> --destination <cache>
 python -I -B scripts/provision-local-model.py --destination <cache>
 ```
 
-Set `AIRK_BUNDLED_MODEL_DIR` to `<cache>` for the service build. The first command
-converts missing models and verifies both directories. The second verifies an existing
-cache. Each model directory holds one `model.fp16.safetensors`.
+Conversion runs offline with CPython 3.13.7 and NumPy 2.3.2. It produces one
+`model.fp16.safetensors` per model and verifies both cache directories.
+The last command verifies an existing cache. Set `AIRK_BUNDLED_MODEL_DIR` to
+`<cache>` for the service build.
 
 For a receipt with the full tensor index, run
 `python -I -B scripts/indexing-plan/convert_checkpoints.py <minilm|gte> <publisher-directory> <empty-directory> --receipt <new-json-file>`.
