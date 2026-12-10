@@ -59,6 +59,16 @@ NON_CPU_CMAKE_OPTIONS = (
     "USE_QNN_INTERFACE", "USE_TENSORRT_BUILTIN_PARSER", "USE_TENSORRT_INTERFACE",
     "USE_VITISAI_INTERFACE",
 )
+# The platform branches in this one file are replaced by the upstream fallback.
+CPU_DISCOVERY_PROJECTION = {
+    "id": "cpu-device-discovery/1",
+    "before": {"path": "cmake/onnxruntime_common.cmake", "bytes": 17497,
+               "sha256": "6f9ed5ecb179dcd35447fd16e62d3a5ec6d508ba26080851b1dc1596d39670c0"},
+    "after": {"path": "cmake/onnxruntime_common.cmake", "bytes": 16997,
+              "sha256": "53637e4c89897e1e579a9aaf07521a4ce6e6ef848ecf2a8deb6a993eba377e76"},
+    "implementation": {"path": "onnxruntime/core/platform/device_discovery_default.cc", "bytes": 531,
+                       "sha256": "38c7f01f4eefc7a0f8cdbc39174c5508d050d3427b350f85c3561ab8b8f53598"},
+}
 # One already completed, reviewed C1 source build. Import never reruns it or
 # changes its original source/build times, native cleanup result or library hashes.
 LEGACY_C1 = {
@@ -348,13 +358,50 @@ def extract_source(archive, destination, source_row):
     write_json(destination / "source-files.json", rows)
 
 
-def verify_source(destination, target):
+def project_cpu_discovery(source):
+    projection = CPU_DISCOVERY_PROJECTION
+    verify_file(child(source, projection["implementation"]["path"]), projection["implementation"])
+    path = child(source, projection["before"]["path"])
+    original = path.read_bytes()
+    actual = hashlib.sha256(original).hexdigest()
+    if len(original) == projection["after"]["bytes"] and actual == projection["after"]["sha256"]:
+        return
+    if len(original) != projection["before"]["bytes"] or actual != projection["before"]["sha256"]:
+        raise ValueError("CPU discovery projection requires the pinned upstream common CMake file")
+
+    start = original.index(b"# platform-specific device discovery files\n")
+    end = original.index(b"# Raw /bigobj", start)
+    selection = (b"# platform-specific device discovery files\n"
+                 b"list(APPEND onnxruntime_common_src_patterns\n"
+                 b'     "${ONNXRUNTIME_ROOT}/core/platform/device_discovery_default.cc")\n\n')
+    projected = original[:start] + selection + original[end:]
+    if len(projected) != projection["after"]["bytes"] or hashlib.sha256(projected).hexdigest() != projection["after"]["sha256"]:
+        raise ValueError("CPU discovery projection result differs from its pin")
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".ort-projection-", delete=False) as output:
+        temporary = Path(output.name)
+        output.write(projected)
+        output.flush()
+        os.fsync(output.fileno())
+    try:
+        if os.name != "nt":
+            temporary.chmod(0o644)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def verify_source(destination, target, *, allow_upstream=False):
     source = child(destination, "source")
     rows = read_json(destination / "source-files.json")
     if len(rows) != LOCK["source"]["files"] or digest(destination / "source-files.json") != LOCK["source"]["inventory_sha256"]:
         raise ValueError("ORT source file roster differs")
-    if source_inventory(source, exclude_mirror=True) != rows:
-        raise ValueError("ORT source files changed after pinned extraction")
+    projection = CPU_DISCOVERY_PROJECTION
+    if projection["before"] not in rows or projection["implementation"] not in rows:
+        raise ValueError("ORT source roster does not seal the CPU discovery projection inputs")
+    projected = [projection["after"] if row == projection["before"] else row for row in rows]
+    observed = source_inventory(source, exclude_mirror=True)
+    if observed != projected and not (allow_upstream and observed == rows):
+        raise ValueError("ORT source files differ from the pinned CPU discovery projection")
     for row in LOCK["source_metadata"]:
         verify_file(child(source, row["path"]), row)
     if child(source, "VERSION_NUMBER").read_text().strip() != VERSION:
@@ -400,7 +447,10 @@ def prepare(destination, target, download=False):
                 shutil.copyfileobj(input_file, output, 1024 * 1024)
     for row in LOCK["additional_notices"]:
         fetch(child(destination, "downloads/" + row["cache_name"]), row, download, notice=True)
-    verify_source(destination, target)
+    starting_build = not any((destination / name).exists()
+                             for name in ("b", "build-attempt.json", "build-receipt.json"))
+    verify_source(destination, target, allow_upstream=starting_build)
+    project_cpu_discovery(destination / "source")
     return destination
 
 
@@ -1236,7 +1286,8 @@ def build(args, destination, target):
     receipt = {"schema": 1, "result": "running", "ort_version": VERSION, "upstream_commit": COMMIT,
                "target": target, "lock_sha256": digest(LOCK_PATH), "toolchain": tools,
                "configure_argv": command, "build_argv": build_command,
-               "source_inventory_sha256": digest(destination / "source-files.json"), "commands": [],
+               "source_inventory_sha256": digest(destination / "source-files.json"),
+               "source_projection": CPU_DISCOVERY_PROJECTION, "commands": [],
                "qualification": {"final_static_link": False, "actual_model": False, "cross_platform": False}}
     running = child(destination, "build-attempt.json")
     write_json(running, receipt)
@@ -1286,6 +1337,8 @@ def finish_build(destination, target):
 
 def verify_build(destination, target):
     result = verify_original_build(destination, target)
+    if result["receipt"].get("source_projection") != CPU_DISCOVERY_PROJECTION:
+        raise ValueError("Static ORT consumption requires a fresh build with the CPU discovery projection")
     if (destination / "static-aggregate-receipt.json").exists():
         return load_script("static-onnx-aggregate.py").verify(destination, target, result, core_api())
     if VERSION == "1.30.0":
@@ -1310,6 +1363,8 @@ def verify_original_build(destination, target):
     for row in selected_dependencies(target):
         verify_file(child(destination, "downloads/" + row["name"] + ".zip"), row)
     verify_source(destination, target)
+    if receipt.get("source_projection") != CPU_DISCOVERY_PROJECTION:
+        raise ValueError("Static ORT receipt lacks the pinned CPU discovery projection")
     if receipt["source_inventory_sha256"] != digest(destination / "source-files.json"):
         raise ValueError("Static ORT source inventory receipt changed")
     tools = receipt["toolchain"]

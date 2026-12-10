@@ -1,0 +1,32 @@
+# Static ONNX Runtime provisioning contract
+
+The [provisioner](../provision-static-onnx-runtime.py) authenticates the pinned
+ORT source archive and dependency roster from
+[the lock](../static-onnx-runtime-lock.json). `source-files.json` records the
+original expanded inventory. Its SHA-256 remains bound to the upstream lock.
+
+The `cpu-device-discovery/1` projection verifies the upstream
+`cmake/onnxruntime_common.cmake` and the upstream CPU fallback implementation
+against their pinned sizes and SHA-256 digests. It replaces the platform
+selection with `device_discovery_default.cc` and verifies the resulting bytes
+before installing them into the owned source tree. The projected tree differs
+from the authenticated upstream inventory at exactly that CMake file.
+The choice applies to Windows, Linux and both supported macOS architectures.
+
+The fallback reports one CPU device through ORT's CPU identification code.
+The ordinary CPU execution provider and ONNX-format loading remain enabled.
+Provisioning validates the alternate provider controls in the actual CMake
+cache before compilation and on receipt verification. A completed
+`build-receipt.json` binds the original inventory and the exact projection.
+The aggregate receipt binds that build receipt and the common component and
+aggregate archive digests. The current verified consumer handoff requires a
+fresh build with the projection. Reviewed historical adoption records retain
+their original provenance.
+
+Native evidence includes the linked Windows PE import table and the Linux
+archive member and linked-symbol checks, plus the MiniLM and gte CPU probes.
+The Windows probe must have no DXGI, D3D12, DXCore or SetupAPI imports. On Linux,
+the common archive must use the fallback object and omit the platform
+discovery implementation. Retain actual commands, archive and probe digests,
+and observed output with the build records. Provider-bridge ABI entry points
+belong to a separate policy decision.

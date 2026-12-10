@@ -80,7 +80,9 @@ JSON as shell code or import arbitrary environment keys. Modern builds reject
 missing/mismatched static input receipts. Before compiling and during receipt
 verification, the provisioner checks that the pinned ORT cache disables every
 alternate execution provider and its integration gates. Reuse preserves the
-original compiled-library build identity.
+original compiled-library build identity. Current builds use the
+[CPU device-discovery projection](../../scripts/static-onnx-runtime/CONTRACT.md)
+and authenticate its source selection before reusing an archive.
 
 On Linux x64 with Debian GCC 12, the provisioner leaves the `-Wrestrict`
 diagnostic in the build log and stops treating that diagnostic as an error.

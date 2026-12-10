@@ -12344,3 +12344,93 @@ retains the authenticated BuildKit record. Cleanup verified all owned
 writers had exited and removed 5,360,677,298 apparent bytes of disposable
 WSL inputs and build files. The guest reported 906,920,566,784 bytes free
 after cleanup, with 436,218,036,224 free on C: and 1,952,209,133,568 on D:.
+
+
+### 9 December 2026 — CPU-only ONNX Runtime device discovery
+
+The owner authorized the [static ORT source projection](../../../scripts/static-onnx-runtime/CONTRACT.md)
+on Windows, Linux and macOS. The upstream ORT 1.30.0 archive and expanded source
+inventory retain their existing digests. The projection changes only
+`cmake/onnxruntime_common.cmake`, selecting the upstream
+`device_discovery_default.cc` on all supported targets.
+
+| Projection input or output | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Original common CMake file | 17,497 | `6f9ed5ecb179dcd35447fd16e62d3a5ec6d508ba26080851b1dc1596d39670c0` |
+| Projected common CMake file | 16,997 | `53637e4c89897e1e579a9aaf07521a4ce6e6ef848ecf2a8deb6a993eba377e76` |
+| Upstream CPU fallback implementation | 531 | `38c7f01f4eefc7a0f8cdbc39174c5508d050d3427b350f85c3561ab8b8f53598` |
+
+Both native builds ran the repo provisioner with `--build --parallel 8` and a
+fresh destination. Windows used `--download --download-tools` with the pinned
+retained source and tool archives, MSVC 14.44.35207 and SDK 10.0.26100.0 at
+`temp/ort-discovery-190/win`. Configure and compile took 55.530 s and 554.340 s.
+The complete provisioner invocation took 932.992 s. Linux built natively as
+UID 1000 in Ubuntu WSL at `/home/tyler/airk-builds/ort-discovery-190/ort-r2` with
+the verified GCC 13 sysroot, CMake 3.31.6 and Ninja 1.12.1. Configure and compile
+took 29.072 s and 672.196 s. The preceding configure failed before compilation
+because the relocated compiler lacked `libisl.so.23` in its loader search
+path. A standalone C++ compile and link passed with the corrected library path
+before the fresh attempt. WSL receipts record the compiler paths and build
+commands. The Docker Desktop engine needs root inside the build, so the Linux
+evidence covers a same-user native build. The full Docker image and a native
+macOS build remain unverified.
+
+| Native artifact or receipt | Windows x64 SHA-256 | Linux x64 SHA-256 |
+| --- | --- | --- |
+| Common archive | `a827bab9312897146f808d390f3485c85213bd6c13f29d7231f8e516cfa32fb6` | `c07cce4589969a4ae096e809ad188a14b0d94dc30b8a6670ac4cb0c925c56f9b` |
+| Monolithic aggregate | `0772abab4b0a3faa25acc8f40d694b7d3915201dd560fad3a2f3befd7d3616b8` | `32a84624682566ac7e304670d149ea088e823bc7af586eeaa8d60674a16e6d21` |
+| Build receipt | `ba7eb34ceeeff4e4f990122f2b507fb93a98ba0fe4d270106a9cc88b9b0b9811` | `5494d4509b00a7a6f1115256757f0105cc4d223fd4d1d3dc0e7902c937cdd593` |
+| Aggregate receipt | `9e1a80f08f7013929e18ffea8035d00b55e7b7df5890bd11e6fe9469b5dd4283` | `cc1c8b4b9243be1843bcff9d1dc30442fcd885b49b6cbb8d42cc1a59f10e81b3` |
+| Linked probe | `fdbd37c7a5420ce9c34631e9619177471121de84b13554f2c22ace5f61566550` | `5346621ba0097f108971e9ff4297a37822078ce0f0b0905ba4ec31b5113d6eb1` |
+| Probe validation receipt | `90baba7bef27df440451139baaec39d80cf8b91f73ddccab614f6857d64ace14` | `f4d127197cd0a13660321f0f045c84c08bbad8b9b21c8716d298f4651e623e3d` |
+
+The Windows probe's `dumpbin /IMPORTS` found no DXGI, D3D12, DXCore or SetupAPI
+imports. Both common archives contain the shared discovery and default CPU
+objects. Linux `nm -C --defined-only`, `strings` and `readelf -d` on the
+linked probe found the fallback, with no DRM, PCI or accelerator discovery
+paths or library dependencies. On both hosts the probe returned
+`CPUExecutionProvider`, one CPU device with vendor ID 4130, a MiniLM
+`[1,4,384]` output with mean-pooled norm 5.72467, and the gte INT8 logit
+3.27062726021 against the pinned reference 3.27062726021. The MiniLM archive
+roster and both model bytes matched their native catalogs. This is evidence
+for the linked probes and their input archives.
+
+Provider-bridge review at the pinned upstream revision: the typed CUDA,
+MIGraphX, OpenVINO and TensorRT append functions call factories that use
+`ProviderLibrary::Load`, even when those provider build flags are off. The
+loader initializes the shared bridge and can then load the named provider
+library when a compatible one is present. ROCM's typed endpoint returns the
+compiled-out status. The full C API also exposes explicit plugin registration.
+The CPU provider roster and PE imports measure different properties from these
+explicit API paths. [Provider bridge](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/provider_bridge_ort.cc) ·
+[Provider registration](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/provider_registration.cc)
+
+The supported bridge exclusion is part of ORT's minimal build, which removes
+ONNX-format loading. Removing fixed C API table slots would break the ABI
+AIRK uses. A narrower future projection could retain the slots and use
+typed fail-closed stubs, with a separate decision about explicit plugin
+registration. It would need symbol, ABI, negative load and model checks.
+The discovery projection changes no provider-bridge source.
+[Session build selection](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/cmake/onnxruntime_session.cmake) ·
+[C API table](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/onnxruntime_c_api.cc)
+
+Decision 91 is untouched. The diff from `db7dd9b4826129bf5f9b49ca09c9db73ef82005e`
+under `crates/airk-store` is empty, including `live_wal*`,
+`private_storage.rs`, `stopped_recovery.rs`, backup and data relocation.
+Five focused static provisioner cases and the Linux C++20 probe syntax check
+passed. Repository checks covered 5,269 public files, and whitespace checks
+passed. Both native proof runs above are separate from suite qualification.
+
+Windows verified `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+WSL verified the logged-in `tyler`, UID 1000. The combined reservation on C:
+was 32 GiB Windows, 20 GiB WSL and 16 GiB for configured WSL swap, above the
+150 GiB C: and 200 GiB D: floors. At Windows launch, C: and D: had
+424,746,090,496 and 1,952,204,890,112 bytes free. Ownership audits covered
+49,338 Windows and 40,443 Linux ORT outputs before verification. The native
+builds and proof logs remain under `temp/ort-discovery-190/` on Windows and
+`/home/tyler/airk-builds/ort-discovery-190/` in WSL. The failed WSL attempt
+and duplicate model staging were reclaimed after retaining their receipts
+and verifying the model originals. Cleanup reclaimed 1,007,359,424 apparent
+bytes in WSL and 242,767,253 bytes of Windows model duplicates. WSL reported
+905,207,074,816 free bytes after cleanup. C: and D: had 444,987,498,496 and
+1,952,201,764,864 free bytes.

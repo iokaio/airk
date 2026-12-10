@@ -46,7 +46,8 @@ class StaticOrtPolicyTests(unittest.TestCase):
                     self.assertEqual(MODULE.build(SimpleNamespace(parallel=2), root, WINDOWS), {"aggregate": True})
                     compile.assert_not_called()
                 self.assertEqual((root / "build-receipt.json").read_text(), "original completed evidence")
-            with patch.object(MODULE, "verify_original_build", return_value={"original": True}), patch.object(MODULE, "load_script") as loader:
+            original = {"receipt": {"source_projection": MODULE.CPU_DISCOVERY_PROJECTION}}
+            with patch.object(MODULE, "verify_original_build", return_value=original), patch.object(MODULE, "load_script") as loader:
                 with self.assertRaisesRegex(ValueError, "--aggregate-static"):
                     MODULE.verify_build(root, WINDOWS)
                 loader.assert_not_called()
@@ -55,6 +56,49 @@ class StaticOrtPolicyTests(unittest.TestCase):
                 loader.return_value = aggregate
                 self.assertEqual(MODULE.verify_build(root, WINDOWS), {"verified": True})
                 aggregate.verify.assert_called_once()
+
+    def test_verify_requires_a_projected_build_even_for_a_reviewed_historical_receipt(self):
+        historical = {"receipt": {"build_mode": "adopted_reviewed_windows_c1"}}
+        with patch.object(MODULE, "verify_original_build", return_value=historical), patch.object(MODULE, "load_script") as loader:
+            with self.assertRaisesRegex(ValueError, "requires a fresh build with the CPU discovery projection"):
+                MODULE.verify_build(Path("historical-ort"), WINDOWS)
+            loader.assert_not_called()
+
+    def test_cpu_discovery_projects_only_the_pinned_cmake_selection(self):
+        original = (b"header\n# platform-specific device discovery files\n"
+                    b"if (WIN32)\n  select_platform()\nendif()\n\n# Raw /bigobj\n")
+        expected = (b"header\n# platform-specific device discovery files\n"
+                    b'list(APPEND onnxruntime_common_src_patterns\n'
+                    b'     "${ONNXRUNTIME_ROOT}/core/platform/device_discovery_default.cc")\n\n# Raw /bigobj\n')
+        fallback = b"known upstream CPU implementation\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cmake = root / "cmake" / "onnxruntime_common.cmake"
+            implementation = root / "onnxruntime/core/platform/device_discovery_default.cc"
+            for path, contents in ((cmake, original), (implementation, fallback)):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(contents)
+
+            def pin(path, contents):
+                return {"path": path.relative_to(root).as_posix(),
+                        "bytes": len(contents), "sha256": hashlib.sha256(contents).hexdigest()}
+
+            projection = {"id": "cpu-device-discovery/1", "before": pin(cmake, original),
+                          "after": pin(cmake, expected), "implementation": pin(implementation, fallback)}
+            with patch.object(MODULE, "CPU_DISCOVERY_PROJECTION", projection):
+                MODULE.project_cpu_discovery(root)
+                self.assertEqual(cmake.read_bytes(), expected)
+                self.assertEqual(implementation.read_bytes(), fallback)
+                MODULE.project_cpu_discovery(root)
+                cmake.write_bytes(original + b"modified")
+                with self.assertRaisesRegex(ValueError, "pinned upstream common CMake"):
+                    MODULE.project_cpu_discovery(root)
+                self.assertEqual(cmake.read_bytes(), original + b"modified")
+                cmake.write_bytes(original)
+                implementation.write_bytes(b"unverified implementation")
+                with self.assertRaisesRegex(ValueError, "Pinned static-runtime file differs"):
+                    MODULE.project_cpu_discovery(root)
+                self.assertEqual(cmake.read_bytes(), original)
 
     def test_static_provisioner_uses_python39_compatible_recipe_and_refuses_older_hosts(self):
         import ast
