@@ -55,6 +55,15 @@ test('the previous vector publication exposes its native message and explicit re
   const view = indexStatusView(ok({index_state: 'unavailable', index_error: error}));
   assert.equal(view.reason, message);
   assert.equal(view.reindexRequired, true);
+  for (const change of [
+    {collection: undefined}, {collection: '../private'}, {expected_engine: 'unknown'}, {action: 'open'},
+    {message: 'Other instruction'}, {retryable: true}, {indexed_revision: 'missing'},
+    {indexed_revision: error.indexed_revision.replace(':4:', ':18446744073709551616:')},
+    {recorded_engine: 'x'.repeat(65)}, {unexpected: true},
+  ]) {
+    assert.notEqual(indexStatusView(ok({index_state: 'unavailable', index_error: {...error, ...change}})).reindexRequired, true);
+  }
+  assert.equal(indexStatusView(ok({index_state: 'unavailable', index_error: {...error, recorded_engine: 'previous'}})).reindexRequired, true);
   assert.equal(view.retryable, false);
 });
 

@@ -91,7 +91,7 @@ export function CatalogProjectSettings({ project }: { project: string }) {
         onClick={() => void mutate(OPS.indexesPause, { pause: { project, paused } })}>{paused ? 'Pause indexing' : 'Resume indexing'}</button>)}
       {[true, false].map(enabled => <button type="button" key={String(enabled)} disabled={blocked}
         onClick={() => void mutate(OPS.indexesWatch, { configure_watch: { project, enabled } })}>{enabled ? 'Enable watch' : 'Disable watch'}</button>)}
-      <button type="button" disabled={blocked} onClick={() => void mutate(OPS.jobsEnqueue, { enqueue: { project, kind: 'rebuild' } })}>Queue reindex</button>
+      <button type="button" disabled={blocked} onClick={() => void mutate(OPS.jobsEnqueue, { enqueue: { project, kind: 'index' } })}>Queue reindex</button>
     </div>
     {held?.pending && <p role="status">Waiting for the original request.</p>}
     {held?.result && held.intent && <>

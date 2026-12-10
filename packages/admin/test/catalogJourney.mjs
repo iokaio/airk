@@ -114,7 +114,7 @@ async function run(fixture) {
     const configured = await action('Apply reviewed configuration','indexes.configure',
       {configure_project:{project:fixture.binding,request:review.output.result.request}});
     assert.match(configured.job.id, /^[0-9a-f]{64}$/);
-    const queued = await action('Queue reindex', 'jobs.enqueue', {enqueue:{project:fixture.binding,kind:'rebuild'}});
+    const queued = await action('Queue reindex', 'jobs.enqueue', {enqueue:{project:fixture.binding,kind:'index'}});
     assert.match(queued.job.id, /^[0-9a-f]{64}$/);
     step = 'Index Library set and index setup';
     await createCatalogEntries(ui,fixture);
