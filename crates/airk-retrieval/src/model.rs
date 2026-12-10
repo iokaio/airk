@@ -1048,6 +1048,23 @@ fn descriptor_from_manifest(source: DescriptorManifest<'_>) -> Result<EmbeddingD
         std::env::consts::OS,
     )
 }
+/// The shipped preprocessing identity is part of every MiniLM vector and cache key.
+fn onnx_preprocessing(runtime: &str, max_tokens: usize) -> Result<Sha256Digest> {
+    if runtime == ONNX_FP16_RUNTIME && (MAX_INPUT_BYTES, max_tokens) == (16_384, 256) {
+        // Fixed digest of the released tokenizer policy for this exact input budget and context.
+        return "1fd562af0de01bdd7dd0efaed23888848c73162ae52d3226b0aa76c08fc1c7eb".parse();
+    }
+    let policy = if runtime == ONNX_FP16_RUNTIME {
+        "tokenizers-0.23.2/fancy-regex/utf8-boundary-prefix/trim-empty-none/raw-single-encoding/right-truncation-reserve-specials-stride0/right-PAD-type0/smallest-32-64-128-256-512-or-context/shared-fp16-cpu-f32/1"
+    } else {
+        "tokenizers-0.23.2/fancy-regex/utf8-boundary-prefix/trim-empty-none/raw-single-encoding/right-truncation-reserve-specials-stride0/right-PAD-type0/smallest-32-64-128-256-512-or-context/int8-per-text-batch1/3"
+    };
+    Ok(framed_digest(
+        b"airk-preprocessing/1",
+        &[&serde_json::to_vec(&(MAX_INPUT_BYTES, max_tokens, policy))?],
+    ))
+}
+
 fn descriptor_for_platform(
     source: DescriptorManifest<'_>,
     onnx_runtime: &str,
@@ -1061,7 +1078,10 @@ fn descriptor_for_platform(
                 "unicode-alphanumeric-or-underscore/split/unicode-lowercase/1",
                 std::char::UNICODE_VERSION,
             ))?,
-            b"exact-utf8/no-truncation/unknown-token-skip/1".to_vec(),
+            framed_digest(
+                b"airk-preprocessing/1",
+                &[b"exact-utf8/no-truncation/unknown-token-skip/1"],
+            ),
             b"sum-f64/l2-f64/cast-f32/zero-or-empty-none/1".to_vec(),
             b"airk-local-word-vectors/1".to_vec(),
             manifest.dimensions,
@@ -1069,15 +1089,7 @@ fn descriptor_for_platform(
         DescriptorManifest::Onnx(manifest) => (
             serde_json::to_vec(manifest)?,
             manifest.tokenizer_sha256.as_bytes().to_vec(),
-            serde_json::to_vec(&(
-                MAX_INPUT_BYTES,
-                manifest.max_tokens,
-                if onnx_runtime == ONNX_FP16_RUNTIME {
-                    "tokenizers-0.23.2/fancy-regex/utf8-boundary-prefix/trim-empty-none/raw-single-encoding/right-truncation-reserve-specials-stride0/right-PAD-type0/smallest-32-64-128-256-512-or-context/shared-fp16-cpu-f32-cuda-f16/1"
-                } else {
-                    "tokenizers-0.23.2/fancy-regex/utf8-boundary-prefix/trim-empty-none/raw-single-encoding/right-truncation-reserve-specials-stride0/right-PAD-type0/smallest-32-64-128-256-512-or-context/int8-per-text-batch1/3"
-                },
-            ))?,
+            onnx_preprocessing(onnx_runtime, manifest.max_tokens)?,
             manifest.pooling.as_bytes().to_vec(),
             onnx_runtime.as_bytes().to_vec(),
             manifest.dimensions,
@@ -1088,7 +1100,7 @@ fn descriptor_for_platform(
         version: 1,
         model: digest(b"airk-model-manifest/1", &manifest),
         tokenizer: digest(b"airk-tokenizer/1", &tokenizer),
-        preprocessing: digest(b"airk-preprocessing/1", &preprocessing),
+        preprocessing,
         pooling: digest(b"airk-pooling/1", &pooling),
         normalization: digest(
             b"airk-normalization/1",

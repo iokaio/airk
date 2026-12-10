@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Built-in gte payload and route limits shared by the service and retrieval.
 
-use super::{Backend, Vendor};
 use crate::identity::{Sha256Digest, framed_digest};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -30,18 +29,6 @@ pub enum GteRoute {
 impl GteRoute {
     /// The most candidates one request may offer for scoring.
     pub const MAX_PAIRS: usize = GteRoute::Cpu.max_pairs();
-
-    pub const fn backend(self) -> Backend {
-        match self {
-            Self::Cpu => Backend::Cpu,
-        }
-    }
-
-    pub const fn vendor(self) -> Vendor {
-        match self {
-            Self::Cpu => Vendor::Other,
-        }
-    }
 
     pub const fn graph(self) -> &'static str {
         match self {

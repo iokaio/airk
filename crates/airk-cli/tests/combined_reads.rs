@@ -562,7 +562,7 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
     use hyper_util::rt::TokioIo;
 
     // This case states the status of a service that has loaded no model
-    // (unchecked, no route) on every channel. With a staged model the
+    // (unchecked, idle) on every channel. With a staged model the
     // startup warm-up changes that status while the case runs, so it uses
     // the installation without one.
     let fixture = Fixture::without_gte_payload(false, false)?;
@@ -583,7 +583,7 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
     assert!(scoring.search_enabled && scoring.screen_context_enabled);
     assert!(scoring.ordinary_retrieval);
     assert_eq!(scoring.verification, Verification::Unchecked);
-    assert!(scoring.active_route.is_none());
+    assert!(scoring.availability.is_none());
 
     let listener = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
     let token = airk_ipc::http_access::load(&fixture.control, &listener.endpoint)?;
@@ -647,7 +647,7 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
         assert_ne!(cli.configuration_revision, revision);
         revision = cli.configuration_revision.clone();
         assert_eq!(cli.verification, Verification::Unchecked);
-        assert!(cli.active_route.is_none() && cli.ordinary_retrieval);
+        assert!(cli.availability.is_none() && cli.ordinary_retrieval);
         let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
             .header("host", &host)
             .header("origin", &origin)
@@ -8265,7 +8265,7 @@ async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() 
         ensure!(code == 0, "{stderr}");
         let status: Status = serde_json::from_str(&stdout)?;
         assert!(status.ordinary_retrieval);
-        assert!(status.active_route.is_none());
+        assert!(status.availability.is_none());
         Ok::<_, anyhow::Error>(status)
     };
     let read_search = || async {
@@ -8414,8 +8414,6 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
     // This is the core witness for both scoring defaults on and the (8, 8) child policy.
-    // Decision 86 removed the workbench.scoring.gpu row, which restores the
-    // digest recorded before a47e4b5fd added it.
     assert_eq!(document.digest, "3b0e843fe869ee12");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;

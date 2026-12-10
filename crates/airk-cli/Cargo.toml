@@ -10,7 +10,6 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-gpu-cuda = ["local-inference", "airk-service/gpu-cuda"]
 default = []
 gte-model-tests = ["local-inference", "airk-service/gte-model-tests"]
 # Private Windows debug-only foreground integration fixture.

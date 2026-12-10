@@ -581,21 +581,22 @@ fn workbench_console_non_terminal_input_refuses_with_one_shot_guidance() {
 }
 
 #[test]
-fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
-    let value = serde_json::json!({
-        "schema": "airk.workbench.scoring-status/3", "configuration_revision": "absent",
-        "search_enabled": false, "screen_context_enabled": true, "target": null,
-        "model": "Alibaba-NLP/gte-reranker-modernbert-base", "model_revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
-        "catalog_sha256": "b".repeat(64), "verification": "verified", "ordinary_retrieval": true,
-        "active_route": {"backend":"cpu", "vendor":"other", "availability":"verified"}
-    });
-    let mut status = serde_json::from_value(value).unwrap();
+fn scoring_status_text_reports_model_integrity_availability_and_effective_settings() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i3/cpu-scoring.json"
+    ))
+    .unwrap();
+    let scoring = serde_json::from_value(fixture["status"].clone()).unwrap();
+    let mut status =
+        super::scoring_status(airk_core::service::ControlResponse::WorkbenchScoring { scoring })
+            .unwrap();
+    assert_eq!(serde_json::to_value(&status).unwrap(), fixture["status"]);
     let text = super::scoring_status_text(&status);
     for line in [
         "Built-in model: Alibaba-NLP/gte-reranker-modernbert-base",
         "Revision: f7481e6055501a30fb19d090657df9ec1f79ab2c",
         "Verification: Verified: matches this build's fingerprints",
-        "Active route: CPU",
+        "CPU scorer: Ready",
         "Search reranking off (default on)",
         "Screen context selection on (default on)",
     ] {
@@ -619,10 +620,10 @@ fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
         }
     }
     assert!(!text.contains("CPU fallback"));
-    status.active_route = None;
+    status.availability = None;
     status.verification = airk_core::workbench_scoring::Verification::IntegrityFailed;
     let text = super::scoring_status_text(&status);
-    assert!(text.contains("Active route: No active route"));
+    assert!(text.contains("CPU scorer: Idle"));
     assert!(text.contains("files differ from this build"));
     assert!(!text.contains("Verified:"));
 }

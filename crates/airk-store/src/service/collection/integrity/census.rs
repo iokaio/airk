@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bounded census evidence only: no accelerated authority without mutation producers.
+//! Bounded census evidence only: index shortcuts require evidence from mutation producers.
 use super::*;
 #[cfg(not(windows))]
 use std::collections::BTreeSet;

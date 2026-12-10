@@ -41,12 +41,12 @@ const LAB_TEXT: &str = concat!(
     "```\n",
 );
 
-/// A path that needs a hosted, billed account, a GPU workstation and Windows.
+/// A path that needs a hosted, billed account and Windows.
 const GUIDE_TEXT: &str = concat!(
     "# Escalation path\n",
     "\n",
     "A hosted analyzer requires a cloud account.\n",
-    "It requires a GPU with 48 GB of memory.\n",
+    "The guide was written for version 1.50.\n",
     "Windows only: run it from the workstation.\n",
 );
 
@@ -178,7 +178,7 @@ fn bash_fence_with_info_attributes_cites_the_install_without_an_outcome_claim() 
 }
 
 #[test]
-fn an_account_or_device_the_audience_lacks_conflicts_by_the_closed_table() {
+fn only_explicit_audience_account_and_platform_constraints_conflict() {
     let text = delivered(GUIDE, GUIDE_TEXT, &["minutes-20", "no-cloud-account"]).unwrap();
     assert!(
         text.contains(&format!(
@@ -187,24 +187,13 @@ fn an_account_or_device_the_audience_lacks_conflicts_by_the_closed_table() {
         )),
         "{text}"
     );
-    assert!(
-        !text.contains("`no GPU`") && !text.contains("constraint `Linux`"),
-        "{text}"
-    );
+    assert!(!text.contains("constraint `Linux`"), "{text}");
     assert!(!text.contains("learner-visible outcome"), "{text}");
-    let text = delivered(GUIDE, GUIDE_TEXT, &["linux", "no-gpu"]).unwrap();
-    for line in [
-        format!(
-            "- prerequisite `GPU` at {} conflicts with the stated audience constraint `no GPU`",
-            at(GUIDE, 4)
-        ),
-        format!(
-            "- prerequisite `Windows only` at {} conflicts with the stated audience constraint `Linux`",
-            at(GUIDE, 5)
-        ),
-    ] {
-        assert!(text.contains(&line), "{line}\n{text}");
-    }
+    let text = delivered(GUIDE, GUIDE_TEXT, &["linux"]).unwrap();
+    assert!(text.contains(&format!(
+        "- prerequisite `Windows only` at {} conflicts with the stated audience constraint `Linux`",
+        at(GUIDE, 5)
+    )), "{text}");
     assert!(!text.contains("`cloud account`"), "{text}");
     for said in ["analyzer", "48 GB", "workstation", "1.50"] {
         assert!(!text.contains(said), "{said}: {text}");
@@ -214,8 +203,8 @@ fn an_account_or_device_the_audience_lacks_conflicts_by_the_closed_table() {
 #[test]
 fn the_public_control_delivers_nothing() {
     // Negated requirements are not prerequisites, and plain prose has no checkpoint.
-    let doc = "# Notes\n\nThe design is described below. No cloud account or GPU is needed.\n";
-    assert!(delivered("docs/notes.md", doc, &["no-cloud-account", "no-gpu"]).is_none());
+    let doc = "# Notes\n\nThe design is described below. No cloud account is needed.\n";
+    assert!(delivered("docs/notes.md", doc, &["no-cloud-account"]).is_none());
     let prose = "# Architecture\n\nThe server indexes documents and answers questions.\n";
     assert!(delivered("docs/arch.md", prose, &["minutes-20"]).is_none());
 }
@@ -415,12 +404,12 @@ fn install_commands_are_pinned_only_to_exact_versions() {
 #[test]
 fn optional_negated_and_unrelated_clauses_do_not_prove_conflicts() {
     let doc = concat!(
-        "A GPU is not required.\n",
+        "A subscription is not required.\n",
         "A cloud account is optional.\n",
         "A local account is required. Cloud deployments are also supported.\n",
         "You should see a result.\n",
     );
-    let text = delivered(LAB, doc, &["no-cloud-account", "no-gpu"]).unwrap();
+    let text = delivered(LAB, doc, &["no-cloud-account"]).unwrap();
     assert!(text.contains("optional"), "{text}");
     assert!(!text.contains("conflicts"), "{text}");
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Backend, Target, Vendor};
+use super::Target;
 use crate::identity::{Incarnation, Sha256Digest};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -115,15 +115,6 @@ impl Availability {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(rename = "WorkbenchScoringRouteStatus")]
-#[serde(deny_unknown_fields)]
-pub struct RouteStatus {
-    pub vendor: Vendor,
-    pub backend: Backend,
-    pub availability: Availability,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "WorkbenchScoringVerification")]
 #[serde(rename_all = "snake_case")]
@@ -149,8 +140,9 @@ pub struct Status {
     #[schemars(with = "String")]
     pub catalog_sha256: Sha256Digest,
     pub verification: Verification,
-    #[schemars(required, schema_with = "nullable_route")]
-    pub active_route: Option<RouteStatus>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    #[schemars(required, schema_with = "nullable_availability")]
+    pub availability: Option<Availability>,
     pub ordinary_retrieval: bool,
 }
 
@@ -259,6 +251,6 @@ fn nullable_target(generator: &mut SchemaGenerator) -> Schema {
     generator.subschema_for::<Option<Target>>()
 }
 
-fn nullable_route(generator: &mut SchemaGenerator) -> Schema {
-    generator.subschema_for::<Option<RouteStatus>>()
+fn nullable_availability(generator: &mut SchemaGenerator) -> Schema {
+    generator.subschema_for::<Option<Availability>>()
 }

@@ -1,11 +1,11 @@
 # Native MiniLM catalog
 
 The active profile is `minilm-l6-v2-fp16-v1`, selected on supported CPUs.
-It authenticates one shared ONNX weight asset with independent CPU FP32 and
-CUDA FP16 graph views. Catalog and unpacked asset inventory are exact, and
-legacy manifests retain their original embedding descriptors for readiness
-and regeneration. GPU execution and its actual native observations belong
-to the [MiniLM embedding contract](../minilm_fp16/CONTRACT.md).
+It authenticates the ONNX asset and its tokenizer. AIRK runs the top-level
+graph on CPU, widening FP16 learned weights to FP32 for computation. The
+released 16,384-byte input and 256-token preprocessing policy has the
+fixed digest `1fd562af0de01bdd7dd0efaed23888848c73162ae52d3226b0aa76c08fc1c7eb`.
+The model manifest and existing CPU vector identities remain stable. The inspector reports OS-usable CPU instructions independently of profile selection.
 
 ## Historical original-baseline policy
 

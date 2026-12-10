@@ -1,0 +1,72 @@
+{
+  "status": {
+    "schema": "airk.workbench.scoring-status/3",
+    "configuration_revision": "absent",
+    "search_enabled": false,
+    "screen_context_enabled": true,
+    "target": "x86_64-pc-windows-msvc",
+    "model": "Alibaba-NLP/gte-reranker-modernbert-base",
+    "model_revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+    "catalog_sha256": "2525252525252525252525252525252525252525252525252525252525252525",
+    "verification": "verified",
+    "availability": "verified",
+    "ordinary_retrieval": true
+  },
+  "readiness": [
+    {
+      "verification": "unchecked",
+      "availability": null
+    },
+    {
+      "verification": "missing",
+      "availability": null
+    },
+    {
+      "verification": "integrity_failed",
+      "availability": null
+    },
+    {
+      "verification": "verified",
+      "availability": null
+    },
+    {
+      "verification": "verified",
+      "availability": "verified"
+    }
+  ],
+  "resources": {
+    "query_concurrency": 16,
+    "preset": "balanced",
+    "extraction_threads": null,
+    "inference_threads": null,
+    "memory_bytes": null,
+    "background_io_bytes_per_second": null
+  },
+  "absent_status_fields": ["route", "active_route", "detail", "fallback_reason", "backend", "vendor"],
+  "service_and_workbench_operations": [
+    "service.abandon_lifecycle",
+    "service.configure_resources",
+    "service.health",
+    "service.login_startup_install",
+    "service.login_startup_status",
+    "service.login_startup_uninstall",
+    "service.record_client_error",
+    "service.resources",
+    "service.restart",
+    "service.stop",
+    "service.workers",
+    "workbench.client_inventory",
+    "workbench.scoring_status"
+  ],
+  "read_refusals": [
+    "unsupported",
+    "model_absent",
+    "integrity",
+    "insufficient_host_memory",
+    "budget",
+    "busy",
+    "timed_out",
+    "configuration_changed",
+    "runtime"
+  ]
+}

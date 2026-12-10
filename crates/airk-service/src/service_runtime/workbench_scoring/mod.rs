@@ -6,8 +6,8 @@ use airk_core::{
     service::ControlResponse,
     workbench_scoring::{
         Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, GTE_MODEL, GTE_REVISION,
-        GteRoute, ReadRefusal, Request, RouteStatus, SEARCH_KEY, STATUS_SCHEMA, ScoringUse, Status,
-        Target, Verification, raw_digest,
+        GteRoute, ReadRefusal, Request, SEARCH_KEY, STATUS_SCHEMA, ScoringUse, Status, Target,
+        Verification, raw_digest,
     },
 };
 use std::sync::Arc;
@@ -67,10 +67,10 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
                 (false, Some(ReadRefusal::Integrity)) => Verification::IntegrityFailed,
                 (false, _) => Verification::Unchecked,
             };
-            (verification, native.active_route)
+            (verification, native.active)
         }
         #[cfg(not(feature = "local-inference"))]
-        (Verification::Unchecked, None)
+        (Verification::Unchecked, false)
     };
     Status {
         schema: STATUS_SCHEMA.into(),
@@ -82,11 +82,7 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
         model_revision: GTE_REVISION.into(),
         catalog_sha256: raw_digest(CATALOG),
         verification,
-        active_route: active.map(|route: GteRoute| RouteStatus {
-            vendor: route.vendor(),
-            backend: route.backend(),
-            availability: Availability::Verified,
-        }),
+        availability: active.then_some(Availability::Verified),
         ordinary_retrieval: true,
     }
 }

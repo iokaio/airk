@@ -10,7 +10,6 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-gpu-cuda = ["local-inference", "airk-retrieval/gpu-cuda", "airk-host/gpu-cuda", "dep:ring"]
 default = []
 local-inference = ["airk-kernel/local-inference", "airk-retrieval/local-inference", "bundled-model", "airk-host/local-inference", "airk-endpoint/local-inference"]
 bundled-model = []
@@ -35,7 +34,6 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "sync"] }
 tempfile.workspace = true
 sha2.workspace = true
-ring = { workspace = true, optional = true }
 schemars = "1.2.2"
 bytes.workspace = true
 http.workspace = true

@@ -302,7 +302,6 @@ dependencies = [
  "http-body",
  "http-body-util",
  "libc",
- "ring",
  "rusqlite",
  "schemars",
  "serde",
@@ -519,15 +518,12 @@ dependencies = [
  "diskann",
  "diskann-vector",
  "futures",
- "half",
- "libc",
  "ort",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokenizers",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2309,7 +2305,6 @@ version = "2.0.0-rc.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fa7e49bd669d32d7bc2a15ec540a527e7764aec722a45467814005725bcd721"
 dependencies = [
- "half",
  "ndarray",
  "ort-sys",
  "smallvec 2.0.0-alpha.10",

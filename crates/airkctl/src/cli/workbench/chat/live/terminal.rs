@@ -444,7 +444,7 @@ mod tests {
             ("Local scoring", "", "Requests 2"),
             (
                 "Local scoring",
-                "Model download · 1234 bytes · GPU",
+                "Model download · 1234 bytes · CPU",
                 "1234 bytes",
             ),
             (

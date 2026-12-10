@@ -1523,22 +1523,25 @@ async fn in_place_upgrade_refuses_unlisted_notice_at_candidate_destination() -> 
 }
 
 #[tokio::test]
-async fn cpu_cuda_cpu_upgrade_chain_reuses_the_predecessors_retired_notice_path() -> Result<()> {
+async fn upgrade_chain_reuses_the_predecessors_retired_notice_path() -> Result<()> {
     const CPU_NOTICE: &str = "notices/dependencies/static-onnx-runtime/abseil_cpp/LICENSE.txt";
-    const CUDA_NOTICE: &str = "notices/dependencies/cuda/LICENSE.txt";
+    const INTERMEDIATE_NOTICE: &str = "notices/dependencies/intermediate/LICENSE.txt";
     let mut journey = Journey::new_with_version(
         "1.8.220",
         "1.8.221",
         OperationKind::Upgrade,
         &[(CPU_NOTICE, b"1.8.220 CPU notice")],
-        &[(CUDA_NOTICE, b"1.8.221 CUDA notice")],
+        &[(INTERMEDIATE_NOTICE, b"1.8.221 intermediate notice")],
     )?;
     let program = PathBuf::from(&journey.operation.locations.program);
     let install_id = journey.original.record.install_id;
     journey.prepare("upgrade").await?;
     journey.finish().await?;
     assert!(!program.join(CPU_NOTICE).try_exists()?);
-    assert_eq!(fs::read(program.join(CUDA_NOTICE))?, b"1.8.221 CUDA notice");
+    assert_eq!(
+        fs::read(program.join(INTERMEDIATE_NOTICE))?,
+        b"1.8.221 intermediate notice"
+    );
 
     journey.next_upgrade("1.8.223", &[(CPU_NOTICE, b"1.8.223 CPU notice")])?;
     assert_eq!(journey.original.record.version, "1.8.221");
@@ -1546,7 +1549,7 @@ async fn cpu_cuda_cpu_upgrade_chain_reuses_the_predecessors_retired_notice_path(
     journey.prepare("upgrade").await?;
     journey.finish().await?;
     assert_eq!(fs::read(program.join(CPU_NOTICE))?, b"1.8.223 CPU notice");
-    assert!(!program.join(CUDA_NOTICE).try_exists()?);
+    assert!(!program.join(INTERMEDIATE_NOTICE).try_exists()?);
     Ok(())
 }
 

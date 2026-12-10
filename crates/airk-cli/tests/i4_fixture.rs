@@ -338,7 +338,7 @@ fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> 
                 request: Request::Status,
             })?;
             if matches!(&status, ControlResponse::WorkbenchScoring { scoring }
-                if scoring.active_route.is_some())
+                if scoring.availability.is_some())
             {
                 break;
             }
@@ -439,7 +439,7 @@ fn scoring_through_private_installation() -> anyhow::Result<()> {
         identity::Incarnation,
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{
-            Availability, Backend, ContextCandidate, ContextScoring, Request, Verification,
+            Availability, ContextCandidate, ContextScoring, Request, Verification,
         },
     };
     use anyhow::{Context, ensure};
@@ -473,7 +473,7 @@ fn scoring_through_private_installation() -> anyhow::Result<()> {
                 request: Request::Status,
             })?;
             if matches!(&status, ControlResponse::WorkbenchScoring { scoring }
-                if scoring.active_route.is_some())
+                if scoring.availability.is_some())
             {
                 return Ok::<_, anyhow::Error>(status);
             }
@@ -531,11 +531,7 @@ fn scoring_through_private_installation() -> anyhow::Result<()> {
     };
     assert!(scoring.search_enabled && scoring.screen_context_enabled && scoring.ordinary_retrieval);
     assert_eq!(scoring.verification, Verification::Verified);
-    let route = scoring
-        .active_route
-        .context("fixture did not select a scorer route")?;
-    assert_eq!(route.backend, Backend::Cpu);
-    assert_eq!(route.availability, Availability::Verified);
+    assert_eq!(scoring.availability, Some(Availability::Verified));
     Ok(())
 }
 

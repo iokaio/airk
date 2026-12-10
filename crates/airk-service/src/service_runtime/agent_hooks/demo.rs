@@ -2,12 +2,12 @@
 //! N42, decision A61: what a demo document needs and shows, before an example is chosen.
 //!
 //! After an explicit `prepare_demo` request that states an audience constraint (no cloud account,
-//! no GPU, Linux machines or a length in minutes) and a completed read of a Markdown document
+//! Linux machines or a length in minutes) and a completed read of a Markdown document
 //! through A64's rooted evidence reader, the returned, hash-verified lines are scanned for three
 //! things:
 //!
 //! - prerequisites: prose lines with a closed cue (`requires`, `prerequisite`, `you need`,
-//!   `subscription`, `account`, `GPU`, `Windows only`, `Linux`, `SDK`, `API key` and similar) that
+//!   `subscription`, `account`, `Windows only`, `Linux`, `SDK`, `API key` and similar) that
 //!   no negation precedes, and list items under a prerequisites heading;
 //! - version pins: package install commands in fenced blocks or inline code (`dotnet add package`,
 //!   `pip install`, `npm install`, `cargo add`, `cargo install`, `go get`, `gem install`,
@@ -16,7 +16,7 @@
 //!   `expected output` or a similar closed cue.
 //!
 //! A prerequisite conflicts with the stated audience through a closed table only: a cloud account
-//! against `no cloud account`, Windows only against Linux and a GPU against `no GPU`. Output is
+//! against `no cloud account` and Windows only against Linux. Output is
 //! built only from fixed text, guarded package names and versions, and citations. It never
 //! repeats prose and never chooses the demo.
 
@@ -55,7 +55,7 @@ const MAX_TOKEN_CHARS: usize = 80;
 const NEGATIONS: [&str; 10] = [
     "no", "not", "without", "never", "keyless", "none", "don't", "doesn't", "isn't", "cpu-only",
 ];
-const PREREQUISITE_CUES: [(&str, &str); 23] = [
+const PREREQUISITE_CUES: [(&str, &str); 20] = [
     ("requires", "requires"),
     ("required", "required"),
     ("prerequisite", "prerequisite"),
@@ -69,9 +69,6 @@ const PREREQUISITE_CUES: [(&str, &str); 23] = [
     ("accounts", "account"),
     ("billing", "billing"),
     ("bills", "billing"),
-    ("gpu", "GPU"),
-    ("gpus", "GPU"),
-    ("cuda", "CUDA"),
     ("windows only", "Windows only"),
     ("windows-only", "Windows only"),
     ("only on windows", "Windows only"),
@@ -209,9 +206,6 @@ fn prerequisite(line: u32, text: &str, listed: bool, audience: &[String]) -> Opt
     }
     if has("linux") && cues.contains(&"Windows only") {
         conflicts.push(("Windows only", "Linux"));
-    }
-    if has("no-gpu") && (cues.contains(&"GPU") || cues.contains(&"CUDA")) {
-        conflicts.push(("GPU", "no GPU"));
     }
     Some(Prerequisite {
         line,
@@ -596,7 +590,6 @@ struct Style {
 fn push_audience(text: &mut FactText, code: &str) -> Option<()> {
     match code {
         "no-cloud-account" => text.literal("no cloud account"),
-        "no-gpu" => text.literal("no GPU"),
         "linux" => text.literal("Linux"),
         other => {
             let minutes = other.strip_prefix("minutes-")?;

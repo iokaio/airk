@@ -526,10 +526,8 @@ pub(crate) fn initialize_runtime() -> Result<()> {
     ensure_runtime_environment()
 }
 
-/// Create the process ORT environment through AIRK's owner, once. Callers that
-/// use `ort` directly (the Workbench scorer) call this before any session or
-/// allocator so that a later protected CUDA admission finds AIRK's environment
-/// instead of one created implicitly by `ort`.
+/// Initialize the shared process environment before the scorer creates an
+/// allocator or the embedding pool opens its first session.
 pub fn ensure_runtime_environment() -> Result<()> {
     static READY: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
     READY
@@ -566,6 +564,33 @@ pub fn ensure_runtime_environment() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_runtime_registers_only_the_cpu_provider() -> Result<()> {
+        use ort::ortsys;
+        let mut providers = std::ptr::null_mut();
+        let mut count = 0;
+        // ORT owns the array and its C strings until ReleaseAvailableProviders.
+        ortsys![unsafe GetAvailableProviders(&mut providers, &mut count)?];
+        ensure!(!providers.is_null(), "linked ORT returned no provider list");
+        // SAFETY: a successful call with one provider exposes its C string at index zero.
+        let name = if count == 1 && !unsafe { *providers }.is_null() {
+            Some(
+                unsafe { std::ffi::CStr::from_ptr(*providers) }
+                    .to_bytes()
+                    .to_vec(),
+            )
+        } else {
+            None
+        };
+        ortsys![unsafe ReleaseAvailableProviders(providers, count)?];
+        assert_eq!(
+            name.as_deref(),
+            Some(b"CPUExecutionProvider".as_slice()),
+            "registered provider count {count}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn airk_owns_the_environment_before_direct_ort_users() -> Result<()> {

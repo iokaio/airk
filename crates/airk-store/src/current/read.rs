@@ -78,7 +78,7 @@ pub struct CurrentRead {
     /// Meta `collection_state`, decoded once when the reader opened.
     pub(super) state: Option<super::collection::CollectionState>,
     /// Kept so service code that installs an authority still compiles. The
-    /// plain index has no private accelerators: readers stay strict.
+    /// plain index has no private projections: readers stay strict.
     pub(crate) private_query: std::sync::OnceLock<
         std::sync::Arc<crate::service::collection::integrity::native_owner::PrivateQueryAuthority>,
     >,
@@ -109,7 +109,7 @@ impl CurrentRead {
         );
         Ok(())
     }
-    /// The plain index has no private accelerators; every reader is strict.
+    /// The plain index has no private projections; every reader is strict.
     pub fn private_query_eligible(&self) -> Result<bool> {
         self.live()?;
         Ok(false)

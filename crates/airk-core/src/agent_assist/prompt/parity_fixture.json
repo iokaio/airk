@@ -2173,7 +2173,7 @@
     },
     {
       "id": "prompt-tests/prepare-demo-positive-01",
-      "prompt": "Prepare a demo for Linux laptops with no GPU, 10 minutes long.",
+      "prompt": "Prepare a demo for Linux laptops, 10 minutes long.",
       "expected": [
         [],
         {
@@ -2185,7 +2185,6 @@
       "allowed_intent": "prepare_demo",
       "enabled_identifiers": [
         "audience.linux",
-        "audience.no-gpu",
         "audience.minutes-10"
       ]
     },

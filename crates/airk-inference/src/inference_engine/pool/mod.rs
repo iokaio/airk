@@ -25,9 +25,6 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod accounting;
-mod embedding_route;
-#[cfg(all(test, feature = "gpu-cuda", feature = "test-support"))]
-mod embedding_route_tests;
 mod owner;
 mod retirement;
 pub use owner::{InferenceOwner, NativeCompletionWitness};
@@ -74,14 +71,6 @@ pub(crate) struct Engine {
     reuses: u64,
     used: Instant,
     inference_threads: Arc<AtomicUsize>,
-    allow_embedding_gpu: Arc<AtomicBool>,
-    embedding_unsettled: Arc<AtomicBool>,
-    embedding_observation:
-        Arc<Mutex<Option<airk_core::inference_provider::EmbeddingRouteObservation>>>,
-    #[cfg(feature = "gpu-cuda")]
-    gpu_lease: Option<Arc<airk_store::service::ServiceLease>>,
-    #[cfg(feature = "gpu-cuda")]
-    gpu_resident: Option<embedding_route::Resident>,
     #[cfg(any(test, feature = "test-support"))]
     before_compute: Option<ComputeHook>,
     #[cfg(any(test, feature = "test-support"))]
@@ -170,6 +159,12 @@ fn location_key(
 }
 
 impl Engine {
+    fn retire_model(&mut self) {
+        self.model = None;
+        self.model_lease = None;
+        self.model_key = None;
+    }
+
     fn admit_owner(&mut self, worker: Incarnation, alive: &Arc<AtomicBool>) -> Result<()> {
         // A queued request from an expired connection cannot retire a repaired owner.
         ensure!(alive.load(Ordering::Acquire), "pool request canceled");
@@ -213,13 +208,6 @@ impl Engine {
             reuses: 0,
             used: Instant::now(),
             inference_threads: Arc::new(AtomicUsize::new(1)),
-            allow_embedding_gpu: Arc::new(AtomicBool::new(false)),
-            embedding_unsettled: Arc::new(AtomicBool::new(false)),
-            embedding_observation: Arc::new(Mutex::new(None)),
-            #[cfg(feature = "gpu-cuda")]
-            gpu_lease: None,
-            #[cfg(feature = "gpu-cuda")]
-            gpu_resident: None,
             #[cfg(any(test, feature = "test-support"))]
             before_compute: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -266,7 +254,7 @@ impl Engine {
             return Ok(());
         }
         // Retire incompatible inference state before allocating its replacement.
-        self.retire_model()?;
+        self.retire_model();
         require_live(owner)?;
         if let ModelLocation::Shared { objects } = location.as_ref() {
             let source = self
@@ -335,7 +323,7 @@ impl Engine {
                 );
                 let source = airk_kernel::service_configuration::ProtectedModelInput(&directory);
                 let set = source.inspect_plan()?;
-                self.retire_model()?;
+                self.retire_model();
                 let _installed = self.model_files.install_readers(&set, |name| {
                     use airk_core::model_objects::ModelAssetSource;
                     Ok(Box::new(std::io::Cursor::new(
@@ -359,7 +347,7 @@ impl Engine {
                         objects: self.model_files.publish_default(&set)?,
                     });
                 }
-                self.retire_model()?;
+                self.retire_model();
                 let _lease = self.model_files.install_readers(&set, |name| {
                     Ok(Box::new(std::io::Cursor::new(
                         airk_host::bundled_assets::EmbeddedAssets::bytes(name)?,
@@ -536,12 +524,13 @@ impl Engine {
                         };
                         // Model selection may perform a slow native load. Recheck
                         // the authoritative fence after it, at actual inference.
-                        require_live(owner)?;
                         #[cfg(any(test, feature = "test-support"))]
                         if let Some(hook) = self.before_compute.as_mut() {
+                            require_live(owner)?;
                             hook(self.compute_context.as_ref(), &request);
                         }
-                        self.handle_model_request(&binding, owner, request)
+                        require_live(owner)?;
+                        super::handle(request, &mut self.model, &mut None)
                     }
                     Binding::Tokenizer { path } => {
                         ensure!(
@@ -604,18 +593,8 @@ fn process_work(engine: &mut Engine, work: Work, closing: &AtomicBool) {
         }
         Work::Sweep => {
             engine.retire_disconnected();
-            #[cfg(feature = "gpu-cuda")]
-            if !engine.allow_embedding_gpu.load(Ordering::Acquire)
-                && engine.retire_embedding_cuda().is_err()
-            {
-                closing.store(true, Ordering::Release);
-                return;
-            }
             if engine.sessions.is_empty() && engine.used.elapsed() > Duration::from_secs(60) {
-                if engine.retire_model().is_err() {
-                    closing.store(true, Ordering::Release);
-                    return;
-                }
+                engine.retire_model();
                 engine.tokenizer = None;
                 engine.tokenizer_path = None;
             }
@@ -691,11 +670,6 @@ fn process_work(engine: &mut Engine, work: Work, closing: &AtomicBool) {
             {
                 engine.compute_context = None;
             }
-            if engine.embedding_unsettled.load(Ordering::Acquire) {
-                // The exact native work is still outstanding. Preserve its charge.
-                std::mem::forget(charge);
-                closing.store(true, Ordering::Release);
-            }
             let _ = reply.send(protocol::ResultEnvelope {
                 project: envelope.project,
                 worker: envelope.worker,
@@ -710,17 +684,12 @@ fn process_work(engine: &mut Engine, work: Work, closing: &AtomicBool) {
             engine.release_owner(worker, None);
             // Only the actual engine queue, after earlier compute completes,
             // can publish this exact generation's provider completion witness.
-            if !engine.embedding_unsettled.load(Ordering::Acquire) {
-                completed.store(true, Ordering::Release);
-            }
+            completed.store(true, Ordering::Release);
         }
         Work::CloseEngine { accounting } => {
             engine.sessions.clear();
             engine.owners.clear();
-            if engine.retire_model().is_err() {
-                closing.store(true, Ordering::Release);
-                return;
-            }
+            engine.retire_model();
             engine.tokenizer = None;
             engine.tokenizer_path = None;
             accounting.mark_engine_barrier();
@@ -800,17 +769,6 @@ pub struct State {
     pub accounting: Option<Arc<accounting::Accounting>>,
 }
 impl State {
-    #[cfg(feature = "gpu-cuda")]
-    fn embedding_deadline(&self, grant: &protocol::Grant) -> Result<Instant> {
-        let grants = self
-            .grants
-            .lock()
-            .map_err(|_| anyhow::anyhow!("pool authorization unavailable"))?;
-        let authorization = grants.get(&grant.token).context("pool grant expired")?;
-        ensure!(Instant::now() < authorization.expires, "pool grant expired");
-        Ok(authorization.expires)
-    }
-
     fn grant_live(&self, grant: &protocol::Grant) -> Result<bool> {
         let grants = self
             .grants

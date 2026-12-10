@@ -548,7 +548,7 @@ pub(crate) enum ScoringCommand {
         #[arg(long)]
         screen_context: bool,
     },
-    /// Show settings, built-in model verification and active route.
+    /// Show settings, built-in model verification and scorer availability.
     Status,
 }
 

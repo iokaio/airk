@@ -206,7 +206,7 @@ const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
 const TEST_MATRIX_INTENT: &str = "design_test_matrix";
 const PREPARE_DEMO_INTENT: &str = "prepare_demo";
-/// A closed audience constraint of a demo request: `no-cloud-account`, `no-gpu`, `linux` or
+/// A closed audience constraint of a demo request: `no-cloud-account`, `linux` or
 /// `minutes-N`.
 const DEMO_AUDIENCE: &str = "audience.";
 const RECONCILE_REPORTS_INTENT: &str = "reconcile_reports";
@@ -1700,7 +1700,7 @@ fn decision_summary_request(keywords: &str) -> bool {
 }
 
 fn audience_code(code: &str) -> bool {
-    matches!(code, "no-cloud-account" | "no-gpu" | "linux")
+    matches!(code, "no-cloud-account" | "linux")
         || code
             .strip_prefix("minutes-")
             .and_then(|n| n.parse::<u32>().ok())
@@ -1708,7 +1708,7 @@ fn audience_code(code: &str) -> bool {
 }
 
 /// A61: a direct request to prepare, plan, pick, run or teach a demo, workshop, lab or tutorial
-/// that states at least one closed audience constraint: no cloud account, no GPU, Linux machines
+/// that states at least one closed audience constraint: no cloud account, Linux machines
 /// or a length in minutes. Reported and quoted text is opaque here.
 fn demo_request(keywords: &str) -> Option<Vec<String>> {
     let lower = keywords.to_ascii_lowercase();
@@ -1780,7 +1780,6 @@ fn demo_request(keywords: &str) -> Option<Vec<String>> {
                 "account" | "accounts" if before(1) == Some("cloud") && modifier(2) => {
                     Some("no-cloud-account".to_owned())
                 }
-                "gpu" | "gpus" if modifier(1) => Some("no-gpu".to_owned()),
                 "linux" if matches!(before(1), Some("for" | "on" | "a" | "the")) => {
                     Some("linux".to_owned())
                 }

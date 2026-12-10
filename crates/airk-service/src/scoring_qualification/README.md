@@ -15,7 +15,7 @@ overrun or elapsed deadline causes a nonzero exit code.
 `--verify-workbench-scoring-threads` is a diagnostic. It times eight-pair
 requests under the thread policies named with `--policies` (for example
 `1x4,2x2`, sessions by threads) and checks every session against the INT8
-witness. It never gates packaging. Decision 86 removed the `--gpu` gate.
+witness. It never gates packaging.
 
 The feature-enabled native model lane covers the complete panel of tokens,
 masks, independent INT8 logits, FP32 rankings and cold and warm deadlines.

@@ -1069,7 +1069,7 @@ trim and remove commands apply to both forms.
 
 ### Browser local scoring
 
-The authenticated browser reads the resident service's built-in model, revision, verification, active route and settings through `workbench.scoring_status`. A project link opens those settings in Workbench Search. The CLI and editor change Search reranking and Screen context selection independently on the private owner channel, using the reviewed configuration revision. Both settings default on. The signed payload supplies the model on every installation. [Decision 74](../../../../docs/campaigns/workbench-v2/decisions.md)
+The authenticated browser reads the resident service's built-in model, revision, verification, scorer availability and settings through `workbench.scoring_status`. A project link opens those settings in Workbench Search. The CLI and editor change Search reranking and Screen context selection independently on the private owner channel, using the reviewed configuration revision. Both settings default on. The signed payload supplies the model on every installation. [Decision 74](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 Under decision 62, an explicit read of a turn may return recording_address in the top-level snapshot. It contains the recording index and recording session for that click. The owner requests it from its authenticated recording connection at read time. A missing registration, disabled activity policy, expired scope, or unavailable recorder omits the field. Stored events, vendor messages and the frozen packet carry no recording address. The CLI, I2 and project browser use the same turn read.
 

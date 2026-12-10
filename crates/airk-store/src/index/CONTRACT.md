@@ -195,7 +195,7 @@ here first.
   digest `framed_digest(b"airk-index/source-measurement/1", [path])`
   (`plain_writer::source_measurement_key`).
 - **changes.** None. The index keeps no change history (format 2).
-- **Accelerators and integrity.** `private_query_eligible` is false; every
+- **Private projections and integrity.** `private_query_eligible` is false; every
   projection is `None`; lexical seals, Merkle proofs, grants, the journal and
   object reclamation have no counterpart. Verify completes for the selected
   revision after auditing retained inputs and checking SQLite integrity,

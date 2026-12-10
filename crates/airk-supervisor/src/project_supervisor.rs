@@ -1069,11 +1069,6 @@ enum Envelope {
         reply: oneshot::Sender<ControlResponse>,
     },
 }
-/// MiniLM embeddings use a GPU only in an internal `gpu-cuda` build. 1.9
-/// ships without that feature, so embeddings always run on CPU, and there is
-/// no user setting (decision 86).
-#[cfg(feature = "local-inference")]
-const EMBEDDING_GPU: bool = cfg!(feature = "gpu-cuda");
 
 pub enum ResourceUpdate {
     Replace(airk_core::service_resources::ResourceConfiguration),
@@ -2359,8 +2354,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         let started = Pool::start(&root, instance, resources.snapshot().inference_threads_limit);
                         match started {
                             Ok(started) => {
-                                #[cfg(feature = "local-inference")]
-                                started.configure_embedding_gpu(EMBEDDING_GPU && !configuration_error);
                                 pool_recovery.started(started.identity());
                                 pool = Some(started);
                                 log.record_code(airk_core::service_logs::LogKind::ModelRecovery, None, None, Some("helper_started"));
@@ -2594,10 +2587,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                     let _ = pool.configure_threads(resources.snapshot().inference_threads_limit);
                                 }
                             }
-                            #[cfg(feature = "local-inference")]
-                            if let Some(pool) = &pool {
-                                pool.configure_embedding_gpu(EMBEDDING_GPU && result.is_ok());
-                            }
                             let response = if result.is_ok() {
                                 configuration_error = false;
                                 ControlResponse::Resources {
@@ -2668,8 +2657,8 @@ WorkerAdmission {
                                 let id = airk_inference::service_inference::process_id(pool);
                                 let status = pool.status()?;
                                 let provider = airk_inference::service_inference::provider_status(pool)?;
-                                let last_embedding = airk_inference::service_inference::embedding_route(pool)?;
-                                Ok::<_, anyhow::Error>((id, status, provider, last_embedding))
+
+                                Ok::<_, anyhow::Error>((id, status, provider))
                             }) {
                                 Some(Ok((
                                     id,
@@ -2680,7 +2669,6 @@ WorkerAdmission {
                                         age_ms,
                                     },
                                     provider,
-                                    last_embedding,
                                 ))) => ControlResponse::EmbeddingStatus {
                                     available: provider.as_ref().is_none_or(|provider|provider.admission_open&&provider.failure.is_none()),
                                     process_id: id,
@@ -2690,7 +2678,6 @@ WorkerAdmission {
                                     sessions,
                                     observation_age_ms: Some(age_ms),
                                     provider,
-                                    last_embedding,
                                 },
                                 None => ControlResponse::EmbeddingStatus {
                                     available: false,
@@ -2701,7 +2688,6 @@ WorkerAdmission {
                                     sessions: 0,
                                     observation_age_ms: None,
                                     provider:None,
-                                    last_embedding:None,
                                 },
                                 _ => ControlResponse::Failure {
                                     code: "embedding_observation_busy".into(),

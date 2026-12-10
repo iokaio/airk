@@ -1259,8 +1259,8 @@ fn audit_imported_projection(
                     .context("import projection disappeared during certification")?,
             )
         } else {
-            // Compatible omission still audits the authoritative resource. Missing
-            // acceleration is incomplete coverage, never permission to skip bytes.
+            // Compatible omission still audits the authoritative resource. A
+            // missing projection is incomplete coverage, never permission to skip bytes.
             read.analysis(store)?
                 .context("analysis disappeared during audit")?;
             None

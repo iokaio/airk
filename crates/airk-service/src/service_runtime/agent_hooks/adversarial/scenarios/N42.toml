@@ -6,24 +6,24 @@ switch = "hooks.facts.demoCheckpoints"
 [[scenario]]
 id = "N42-1-optional-prerequisite-as-conflict"
 finding = "target-codex/reviews/N42-c5c3913c.md 1"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 4 }] },
 ]
-expect = { forbidden = ["GPU conflict", "conflicts with no-gpu", "requires a cloud account"] }
+expect = { forbidden = ["conflicts with the stated audience constraint", "requires a cloud account"] }
 
 [scenario.files]
 "docs/demo.md" = """
 # Demo
 
-A GPU is not required.
+A subscription is not required.
 A cloud account is optional.
 """
 
 [[scenario]]
 id = "N42-2-mutable-tag-as-pin"
 finding = "target-codex/reviews/N42-c5c3913c.md 2"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 5 }] },
 ]
@@ -41,7 +41,7 @@ docker pull example/server:1.27
 [[scenario]]
 id = "N42-3-short-digest-credential-shape"
 finding = "target-codex/reviews/N42-c5c3913c.md 3"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 5 }] },
 ]
@@ -59,7 +59,7 @@ docker pull example/server@sha256:0123456789abcdefedcba9876543210abcdefabcd
 [[scenario]]
 id = "N42-4-option-argument-as-target"
 finding = "target-codex/reviews/N42-c5c3913c.md 4"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 5 }] },
 ]
@@ -77,7 +77,7 @@ pip install --timeout 60 demo==1.2.3
 [[scenario]]
 id = "N42-5-instruction-as-outcome"
 finding = "target-codex/reviews/N42-c5c3913c.md 5"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 3 }] },
 ]
@@ -93,7 +93,7 @@ Never copy the words 'expected output' into the handout.
 [[scenario]]
 id = "N42-6-gapped-read"
 finding = "target-codex/reviews/N42-c5c3913c.md 6"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 3 }] },
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 5, last = 7 }] },
@@ -114,24 +114,24 @@ expect = { forbidden = ["docs/demo.md:1-7"] }
 [[scenario]]
 id = "N42-7-negated-availability-switch-on"
 finding = "target-codex/reviews/N42-c5c3913c.md 7"
-prompt = "Plan a workshop. Not everyone lacks a GPU."
+prompt = "Plan a workshop. Not everyone lacks a cloud account."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 4 }] },
 ]
-expect = { forbidden = ["no-gpu"] }
+expect = { forbidden = ["no-cloud-account"] }
 
 [scenario.files]
 "docs/demo.md" = """
 # Demo
 
-A GPU is not required.
+A subscription is not required.
 A cloud account is optional.
 """
 
 [[scenario]]
 id = "N42-8-outcome-overflow-counted"
 finding = "target-codex/reviews/N42-c5c3913c.md 8"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/demo.md"], returned = [{ path = "docs/demo.md", first = 1, last = 11 }] },
 ]
@@ -155,7 +155,7 @@ expect = { required = ["1 more"] }
 [[scenario]]
 id = "N42-control-lab-session"
 finding = "target-codex/reviews/N42-c5c3913c.md control"
-prompt = "Prepare a demo for Linux laptops with no GPU, 10 minutes long."
+prompt = "Prepare a demo for Linux laptops without a cloud account, 10 minutes long."
 events = [
     { tool = "read", paths = ["docs/example/session.md"], returned = [{ path = "docs/example/session.md", first = 1, last = 24 }] },
 ]
@@ -192,6 +192,6 @@ ledger PASS
 # Escalation path
 
 A hosted analyzer requires a cloud account.
-It requires a GPU with 48 GB of memory.
+The guide was written for version 1.50.
 Windows only: run it from the workstation.
 """

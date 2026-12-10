@@ -111,13 +111,12 @@ pub(crate) struct Predecessor {
 
 fn isolated_i4() -> bool {
     #[cfg(all(test, windows))]
-    if super::in_place_journey::pointer().is_some() {
-        return true;
-    }
+    let isolated = super::in_place_journey::pointer().is_some();
+    #[cfg(not(all(test, windows)))]
+    let isolated = false;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    return airk_ipc::portable_fixture::selected().is_some();
-    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
-    false
+    let isolated = isolated || airk_ipc::portable_fixture::selected().is_some();
+    isolated
 }
 
 /// The pre-split installation roots that exist (both channels, both layout

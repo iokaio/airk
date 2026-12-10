@@ -2575,7 +2575,7 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             model_revision: "fixture-revision".into(),
             catalog_sha256: project,
             verification: Verification::Unchecked,
-            active_route: None,
+            availability: None,
             ordinary_retrieval: true,
         },
     })?;

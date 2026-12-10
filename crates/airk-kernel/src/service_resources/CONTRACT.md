@@ -2,6 +2,11 @@
 
 Owner: `airk-kernel::service_resources` ([source](../service_resources.rs)). The project supervisor calls it from its single admission actor. [Service resources](../../../../docs/architecture/service/service-resources.md) describes the presets, overrides and observations.
 
+## Stored policy
+
+The host decodes `resources-1.4.json` directly as `ResourceConfiguration`.
+The same closed fields and validation apply on disk and on the wire.
+
 ## Reservations
 
 Admission compares a sum of reservations with the memory limit. The reservations are estimates, not OS limits.

@@ -7,17 +7,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
-mod assets;
 mod bundle;
 mod control;
 
-pub use assets::{Asset, AssetRole};
 pub use bundle::*;
 pub use control::{
     Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, ContextSelection,
-    ContextTruncation, ReadRefusal, Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META,
-    STATUS_SCHEMA, ScoredSearchPosition, ScoringUse, SearchScoring, Status, Verification,
-    coverage_notes,
+    ContextTruncation, ReadRefusal, Request, SEARCH_KEY, SEARCH_SCORING_META, STATUS_SCHEMA,
+    ScoredSearchPosition, ScoringUse, SearchScoring, Status, Verification, coverage_notes,
 };
 
 #[derive(
@@ -67,32 +64,6 @@ impl fmt::Display for Target {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.triple())
     }
-}
-
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[schemars(rename = "WorkbenchScoringVendor")]
-#[serde(rename_all = "snake_case")]
-pub enum Vendor {
-    Nvidia,
-    Radeon,
-    Intel,
-    Apple,
-    Other,
-}
-
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[schemars(rename = "WorkbenchScoringBackend")]
-#[serde(rename_all = "snake_case")]
-pub enum Backend {
-    Cpu,
-    Cuda,
-    D3d12,
-    Vulkan,
-    Metal,
 }
 
 pub fn raw_digest(bytes: &[u8]) -> Sha256Digest {

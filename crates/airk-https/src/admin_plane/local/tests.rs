@@ -143,22 +143,11 @@ async fn bearer_scoring_status_is_read_only_and_matches_native() {
 
     const PATH: &str = "/admin/api/v1/call/workbench.scoring_status";
     const SAME_ORIGIN: &str = "http://localhost:9332";
-    let expected = json!({
-        "status": "workbench_scoring",
-        "scoring": {
-            "schema": "airk.workbench.scoring-status/3",
-            "configuration_revision": "fixture-revision",
-            "search_enabled": true,
-            "screen_context_enabled": false,
-            "target": "x86_64-pc-windows-msvc",
-            "model": "Alibaba-NLP/gte-reranker-modernbert-base",
-            "model_revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
-            "catalog_sha256": "2525252525252525252525252525252525252525252525252525252525252525",
-            "verification": "verified",
-            "active_route": {"vendor":"other","backend":"cpu","availability":"verified"},
-            "ordinary_retrieval": true
-        }
-    });
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i3/cpu-scoring.json"
+    ))
+    .unwrap();
+    let expected = json!({"status":"workbench_scoring","scoring":fixture["status"]});
     let scoring: airk_core::workbench_scoring::Status =
         serde_json::from_value(expected["scoring"].clone()).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -192,6 +181,17 @@ async fn bearer_scoring_status_is_read_only_and_matches_native() {
     assert_eq!(response["result"], expected);
 
     let table = operations::table().unwrap();
+    let mut operations: Vec<_> = table
+        .operations
+        .iter()
+        .map(|row| row.operation.as_str())
+        .filter(|name| name.starts_with("service.") || name.starts_with("workbench."))
+        .collect();
+    operations.sort_unstable();
+    assert_eq!(
+        json!(operations),
+        fixture["service_and_workbench_operations"]
+    );
     let row = table.admin_row("workbench.scoring_status").unwrap();
     assert_eq!(row.effect, Effect::Read);
     assert!(row.authorization.contains(&Authorization::AdminLocalRead));

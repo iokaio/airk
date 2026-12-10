@@ -2,7 +2,7 @@
 
 Search reranking and screen-context selection use the same configurable
 gte scorer. Both switches start on. The status read shows model verification
-and the active route. Verified means all five installed files matched the
+and whether the CPU scorer is ready. Verified means all five installed files matched the
 signed build's length and SHA-256 pins at load. Relevance can vary with the
 query, passages and model.
 
@@ -15,7 +15,7 @@ graph bytes directly to ORT. Missing or mismatched files yield a typed fallback
 to the ordinary result.
 
 Scoring runs on CPU on every platform (decision 86). It uses the publisher
-INT8 graph and a capped ORT allocator. There is no GPU route.
+INT8 graph and a capped ORT allocator.
 
 A request offers up to eight candidates. The service scores them in
 ordinary rank order, each pair alone at its natural width. AIRK's pair

@@ -4,6 +4,10 @@ Owner: `../inference_provider.rs`; pure serialized observations do not prove
 native ownership, barrier completion or permission to retire workers. The service
 retains the actual native ownership and completion witnesses.
 
+The embedding status reports availability, process and worker identity, model loads,
+reuse, session count, observation age and the native provider status. The former
+`last_embedding` route and fallback observation are removed.
+
 ## Fixed resident reference accounting
 
 ProviderStatus and CompletionObservation bound model_references_outstanding by

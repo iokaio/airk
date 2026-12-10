@@ -9,7 +9,7 @@
       "qualification": {
         "verified_platforms": [],
         "evidence": "docs/indexing/performance-plan.md#q9-one-model-file-or-two-follows-from-q2",
-        "scope": "Shared FP16 learned weights, explicit FP32 CPU compute, and separately admitted batched CUDA compute. Platform qualification is recorded separately."
+        "scope": "MiniLM runs on CPU with FP16 learned weights and FP32 arithmetic. Platform qualification is recorded separately."
       },
       "manifest": {
         "schema": 2,

@@ -1493,18 +1493,6 @@
     {
       "accepted": false,
       "base": "two_parts_valid",
-      "error": "Answer GPU decision precision must be stated",
-      "id": "gpu_without_precision",
-      "replace": [
-        {
-          "pointer": "/decisions/1/precision",
-          "remove": true
-        }
-      ]
-    },
-    {
-      "accepted": false,
-      "base": "two_parts_valid",
       "error": "deterministic Answer decision carries model facts",
       "id": "deterministic_with_scores",
       "replace": [
@@ -2469,7 +2457,7 @@
           {
             "availability": "ready",
             "profile": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
-            "reason": "Compact on CUDA",
+            "reason": "Compact on CPU",
             "scope": {
               "authorization": "0606060606060606060606060606060606060606060606060606060606060606",
               "catalog": "02020202020202020202020202020202",
@@ -2578,13 +2566,13 @@
                 "symbol": "A"
               }
             ],
-            "device": "cuda",
+            "device": "cpu",
             "margin": 1.5,
             "model": "arbiter",
             "need": 1,
             "ordinal": 2,
             "part": 1,
-            "precision": "float16",
+            "precision": "float32",
             "receipt": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
             "roster_digest": "554e83a73e6cdfc0ffc9c09fc5ecd83b64c834daaa58599ca1c7f5e809a19c7d",
             "round": 1,
@@ -2614,12 +2602,12 @@
                 "symbol": "B"
               }
             ],
-            "device": "cuda",
+            "device": "cpu",
             "model": "arbiter",
             "need": 1,
             "ordinal": 3,
             "part": 2,
-            "precision": "float16",
+            "precision": "float32",
             "receipt": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
             "roster_digest": "554e83a73e6cdfc0ffc9c09fc5ecd83b64c834daaa58599ca1c7f5e809a19c7d",
             "round": 1,
@@ -2877,7 +2865,7 @@
           {
             "availability": "ready",
             "profile": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
-            "reason": "Compact on CUDA",
+            "reason": "Compact on CPU",
             "scope": {
               "authorization": "0606060606060606060606060606060606060606060606060606060606060606",
               "catalog": "02020202020202020202020202020202",

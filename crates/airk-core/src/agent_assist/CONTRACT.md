@@ -19,6 +19,8 @@ alone. [Current trail read and disclosure](../workbench_records/READ_CONTRACT.md
 - One data file, `test_catalog.json`, compiled into the product with
   `include_str!` and validated when first used. Correcting an entry is a data
   change with a test.
+- The `shader-assembly` entry groups shader and assembly source files. Its
+  languages and test-convention lookup are unchanged in 1.9.
 - An entry groups languages that share test conventions. Each language of the
   indexer's adapter registry is in exactly one entry; the conformance test
   `airk-ingest/tests/test_catalog_conformance.rs` fails when a registered
@@ -3243,7 +3245,7 @@ detectors, and needs an empty ordinary intent. A positive clause opening with
 a request to prepare, plan, pick, run or teach a demo, workshop, lab or similar
 must state at least one closed audience constraint in the same clause. The
 supported constraints are `audience.no-cloud-account`
-(a negated `cloud account`), `audience.no-gpu` (a negated `GPU`),
+(a negated `cloud account`),
 `audience.linux` or `audience.minutes-N` (1 to 600). The codes are the
 detector's selectors, validated by A14 and kept out of ranking terms; reported
 and quoted text cannot activate it. The public N42 prompt does not activate it:
@@ -3260,7 +3262,7 @@ indented examples and unknown command contexts supply no evidence.
 
 - prerequisites: prose lines with a closed cue (`requires`, `required`,
   `prerequisite`, `you need`, `needs`, `subscription`, `account`, `billing`,
-  `GPU`, `CUDA`, `Windows only`, `Linux`, `macOS`, `SDK`, `API key`) on
+  `Windows only`, `Linux`, `macOS`, `SDK`, `API key`) on
   unnegated lines, and bullet items under an observed prerequisites heading.
   An explicit optional marker withholds a conflict;
 - version pins: `dotnet add package`, `dotnet tool install`, `pip install`,
@@ -3278,7 +3280,7 @@ indented examples and unknown command contexts supply no evidence.
 Fences are tracked by marker and length, so a fence shown inside a longer fence
 is not an opener. The conflict table applies only to an explicit, unnegated
 requirement in a single clause. It pairs a cloud account with `no cloud
-account`, `Windows only` with `Linux`, and `GPU` or `CUDA` with `no GPU`.
+account` and `Windows only` with `Linux`.
 Delivery is fixed text, closed cue and audience labels, guarded package names
 and versions, and citations: the prerequisites, "prerequisite <x> at path:line
 conflicts with the stated audience constraint <y>", "install of <p> at path:line

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared build script for the service and command-line client.
 //! Windows VERSIONINFO comes from the Cargo package version and is linked into
-//! the respective executable. The service also declares Linux CUDA exports.
+//! the respective executable.
 
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -9,27 +9,6 @@ fn main() {
     println!("cargo:rerun-if-changed=../airk-cli/build.rs");
     let is_service = env::var("CARGO_PKG_NAME").as_deref() == Ok("airk-cli");
     let target = env::var("TARGET").expect("TARGET");
-    if is_service
-        && target == "x86_64-unknown-linux-gnu"
-        && env::var_os("CARGO_FEATURE_GPU_CUDA").is_some()
-    {
-        println!("cargo:rerun-if-env-changed=AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256");
-        println!("cargo:rerun-if-env-changed=AIRK_STATIC_LINUX_CUDA_BUILD_SHA256");
-        if env::var_os("AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256").is_some()
-            && env::var_os("AIRK_STATIC_LINUX_CUDA_BUILD_SHA256").is_some()
-        {
-            for name in [
-                "OrtGetApiBase",
-                "airk_ort_bootstrap_linux_cuda_v1",
-                "airk_ort_collect_final_placement_v1",
-                "airk_ort_collect_final_graph_metadata_v1",
-            ] {
-                println!(
-                    "cargo:rustc-link-arg-bin=airksvc=-Wl,--undefined={name},--export-dynamic-symbol={name}"
-                );
-            }
-        }
-    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

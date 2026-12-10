@@ -62,9 +62,6 @@ pub fn load(root: &Path) -> Result<ResourceConfiguration> {
     load_stored(root)
 }
 /// The stored configuration for a carrier that copies it to a successor.
-/// A file written before decision 86 may carry the three GPU keys that
-/// decision removed; they are dropped on reading, so an upgrade keeps the
-/// user's other resource settings.
 pub fn load_stored(root: &Path) -> Result<ResourceConfiguration> {
     let path = root.join("resources-1.4.json");
     check(&path)?;
@@ -76,13 +73,7 @@ pub fn load_stored(root: &Path) -> Result<ResourceConfiguration> {
     let mut bytes = Vec::new();
     file.take(4097).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 4096, "oversize resource configuration");
-    let mut stored: serde_json::Value = serde_json::from_slice(&bytes)?;
-    if let Some(fields) = stored.as_object_mut() {
-        for removed in ["allow_gpu", "gpu_opt_in", "allow_embedding_gpu"] {
-            fields.remove(removed);
-        }
-    }
-    let configuration: ResourceConfiguration = serde_json::from_value(stored)?;
+    let configuration: ResourceConfiguration = serde_json::from_slice(&bytes)?;
     configuration.validate()?;
     Ok(configuration)
 }
@@ -154,28 +145,13 @@ mod tests {
         };
         save(&root, &first)?;
         let second = ResourceConfiguration {
+            preset: airk_core::service_resources::ResourcePreset::Throughput,
             query_concurrency: 64,
             extraction_threads: Some(3),
             ..Default::default()
         };
         save(&root, &second)?;
-        // A file written before decision 86 keeps its other settings; the
-        // three removed GPU keys are dropped, and the next save omits them.
-        std::fs::write(
-            root.join("resources-1.4.json"),
-            br#"{"allow_gpu":true,"gpu_opt_in":"user_choice","allow_embedding_gpu":false,"query_concurrency":64,"preset":"throughput","extraction_threads":3,"inference_threads":null,"memory_bytes":null,"background_io_bytes_per_second":null}"#,
-        )?;
-        let upgraded = load(&root)?;
-        assert_eq!(
-            upgraded.preset,
-            airk_core::service_resources::ResourcePreset::Throughput
-        );
-        save(&root, &upgraded)?;
-        assert_eq!(
-            std::fs::read_to_string(root.join("resources-1.4.json"))?,
-            r#"{"query_concurrency":64,"preset":"throughput","extraction_threads":3,"inference_threads":null,"memory_bytes":null,"background_io_bytes_per_second":null}"#
-        );
-        assert_eq!(load(&root)?.extraction_threads, Some(3));
+        assert_eq!(load(&root)?, second);
         assert_eq!(load(&root)?.query_concurrency, 64);
         for query_concurrency in [0, 2, 5, 63, 66] {
             assert!(

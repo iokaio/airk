@@ -45,7 +45,6 @@ pub fn detect_capabilities() -> ModelCapabilities {
                 "dotprod",
                 std::arch::is_aarch64_feature_detected!("dotprod"),
             ),
-            ("fp16", std::arch::is_aarch64_feature_detected!("fp16")),
             ("i8mm", std::arch::is_aarch64_feature_detected!("i8mm")),
         ] {
             if available {

@@ -124,7 +124,7 @@ pub(crate) fn run(timing: bool) -> Result<serde_json::Value> {
         );
         ensure!(Instant::now() < deadline, "gte qualification timed out");
         let mut report = serde_json::json!({
-            "backend": route.backend(),
+            "backend": "cpu",
             "logit": logit,
             "reference_logit": reference,
             "tolerance": tolerance,
@@ -132,7 +132,7 @@ pub(crate) fn run(timing: bool) -> Result<serde_json::Value> {
             "peak_resident_bytes": peak,
         });
         if timing {
-            // Same shape on both routes: four pairs of about 440 tokens each.
+            // Timing shape: four pairs of about 440 tokens each.
             let passage =
                 "The service loads the scoring graph once and returns one logit for each pair. "
                     .repeat(28);

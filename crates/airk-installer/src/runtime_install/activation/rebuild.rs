@@ -596,7 +596,6 @@ pub(in crate::runtime_install) async fn activate(
             })
             .collect(),
         roster,
-        // Carried as stored: the successor service applies the opt-in GPU rule.
         resources: airk_host::service_resource_policy::load_stored(&old_control)?,
         clean_break,
         capture_complete: clean_break.then_some(false),

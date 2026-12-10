@@ -10,7 +10,6 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-gpu-cuda = ["local-inference", "airk-inference/gpu-cuda", "airk-supervisor/gpu-cuda", "airk-host/gpu-cuda", "airk-retrieval/gpu-cuda"]
 default = []
 gte-model-tests = ["local-inference", "airk-retrieval/gte-model-tests"]
 test-i4-fixture = ["airk-process/test-i4-fixture", "airk-ipc/test-i4-fixture", "airk-retrieval/test-i4-fixture"]

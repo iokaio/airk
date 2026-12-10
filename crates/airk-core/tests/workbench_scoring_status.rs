@@ -5,40 +5,47 @@
 use airk_core::workbench_scoring::Status;
 use serde_json::{Value, json};
 
-fn base() -> Value {
-    json!({
-        "schema": "airk.workbench.scoring-status/3",
-        "configuration_revision": "absent",
-        "search_enabled": true,
-        "screen_context_enabled": true,
-        "target": "aarch64-apple-darwin",
-        "model": "Alibaba-NLP/gte-reranker-modernbert-base",
-        "model_revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
-        "catalog_sha256": "a".repeat(64),
-        "verification": "verified",
-        "active_route": {"vendor": "other", "backend": "cpu", "availability": "verified"},
-        "ordinary_retrieval": true
-    })
+fn fixture() -> Value {
+    serde_json::from_str(include_str!("../../../fixtures/split/i3/cpu-scoring.json")).unwrap()
 }
 
 #[test]
-fn the_cpu_status_round_trips_without_gpu_fields() {
-    let status: Status = serde_json::from_value(base()).unwrap();
-    assert_eq!(serde_json::to_value(&status).unwrap(), base());
-    let mut idle = base();
-    idle["active_route"] = Value::Null;
-    let status: Status = serde_json::from_value(idle.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&status).unwrap(), idle);
+fn cpu_status_settings_readiness_and_refusals_match_the_wire_fixture() {
+    use airk_core::{service_resources::ResourceConfiguration, workbench_scoring::ReadRefusal};
+    let cases = fixture();
+    assert_eq!(
+        serde_json::to_value(ResourceConfiguration::default()).unwrap(),
+        cases["resources"]
+    );
+    for readiness in cases["readiness"].as_array().unwrap() {
+        let mut expected = cases["status"].clone();
+        expected["verification"] = readiness["verification"].clone();
+        expected["availability"] = readiness["availability"].clone();
+        let status: Status = serde_json::from_value(expected.clone()).unwrap();
+        assert_eq!(serde_json::to_value(status).unwrap(), expected);
+    }
+    let schema = serde_json::to_value(schemars::schema_for!(ReadRefusal)).unwrap();
+    assert_eq!(schema["enum"], cases["read_refusals"]);
+    for refusal in cases["read_refusals"].as_array().unwrap() {
+        let expected = json!({
+            "state": "ordinary", "reason": refusal,
+            "scope": {"owner": "window", "scope_identity": "03".repeat(32), "catalog_revision": 5}
+        });
+        let envelope = json!({"_meta": {"airk.workbench.search-scoring/1": expected}});
+        let decoded = SearchScoring::from_tool_result(&envelope).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), expected);
+    }
 }
 
 #[test]
-fn the_removed_gpu_fields_refuse() {
-    let mut reason = base();
-    reason["fallback_reason"] = json!("no_gpu_route");
-    assert!(serde_json::from_value::<Status>(reason).is_err());
-    let mut detail = base();
-    detail["active_route"]["detail"] = json!("shape helpers on CPU");
-    assert!(serde_json::from_value::<Status>(detail).is_err());
+fn removed_status_fields_are_rejected() {
+    let cases = fixture();
+    for field in cases["absent_status_fields"].as_array().unwrap() {
+        let field = field.as_str().unwrap();
+        let mut status = cases["status"].clone();
+        status[field] = json!("unexpected");
+        assert!(serde_json::from_value::<Status>(status).is_err(), "{field}");
+    }
 }
 
 use airk_core::workbench_scoring::{ContextScoring, ScoringUse, SearchScoring, coverage_notes};

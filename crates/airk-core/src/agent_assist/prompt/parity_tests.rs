@@ -206,7 +206,7 @@ fn one_switch_enriches_only_its_reviewed_requests() {
 #[test]
 fn demo_request_refuses_unbound_and_negated_audiences() {
     for prompt in [
-        "Plan a workshop. Not everyone lacks a GPU.",
+        "Plan a workshop. Not everyone lacks a cloud account.",
         "Prepare lunch for the workshop on Linux.",
         "Prepare the room. Workshop on Linux.",
         "Do not prepare a workshop for Linux.",
@@ -214,7 +214,7 @@ fn demo_request_refuses_unbound_and_negated_audiences() {
         assert_eq!(super::demo_request(prompt), None, "{prompt}");
     }
     assert_eq!(
-        super::demo_request("Prepare a workshop for Linux without a GPU."),
-        Some(vec!["linux".to_owned(), "no-gpu".to_owned()]),
+        super::demo_request("Prepare a workshop for Linux without a cloud account."),
+        Some(vec!["linux".to_owned(), "no-cloud-account".to_owned()]),
     );
 }

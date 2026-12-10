@@ -36,7 +36,7 @@ impl<T> Default for Owner<T> {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Observation {
-    pub(super) active_route: Option<GteRoute>,
+    pub(super) active: bool,
     pub(super) verified: bool,
     pub(super) model_refusal: Option<ReadRefusal>,
 }
@@ -60,7 +60,7 @@ impl<T> Default for Custody<T> {
 impl<T> Custody<T> {
     fn revoke(&mut self) -> Option<T> {
         self.ticket.cancel();
-        self.observation.active_route = None;
+        self.observation.active = false;
         self.idle.take()
     }
 
@@ -78,7 +78,7 @@ impl<T> Custody<T> {
         if ticket.is_cancelled() {
             return Err(ReadRefusal::ConfigurationChanged);
         }
-        self.observation.active_route = model.as_ref().map(|_| GteRoute::Cpu);
+        self.observation.active = model.is_some();
         self.idle = model.take();
         Ok(())
     }
@@ -563,7 +563,7 @@ mod tests {
                 query_tokens: None,
             }
         );
-        assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
+        assert!(scorer.observe().active);
     }
 
     #[tokio::test]
@@ -760,7 +760,7 @@ mod tests {
         assert!(predecessor_was_released.load(Ordering::SeqCst));
         assert!(first_released.load(Ordering::SeqCst));
         assert!(!second_released.load(Ordering::SeqCst));
-        assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
+        assert!(scorer.observe().active);
         assert!(scorer.custody().idle.is_some());
     }
 
@@ -795,7 +795,7 @@ mod tests {
         assert_eq!(first, Err(ReadRefusal::ConfigurationChanged));
         assert!(second.is_ok(), "{second:?}");
         assert_eq!(loads.load(Ordering::SeqCst), 1);
-        assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
+        assert!(scorer.observe().active);
     }
 
     #[tokio::test]

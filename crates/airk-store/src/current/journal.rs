@@ -1927,7 +1927,7 @@ impl CurrentWriter<'_> {
                 occurrences,
             )?);
         }
-        // Imported accelerators select one exact authoritative component. Any
+        // Imported projections select one exact authoritative component. Any
         // source change without a new producer snapshot invalidates them.
         ensure!(
             !resources
@@ -2029,7 +2029,7 @@ impl CurrentWriter<'_> {
                     .context("current capacity overflow")?,
             )?;
         }
-        // Optional references use already admitted SQL slack. Acceleration may
+        // Optional references use already admitted SQL slack. Optional references may
         // not force otherwise unnecessary database growth.
         let optional_count = optional.len() + usize::from(imported.is_some());
         let optional_growth = (optional_count as u64)

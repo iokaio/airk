@@ -63,7 +63,7 @@ pub(crate) async fn scorer_settled(control: &Path, root: &Path) -> Result<()> {
         )
         .await;
         if let Ok(ControlResponse::WorkbenchScoring { scoring }) = &reply
-            && (scoring.active_route.is_some()
+            && (scoring.availability.is_some()
                 || !(scoring.search_enabled || scoring.screen_context_enabled)
                 || matches!(
                     scoring.verification,

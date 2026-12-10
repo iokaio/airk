@@ -330,22 +330,21 @@ fn scoring_console_status(
 }
 
 fn scoring_status_text(status: &airk_core::workbench_scoring::Status) -> String {
-    use airk_core::workbench_scoring::{Backend, Verification};
+    use airk_core::workbench_scoring::Verification;
     let verification = match status.verification {
         Verification::Unchecked => "Pending file verification",
         Verification::Verified => "Verified: matches this build's fingerprints",
         Verification::Missing => "Built-in files missing",
         Verification::IntegrityFailed => "Failed: files differ from this build",
     };
-    let route = match status.active_route.as_ref().map(|r| r.backend) {
-        None => "No active route",
-        Some(Backend::Cpu) => "CPU",
-        // Decision 86: 1.9 scores on CPU only. The wire enum keeps its other values.
-        Some(_) => "Other",
+    let availability = if status.availability.is_some() {
+        "Ready"
+    } else {
+        "Idle"
     };
     let setting = |enabled| if enabled { "on" } else { "off" };
     format!(
-        "Built-in model: {}\nRevision: {}\nVerification: {verification}\nActive route: {route}\nSearch reranking {} (default on)\nScreen context selection {} (default on)\nReranking results may vary with the query, indexed content, and scoring model.",
+        "Built-in model: {}\nRevision: {}\nVerification: {verification}\nCPU scorer: {availability}\nSearch reranking {} (default on)\nScreen context selection {} (default on)\nReranking results may vary with the query, indexed content, and scoring model.",
         status.model,
         status.model_revision,
         setting(status.search_enabled),
