@@ -1751,9 +1751,8 @@ mod tests {
         let owner = tempfile::tempdir()?;
         let root = owner.path().join("runtime");
         local_ipc::prepare_root(&root)?;
-        let (gate, identity, scope, caller) = fixture()?;
-
         for scoped_setup in [true, false] {
+            let (gate, identity, scope, caller) = fixture()?;
             let (mut worker, release) = super::super::tests::held_thread_owner(
                 &root,
                 identity,
