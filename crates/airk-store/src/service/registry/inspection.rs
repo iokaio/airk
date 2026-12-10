@@ -76,7 +76,7 @@ impl ServiceRegistry {
         Ok(())
     }
     pub fn inspection(&self, project: ProjectBinding) -> Result<Option<InspectionObservation>> {
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = self.read_transaction()?;
         let epoch: i64 = tx.query_row(
             "SELECT epoch FROM projects WHERE binding=?1",
             [project.to_string()],

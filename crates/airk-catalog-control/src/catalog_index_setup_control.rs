@@ -293,7 +293,9 @@ fn execute_inner(
                     && state.revision == request.expected_catalog_revision,
                 "setup review catalog changed"
             );
-            let review = crate::catalog_index_setup::review(control, &request).map_err(refused)?;
+            let review =
+                crate::catalog_index_setup::review_in_registry(control, &request, registry)
+                    .map_err(refused)?;
             ControlResponse::CatalogIndexSetupDraft {
                 request_digest: request.identity()?,
                 draft: IndexSetupDraft::new(

@@ -21,7 +21,7 @@ impl ServiceRegistry {
         &self,
         index_id: IndexId,
     ) -> Result<Option<NativeIndexRetirementEvidence>> {
-        let read = self.connection.unchecked_transaction()?;
+        let read = self.read_transaction()?;
         validate_existing(&read)?;
         let catalog = state(&read)?;
         ensure!(

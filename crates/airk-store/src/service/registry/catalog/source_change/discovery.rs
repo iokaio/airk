@@ -52,7 +52,7 @@ impl ServiceRegistry {
         &self,
         index_id: IndexId,
     ) -> Result<Option<SourceChangeObservation>> {
-        let read = self.connection.unchecked_transaction()?;
+        let read = self.read_transaction()?;
         super::super::validate_existing(&read)?;
         let catalog = super::super::state(&read)?;
         ensure!(

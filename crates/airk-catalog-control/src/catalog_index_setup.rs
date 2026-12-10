@@ -100,16 +100,32 @@ impl PreparedIndexSetup {
 /// Read-only review. New custom storage requires an existing canonical parent;
 /// only its explicitly selected leaf can be created by `prepare`.
 pub fn review(control: &Path, request: &IndexSetupRequest) -> Result<NativeSetupReview> {
-    review_inner(control, request, None)
+    review_inner(control, request, None, None)
 }
+
+pub(crate) fn review_in_registry(
+    control: &Path,
+    request: &IndexSetupRequest,
+    registry: &ServiceRegistry,
+) -> Result<NativeSetupReview> {
+    review_inner(control, request, None, Some(registry))
+}
+
 fn review_inner(
     control: &Path,
     request: &IndexSetupRequest,
     legacy_adoption: Option<Sha256Digest>,
+    registry: Option<&ServiceRegistry>,
 ) -> Result<NativeSetupReview> {
     airk_host::install_layout::validate_control_root(control)?;
     let control = control.canonicalize()?;
-    let registry = ServiceRegistry::open_saved(&control)?;
+    let saved;
+    let registry = if let Some(registry) = registry {
+        registry
+    } else {
+        saved = ServiceRegistry::open_saved(&control)?;
+        &saved
+    };
     let state = registry
         .catalog_state()?
         .context("native catalog unavailable")?;

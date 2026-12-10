@@ -312,13 +312,13 @@ matching, and contracts 0 and 1 still opening) and
 
 ## Stable committed registry observations
 
-Decision 89 phase 5 uses `with_unchanged_saved_before` to compose existing
-read-only operations under one deadline. Store compares SQLite's
-`PRAGMA data_version` on the same query-only connection before and after
-those operations. A concurrent commit makes the result unavailable for
-independent delivery. The service can then use its original serialized
-registry owner. Per-operation transactions and durable receipt keys retain
-their contracts under the live journal policy.
+Management observations compose read-only operations in one deferred
+snapshot under the original deadline. The read pins its committed view
+after admission, so commits that completed before the request are visible.
+Component reads share that snapshot, including nested page and receipt
+reads. An overlapping WAL commit does not invalidate the in-flight view.
+The next observation opens its own view and sees the later commit.
+Saved connections are query-only and never acquire writer admission.
 
 Opening a current, initialized registry validates the compiled recovery,
 removal and audit tables without rewriting the schema version. The

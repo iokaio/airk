@@ -213,12 +213,17 @@ A registry observation has six seconds from admission. Independent saved
 observations get up to 500 ms at dispatch. An owner-backed review can use
 up to two seconds for its SQLite wait and native validation. Both reserve
 250 ms for response delivery. A request dispatched after four seconds can
-use the full saved-observation allowance. Independent observations check the
-original namespace and service instance. Job status reads one committed row
-and does not wait for catalog reconciliation or discard that row after an
-unrelated WAL commit. Catalog-dependent observations also check the active
-gate clock and discard results if a concurrent commit changes their database
-view. Requests requiring the owner keep their original
+use the full saved-observation allowance. Independent registry observations
+check the original namespace and service instance in a fresh committed
+snapshot. Its revision checks and payload use the same view. A later
+overlapping commit and a lagging live catalog gate cannot send metadata
+reads back to the mutable owner. The live grant and delivery paths still
+check the gate at their own security boundaries. The diagnostic log ring
+can also be read while maintenance holds the registry.
+
+A catalog receipt read can report its durable proof immediately. A missing
+receipt for a retained intent still goes through serialized reconciliation
+to prove its outcome. Requests requiring that owner keep their original
 place and budget. Source mutation drafts and catalog previews use the
 writable owner to validate the change inside a rolled-back transaction.
 A refused native source mutation draft records the bounded cause chain in

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Observe committed metadata independently while the mutable registry and
-//! coordinator belong to maintenance. Only that owner can reconcile a clock.
+//! coordinator belong to maintenance.
 use super::{
-    CatalogRuntime, ControlResponse, Envelope, ServiceRegistry, effect_refusal, mailbox::Queued,
-    registry_failure_code, registry_request,
+    CatalogRuntime, ControlMethod, ControlResponse, Envelope, ServiceRegistry, effect_refusal,
+    logs_response, mailbox::Queued, registry_error_response, registry_failure_code,
+    registry_request, retirement_diagnostic_operation,
 };
 use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
 use airk_core::identity::Incarnation;
@@ -15,7 +16,9 @@ use std::{
 
 impl Envelope {
     pub(super) fn is_saved_observation(&self) -> bool {
-        matches!(self, Self::Request(method, _, _) if method.is_saved_registry_observation())
+        matches!(self, Self::Request(method, _, _)
+            if method.is_saved_registry_observation()
+                || matches!(method.as_ref(), ControlMethod::Logs { .. } | ControlMethod::CatalogReceipt { .. }))
     }
 }
 
@@ -42,28 +45,48 @@ impl SavedObservations {
         }
     }
 
-    fn current(
+    fn read(
         &self,
-        registry: &ServiceRegistry,
+        registry: &mut ServiceRegistry,
+        root: &Path,
         namespace: Incarnation,
-        catalog_dependent: bool,
-    ) -> anyhow::Result<bool> {
+        method: &ControlMethod,
+    ) -> anyhow::Result<Option<ControlResponse>> {
         if registry.incarnation()? != namespace
             || registry.recorded_service_instance()? != Some(self.instance)
         {
-            return Ok(false);
+            return Ok(Some(ControlResponse::Failure {
+                code: "service_instance_changed".into(),
+            }));
         }
-        let Some(gate) = self.gate.as_ref().filter(|_| catalog_dependent) else {
-            return Ok(true);
-        };
-        let (namespace, revision) = super::catalog_clock(registry)?;
-        Ok(gate
-            .catalog_clock()
-            .is_some_and(|clock| clock.namespace == namespace && clock.revision == revision))
+        let response = registry_request(registry, root, method.clone(), None);
+        if let ControlMethod::CatalogReceipt { caller, key } = method
+            && matches!(
+                response,
+                ControlResponse::CatalogReceipt {
+                    receipt: None,
+                    fence: None
+                }
+            )
+            && let Some(gate) = &self.gate
+        {
+            match gate.retained_request(*caller, key) {
+                // Store proves no durable receipt. The matching in-memory
+                // intent still needs its serialized owner to settle.
+                Ok(Some(_)) => return Ok(None),
+                Ok(None) => {}
+                Err(_) => {
+                    return Ok(Some(ControlResponse::Failure {
+                        code: "catalog_receipt_outcome_unknown".into(),
+                    }));
+                }
+            }
+        }
+        Ok(Some(response))
     }
 
-    /// A changed clock returns the original queued request to its serialized
-    /// owner. The saved connection is query-only and has no authority to advance it.
+    /// A saved read answers from one committed snapshot. Only a receipt
+    /// that requires reconciliation of a retained intent waits for the owner.
     pub(super) fn serve(
         &self,
         root: &Path,
@@ -75,33 +98,23 @@ impl SavedObservations {
             unreachable!()
         };
         let dispatched = Instant::now();
-        let deadline = queued.observation_deadline(dispatched);
+        let deadline = queued.observation_deadline(dispatched, true);
         let failed = |code: &str| ControlResponse::Failure { code: code.into() };
         let response = if frozen {
             failed("runtime_upgrade_in_progress")
         } else if let Some(refused) = effect_refusal(check.as_ref()) {
             refused
+        } else if deadline <= Instant::now() {
+            ControlResponse::registry_busy()
+        } else if let ControlMethod::Logs { limit } = method.as_ref() {
+            logs_response(root, *limit)
         } else {
-            let catalog_dependent = !matches!(method.as_ref(), super::ControlMethod::Job { .. });
             let observed = match self.namespace {
                 Err(code) => Ok(Some(failed(code))),
                 Ok(namespace) => {
-                    let observe = |registry: &mut ServiceRegistry| {
-                        if !self.current(registry, namespace, catalog_dependent)? {
-                            return Ok(None);
-                        }
-                        let response = registry_request(registry, root, (**method).clone(), None);
-                        Ok(self
-                            .current(registry, namespace, catalog_dependent)?
-                            .then_some(response))
-                    };
-                    if catalog_dependent {
-                        ServiceRegistry::with_unchanged_saved_before(root, deadline, observe)
-                            .map(Option::flatten)
-                    } else {
-                        // A committed Job is one SQLite row, independent of the catalog clock.
-                        ServiceRegistry::with_saved_before(root, Some(deadline), None, observe)
-                    }
+                    ServiceRegistry::with_saved_snapshot_before(root, deadline, |registry| {
+                        self.read(registry, root, namespace, method)
+                    })
                 }
             };
             match observed {
@@ -135,7 +148,12 @@ impl SavedObservations {
                     );
                     failed(refusal.code())
                 }
-                Err(_) => return Some(queued),
+                Err(error) => registry_error_response(
+                    root,
+                    retirement_diagnostic_operation(method),
+                    &error,
+                    true,
+                ),
             }
         };
         let Envelope::Request(_, reply, _) = queued.request else {

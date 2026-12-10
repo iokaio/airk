@@ -126,7 +126,7 @@ impl ServiceRegistry {
         &self,
         binding: ProjectBinding,
     ) -> Result<Option<IndexDefinition>> {
-        let read = self.connection.unchecked_transaction()?;
+        let read = self.read_transaction()?;
         validate_existing(&read)?;
         let catalog = state(&read)?;
         ensure!(

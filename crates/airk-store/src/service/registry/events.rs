@@ -63,7 +63,7 @@ impl ServiceRegistry {
         if let Some(project) = project {
             self.get(project)?;
         }
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = self.read_transaction()?;
         let namespace = self.incarnation()?;
         let (oldest, newest): (Option<i64>, Option<i64>) =
             tx.query_row("SELECT min(seq),max(seq) FROM service_events", [], |row| {

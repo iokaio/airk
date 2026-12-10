@@ -1214,7 +1214,7 @@ impl ServiceRegistry {
         Ok(record)
     }
     pub fn maintenance_plan(&self, id: Sha256Digest) -> Result<MaintenancePlan> {
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = self.read_transaction()?;
         plan(&tx, id)
     }
     pub fn maintenance_plan_page(
@@ -1224,7 +1224,7 @@ impl ServiceRegistry {
         limit: usize,
     ) -> Result<PlanPage> {
         ensure!((1..=32).contains(&limit), "invalid maintenance page bound");
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = self.read_transaction()?;
         let record = plan(&tx, id)?;
         let mut statement=tx.prepare("SELECT project FROM service_plan_items WHERE plan=?1 AND (?2 IS NULL OR project>?2) ORDER BY project LIMIT ?3")?;
         let mut rows = statement.query(params![

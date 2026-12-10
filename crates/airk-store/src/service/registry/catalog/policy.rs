@@ -436,7 +436,7 @@ impl ServiceRegistry {
         caller: Incarnation,
         key: &RequestKey,
     ) -> Result<(Option<airk_core::catalog_policy::PolicyResumeReceipt>, bool)> {
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = self.read_transaction()?;
         super::validate_existing(&tx)?;
         let (job, expired) = self.request_receipt(caller, key)?;
         let Some(job) = job else {
@@ -541,7 +541,7 @@ impl ServiceRegistry {
         Ok(project_snapshot(value))
     }
     pub fn catalog_policy_status(&self, id: IndexId) -> Result<Option<PolicySnapshot>> {
-        let read = self.connection.unchecked_transaction()?;
+        let read = self.read_transaction()?;
         super::validate_existing(&read)?;
         let value = snapshot(&read, id)?;
         read.commit()?;

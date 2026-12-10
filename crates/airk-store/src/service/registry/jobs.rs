@@ -367,7 +367,7 @@ impl ServiceRegistry {
             "queued job observation limit must be 1..32"
         );
         self.get(project)?;
-        let transaction = self.connection.unchecked_transaction()?;
+        let transaction = self.read_transaction()?;
         let mut statement = transaction.prepare("SELECT id FROM service_jobs WHERE project=?1 AND state='pending' ORDER BY seq LIMIT ?2")?;
         let ids = statement
             .query_map(params![project.to_string(), limit as i64], |row| {

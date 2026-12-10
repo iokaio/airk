@@ -481,7 +481,44 @@ fn decode(bytes: &[u8], epoch: i64, paused: bool) -> Result<RegisteredProject> {
     })
 }
 
+/// A bounded component read owns a deferred transaction when called alone
+/// and borrows the caller's snapshot when composing a complete observation.
+enum RegistryRead<'a> {
+    Owned(rusqlite::Transaction<'a>),
+    Snapshot(&'a Connection),
+}
+
+impl std::ops::Deref for RegistryRead<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::Owned(transaction) => transaction,
+            Self::Snapshot(connection) => connection,
+        }
+    }
+}
+
+impl RegistryRead<'_> {
+    fn commit(self) -> rusqlite::Result<()> {
+        match self {
+            Self::Owned(transaction) => transaction.commit(),
+            Self::Snapshot(_) => Ok(()),
+        }
+    }
+}
+
 impl ServiceRegistry {
+    fn read_transaction(&self) -> rusqlite::Result<RegistryRead<'_>> {
+        if self.connection.is_autocommit() {
+            self.connection
+                .unchecked_transaction()
+                .map(RegistryRead::Owned)
+        } else {
+            Ok(RegistryRead::Snapshot(&self.connection))
+        }
+    }
+
     /// Observe only an existing completed registry. Never initialize, migrate,
     /// prune receipts, or acquire service ownership for down-service diagnostics.
     pub fn open_saved(root: &Path) -> Result<Self> {
@@ -518,24 +555,31 @@ impl ServiceRegistry {
         turn(self)
     }
 
-    /// Observe committed metadata across several existing read transactions.
-    /// SQLite's data_version is comparable only on the same connection. A commit
-    /// by another connection during the observation invalidates the whole result.
-    pub fn with_unchanged_saved_before<T>(
+    /// Open a new query-only connection and pin one committed snapshot for
+    /// all parts of a read. A later writer commit cannot invalidate this view.
+    pub fn with_saved_snapshot_before<T>(
         root: &Path,
         deadline: std::time::Instant,
         read: impl FnOnce(&mut Self) -> Result<T>,
-    ) -> Result<Option<T>> {
+    ) -> Result<T> {
         Self::with_saved_before(root, Some(deadline), None, |registry| {
-            let version = |registry: &Self| -> rusqlite::Result<i64> {
-                registry
-                    .connection
-                    .pragma_query_value(None, "data_version", |row| row.get(0))
-            };
-            let before = version(registry)?;
-            let result = read(registry)?;
-            Ok((version(registry)? == before).then_some(result))
+            registry.with_read_snapshot(read)
         })
+    }
+
+    /// Compose one observation against the connection's current committed
+    /// view. The first read pins it, and component readers share that view.
+    /// The caller supplies the lock deadline and only invokes read handlers.
+    pub fn with_read_snapshot<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        self.connection.execute_batch("BEGIN DEFERRED")?;
+        let result = read(self);
+        let closed = self.connection.execute_batch("ROLLBACK");
+        let value = result?;
+        closed?;
+        Ok(value)
     }
 
     /// The namespace of a saved registry, authenticated by one read-only open that waits for a
@@ -1252,7 +1296,7 @@ impl ServiceRegistry {
             (1..=32).contains(&limit) && (after.is_none() || expected_revision.is_some()),
             "invalid service registry page request"
         );
-        let transaction = self.connection.transaction()?;
+        let transaction = self.read_transaction()?;
         let revision: i64 =
             transaction.query_row("SELECT revision FROM service_meta WHERE id=1", [], |row| {
                 row.get(0)
@@ -1455,25 +1499,35 @@ mod tests {
     }
 
     #[test]
-    fn saved_observation_discards_the_result_when_another_connection_commits() -> Result<()> {
+    fn saved_registry_snapshot_survives_an_overlapping_wal_commit_and_next_read_sees_it()
+    -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let mut writer =
-            ServiceRegistry::open(directory.path(), Incarnation::from_bytes([91; 16]))?;
+        let root = directory.path().canonicalize()?;
+        let namespace = Incarnation::from_bytes([91; 16]);
+        drop(ServiceRegistry::open(&root, namespace).context("initialize isolated WAL register")?);
+        let lease = super::super::ServiceLease::acquire(&root)?;
+        let _owner = ServiceRegistry::open_for_service(&lease, namespace)?;
+        let mut writer = ServiceRegistry::open(&root, namespace)?;
         let selection = project("saved-observation");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        let changed =
-            ServiceRegistry::with_unchanged_saved_before(directory.path(), deadline, |reader| {
-                assert!(!reader.is_registered(selection.binding)?);
-                writer.register(&selection)?;
-                assert!(reader.is_registered(selection.binding)?);
-                Ok(true)
-            })?;
-        assert_eq!(changed, None);
-        let current =
-            ServiceRegistry::with_unchanged_saved_before(directory.path(), deadline, |reader| {
-                reader.is_registered(selection.binding)
-            })?;
-        assert_eq!(current, Some(true));
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let old_page = ServiceRegistry::with_saved_snapshot_before(&root, deadline, |reader| {
+            let before = reader.list(None, None, 32)?;
+            assert!(before.projects.is_empty());
+            writer.register(&selection)?;
+            writer.connection.execute_batch("BEGIN IMMEDIATE")?;
+            assert!(!reader.is_registered(selection.binding)?);
+            let after = reader.list(None, Some(before.revision), 32)?;
+            assert!(after.projects.is_empty());
+            Ok(after.revision)
+        })?;
+        let current = ServiceRegistry::with_saved_snapshot_before(&root, deadline, |reader| {
+            assert!(reader.is_registered(selection.binding)?);
+            reader.list(None, None, 32)
+        })?;
+        assert_ne!(current.revision, old_page);
+        assert_eq!(current.projects.len(), 1);
+        assert_eq!(current.projects[0].registration.binding, selection.binding);
+        writer.connection.execute_batch("ROLLBACK")?;
         Ok(())
     }
 

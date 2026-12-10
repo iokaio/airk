@@ -1227,9 +1227,18 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
     })
 }
 
+fn logs_response(root: &std::path::Path, limit: usize) -> ControlResponse {
+    match airk_host::service_logs::recent(root, limit) {
+        Ok(page) => ControlResponse::Logs { page },
+        Err(_) => ControlResponse::Failure {
+            code: "diagnostic_logs_unavailable".into(),
+        },
+    }
+}
+
 impl maintenance::RegistryOwner {
     fn dispatch(&mut self, queued: mailbox::Queued, ctx: &maintenance::Context) {
-        let deadline = queued.observation_deadline(Instant::now());
+        let deadline = queued.observation_deadline(Instant::now(), false);
         let envelope = queued.request;
         let registry = &mut self.registry;
         let catalog = &mut self.catalog;
@@ -1300,7 +1309,7 @@ impl maintenance::RegistryOwner {
             return;
         }
         let observation = method.is_registry_observation();
-        let catalog_dependent = !matches!(method, ControlMethod::Job { .. });
+        let snapshot = method.is_saved_registry_observation();
         if observation && deadline <= Instant::now() {
             ctx.active.fetch_sub(1, Ordering::AcqRel);
             let _ = reply.send(ControlResponse::registry_busy());
@@ -1329,14 +1338,7 @@ impl maintenance::RegistryOwner {
                 | ControlMethod::PlanCancel { .. }
         );
         let response = match method {
-            ControlMethod::Logs { limit } => {
-                match airk_host::service_logs::recent(&ctx.root, limit) {
-                    Ok(page) => ControlResponse::Logs { page },
-                    Err(_) => ControlResponse::Failure {
-                        code: "diagnostic_logs_unavailable".into(),
-                    },
-                }
-            }
+            ControlMethod::Logs { limit } => logs_response(&ctx.root, limit),
             method => match registry.as_mut() {
                 Ok(registry) => {
                     let log_root = ctx.root.clone();
@@ -1356,12 +1358,20 @@ impl maintenance::RegistryOwner {
                                 let operation = retirement_diagnostic_operation(&method);
                                 return registry
                                     .with_busy_deadline(deadline, |registry| {
-                                        let response = registry_request(
-                                            registry,
-                                            &ctx.root,
-                                            method,
-                                            catalog.as_mut(),
-                                        );
+                                        let response = if snapshot {
+                                            registry.with_read_snapshot(|registry| {
+                                                Ok(registry_request(
+                                                    registry, &ctx.root, method, None,
+                                                ))
+                                            })?
+                                        } else {
+                                            registry_request(
+                                                registry,
+                                                &ctx.root,
+                                                method,
+                                                catalog.as_mut(),
+                                            )
+                                        };
                                         if reconcile_receipt {
                                             // Preserve a durable receipt for the earlier mutation.
                                             return Ok(finalize_catalog_response(response, || {
@@ -1369,18 +1379,6 @@ impl maintenance::RegistryOwner {
                                                     native.reconcile(registry)
                                                 })
                                             }));
-                                        }
-                                        if catalog_dependent
-                                            && !matches!(
-                                                response,
-                                                ControlResponse::Failure { .. }
-                                                    | ControlResponse::Retry(_)
-                                            )
-                                            && let Some(native) = catalog.as_ref()
-                                        {
-                                            native.reconcile(registry).context(
-                                                "reconcile live catalog after registry observation",
-                                            )?;
                                         }
                                         Ok(if Instant::now() >= deadline {
                                             ControlResponse::registry_busy()

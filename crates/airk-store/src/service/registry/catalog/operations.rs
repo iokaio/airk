@@ -763,7 +763,7 @@ impl ServiceRegistry {
         entity: &CatalogEntity,
         expected_catalog_revision: Option<CatalogRevision>,
     ) -> Result<CatalogDetail> {
-        let tx = self.connection.transaction()?;
+        let tx = self.read_transaction()?;
         let current = ready(&tx)?;
         ensure!(
             expected_catalog_revision.is_none_or(|r| r == current.revision),
@@ -807,7 +807,7 @@ impl ServiceRegistry {
     }
     pub fn catalog_page(&mut self, request: &CatalogPageRequest) -> Result<CatalogPage> {
         request.validate()?;
-        let tx = self.connection.transaction()?;
+        let tx = self.read_transaction()?;
         let current = ready(&tx)?;
         ensure!(
             request

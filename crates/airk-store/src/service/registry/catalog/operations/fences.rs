@@ -161,7 +161,7 @@ impl ServiceRegistry {
         caller: Incarnation,
         key: &RequestKey,
     ) -> Result<Option<CatalogSavedObservation>> {
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = self.read_transaction()?;
         let current = ready(&tx)?;
         ensure!(
             current.namespace == key.namespace,
