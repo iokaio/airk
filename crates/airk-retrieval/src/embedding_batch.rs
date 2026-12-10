@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded inference batches. Cache writes and graph insertion stay on the caller.
-use crate::model::{EmbeddingCacheStats, EmbeddingModel, onnx_input_is_blank};
+use crate::model::{EmbeddingCacheStats, EmbeddingModel, minilm_input_is_blank};
 use airk_core::embedding::{
     EmbeddingCache, EmbeddingDescriptor, lookup_embedding, store_embedding,
 };
@@ -9,26 +9,21 @@ use std::{collections::BTreeMap, time::Instant};
 
 pub const MAX_BATCH_CHUNKS: usize = 32;
 
-/// Inference workers (ONNX sessions) one batch can use. A batch holds at most
+/// Inference workers (MiniLM sessions) one batch can use. A batch holds at most
 /// `MAX_BATCH_CHUNKS` texts and each session runs one text per forward, so
 /// more workers than texts can never run at once.
 pub const MAX_INFERENCE_WORKERS: usize =
     airk_core::service_resources::MAX_INFERENCE_THREADS as usize;
 const _: () = assert!(MAX_INFERENCE_WORKERS == MAX_BATCH_CHUNKS);
 
-/// Conservative admission reservation for one one-thread ONNX session running
-/// the pinned B1/<=256 graphs. Not a measurement or a hard RSS limit.
-pub const SESSION_MEMORY_BYTES: usize = 192 << 20;
-
-/// Caller-side tokenizer/input/output state reserved beside each worker.
+/// Shared encoder, its one-time widening peak and first compute lane.
+pub const FIRST_MODEL_BYTES: usize = 384 << 20;
+/// Scratch, tokenizer and stack for each additional simultaneous forward.
+pub const LANE_BYTES: usize = 96 << 20;
 const WORKER_STATE_BYTES: usize = 8 << 20;
 
-/// The shared model charge with `workers` sessions: the single-session charge
-/// the service has always reserved (512 MiB) plus one session reservation and
-/// its worker state for each further session.
 pub fn pooled_model_bytes(workers: usize) -> u64 {
-    let extra = workers.clamp(1, MAX_INFERENCE_WORKERS) as u64 - 1;
-    (512 << 20) + extra * (SESSION_MEMORY_BYTES + WORKER_STATE_BYTES) as u64
+    (FIRST_MODEL_BYTES + (workers.clamp(1, MAX_INFERENCE_WORKERS) - 1) * LANE_BYTES) as u64
 }
 
 /// The default worker count for `available` logical processors: the share of
@@ -66,19 +61,13 @@ fn memory_limited_workers(requested: usize, workspace: usize, budget: usize) -> 
         .min((budget / workspace.saturating_add(WORKER_STATE_BYTES).max(1)).max(1))
 }
 
-/// Sessions one ONNX batch uses: the caller's worker count, never more than
-/// the texts to embed, and never more sessions than the memory budget admits
-/// at `SESSION_MEMORY_BYTES` plus worker state each.
-#[cfg_attr(not(feature = "local-inference"), allow(dead_code))]
-pub(crate) fn session_count(requested: usize, texts: usize, budget: usize) -> usize {
-    memory_limited_workers(requested, SESSION_MEMORY_BYTES, budget).min(texts.max(1))
-}
-
-/// Idle sessions an ONNX model may keep under `budget`: what the budget admits,
-/// so a smaller later budget releases sessions an earlier one created.
-#[cfg_attr(not(feature = "local-inference"), allow(dead_code))]
-pub(crate) fn retained_sessions(budget: usize) -> usize {
-    memory_limited_workers(MAX_INFERENCE_WORKERS, SESSION_MEMORY_BYTES, budget)
+/// Maximum active lanes after the caller has admitted the first encoder reservation.
+pub fn session_count(requested: usize, texts: usize, budget: usize) -> usize {
+    let admitted = 1 + budget.saturating_sub(FIRST_MODEL_BYTES) / LANE_BYTES;
+    requested
+        .clamp(1, MAX_INFERENCE_WORKERS)
+        .min(texts.max(1))
+        .min(admitted)
 }
 
 type Embedded = Option<Vec<f32>>;
@@ -95,7 +84,7 @@ struct PreparedBatch<'a> {
 
 /// Group only exact inputs, without copying their text or changing cache identity.
 /// All cache validation finishes before any inference or cache persistence starts.
-fn prepare_onnx_batch<'a>(
+fn prepare_minilm_batch<'a>(
     texts: &[&'a str],
     descriptor: &EmbeddingDescriptor,
     cache: Option<&dyn EmbeddingCache>,
@@ -114,7 +103,7 @@ fn prepare_onnx_batch<'a>(
     for (index, text) in texts.iter().copied().enumerate() {
         // Keep the public input/descriptor bounds even for skipped blank inputs.
         airk_core::embedding::embedding_key(descriptor, text.as_bytes())?;
-        if onnx_input_is_blank(text) {
+        if minilm_input_is_blank(text) {
             blanks += 1;
         } else if let Some(group) = positions.get(text).copied() {
             groups[group].positions.push(index);
@@ -226,8 +215,8 @@ pub(crate) fn embed(
     stats.plan_cache_peak_bytes = stats
         .plan_cache_peak_bytes
         .max(model.plan_cache_peak_bytes()?);
-    if !(matches!(model, EmbeddingModel::Onnx(_))
-        || matches!(model, EmbeddingModel::Remote(remote) if remote.is_onnx()))
+    if !(matches!(model, EmbeddingModel::MiniLm(_))
+        || matches!(model, EmbeddingModel::Remote(remote) if remote.is_minilm()))
     {
         let inferences = stats.inferences;
         let result = texts
@@ -242,17 +231,19 @@ pub(crate) fn embed(
     let PreparedBatch {
         mut vectors,
         pending,
-    } = prepare_onnx_batch(texts, descriptor, cache, bypass, stats)?;
+    } = prepare_minilm_batch(texts, descriptor, cache, bypass, stats)?;
     if pending.is_empty() {
         return Ok(vectors);
     }
-    // ONNX acquires a measured per-plan workspace permit before running. This
+    // MiniLM acquires a measured per-plan workspace permit before running. This
     // outer bound reserves tokenizer/input state while retaining worker parallelism.
     let limit = memory_limited_workers(max_workers, 0, memory_budget).min(pending.len());
     let started = Instant::now();
     let texts: Vec<_> = pending.iter().map(|group| group.text).collect();
     let (computed, execution) = match model {
-        EmbeddingModel::Onnx(onnx) => onnx.embed_batch_measured(&texts, limit, memory_budget)?,
+        EmbeddingModel::MiniLm(minilm) => {
+            minilm.embed_batch_measured(&texts, limit, memory_budget)?
+        }
         EmbeddingModel::Remote(remote) => {
             remote.embed_batch_measured(&texts, limit, memory_budget)?
         }
@@ -333,7 +324,7 @@ mod tests {
             "alpha", " \r\n", "beta", "alpha", "\u{2003}", "gamma", "beta",
         ];
         let mut cold = EmbeddingCacheStats::default();
-        let prepared = prepare_onnx_batch(&texts, &descriptor, Some(&cache), false, &mut cold)?;
+        let prepared = prepare_minilm_batch(&texts, &descriptor, Some(&cache), false, &mut cold)?;
         assert_eq!(
             prepared
                 .pending
@@ -364,7 +355,7 @@ mod tests {
             store_embedding(&cache, &descriptor, text.as_bytes(), vector)?;
         }
         let mut warm = EmbeddingCacheStats::default();
-        let prepared = prepare_onnx_batch(&texts, &descriptor, Some(&cache), false, &mut warm)?;
+        let prepared = prepare_minilm_batch(&texts, &descriptor, Some(&cache), false, &mut warm)?;
         assert!(prepared.pending.is_empty());
         assert_eq!(
             prepared.vectors,
@@ -383,11 +374,11 @@ mod tests {
         assert_eq!((warm.inferences, warm.no_vector), (2, 2));
 
         let mut bypass = EmbeddingCacheStats::default();
-        let prepared = prepare_onnx_batch(&texts, &descriptor, Some(&cache), true, &mut bypass)?;
+        let prepared = prepare_minilm_batch(&texts, &descriptor, Some(&cache), true, &mut bypass)?;
         assert_eq!(prepared.pending.len(), 3);
         assert_eq!(cache.lookups.load(Ordering::Relaxed), 6);
         assert_eq!((bypass.hits, bypass.misses), (0, 0));
-        let distinct = prepare_onnx_batch(
+        let distinct = prepare_minilm_batch(
             &["alpha", "alpha\n", "alpha\r\n"],
             &descriptor,
             None,
@@ -403,7 +394,7 @@ mod tests {
         cache.values.lock().unwrap().get_mut(&key).unwrap().vector[0] = 0.5;
         let mut rejected = EmbeddingCacheStats::default();
         assert!(
-            prepare_onnx_batch(
+            prepare_minilm_batch(
                 &["uncached", "alpha", "alpha"],
                 &descriptor,
                 Some(&cache),
@@ -426,11 +417,11 @@ mod tests {
         let split_unicode = format!("{}é suffix", " ".repeat(MAX_INPUT_BYTES - 1));
         let complete_unicode = format!("{}é suffix", " ".repeat(MAX_INPUT_BYTES - 2));
         assert!(!prefix.trim().is_empty());
-        assert!(onnx_input_is_blank(&prefix));
-        assert!(onnx_input_is_blank(&split_unicode));
-        assert!(!onnx_input_is_blank(&complete_unicode));
+        assert!(minilm_input_is_blank(&prefix));
+        assert!(minilm_input_is_blank(&split_unicode));
+        assert!(!minilm_input_is_blank(&complete_unicode));
         let mut stats = EmbeddingCacheStats::default();
-        let prepared = prepare_onnx_batch(
+        let prepared = prepare_minilm_batch(
             &[&prefix, &split_unicode],
             &descriptor,
             Some(&cache),
@@ -443,11 +434,11 @@ mod tests {
         assert_eq!(cache.lookups.load(Ordering::Relaxed), 0);
         let oversized = " ".repeat(airk_core::embedding::MAX_EMBEDDING_INPUT_BYTES + 1);
         assert!(
-            prepare_onnx_batch(&[&oversized], &descriptor, Some(&cache), false, &mut stats,)
+            prepare_minilm_batch(&[&oversized], &descriptor, Some(&cache), false, &mut stats,)
                 .is_err()
         );
         assert!(
-            prepare_onnx_batch(
+            prepare_minilm_batch(
                 &[" "; MAX_BATCH_CHUNKS + 1],
                 &descriptor,
                 Some(&cache),
@@ -462,14 +453,14 @@ mod tests {
 
     #[cfg(feature = "local-inference")]
     #[test]
-    #[ignore = "requires AIRK_TEST_MODEL_DIR with verified local ONNX assets"]
+    #[ignore = "requires AIRK_TEST_MODEL_DIR with verified local MiniLM assets"]
     fn real_model_parallel_vectors_cache_and_bypass_are_exact() -> Result<()> {
         let _native_owner = crate::native_inference::fixture::NativeCompute::admit()?;
         let model =
             EmbeddingModel::open(std::path::Path::new(&std::env::var("AIRK_TEST_MODEL_DIR")?))?;
         ensure!(
-            matches!(model, EmbeddingModel::Onnx(_)),
-            "ONNX assets required"
+            matches!(model, EmbeddingModel::MiniLm(_)),
+            "MiniLM assets required"
         );
         let descriptor = model.cache_descriptor()?;
         let long = "A bounded original input with Unicode café. ".repeat(600);
@@ -596,7 +587,7 @@ mod tests {
                     1 << 30
                 )?,
                 expected,
-                "regrouping must preserve the cached per-text INT8 vectors exactly"
+                "regrouping must preserve the cached per-text MiniLM vectors exactly"
             );
             assert_eq!(changed.actual_forwards, positions.len() as u64);
         }
@@ -664,29 +655,24 @@ mod tests {
     #[test]
     fn session_pool_is_bounded_by_workers_texts_and_memory() {
         const MIB: usize = 1 << 20;
-        // Each session admits 192 MiB plus 8 MiB of worker state.
-        assert_eq!(session_count(16, 32, 16 * 200 * MIB), 16);
-        assert_eq!(session_count(16, 32, 16 * 200 * MIB - 1), 15);
+        assert_eq!(session_count(16, 32, (384 + 15 * 96) * MIB), 16);
+        assert_eq!(session_count(16, 32, (384 + 15 * 96) * MIB - 1), 15);
         assert_eq!(session_count(16, 3, 1 << 32), 3, "never more than texts");
         assert_eq!(session_count(4, 32, 1 << 30), 4, "never more than asked");
-        assert_eq!(session_count(16, 32, 1 << 30), 5, "1 GiB admits five");
+        assert_eq!(session_count(16, 32, 1 << 30), 7, "1 GiB admits seven");
         assert_eq!(session_count(1, 32, 1 << 34), 1);
         assert_eq!(session_count(0, 32, 1 << 34), 1, "one session at least");
         assert_eq!(session_count(64, 32, 1 << 34), 32, "bounded by the cap");
         // Below one reservation the model still refuses execution itself.
         assert_eq!(session_count(8, 8, 64 * MIB), 1);
-        assert_eq!(retained_sessions(1 << 30), 5);
-        assert_eq!(retained_sessions(1 << 40), MAX_INFERENCE_WORKERS);
-        assert_eq!(retained_sessions(0), 1);
         // The shared model charge always admits the session count it is for.
-        assert_eq!(pooled_model_bytes(1), 512 << 20);
-        assert_eq!(pooled_model_bytes(0), 512 << 20);
-        assert_eq!(pooled_model_bytes(2), (512 + 200) << 20);
+        assert_eq!(pooled_model_bytes(1), 384 << 20);
+        assert_eq!(pooled_model_bytes(0), 384 << 20);
+        assert_eq!(pooled_model_bytes(2), (384 + 96) << 20);
         assert_eq!(pooled_model_bytes(64), pooled_model_bytes(32));
         for workers in 1..=MAX_INFERENCE_WORKERS {
             let budget = pooled_model_bytes(workers) as usize;
             assert_eq!(session_count(workers, 32, budget), workers);
-            assert!(retained_sessions(budget) >= workers);
         }
     }
 

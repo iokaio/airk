@@ -6,17 +6,16 @@ pub mod embedding_worker;
 pub mod intent;
 #[cfg(test)]
 mod macho_identity;
+#[cfg(feature = "local-inference")]
+mod minilm;
 pub mod model;
 pub mod model_catalog;
 #[cfg(feature = "local-inference")]
 pub mod native_inference;
-#[cfg(feature = "local-inference")]
-mod onnx;
-#[cfg(feature = "local-inference")]
-pub use onnx::{available_execution_providers, ensure_runtime_environment};
 #[cfg(not(feature = "local-inference"))]
-#[path = "remote_onnx.rs"]
-mod onnx;
+mod remote_minilm;
+#[cfg(not(feature = "local-inference"))]
+use remote_minilm as minilm;
 pub mod remote_model;
 pub mod vector;
 pub mod vector_units;

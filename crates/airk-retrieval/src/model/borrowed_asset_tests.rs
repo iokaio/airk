@@ -13,11 +13,19 @@ impl ModelAssetSource for Borrowed {
 fn borrowed_graph_stays_bounded_and_digest_checked_without_fallback_copy() -> Result<()> {
     let source = Borrowed([3; 16]);
     let digest = format!("{:x}", Sha256::digest(source.0));
-    let bytes = verified_source_bytes(&source, ModelAssetName::ModelOnnx, 16, &digest)?;
+    let bytes = verified_source_bytes(&source, ModelAssetName::ModelFp16Safetensors, 16, &digest)?;
     assert!(matches!(bytes, std::borrow::Cow::Borrowed(_)));
-    assert!(verified_source_bytes(&source, ModelAssetName::ModelOnnx, 15, &digest).is_err());
     assert!(
-        verified_source_bytes(&Borrowed([4; 16]), ModelAssetName::ModelOnnx, 16, &digest).is_err()
+        verified_source_bytes(&source, ModelAssetName::ModelFp16Safetensors, 15, &digest).is_err()
+    );
+    assert!(
+        verified_source_bytes(
+            &Borrowed([4; 16]),
+            ModelAssetName::ModelFp16Safetensors,
+            16,
+            &digest
+        )
+        .is_err()
     );
     Ok(())
 }
