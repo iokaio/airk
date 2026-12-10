@@ -40,7 +40,7 @@ The [component contract map](../architecture/airk-architecture.md#component-cont
 4. **[current]** The service watches saved sources and keeps the index current. Source: [source watching](../architecture/service/service-source-watching.md).
 5. **[current]** No change history is kept (retired 29 November 2026). Source: [retired contract](../architecture/service/service-change-retention.md).
 
-Storage detail is in motion: the [indexing performance plan](../indexing/performance-plan.md) of 24 November 2026 replaced the earlier store with a plain index store, and the [store index contract](../../crates/airk-store/src/index/CONTRACT.md) is the owner. Treat backend names in older documents as **[historical]** unless that contract confirms them.
+The plain index store holds indexed publications. The separate local SQLite registry uses write-ahead logging (WAL) for catalog and service metadata. A backup of the registry is one portable database file. [Store index contract](../../crates/airk-store/src/index/CONTRACT.md) · [Registry upgrade](../releases/release-1.9.0.md#upgrade-and-compatibility)
 
 ### 2. Retrieval
 

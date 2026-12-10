@@ -6,17 +6,17 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You, your coding agents and the AIRK Workbench use it to find definitions, uses, passages and document facts. Each result keeps its source location and indexed revision. Indexing, search and scoring run locally with bundled models, so AIRK needs no cloud service or API key.
 
-**Current source version: 1.8.219, a Workbench v2 candidate.** Version 1.9 is the planned release. It is not released or qualified yet. Features marked as candidates below may change before it ships. [1.8.219 notes](docs/releases/release-1.8.219.md) · [Installer notes](docs/releases/workbench-v2-installer.md) · [Release notes index](docs/releases/README.md)
+**Current source version: 1.9.0.** See the release notes for publication status and installed qualification. [1.9.0 release notes](docs/releases/release-1.9.0.md) · [Release notes index](docs/releases/README.md)
 
 ## What AIRK includes
 
-- **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, records, scoring, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
+- **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, records, scoring, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
 - **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Usage, Records, Scoring, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
 - **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. One-shot subcommands such as `airk workbench preview` and `airk workbench send` run the same steps from a script.
-- **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. It contains no service and reaches the service through `airk`, so install the service first.
+- **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use **Themed** in the webview header to switch between AIRK style and your VS Code theme across Workbench, Management and Help.
 - **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
 
-## AIRK Workbench (candidate)
+## AIRK Workbench
 
 The Workbench is where you check agent work against evidence. It has four starting points, one for each role:
 
@@ -33,13 +33,13 @@ When an agent asks about folder trust, a permission or sign-in, or stops with a 
 
 ## Install
 
-1. Install the AIRK service. Windows has a Setup installer, macOS has `Install AIRK.command`, and Linux has its own installer. Portable archives are available for all three. Setup offers `rk` as a shortcut for `airk`. [Installation](docs/product/setup/service-installation.md) · [Run commands with rk](docs/cli.md#run-commands-with-rk)
-2. Optionally install the VS Code extension. Unreleased Workbench changes need the matching candidate VSIX.
+1. Install the AIRK service. Windows has a Setup installer and Linux has its own installer. The release workflow signs and notarizes macOS installers for Apple silicon and Intel. Portable archives are available for each platform. Setup offers `rk` as a shortcut for `airk`. [Installation](docs/product/setup/service-installation.md) · [Run commands with rk](docs/cli.md#run-commands-with-rk)
+2. To install the optional VS Code extension manually, download the universal VSIX. In VS Code, open **Extensions → … → Install from VSIX…** and choose the file. [AIRK downloads](https://airk.ioka.io/)
 3. Create an index. Use **Index library** in Admin (`airk open --page index-library`) or `airk library setup`. Opening a folder does not index it.
 4. Open the Workbench with `airk workbench`, `airk workbench --web` or **AIRK: Open Workbench** in VS Code.
 5. Connect a coding agent, as described below.
 
-Windows Setup upgrades a current-format installation in place and keeps its indexes. Windows uninstall keeps indexes and settings unless you choose **Remove everything**; silent uninstall keeps them too. A later setup under the same account picks up the kept data after it checks the format. [Keep indexes when uninstalling](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+Windows Setup upgrades a current-format installation in place and keeps its indexes. AIRK converts a supported 1.8.x registry to WAL once on first start. Older builds cannot open the converted registry. Windows uninstall keeps indexes and settings unless you choose **Remove everything**; silent uninstall keeps them too. A later setup under the same account picks up the kept data after it checks the format. [Keep indexes when uninstalling](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
 ## Connect a coding agent
 
@@ -52,7 +52,7 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 
 [Agent setup](docs/product/setup/agent-integration.md)
 
-**Agent tools in the 1.9 candidate.** The agent-facing catalog has six tools. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
+**Agent tools in 1.9.** The agent-facing catalog has six tools. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
 
 | Tool | What it does |
 | --- | --- |
@@ -82,7 +82,7 @@ Scoring runs the built-in INT8 model on the CPU. Nothing else needs to be instal
 - [Documentation index](docs/README.md) for every guide.
 - [CLI guide](docs/cli.md) and [Running AIRK headless](docs/headless-cli.md) to work without VS Code.
 - [Agent setup](docs/product/setup/agent-integration.md) for coding-agent connections.
-- [Workbench decisions](docs/campaigns/workbench-v2/decisions.md) and [known issues](docs/campaigns/workbench-v2/known-issues.md) for the current candidate.
+- [Workbench decisions](docs/campaigns/workbench-v2/decisions.md) and [known issues](docs/campaigns/workbench-v2/known-issues.md) for Workbench v2.
 - [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture](docs/architecture/airk-architecture.md) to build or change AIRK.
 - [Release notes](docs/releases/README.md) for published releases and candidates.
 

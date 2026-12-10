@@ -1,7 +1,7 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "Local search in Workbench v2 with Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Choose AIRK or VS Code styling. Install from VSIX. Get AIRK Service at https://airk.ioka.io/index.html.",
+  "description": "CPU-only INT8. SQLite WAL. Claude Code, Codex, GitHub Copilot, Grok, Antigravity. AIRK or VS Code styling. Install from VSIX. Signed/notarized Mac (Arm/Intel). https://airk.ioka.io/index.html",
   "version": "1.9.0",
   "icon": "images/icon.png",
   "galleryBanner": {

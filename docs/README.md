@@ -4,13 +4,15 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page is the map of its documentation. Each folder holds one kind of document, so you can tell from a path whether a page describes the current product or records past work.
 
-**Current source version: 1.8.219.** Version 1.9.0 is reserved for final delivery. The [release index](releases/README.md) lists every version.
+**Current source version: 1.9.0.** The release notes track publication and qualification. [1.9.0 release notes](releases/release-1.9.0.md)
+
+In 1.9, Workbench uses CPU-only INT8 scoring, and the service registry uses SQLite WAL. Workbench supports Claude Code, Codex, GitHub Copilot, Grok and Antigravity. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
 
 ## Where to start
 
 | You are | Start with | Then |
 | --- | --- | --- |
-| A user installing or running AIRK | [Installation](product/setup/service-installation.md) | [Agent setup](product/setup/agent-integration.md), the [command-line guide](cli.md), [operations](operations.md) |
+| A user installing or running AIRK | [Service installation](product/setup/service-installation.md) and [manual VSIX installation](../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix) | [Agent setup](product/setup/agent-integration.md), the [command-line guide](cli.md), [operations](operations.md) |
 | A reviewer new to the project | The [project history](HISTORY.md) | The [architecture guide](architecture/airk-architecture.md), then the [Workbench v2 plan](campaigns/workbench-v2/implementation-plan.md) and [decisions](campaigns/workbench-v2/decisions.md) |
 | An architect | The [architecture guide](architecture/airk-architecture.md) | The [component contract map](architecture/airk-architecture.md#component-contract-map), [process model](architecture/process-model.md), [decision records](architecture/decisions/001-local-retrieval-kernel.md) |
 | A developer | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Builds and CI](development/ci-and-builds.md), the [Windows build guide](development/windows-local-build.md), the [repository tooling](../scripts/README.md) |
@@ -26,7 +28,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 | [product/](product/) | Product and user documentation. `setup/` covers installation, agent connection, the extension and Admin. `interfaces/` covers MCP tools, the local HTTP API and read behavior. `indexing/` covers formats, profiles, storage and models. `usage/` covers usage reporting | Current, with dated sections marked in each page |
 | [architecture/](architecture/airk-architecture.md) | The architecture guide and its diagrams, the process model, `service/` component documents, `extraction/` profile contracts and `decisions/` (architecture decision records) | Current, with dated sections marked in each page |
 | [development/](development/) | Builds, CI, signing, versioning, the release workflow, parser training and `testing/` | Current |
-| [releases/](releases/README.md) | One record per version, from 0.1.0 to the current candidate | Each record is dated |
+| [releases/](releases/README.md) | Versioned records for releases and candidates | Each record is dated |
 | [campaigns/](campaigns/) | Records of work in progress: [Workbench v2](campaigns/workbench-v2/implementation-plan.md) and the [current agent assignment](campaigns/agent-current-work.md) | Active |
 | [history/](history/README.md) | Closed campaigns, dated reviews and superseded plans | Historical; not current guidance |
 

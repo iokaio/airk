@@ -7152,7 +7152,7 @@
     },
     {
       "id": "install-airk",
-      "text": "1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.\n2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.\n3. Open a fresh terminal so PATH changes apply. Run airk version --output json and airk service status --output json.\n4. Start the service on purpose with airk service start, then open Admin with airk open.\n5. Create an index (see index-folder), then connect an agent (see connect-agent).\n\nThe service, the CLI, Admin and standalone agents all work without VS Code.\n\nNative finalization, readiness and PATH failures exit nonzero; on Windows a finalization failure is exit 11 and keeps private recovery material.",
+      "text": "1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.\n2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.\n3. Open a fresh terminal so PATH changes apply. Run airk version --output json and airk service status --output json.\n4. Start the service on purpose with airk service start, then open Admin with airk open.\n5. Create an index (see index-folder), then connect an agent (see connect-agent).\n\nThe release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, Admin and standalone agents all work without VS Code.\n\nTo install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open Extensions, open the … menu and choose Install from VSIX…, or run `code --install-extension airk-1.9.0.vsix` from the download folder.\n\nNative finalization, readiness and PATH failures exit nonzero; on Windows a finalization failure is exit 11 and keeps private recovery material.",
       "title": "How do I install AIRK?"
     },
     {
@@ -7167,7 +7167,7 @@
     },
     {
       "id": "upgrade-airk",
-      "text": "Run the matching installer, or the documented portable flow, for the new version. Update the VS Code extension separately; one product's update never installs or updates the other.\n\nAfter an upgrade:\n- Open a new terminal and run airk version --output json and airk service status.\n- The Windows installer repairs AIRK's Claude Code hooks for you. Elsewhere run airk agents hooks repair.\n- Run airk agents list. For an old entry (a token, a helper, an https:// address) run airk agents repair.\n- Reload external agents that cached an older tool list.\n\nAn interrupted or failed setup keeps recovery evidence. Do not delete installation files by hand.",
+      "text": "Run the matching installer, or the documented portable flow, for the new version. Update the VS Code extension separately; one product's update never installs or updates the other.\n\nOn first start after upgrading a supported 1.8.x installation, AIRK converts its local SQLite registry to write-ahead logging (WAL) once. The database and its two sidecars form the live registry. Older AIRK versions cannot open the converted registry.\n\nAfter an upgrade:\n- Open a new terminal and run airk version --output json and airk service status.\n- The Windows installer repairs AIRK's Claude Code hooks for you. Elsewhere run airk agents hooks repair.\n- Run airk agents list. For an old entry (a token, a helper, an https:// address) run airk agents repair.\n- Reload external agents that cached an older tool list.\n\nAn interrupted or failed setup keeps recovery evidence. Do not delete installation files by hand.",
       "title": "How do I upgrade AIRK?"
     },
     {
@@ -7547,7 +7547,7 @@
     },
     {
       "id": "workbench-what",
-      "text": "The Workbench (v2) editor panel searches selected indexes and opens the cited result. Use AIRK: Open Workbench (v2), or Search Selection in Workbench (v2) from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.\n\nThe earlier Workbench still appears in the secondary sidebar while its read-plan and export actions are retained. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.",
+      "text": "The Workbench (v2) editor panel searches selected indexes and opens the cited result. Use AIRK: Open Workbench (v2), or Search Selection in Workbench (v2) from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.\n\nUse **Themed** in the upper-right header to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.\n\nThe earlier Workbench still appears in the secondary sidebar while its read-plan and export actions are retained. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.",
       "title": "What is the AIRK Workbench?"
     },
     {
@@ -7861,5 +7861,5 @@
       "title": "How do I review a Workbench feedback report before sending?"
     }
   ],
-  "version": "1.8.219"
+  "version": "1.9.0"
 }

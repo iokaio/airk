@@ -2,7 +2,7 @@
 
 You are an AI agent that has been pointed at this repository. Read this page first. It orients you in five short documents, then sends you to the authoritative sources. These pages summarize and link; they do not replace the contracts, plans and code they cite. Where a page here disagrees with a linked owner, the owner is right.
 
-**Snapshot.** Updated 8 December 2026 against Workbench integration commit `d2f2e69b7`. The checked-in source version is 1.8.219. Version 1.9.0 is reserved and unreleased. Check [the release index](../releases/README.md) and [the current assignment](../campaigns/agent-current-work.md) for anything newer.
+**Snapshot.** Updated for the unpublished 1.9.0 release source on 9 December 2026. Check [the release index](../releases/README.md) and [the current assignment](../campaigns/agent-current-work.md) for anything newer.
 
 ## What AIRK is, in one paragraph
 

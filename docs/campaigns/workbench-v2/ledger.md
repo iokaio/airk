@@ -11963,3 +11963,76 @@ JavaScript tests passed in 9.8 s with the same fixture setting. These runs
 used `node --test --test-reporter=tap --test-concurrency=1`. The receipts
 are `edge-unit-final.tap`, `edge-integrated-final.tap` and
 `edge-release-fixtures.tap` under `temp/browser-shell/scratch/`.
+
+
+### 9 December 2026 — AIRK 1.9.0 release preparation
+
+The `release/1.9.0` branch uses the fresh Orca dispatch worktree at
+`3f8aa427473956d81e5d196c8b7b3624d390e1eb`. DCO-signed commit
+`b4533d22ddc737940c1ef9b2a917a4c10644b7af` updates the workspace, Admin
+and VS Code versions and locks from 1.8.219 to 1.9.0. The following
+documentation commit records decisions 86 and 88–91, the installed
+1.8.227 and 1.8.228 evidence and its limits, and refreshes the user guides,
+site, Help projections, Explorer template version and sealed Admin assets.
+The Help and template bytes require the complete two-commit stack.
+
+The installed candidate, user editor, and indexed sources stayed outside
+this work. AIRK MCP discovery found no tools. Windows ran as the interactive
+`TYAI\tdotn` with both the effective SID and default owner
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Output preflights and
+audits used `scripts/dev/assert-human-execution.ps1`. The notes distinguish
+the 1.8.227 6A result (33 pass, six skips, one known, five pending browser
+rows) and the five passing 1.8.228 payout turns. The 1.8.228 console
+PNG matched the gate's SHA-256
+`1b6b25305c0747fba5071da701190b6975bb30f34570387c6dcdbe1c02c57051`.
+Visual review found only the fictional payout index and fixture paths.
+
+Final self-review compared the changed prose with the gate reports and
+decisions. Windows validation on the release stack covered:
+
+- `python -B scripts/release-version.py check --expected 1.9.0`,
+  `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check`
+  passed. Repository checks covered 5,267 public files. Help coverage
+  checked 362 mappings with four existing pending items and zero errors.
+- Python discovery in `scripts/tests` selected 334 cases across 26 modules:
+  `test_*release*.py`, `test_*package*.py`, `test_*signing.py`,
+  `test_standalone_*.py`, `test_*site.py`, `test_published_help.py` and
+  `test_workbench_help_coverage.py`. The batch under verified Node 24.15.0
+  took 106.258 s, with 319 passes, 14 platform/tool skips and one downloads
+  copy assertion. The corrected site text passed all 18 downloads cases
+  in 0.291 s. Combined evidence covers 320 passing identities. The
+  earlier Marketplace assertion was resolved by using version-neutral
+  upgrade wording in the listing.
+- Pinned Rust 1.100.1 and Nextest 0.9.148 ran
+  `cargo nextest run --profile ci -p airk-mcp -p airkctl -p airk-https --lib --no-default-features --locked --offline --timings --test-threads 2 --target-dir temp/release-190/target -E 'test(help::) | test(ui_pilot_help_native_cases) | test(ui_pilot_cli_semantic_cases) | test(ui_pilot_i3_semantic_cases) | test(help_catalog) | test(cli_reference) | test(explorer_offline::tests::)'`.
+  The final read-only drift and template run
+  `47737906-b526-41b4-bf75-9d53e2cf4470` passed 24 tests with 802 filtered in
+  24.259 s elapsed, using four Cargo jobs and `CARGO_INCREMENTAL=1`.
+  Earlier Help checks caught an oversized topic and wording required by
+  the scoring guide test. The final corpus kept those assertions intact.
+  Native, I2 and I3 Help fixtures were regenerated through their owners.
+- The shared manifest generator and Explorer template generator ran before
+  `npm run compile --prefix packages/vscode` under Node 24.21.0.
+  Admin build and check agreed on all four sealed files. The JavaScript
+  SHA-256 is
+  `c81ccc8ece4b442004db47fdeb613214468c557bc04c9cd1e52c340690590d6a`.
+  The selected Help and Marketplace tests passed 20 of 20. The extension
+  build reported the existing shared CSS import warning.
+- Digest-verified actionlint 1.7.12 passed all nine workflows with
+  `-shellcheck= -pyflakes=`. The GitHub release's screenshot source
+  guard admitted four PNGs. The Node visible-text guard case passed.
+
+C: started the native batch with 497,691,283,456 free bytes, a 14 GiB
+reservation for the scoped Rust work, 64 GiB of headroom for concurrent
+writers and a 50 GiB operating floor. After the owned writers settled,
+the audit covered 10,960 target entries and reclaimed 6,307,621,532 logical
+bytes from the Cargo target. The package dependencies, caches and test
+scratch created by this dispatch were audited and removed. Actual C: free
+space after cleanup was 499,406,974,976 bytes. Logs and copied Cargo timings
+remain in the worktree's private `temp/release-190/`.
+
+The coordinator records the installed 1.8.229 gate verdict. The release
+workflow provides the published source and artifact digests through
+`release.json` and `SHA256SUMS`, which supply the final notes entries.
+The two commits are local. Hosted signing, publication and installed
+cross-platform qualification are outside the scope of these checks.

@@ -7,7 +7,9 @@ Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[
 - **[current]** A local, per-user service (`airksvc`) that indexes code and documents and serves scoped, cited reads. One service stays resident per user and installation; indexing, cleanup and source watching run inside it. Source: [process model](../architecture/process-model.md), [Workbench decision 19](../campaigns/workbench-v2/decisions.md).
 - **[current]** A command-line client (`airk`, shortcut `rk`) that carries the full command interface, including the interactive `airk workbench` console. Source: decisions 19, 31 and 32; [CLI reference](../cli-reference.md).
 - **[current]** Six MCP tools for coding agents: `find_code`, `related_code`, `airk_help`, `read_document`, `trail_query` and `read_work`. Source: [agent tool contract](../../crates/airk-core/src/agent_assist/CONTRACT.md), decisions 8 and 64.
-- **[current]** A browser Admin and Workbench served by the service on loopback, and a VS Code extension that ships as one universal VSIX with no native binaries. The service works without VS Code. Source: [installation](../product/setup/service-installation.md), [extension guide](../product/setup/vscode-extension.md).
+- **[current]** Browser Admin and Workbench run on loopback. The optional universal VSIX installs manually through **Extensions → … → Install from VSIX…**. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. [Extension guide](../../packages/vscode/README.md)
+- **[current]** Workbench can start Claude Code, Codex, GitHub Copilot, Grok or Antigravity for a user-approved turn. [Agent CLI details](../releases/release-1.9.0.md#agent-clis-and-permission-levels)
+- **[current]** The service uses SQLite WAL for the local registry. A supported 1.8.x registry converts once when it first opens after upgrade. Older versions cannot open the converted registry. [Upgrade compatibility](../releases/release-1.9.0.md#upgrade-and-compatibility)
 - **[current]** Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform. Scoring is on by default and runs offline to reorder Search results and select Screen context. Indexed retrieval uses a separate bundled MiniLM encoder, also on CPU. [Workbench decisions 74 and 86](../campaigns/workbench-v2/decisions.md)
 
 ## Why it was created
@@ -33,7 +35,7 @@ Read these before proposing that AIRK push information into an agent's context o
 ## What it is now becoming
 
 - **[current, in progress] Workbench v2.** One Workbench, in the browser, the editor and the terminal, where a person starts from a dispute, selected code, a previous test or a draft sentence, gathers indexed evidence, asks a chosen agent CLI for help, and saves a decision another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md).
-- **[plan]** Version 1.9.0 is reserved for delivery after the Workbench gates pass. Push, pull request, merge and publication each need the owner's explicit authorization. Source: [current assignment](../campaigns/agent-current-work.md).
+- **[plan]** Before publication, the release workflow signs and notarizes the macOS installers for Apple silicon and Intel. Read the release notes for the gate and publication status. [1.9.0 release notes](../releases/release-1.9.0.md)
 
 ## What to check before you rely on a claim
 

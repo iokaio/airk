@@ -1,15 +1,13 @@
 # AIRK 1.9.0
 
-**Status: TBD.** This is the release text for 1.9.0. It is not a published release. 1.9.0 is built only after the [release gate](../development/testing/integrated-suite.md#11-release-gate-for-190) passes on an installed 1.8.x candidate. Until then every build is 1.8.x. The final version and build identities, the gate results and the platform packages below are marked `TBD`.
+**Status: Unpublished.** The 1.9.0 release source is prepared. The release workflow builds and publishes it after the coordinator accepts the installed 1.8.229 gate. [Release gate](../development/testing/integrated-suite.md#11-release-gate-for-190)
 
 | Item | Value |
 | --- | --- |
-| Version | TBD (1.9.0 after the gate) |
-| Source commit on `feat/workbench2` | TBD |
-| Windows installer and SHA-256 | TBD |
-| VSIX and SHA-256 | TBD |
-| Gate candidate | TBD (installed 1.8.x candidate) |
-| Release gate result | TBD |
+| Version | 1.9.0 |
+| Published source commit | **Pending publication.** Fill from `release.json`. |
+| Installed gate candidate | 1.8.229 on Windows x64 |
+| Installed 1.8.229 gate result | **Pending.** Coordinator records the verdict and receipt. |
 
 AIRK 1.9 is the first release of AIRK Workbench v2. Workbench is where you check an agent's work against indexed evidence, in the browser, in VS Code and in the terminal. AIRK still indexes and searches on your own machine. The bundled scorer now ranks results offline as well.
 
@@ -40,11 +38,11 @@ How a turn works:
 - Turns are recorded in outline form by default, or in full text if you choose. Records keep the 90-day default, or you can choose **Keep until I remove it** (decisions 6 and 7).
 - Saved records include recommendations, holds, decisions and accepted wording, saved search queries and reusable read plans (decisions 37 and 57). **Accept this case** links a witnessed local run of your build (decisions 59 and 60). See the case witness limits under Known issues.
 
-### Shared appearance in VS Code
+### Appearance, Management and browser navigation
 
 Workbench, Management and Workbench Help share a **Themed** switch in the upper-right header. AIRK style is the default. Turn **Themed** off to use your VS Code theme across open AIRK webviews. High-contrast themes always use VS Code colors. In Management, **Copy or save…** contains the complete and selected JSON and Markdown exports. Service controls show when an action is running, refresh the service status when it settles, and display the outcome or refusal. Browser Admin refreshes after Stop or Stop for restart. In VS Code, review and confirm Stop or Stop for restart before Management submits the prepared request. The page reports acceptance from the service receipt. After Start launches a replacement, the same Management panel connects to it before enabling another review. If the panel asks you to sign in again, choose **Reconnect**.
 
-Project pages in the browser share the Workbench sidebar, breadcrumb and project picker. In VS Code, the Workbench breadcrumb shows the project's catalog display name when it is available.
+Browser project pages share the Workbench sidebar, breadcrumb and project picker. **Indexes** opens the Index Library in the current page, and **Return to project** restores the page you came from. In VS Code, the Workbench breadcrumb shows the project's catalog display name when it is available. Workbench shows the effective read scope even when the active editor belongs to a different project.
 
 ### Per-turn AIRK tools for Workbench agents
 
@@ -74,7 +72,9 @@ Grok and Antigravity are offered only in Full access, after the risk acknowledge
 
 Workbench uses HTTP for Copilot ACP model requests to avoid an upstream WebSocket error that can stop a turn.
 
-Installed qualification of real agent turns (gate section 6A): **TBD.**
+On the installed Windows x64 1.8.227 candidate, section 6A recorded 33 passes, six skips, one known outcome and five pending browser rows. Every applicable console case passed. All five clients completed fictional payout, cited read, Stop and replay cases. Claude Code, Codex and Copilot passed the read-only and permitted-edit paths. Grok and Antigravity passed permitted edits in Full access, their supported mode. The trail recorded the expected file change and complete write-folder coverage for each client. Claude Code returned the expected managed-children refusal in the child case. The five browser 6A.7 rows, the unknown-tool and out-of-scope probes, and the installed 6A.8 decision-trail journey remained unqualified in that run.
+
+Installed 1.8.228 repeated section 6A.1 and passed one fictional payout turn per client. This recheck covered five turns in 214 seconds. The 1.8.227 results supply the earlier console evidence for the other cases.
 
 ### Agent prompts and feedback
 
@@ -141,7 +141,7 @@ Copy-only setup runs AIRK from an extracted archive with no installer. The archi
 
 ### Record browsing and multi-index transfer (portable v3)
 
-- **Browsing.** The browser Records page, the console and `airk records` list a project's saved records across its indexes. You no longer need recent local history or a record ID. The list is filtered, paged and bounded. Each continuation and detail read rechecks the live scope. If a record is outside the live scope or its scope cannot be verified, the list marks it as omitted with a typed reason (`outside_scope` or `scope_unverifiable`). Open an admitted row to view its details (decision 82).
+- **Browsing.** Browser and VS Code Records, the console and `airk records` list a project's saved records across its indexes. Select an index set to browse records across its readable members, or narrow the selection to specific indexes. A set-only selection resolves members at the reviewed catalog revision. If that revision changes while the selection is being applied, refresh the workspace choices and apply again. You no longer need recent local history or a record ID. The list is filtered, paged and bounded. Each continuation and detail read rechecks the live scope. If a record is outside the live scope or its scope cannot be verified, the list marks it as omitted with a typed reason (`outside_scope` or `scope_unverifiable`). Open an admitted row to view its details (decision 82).
 - **Transfer.** A record that cites several indexes can be exported and imported on its own or in bulk. Each cited index's identity and snapshot are kept. Bundles that need this use the new portable v3 schema, `airk.workbench.transfer/3`. A citation to an index outside the exporting scope is disclosed only as a typed omission. Local case witnesses and MCP read witnesses stay on the machine. [Recorded transfer contract](../campaigns/workbench-v2/record-transfer-v3-proposal.md) · [Decision 82](../campaigns/workbench-v2/decisions.md)
 - **Import.** Import previews against the destination project and your live scope. It resolves each citation separately, as an exact revision, matching bytes or a typed unresolved reason. It creates no index, grant or source root.
 - **Compatibility.** Existing bundles (schema `airk.workbench.transfer/1`, called portable v2 in the Workbench documents) still import. A bundle with no multi-index content can still be written in the old schema.
@@ -156,15 +156,13 @@ Version 1.9 removes the operation that moved part of an index into a new destina
 
 ### Index names
 
-Setup and rename refuse a name already held by a live index, including names
-that differ only in case. The Admin and CLI refusal identifies the existing
-index. [Index library](../product/setup/admin-pages.md)
+Setup and rename refuse names already held by a live index, including case variants (decision 90). The refusal identifies the existing index. Retired names can be reused and existing duplicates remain readable. [Index library](../product/setup/admin-pages.md)
 
 ### Reads across indexes
 
 Each read across indexes resolves its approved selection once, including source restrictions when an index belongs to more than one selected set. Eligible indexes read from their pinned published views. An index with work to do starts its share of execution time when it is ready, within the overall request deadline. A read in progress keeps its Window alive until it finishes or reaches that deadline. Closing the Window or changing its grant prevents delivery under the old grant. Status and job queries can use committed data during storage maintenance. CLI, MCP, Admin and both Workbench hosts preserve native ranks, qualified locations and per-index coverage, including why an index could not contribute. [Decision 89](../campaigns/workbench-v2/combined-read-rework.md)
 
-The three full-workspace Windows load proofs are complete. Three runs on unchanged inputs each passed 6,083 of 6,083 active tests with zero retries, including all 106 combined-read cases in each run. The installed 1.8.222 gate is **TBD**. [Full-workspace proof receipts](../campaigns/workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
+Three full-workspace Windows runs on unchanged inputs each passed 6,083 active tests with zero retries, including all 106 combined-read cases in each run. Installed 1.8.227 also completed concurrent Search and Records reads in two VS Code windows with the same reviewed set. [Full-workspace proof receipts](../campaigns/workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
 
 ### Startup status and resident-project caps
 
@@ -179,9 +177,11 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 ## Fixes
 
 - **Index sets.** Reads respect the selected memberships, including when a direct index and an index set overlap. A failed set creation clears the incomplete registration.
-- **VS Code.** Search can recover after a saved selection becomes unavailable. The installed test now exercises current-folder covering-index selection and checks the resulting scope.
+- **VS Code.** Search can recover after a saved selection becomes unavailable. Management accepts a reviewed selection containing only index sets and asks you to refresh if the catalog changes while it resolves the members. Workbench labels the actual read scope separately from the history project.
 - **Agent turns and Trail.** Claude Stop can interrupt a turn while its prompt awaits acknowledgment and preserves the first terminal outcome in a race. The gate observes the selected process and its descendants, recognizes Copilot's streamed read-only refusal, and checks browser and Trail behavior against the installed service.
 - **Registry requests.** CLI and session clients report when a mutation's result is unknown and recover with the original request key where supported. Registry fixtures now settle every request against its original service instance and report the exact outcome.
+- **Service exit records.** After an unexpected exit, `airk service status`, browser Admin and VS Code **Jobs and logs** report the previous instance and its last recorded activity. When AIRK could not observe the exit status, the record says it is unavailable. A clean Stop has its own service log entry.
+- **Index retirement.** Retirement retries transient failures while verifying a running engine and preserves the underlying refusal when it still cannot verify the engine. In the installed 1.8.228 Records transfer recheck, both fixture indexes retired immediately after record removal.
 - **Scoring readiness.** A resource or settings change during warm-up queues a replacement load after the previous session releases its reservation. Native fixtures wait for warm-up to settle before comparing scoring results.
 - **Help and qualification.** Records Help explains browsing and opening saved records. The Admin Edge test harness fixes the bookmark and Evidence watch deadlines. The hook evidence recheck now uses a controlled clock in its regression test.
 - AIRK publishes quota reservations atomically so readers see only complete
@@ -195,39 +195,37 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 - **From a current-format installation.** Windows Setup upgrades an `airk-install-record/2` installation in place. It keeps the install ID and the indexes, and refuses a downgrade. [In-place upgrade](../development/testing/integrated-suite.md#10-in-place-upgrade)
 - **Executable names.** The service is `airksvc` and the CLI is `airk` (decision 19). `airkctl` is no longer installed, and there are no compatibility aliases. Setup offers `rk` as a shortcut for `airk`. Update scripts that call `airkctl`.
 - **CLI tree.** General commands are top-level `airk` commands, and `--index` narrows the scope. `--output json` replaces `--json`. Index pause and resume still require `--index` (decisions 32 and 34). `airk records` can now browse the selected project across its indexes (decision 82).
-- **Service registry.** On first start after upgrade, AIRK switches the registry to SQLite WAL on a fixed local volume. Older AIRK versions cannot read the converted registry. Keep-data uninstall preserves the database and its two sidecars together. Registry backups contain a single portable SQLite database.
+- **Service registry.** On first start after upgrading a supported 1.8.x installation, AIRK converts its SQLite registry to write-ahead logging (WAL) once on a fixed local volume (decision 91). Registry writes can commit while readers use a saved view. Keep-data uninstall preserves the database and its two sidecars together. Use the supported registry backup to obtain a single portable SQLite file. The upgrade cannot be rolled back to an older AIRK version because older builds cannot open the converted registry.
 - **Index split state.** Setup refuses a catalog with source-policy contract 2 or higher or with retired split tables. It reports `index_catalog_split_retired` and leaves the catalog unchanged. Current-format catalogs without these markers remain eligible for an in-place upgrade.
 - **Index store.** The plain index store is format 2. An index built before it reports that it needs a rebuild and is not migrated. AIRK keeps no change history, so use Git to see what changed.
 - **Workbench records.** Workbench records use their own versioned formats, separate from `airk-state/1`. A store of an unknown version is refused, not converted. Records from the old Explorer store are not migrated (decisions 11 and 37). An older v1 `imports.sqlite3` archive is refused for writing and recreated empty; import again from the original bundle (decision 43).
 - **Portable installations.** An earlier flat portable install record is refused with `install_file_malformed`. Set up from the new archive (decision 75).
-- **VS Code extension.** The extension needs AIRK Service installed separately and VS Code 1.140 or later. It checks compatibility by contract range rather than by equal versions (decision 13).
+- **VS Code extension.** The extension needs AIRK Service installed separately and VS Code 1.140 or later. It checks compatibility by contract range (decision 13). For manual installation, download the universal VSIX and choose **Extensions → … → Install from VSIX…** in VS Code, or run `code --install-extension airk-1.9.0.vsix` from the download folder.
 - **Agent entries and hooks.** Regenerate an agent's MCP entry if the service port changes. Existing hook entries only record activity now.
-- **macOS.** The release builds Apple silicon and Intel x64 packages with macOS 13.3 as the minimum. Intel Macs have not been qualified.
+- **macOS.** The release workflow signs and notarizes the Apple silicon and Intel x64 installers. Both require macOS 13.3 or later.
 
 ## Platforms and packages
 
-**TBD.** List each published installer, portable archive and the VSIX with its size, SHA-256, signature and provenance status.
+**Published artifacts and SHA-256 pending.** Fill from the workflow’s `release.json` and `SHA256SUMS`. The downloads page shows each installer, portable archive and developer ZIP with its size and digest. [AIRK downloads](https://airk.ioka.io/)
 
-The downloads page at https://airk.ioka.io/ lists every installer, portable archive and native payload with the size and SHA-256 from the release record, so this table only needs the final values for the release notes.
-
-| Platform | Package | SHA-256 | Signing |
-| --- | --- | --- | --- |
-| Windows x64 | TBD | TBD | TBD |
-| macOS (Apple silicon) | TBD | TBD | TBD |
-| macOS (Intel x64) | TBD | TBD | TBD |
-| Linux x64 | TBD | TBD | TBD |
-| VS Code (universal VSIX) | TBD | TBD | TBD |
+| Platform | Release workflow outputs |
+| --- | --- |
+| Windows x64 | Signed EXE installer, portable ZIP and developer ZIP |
+| macOS Apple silicon | Signed and notarized DMG installer, portable ZIP and developer ZIP |
+| macOS Intel x64 | Signed and notarized DMG installer, portable ZIP and developer ZIP |
+| Linux x64 | Unsigned installer and portable tar.gz, plus developer ZIP |
+| VS Code | Universal `airk-1.9.0.vsix` |
 
 ## Known issues
 
-The full lists are in [Workbench known issues](../campaigns/workbench-v2/known-issues.md) and [candidate known issues](../history/campaigns/arbiter/knownissues.md). These affect most users:
+The Workbench issue register also retains dated candidate findings and test-harness exceptions. [Workbench known issues](../campaigns/workbench-v2/known-issues.md)
 
 - **Agent scope over MCP.** An MCP read that has only a workspace path returns `scope_required` until you save a default with `airk scope default` or pass an explicit index or set. CLI reads can infer the single index that covers the current folder.
 - **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../history/campaigns/arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
 - **Agent answer text in full-text trails.** The streamed answer is shown to you unchanged. With full-text recording on, the retained trail uses its existing partial secret filter rather than the shared diagnostic redactor. Deferred until after 1.9.
 - **URL guidance in the agent-decision trail.** A prompt or diagnostic that contains a URL is shown in full, but the retained decision trail keeps no text or labels for it. Text is lost, not disclosed. Deferred until after 1.9.
-- **Scoring speed.** Scoring is CPU-only on every machine. A long request can reach the time limit before all eight results are scored; the result says how many were. Intel Macs are not qualified.
-- **macOS packages.** Packages without a Developer ID signature and notarization are blocked by Gatekeeper until you allow them. Final signing status: **TBD**.
+- **Scoring speed.** A long request can reach the time limit before all eight results are scored. The result says how many were scored.
+- **Intel Mac qualification.** The retained scoring check ran under Rosetta on Apple silicon. Scoring on a physical Intel Mac remains unqualified.
 - **One-way import archive.** The first multi-index import upgrades the private import archive to `airk.workbench.import-store/3`, which an older AIRK build refuses.
 - **Legacy v1 witness IDs.** v1 exports can carry local witness IDs in record bytes, although the witness rows stay on the machine. Scoped native export excludes them from new exports.
 - **Case witnesses.** Version 1 supports only a direct native executable that reads the fixture on stdin and writes Manuscript DOCX on stdout, within 60 seconds, a 256 MiB executable, a 1 MiB fixture and an 8 MiB document. Other cases return `custody_unavailable` before launch.
@@ -240,13 +238,9 @@ The full lists are in [Workbench known issues](../campaigns/workbench-v2/known-i
 
 ## Validation
 
-The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records every build, test run and installed journey with its receipts. Local Windows results are not cross-platform qualification.
+Installed 1.8.227 also verified CPU scoring, the live appearance switch and clean and forced exit records. Installed 1.8.228 verified the in-place upgrade with its existing WAL registry, the same-panel Stop and Start followed by Restart review, all 17 browser project routes and the Records transfer and retirement fixes. The 1.8.228 Restart recheck covered review only. These results cover the recorded Windows configurations. [Workbench ledger](../campaigns/workbench-v2/ledger.md)
 
-- **Release gate (sections 5, 6 and 6A, 12, 13, 15 and the remaining sections of the integrated suite on the installed candidate): TBD.**
-- Section 6A gate results by agent: TBD.
-- Section 15 keep-data and copy-only results: TBD.
-- Sections 12 and 13 VSIX and extension results: TBD.
-- CPU scoring on the release candidate's installed service (decision 86): TBD.
+The installed 1.8.229 gate result above covers the release acceptance decision, including the relevant browser, console, editor, scoring and setup cases and any accepted exceptions.
 
 ## Development history
 

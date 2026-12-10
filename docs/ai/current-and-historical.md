@@ -54,4 +54,4 @@ Older documents use earlier names, and an automated rename left some passages am
 2. A date in a page's opening lines is a warning. Text below a "historical" or "dated" notice describes that date.
 3. "Implemented", "candidate" and "built" do not mean published. Section 3 of the [history](../HISTORY.md#3-release-records) states what each release record claims.
 4. The root [README.md](../../README.md) keeps a long block of historical notices under a collapsed heading. Only the text above it describes the current candidate.
-5. Version 1.9.0 appears in many older documents as if imminent or current. It is unreleased.
+5. Older documents used 1.9.0 for development checkpoints. The release notes identify the release source, gate and publication status. [1.9.0 release notes](../releases/release-1.9.0.md)

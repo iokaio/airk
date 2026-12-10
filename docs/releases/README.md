@@ -2,9 +2,9 @@
 
 The Workbench v2 installer release notes cover multi-index record transfer and the one-way private archive upgrade. [Workbench v2 installer release notes](workbench-v2-installer.md)
 
-**Current source version: 1.8.219.** Version 1.9.0 is reserved for final delivery after its gates pass.
+**Current source version: 1.9.0.** See its release notes for publication status and the installed gate.
 
-- [1.9.0 release notes](release-1.9.0.md): Workbench v2 and its four role flows, per-turn AIRK tools, qualified agent CLIs, agent prompts, keep-data uninstall, multi-index record transfer and the bundled gte scorer. The release is built after its gate passes; the same file keeps the earlier 1.9.0 candidate record.
+- [1.9.0 release notes](release-1.9.0.md): Workbench v2 and its four role flows, per-turn AIRK tools, five agent CLIs, appearance switching, multi-index Records, CPU-only INT8 scoring and the registry upgrade to WAL. The notes preserve the earlier candidate record under Development history.
 - [1.8.219 Workbench source candidate](release-1.8.219.md) fixes implicit CLI scope and Windows reinstall after uninstall.
 - [1.8.218 Workbench source candidate](release-1.8.218.md) covers Windows predecessor reset, in-place upgrades and catalog JSON output.
 - [1.8.217 Workbench source candidate](release-1.8.217.md) improves setup notices, Help and catalog scope, index setup refusals, and installed build health.

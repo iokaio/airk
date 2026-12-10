@@ -33,7 +33,7 @@
         <p class="eyebrow">AIRK 1.9 · Open source · Local first</p>
         <h1 id="hero-title">AIRK: Local Search for Coding Agents</h1>
         <p class="intro">Check agent work against the code and documents behind it.</p>
-        <p class="hero-detail">AIRK indexes your code and documents on your own machine. AIRK Workbench v2 lets you search that evidence, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.</p>
+        <p class="hero-detail">AIRK indexes your code and documents on your own machine. AIRK Workbench v2 lets you search that evidence, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally. AIRK uses CPU-only INT8 scoring and keeps its service registry in SQLite WAL mode.</p>
         <div class="hero-actions">
           <a class="button primary" href="#downloads">Download AIRK 1.9 <span aria-hidden="true">↓</span></a>
           <a class="button secondary" href="https://github.com/iokaio/airk">Explore the source <span aria-hidden="true">↗</span></a>
@@ -72,7 +72,7 @@
         <li><h3>Your agent, your sign-in</h3><p>Claude Code, Codex, GitHub Copilot, Grok and Antigravity run under their own signed-in profiles, at the permission level you choose.</p></li>
         <li><h3>AIRK tools for every turn</h3><p>Each turn gets a private AIRK connection limited to the indexes you approved. The turn's trail records every AIRK tool call.</p></li>
         <li><h3>Prompts reach you</h3><p>When an agent asks about folder trust, permissions or sign-in, Workbench shows its own message and relays only the choice you make.</p></li>
-        <li><h3>VS Code appearance</h3><p>Choose AIRK style or follow your VS Code theme across Workbench, Management and Help.</p></li>
+        <li><h3>VS Code appearance</h3><p>Choose AIRK style or follow your VS Code theme with <strong>Themed</strong> in Workbench, Management and Help.</p></li>
         <li><h3>Built-in reranking</h3><p>The bundled gte reranker runs on your CPU to order Search results and suggest context. Both settings work offline and are on by default.</p></li>
         <li><h3>Records that travel</h3><p>Save recommendations, holds and accepted wording with citations, browse them across indexes and move them between machines.</p></li>
         <li><h3>Keep your indexes</h3><p>Windows uninstall can keep your indexes and settings, and a later installer or copy-only setup picks them up without reindexing.</p></li>
@@ -95,8 +95,8 @@
         <p>Run your platform's installer, or extract the portable archive and run its setup. Then create an index with <code>airk library setup</code> or the Index library in <code>airk open</code>, and open Workbench with <code>airk workbench</code>.</p>
         <a href="https://github.com/iokaio/airk/blob/main/docs/product/setup/service-installation.md">Installation guide <span aria-hidden="true">↗</span></a>
       </div>
-      <p class="download-footnote">Using SSH, WSL or a development container? Choose the package for the host holding your source files. Each installer's build and signing record states how it was signed. Linux packages are unsigned. macOS packages are for Apple silicon and Intel; Intel Macs have not been qualified. Verify the release checksums before installation.</p>
-      <p class="download-footnote">The <a href="https://marketplace.visualstudio.com/items?itemName=iokaio.airk">AIRK extension is also available on the Visual Studio Marketplace</a>.</p>
+      <p class="download-footnote">Using SSH, WSL or a development container? Choose the package for the host holding your source files. Each installer's build and signing record states how it was signed. Linux packages are unsigned. The release workflow signs and notarizes macOS installers for Apple silicon and Intel. Verify the release checksums before installation.</p>
+      <p class="download-footnote">To install the universal VSIX manually, open <strong>Extensions → … → Install from VSIX…</strong> in VS Code and choose the downloaded file. You can also get the <a href="https://marketplace.visualstudio.com/items?itemName=iokaio.airk">AIRK extension from the Visual Studio Marketplace</a>.</p>
       <p class="product-help"><a href="/help/html.index/">Open AIRK Product Help</a> for the service, CLI, Workbench, agents and VS Code.</p>
     </section>
     <section class="workflow-section" id="how-it-works" aria-labelledby="workflow-title">

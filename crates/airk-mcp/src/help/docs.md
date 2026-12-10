@@ -87,7 +87,9 @@ words: install, installation, download, installer, setup, get started, getting s
 4. Start the service on purpose with airk service start, then open Admin with airk open.
 5. Create an index (see index-folder), then connect an agent (see connect-agent).
 
-The service, the CLI, Admin and standalone agents all work without VS Code.
+The release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, Admin and standalone agents all work without VS Code.
+
+To install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open Extensions, open the … menu and choose Install from VSIX…, or run `code --install-extension airk-1.9.0.vsix` from the download folder.
 
 Native finalization, readiness and PATH failures exit nonzero; on Windows a finalization failure is exit 11 and keeps private recovery material.
 
@@ -117,6 +119,8 @@ title: How do I upgrade AIRK?
 words: upgrade, update, new version, replace, reinstall, newer build, after upgrade, update service, update extension
 
 Run the matching installer, or the documented portable flow, for the new version. Update the VS Code extension separately; one product's update never installs or updates the other.
+
+On first start after upgrading a supported 1.8.x installation, AIRK converts its local SQLite registry to write-ahead logging (WAL) once. The database and its two sidecars form the live registry. Older AIRK versions cannot open the converted registry.
 
 After an upgrade:
 - Open a new terminal and run airk version --output json and airk service status.
@@ -763,6 +767,8 @@ title: What is the AIRK Workbench?
 words: workbench, open workbench, evidence plan, parse, sidebar, plan steps, slash files, evidence transcript, airk parse
 
 The Workbench (v2) editor panel searches selected indexes and opens the cited result. Use AIRK: Open Workbench (v2), or Search Selection in Workbench (v2) from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.
+
+Use **Themed** in the upper-right header to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.
 
 The earlier Workbench still appears in the secondary sidebar while its read-plan and export actions are retained. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.
 

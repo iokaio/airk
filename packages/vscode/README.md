@@ -9,10 +9,10 @@ When the service is absent, **Install AIRK Service** offers **Download and insta
 To install the service yourself, get your platform's AIRK Service installer from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases).
 
 - **Windows:** run the installer (`.exe`). No administrator rights are needed.
-- **macOS:** open the disk image and follow its steps.
+- **macOS:** choose the disk image for Apple silicon or Intel and follow its steps. The release workflow signs and notarizes both installers.
 - **Linux:** extract the archive and run its `install.sh`.
 
-Each platform also has a portable archive that runs without an installer. Confirm the service with `airk service status`. The extension finds the service only through the installer's per-user install record, verifies the installed `airk` before running it, and reaches the service only through `airk`.
+Each platform also has a portable archive that runs without an installer. The service registry uses SQLite WAL. AIRK converts the supported registry format from earlier versions once after upgrade. Older versions cannot open the converted registry. Confirm the service with `airk service status`. The extension finds the service only through the installer's per-user install record, verifies the installed `airk` before running it, and reaches the service only through `airk`.
 
 ## Install the VS Code extension from a VSIX
 
@@ -96,7 +96,7 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 
 - An MCP agent needs a saved scope or folder default (`airk scope default`); otherwise its reads return `scope_required`.
 - Grok and Antigravity run only in Full access. Workbench-managed sub-agent limits are unavailable for both.
-- macOS packages are available for Apple silicon and Intel x64. Intel Macs have not been qualified.
+- Scoring on a physical Intel Mac remains unqualified. The retained Intel-target check ran under Rosetta.
 
 The complete list is in the [known issues](https://github.com/iokaio/airk/blob/v1.9.0/docs/campaigns/workbench-v2/known-issues.md).
 
