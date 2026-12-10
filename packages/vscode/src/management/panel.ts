@@ -136,7 +136,7 @@ export class ManagementController implements vscode.Disposable {
             if (message.type==='refresh') await this.read();
             if ((message.type==='focus.resume'||message.type==='focus.reindex') && this.state.screen==='indexes' && !this.state.busy) {
                 const operation=message.type==='focus.resume'?'indexes.pause':'jobs.enqueue';
-                const input=message.type==='focus.resume'?{pause:{project:registration.binding,paused:false}}:{enqueue:{project:registration.binding,kind:'rebuild'}};
+                const input=message.type==='focus.resume'?{pause:{project:registration.binding,paused:false}}:{enqueue:{project:registration.binding,kind:'index'}};
                 const generation=++this.generation;
                 this.state={...this.state,busy:true};this.sendAll();
                 try {

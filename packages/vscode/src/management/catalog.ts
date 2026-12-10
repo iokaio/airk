@@ -63,7 +63,7 @@ function addCatalogControls(root) {
             () => send('indexes.pause', { pause: { project: pick.value, paused } }), true));
         for (const enabled of [true, false]) card.append(button(enabled ? 'Enable watch' : 'Disable watch',
             () => send('indexes.watch', { configure_watch: { project: pick.value, enabled } }), true));
-        card.append(button('Queue reindex', () => send('jobs.enqueue', { enqueue: { project: pick.value, kind: 'rebuild' } }), true));
+        card.append(button('Queue reindex', () => send('jobs.enqueue', { enqueue: { project: pick.value, kind: 'index' } }), true));
         const draft = document.createElement('textarea'); draft.value = catalogForm.draft;
         draft.placeholder = '{"operation":"vectors","enabled":false}';
         card.append(field('Configuration draft (JSON)', draft), button('Review configuration', () => {

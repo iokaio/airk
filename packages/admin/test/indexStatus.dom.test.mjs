@@ -143,8 +143,10 @@ test('a previous-engine index starts one replacement only after its Reindex butt
     if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
     if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
       items: input.catalog_page.request.kind === 'indexes' ? [rows[0], affected] : [] } };
+    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: rows[0] } };
     if (operation === 'indexes.status') return input.index_id === READY ? tool(ready) :
-      tool({ ...failed, index_error: { code: 'vector_engine_reindex_required', action: 'reindex', message } });
+      tool({ ...failed, index_error: { code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
+      indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476', retryable: false, action: 'reindex', message } });
     if (operation === 'jobs.enqueue') queued.push(input);
     return {};
   };
@@ -156,6 +158,16 @@ test('a previous-engine index starts one replacement only after its Reindex butt
     await browser.evaluate(`${actions(REFUSED)}[0].click()`);
     await until(browser, `document.querySelector('.index-status[data-index-id="${REFUSED}"] pre') !== null`, 'rebuild receipt');
     assert.deepEqual(queued, [{ enqueue: { project: binding, kind: 'rebuild' } }]);
+
+    await clickButton(browser, 'Open', '.catalog-list li.item:first-child button');
+    await browser.observed("[...document.querySelectorAll('button')].some(button => button.textContent === 'Settings')");
+    await clickButton(browser, 'Settings');
+    await clickButton(browser, 'Queue reindex');
+    await browser.observed("document.querySelector('section details summary') && [...document.querySelectorAll('summary')].some(node => node.textContent === 'Original request and response')");
+    assert.deepEqual(queued, [
+      { enqueue: { project: binding, kind: 'rebuild' } },
+      { enqueue: { project: rows[0].value.backing.binding, kind: 'index' } },
+    ]);
   });
 });
 

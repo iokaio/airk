@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { VectorEngineReindexRequired } from '../../../contracts-gen/vector_engine';
 import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, RankedOrigin, ScoredSearchPosition, WorkbenchSearchScoring } from '../../../contracts-gen/i3';
 
 export const ROLE_GUIDES = [
@@ -14,12 +15,20 @@ export const fields = (value: unknown): Fields =>
 export const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 export const string = (value: unknown): string => typeof value === 'string' ? value : '';
 const WORKER_START_EXHAUSTED = 'worker_start_exhausted';
+const REINDEX_MESSAGE = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
+const revisionToken = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/;
 
 /** Both the editor and browser use the message from the native read. */
 export function vectorEngineRefusal(error: unknown): string | undefined {
-  const refusal = fields(error) as Partial<import('../../../contracts-gen/vector_engine').VectorEngineReindexRequired>;
-  return refusal.code === 'vector_engine_reindex_required' && refusal.action === 'reindex'
-    && typeof refusal.message === 'string' && refusal.message ? refusal.message : undefined;
+  const {code, action, collection, expected_engine, indexed_revision, recorded_engine, retryable, message, ...unknown} =
+    fields(error) as Partial<VectorEngineReindexRequired>;
+  const identifier = (value: unknown) => typeof value === 'string' && /^[a-z0-9_-]{1,64}$/.test(value);
+  const generation = typeof indexed_revision === 'string' && revisionToken.exec(indexed_revision)?.[2];
+  return code === 'vector_engine_reindex_required' && action === 'reindex' && message === REINDEX_MESSAGE
+    && expected_engine === 'candle-cpu' && retryable === false && identifier(collection)
+    && (recorded_engine == null || identifier(recorded_engine))
+    && generation && (generation.length < 20 || generation <= '18446744073709551615')
+    && Object.keys(unknown).length === 0 ? message : undefined;
 }
 
 export function nativeReadRefusal(error: unknown): string | undefined {
@@ -201,7 +210,7 @@ function indexedRevision(body: Fields, ref: unknown, position: number, index: Se
   if (fields(ref).member !== position) return undefined;
   const entry = fields(array(fields(body.publication_vector).members)[position]);
   const { token, collection, generation, incarnation, revision } = fields(entry.publication);
-  const match = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/.exec(string(token));
+  const match = revisionToken.exec(string(token));
   if ((entry.state !== undefined && entry.state !== 'published') || entry.index_id !== index.id || collection !== index.collection || !match || incarnation !== match[1]
       || revision !== match[3] || !Number.isSafeInteger(generation) || String(generation) !== match[2]) return undefined;
   return match[0];

@@ -52,7 +52,8 @@ test('Workbench code search preserves both member and whole-request startup refu
 test('Workbench preserves the native reindex instruction for a member and for the selection', () => {
     const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
     const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
-    const error = { code: 'vector_engine_reindex_required', action: 'reindex', message };
+    const error = { code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
+      indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476', retryable: false, action: 'reindex', message };
     const raw = combinedPayload();
     raw.members[0].result = { structuredContent: { error }, isError: true };
     Object.assign(raw.agent_evidence.members[0], { coverage: 'unavailable', reasons: [error.code], locations: [] });

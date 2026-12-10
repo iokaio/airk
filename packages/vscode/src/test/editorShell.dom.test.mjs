@@ -42,6 +42,32 @@ test('management Jobs and Service render a retained exit even without a PID',
     }
   });
 
+test('Management queues an ordinary index job from a registered project card',
+  { skip: !browserAvailable }, async () => {
+    const browser = await browserHarness();
+    try {
+      const tag = '<script nonce="fixture">';
+      const html = managementHtml('fixture').replace(tag,
+        tag + 'window.posts=[];window.acquireVsCodeApi=()=>({postMessage(message){window.posts.push(message);}});');
+      const { frameTree } = await browser.call('Page.getFrameTree');
+      await browser.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
+      const binding = 'ab'.repeat(32);
+      const state = { screen: 'indexes', busy: false, ready: { trusted: true, nativeEnabled: true, service: 'ready' },
+        workspaceChoices: [], workspaceFolders: [],
+        observations: [{ id: 'fixture', operation: 'indexes.list', ok: true,
+          output: { result: { page: { projects: [{ registration: { binding, collection: 'local', root: '/fixture' } }] } } },
+          signals: { readiness: [], coverage: [], continuation: [] } }],
+      };
+      await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify({type: 'state', state}) + '})); true');
+      const control = "[...document.querySelectorAll('#controls button')].find(button => button.textContent === 'Queue reindex')";
+      await browser.observed(control);
+      assert.deepEqual(await browser.evaluate("posts.filter(post => post.operation === 'jobs.enqueue')"), []);
+      await browser.evaluate(control + '.click(); true');
+      assert.deepEqual(await browser.evaluate("posts.filter(post => post.operation === 'jobs.enqueue')"),
+        [{ type: 'native', operation: 'jobs.enqueue', body: { enqueue: { project: binding, kind: 'index' } } }]);
+    } finally { await browser.close(); }
+  });
+
 async function loadShell(browser) {
   const tag = '<script nonce="fixture">';
   const html = workbenchHtml('fixture').replace(tag, tag+'window.acquireVsCodeApi=()=>({postMessage(){}});');
