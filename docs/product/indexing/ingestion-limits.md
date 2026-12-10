@@ -51,22 +51,20 @@ Optional retained-object compression is off by default. The former `compression 
 
 ## Inspect and configure
 
-In the extension, use **AIRK: Show Ingestion Limits** to see automatic versus configured policy, detected memory, the storage folder, disk quota and cached coverage measurements. **AIRK: Show Collection Status and Coverage** updates measurements; incomplete inventories are labeled partial. Coverage includes successfully extracted source/extracted byte totals and up to twenty largest eligible sources. Inspecting limits does not change storage or require indexing to finish.
+In **AIRK: Manage Indexes and Sources (v2)**, choose the index under **Registered indexes**, set **Project settings view** to **scan limits** and select **Read settings**. The policy reports the automatic recommendation and any saved override. **Inspect source status** reads the cached inspection. For a fresh measurement, run `airk inspect` for the selected project, then read the inspection again after the job finishes.
 
-Use **AIRK: Configure Ingestion Limits…** to restore automatic sizing or validate, review and import a JSON policy. The CLI equivalents are:
+To change a limit, validate the policy file first. In Management, enter the configuration draft under **Configuration draft (JSON)**, choose **Review configuration**, inspect the request and select **Apply this reviewed configuration**. From the CLI:
 
 ```console
-airk settings scan_limits
-airk settings scan_limits --validate-file limits.json
+airk settings project scan_limits
+airk settings project scan_limits --validate-file limits.json
 airk configure --file set-limits.json
 echo '{"operation":"reset_scan_limits"}' | airk configure --stdin
 ```
 
-When indexing reaches a collection source, extracted-text, file-count, discovery or read budget, the extension offers **Review larger limit**. Enter a larger allowance within the displayed hard ceiling, then choose **Save limit and retry**. The confirmation explains: "Larger limits can increase indexing time, memory use and disk usage. Disk quotas and per-file extraction limits still apply; the previous index is retained if indexing fails." Values above normal machine sizing are labeled explicitly.
+If indexing stops at a source, extracted-text, file-count, discovery or read budget, inspect the reported limit before changing the policy. Larger limits can increase indexing time, memory use and disk usage. Per-file extraction limits and disk quotas still apply. After applying a reviewed change, choose **Queue reindex** for the selected registration. Unattended workers continue to enforce the configured limits.
 
-Approval saves only the selected budget for that collection and retries once. Dismissal leaves the policy unchanged; a second failure stops without another automatic prompt/retry loop. If another client changes the limits while approval is pending, saving fails and requires a fresh review. No override is offered for per-file extraction ceilings, disk quota failures or unrelated errors. CLI and unattended workers continue to enforce configured limits and never grant themselves an increase.
-
-`settings scan_limits` returns the effective policy with the detected memory, automatic recommendation and whether a saved policy is active (the former `describe` view). `set-limits.json` is a draft such as `{"operation":"scan_limits","path":"/absolute/path/limits.json"}`. `reset_scan_limits` removes the current collection's explicit override. Existing saved limits are never silently increased or replaced; an old 64 MiB policy stays in force until explicitly changed or reset. All changes apply on the next index; they do not publish or discard evidence.
+`airk settings project scan_limits` returns the effective policy with the detected memory, automatic recommendation and whether a saved policy is active (the former `describe` view). `set-limits.json` is a draft such as `{"operation":"scan_limits","path":"/absolute/path/limits.json"}`. `reset_scan_limits` removes the current collection's explicit override. Existing saved limits are never silently increased or replaced; an old 64 MiB policy stays in force until explicitly changed or reset. All changes apply on the next index; they do not publish or discard evidence.
 
 An explicit policy equivalent to the largest automatic defaults is:
 

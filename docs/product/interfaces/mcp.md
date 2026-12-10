@@ -199,15 +199,15 @@ including `airk_parse` and grant-bound `airk_query_scope`, remain accepted:
 ```console
 airk tools list
 airk tools help airk_search
-airk tools help airk_search --json
+airk tools help airk_search --output json
 airk --root <workspace> --data-dir <storage> --collection <collection> tools call airk_search --args-file query.json
 ```
 
-Save the search JSON above as `query.json`. `--args` also accepts an inline JSON object; `--args-file` avoids operating-system shell quoting. Inputs must be UTF-8 JSON objects in regular files, at most 64 KiB. Omitting both options supplies `{}` for tools such as `airk_status`. `list --json` returns the complete tool catalog. Listing and help need no existing workspace or index, but they do need the running service.
+Save the search JSON above as `query.json`. `--args` also accepts an inline JSON object; `--args-file` avoids operating-system shell quoting. Inputs must be UTF-8 JSON objects in regular files, at most 64 KiB. Omitting both options supplies `{}` for tools such as `airk_status`. `airk tools list --output json` returns the complete tool catalog. Listing and help need no existing workspace or index, but they do need the running service.
 
-Calls print the MCP tool-result envelope as JSON, including content, citations, revision identity and `isError` when present. Failed tools print their error result and exit nonzero; invalid local input and protocol errors use stderr and also exit nonzero. Calls retain the same collection isolation, argument validation, evidence budgets and optional usage accounting as agent requests. No extra observation is recorded by the CLI wrapper. Local calls default to the CLI client label; the extension terminal supplies the VS Code label.
+Calls print the MCP tool-result envelope as JSON, including content, citations, revision identity and `isError` when present. Failed tools print their error result and exit nonzero; invalid local input and protocol errors use stderr and also exit nonzero. Calls retain the same collection isolation, argument validation, evidence budgets and optional usage accounting as agent requests. No extra observation is recorded by the CLI wrapper. Local calls default to the CLI client label.
 
-In the extension dashboard, select **Open AIRK Tools** on a collection card, or run **AIRK: Open AIRK Tools** from the Command Palette. This opens a console in VS Code's Terminal panel using the verified bundled helper and the selected collection. No PATH installation or coding agent is required. The console displays its scope and help at startup:
+For an interactive session, run `airk --root <workspace> --data-dir <storage> --collection <collection> tools shell` in a terminal. The console displays the selected scope and accepts these commands:
 
 ```text
 list
@@ -218,9 +218,9 @@ call airk_search --args-file query.json
 exit
 ```
 
-Enter JSON directly without shell quoting. Argument-file paths are relative to the workspace and may contain spaces; enclosing double quotes are optional. The console expands JSON text content for readable display and labels tool errors; one-shot `tools call` commands retain the raw MCP envelope for scripts. This console accepts AIRK tool commands, not PowerShell or shell commands. Failed calls leave the console available for correction; EOF or `exit` closes it. Standalone users can launch the same console with `airk --root <workspace> --data-dir <storage> --collection <collection> tools shell`.
+Enter JSON directly without shell quoting. Argument-file paths are relative to the workspace and may contain spaces; enclosing double quotes are optional. The console expands JSON text content for readable display and labels tool errors; one-shot `tools call` commands retain the raw MCP envelope for scripts. This console accepts AIRK tool commands, not PowerShell or shell commands. Failed calls leave the console available for correction; EOF or `exit` closes it.
 
-Opening the console does not index or download a model. Trust is required in the editor. Reopening the same collection focuses its existing console; removed collections, changed storage/helper bindings, trust loss on refresh and extension shutdown close affected consoles. Terminal sessions are transient and do not revive against old collection bindings.
+Opening the console uses the existing indexed collection. To select another collection, exit and start a new session with its scope.
 
 Discovery fact budgets count complete serialized records, including document/code metadata and citations; response envelope and array framing remain additional. The optional exact kind filter selects categories such as requirement, date, architecture, design, feature, decision, acceptance, table_row or table_cell. See [document indexing](../indexing/document-indexing.md) for candidate semantics, normalized dates, units, heading context and bounds.
 

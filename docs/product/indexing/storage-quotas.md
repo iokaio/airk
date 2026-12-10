@@ -13,14 +13,12 @@ AIRK enforces reservations for application-written logical bytes in one canonica
 ## Inspect and configure
 
 ~~~console
-airk --data-dir /path/to/state --collection project-a collections quota status
-airk --data-dir /path/to/state --collection project-a collections quota policy
-airk --data-dir /path/to/state --collection project-a collections quota set quota-policy.json
+airk --data-dir /path/to/state --collection project-a settings project quota_status
+airk --data-dir /path/to/state --collection project-a settings project quota_policy
+airk --data-dir /path/to/state --collection project-a configure --file quota-draft.json
 ~~~
 
-`set` also accepts bounded `--json` input and an optional `--expected-json` policy, compared while holding the quota ledger lock to reject concurrent edits. The extension uses this comparison when editing limits.
-
-`set` replaces the complete shared policy, including overrides, from a JSON file of at most 64 KiB. Values are integer bytes:
+Use a configuration draft such as `{"operation":"quota_policy","path":"/absolute/path/quota-policy.json"}`. The policy file contains the complete shared policy, including collection overrides, with limits in integer bytes:
 
 ~~~json
 {
@@ -58,7 +56,7 @@ See [collection retention](collections.md#retention-and-removal) and [transactio
 
 Read the configured collection and shared limits with `airk settings project quota_policy`. Use `airk settings project quota_status` to inspect capacity. Lowering a quota may first clean the selected collection. Saving refuses limits below live allocations. No disk space is preallocated.
 
-Failed capacity admission retains the published index. The extension stops automatic retries for that collection until Resume or Index now is selected, rather than retrying on every file change. Physical disk-space checks remain independent of logical quotas.
+Failed capacity admission retains the published index. After resolving the capacity issue, open **AIRK: Manage Indexes and Sources (v2)** and select the affected registration. Use **Resume indexing** if it is paused, or **Queue reindex** to request an index pass. Physical disk-space checks still apply.
 
 Native line-index preparation shares the existing optional native projection batch, SQL-slack admission and mandatory-grant protection. A 256-MiB source needs at most 4,096 block descriptors, within a 1-MiB index limit even for newline-dense input. Streaming derivation retains a bounded decoded block and descriptors, rather than a full source copy. The bounded index resource is included in scalar/source certification bytes before the read; source verification and index verification share that pass. The internal selected adapter keeps only boundary/prefix blocks; public reads continue complete authentication until the private policy cutover.
 

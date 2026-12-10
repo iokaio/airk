@@ -90,9 +90,9 @@ Quotas reserve growth before participating writes. Explicit [relocation](product
 
 ## Recovery
 
-### Diagnose and repair in the extension
+### Collection diagnostics in the 1.2 extension
 
-Use **Diagnose & Repair** on the affected collection, or **AIRK: Diagnose & Repair** from the command palette. The view checks the helper version/path, current discovery and semantic readiness, native queue, vector setting, extraction detail and storage measurements. It reads the selected collection without initiating an index scan. **Copy report** includes these bounded observations and recent local events; source and query text are not requested. Current observations and previous failed attempts are displayed separately.
+For current service health and recovery plans, open **AIRK: Manage Service and Recovery (v2)**. The 1.2 collection diagnostics described below checked the helper version/path, current discovery and semantic readiness, native queue, vector setting, extraction detail and storage measurements. It reads the selected collection without initiating an index scan. **Copy report** includes these bounded observations and recent local events; source and query text are not requested. Current observations and previous failed attempts are displayed separately.
 
 Refresh also verifies a bounded page of retained source and extraction objects. **Verify retained data** continues at the same exact publication for up to two minutes; cancellation, a changed publication, skipped oversized inputs or an incomplete page sequence remain visible. It is disabled during the editor's active scan/enrichment for that collection and stops if work starts during verification. Complete retained-input verification does not imply every lexical or graph record was checked. A damaged diagnostic history file is reported separately and does not prevent live diagnosis or repair.
 

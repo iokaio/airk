@@ -102,10 +102,11 @@ have their own redacted or explicitly selected path scope.
 
 ### Data inventory and purge
 
-**AIRK: Review and Remove AIRK Data** and native `runtime inventory` observe owned
-locations without deleting them. Exact reviewed purge plans/digests govern
-logs/cache cleanup. **Delete index** is logical native retirement; physical
-cleanup completion is a separate observation. Runtime uninstall preserves
+Run `airk service inventory` to inspect owned locations and their sizes. In
+**AIRK: Manage Service and Recovery (v2)**, use **Storage purge** to preview
+cache or closed-log cleanup and confirm the exact path. To review retirement
+of an index, run `airk library retire --index <index>`. Logical retirement and
+completion of physical cleanup are reported separately. Runtime uninstall preserves
 original sources and independent index data. Unknown files, links or ownership
 changes are preserved. See [retirement](service-project-retirement.md) and
 [installation lifecycle](service-installation.md).

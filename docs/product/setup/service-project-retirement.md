@@ -123,12 +123,8 @@ For CLI review, save `{"operation":"prepare_derived_cleanup"}` to a small JSON f
 
 This operation owns only the selected 1.4 collection. [Explicit legacy 1.3 retirement](../../architecture/service/service-legacy-transition.md#explicit-old-derived-state-deletion) uses a separate offline CLI preview and captured removal intent. Neither operation adopts unknown directories or uses retired direct-store commands as a fallback.
 
-## Reviewing all retained AIRK data (1.7.6)
+## Reviewing retained AIRK data
 
-After split Phase 4, `runtime inventory` and `runtime purge` are not yet
-`airk` commands; until Phase 7 they are reachable only as
-`airksvc __airk_role setup-interim runtime inventory|purge …`.
+Run `airk service inventory` to see the service’s program, data, state, cache and log locations and sizes. In VS Code, open **AIRK: Manage Service and Recovery (v2)**. Under **Storage purge**, choose **Review purge of cache** or **Review purge of closed logs**. Inspect the plan and type the path it names to confirm the selected purge.
 
-`airk runtime inventory --install-dir <dir>` is read-only. It lists AIRK-owned per-user locations with bounded, no-follow size measurements, every recorded active and inactive project index root, and what it cannot see (custom roots outside recorded projects, manual agent configurations, exports, backups, copies sent to providers, and temporary uninstall diagnostics). Partial results are marked `incomplete`.
-
-`airk runtime purge --install-dir <dir> --select <id>` previews the exact logs or cache locations and returns a `plan_digest`. Only a repeat of the command with `--confirm <plan_digest>` deletes the contents of those locations. It runs while the service is quiescent, keeps the location roots, never follows links, reports anything it kept, and is safe to repeat after an interruption. Project indexes are not purged this way: use the unregister operation above, which drains the project's workers first. **AIRK: Review and Remove AIRK Data** in VS Code combines both paths, each behind its own confirmation. All of this is logical deletion, not secure erasure.
+The CLI gives the same preview with `airk service purge-plan --kind cache` or `--kind logs`. To apply it, pass the same kind, the returned digest and the exact location path to `airk service purge --kind <kind> --plan-digest <digest> --confirm <path>`. To retire an index, preview the separate operation with `airk library retire --index <index>`. Index retirement preserves source files. These operations provide logical deletion.
