@@ -6,6 +6,7 @@ use airk_core::{
     service_resources::{
         ResourceConfiguration, ResourcePreset, ResourceSnapshot, WaitReason, WorkAllowance,
     },
+    workbench_scoring::{GTE_EXTRA_LANE_BYTES, GTE_FIRST_LANE_BYTES, GTE_SECOND_LANE_MIN_CPUS},
 };
 use anyhow::{Result, ensure};
 use std::{
@@ -293,7 +294,7 @@ impl Resources {
             ResourcePreset::Balanced => (4, 32 << 30),
             ResourcePreset::Throughput => (2, 64 << 30),
         };
-        let limit = configuration
+        let ordinary_limit = configuration
             .memory_bytes
             .unwrap_or((memory.unwrap_or(2 << 30) / divisor).clamp(2 << 30, ceiling))
             .min(memory.filter(|bytes| *bytes > 0).unwrap_or(u64::MAX));
@@ -307,7 +308,28 @@ impl Resources {
             .unwrap_or(source_default.min(16) as u16)
             .min(cpus as u16);
         let service_bytes = (32 << 20) + airk_core::service_watch::watcher_memory_bytes(memory);
-        let inference_threads = inference_threads(&configuration, cpus, limit, service_bytes);
+        let inference_threads =
+            inference_threads(&configuration, cpus, ordinary_limit, service_bytes);
+        let resident_limit = resident_limit(ordinary_limit, inference_threads, service_bytes);
+        let scorer_bytes = GTE_FIRST_LANE_BYTES
+            + u64::from(cpus >= GTE_SECOND_LANE_MIN_CPUS) * GTE_EXTRA_LANE_BYTES;
+        let with_scorer = service_bytes
+            + model_bytes(inference_threads)
+            + WORK_BYTES
+            + resident_limit.min(4) as u64 * RESIDENT_BYTES
+            + scorer_bytes;
+        // Keep the default Balanced service able to run the scorer beside a
+        // minimum job and its existing query reserve. Derive worker limits
+        // from the ordinary budget so they cannot consume the scorer allowance.
+        let limit = if cfg!(feature = "local-inference")
+            && configuration.memory_bytes.is_none()
+            && configuration.preset == ResourcePreset::Balanced
+            && memory.is_some_and(|total| with_scorer <= total / 2)
+        {
+            ordinary_limit.max(with_scorer)
+        } else {
+            ordinary_limit
+        };
         let cap = resident_cap(&configuration, memory);
         Ok(Self {
             configuration,
@@ -318,7 +340,7 @@ impl Resources {
             source_threads,
             inference_threads,
             model_threads: inference_threads,
-            resident_limit: resident_limit(limit, inference_threads, service_bytes),
+            resident_limit,
             resident_cap: cap,
             residents: BTreeMap::new(),
             running: BTreeMap::new(),
@@ -1023,6 +1045,44 @@ mod tests {
         }
         Ok(())
     }
+    #[cfg(feature = "local-inference")]
+    #[test]
+    fn small_balanced_host_can_admit_scorer_and_keep_ordinary_headroom() -> Result<()> {
+        let available = Some(4 << 30);
+        let id = Incarnation::from_bytes([33; 16]);
+        let mut default = Resources::new(ResourceConfiguration::default(), 3, Some(7 << 30))?;
+        let snapshot = default.snapshot();
+        assert_eq!(snapshot.memory_limit_bytes, 3104 << 20);
+        assert_eq!(snapshot.memory_reserved_bytes, 544 << 20);
+        assert_eq!(snapshot.resident_limit, 1);
+        assert_eq!(snapshot.query_headroom_bytes, 512 << 20);
+        assert!(default.reserve_optional(id, 1280 << 20, None).is_err());
+        assert!(
+            default
+                .reserve_optional(id, 1280 << 20, Some((1536 << 20) - 1))
+                .is_err()
+        );
+        let scorer = default.reserve_optional(id, 1280 << 20, available)?;
+        assert!(default.may_start_resident());
+        assert!(default.work_headroom(768 << 20));
+        default.reconfigure(ResourceConfiguration {
+            memory_bytes: Some(2 << 30),
+            ..Default::default()
+        })?;
+        assert_eq!(default.snapshot().memory_limit_bytes, 2 << 30);
+        drop(scorer);
+        assert!(default.reserve_optional(id, 1280 << 20, available).is_err());
+
+        let larger_pool = Resources::new(ResourceConfiguration::default(), 8, Some(7 << 30))?;
+        assert_eq!(larger_pool.snapshot().memory_limit_bytes, 3456 << 20);
+        let _two_lanes = larger_pool.reserve_optional(id, 1536 << 20, available)?;
+        assert!(larger_pool.work_headroom(768 << 20));
+
+        let smaller = Resources::new(ResourceConfiguration::default(), 3, Some(6 << 30))?;
+        assert_eq!(smaller.snapshot().memory_limit_bytes, 2 << 30);
+        Ok(())
+    }
+
     #[test]
     fn available_memory_hysteresis_and_aggregate_pacing_retain_running_grants() -> Result<()> {
         let mut policy = Resources::new(

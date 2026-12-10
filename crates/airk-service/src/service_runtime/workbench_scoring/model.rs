@@ -2,7 +2,8 @@
 //! The admitted CPU classifier, shared by the scoring lanes.
 
 use airk_core::workbench_scoring::{
-    GTE_CONFIG, GTE_TOKENIZER, GTE_WEIGHTS, GteCatalog, GteRoute, ReadRefusal,
+    GTE_CONFIG, GTE_SECOND_LANE_MIN_CPUS, GTE_TOKENIZER, GTE_WEIGHTS, GteCatalog, GteRoute,
+    ReadRefusal,
 };
 use airk_retrieval::workbench_scoring::{GteClassifier, GteCompiler, GtePair};
 use anyhow::{Result, ensure};
@@ -54,8 +55,9 @@ fn request_budget(pairs: &[GtePair]) -> Duration {
     }
 }
 
-pub(super) const FIRST_LANE_BYTES: u64 = 1280 << 20;
-pub(super) const EXTRA_LANE_BYTES: u64 = 256 << 20;
+pub(super) use airk_core::workbench_scoring::{
+    GTE_EXTRA_LANE_BYTES as EXTRA_LANE_BYTES, GTE_FIRST_LANE_BYTES as FIRST_LANE_BYTES,
+};
 
 pub(super) fn admit_lanes<R>(
     lanes: usize,
@@ -75,12 +77,12 @@ pub(super) fn preferred_lanes(
     logical_cpus: usize,
     preset: airk_core::service_resources::ResourcePreset,
 ) -> usize {
-    let divisor = if preset == airk_core::service_resources::ResourcePreset::Responsive {
-        4
+    let minimum_cpus = if preset == airk_core::service_resources::ResourcePreset::Responsive {
+        2 * GTE_SECOND_LANE_MIN_CPUS
     } else {
-        2
+        GTE_SECOND_LANE_MIN_CPUS
     };
-    if logical_cpus / divisor >= 4 && candle_core::utils::get_num_threads() >= 2 {
+    if logical_cpus >= minimum_cpus && candle_core::utils::get_num_threads() >= 2 {
         2
     } else {
         1
