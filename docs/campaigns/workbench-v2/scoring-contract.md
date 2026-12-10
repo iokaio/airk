@@ -22,7 +22,7 @@ MiniLM produces the index embeddings. The service scores retrieved candidates wi
 
 **Truncation.** Each pair runs at its natural width, up to 512 tokens including the delimiters in `[CLS] query [SEP] passage [SEP]`. A longer pair is shortened for scoring only.
 
-- The query keeps its first 256 tokens, so every passage keeps at least 253.
+- The scorer accepts queries up to 16,384 UTF-8 bytes. A longer query returns `budget` before tokenization. For an accepted query, the scorer keeps at most 256 tokens, leaving room for at least 253 passage tokens.
 - The passage keeps the leading tokens that fit after the query.
 - A passage over 8,192 bytes is first cut at a character boundary, which bounds the tokenizer's work.
 
@@ -45,7 +45,7 @@ The CLI, the console, Admin, Workbench and VS Code show the same sentences, from
 
 ## CPU pool and memory admission
 
-MiniLM and gte share Candle's process-wide CPU pool. Before starting worker threads, the service uses its configured inference thread budget to set the defaults for `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS`. It preserves and reports any value the operator has already set. A changed CPU budget takes effect for Candle at the next service restart.
+MiniLM and gte share Candle's process-wide CPU pool. The `airksvc` startup code in `airk-cli/src/candle_startup.rs` (commit `2253dea16`) reads the service resource policy through `airk-host`. Before any worker threads start, it sets each of `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS` to the service's inference thread budget unless the operator already set that variable. Startup preserves and reports each override. The scorer in `airk-service` reads `candle_core::utils::get_num_threads()` when choosing how many lanes to admit. A changed CPU budget takes effect for Candle at the next service restart.
 
 Within one request, two scoring lanes can process separate pairs using the same weights, tokenizer and CPU pool. The service considers a second lane when the pool has at least two threads and the host has at least eight logical processors under Balanced or Throughput, or sixteen under Responsive. Otherwise it uses one lane. A change to the preset or service memory limit retires the resident scorer and triggers a new admission decision.
 
