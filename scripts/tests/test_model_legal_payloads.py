@@ -29,3 +29,20 @@ class AuthenticatedLegalPayloads(unittest.TestCase):
                              "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30")
             self.assertEqual(hashlib.sha256((stage / "gte-reranker-modernbert-base/LICENSE-Apache-2.0.txt").read_bytes()).hexdigest(),
                              "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4")
+
+    def test_workspace_license_is_bound_to_package_version_source_and_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = "registry+fixture"
+            resolved = {("candle-core", "0.11.1", source): root / "Cargo.toml"}
+            text = root / "LICENSE"
+            text.write_bytes((ROOT / "scripts/workbench-scoring/LICENSE-Apache-2.0.txt").read_bytes())
+            for name in ("candle-nn", "candle-transformers"):
+                package = {"name": name, "version": "0.11.1", "source": source}
+                self.assertEqual(LEGAL["shared_workspace_license"](package, resolved), text)
+                with self.assertRaisesRegex(ValueError, "Missing pinned"):
+                    LEGAL["shared_workspace_license"]({**package, "source": "another registry"}, resolved)
+                self.assertIsNone(LEGAL["shared_workspace_license"]({**package, "version": "0.11.2"}, resolved))
+            text.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "license digest differs"):
+                LEGAL["shared_workspace_license"](package, resolved)

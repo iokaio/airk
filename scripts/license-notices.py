@@ -77,6 +77,28 @@ def release_disposition(record, version):
     return disposition
 
 
+def shared_workspace_license(package, resolved):
+    """Use the reviewed upstream workspace text omitted from these three archives."""
+    candle = ("candle-core", "0.11.1", "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4")
+    owners = {
+        ("candle-nn", "0.11.1"): candle,
+        ("candle-transformers", "0.11.1"): candle,
+        ("pulp-wasm-simd-flag", "0.1.1"):
+            ("pulp", "0.22.3", "d64f878c89bd5f1e5ada7e4aad57690b122727cf5229b7b87ea1980c188da1d9"),
+    }
+    owner = owners.get((package["name"], package["version"]))
+    if owner is None:
+        return None
+    name, version, digest = owner
+    manifest = resolved.get((name, version, package["source"]))
+    if manifest is None:
+        raise ValueError(f"Missing pinned workspace license source for {package['name']}")
+    text = Path(manifest).parent / "LICENSE"
+    if hashlib.sha256(text.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"Workspace license digest differs for {package['name']}")
+    return text
+
+
 def software_bill_of_materials(metadata):
     """CycloneDX 1.6 inventory of Cargo's resolved build graph, including dev/host crates."""
     purls = {package["id"]: "pkg:cargo/" + quote(package["name"], safe="") + "@" + quote(package["version"], safe="")
@@ -111,6 +133,8 @@ def main():
         "cargo", "metadata", "--format-version", "1", "--locked"
     ], text=True, encoding="utf-8"))
     workspace_ids = set(metadata["workspace_members"])
+    resolved = {(p["name"], p["version"], p["source"]): p["manifest_path"] for p in metadata["packages"]}
+
     pinned_path=Path("third_party/licenses/sources.json")
     pinned_records = {}
     if pinned_path.exists():
@@ -138,6 +162,9 @@ def main():
         fallback = Path("third_party/licenses") / (package["name"] + "-" + package["version"])
         if fallback.exists():
             candidates.extend(p for p in fallback.iterdir() if p.is_file())
+        shared = shared_workspace_license(package, resolved)
+        if shared is not None:
+            candidates.append(shared)
         for item in sorted(set(candidates)):
             if item.is_file():
                 name = item.name
