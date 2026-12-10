@@ -6,8 +6,8 @@
       "package": "paste",
       "version": "1.0.15",
       "id": "RUSTSEC-2024-0436",
-      "scope": "Compile-time proc-macro used only by tokenizers 0.23.2; no runtime code is shipped from it.",
-      "evidence": "cargo tree -i paste: tokenizers 0.23.2 -> airk-kernel, airk-retrieval. Unmaintained notice, no vulnerability. No compatible tokenizers release removes it.",
+      "scope": "Compile-time proc macro used by tokenizers 0.23.2, gemm 0.19.0 and its kernels, and pulp 0.22.3.",
+      "evidence": "cargo tree --locked -i paste shows tokenizers, gemm, gemm-common, the real and complex gemm kernel crates, and pulp. The unmaintained notice applies to paste 1.0.15.",
       "reviewer": "maintainer",
       "reviewed": "2026-10-30",
       "review_by": "2027-01-31"

@@ -41,6 +41,11 @@ version = "1.1.5"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.allocator-api2]]
+version = "0.2.22"
+criteria = "safe-to-deploy"
+notes = "The numerical kernels allocate aligned tensor storage through its allocator and Vec APIs. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.anstream]]
 version = "1.0.0"
 criteria = "safe-to-deploy"
@@ -160,6 +165,21 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "1.12.1"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.candle-core]]
+version = "0.11.1"
+criteria = "safe-to-deploy"
+notes = "CPU tensor storage, strided access, precision conversion, GEMM dispatch and the shared thread pools run on authenticated weights. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.candle-nn]]
+version = "0.11.1"
+criteria = "safe-to-deploy"
+notes = "VarBuilder, embedding, layer normalization and the dense operators receive CPU FP32 tensors. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.candle-transformers]]
+version = "0.11.1"
+criteria = "safe-to-deploy"
+notes = "The pinned BERT and ModernBERT implementations provide the two model backbones. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.castaway]]
 version = "0.2.4"
@@ -406,6 +426,16 @@ version = "1.0.20"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.dyn-stack]]
+version = "0.13.2"
+criteria = "safe-to-deploy"
+notes = "GEMM uses aligned scratch allocations and scoped stack views. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.dyn-stack-macros]]
+version = "0.1.3"
+criteria = "safe-to-deploy"
+notes = "The proc macro expands aligned stack requests at compile time. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.ecb]]
 version = "0.1.2"
 criteria = "safe-to-deploy"
@@ -415,6 +445,11 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "1.19.0"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.enum-as-inner]]
+version = "0.6.1"
+criteria = "safe-to-deploy"
+notes = "Its derive macro emits enum accessor methods for the transformer dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.errno]]
 version = "0.3.14"
@@ -431,6 +466,11 @@ version = "0.17.0"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.fancy-regex]]
+version = "0.19.2"
+criteria = "safe-to-deploy"
+notes = "The transformers library uses its backtracking expression parser. Model text tokenization uses the separately pinned tokenizer. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.fastrand]]
 version = "2.5.0"
 criteria = "safe-to-deploy"
@@ -445,6 +485,11 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "1.1.10"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.float8]]
+version = "0.7.0"
+criteria = "safe-to-deploy"
+notes = "Candle includes these scalar type conversions even though the shipped checkpoints use binary16. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.form_urlencoded]]
 version = "1.2.3"
@@ -496,6 +541,41 @@ version = "0.3.34"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.gemm]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "The public dispatcher selects the numerical microkernel for CPU tensor multiplication. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-c32]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Complex32 packing and microkernels share the generic GEMM dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-c64]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Complex64 packing and microkernels share the generic GEMM dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-common]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Its pointer arithmetic, packed matrix layout and parallel jobs underpin the CPU kernels. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-f16]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Half-precision packing and microkernels are present in the numerical backend. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-f32]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Float32 packing and SIMD microkernels execute CPU matrix multiplication. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.gemm-f64]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+notes = "Double precision packing and microkernels share the generic GEMM dependency graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.generic-array]]
 version = "0.14.7"
 criteria = "safe-to-deploy"
@@ -535,6 +615,11 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "0.12.2"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.hermit-abi]]
+version = "0.5.3"
+criteria = "safe-to-deploy"
+notes = "Target-gated Hermit bindings enter the unfiltered CPU discovery graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.http]]
 version = "1.5.0"
@@ -731,6 +816,11 @@ version = "0.8.3"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.lock_api]]
+version = "0.4.14"
+criteria = "safe-to-deploy"
+notes = "Its raw lock abstraction underlies the parking lot synchronization used in CPU work. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.log]]
 version = "0.4.34"
 criteria = "safe-to-deploy"
@@ -746,11 +836,6 @@ version = "0.13.1"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
-[[exemptions.matrixmultiply]]
-version = "0.3.11"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
 [[exemptions.md-5]]
 version = "0.10.6"
 criteria = "safe-to-deploy"
@@ -760,6 +845,11 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "2.8.3"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.memmap2]]
+version = "0.9.12"
+criteria = "safe-to-deploy"
+notes = "Candle exposes file mmap APIs through this crate. AIRK loads the embedded byte slices directly. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.minimal-lexical]]
 version = "0.2.1"
@@ -783,11 +873,6 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 
 [[exemptions.monostate-impl]]
 version = "0.1.18"
-criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
-
-[[exemptions.ndarray]]
-version = "0.16.1"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
@@ -826,10 +911,10 @@ version = "0.2.2"
 criteria = "safe-to-deploy"
 notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Time integer conversions; pure arithmetic/traits, no external I/O/process or unsafe found in inspected source. No exhaustive arithmetic proof. Not a full security audit or current advisory clearance."
 
-[[exemptions.num-integer]]
-version = "0.1.47"
+[[exemptions.num_cpus]]
+version = "1.17.0"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "Target-specific CPU discovery supplies parallelism information to the numerical graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.oid-registry]]
 version = "0.8.1"
@@ -845,6 +930,16 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "1.70.2"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.parking_lot]]
+version = "0.12.5"
+criteria = "safe-to-deploy"
+notes = "Mutexes and condition variables provide synchronization for the shared numerical backend. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.parking_lot_core]]
+version = "0.9.12"
+criteria = "safe-to-deploy"
+notes = "Its platform wait and wake operations support the locks. Its build script inspects target sanitizer configuration. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.paste]]
 version = "1.0.15"
@@ -921,6 +1016,16 @@ version = "0.10.3"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.pulp]]
+version = "0.22.3"
+criteria = "safe-to-deploy"
+notes = "CPU feature dispatch and SIMD intrinsics select machine-specific instructions. Its build script emits target-specific masked memory operations. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.pulp-wasm-simd-flag]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+notes = "The wasm target helper supplies SIMD feature detection to pulp. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.quick-xml]]
 version = "0.41.0"
 criteria = "safe-to-deploy"
@@ -971,10 +1076,10 @@ version = "1.8.0"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
-[[exemptions.rawpointer]]
-version = "0.2.1"
+[[exemptions.raw-cpuid]]
+version = "11.6.0"
 criteria = "safe-to-deploy"
-notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+notes = "The x86 feature probe selects supported kernel instruction sets. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.rayon]]
 version = "1.12.0"
@@ -995,6 +1100,16 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "0.14.10"
 criteria = "safe-to-deploy"
 notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport; source review 2026-11-07. Owner-private CA/leaf issuance using ring SystemRandom; forbids unsafe, no build script. Issuer CA parser assumes rather than validates CA. Private key DER clones are not automatically zeroized; optional zeroize omitted by AIRK. Not a full security audit or current advisory clearance."
+
+[[exemptions.reborrow]]
+version = "0.5.5"
+criteria = "safe-to-deploy"
+notes = "Its short-lived reborrow traits serve kernel buffer and SIMD reference abstractions. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
+[[exemptions.redox_syscall]]
+version = "0.5.18"
+criteria = "safe-to-deploy"
+notes = "Target-gated Redox syscall definitions enter the unfiltered synchronization graph. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.ref-cast]]
 version = "1.0.26"
@@ -1081,6 +1196,11 @@ version = "1.0.23"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.safetensors]]
+version = "0.8.0"
+criteria = "safe-to-deploy"
+notes = "The bounds-checked tensor index reader operates on the authenticated embedded envelope. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.same-file]]
 version = "1.0.6"
 criteria = "safe-to-deploy"
@@ -1106,6 +1226,11 @@ version = "1.2.0"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.seq-macro]]
+version = "0.3.6"
+criteria = "safe-to-deploy"
+notes = "Its proc macro expands compile-time numeric repetitions used by the numerical backend. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
+
 [[exemptions.serde]]
 version = "1.0.230"
 criteria = "safe-to-deploy"
@@ -1130,6 +1255,11 @@ notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03
 version = "1.0.157"
 criteria = "safe-to-deploy"
 notes = "Limited exact-version source review, 2026-12-09. Fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. Reviewed parser and raw-value changes. See supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md. Review by 2027-01-31."
+
+[[exemptions.serde_plain]]
+version = "1.0.2"
+criteria = "safe-to-deploy"
+notes = "Plain-text serde scalar conversions enter Candle configuration parsing. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.serde_spanned]]
 version = "1.1.3"
@@ -1225,6 +1355,11 @@ notes = "Reviewed limited exact-version exception for native HTTPS/TLS transport
 version = "0.14.0"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
+
+[[exemptions.sysctl]]
+version = "0.6.0"
+criteria = "safe-to-deploy"
+notes = "The BSD and Apple CPU discovery path calls the system sysctl interface. Limited exact-version exception for CPU inference. See reviews/candle-cpu-2026-12-10.md. Re-review by 2027-03-10 or before any version or feature change."
 
 [[exemptions.tempfile]]
 version = "3.27.0"

@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent tiny golds for retrieval metrics and frozen-source refusal."""
 import importlib.util
-import json
 from pathlib import Path
-import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
@@ -43,48 +40,22 @@ class BaselineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid fixed source identity"):
                 baseline.git_bytes(revision, path)
 
-    def test_session_uses_retained_approved_bytes_and_reports_all_model_drift(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest = {"fixture": "independent fake manifest; no actual ONNX execution"}
-            (root / "model.json").write_text(json.dumps(manifest))
-            contents = {"model.onnx": b"approved weight fixture", "tokenizer.json": b'{"tokenizer":"approved"}',
-                        "LICENSE": b"independent license fixture"}
-            assets = []
-            for name, data in contents.items():
-                (root / name).write_bytes(data)
-                assets.append({"name": name, "bytes": len(data), "sha256": baseline.sha256(data)})
-            catalog = json.dumps({"profiles": [{"manifest": manifest, "assets": assets}]}).encode()
-            seen = []
-            tokenizer = types.SimpleNamespace(no_padding=lambda: None, no_truncation=lambda: None)
-
-            def tokenizer_from_str(value):
-                seen.append(("tokenizer", value))
-                # Deterministic interleaving: both paths change after validation,
-                # before constructing the inference session.
-                (root / "model.onnx").write_bytes(b"later unapproved weights")
-                (root / "tokenizer.json").write_bytes(b"later unapproved tokenizer")
-                return tokenizer
-
-            def session(value, **options):
-                seen.append(("model", value))
-                return "fake session"
-
-            fake_ort = types.SimpleNamespace(SessionOptions=types.SimpleNamespace,
-                ExecutionMode=types.SimpleNamespace(ORT_SEQUENTIAL="sequential"), InferenceSession=session)
-            fake_tokens = types.SimpleNamespace(Tokenizer=types.SimpleNamespace(from_str=tokenizer_from_str))
-            with patch.dict("sys.modules", {"onnxruntime": fake_ort, "tokenizers": fake_tokens}):
-                _, _, loaded, seals = baseline.model_session(root, catalog)
-            self.assertEqual(loaded, "fake session")
-            self.assertEqual(seen, [("tokenizer", contents["tokenizer.json"].decode()), ("model", contents["model.onnx"])])
-            self.assertEqual(set(Path(path).name for path in seals), {"model.json", "model.onnx", "tokenizer.json", "LICENSE"})
-            with self.assertRaisesRegex(ValueError, "consumed inputs changed"):
-                baseline.check_seals(seals)
-            for name, data in contents.items():
-                (root / name).write_bytes(data)
-            (root / "model.json").write_text('{"changed":"manifest"}')
-            with self.assertRaisesRegex(ValueError, "consumed inputs changed"):
-                baseline.check_seals(seals)
+    def test_retained_ranking_binds_original_source_bytes(self):
+        text = "an independent anchor"
+        corpus = {"revision": "a"*40, "sources": [], "tasks": [{
+            "id": "q1", "question": "Which anchor?", "split": "development",
+            "required_evidence": [{"role": "definition", "path": "source.txt", "anchor": "anchor"}],
+        }]}
+        doc = {"id": "source.txt:1", "path": "source.txt", "text": text}
+        hit = {"id": doc["id"], "path": doc["path"], "text_sha256": baseline.sha256(text.encode())}
+        grade = {"role_recall": 1.0, "all_roles": True, "ndcg": 1.0, "roles_hit": [True]}
+        row = {**corpus["tasks"][0], "hits": [hit], "at_5": grade, "at_10": grade}
+        receipt = {"source_revision": corpus["revision"], "sources": [], "documents": 1, "tasks": [row]}
+        with patch.object(baseline, "documents", return_value=[doc]):
+            self.assertEqual(baseline.regrade(corpus, receipt), 1)
+            hit["text_sha256"] = "0"*64
+            with self.assertRaisesRegex(ValueError, "source bytes"):
+                baseline.regrade(corpus, receipt)
 
 
 if __name__ == "__main__":

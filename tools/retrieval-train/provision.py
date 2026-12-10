@@ -56,7 +56,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--download", action="store_true")
-    parser.add_argument("--profile", choices=("baseline", "ort130", "training"), default="baseline")
+    parser.add_argument("--profile", choices=("baseline", "training"), default="baseline")
     args = parser.parse_args()
     destination = args.destination.resolve()
     # This developer tool never writes outside ignored campaign state.

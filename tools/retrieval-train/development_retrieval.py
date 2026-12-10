@@ -12,6 +12,8 @@ import time
 import json
 from pathlib import Path
 
+from frozen_encoder_families import FAMILIES, U8_CONTROLS
+
 from grade_native_retrieval import evidence_recall, cluster_interval
 from goal_sources import SourceLedger, FrozenSourceMetadata
 
@@ -20,9 +22,6 @@ CORPUS_SHA = 'f6c6616c1de29948deee9f37c70ccaadbb7a5dc71d0cd02c91d207c9ccbac097'
 MASK_SHA = '76842592dab174fd90bc3918542759adbf9cea615080334a308acafd6924727d'
 PROTOCOL_SHA = '0fa7ffbfe381d0804704710e683f85a897d59a661073ba24e849fe53b3e298e8'
 ENCODERS_SHA = '3ead240726ebdba10577db6778bffbf5232eab10c50f2ae128d589e0a961ab81'
-FAMILIES = frozenset(['trained-v2-u8', 'trained-v2-s8', 'original-shipped-u8-ort130-evaluation',
-                     'original-shipped-s8-ort130-evaluation', 'original-mixed-u8-ort130-evaluation',
-                     'original-mixed-s8-ort130-evaluation'])
 
 
 def sha(data):
@@ -262,7 +261,7 @@ def grade(args):
     by_family = {f['family']: f for f in result['families']}
     result['paired_DEV_comparisons'] = []
     for candidate in ['trained-v2-u8', 'trained-v2-s8']:
-        for control in ['original-shipped-u8-ort130-evaluation', 'original-mixed-u8-ort130-evaluation']:
+        for control in U8_CONTROLS:
             a, z = by_family[candidate]['summary'], by_family[control]['summary']
             gain = Fraction(a['complete_count'] - z['complete_count'], 20)
             delta = Fraction(*a['mean_evidence_recall_fraction']) - Fraction(*z['mean_evidence_recall_fraction'])

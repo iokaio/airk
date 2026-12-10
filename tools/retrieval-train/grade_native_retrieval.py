@@ -7,6 +7,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from frozen_encoder_families import U8_CONTROLS
+
 from goal_rubric import covered_location
 from goal_sources import SourceLedger
 
@@ -68,7 +70,7 @@ def main():
     comparisons=[]
     for candidate in ('trained-v2-u8','trained-v2-s8'):
         current=graded[candidate];current_mean=Fraction(*current['mean_evidence_recall_fraction'])
-        for control in ('original-shipped-u8-ort130-evaluation','original-mixed-u8-ort130-evaluation'):
+        for control in U8_CONTROLS:
             baseline=graded[control];gain=current['complete_count']-baseline['complete_count'];mean_delta=current_mean-Fraction(*baseline['mean_evidence_recall_fraction'])
             comparisons.append({'candidate':candidate,'control':control,'complete_gain_count':gain,'complete_gain':gain/205,'mean_recall_delta':float(mean_delta),'paired_floor_pass':gain*100>=3*205 and mean_delta>=Fraction(-2,100) and current['all_native_semantic_ready'] and baseline['all_native_semantic_ready'],
                 'descriptive_complete_gain_95_interval':cluster_interval([a['complete_original_alternative']-b['complete_original_alternative'] for a,b in zip(current['rows'],baseline['rows'])],[row['source_component'] for row in current['rows']])})
