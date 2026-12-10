@@ -47,6 +47,17 @@ test('Admin reports the native worker startup refusal without offering an automa
   });
 });
 
+test('the previous vector publication exposes its native message and explicit reindex action', () => {
+  const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
+  const error = {code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
+    indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476',
+    action: 'reindex', retryable: false, message};
+  const view = indexStatusView(ok({index_state: 'unavailable', index_error: error}));
+  assert.equal(view.reason, message);
+  assert.equal(view.reindexRequired, true);
+  assert.equal(view.retryable, false);
+});
+
 test('a published, idle index with complete semantic coverage is ready', () => {
   assert.deepEqual(indexStatusView(ok(published)), {
     readiness: 'ready', reason: null, files: 1441, semanticState: 'ready',

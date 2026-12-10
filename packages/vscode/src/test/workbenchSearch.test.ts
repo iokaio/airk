@@ -49,6 +49,17 @@ test('Workbench code search preserves both member and whole-request startup refu
     assert.equal(projectSearch({ error }, roots, []).error, expected);
 });
 
+test('Workbench preserves the native reindex instruction for a member and for the selection', () => {
+    const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
+    const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
+    const error = { code: 'vector_engine_reindex_required', action: 'reindex', message };
+    const raw = combinedPayload();
+    raw.members[0].result = { structuredContent: { error }, isError: true };
+    Object.assign(raw.agent_evidence.members[0], { coverage: 'unavailable', reasons: [error.code], locations: [] });
+    assert.deepEqual(projectSearch(raw, roots, []).coverage[0].reasons, [message]);
+    assert.equal(projectSearch({ error }, roots, []).error, message);
+});
+
 test('source discovery binds the nested native WindowScope and caches only its catalog revision', async () => {
     const { WindowProjectTree } = require('../workbench/evidencePanel') as typeof import('../workbench/evidencePanel');
     const index = indexIds[0], project = originProject;

@@ -15,11 +15,23 @@ export const array = (value: unknown): unknown[] => Array.isArray(value) ? value
 export const string = (value: unknown): string => typeof value === 'string' ? value : '';
 const WORKER_START_EXHAUSTED = 'worker_start_exhausted';
 
-export function workerStartRefusal(error: unknown): string | undefined {
+/** Both the editor and browser use the message from the native read. */
+export function vectorEngineRefusal(error: unknown): string | undefined {
+  const refusal = fields(error) as Partial<import('../../../contracts-gen/vector_engine').VectorEngineReindexRequired>;
+  return refusal.code === 'vector_engine_reindex_required' && refusal.action === 'reindex'
+    && typeof refusal.message === 'string' && refusal.message ? refusal.message : undefined;
+}
+
+export function nativeReadRefusal(error: unknown): string | undefined {
+  const vector = vectorEngineRefusal(error);
+  if (vector) return vector;
   const {code, message} = fields(error);
   if (code !== WORKER_START_EXHAUSTED) return undefined;
   return typeof message === 'string' && message ? `${code} — ${message}` : code;
 }
+
+// Existing editor transports import this symbol from their bundled projection.
+export { nativeReadRefusal as workerStartRefusal };
 
 export function searchCoverageReason(reason: string): string {
   return reason === WORKER_START_EXHAUSTED || reason.startsWith(WORKER_START_EXHAUSTED + ' — ')
@@ -31,8 +43,9 @@ function memberSearchError(member: Fields): Fields {
 }
 
 export function codeCoverageReasons(member: unknown, reasons: readonly string[]): readonly string[] {
-  const refusal = workerStartRefusal(memberSearchError(fields(member)));
-  return refusal ? [refusal, ...reasons.filter(reason => reason !== WORKER_START_EXHAUSTED)] : reasons;
+  const error = memberSearchError(fields(member));
+  const refusal = nativeReadRefusal(error);
+  return refusal ? [refusal, ...reasons.filter(reason => reason !== error.code)] : reasons;
 }
 
 const utf8 = (value: string): number => new TextEncoder().encode(value).length;
@@ -350,7 +363,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         outlineName, title: title || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
         sourceState: 'document', hash, text: array(fields(fields(fact.document).table).cells).map(cell=>string(fields(cell).value)).filter(Boolean).join(' · ') || string(fact.name) }));
     }
-    const error = workerStartRefusal(nativeBody.error) ?? string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
+    const error = nativeReadRefusal(nativeBody.error) ?? string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
     const more = typeof nativeBody.cursor === 'string';
     const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);
     const incomplete = invalid || nativeBody.truncated === true || more
@@ -375,7 +388,7 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const id = string(member.index_id), index = indexes.find(index => index.id === id);
     if (!index) throw Error('The passage result named a different index.');
     const nativeError = memberSearchError(member);
-    const error = workerStartRefusal(nativeError) ?? string(nativeError.code);
+    const error = nativeReadRefusal(nativeError) ?? string(nativeError.code);
     const observed = array(fields(body.publication_vector).members).map(fields).find(row => row.index_id === id);
     const notice = publicationNotice(observed ?? {});
     const state: AgentCoverage = member.outcome === 'unqueried' ? 'unqueried'
