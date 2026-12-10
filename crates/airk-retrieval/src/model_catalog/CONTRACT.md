@@ -11,6 +11,14 @@ one text. Admission reserves 384 MiB for the first lane and 96 MiB for each
 additional lane. The remote facade requests the same service operations and can
 inspect model metadata without loading a checkpoint.
 
+At service startup the resource controller's inference thread budget supplies
+the default for each of `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS`. Explicit
+environment values take precedence and the service reports them on stderr.
+Restart the service to apply a changed CPU budget to Candle. Both models use
+the same process pools. For a pool size of N, Candle's barrier pool can add up
+to N−1 workers alongside the Rayon pool. A parallel embedding batch also starts
+one OS thread per lane for the duration of that batch.
+
 Index and query use the same UTF-8 prefix of at most 16,384 bytes. A blank prefix
 returns no vector. The tokenizer reserves room for special tokens, truncates on
 the right to 256 tokens, applies the template once, and pads to the first fitting

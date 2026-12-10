@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The 1.4 CLI is a native service client. Source/store ownership stays in workers.
+#[cfg(feature = "local-inference")]
+mod candle_startup;
 use airk_cli::cli_io::CliIo;
 
 use airk_cli::standalone_setup::SetupPrompt;
@@ -141,6 +143,11 @@ fn on_cli_stack<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) ->
 }
 
 fn main() -> std::process::ExitCode {
+    #[cfg(feature = "local-inference")]
+    // SAFETY: this is the first operation in main, before run_cli starts native or Tokio threads.
+    if let Err(error) = unsafe { candle_startup::configure() } {
+        return finish_cli(Err(error), &CliIo::process());
+    }
     finish_cli(run_cli(), &CliIo::process())
 }
 
