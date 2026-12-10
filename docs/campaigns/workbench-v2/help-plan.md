@@ -170,7 +170,7 @@ successor. After the production routes pass, remove the old Explorer
 source corpus and embedded copies. Keep the generated shared Help
 manifest in the VSIX as described below. A retired guide is absent
 from active search and current citations.
-[Explorer Help source](../../../packages/vscode/src/explorerHelp)
+[Explorer Help source](https://github.com/iokaio/airk/tree/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerHelp)
 
 | Explorer source stems | Workbench topic or disposition |
 | --- | --- |
