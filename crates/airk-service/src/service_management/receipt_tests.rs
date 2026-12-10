@@ -78,6 +78,68 @@ fn reconcile_registry(gate: &NativeCatalogAdmission, registry: &ServiceRegistry)
 }
 
 #[test]
+fn catalog_maintenance_settles_a_saved_terminal_receipt_without_another_request() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().join("control");
+    crate::local_ipc::prepare_root(&root)?;
+    let instance = Incarnation::from_bytes([1; 16]);
+    let mut registry = airk_host::catalog_test_fixture::authority_one(&root, instance)?;
+    let id = QueryProjectId::from_identity(Incarnation::from_bytes([2; 16]));
+    let create = request(
+        &registry,
+        10,
+        CatalogOperation::CreateProject {
+            id,
+            name: "Maintenance receipt fixture".into(),
+        },
+    )?;
+    let preview = registry.catalog_preview(&create)?.identity()?;
+    registry.catalog_apply(&create, preview)?;
+    let state = registry.catalog_state()?.unwrap();
+    let gate = NativeCatalogAdmission::new(instance, state.namespace, state.revision, 1)?;
+    let mut coordinator = CatalogCoordinator::new(gate.clone(), Control { gate: gate.clone() })?;
+    let delete = request(
+        &registry,
+        20,
+        CatalogOperation::DeleteProject {
+            id,
+            expected_definition_revision: CatalogRevision::INITIAL,
+            expected_scope_revision: CatalogRevision::INITIAL,
+            expected_defaults_revision: CatalogRevision::INITIAL,
+        },
+    )?;
+    let applied = commit(&mut registry, &gate, &delete)?;
+    let committed = registry.catalog_state()?.unwrap().revision;
+
+    let (observed, fence) = ServiceRegistry::with_saved_snapshot_before(
+        &root,
+        Instant::now() + std::time::Duration::from_secs(5),
+        |reader| match CatalogCoordinator::<Control>::observe_receipt(
+            reader,
+            None,
+            delete.caller,
+            &delete.key,
+        )? {
+            ControlResponse::CatalogReceipt { receipt, fence } => Ok((receipt, fence)),
+            other => anyhow::bail!(
+                "expected saved receipt, got {}",
+                serde_json::to_value(other)?
+            ),
+        },
+    )?;
+    assert_eq!(observed, Some(applied.metadata.clone()));
+    assert_eq!(fence, Some(FenceObservation::Applied(applied.clone())));
+    assert!(gate.matching_plan(&delete)?.is_some());
+
+    assert_eq!(coordinator.resume_pending(&mut registry)?, Some(applied));
+    assert!(gate.pending_fence_key()?.is_none());
+    assert!(!coordinator.has_pending_cleanup());
+    assert!(coordinator.resume_pending(&mut registry)?.is_none());
+    assert_eq!(registry.catalog_state()?.unwrap().revision, committed);
+    Ok(())
+}
+
+#[test]
 fn actor_preserves_full_terminal_receipt_while_unrelated_cleanup_keeps_admission_closed()
 -> Result<()> {
     let owner = tempfile::tempdir()?;

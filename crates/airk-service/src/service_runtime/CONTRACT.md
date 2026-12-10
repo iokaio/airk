@@ -221,9 +221,16 @@ reads back to the mutable owner. The live grant and delivery paths still
 check the gate at their own security boundaries. The diagnostic log ring
 can also be read while maintenance holds the registry.
 
-A catalog receipt read can report its durable proof immediately. A missing
-receipt for a retained intent still goes through serialized reconciliation
-to prove its outcome. Requests requiring that owner keep their original
+A catalog receipt read can report its durable proof immediately. An applied
+receipt proves the metadata commit. The live gate can still retain its
+reservation while the owner is busy. The owner’s scheduled catalog turn
+resumes the exact saved fence, reopens the gate when it reconciles the
+terminal proof, and finishes provider drain and policy cleanup. Failed
+provider cleanup remains queued on the coordinator for a later turn. This
+settlement keeps the existing live admission checks and needs no second
+receipt request or replay. A missing receipt for a retained intent still
+goes through serialized reconciliation to prove its outcome. Requests
+requiring that owner keep their original
 place and budget. Source mutation drafts and catalog previews use the
 writable owner to validate the change inside a rolled-back transaction.
 A refused native source mutation draft records the bounded cause chain in
