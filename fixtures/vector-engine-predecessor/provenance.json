@@ -1,0 +1,39 @@
+{
+  "predecessor": "3f2d6dbd814d48147d91854c80a62ad8b05a7469",
+  "source_sha256": "f4563f4acb0a425a178eef03ef40958290bc7443e6973f8428e02c6a4581c866",
+  "publications": {
+    "local": {
+      "scope": {
+        "root": "\\\\?\\C:\\Users\\tdotn\\orca\\workspaces\\airk\\wb-onnx-c-reindex\\target\\engine-fixture\\run2\\source",
+        "collection": "local",
+        "incarnation": "79bfd9a098a3b500afde39b3d79a0305"
+      },
+      "sequence": 4,
+      "pipeline": "f743d218623749f265f4cab713ea8a9e7ffc3cb308fa4e1f616b5fdf83d25ce4",
+      "model_identity": "0191673c2073983f544cb136e5049f28a1759ed27d94b30a18fbec3c5856fe2b",
+      "vector_rows": 1
+    },
+    "shared": {
+      "scope": {
+        "root": "\\\\?\\C:\\Users\\tdotn\\orca\\workspaces\\airk\\wb-onnx-c-reindex\\target\\engine-fixture\\run2\\source",
+        "collection": "shared",
+        "incarnation": "65b8d1dff06ce95ce67e1d95fdac264d"
+      },
+      "sequence": 4,
+      "pipeline": "f743d218623749f265f4cab713ea8a9e7ffc3cb308fa4e1f616b5fdf83d25ce4",
+      "model_identity": "0191673c2073983f544cb136e5049f28a1759ed27d94b30a18fbec3c5856fe2b",
+      "vector_rows": 1,
+      "shared": {
+        "owner": "baabb2f6e118eb2f2bedc5cce0bb37ca141978be2bd55d5499e6a53f8fd5091f",
+        "set": "93a568914be71a624aa65869a87143cb87392231cc86289a31ae14d7de891244"
+      }
+    }
+  },
+  "sha256": {
+    "local.sqlite": "f831667626791a3fe0575bc55fff53cde16cad71b387155d0d0d0d63f11a7033",
+    "local.f32": "047632f250098c511d777c1731f10b94ef47662d9f8d5f88c3598e67aa2ac95f",
+    "local-manifest.json": "f311662cd7cc0f48dbf595b26d648537bd18e67a46d60b3f9f4e2150b2e63779",
+    "shared.sqlite": "ea651aeb8ec0b1be403cce589a4f23ff28ebdd3404e24325fa5f99413bb0d176",
+    "shared.f32": "047632f250098c511d777c1731f10b94ef47662d9f8d5f88c3598e67aa2ac95f"
+  }
+}
