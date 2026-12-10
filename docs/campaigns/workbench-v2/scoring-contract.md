@@ -12,15 +12,15 @@ All interfaces project the native settings, model name and revision, observed ve
 
 ## CPU-only scoring in 1.9 (decision 86)
 
-AIRK 1.9 runs indexing and scoring on the CPU on every supported platform. MiniLM produces the index embeddings. The built-in INT8 gte model scores the candidates. [Decision 86](decisions.md)
+MiniLM produces the index embeddings. The service scores retrieved candidates with gte using Candle 0.11.1 on the CPU. For each pair, the classifier mean-pools the final token states, applies a dense layer, exact GELU and layer normalization, then uses a linear classifier with bias to produce one finite FP32 logit. The service ranks by descending logit, breaks ties by ordinary rank and applies a sigmoid once for the public score.
 
-**Pair limit and order.** A request offers its leading candidates, at most eight (`eligible_count`). The service scores them in ordinary rank order. `GTE_WARM_MS` (2 s) and `GTE_COLD_MS` (10 s) are unchanged, and so is the single-flight lane.
+**Pair limit and order.** A request offers its leading candidates, at most eight (`eligible_count`). The service scores them in ordinary rank order. One request holds the scorer at a time. The warm budget is 2 seconds (`GTE_WARM_MS`) and the cold budget is 10 seconds (`GTE_COLD_MS`).
 
-**Background load.** The service loads the model in the background at start and again after a scoring-setting or resource change. A read that arrives while a load holds the lane waits `GTE_WARM_MS` and is then answered in ordinary order with the reason `busy`. A change during a load cancels it, but its worker keeps the lane until the load returns, and that model is dropped. The replacement load therefore waits for the lane with no time limit of its own, and its `GTE_COLD_MS` budget starts when the lane is free, so the model ends up resident after the change (fixed 7 December 2026; before, the replacement gave up after `GTE_WARM_MS` and the next read paid for the cold load). The worker releases its session and that session's memory reservation before it releases the lane, so a waiting load never reserves memory beside a superseded session. Each change starts the load with the ticket that change minted; when two changes overlap, the earlier load is already cancelled and one load runs.
+**Background load.** The service loads the model in the background at start and again after a scoring-setting or resource change. A read that arrives while a load holds the lane waits `GTE_WARM_MS` and is then answered in ordinary order with the reason `busy`. A change during a load cancels it, but its worker keeps the lane until the load returns, and that model is dropped. The replacement load therefore waits for the lane with no time limit of its own, and its `GTE_COLD_MS` budget starts when the lane is free, so the model ends up resident after the change (fixed 7 December 2026; before, the replacement gave up after `GTE_WARM_MS` and the next read paid for the cold load). The worker releases the retired model and its memory reservation before it hands the lane to a waiting load. Each change starts the load with the ticket that change minted; when two changes overlap, the earlier load is already cancelled and one load runs.
 
-**Deadline.** At the deadline the service stops the pair in flight and returns the pairs already scored. They are a prefix of the ordinary order: with several sessions, a later pair that finished before an earlier one is not part of it. The rest keep their ordinary order, and the result says how many were scored. If no pair has finished, the result is ordinary with `timed_out`.
+**Deadline and cancellation.** The scorer checks the deadline and cancellation between the attention and feed-forward operations in each of its 22 layers. When the deadline expires, the worker can return the consecutive prefix of completed pairs in ordinary rank order. Later candidates keep their ordinary order, including any pair that finished ahead of a gap. If the worker cannot return a prefix in time, the service reports `timed_out`. A settings change revokes the old result. The active worker holds the lane and memory reservation until its synchronous compute settles.
 
-**Truncation.** The model input is 512 tokens: `[CLS] query [SEP] passage [SEP]`. A longer pair is shortened for scoring only.
+**Truncation.** Each pair runs at its natural width, up to 512 tokens including the delimiters in `[CLS] query [SEP] passage [SEP]`. A longer pair is shortened for scoring only.
 
 - The query keeps its first 256 tokens, so every passage keeps at least 253.
 - The passage keeps the leading tokens that fit after the query.
@@ -43,78 +43,42 @@ The CLI, the console, Admin, Workbench and VS Code show the same sentences, from
 
 **Status.** The status schema is `airk.workbench.scoring-status/3`. The required `availability` field reports `verified` when the CPU scorer is ready and `null` when idle.
 
-**Threads (item 4).** The thread policy is a pure function of the logical processor count and the service resource preset.
+## CPU pool and memory admission
 
-- Scoring uses at most half of the logical processors under the Balanced and Throughput presets, and a quarter under Responsive. It never uses more than eight threads or fewer than one. Indexing therefore always keeps at least half of the processors.
-- From four threads up, the threads are split evenly across two sessions that score pairs side by side. Below four, one session has them all.
-- Thread spinning stays off.
-- A change to the preset or the memory limit resets the resident session, so the next request opens it under the new policy.
-- **Memory.** Before any session opens, scoring charges the sessions to the service resource reservation (`reserve_optional`), which also checks freshly observed free memory: 512 MiB for the first session and 256 MiB for the second. The charge is held until the sessions close. When two sessions do not fit, one session opens with all of the threads. When one does not fit, the request is ordinary with `insufficient_host_memory`.
+MiniLM and gte share Candle's process-wide CPU pool. Before starting worker threads, the service uses its configured inference thread budget to set the defaults for `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS`. It preserves and reports any value the operator has already set. A changed CPU budget takes effect for Candle at the next service restart.
 
-| Logical processors | Balanced or Throughput | Responsive |
-| ---: | --- | --- |
-| 4 | 1 session × 2 threads | 1 × 1 |
-| 6 | 1 × 3 | 1 × 1 |
-| 8 | 2 × 2 | 1 × 2 |
-| 12 | 2 × 3 | 1 × 3 |
-| 16 or more | 2 × 4 | 2 × 2 (2 × 4 from 32) |
+Within one request, two scoring lanes can process separate pairs using the same weights, tokenizer and CPU pool. The service considers a second lane when the pool has at least two threads and the host has at least eight logical processors under Balanced or Throughput, or sixteen under Responsive. Otherwise it uses one lane. A change to the preset or service memory limit retires the resident scorer and triggers a new admission decision.
 
-Measured on 7 December 2026 on the Threadripper PRO 5975WX (32 cores, 64 logical processors, Zen 3 without VNNI), with the `release-local` `airksvc` and `airksvc --verify-workbench-scoring-threads`, run by [measure-threads.ps1](../../../scripts/workbench-scoring/measure-threads.ps1). Each figure is the median of ten warm requests of eight pairs, in milliseconds. The 4-core and 8-core rows limit the whole process to 8 and 16 logical processors with an affinity mask, which approximates a laptop but keeps this machine's memory and cache. The mean processor load in the 60 seconds before each run was 8.4, 6.4 and 5.7 percent, with no build running.
+Before loading weights, the service checks its memory limit, existing reservations and observed free host memory. It reserves 1,280 MiB for the first lane, including weight conversion and scratch space, and 256 MiB for a second lane. The host must also have 256 MiB free for the operating system.
 
-| Sessions × threads | 4 cores, 8 × 512 tokens | 8 cores, 8 × 512 | All cores, 8 × 512 | All cores, 8 × 256 | All cores, 8 × 128 | Peak working set |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 × 1 | 6,027 | 6,052 | 6,177 | 2,638 | 1,223 | 374 MiB |
-| 1 × 2 | 3,239 | 3,251 | 3,358 | 1,433 | 685 | 380 MiB |
-| 1 × 4 (before decision 86) | 2,046 | 1,922 | 2,031 | 892 | 448 | 381 MiB |
-| 1 × 8 | 2,066 | 1,434 | 1,588 | 723 | 375 | 382 MiB |
-| 1 × 16 | 2,106 | 1,452 | 1,353 | 664 | 359 | 384 MiB |
-| **2 × 2** | **1,867** | 1,844 | 1,872 | 775 | 360 | 548 MiB |
-| **2 × 4** | 1,728 | **1,215** | **1,239** | 554 | 265 | 549 MiB |
-| 4 × 1 | 1,732 | 1,750 | 1,760 | 728 | 330 | 1,033 MiB |
-| 4 × 2 | 1,601 | 1,162 | 1,114 | 453 | 216 | 1,044 MiB |
-| 1 × 4, spinning | 1,869 | 1,850 | 1,850 | 752 | 365 | — |
-| 2 × 4, spinning | 1,717 | 1,185 | 1,142 | 456 | 200 | — |
+| Scoring lanes | Service reservation | Minimum observed free host memory |
+| ---: | ---: | ---: |
+| 1 | 1,280 MiB | 1,536 MiB |
+| 2 | 1,536 MiB | 1,792 MiB |
 
-What the numbers show:
-
-- Two sessions beat one session with the same total threads: 9 percent at four threads (1,867 against 2,046 ms on 4 cores) and 15 to 22 percent at eight (1,215 against 1,434 ms on 8 cores).
-- One session gains nothing from hyper-threads: on 4 cores, eight threads are no faster than four.
-- Four sessions are a little faster again but hold about 1 GiB, against 549 MiB for two. Two sessions were chosen.
-- Spinning gains 3 to 9 percent. It was left off, because it keeps processors busy between nodes.
-- Every policy reproduced the frozen x64 INT8 witness exactly (maximum error 0.0 against the 0.0001 tolerance) on every session. Each session runs the same graph alone, so the thread count does not change the arithmetic.
-
-At these rates eight 512-token pairs take about 1.9 s on a 4-core machine of this speed, which is inside the 2 s warm limit with little to spare. A slower machine, or the Responsive preset, will stop early and report the scored prefix. Not measured: VNNI processors, efficiency cores and battery throttling.
-
-Mac Neo (A18 Pro, 6 logical processors, 8 GiB, macOS 26.5.1), debug `airksvc` at `8138e9dd2` with the Release static ORT, medians of five warm requests of eight pairs. Every policy reproduced the Darwin arm64 INT8 witness exactly.
-
-| Sessions × threads | 8 × 512 tokens | 8 × 256 | 8 × 128 | Peak resident |
-| --- | ---: | ---: | ---: | ---: |
-| 1 × 1 | 5,061 | 2,040 | 907 | 521 MiB |
-| 1 × 2 | 3,417 | 1,366 | 611 | 528 MiB |
-| **1 × 3** (the Neo's policy) | 3,064 | 1,234 | 566 | 528 MiB |
-| 1 × 4 (before decision 86) | 2,668 | 1,112 | 536 | 528 MiB |
-| 1 × 6 | 2,295 | 958 | 478 | 529 MiB |
-| 2 × 2 | 2,606 | 1,045 | 464 | 764 MiB |
-| 2 × 3 | 2,228 | 884 | 390 | 774 MiB |
-
-On the Neo no policy scores eight 512-token pairs inside 2 s. Its policy, one session of three threads, scores about five of eight such pairs before the limit and all eight pairs of 256 tokens. That is three threads where the service used four before, about 13 percent slower per pair, in exchange for leaving half of the processors to indexing.
+When two lanes are eligible, the service tries to reserve both, then tries one if the larger charge fails. If even one cannot be admitted, including when host headroom is unknown, the public reason is `insufficient_host_memory`. The service's `model_failed` log records the required host headroom, requested service charge, service limit, existing reservations and last observed available bytes, or `unknown`. The reservation covers synchronous scoring and teardown.
 
 ## Service package and editor bootstrap
 
-The installer and portable archives include the scorer under `models/workbench-scoring/gte-reranker-modernbert-base/`. In the Windows installer, `models/` sits beside `service/`. In the Windows and Linux portable archives, it sits beside `runtime/` at the archive root. The macOS portable archive carries it in `runtime/AIRK.app/Contents/Resources/models/`. [Decision 75](decisions.md)
+The service embeds five files from the build catalog. The converter produces `model.fp16.safetensors` reproducibly from the publisher's FP32 checkpoint at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The other four files are `tokenizer.json`, `config.json`, `LICENSE-Apache-2.0.txt` and `NOTICE.md`. The notice credits Alibaba-NLP for gte and Answer.AI and LightOn for ModernBERT. [Model catalog](../../../scripts/workbench-scoring/gte-catalog.json) · [Decision 74](decisions.md)
 
-The build fetches the publisher's files at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The directory contains `model_int8.onnx`, `tokenizer.json`, `config.json`, `LICENSE-Apache-2.0.txt` and `NOTICE.md`. The notice credits Alibaba-NLP for gte and Answer.AI and LightOn for ModernBERT. Decision 74 records acceptance of the model cards' Apache-2.0 declarations and residual training-data risk.
+The `airk.workbench.gte-catalog/2` catalog binds each filename to its exact byte count and SHA-256 digest. On an admitted load the service authenticates all five embedded files before parsing the model inputs, then widens the learned weights to FP32 once for the resident classifier. The editor reads the service's verification status. Hardware qualification is reported separately.
 
-Packaging checks each file against `scripts/workbench-scoring/gte-catalog.json` and includes it in the signed payload inventory. The service verifies the exact lengths and SHA-256 values at load against the catalog embedded in the signed build. Only a successful check warrants “Verified: matches this build's fingerprints”. Hardware qualification is reported independently. The editor reads status from the service. AIRK makes no runtime model download.
+The CPU scoring profile uses AIRK's framed SHA-256 digest with the domain `airk.workbench.gte-route/2`. Its inputs, in order, are the raw SHA-256 digest bytes of the embedded catalog, the engine name `candle-cpu`, the version `0.11.1` and the filename `model.fp16.safetensors`. [Route digest](../../../crates/airk-core/src/workbench_scoring/bundle.rs)
 
-The service uses static ONNX Runtime 1.30.0 through `ort` 2.0.0-rc.10. The INT8 graph (about 151 MB) runs on CPU on every platform. AIRK owns truncation and never pads: each pair runs alone at its natural width. Embedded tokenizer padding stays disabled. [Decision 86](decisions.md)
+## Native qualification
 
-The CPU qualification selects an INT8 logit witness for Darwin arm64 because
-ONNX Runtime's ARM64 MLAS INT8 kernels produce different scalar logits from
-x64. On the frozen 30-pair panel, the Mac Neo differed from the x64 INT8
-witness by 0.148237 mean and 0.675369 maximum absolute logit error. All ten
-groups retained the same full ordering and top hit against both x64 INT8 and
-FP32. The Darwin arm64 witness binds the exact frozen tensors, INT8 graph
-SHA-256 and static ORT identity. Both targets use the same 0.0001 tolerance
-and the independently frozen FP32 ordering assertions.
-[Decision 74](decisions.md)
+`airksvc --verify-workbench-scoring-runtime` verifies the embedded scorer on the first frozen query and passage. It reports the model, revision, catalog and profile digests, and the raw logit. Adding `--timing` grades all 30 query-passage pairs and measures one eight-pair request. [Native qualification](../../../crates/airk-service/src/scoring_qualification/README.md)
+
+Every row must meet all four absolute-error limits. The independent publisher FP32 logit is the reference on every platform. [Frozen publisher logits](../../../fixtures/inference-reference/gte-panel-fp32.json) · [Frozen native rankings](../../../fixtures/inference-reference/gte-scores.json) · [Platform controls](../../../fixtures/inference-reference/gte-precision-controls.json)
+
+| Quantity | Maximum absolute error |
+| --- | --- |
+| Raw logit versus publisher logit | 0.02 |
+| Public score versus sigmoid of the publisher logit | 0.005 |
+| Public score versus sigmoid of the observed logit | 0.000001 |
+| Raw logit versus captured legacy logit | The absolute difference between that row's publisher and legacy logits plus 0.02, capped at 1.431 for the Darwin arm64 capture and 1.217 for the Windows capture. |
+
+All three positions must match the frozen native ranking in each of the ten query groups. The report identifies the worst row for each limit, every failing row and every ranking mismatch.
+
+The dated Windows and Mac Neo benchmark record preserves the measurements and thread policies used for those runs. [Original measurements and interpretation](https://github.com/iokaio/airk/blob/3d0cafd5840d78fd41f55f60194f910e0125b9ea/docs/campaigns/workbench-v2/scoring-contract.md#L46-L100)
