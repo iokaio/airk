@@ -394,8 +394,17 @@ fn state(roots: BTreeMap<String, String>) -> super::collection::CollectionState 
 
 /// Create a collection through the same writer that prepares a new plain index.
 pub(crate) fn initialize(store: &FileStore, scope: &CurrentScope) -> Result<super::CurrentToken> {
+    initialize_with_model(store, scope, None)
+}
+
+pub(super) fn initialize_with_model(
+    store: &FileStore,
+    scope: &CurrentScope,
+    model: Option<airk_core::model_objects::ModelObjectSet>,
+) -> Result<super::CurrentToken> {
     let lock = store.lock()?;
     let mut configuration = state(BTreeMap::new()).configuration;
+    configuration.model = model;
     configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
     store.plain_create(&lock, scope, &configuration)?;
     Ok(store.plain_read()?.token())
@@ -482,6 +491,31 @@ fn query(text: &str, limit: usize) -> SearchQuery {
     }
 }
 
+pub(super) fn word_vector_model(
+    pipeline: Sha256Digest,
+) -> airk_core::model_objects::ModelObjectSet {
+    use airk_core::model_objects::{ModelAssetName, ModelObjectRef, ModelObjectSet};
+    ModelObjectSet {
+        version: 2,
+        engine_id: airk_core::embedding::WORD_ENGINE_ID.to_owned(),
+        shared: None,
+        pipeline_digest: pipeline,
+        legacy_identity: pipeline.to_string(),
+        assets: [ModelAssetName::ModelJson, ModelAssetName::VocabularyJson]
+            .into_iter()
+            .map(|name| {
+                (
+                    name,
+                    ModelObjectRef {
+                        sha256: pipeline,
+                        bytes: 1,
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
 #[test]
 fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> Result<()> {
     use super::plain_writer::{CapturedPayload, PlainChange, PlainPublication, PlainUpsert};
@@ -500,26 +534,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     let lock = store.lock()?;
     let mut configuration = state(BTreeMap::new()).configuration;
     let pipeline = Sha256Digest::from_bytes([11; 32]);
-    use airk_core::model_objects::{ModelAssetName, ModelObjectRef, ModelObjectSet};
-    configuration.model = Some(ModelObjectSet {
-        version: 2,
-        engine_id: airk_core::embedding::WORD_ENGINE_ID.to_owned(),
-        shared: None,
-        pipeline_digest: pipeline,
-        legacy_identity: pipeline.to_string(),
-        assets: [ModelAssetName::ModelJson, ModelAssetName::VocabularyJson]
-            .into_iter()
-            .map(|name| {
-                (
-                    name,
-                    ModelObjectRef {
-                        sha256: pipeline,
-                        bytes: 1,
-                    },
-                )
-            })
-            .collect(),
-    });
+    configuration.model = Some(word_vector_model(pipeline));
     // This fixture's retained profile has no legacy detail option.
     configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
     store.plain_create(&lock, &scope, &configuration)?;

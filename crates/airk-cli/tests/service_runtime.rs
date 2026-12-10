@@ -4955,6 +4955,12 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
         "the admitted start completed it"
     );
     ensure!(!saved.service_explicitly_stopped()?);
+    drop(saved);
+    let stop = stopped(&root, LifecycleAction::Stop)?;
+    ensure!(
+        stop.instance == third,
+        "the final instance exited after Stop"
+    );
     Ok(())
 }
 
@@ -5266,7 +5272,9 @@ fn airkctl_record_error_matches_airk_running_and_stopped() -> Result<()> {
 /// explicit Stop; an explicit start clears it (contracts §3.2, step 3c.1).
 #[test]
 fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
-    use airk_core::{install_record::StartMode, service_lifecycle::LifecycleAction};
+    use airk_core::{
+        install_record::StartMode, service::ControlResponse, service_lifecycle::LifecycleAction,
+    };
     let owner = tempfile::tempdir()?;
     let root = common::runtime_control(owner.path(), "runtime")?;
     let dir = root.to_str().context("runtime path")?.to_owned();
@@ -5301,5 +5309,16 @@ fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
     let started = with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
         .map_err(error)?;
     ensure!(started.started, "an explicit start clears the saved Stop");
+    let ControlResponse::Health { observation } = &started.health else {
+        anyhow::bail!("start did not return Health");
+    };
+    let stop = with_lifecycle_fixture(&root, || {
+        airkctl::lifecycle::stop(&root, version, LifecycleAction::Stop)
+    })?
+    .map_err(error)?;
+    ensure!(
+        stop.instance == observation.instance,
+        "the final instance exited after Stop"
+    );
     Ok(())
 }

@@ -510,7 +510,6 @@ fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
         atomic::{AtomicBool, Ordering},
     };
 
-    let fixture = Fixture::plain()?;
     let a = "a.txt";
     let b = "b.txt";
     let key = Sha256Digest::from_bytes([58; 32]);
@@ -518,6 +517,13 @@ fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
         dimensions: 2,
         pipeline: Sha256Digest::from_bytes([59; 32]),
     };
+    let mut fixture = Fixture::empty()?;
+    plain_tests::initialize_with_model(
+        &fixture.store,
+        &fixture.scope,
+        Some(plain_tests::word_vector_model(setup.pipeline)),
+    )?;
+    fixture.head = fixture.store.current_read(&fixture.scope)?.head().clone();
     {
         let lock = fixture.store.lock()?;
         assert!(
