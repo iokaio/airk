@@ -34,8 +34,8 @@ test('a failed Edge teardown invalidates a browser case that passed its assertio
 });
 
 test('selector IDs exactly cover the two release-gate sections', () => {
-  assert.deepEqual(Object.keys(adminCases), Array.from({length:10},(_,index)=>'5.'+(index+1)));
-  assert.deepEqual(Object.keys({...workbenchCases,...browserRecordCases}), Array.from({length:11},(_,index)=>'6.'+(index+1)));
+  assert.deepEqual(Object.keys(adminCases), Array.from({length:13},(_,index)=>'5.'+(index+1)));
+  assert.deepEqual(Object.keys({...workbenchCases,...browserRecordCases}), Array.from({length:12},(_,index)=>'6.'+(index+1)));
 });
 test('Records browsing refuses a leaked omission, a leaked body and an overfull page', () => {
   const project = 'prj_' + 'a'.repeat(32);
@@ -238,7 +238,8 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
             const page = await step('open a private page', () => context.newPage());
             const watched = watchPage(page,origin);
             const records = new Map(), healthSessions = [];
-            let running = false, authenticated = false;
+            let generation = 0, authenticated = false;
+            const actions = [];
             await step('install the synthetic Admin routes', () => page.route(origin + '/**', route => {
               const url = new URL(route.request().url());
               if (url.pathname === '/admin/enter') {
@@ -251,41 +252,45 @@ test('5.8 signs in again and checks the replacement instance after either lifecy
                 const refused = rejectOldSession && !authenticated;
                 return route.fulfill({status:refused ? 401 : 200, json:refused
                   ? {schema:'airk-admin/1',ok:false,error:{code:'admin_session_invalid'}}
-                  : {schema:'airk-admin/1',ok:true,result:{observation:{instance:'replacement'}}}});
+                  : {schema:'airk-admin/1',ok:true,result:{observation:{instance:'instance-' + generation}}}});
               }
               assert.equal(url.pathname,'/admin/spaces/service/manage/service');
+              const controls = [['stop','Stop'],['restart','Stop for restart']].map(([intent,label]) =>
+                `<label>Type ${intent} service <input oninput="this.parentElement.nextElementSibling.disabled=this.value!=='${intent} service'"></label>
+                <button disabled onclick="document.body.dataset.action='${intent}';document.querySelector('[role=status]').textContent='${label} accepted. Service unavailable at this address.'">${label}</button>`).join('');
               return route.fulfill({contentType:'text/html',body:`<h1>Service</h1>
-                <details><summary>Restart or stop AIRK</summary><label>Type stop service <input></label>
-                <button onclick="document.querySelector('[role=status]').textContent='Stop accepted. Service unavailable.'">Stop</button></details>
+                <details><summary>Restart or stop AIRK</summary>${controls}</details>
                 <section aria-label="Service lifecycle"><p role="status"></p></section>`});
             }));
-            await step('run the Admin restart case', () => adminCases['5.8']({
+            await step('run both Admin lifecycle actions', () => adminCases['5.8']({
               page, origin, action:() => {}, capture:async () => {}, restore:async action => action(),
               expectOutage:watched.expectOutage, expectRefusal:watched.expectRefusal,
               mint:async kind => { assert.equal(kind,'admin'); return {entry}; },
               record:async (name,value) => records.set(name,value),
               cli:async args => {
-                if (args[1] === 'health') return {observation:{instance:running ? 'replacement' : 'original'}};
+                if (args[1] === 'health') return {observation:{instance:'instance-' + generation}};
                 assert.deepEqual(args,['service','start']);
-                running = true;
-                await step('observe the mocked replacement health', () => page.evaluate(async () => {
+                actions.push(await page.locator('body').getAttribute('data-action'));
+                generation++;
+                authenticated = false;
+                await step('observe replacement on the original page', () => page.evaluate(async () => {
                   const health = await fetch('/admin/api/v1/call/service.health',{
                     method:'POST',signal:AbortSignal.timeout(10_000),
                   });
-                  // Admin consumes the body before changing the page. Leaving this
-                  // mocked body unread can strand the DevTools completion event.
                   await health.text();
-                  document.querySelector('[role=status]').textContent = health.status === 401
-                    ? 'Stop accepted. Service reachable. Sign-in required.'
-                    : 'Stop accepted. Service restarted. Sign in again.';
+                  const label = document.body.dataset.action === 'stop' ? 'Stop' : 'Stop for restart';
+                  document.querySelector('[role=status]').textContent = label + (health.status === 401
+                    ? ' accepted. Service reachable. Sign-in required.' : ' accepted. Service restarted. Sign in again.');
                 }));
               },
             }), 65_000);
             const deadline = await step('settle HTTP response evidence', watched.settle, 12_000);
             if (deadline) throw deadline;
-            assert.deepEqual(healthSessions,[false,true]);
-            assert.deepEqual(records.get('recovered-health'),{instance:'replacement'});
-            assert.deepEqual(watched.failed.map(event => event.expected),rejectOldSession ? [true] : []);
+            assert.deepEqual(actions,['stop','restart']);
+            assert.deepEqual(healthSessions,[false,true,false,true]);
+            assert.deepEqual(records.get('stop-recovered-health'),{instance:'instance-1'});
+            assert.deepEqual(records.get('restart-recovered-health'),{instance:'instance-2'});
+            assert.deepEqual(watched.failed.map(event => event.expected),rejectOldSession ? [true,true] : []);
             assert.equal(watched.console.some(event => event.type === 'error' && !event.expected),false);
           } finally {
             await step('close the private context', () => context.close(), 12_000);

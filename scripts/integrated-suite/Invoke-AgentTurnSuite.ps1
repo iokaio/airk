@@ -7,7 +7,9 @@ param(
     [string[]]$Case = @('6A.1','6A.2','6A.3','6A.4','6A.5','6A.6'),
     [switch]$IncludeWeb,
     [switch]$WhatIf,
-    [string]$Version = '1.8.219',
+    [string]$Version = '1.9.0',
+    [string]$SignInAirk,
+    [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
     [string]$Python = 'python',
     [Parameter(DontShow)][string]$RestoreFixtureFile
 )
@@ -16,7 +18,6 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $repo 'scripts/dev/assert-human-execution.ps1')
 $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 $identity = Assert-AirkHumanExecution $sid
-$munarium = 'D:\code\github\munarium'
 
 if ($RestoreFixtureFile) {
     $target = Get-AirkCheckedPath -Path $RestoreFixtureFile -Root $repo
@@ -59,16 +60,6 @@ foreach ($entry in (Get-ChildItem -LiteralPath $serviceDirectory -File -Force)) 
     $null = Assert-AirkOutputPathObservation $entry.FullName $install $identity
 }
 
-$munariumBlock = ''
-if (('6A.3' -in $Case -or '6A.3-edit' -in $Case) -and @($Agent | Where-Object { $_ -notin @('grok', 'agy') }).Count) {
-    $munariumBlock = 'The current assignment permits edit turns only in the fictional fixture.'
-    try {
-        $null = Assert-AirkOutputPathObservation (Join-Path $munarium 'airk-payout-edit-policy.witness') $munarium $identity
-    } catch {
-        $munariumBlock = "Windows execution guard refused $munarium. $($_.Exception.Message)"
-    }
-}
-
 function New-CheckedDirectory([string]$parent, [string]$name) {
     $path = Join-Path $parent $name
     $null = Assert-AirkOutputPathObservation $path $repo $identity
@@ -96,7 +87,11 @@ $exitCode = 1
 try {
     Write-Output "Section 6A receipts $run"
     $liveArguments = @('--directory', $run, '--airk', $airk, '--version', $Version, '--sid', $sid,
-                       "--munarium-block=$munariumBlock", '--pwsh', (Get-Process -Id $PID).Path, '--wrapper', $PSCommandPath)
+                       '--pwsh', (Get-Process -Id $PID).Path, '--wrapper', $PSCommandPath)
+    if ($IncludeWeb) {
+        if (!$SignInAirk) { throw 'browser_input_missing: supply -SignInAirk before admitting paid turns.' }
+        $liveArguments += @('--edge',(Resolve-Path -LiteralPath $Edge).Path,'--sign-in-airk',(Resolve-Path -LiteralPath $SignInAirk).Path)
+    }
     & $Python @arguments @liveArguments
     $exitCode = $LASTEXITCODE
 } finally {

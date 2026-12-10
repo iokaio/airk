@@ -130,9 +130,9 @@ async function runCase(input, id, preflightIssue) {
         if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('skipped', 'Destructive journey requires -AllowServiceRemoval');
         if (preflightIssue) throw preflightIssue;
         if (id === '12.6') verifyUpgradePair(input);
-        if (id.startsWith('13.') && !['13.6', '13.11', '13.12'].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
+        if (id.startsWith('13.') && !['13.6', '13.11', '13.12', '13.16', '13.17'].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
         await write(path.join(c.profile, 'User', 'settings.json'), {
-            ...EDITOR_SETTINGS, ...(id === '13.11' ? { 'files.simpleDialog.enable': true } : {}),
+            ...EDITOR_SETTINGS, ...(['13.11','13.16'].includes(id) ? { 'files.simpleDialog.enable': true } : {}),
         });
         if (!installMoreThanOnce.has(id)) {
             c.installed = await c.install();
@@ -175,6 +175,7 @@ async function runCase(input, id, preflightIssue) {
 
 async function main() {
     const input = JSON.parse(await fs.readFile(process.argv[2], 'utf8'));
+    if (!Array.isArray(input.cases) || !input.cases.length) throw new CaseError('empty_case_selection','Select at least one editor case');
     let preflightIssue;
     try {
         await preflight(input);
@@ -213,7 +214,7 @@ async function main() {
         (summary.versionSkew ? (summary.allowVersionSkew ? ' (explicit version skew)' : ' (version mismatch refused)') : '') + '.\n\n';
     await fs.writeFile(path.join(input.run, 'summary.md'), '# VS Code integrated suite\n\n' + versions +
         '| Case | Result | Elapsed (ms) | Evidence | Receipt |\n| --- | --- | ---: | --- | --- |\n' + lines.join('\n') + '\n', { flag: 'wx' });
-    if (result.some(row => !['pass', 'skipped'].includes(row.result)) || final?.error || final?.pointerUnchanged === false) {
+    if (!result.some(row => row.result === 'pass') || result.some(row => !['pass', 'skipped'].includes(row.result)) || final?.error || final?.pointerUnchanged === false) {
         process.exitCode = 1;
     }
 }

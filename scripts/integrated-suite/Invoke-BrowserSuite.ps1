@@ -3,23 +3,27 @@
 param(
     [object[]]$Case,
     [string]$RecoverFixtureRun,
+    [string]$ExitReceipt,
+    [ValidateSet('clean','forced')][string]$ExitMode,
     [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
     [string]$SignInAirk,
     [string]$Munarium = 'D:/code/Github/munarium',
     [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
     [string]$Python = 'python',
-    [string]$ExpectedServiceVersion = '1.8.219',
+    [string]$ExpectedServiceVersion = '1.9.0',
     [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 )
 $ErrorActionPreference = 'Stop'
-$cases = @((1..10 | ForEach-Object { "5.$_" }); (1..11 | ForEach-Object { "6.$_" }))
-if ($Case) {
+$cases = @('4.9'; (1..13 | ForEach-Object { "5.$_" }); (1..12 | ForEach-Object { "6.$_" }))
+if ($PSBoundParameters.ContainsKey('Case')) {
+    if (!$Case.Count) { throw 'empty_case_selection: select at least one browser case.' }
     foreach ($id in $Case) {
         if ($id -isnot [string]) { throw 'Quote each case ID, including 5.10, when calling from PowerShell.' }
         if ($id -notin $cases) { throw "Unknown case $id." }
     }
     $cases = @($cases | Where-Object { $_ -in $Case })
 }
+if (!$PSBoundParameters.ContainsKey('Case')) { $cases = @($cases | Where-Object { $_ -ne '5.13' }) }
 if ($RecoverFixtureRun -and ($cases.Count -ne 1 -or $cases[0] -ne '5.3')) {
     throw 'Select case 5.3 alone to recover a suite fixture.'
 }
@@ -81,8 +85,10 @@ $startFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($run)).AvailableFreeSpac
 foreach ($directory in @((Join-Path $root 'temp'), $base, $run, $profile, $tmp)) { Add-Directory $directory }
 foreach ($id in $cases) { Add-Directory (Join-Path $run $id) }
 $recordFixtures = @{}
-foreach ($id in $cases | Where-Object { $_ -in '6.10','6.11' }) {
-    $recordFixtures[$id] = @(foreach ($slot in 'records-a','records-b') {
+foreach ($id in $cases | Where-Object { $_ -in '4.9','6.10','6.11','6.12' }) {
+    $slots = @('records-a','records-b')
+    if ($id -eq '4.9') { $slots += 'load-writer' }
+    $recordFixtures[$id] = @(foreach ($slot in $slots) {
         @{ slot = $slot; fixtureName = 'editor-fixture-' + [Guid]::NewGuid().ToString('N') }
     })
     $caseScratch = Join-Path $tmp $id
@@ -113,6 +119,7 @@ if ('6.1' -in $cases) {
 $config = Join-Path $run 'inputs.json'
 Assert-AirkOutputPathObservation $config $root $identity | Out-Null
 [IO.File]::WriteAllText($config, (ConvertTo-Json -Depth 5 -InputObject @{
+    exitReceipt = $ExitReceipt; exitMode = $ExitMode
     root = $root; run = $run; profile = $profile; tmp = $tmp; cases = $cases; recordFixtures = $recordFixtures
     airk = $Airk; edge = $Edge; signInAirk = $SignInAirk; python = $Python; munarium = $Munarium
     pwsh = (Get-Process -Id $PID).Path; recoverFixtureRun = $RecoverFixtureRun; recoverFixtureCase = $recoverFixtureCase

@@ -73,7 +73,7 @@ test('release web capture waits for the delivered project region before capturin
     let deliveryStarted = false, coverageSeen = false, screenshots = 0;
     const goto = page.goto.bind(page);
     page.goto = async (url, options) => {
-      if (url === origin + search) {
+      if (url === origin + overview.replace('/overview','/records')) {
         assert.ok(deliveryStarted && await deliveredCoverage.isVisible(),
           'Workbench opened before the fixture project rendered');
         coverageSeen = true;
@@ -84,7 +84,7 @@ test('release web capture waits for the delivered project region before capturin
     page.screenshot = async options => {
       assert.ok(coverageSeen, 'A screenshot was requested before the fixture project rendered');
       assert.equal(await page.locator('.wk-project-tree details[open]').count(), 0, 'The project tree is collapsed');
-      assert.equal(await page.locator('.wk-project-tree code').textContent(), fixtureRoot, 'The product still owns the real fixture root');
+      if (page.url() === origin + search) assert.equal(await page.locator('.wk-project-tree code').textContent(), fixtureRoot, 'The product still owns the real fixture root');
       screenshots++;
       return screenshot(options);
     };
@@ -99,6 +99,8 @@ test('release web capture waits for the delivered project region before capturin
           body:'<h1>Open AIRK</h1><a href="' + entry + '">Private entry</a>'});
       }
       if (url.pathname === overview) return route.fulfill(files.get('index.html'));
+      if (url.pathname === overview.replace('/overview','/records')) return route.fulfill({contentType:'text/html',
+        body:'<section aria-label="Browse project records"><h2>Fictional payout records</h2></section>'});
       if (url.pathname.startsWith('/admin/assets/')) return route.fulfill(files.get(url.pathname.split('/').at(-1)));
       if (url.pathname === api + 'project.describe') {
         described.resolve();
@@ -149,8 +151,8 @@ test('release web capture waits for the delivered project region before capturin
     } finally { release.resolve(); }
     await capture;
 
-    assert.equal(screenshots,1);
-    assert.deepEqual((await readdir(staging)).sort(),['airk-workbench-web.png']);
+    assert.equal(screenshots,2);
+    assert.deepEqual((await readdir(staging)).sort(),['airk-admin-web.png','airk-workbench-web.png']);
     for (const file of await readdir(staging)) {
       const png = await readFile(join(staging,file));
       assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');

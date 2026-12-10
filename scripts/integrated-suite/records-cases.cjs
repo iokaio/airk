@@ -53,13 +53,15 @@ async function withRecordProject(c, dirs, exercise) {
     const name = 'records-suite-' + incarnation();
     const indexes = [];
     let setSubmitted = false;
+    const watchRetirement = c.id === '13.12' || c.receipt?.id === '6.15';
+    const instance = watchRetirement ? (await c.cli(['service','health'])).observation : null;
     try {
         for (const { slot, fixtureName, directory } of dirs) {
             const fixtureCase = { directory, fixtureName, input: c.input,
                 cli: c.cli.bind(c), record: (label, value) => c.record(slot + '-' + label, value) };
             contexts.push(fixtureCase);
             const index = await createFixtureIndex(fixtureCase);
-            indexes.push({ id: index.id, sourceId: fixtureCase.fixture.sourceId, name: index.name });
+            indexes.push({ id: index.id, sourceId: fixtureCase.fixture.sourceId, binding: fixtureCase.fixture.review.draft.request.registration.binding, name: index.name });
         }
         const ids = indexes.map(index => index.id).sort();
         setSubmitted = true;
@@ -92,6 +94,14 @@ async function withRecordProject(c, dirs, exercise) {
                 try { await retireFixtureIndex(fixtureCase); }
                 catch (error) { errors.push(error); }
             }
+        }
+        if (instance) {
+            try {
+                const after = (await c.cli(['service','health'])).observation;
+                assert.equal(after.instance,instance.instance,'service_restarted_during_retirement');
+                assert.equal(after.process_id,instance.process_id,'service_process_changed_during_retirement');
+                await c.record('transfer-retirement-instance',{instance:after.instance,process_id:after.process_id});
+            } catch (error) { errors.push(error); }
         }
         await c.record('records-fixture-cleanup', { removable: errors.length === 0, set: name,
             indexes: indexes.map(index => index.id), errors: errors.map(error => error.message) });
@@ -230,12 +240,26 @@ async function transferFromEditor(c, fixture, note, run) {
     const narrowApply = transferRequest(fixture, { ...apply, review: partial.review }, narrow);
     const [item] = bundle.items;
     const key = { origin_scope: item.origin_scope, kind: item.kind, id: item.id };
+    let imported = false;
     try {
         assert.equal((await run('import-v3', narrowApply)).result.items[0].outcome, 'imported');
+        imported = true;
+        const inventory = await c.cli(['service','inventory']);
+        const roots = inventory.inventory.locations.filter(row => row.kind === 'state');
+        assert.equal(roots.length,1,'archive_state_ambiguous');
+        const archive = path.join(roots[0].path,'workbench-records','imports.sqlite3');
+        const args = ['-B',path.join(__dirname,'private-archive.py'),'--read',archive];
+        const check = c.process ? await c.process('python',args,{timeout:10_000}) : await c.run(c.input.python,args,{timeout:10_000});
+        assert.equal(check.code,0,'archive_version_probe_failed');
+        assert.deepEqual(JSON.parse(check.stdout),[[1,'airk.workbench.import-store/4']]);
+        await c.record('private-import-marker',{archive,marker:JSON.parse(check.stdout)});
         assert.equal((await run('retry-import', narrowApply)).result.items[0].outcome, 'already_imported');
     } finally {
         const removed = await ownerRequest(c, 'remove-imported-fixture', { action: 'remove_import', key });
-        assert.ok(['removed', 'missing'].includes(removed.status), 'The imported disposable item could not be removed');
+        assert.ok(imported ? removed.status === 'removed' : ['removed','missing'].includes(removed.status),
+            'The imported disposable item could not be removed');
+        const reopened = await ownerRequest(c,'reopen-removed-fixture',transferRequest(fixture,{operation:'reopen_import',key},narrow));
+        assert.equal(reopened.status,'missing','removed_fixture_still_present');
     }
 }
 

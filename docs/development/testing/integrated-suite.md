@@ -1,8 +1,8 @@
 # Installed AIRK 1.9 qualification
 
-Run the release gate on the signed candidate named by the coordinator, in a disposable installation owned by the logged-in human. Preserve the previous candidate, its installation receipt and its searchable fixture for the in-place upgrade. Use isolated browser and VS Code profiles. The coordinator and owner decide visual fidelity from the paired captures.
+Sol runs the installed gate on the coordinator’s named candidate and predecessor, using the approved single per-user Windows installation. Record the signed installer and portable artifact identities before setup. Preserve the existing searchable index and its baseline through the in-place upgrade. Create disposable indexes and sets for writes and retire them after each case. Open VS Code with a private profile. The coordinator and owner review the paired visual captures.
 
-**Qualification status.** This is the inventory and implementation plan at source revision `618cb98e1`. The numbered case identifiers below are stable receipt selectors. Entries marked **NEW** describe required work. Entries marked **REWRITE** identify an existing test whose evidence needs to change. Neither label represents an installed result. The coordinator supplies the integration revision and identifies the disposable candidate before execution. The current Windows wrappers still default to the user’s AIRK path, and the keep-data wrapper requires displacement of the working install. Wait for fixture binding in the rewritten entry points before running them.
+**Qualification status.** The inventory describes the changes from source revision `618cb98e1`. The rewrite is in progress. The first installed execution belongs to Sol. The coordinator waived the separate portable dry run because this Windows account has a single per-user installation slot.
 
 <a id="11-release-gate-for-190"></a>
 

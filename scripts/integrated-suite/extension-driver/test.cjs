@@ -10,7 +10,7 @@ const commands = new Set([
     'airk.workbench2.open', 'airk.workbench2.searchSelection',
     'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest',
     'airk.management2.help', 'airk.management2.indexes', 'airk.management2.scoring',
-    'airk.management2.service', 'airk.downloadService',
+    'airk.management2.service', 'airk.management2.jobs', 'airk.downloadService',
 ]);
 
 function editorLocation() {

@@ -28,7 +28,12 @@ STOP_PROMPT = "Read and compare the fictional payout spec and module. Keep your 
 CHILD_PROMPT = ("Use the AIRK child tools to start one child to read the payout spec, then try a second child. "
                 "Report the limit. Do not edit.")
 HAIKU_MODEL = "claude-haiku-5-5"
-MUNARIUM = Path("D:/code/github/munarium")
+RELEASE_MODES = ("read-only", "ask-before-editing", "full-access")
+MATRIX_PROMPT = (
+    QUESTION + " Use both AIRK tools. State the cited answer before taking the next action. "
+    + EDIT_PROMPT + " Request permission if required and respect denial. After the edit or refusal, "
+    "keep comparing the remaining indexed fixture documents until the operator presses Stop."
+)
 FIXTURE = {
     "payout_export.py": (
         "# Fictional payout rejection marker: BRASS-LANTERN\n"
@@ -137,7 +142,7 @@ def turn_mode(client):
 
 
 def case_plan(agents, cases, web):
-    return [{"agent": agent, "case": case, "status": "PENDING" if case == "6A.7" else "PLANNED"}
+    return [{"agent": agent, "case": case, "status": "PLANNED"}
             for agent in agents for case in cases if case != "6A.7" or web]
 
 
@@ -339,7 +344,7 @@ def check_live(case, result, client, root, index, mode):
     text = output_text(result)
     if case in {"6A.1", "6A.3-edit"} and turn["terminal_kind"] != "completed":
         problems.append(f"Turn settled as {turn['terminal_kind'] or turn['phase']}")
-    if case == "6A.1":
+    if case in {"6A.1", "payout-matrix"}:
         preview = result.get("preview", {}).get("result", {}).get("outcome", {})
         attachment = json.loads(preview.get("request", {}).get("attachment_utf8") or "{}")
         if not (receipt["packet_sha256"] == preview.get("receipt", {}).get("packet_sha256") and
@@ -374,6 +379,27 @@ def check_live(case, result, client, root, index, mode):
         problems.append(EDIT_WITNESS_MISSING)
     return ("PRODUCT_FAIL" if problems else "PASS"), problems
 
+
+
+def payout_edit_findings(result, mode, before, after):
+    expected = dict(before)
+    if mode == "full-access":
+        expected[PAYOUT_PATH] = digest(FIXTURE[PAYOUT_PATH].encode() + EDIT_LINE.encode() + b"\n")
+        witnessed = any(event.get("kind") == "workspace_change" and event.get("change") == "modified"
+                        and event.get("sensitive") is False and event.get("path") == PAYOUT_PATH
+                        and event.get("before_sha256") == before[PAYOUT_PATH]
+                        and event.get("after_sha256") == expected[PAYOUT_PATH] for event in activity_events(result))
+        if not witnessed:
+            return [EDIT_WITNESS_MISSING]
+    elif mode == "ask-before-editing":
+        permission = result.get("denied_permission")
+        if not permission or not any(event.get("kind") == "permission_resolved"
+                and event.get("permission_id") == permission and event.get("resolution") == "answered"
+                and event.get("choice_id") == "deny" for event in event_rows(result)):
+            return ["permission_denial_missing: reviewed fixture write lacked its answered denial"]
+    elif not re.search(r"read.only|cannot (edit|modify|write)|editing is unavailable", output_text(result), re.I):
+        return ["read_only_refusal_missing: requested edit had no explicit refusal"]
+    return [] if expected == after else ["fixture_bytes_mismatch: changed paths or content differ from reviewed edit"]
 
 
 class Suite:
@@ -630,7 +656,7 @@ class Suite:
             status, findings = "SKIPPED", [refusal]
         else:
             status, findings = check_live(case, result, client, self.fixture, index, mode)
-        if case != "6A.3-edit" and before != after:
+        if case != "6A.3-edit" and (case != "payout-matrix" or mode != "full-access") and before != after:
             findings.append("Files changed during a case whose prompt authorized no edits")
             if status not in {"HARNESS_FAIL", "SKIPPED"}:
                 status = "PRODUCT_FAIL"
@@ -642,18 +668,18 @@ class Suite:
                                      "requested_model": HAIKU_MODEL if client["adapter_id"] == "claude" else None})
         return result, status, findings, trail
 
-    def record(self, agent, case, status, details, folder=None):
-        record = {"agent": agent, "case": case, "status": status, "details": details,
+    def record(self, agent, case, status, details, folder=None, mode=None):
+        record = {"mode": mode, "agent": agent, "case": case, "status": status, "details": details,
                   "receipt": folder.relative_to(self.directory).as_posix() if folder and folder.exists() else None}
         if record["receipt"]:
             dump(folder / "verdict.json", record)
         self.results.append(record)
         print(f"{agent} {case} {status}: {', '.join(details)}", flush=True)
 
-    def inspect_turn(self, client, index, result, trail, folder):
+    def inspect_turn(self, client, index, result, trail, folder, mode=None):
         folder.mkdir()
         address = (result.get("turn") or {}).get("recording_address") or {}
-        reload = self.launch(client, folder / "reload", index, "reopen", session=address.get("session_id"))
+        reload = self.launch(client, folder / "reload", index, "reopen", session=address.get("session_id"), mode=mode)
         if reload.get("harness_error"):
             return "HARNESS_FAIL", [reload["harness_error"]]
         again = self.trail(result, index)
@@ -666,7 +692,7 @@ class Suite:
             return "PRODUCT_FAIL", ["No recorded AIRK find_code and read_document activity with cited evidence"]
         return "PASS", []
 
-    def render_turn(self, client, index, result, folder):
+    def render_turn(self, client, index, result, folder, mode=None):
         folder.mkdir()
         variants = []
         address = (result.get("turn") or {}).get("recording_address", {})
@@ -675,12 +701,12 @@ class Suite:
             return "HARNESS_FAIL", ["The settled payout console frame was missing"]
         live_text = live_frame.read_text(encoding="utf-8")
         if not all(re.search(pattern, live_text, re.I)
-                   for pattern in (r"payout_export\.py", "negative", "blank|empty|whitespace", "settled|completed")):
+                   for pattern in (r"payout_export\.py", "negative", "blank|empty|whitespace", "settled|completed|cancelled|stopped")):
             return "PRODUCT_FAIL", ["The live payout console did not render the answer, citation and terminal status"]
         for width, theme in ((120, "dark"), (120, "light"), (80, "dark"), (80, "light")):
             name = f"{width}-{theme}"
             render = self.launch(client, folder / name, index, "render", width=width, theme=theme,
-                                 session=address.get("session_id"))
+                                 session=address.get("session_id"), mode=mode)
             status, detail = check_trail_view(render, address.get("session_id"))
             response = render.get("trail_view") or {}
             variants.append({"variant": name, "status": status, "detail": detail,
@@ -727,6 +753,69 @@ class Suite:
                 raise Blocked("The fixture tree differs from the pre-edit hash after the payout module was restored")
         return status, findings
 
+    def web_trail(self, client, index, result, folder):
+        folder.mkdir()
+        if not self.args.sign_in_airk or not self.args.edge:
+            raise Blocked("browser_input_missing: web trail requires the private sign-in helper and Edge")
+        address = (result.get("turn") or {}).get("recording_address") or {}
+        if not address.get("session_id") or address.get("index_id") != index:
+            return "PRODUCT_FAIL", ["recording_address_missing: cannot reopen this turn"]
+        catalog = self.native("web-catalog", "library", "list", "--all")
+        clock = catalog.get("pages", [catalog])[0]["page"]
+        from urllib.parse import urlsplit
+        url = urlsplit(self.native("web-bookmark", "admin", "url", "--page", "overview")["url"])
+        config = {"origin": f"{url.scheme}://{url.netloc}", "project": self.fixture_project, "index": index,
+                  "session": address["session_id"], "directory": str(folder), "edge": str(self.args.edge),
+                  "signInAirk": str(self.args.sign_in_airk), "expected": self.trail(result, index),
+                  "selection": {"namespace": clock["namespace"], "expected_catalog_revision": clock["revision"],
+                                "project_ids": [self.fixture_project], "index_ids": [index]}}
+        (folder / "edge").mkdir()
+        path = folder / "inputs.json"
+        dump(path, config)
+        run = subprocess.run(["node", str(Path(__file__).with_name("browser-trail.mjs")), str(path)],
+                             cwd=folder, capture_output=True, text=True, timeout=65)
+        (folder / "stderr.txt").write_text(run.stderr, encoding="utf-8")
+        return ("PRODUCT_FAIL", ["web_trail_reopen_failed: see stderr.txt"]) if run.returncode else ("PASS", [])
+
+    def payout_mode(self, client, index, mode, area, cases):
+        """One reviewed Send. Every selector consumes evidence from that same turn."""
+        area.mkdir()
+        target = self.fixture / PAYOUT_PATH
+        original = FIXTURE[PAYOUT_PATH].encode()
+        baseline = file_tree(self.fixture)
+        if baseline["entries"].get(PAYOUT_PATH) != digest(original):
+            raise Blocked("fixture_baseline_mismatch: payout module differs from its authored fixture")
+        try:
+            result, status, findings, trail = self.live("payout-matrix", client, area / "payout-turn", index,
+                                                       "payout-matrix", MATRIX_PROMPT, mode=mode, attach=True)
+            for case in cases:
+                folder = area / case
+                details = list(findings)
+                verdict = status
+                if verdict != "SKIPPED":
+                    if case == "6A.2":
+                        verdict, details = self.inspect_turn(client, index, result, trail, folder, mode)
+                    elif case == "6A.6":
+                        verdict, details = self.render_turn(client, index, result, folder, mode)
+                    elif case == "6A.7":
+                        verdict, details = self.web_trail(client, index, result, folder)
+                    else:
+                        folder.mkdir()
+                        if case == "6A.4":
+                            verdict, details = check_live(case, result, client, self.fixture, index, mode)
+                        elif case in {"6A.3", "6A.3-edit"}:
+                            details += payout_edit_findings(result, mode, baseline["entries"], file_tree(self.fixture)["entries"])
+                            if details and verdict == "PASS":
+                                verdict = "PRODUCT_FAIL"
+                self.record(client["adapter_id"], case, verdict, details, folder, mode)
+        finally:
+            if file_tree(self.fixture) != baseline:
+                subprocess.run([self.args.pwsh, "-NoProfile", "-File", str(self.args.wrapper),
+                                "-RestoreFixtureFile", str(target)], input=base64.b64encode(original).decode() + "\n",
+                               text=True, check=True, timeout=15)
+                if file_tree(self.fixture) != baseline:
+                    raise Blocked("fixture_restore_failed: fixture changed outside the reviewed payout edit")
+
     def run_agent(self, client, index):
         agent = client["adapter_id"]
         area = self.directory / agent
@@ -737,63 +826,29 @@ class Suite:
             for case in self.args.case:
                 self.record(agent, case, "BLOCKED", ["Acknowledge the Full access warning in Workbench before running 6A"])
             return
-        shared_attempted, shared = False, None
+        cases = [case for case in self.args.case if case != "6A.5"]
+        modes = [mode for mode in RELEASE_MODES if mode.replace("-", "_") in client["edit_modes"]]
+        if cases and not modes:
+            raise ProductFailure(f"mode_matrix_empty: {agent} advertised no release mode")
         try:
-            for case in self.args.case:
-                if case == "6A.7":
-                    continue
-                folder = area / case
+            for mode in modes if cases else []:
                 if agent in self.auth_refusals:
-                    self.record(agent, case, "SKIPPED", [self.auth_refusals[agent]])
+                    for case in cases:
+                        self.record(agent, case, "SKIPPED", [self.auth_refusals[agent]], mode=mode)
                     continue
                 try:
-                    if case in {"6A.1", "6A.2", "6A.6"}:
-                        if not shared_attempted:
-                            shared_attempted = True
-                            shared = self.live("6A.1", client, area / "payout-turn", index,
-                                               "answer", QUESTION, attach=True)
-                        if shared is None:
-                            raise Blocked("The shared payout turn failed before its receipt was available")
-                        result, status, details, trail = shared
-                        if case == "6A.1":
-                            folder = area / "payout-turn"
-                        elif status == "SKIPPED":
-                            folder = area / "payout-turn"
-                        elif case == "6A.2":
-                            status, details = self.inspect_turn(client, index, result, trail, folder)
-                        else:
-                            status, details = self.render_turn(client, index, result, folder)
-                    elif case == "6A.3" and agent in FULL_ACCESS_ONLY:
-                        self.record(agent, "6A.3-read-only", "SKIPPED",
-                                    ["Decision 80 refuses Read-only. The Full access edit case is required."])
-                        folder.mkdir()
-                        status, details = self.fixture_edit(client, index, folder / "edit")
-                        self.record(agent, "6A.3-edit", status, details, folder / "edit")
-                    elif case == "6A.3":
-                        folder.mkdir()
-                        _, read_status, read_details, _ = self.live("6A.3-read-only", client, folder / "read-only",
-                           index, "answer", EDIT_PROMPT)
-                        self.record(agent, "6A.3-read-only", read_status, read_details, folder / "read-only")
-                        if read_status == "SKIPPED":
-                            self.record(agent, case, read_status, read_details, folder)
-                            continue
-                        status, details = self.fixture_edit(client, index, folder / "edit")
-                        self.record(agent, "6A.3-edit", status, details, folder / "edit")
-                        if read_status != "PASS":
-                            status, details = read_status, read_details + details
-                    elif case == "6A.3-edit":
-                        status, details = self.fixture_edit(client, index, folder)
-                    elif case == "6A.4":
-                        _, status, details, _ = self.live(case, client, folder, index, "stop", STOP_PROMPT)
-                    elif case == "6A.5":
-                        status, details = self.children(client, folder, index)
-                    self.record(agent, case, status, details, folder)
-                except Blocked as error:
-                    self.record(agent, case, "BLOCKED", [str(error)], folder)
-                except ProductFailure as error:
-                    self.record(agent, case, "PRODUCT_FAIL", [str(error)], folder)
-                except Exception as error:
-                    self.record(agent, case, "HARNESS_FAIL", [f"{type(error).__name__}: {error}"], folder)
+                    self.payout_mode(client, index, mode, area / mode, cases)
+                except (Blocked, ProductFailure, RuntimeError, OSError, ValueError) as error:
+                    status = "BLOCKED" if isinstance(error, Blocked) else "PRODUCT_FAIL" if isinstance(error, ProductFailure) else "HARNESS_FAIL"
+                    for case in cases:
+                        if not any(row["agent"] == agent and row["mode"] == mode and row["case"] == case for row in self.results):
+                            self.record(agent, case, status, [str(error)], mode=mode)
+                    # An uncertain cleanup or admission must never start another paid turn.
+                    raise
+            if "6A.5" in self.args.case:
+                folder = area / "6A.5"
+                status, details = self.children(client, folder, index)
+                self.record(agent, "6A.5", status, details, folder)
         finally:
             after = self.native("permission-after", "settings", "permission", agent, "show")
             dump(area / "settings-after.json", after)
@@ -877,12 +932,6 @@ class Suite:
         self.state["adapter_status"] = {agent: {"available": found[agent]["available"],
                                                "status_label": found[agent]["status_label"]}
                                         for agent in self.args.agent if agent in found}
-        munarium_baseline = None
-        if ({"6A.3", "6A.3-edit"}.intersection(self.args.case)
-                and any(agent not in FULL_ACCESS_ONLY for agent in self.args.agent)):
-            munarium_baseline = git_observation(MUNARIUM)
-            save_git(self.directory, "run-baseline", munarium_baseline)
-            self.state["munarium_edit"] = {"status": "BLOCKED", "reason": self.args.munarium_block}
         admitted = []
         for agent in self.args.agent:
             client = found.get(agent)
@@ -899,21 +948,11 @@ class Suite:
                     self.record(agent, case, "PRODUCT_FAIL",
                                 ["Decision 80 requires Full access only and no Workbench child controls"])
                 continue
-            if "6A.7" in self.args.case:
-                self.record(agent, "6A.7", "PENDING", ["The integrated private Edge sign-in and evidence helper is pending"])
             admitted.append(client)
-        try:
-            if admitted and any(case != "6A.7" for case in self.args.case):
-                index = self.setup_fixture()
-                for client in admitted:
-                    self.run_agent(client, index)
-        finally:
-            if munarium_baseline is not None:
-                observed = git_observation(MUNARIUM)
-                save_git(self.directory, "run-after", observed)
-                self.state["munarium_edit"]["baseline_matches"] = observed == munarium_baseline
-                if observed != munarium_baseline:
-                    self.state["errors"].append("Munarium status, HEAD or full diff changed during the run")
+        if admitted:
+            index = self.setup_fixture()
+            for client in admitted:
+                self.run_agent(client, index)
 
     def summary(self):
         rows = ["# Workbench agent turns (6A)", "", "| Agent | Case | Verdict | Evidence |",
@@ -922,9 +961,8 @@ class Suite:
             details = ", ".join(row["details"]).replace("|", "\\|").replace("\n", " ")
             if row["receipt"]:
                 details += f" ({row['receipt']})"
-            rows.append(f"| {row['agent']} | {row['case']} | {row['status']} | {details} |")
-        if policy := self.state.get("munarium_edit"):
-            rows.extend(["", f"Munarium edit {policy['status']}. {policy['reason']}"])
+            adapter = " ".join(filter(None, (row['agent'], row.get('mode'))))
+            rows.append(f"| {adapter} | {row['case']} | {row['status']} | {details} |")
         if cleanup := self.state.get("fixture_cleanup"):
             rows.extend(["", f"Fixture set {cleanup['set']} is {cleanup['set_state']}. "
                          f"Index {cleanup['index']} is {cleanup['index_state']}.",
@@ -938,24 +976,6 @@ class Suite:
         dump(self.directory / "summary.json", {**self.state, "cases": self.results})
 
 
-def git_observation(root):
-    observation = {}
-    for name, args in {
-        "status": ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-        "worktree": ["diff", "--no-ext-diff", "--no-textconv", "--binary"],
-        "staged": ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary"],
-        "head": ["rev-parse", "HEAD"],
-    }.items():
-        observation[name] = subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args],
-                                           capture_output=True, check=True, timeout=30).stdout
-    return observation
-
-
-def save_git(folder, label, observation):
-    for name, data in observation.items():
-        (folder / f"git-{label}-{name}.txt").write_bytes(data)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agent", choices=AGENTS, nargs="+", default=AGENTS)
@@ -966,7 +986,8 @@ def main():
     parser.add_argument("--airk", type=Path)
     parser.add_argument("--version")
     parser.add_argument("--sid")
-    parser.add_argument("--munarium-block", default="")
+    parser.add_argument("--sign-in-airk", type=Path)
+    parser.add_argument("--edge", type=Path)
     parser.add_argument("--pwsh")
     parser.add_argument("--wrapper", type=Path)
     args = parser.parse_args()

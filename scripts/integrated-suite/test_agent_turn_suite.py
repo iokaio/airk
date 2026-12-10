@@ -135,11 +135,11 @@ class AgentTurnSuiteTests(unittest.TestCase):
         event["target_path"] = str(root / "payout-spec.md")
         self.assertIsNone(fixture_permission(events, root, "copilot"))
 
-    def test_web_switch_leaves_browser_pending(self):
+    def test_web_switch_selects_the_live_browser_case(self):
         self.assertEqual(case_plan(["codex"], ["6A.3", "6A.7"], False), [
             {"agent": "codex", "case": "6A.3", "status": "PLANNED"},
         ])
-        self.assertEqual(case_plan(["codex"], ["6A.7"], True)[0]["status"], "PENDING")
+        self.assertEqual(case_plan(["codex"], ["6A.7"], True)[0]["status"], "PLANNED")
 
     def test_fixture_hash_detects_content_and_hidden_files(self):
         with tempfile.TemporaryDirectory() as path:

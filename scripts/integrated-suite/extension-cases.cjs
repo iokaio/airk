@@ -4,7 +4,8 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
-const { CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
+const { EditorCase, CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
+const { exitControl, verifyExitText } = require('./previous-exit.cjs');
 const { createFixtureIndex } = require('./extension-fixture.cjs');
 const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, transferFromEditor, reviewClass } =
     require('./records-cases.cjs');
@@ -747,6 +748,139 @@ const cases = {
             await transferFromEditor(c, fixture, note, (label, request) => editorRecordRequest(c, label, request));
             await c.takeScreenshot('records-transfer');
         }, { persistent: true });
+    },
+    async '13.13'(c) {
+        const manifest = JSON.parse(await fs.readFile(path.join(c.installed,'package.json'),'utf8'));
+        const {views,viewsContainers,commands} = manifest.contributes;
+        expect(isDeepStrictEqual(Object.keys(viewsContainers),['activitybar']) &&
+            isDeepStrictEqual(viewsContainers.activitybar.map(item => item.id),['airk']) &&
+            isDeepStrictEqual(Object.keys(views),['airk']) &&
+            isDeepStrictEqual(views.airk.map(item => item.id),['airk.workbenchLauncher']), 'unexpected_view_contribution');
+        for (const id of ['airk.workbench2.open','airk.management2.service','airk.management2.help']) {
+            expect(commands.some(command => command.command === id),'missing_editor_command ' + id);
+        }
+        expect(!commands.some(row => row.command.startsWith('airk.explorer.') || row.command === 'airk.workbench.focus'),
+            'retired_view_command');
+        await boot(c,{workspace:c.input.munarium});
+        await click(c,'renderer','.activitybar [role="tab"][aria-label^="AIRK"]');
+        await readView(c,WORKBENCH,'document.visibilityState === "visible"','main Workbench from the activity bar');
+        await c.takeScreenshot('activity-bar-workbench');
+    },
+    async '13.14'(c) {
+        await boot(c,{workspace:c.input.munarium});
+        const surfaces = [
+            ['workbench','airk.workbench2.open',WORKBENCH],
+            ['management','airk.management2.service',MANAGEMENT],
+            ['help','airk.management2.help',HELP],
+        ];
+        const modeOn = (view,mode) => readView(c,view,'document.body.dataset.airkAppearance === ' + JSON.stringify(mode) +
+            ' && document.querySelector(".airk-appearance-toggle")?.getAttribute("aria-pressed") === ' +
+            JSON.stringify(String(mode === 'airk')), 'applied ' + mode + ' appearance');
+        for (const [,command] of surfaces) await c.command(command);
+        for (const [source,command,surface] of surfaces) {
+            for (const mode of ['vscode','airk']) {
+                await c.command(command);
+                await modeOn(surface,mode === 'airk' ? 'vscode' : 'airk');
+                await click(c,surface,'.airk-appearance-toggle');
+                await modeOn(surface,mode);
+                for (const [name,reveal,view] of surfaces) {
+                    await c.command(reveal);
+                    await modeOn(view,mode);
+                    await c.takeScreenshot(source + '-' + name + '-' + mode);
+                }
+            }
+        }
+    },
+    async '13.15'(c) {
+        await boot(c,{workspace:c.input.munarium});
+        await c.command('airk.management2.service');
+        await readView(c,MANAGEMENT,'(window.__airkSuitePanel = performance.timeOrigin)','Management panel identity');
+        for (const [action,label] of [['stop','Stop'],['restart','Stop for restart']]) {
+            const before = (await c.cli(['service','health'])).observation;
+            let stopped = false;
+            try {
+                await click(c,MANAGEMENT,'button','Review ' + label);
+                const preparation = await readView(c,MANAGEMENT,'document.querySelector("[aria-label=\\"Service lifecycle\\"] pre")?.textContent',
+                    'prepared service operation');
+                expect(JSON.parse(preparation).service_instance === before.instance,'lifecycle_review_instance_mismatch');
+                await click(c,MANAGEMENT,'button','Apply reviewed action');
+                await click(c,'renderer','.monaco-dialog-box .monaco-button','Apply reviewed action');
+                stopped = true;
+                await readView(c,MANAGEMENT,'!document.querySelector("[aria-label=\\"Service lifecycle\\"] pre") && ' +
+                    'document.body.innerText.includes("Start AIRK Service")','service exit');
+                await c.ui.until(async () => (await c.cli(['service','status'])).service.state === 'not_running',
+                    'previous service stopped',90_000);
+                await click(c,MANAGEMENT,'button','Start AIRK Service');
+                await c.ui.until(async () => { const health=(await c.cli(['service','status'])).service.health;
+                    return health?.instance && health.instance !== before.instance; },'replacement service ready',90_000);
+                stopped = false;
+                const reconnect = await readView(c,MANAGEMENT,'(() => {const buttons=[...document.querySelectorAll("button:not(:disabled)")];' +
+                    'return buttons.some(b=>b.textContent==="Reconnect") ? "needed" : buttons.some(b=>b.textContent==="Review Stop") && "ready";})()',
+                    'Management connection state');
+                if (reconnect === 'needed') await click(c,MANAGEMENT,'button','Reconnect');
+                await readView(c,MANAGEMENT,'window.__airkSuitePanel === performance.timeOrigin && [...document.querySelectorAll("button:not(:disabled)")].some(b=>b.textContent==="Review Stop")',
+                    'same Management panel reconnected');
+                await c.takeScreenshot(action + '-reconnected');
+            } finally {
+                if (stopped && (await c.cli(['service','status'])).service.state === 'not_running') await c.cli(['service','start']);
+            }
+        }
+    },
+    async '13.16'(c) {
+        const [slot] = c.input.recordFixtures[c.id];
+        const directory = path.join(c.directory,slot.slot);
+        const workspace = path.join(directory,'fixture',slot.fixtureName);
+        await withRecordProject(c,[{...slot,directory}],async fixture => {
+            const notes = await seedRecords(c,fixture);
+            const reader = new EditorCase({...c.input,run:c.directory},'reader');
+            try {
+                await fs.copyFile(path.join(c.profile,'User','settings.json'),path.join(reader.profile,'User','settings.json'));
+                reader.installed = await reader.install();
+                const windows = await Promise.all([boot(c,{workspace}),boot(reader,{workspace})]);
+                expect(windows[0].pid !== windows[1].pid && !samePath(c.profile,reader.profile),'private_profiles_not_distinct');
+                await c.command('airk.management2.workspace');
+                const selector = 'input[data-scope="set"][value="' + fixture.project + '"]';
+                await listen(c,MANAGEMENT,'state','__scopePair');
+                await readView(c,MANAGEMENT,'!!document.querySelector(' + JSON.stringify(selector) + ')','fixture set in window scope');
+                await c.ui.document(MANAGEMENT,'(()=>{for(const item of document.querySelectorAll("input[data-scope]"))item.checked=item.matches(' + JSON.stringify(selector) + ');return true;})()');
+                await click(c,MANAGEMENT,'button','Review and apply workspace scope');
+                await readView(c,MANAGEMENT,observations('__scopePair') + '?.at(-1)?.state.observations.find(o=>o.ok && o.operation==="window.scope.apply" && o.input.project_ids.includes(' + JSON.stringify(fixture.project) + '))','applied fixture set');
+                const outcomes = await Promise.allSettled([
+                    (async () => {
+                        const view = await workbenchSearch(c,'brass telescope');
+                        expect(!view.error && view.searchRead?.response,'search_receipt_missing');
+                        const result = body(view.searchRead.response);
+                        const members = result.members?.map(m=>m.index_id) ?? result.publications?.members?.map(m=>m.index_id);
+                        expect(isDeepStrictEqual(members,[fixture.indexes[0].id]),'search_scope_mismatch');
+                        const label = await readView(c,WORKBENCH,'document.querySelector(".wk-project-tree strong")?.textContent','displayed search scope');
+                        expect(label.trim() === fixture.name && !/prj_[a-f0-9]{32}/.test(label),'project_display_name_mismatch');
+                        await c.record('concurrent-search',{label,members,read:view.searchRead});
+                    })(),
+                    browseEditorRecords(reader,fixture,notes),
+                ]);
+                for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
+            } finally {
+                const closed = await Promise.allSettled([c.close(),reader.close()]);
+                c.fixtureWindowUnverified = closed.some(r => r.status === 'rejected');
+                expect(!c.fixtureWindowUnverified,'private_reader_window_cleanup_failed');
+            }
+        });
+    },
+    async '13.17'(c) {
+        const control = await exitControl(c);
+        await boot(c);
+        for (const screen of ['service','jobs']) {
+            await c.command('airk.management2.' + screen);
+            const operation = screen === 'jobs' ? 'logs.recent' : 'service.health';
+            await listen(c,MANAGEMENT,'state','__exitState');
+            if (screen === 'service') await click(c,MANAGEMENT,'button','Refresh');
+            else await click(c,MANAGEMENT,'button','Read owner-wide service tail');
+            await readView(c,MANAGEMENT,observations('__exitState') + '?.at(-1)?.state.observations.find(r=>r.ok && r.operation===' + JSON.stringify(operation) + ')',
+                screen + ' received its native exit observation');
+            const visible = await readView(c,MANAGEMENT,'document.body.innerText','previous exit text');
+            verifyExitText(visible,control,screen);
+            await c.takeScreenshot(screen + '-previous-exit');
+        }
     },
     async '13.10'(c) {
         const { workspace, index, query } = await coveringWorkspace(c);

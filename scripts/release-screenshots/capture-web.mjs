@@ -53,6 +53,12 @@ export async function captureWebScreenshots(page, input, signIn) {
       .filter({has:page.getByRole('heading',{name:projectName,exact:true,level:2})});
     await browserStep('Wait for fixture Project coverage', () => coverage.waitFor({state:'visible'}));
 
+    await openProjectPage(page, new URL(base + '/manage/records',origin));
+    const records = page.getByRole('region',{name:'Browse project records',exact:true});
+    await browserStep('Show the installed project Records page', () => records.waitFor({state:'visible'}));
+    await browserStep('Scroll to the fixture records', () => records.evaluate(el => el.scrollIntoView({block:'start'})));
+    await shoot(page,input,'Admin project Records','airk-admin-web.png');
+
     await openProjectPage(page, new URL(base + '/workbench/search',origin));
     const c = {page,record:async () => null,capture:async () => {}};
     await browserStep('Search the fixture in Workbench', () => searchWorkbench(c,

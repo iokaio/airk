@@ -68,7 +68,9 @@ function Invoke-EmptySlotExtensionCase {
     Write-Host "$verdict 12.4 (empty slot)"
 }
 $plan = @($plan | Where-Object { [int]($_.id.Split('.')[0]) -in $Section })
-if ($Case) {
+if (!$plan.Count) { throw 'empty_case_selection: select at least one install section.' }
+if ($PSBoundParameters.ContainsKey('Case')) {
+    if (!$Case.Count) { throw 'empty_case_selection: select at least one install case.' }
     foreach ($selection in $Case) {
         if (!($plan | Where-Object { $selection -in $_.covers -or $_.id -eq $selection -or $_.id.StartsWith("$selection-") })) {
             throw "Unknown case '$selection' for the selected sections."

@@ -18,7 +18,7 @@ import win32job
 import win32pipe
 import winerror
 
-from agent_turn_suite import fixture_permission
+from agent_turn_suite import EDIT_LINE, PAYOUT_PATH, event_rows, fixture_permission, output_text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ui-review"))
 from console import cells, key, wait_for
@@ -298,6 +298,43 @@ def stop_active(console, result, start):
     return False
 
 
+def observe_payout(console, config, result, start):
+    """Use one admission and one decision. Never send a second prompt on timeout."""
+    mode = config["mode"]
+    target = Path(config["root"]) / PAYOUT_PATH
+    if mode == "ask-before-editing":
+        def requested(rows, frame):
+            return terminal(latest_turn(rows)) or fixture_permission(rows, config["root"], config["adapter"])
+        rows, frame = console.wait(requested, timeout=85, start=start)
+        permission = fixture_permission(rows, config["root"], config["adapter"])
+        if not permission:
+            keep_failure(result, "permission_request_missing: no request to change the selected payout module")
+            return
+        console.capture("permission-request", frame)
+        console.command(f"/permission {permission} deny")
+        result["denied_permission"] = permission
+
+    def ready(rows, frame):
+        if terminal(latest_turn(rows)):
+            return True
+        text = output_text({"stream": rows})
+        if not all(re.search(term, text, re.I) for term in (r"payout_export\.py", "negative", "blank|empty|whitespace")):
+            return False
+        if mode == "full-access":
+            return target.is_file() and EDIT_LINE in target.read_text(encoding="utf-8").splitlines()
+        if mode == "ask-before-editing":
+            return any(row.get("kind") == "permission_resolved" and row.get("choice_id") == "deny"
+                       and row.get("resolution") == "answered" and row.get("permission_id") == result["denied_permission"]
+                       for row in event_rows({"stream": rows}))
+        return bool(re.search(r"read.only|cannot (edit|modify|write)|editing is unavailable", text, re.I))
+
+    rows, frame = console.wait(ready, timeout=85, start=start)
+    console.capture("answer-before-stop", frame)
+    result["requested_stop"] = stop_active(console, result, start)
+    if not result["requested_stop"]:
+        keep_failure(result, "stop_unobserved: payout settled before Stop")
+
+
 def run_turn(console, config, witness, result):
     if config["attach"]:
         expect_view(console, "/draft " + config["prompt"], "draft",
@@ -379,6 +416,8 @@ def run_turn(console, config, witness, result):
         if receipt["effective_edit_mode"] != config["mode"].replace("-", "_"):
             keep_failure(result, "The admitted edit level differs from the requested level")
             return
+        if config["action"] == "payout-matrix":
+            observe_payout(console, config, result, start)
         if config["action"] in {"stop", "children"}:
             observed, frame = console.wait(
                 lambda rows, frame: terminal(latest_turn(rows)) or (

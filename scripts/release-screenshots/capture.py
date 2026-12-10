@@ -124,7 +124,6 @@ def main():
                                    "profile": str(directory / "edge-profile")}), encoding="utf-8")
         (directory / "edge-profile").mkdir()
         steps = [
-            (["node", str(HERE / "capture-project-pages.mjs"), str(staging), "--overview-only"], "admin", 60),
             (["node", str(HERE / "capture-web.mjs"), str(web)], "web", 300),
             (["node", str(HERE / "capture-vscode.cjs"), str(directory / "vscode-input.json")], "vscode", 420),
             ([sys.executable, "-B", str(HERE / "capture-console.py"), str(args.airk.resolve()), str(fixture.fixture),

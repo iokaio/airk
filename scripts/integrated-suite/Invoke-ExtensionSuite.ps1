@@ -9,14 +9,17 @@ param(
     [string]$Munarium = 'D:/code/Github/munarium',
     [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
     [string]$ExpectedServiceVersion,
+    [string]$ExitReceipt,
+    [ValidateSet('clean','forced')][string]$ExitMode,
     [switch]$AllowVersionSkew,
     [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002',
     [string[]]$Case,
     [switch]$AllowServiceRemoval
 )
 $ErrorActionPreference = 'Stop'
-$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..12 | ForEach-Object {"13.$_"}))
-if ($Case) {
+$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..17 | ForEach-Object {"13.$_"}))
+if ($PSBoundParameters.ContainsKey('Case')) {
+    if (!$Case.Count) { throw 'empty_case_selection: select at least one editor case.' }
     foreach ($id in $Case) {
         if ($id -notin $cases) { throw "Unknown case $id." }
     }
@@ -25,6 +28,7 @@ if ($Case) {
 if ($AllowServiceRemoval -and ($cases.Count -ne 1 -or $cases[0] -ne '12.4')) {
     throw 'Select case 12.4 alone for the disposable, service-absent journey.'
 }
+if (!$PSBoundParameters.ContainsKey('Case')) { $cases = @($cases | Where-Object { $_ -ne '13.17' }) }
 $plan = $cases -join ', '
 if (!$PSCmdlet.ShouldProcess($plan, 'Install the input VSIX in private editor profiles and observe the selected journeys')) {
     if ('12.4' -in $cases -and !$AllowServiceRemoval) { Write-Host '12.4 will be skipped without -AllowServiceRemoval.' }
@@ -83,8 +87,15 @@ foreach ($id in $cases) {
             Add-OwnedDirectory (Join-Path $folder $relative)
         }
     }
-    if ($id -in '13.11','13.12') {
-        $recordFixtures[$id] = @(foreach ($slot in 'records-a','records-b') {
+    if ($id -in '13.11','13.12','13.16') {
+        $slots = @('records-a','records-b')
+        if ($id -eq '13.16') {
+            $slots = @('records-a')
+            foreach ($relative in 'reader','reader/profile','reader/profile/User','reader/extensions','reader/shared','reader/home','reader/home/AppData','reader/home/AppData/Local','reader/home/AppData/Roaming') {
+                Add-OwnedDirectory (Join-Path $folder $relative)
+            }
+        }
+        $recordFixtures[$id] = @(foreach ($slot in $slots) {
             @{ slot = $slot; fixtureName = 'editor-fixture-' + [Guid]::NewGuid().ToString('N') }
         })
         foreach ($fixture in $recordFixtures[$id]) {
@@ -111,6 +122,7 @@ $volume = [IO.Path]::GetPathRoot($run)
 $startFree = [IO.DriveInfo]::new($volume).AvailableFreeSpace
 $pointer = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData/Local/AIRK/install-pointer/current.json'
 Write-OwnedJson $config @{
+    exitReceipt = $ExitReceipt; exitMode = $ExitMode
     root = $root; run = $run; cases = $cases; vsix = $Vsix; vsixSha256 = $VsixSha256
     previousVsix = $PreviousVsix; previousVsixSha256 = $PreviousVsixSha256
     editor = $Editor; airk = $Airk; munarium = $Munarium
@@ -155,7 +167,7 @@ if ('13.1' -in $cases) {
     }
 }
 $recordFixtureCleanup = @{}
-foreach ($id in $cases | Where-Object { $_ -in '13.11','13.12' }) {
+foreach ($id in $cases | Where-Object { $_ -in '13.11','13.12','13.16' }) {
     $cleanupReceipt = Join-Path $run "$id/records-fixture-cleanup.json"
     $paths = @($recordFixtures[$id] | ForEach-Object { Get-AirkCheckedPath (Join-Path $run "$id/$($_.slot)") $run })
     $removable = if (Test-Path -LiteralPath $cleanupReceipt -PathType Leaf) {

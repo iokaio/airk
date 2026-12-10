@@ -7,18 +7,20 @@ import { adminCases, withOwnedFixture } from './browser-admin.mjs';
 import { workbenchCases } from './browser-workbench.mjs';
 import { browserRecordCases } from './browser-records.mjs';
 import records from './records-cases.cjs';
+import { combinedLoad } from './combined-load.mjs';
 import { BrowserDeadline, browserStep, command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, recordBrowserCleanupFailure, visit } from './browser-common.mjs';
 import { evidence, watchPage } from './browser-evidence.mjs';
-import { openPrivateEdge, privateContext } from './browser-edge.mjs';
+import { edgeListener, openPrivateEdge, privateContext } from './browser-edge.mjs';
 import { mintBrowserEntry, navigateEntry, withoutEntry } from './browser-signin.mjs';
 import { BrowserProfileProcessTimeout } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
-const journeys = {...adminCases,...workbenchCases,...browserRecordCases};
+const journeys = {'4.9':combinedLoad,...adminCases,...workbenchCases,...browserRecordCases};
 const input = JSON.parse(await readFile(process.argv[2], 'utf8'));
+if (!Array.isArray(input.cases) || !input.cases.length) throw new HarnessFailure('empty_case_selection: select at least one browser case');
 const controls = JSON.parse(await readFile(new URL('./munarium-queries.json', import.meta.url),'utf8'));
 const queries = ['identifier','config','markdown'].map(id => controls.search.find(query => query.id === id));
 const fixtureName = 'browser-suite-' + randomUUID().slice(0, 18);
-const cliOnly = new Set(['6.1','6.7']);
+const cliOnly = new Set(['4.9','6.1','6.7']);
 const rows = [];
 const browserRows = [];
 let edge, preflight, edgeFailure, edgeCleanup, unsafeCleanup;
@@ -30,24 +32,11 @@ async function json(args) {
   return JSON.parse(result.stdout);
 }
 
-async function edgeListener(port, pid) {
-  const result = await command(join(process.env.SystemRoot,'System32','netstat.exe'),
-    ['-ano','-p','tcp'], input.root, 10000);
-  assert.equal(result.code, 0, 'Could not verify the CDP listener');
-  const rows = result.stdout.split(/\r?\n/).flatMap(line => {
-    const entries = line.trim().split(/\s+/);
-    return entries[0] === 'TCP' && entries[1]?.endsWith(':'+port) && /:0$/.test(entries[2] ?? '') ? [entries] : [];
-  });
-  assert.equal(rows.length, 1, 'Expected exactly one CDP listener');
-  assert.equal(rows[0][1], '127.0.0.1:'+port, 'CDP listener escaped IPv4 loopback');
-  assert.equal(Number(rows[0].at(-1)), pid, 'CDP listener is outside the private Edge job');
-}
-
 async function prepareBrowser() {
   if (edgeFailure) throw edgeFailure;
   if (edge) return;
   try {
-    edge = await openPrivateEdge({profile:input.profile,edge:input.edge,verifyListener:edgeListener});
+    edge = await openPrivateEdge({profile:input.profile,edge:input.edge,verifyListener:(port,pid) => edgeListener(port,pid,input.root)});
   } catch (cause) {
     edgeFailure = new HarnessFailure('Private Edge startup failed. ' + withoutEntry(cause.message));
     if (cause instanceof BrowserProfileProcessTimeout) {
@@ -102,7 +91,7 @@ async function runCase(id, fixture) {
   };
   c.captureOn = (page,name,options) => monitors.get(page).capture(name,options);
   c.expectOutage = paths => watchers.get(c.page).expectOutage(paths);
-  c.expectRefusal = (operation,status,code) => watchers.get(c.page).expectRefusal(operation,status,code);
+  c.expectRefusal = (...args) => watchers.get(c.page).expectRefusal(...args);
   c.capture = (name,options) => c.captureOn(c.page,name,options);
   c.mint = async (kind, project) => {
     let runtimeDir;
@@ -165,8 +154,8 @@ async function runCase(id, fixture) {
         }
       }
     }
-    if (Object.hasOwn(browserRecordCases,id)) {
-      const dirs = input.recordFixtures[id].map(({slot,fixtureName}) => ({
+    if (id === '4.9' || Object.hasOwn(browserRecordCases,id)) {
+      const dirs = input.recordFixtures[id].filter(f => f.slot !== 'load-writer').map(({slot,fixtureName}) => ({
         slot, fixtureName, directory: join(input.tmp,id,slot),
       }));
       await records.withRecordProject(c, dirs, owned => journeys[id](c,owned));

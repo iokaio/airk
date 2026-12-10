@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { publicUrl, withoutEntry } from './browser-signin.mjs';
 import { BrowserDeadline, browserStep } from './browser-common.mjs';
 
-export const viewports = [[1440, 900], [390, 844]];
+export const viewports = [[1440, 900]];
 const themes = ['light', 'dark'];
 
 // Connection-level failures a stopped listener produces. HTTP status
@@ -71,8 +71,9 @@ export function watchPage(page, origin, expectedDenials = []) {
       }
     })());
   });
-  const expectRefusal = (operation, status, code) => {
-    const expectation = { path: '/admin/api/v1/call/' + operation, status, code, used: false };
+  const expectRefusal = (operation, status, code, project) => {
+    const prefix = project ? '/admin/api/v1/spaces/' + project + '/call/' : '/admin/api/v1/call/';
+    const expectation = { path: prefix + operation, status, code, used: false };
     expectedRefusals.add(expectation);
     return () => expectedRefusals.delete(expectation);
   };

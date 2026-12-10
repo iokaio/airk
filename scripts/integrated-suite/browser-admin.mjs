@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { body, browserStep, catalogRows, exact, i3, MissingInput, poll, visit, withScoring } from './browser-common.mjs';
 import { searchWorkbench, citeWorkbench, fixtureNotePrefix } from './browser-workbench.mjs';
+import exitEvidence from './previous-exit.cjs';
 import { adminOverview, entryLifetimeMs, navigateEntry } from './browser-signin.mjs';
 
 const admin = name => '/admin/spaces/service/manage/' + name;
@@ -263,9 +264,54 @@ export async function withOwnedFixture(c, exercise) {
   await verifyCatalog(c,await catalog(c),'catalog-retired');
 }
 
-export function restartedServiceStatus(page) {
+export function restartedServiceStatus(page, action = 'stop') {
+  const label = action === 'restart' ? 'Stop for restart' : 'Stop';
   return page.getByRole('region', {name: 'Service lifecycle', exact: true}).getByRole('status')
-    .filter({hasText: /^Stop (?:accepted\.|outcome unknown\. Check service status\.) (?:Service restarted\. Sign in again\.|Service reachable\. Sign-in required\.)$/});
+    .filter({hasText: new RegExp('^' + label + ' (?:accepted\\.|outcome unknown\\. Check service status\\.) ' +
+      '(?:Service restarted\\. Sign in again\\.|Service reachable\\. Sign-in required\\.)$')});
+}
+
+async function checkBrowserLifecycle(c, action) {
+  const label = action === 'restart' ? 'Stop for restart' : 'Stop';
+  const step = (name, run, timeout) => browserStep('5.8 ' + action + ' ' + name, run, timeout);
+  const cli = (name, args) => step(name, () => c.cli(args, {name:action + '-' + name}), 50_000);
+  await step('open Service', () => open(c, 'service'));
+  const old = (await cli('original-health', ['service','health'])).observation.instance;
+  assert.ok(old, '5.8 original service instance is absent');
+  const endOutage = c.expectOutage(['/admin/api/v1/call/service.' + action, '/admin/api/v1/call/service.health']);
+  const endOldSession = c.expectRefusal('service.health', 401, 'admin_session_invalid');
+  let requested = false;
+  try {
+    try {
+      await step('review action', () => c.page.getByText('Restart or stop AIRK', {exact:true}).click());
+      const submit = button(c.page,label);
+      assert.equal(await submit.isDisabled(), true, 'Lifecycle command was available before confirmation');
+      const phrase = action + ' service';
+      await step('confirm action', () => c.page.getByLabel(new RegExp('type.*' + phrase, 'i')).fill(phrase));
+      assert.equal(await submit.isEnabled(), true, 'Lifecycle command did not accept the required confirmation');
+      requested = true;
+      await step('submit reviewed action', () => submit.click());
+      await step('observe outage on original page', () => show(c.page, /service unavailable at this address/i));
+      await step('capture outage', () => c.capture(action + '-stopped', {layouts:false}), 20_000);
+    } finally {
+      if (requested) await c.restore(() => cli('start', ['service','start']));
+    }
+    const next = (await cli('replacement-health', ['service','health'])).observation;
+    assert.ok(next.instance && next.instance !== old, 'Start did not produce a new service instance');
+    await step('wait for automatic status refresh', () => restartedServiceStatus(c.page,action).waitFor({state:'visible'}));
+    await step('capture refreshed status', () => c.capture(action + '-sign-in-required'), 50_000);
+    const ticket = await step('mint fresh sign-in', () => c.mint('admin'), 20_000);
+    await step('redeem fresh sign-in', () => navigateEntry(c.page,ticket.entry,c.origin));
+    await step('reopen Service', () => open(c,'service'));
+    const health = successful(await step('read authenticated health',
+      () => i3(c.page,'service.health','health'), 25_000)).observation;
+    assert.equal(health.instance,next.instance,'Admin did not reconnect to the observed replacement');
+    await c.record(action + '-recovered-health',health);
+    await step('capture recovered Service', () => c.capture(action + '-recovered'), 50_000);
+  } finally {
+    endOldSession();
+    endOutage();
+  }
 }
 
 export const adminCases = {
@@ -433,49 +479,8 @@ export const adminCases = {
     }
   },
   '5.8': async c => {
-    const step = (name, action, timeout) => browserStep('5.8 ' + name, action, timeout);
-    const cliStep = (name, args, receipt) => step(name, () => c.cli(args, {name:receipt}), 50_000);
-    await step('open the Admin Service page', () => open(c, 'service'));
-    const old = (await cliStep('read original health', ['service', 'health'], 'before')).observation.instance;
-    assert.ok(old, 'The original service health omitted its instance');
-    let running, stopRequested = false;
-    // The replacement can reject the original cookie on its first health poll.
-    const outageEnded = c.expectOutage(['/admin/api/v1/call/service.stop', '/admin/api/v1/call/service.health']);
-    const endOldSessionRefusal = c.expectRefusal('service.health', 401, 'admin_session_invalid');
-    try {
-      try {
-        const actions = c.page.getByText('Restart or stop AIRK', {exact:true});
-        if (await step('find the Stop controls', () => actions.isVisible())) {
-          await step('open the Stop controls', () => actions.click());
-          await step('fill the Stop confirmation', () => c.page.getByLabel(/type.*stop service/i).fill('stop service'));
-          stopRequested = true;
-          await step('submit Stop', () => button(c.page, 'Stop').click());
-        } else {
-          stopRequested = true;
-          await cliStep('submit Stop through the CLI', ['service', 'stop'], 'stop');
-        }
-        await step('observe the stopped service', () => show(c.page, /service (?:is |has )?stopped|session ended|service unavailable/i));
-        await step('capture the stopped service', () => c.capture('stopped', {layouts:false}), 20_000);
-      } finally {
-        if (stopRequested) await c.restore(() => cliStep('start the replacement service', ['service', 'start'], 'start'));
-      }
-      running = (await cliStep('read replacement health', ['service', 'health'], 'after')).observation;
-      outageEnded();
-      assert.ok(running.instance, 'The replacement service health omitted its instance');
-      assert.notEqual(running.instance, old);
-      await step('observe that sign-in is required', () => restartedServiceStatus(c.page).waitFor({state:'visible'}));
-    } finally {
-      endOldSessionRefusal();
-    }
-    await step('capture the sign-in requirement', () => c.capture('restart-requires-sign-in'), 50_000);
-    const ticket = await step('mint a fresh Admin entry', () => c.mint('admin'), 20_000);
-    await step('redeem the fresh Admin entry', () => navigateEntry(c.page,ticket.entry,c.origin));
-    await step('open Service after sign-in', () => open(c, 'service'));
-    const health = successful(await step('read authenticated replacement health',
-      () => i3(c.page,'service.health','health'), 25_000)).observation;
-    assert.equal(health.instance, running.instance, 'Admin did not reconnect to the replacement service');
-    await step('record authenticated replacement health', () => c.record('recovered-health',health));
-    await step('capture the recovered Service page', () => c.capture('recovered'), 50_000);
+    await checkBrowserLifecycle(c, 'stop');
+    await checkBrowserLifecycle(c, 'restart');
   },
   '5.9': async c => {
     const assertLocked = async (page, name) => {
@@ -522,5 +527,66 @@ export const adminCases = {
     await c.capture('signed-in-admin');
     await c.compare('parity', state, await c.record('health',health), await c.record('cli',cli),
       await c.record('i3', {index_id:index.id, project_id:project.id, tool, mcp_tool:'find_code', arguments:args, i3:i3Reply}));
+  },
+  '5.11': async c => {
+    const {page} = c;
+    await open(c, 'activity');
+    const recent = page.locator('section').filter({has:page.getByRole('heading',{name:'Recent activity',exact:true})});
+    const job = recent.locator('button.link[title]').first();
+    await job.waitFor();
+    const id = await job.getAttribute('title');
+    assert.match(id,/^[a-f0-9]{64}$/);
+    const [detail] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/jobs.get')), job.click()]);
+    const body = successful({status:detail.status(),body:await detail.json()});
+    assert.equal(body.job.id,id,'job_identity_mismatch');
+    await button(page,'View job logs').click();
+    await page.getByRole('heading',{name:/logs/i}).first().waitFor();
+    await c.capture('job-logs');
+    await open(c,'agent-settings');
+    const settings = await c.cli(['settings','show'],{name:'policy-control'});
+    const policy = page.locator('section').filter({has:page.getByRole('heading',{name:'Policy settings',exact:true})});
+    await button(policy,'Refresh policy').click();
+    assert.ok(settings.revision && settings.digest && settings.entries.length,'policy_control_empty');
+    await policy.getByText(settings.revision,{exact:true}).waitFor();
+    await policy.getByText(settings.digest,{exact:true}).waitFor();
+    for (const entry of settings.entries) await policy.getByText(entry.key,{exact:true}).waitFor();
+    await c.capture('policy');
+  },
+  '5.12': async c => {
+    const project = await munariumProject(c);
+    let signature;
+    for (const view of ['overview','agents','logs','help']) {
+      await visit(c.page,c.origin,'/admin/spaces/' + project.id + '/manage/' + view);
+      const rail = c.page.getByRole('navigation',{name:'Project navigation'});
+      await rail.getByRole('link',{name:'Indexes',exact:true}).waitFor();
+      await c.page.locator('.wk-breadcrumb strong').getByText(project.name,{exact:true}).first().waitFor();
+      const current = await rail.evaluate(el => ({
+        links:[...el.querySelectorAll('a')].map(a => a.innerText.trim()),
+        font:getComputedStyle(el).fontFamily, color:getComputedStyle(el).color,
+        width:el.getBoundingClientRect().width,
+      }));
+      if (signature) assert.deepEqual(current,signature,'project_shell_changed');
+      signature = current;
+      await c.capture('project-' + view);
+      await rail.getByRole('link',{name:'Indexes',exact:true}).click();
+      await c.page.getByRole('region',{name:'Index setup'}).getByRole('button',{name:'Return to project'}).waitFor();
+      await c.record('shell-' + view,current);
+    }
+  },
+  '5.13': async c => {
+    const control = await exitEvidence.exitControl(c);
+    for (const surface of ['service','logs']) {
+      await open(c,surface);
+      if (surface === 'service') {
+        await show(c.page,/Concurrent evidence requests/i);
+      } else {
+        await Promise.all([c.page.waitForResponse(r=>r.url().endsWith('/logs.recent')),button(c.page,'Load recent logs').click()]);
+        await c.page.getByRole('table').first().waitFor();
+      }
+      if (control.forced) await c.page.getByRole('status').filter({hasText:control.prior.instance}).first().waitFor();
+      const notices = await c.page.getByRole('status').allInnerTexts();
+      exitEvidence.verifyExitRows(notices,control,surface);
+      await c.capture(surface + '-previous-exit');
+    }
   },
 };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {createOwnedProfile,finishOwnedProfile}=require('../editor-owned-profile.cjs');
-const shortTemporaryRoot=process.platform==='win32'?path.resolve(__dirname,'../../artifacts'):'/tmp';
+const shortTemporaryRoot=process.platform==='win32'?(process.env.AIRK_TEST_SHORT_PROFILE_ROOT ?? path.resolve(__dirname,'../../artifacts')):'/tmp';
 test('Darwin profiles use a short canonical owned root and preserve logs before exact confirmed cleanup',async()=>{
     const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'airk-profile-test-'))),run=path.join(root,'long-artifact-campaign-'.repeat(5));await fs.mkdir(run);
     let proof;

@@ -12,7 +12,7 @@ const currentSchema = 'airk-install-record/2';
 
 test('section 13 includes browsing and portable transfer in the installed editor', () => {
     assert.deepEqual(Object.keys(cases).filter(id => id.startsWith('13.')).sort(),
-        Array.from({ length: 12 }, (_, i) => '13.' + (i + 1)).sort());
+        Array.from({ length: 17 }, (_, i) => '13.' + (i + 1)).sort());
 });
 
 test('a live version mismatch requires an explicit diagnostic override', () => {

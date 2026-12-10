@@ -9,6 +9,21 @@ import { browserPath } from '../../packages/ui/test/browserHarness.mjs';
 import { cdpCall } from '../../packages/ui/test/browserCdp.mjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
 
+import { command } from './browser-common.mjs';
+
+export async function edgeListener(port, pid, cwd) {
+  const result = await command(join(process.env.SystemRoot,'System32','netstat.exe'),
+    ['-ano','-p','tcp'], cwd, 10000);
+  assert.equal(result.code, 0, 'Could not verify the CDP listener');
+  const rows = result.stdout.split(/\r?\n/).flatMap(line => {
+    const entries = line.trim().split(/\s+/);
+    return entries[0] === 'TCP' && entries[1]?.endsWith(':'+port) && /:0$/.test(entries[2] ?? '') ? [entries] : [];
+  });
+  assert.equal(rows.length, 1, 'Expected exactly one CDP listener');
+  assert.equal(rows[0][1], '127.0.0.1:'+port, 'CDP listener escaped IPv4 loopback');
+  assert.equal(Number(rows[0].at(-1)), pid, 'CDP listener is outside the private Edge job');
+}
+
 async function endpoint(profile, job) {
   const watcher = watch(profile);
   const portFile = join(profile, 'DevToolsActivePort');
@@ -18,7 +33,9 @@ async function endpoint(profile, job) {
       const change = once(watcher, 'change', { signal: deadline });
       void change.catch(() => {});
       const text = await readFile(portFile, 'utf8').catch(error => {
-        if (error.code !== 'ENOENT') throw error;
+        // Chromium creates this file exclusively before publishing its port. Close-write
+        // produces a directory event under the original endpoint deadline.
+        if (!['ENOENT','EBUSY'].includes(error.code)) throw error;
       });
       const match = /^(\d{1,5})\r?\n(\/devtools\/browser\/[a-f0-9-]+)\s*$/i.exec(text ?? '');
       if (match && Number(match[1]) > 0 && Number(match[1]) <= 65535) return match.slice(1);

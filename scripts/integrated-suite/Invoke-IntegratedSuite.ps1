@@ -5,14 +5,15 @@ param(
     [ValidateSet(1, 2, 3, 4, 8, 9, 10)][int[]]$Section = @(1, 2, 3, 4, 8),
     [ValidateSet('1','1.1','1.2','1.3','1.4','1.4-path','1.4-version-flag','1.4-version','1.5','1.6','1.7',
         '2','2.1','2.2','2.3','2.3-signed-in','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.6','4.7','4.8',
-        '8','8.1','8.2','8.3','8.4','9','10')]
+        '8','8.1','8.2','8.3','8.4','8.5','8.6','9','10')]
     [string[]]$Skip = @(),
     [string]$InstallerPath,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$UpgradeVersion,
     [string]$UpgradeFixtureRoot,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$UpgradePayloadInventorySha256,
     [switch]$UpgradeInstalled,
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.8.217',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.9.0',
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$PredecessorVersion = '1.8.213',
     [string]$RepoRoot = 'D:\code\github\munarium',
     [string]$ReceiptDir,
@@ -45,7 +46,7 @@ $sessionName = "airk-integrated-$runId"
 $scratch = Join-Path $temp $sessionName
 $empty = Join-Path $scratch 'unindexed'
 $smoke = Join-Path $scratch 'airk-smoke'
-$smokeName = 'airk-smoke'
+$smokeName = "airk-smoke-$runId"
 $smokeSetName = "integrated-suite-$runId"
 $watchScratch = Join-Path $scratch 'watch-scratch'
 $defaultInstallRoot = Join-Path $env:LOCALAPPDATA 'AIRK Service'
@@ -58,6 +59,7 @@ $defaultBin = Join-Path $installRoot 'program/bin'
 $expectedCli = Join-Path $defaultBin 'airk.exe'
 $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 $cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'munarium-queries.json') -Raw | ConvertFrom-Json -AsHashtable
+$probeScript = Join-Path $PSScriptRoot 'installed-probe.ps1'
 $gte = Get-Content -LiteralPath (Join-Path $checkout 'scripts/workbench-scoring/gte-catalog.json') -Raw | ConvertFrom-Json -AsHashtable
 if (!$ReceiptDir) { $ReceiptDir = 'temp/integrated-suite/' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ') }
 $receipt = [IO.Path]::GetFullPath($ReceiptDir, $checkout)
@@ -532,6 +534,34 @@ function Check-Installed {
         Require ($owner.Sid -eq $sid -and $serviceProcesses.Count -eq 1 -and $tasks.Count -eq 1) 'Service image ownership or AIRK login/process count differs.'
         @{ processes = $serviceProcesses | Select-Object Name, ProcessId, ParentProcessId, ExecutablePath; owner_sid = $owner.Sid; tasks = $tasks | Select-Object TaskName,TaskPath,State }
     } | Out-Null
+    Check-InstalledCpu $program $health.data.observation
+}
+
+function Check-InstalledCpu($Program, $Health) {
+    $image = if ($WhatIf) { '<installed airksvc.exe>' } else { Join-Path $Program 'service/airksvc.exe' }
+    if (!$WhatIf) {
+        Require ($Health.user -eq $sid -and $Health.process_id -gt 0 -and
+            $Health.executable_sha256 -match '^[a-f0-9]{64}$' -and
+            (Get-FileHash -LiteralPath $image).Hash -ieq $Health.executable_sha256) 'service_image_mismatch: health must identify the installed service before probing it.'
+    }
+    Need-Pass (Run-Native '1.8-modules' (Get-Process -Id $PID).Path @('-NoProfile','-File',$probeScript,'-Probe','modules',
+        '-Location',$image,'-ExpectedSid',$sid,'-ServiceProcessId',[string]$Health.process_id,'-ImageSha256',[string]$Health.executable_sha256) $empty)
+    Need-Pass (Run-Native '1.9-gte' $image @('--verify-workbench-scoring-runtime','--timing') $empty {
+        param($s)
+        Assert-Exit $s
+        $d = Read-Json $s.stdout
+        $expected = Get-Content -LiteralPath (Join-Path $checkout 'scripts/workbench-scoring/gte-panel-int8.json') -Raw | ConvertFrom-Json
+        Require ($d.backend -ceq 'cpu' -and $null -ne $d.logit -and [double]::IsFinite($d.logit) -and
+            [Math]::Abs($d.logit - $expected.scores_in_panel_order[0]) -le 0.0001) 'gte_logit_mismatch: installed output differs from the frozen INT8 panel.'
+        Require ($d.panel.pairs -eq 30 -and $d.panel.groups -eq 10 -and $d.panel.groups_matching_fp32_order -eq 10) 'gte_rank_mismatch: expected all ten three-passage groups in frozen reference order.'
+    } 65)
+    Need-Pass (Run-Native '1.10-minilm' $image @('--verify-model-smoke') $empty {
+        param($s)
+        Assert-Exit $s
+        $d = Read-Json $s.stdout
+        Require ($d.source -ceq 'embedded' -and $d.dimensions -eq 384 -and $d.repeat_equal -is [bool] -and $d.repeat_equal) 'minilm_vector_mismatch: expected 384 repeatable dimensions.'
+        Require ($d.providers -is [array] -and $d.providers.Length -eq 1 -and $d.providers[0] -ceq 'CPUExecutionProvider') 'provider_roster_mismatch: expected only CPUExecutionProvider.'
+    })
 }
 
 function No-Project {
@@ -719,13 +749,9 @@ function Index-Munarium {
     Need-Pass $catalog
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $existing = $null -ne $catalog.data
-    if ($existing) {
-        $indexId = $catalog.data.id
-        Skip-Step '3.1-create' "Resuming the existing munarium index $indexId for this source root."
-    } else {
-        $setup = Set-Up-Index '3.1' 'munarium' $repo -Review
-        $indexId = $setup.data.receipt.index_id
-    }
+    if (!$WhatIf) { Require $existing 'reference_index_missing: section 3 requires the retained munarium index for the specified source.' }
+    $indexId = $catalog.data.id
+    Skip-Step '3.1-create' 'Section 3 reads the retained reference index. Case 5.3 creates and retires the disposable setup fixture.'
     Run-Native '3.2' $cli @('library','setup','--name','munarium','--root',$repo,'--apply','--output','json') $empty {
         param($s) Refusal $s '^index_setup_(already_registered|storage_occupied)$'
     } | Out-Null
@@ -928,9 +954,9 @@ function Assert-SmokeSetApply($Document, [string]$Name, [string[]]$Indexes) {
             Sort-Object -Unique).Count -eq 2) 'Expected the named set and its two applied memberships.'
 }
 
-function Remove-SmokeSet([string]$Name, [string[]]$Indexes) {
+function Remove-SmokeSet([string]$Name, [string[]]$Indexes, [string]$Prefix = '4.7-set-cleanup') {
     $arguments = @('library','list','--kind','projects','--all','--output','json')
-    $found = Run-Native '4.7-set-cleanup-find' $cli $arguments $empty {
+    $found = Run-Native "$Prefix-find" $cli $arguments $empty {
         param($s)
         $pages = @(Read-CatalogPages $s)
         $matches = @($pages.page.items | Where-Object { $_.kind -eq 'project' -and $_.value.name -ceq $Name })
@@ -939,13 +965,13 @@ function Remove-SmokeSet([string]$Name, [string[]]$Indexes) {
     }
     Need-Pass $found
     if (!$WhatIf -and !$found.data.project) {
-        Skip-Step '4.7-set-cleanup-delete' 'The run-owned set is absent.'
+        Skip-Step "$Prefix-delete" 'The run-owned set is absent.'
         return
     }
     $project = $found.data.project
     $id = if ($WhatIf) { '<run-owned set ID>' } else { $project.id }
     $revision = if ($WhatIf) { '<catalog revision>' } else { [string]$found.data.revision }
-    Need-Pass (Run-Native '4.7-set-cleanup-members' $cli @('library','list','--kind','memberships',
+    Need-Pass (Run-Native "$Prefix-members" $cli @('library','list','--kind','memberships',
         '--set',$id,'--revision',$revision,'--all','--output','json') $empty {
         param($s)
         $pages = @(Read-CatalogPages $s)
@@ -954,9 +980,9 @@ function Remove-SmokeSet([string]$Name, [string[]]$Indexes) {
     })
     $operation = @{ operation = 'delete_project'; id = $id; expected_definition_revision = $project.definition_revision
         expected_scope_revision = $project.scope_revision; expected_defaults_revision = $project.defaults_revision }
-    Run-Native '4.7-set-cleanup-delete' $cli @('library','change','--operation',
+    Run-Native "$Prefix-delete" $cli @('library','change','--operation',
         (ConvertTo-Json -InputObject $operation -Compress),'--yes','--confirm',$Name,'--output','json') $empty | Out-Null
-    Need-Pass (Run-Native '4.7-set-cleanup-verify' $cli $arguments $empty {
+    Need-Pass (Run-Native "$Prefix-verify" $cli $arguments $empty {
         param($s)
         $pages = @(Read-CatalogPages $s)
         Require (@($pages.page.items | Where-Object { $_.kind -eq 'project' -and
@@ -971,48 +997,22 @@ function Review-IndexSet {
     Need-Pass $catalog
     $munarium = Find-CatalogIndex $catalog.data 'munarium' $repo
     if (!$WhatIf) { Require (!!$munarium.id) 'The combined search requires the existing munarium index.' }
-    $original = Find-CatalogIndex $catalog.data 'airk-smoke'
-    $resumeRoot = $null
-    if ($original) {
-        Run-Native '4.7-name-conflict' $cli @('library','setup','--name','airk-smoke','--root',$empty,'--output','json') $empty {
-            param($s) Refusal $s '^index_setup_storage_occupied$'
-        } | Out-Null
-        $savedRoot = ([string]$original.backing.root) -replace '^\\\\\?\\', ''
-        if (Test-Path -LiteralPath $savedRoot -PathType Container) {
-            $resume = Observe '4.7-resume' 'Verify the existing airk-smoke source is an owned directory under %TEMP%' {
-                Assert-AirkOutputPathObservation -Path $savedRoot -Root $temp -Identity $identity | Out-Null
-                @{ root = $savedRoot; name = $original.name; index_id = $original.id }
-            }
-            Need-Pass $resume
-            $resumeRoot = $resume.data.root
-        } else {
-            $script:smokeName = "airk-smoke-$runId"
-        }
-    } elseif ($WhatIf) {
-        Skip-Step '4.7-name-conflict' 'When airk-smoke exists, require a typed refusal for a draft using a different root.'
-        Skip-Step '4.7-resume' 'Reuse the registered fixture if its owned root still exists. Otherwise create airk-smoke with a run-specific suffix.'
-    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    if ($resumeRoot) {
-        $script:smoke = $resumeRoot
-        $smokeId = $original.id
-        Skip-Step '4.7-fixture' 'The registered fixture root still exists.'
-    } else {
-        Need-Pass (Observe '4.7-fixture' 'Create a uniquely owned smoke folder and one invented Markdown file under %TEMP%' {
-            Make-Directory $smoke $temp
-            Save-Text (Join-Path $smoke 'smoke.md') "# pin_matrix_root integration fixture$([Environment]::NewLine)Synthetic test evidence for pin_matrix_root." $temp
-            @{ root = $smoke; name = $smokeName }
-        })
+    Need-Pass (Observe '4.7-fixture' 'Create an isolated synthetic source directory' {
+        Make-Directory $smoke $temp
+        Save-Text (Join-Path $smoke 'smoke.md') "# pin_matrix_root integration fixture$([Environment]::NewLine)Synthetic test evidence for pin_matrix_root." $temp
+        @{ root = $smoke; name = $smokeName }
+    })
+    try {
         $setup = Set-Up-Index '4.7-setup' $smokeName $smoke
         $smokeId = $setup.data.receipt.index_id
-    }
     if ($WhatIf) {
         $ids = @('<munarium index ID>', '<selected smoke index ID>')
     } else {
         Require ($smokeId -match '^idx_[a-f0-9]{32}$' -and $munarium.id -ne $smokeId) 'The combined search requires two distinct catalog indexes.'
         $ids = @($munarium.id, $smokeId)
     }
-    Wait-Index '4.7-smoke' $smoke $clock $smokeId -Existing:([bool]$resumeRoot)
+    Wait-Index '4.7-smoke' $smoke $clock $smokeId
     $setArgs = @('library','set-create','--name',$smokeSetName,'--index',$ids[0],'--index',$ids[1])
     Need-Pass (Air '4.7-set-review' $setArgs)
     try {
@@ -1030,6 +1030,23 @@ function Review-IndexSet {
         } | Out-Null
     } finally {
         Remove-SmokeSet $smokeSetName $ids
+    }
+    } finally {
+        $owned = Run-Native '4.7-owned-index' $cli @('library','list','--all','--output','json') $empty {
+            param($response) Find-CatalogIndex (Read-IndexCatalog $response) $smokeName $smoke
+        }
+        Need-Pass $owned
+        if ($WhatIf -or $owned.data.id) {
+            $retireId = if ($WhatIf) { '<run-owned index>' } else { $owned.data.id }
+            Remove-SmokeSet $smokeName @($retireId) '4.7-auto-set-cleanup'
+            Need-Pass (Air '4.7-retire' @('library','retire','--index',$retireId,'--yes','--confirm',$smokeName))
+            Need-Pass (Run-Native '4.7-tombstone' $cli @('library','list','--all','--output','json') $empty {
+                param($response)
+                $pages = @(Read-CatalogPages $response)
+                $matches = @($pages.page.items.value | Where-Object { $_.id -eq $retireId })
+                Require ($matches.Count -eq 1 -and $matches[0].tombstone) 'fixture_tombstone_missing'
+            })
+        }
     }
 }
 
@@ -1211,6 +1228,12 @@ function Compare-ScoringOrders {
         Need-Pass (Air '4.6-enable' @('scoring','on') $empty { param($d) Check-ScoringSettings $d $true })
         $changed = $true
         Search-Cases '4.6-on' 'on'
+        $health = Air '4.6-inference-instance' @('service','health') $empty { param($d) Check-Health $d }
+        Need-Pass $health
+        $image = if ($WhatIf) { '<verified service>' } else { Join-Path (Split-Path (Split-Path $cli)) 'service/airksvc.exe' }
+        Need-Pass (Run-Native '4.6-loaded-modules' (Get-Process -Id $PID).Path @('-NoProfile','-File',$probeScript,'-Probe','modules',
+            '-Location',$image,'-ExpectedSid',$sid,'-ServiceProcessId',[string]$health.data.observation.process_id,
+            '-ImageSha256',[string]$health.data.observation.executable_sha256) $empty)
         Air '4.6-loaded-status' @('scoring','status') $empty { param($d) Check-Scoring $d } | Out-Null
         Need-Pass (Air '4.6-disable' @('scoring','off') $empty { param($d) Check-ScoringSettings $d $false })
         Search-Cases '4.6-off' 'off'
@@ -1229,12 +1252,57 @@ function Service-Lifecycle {
         } else { Check-SearchDuringRestart }
     }
     Invoke-SuiteGroup '8.3' { Check-LoginStartup }
+    Invoke-SuiteGroup '8.5' { Check-ExitRecord $false }
+    Invoke-SuiteGroup '8.6' { Check-ExitRecord $true }
     Air '8.4-logs' @('service','logs','--limit','32') $empty {
         param($d)
         $raw = ConvertTo-Json $d -Depth 100 -Compress
         Require ($raw.Length -lt 1MB -and $raw -notmatch '(?i)Bearer\s+[a-f0-9]{32,}|AKIA[A-Z0-9]{16}|-----BEGIN .*PRIVATE KEY-----|def pin_matrix_root\(') 'Log output was unbounded or contained a secret/source canary.'
         Require ($raw -match 'start|stop|restart|lifecycle') 'No lifecycle evidence was found in recent logs.'
     } | Out-Null
+}
+
+function Check-ExitRecord([bool]$Forced) {
+    $id = if ($Forced) { '8.6' } else { '8.5' }
+    $old = Air "$id-before" @('service','health') $empty { param($d) Check-Health $d }
+    Need-Pass $old
+    $prior = $old.data.observation
+    if ($Forced) {
+        $inventory = Air "$id-inventory" @('service','inventory') $empty { param($d) Check-Inventory $d }
+        Need-Pass $inventory
+        $program = ($inventory.data.inventory.locations | Where-Object kind -eq 'program').path
+        $image = if ($WhatIf) { '<verified service>' } else { Join-Path $program 'service/airksvc.exe' }
+        $stop = Run-Native "$id-forced-exit" (Get-Process -Id $PID).Path @('-NoProfile','-File',$probeScript,
+            '-Probe','forced-exit','-Location',$image,'-ExpectedSid',$sid,'-ServiceProcessId',[string]$prior.process_id,
+            '-ImageSha256',[string]$prior.executable_sha256,'-Instance',[string]$prior.instance) $empty
+    } else { $stop = Air "$id-clean-exit" @('service','stop') }
+    try { Need-Pass $stop }
+    finally {
+        $stopped = Air "$id-state" @('service','status')
+        if ($WhatIf -or $stopped.data.service.state -eq 'not_running') {
+            Need-Pass (Air "$id-start" @('service','start'))
+        }
+    }
+    $next = Air "$id-replacement" @('service','health') $empty {
+        param($d)
+        Check-Health $d
+        Require ($d.observation.instance -ne $prior.instance) 'service_instance_unchanged'
+        if ($Forced) {
+            Require ($d.observation.previous_exit.instance -ceq $prior.instance -and $d.observation.previous_exit.process_id -eq $prior.process_id) 'previous_exit_identity_mismatch'
+        } else { Require ($null -eq $d.observation.previous_exit) 'clean_stop_reported_as_unclean' }
+    }
+    Need-Pass $next
+    Need-Pass (Air "$id-cli-status" @('service','status') $empty {
+        param($d)
+        Require ($d.service.health.instance -ceq $next.data.observation.instance -and
+            $d.service.health.previous_exit.instance -ceq $next.data.observation.previous_exit.instance) 'status_previous_exit_mismatch'
+    })
+    Need-Pass (Air "$id-log" @('service','logs','--limit','32') $empty {
+        param($d)
+        $matches = @($d.records | Where-Object { $_.kind -eq 'previous_instance_ended_without_record' -and $_.previous_exit.instance -ceq $prior.instance })
+        if ($Forced) { Require ($matches.Count -eq 1 -and $matches[0].previous_exit.process_id -eq $prior.process_id) 'forced_stop_log_missing' }
+        else { Require (!$matches.Count) 'clean_stop_has_exit_entry' }
+    })
 }
 
 function Check-ServiceStopStart {
@@ -1357,6 +1425,10 @@ function In-Place-Upgrade {
         }
     }
     Need-Pass $beforeLocations
+    $registryRoot = Join-Path $installRoot 'state/service'
+    $pwsh = (Get-Process -Id $PID).Path
+    $registryArgs = @('-NoProfile','-File',$probeScript,'-ExpectedSid',$sid,'-Location',$registryRoot,'-Probe')
+    Need-Pass (Run-Native '10.4-before' $pwsh ($registryArgs + 'rollback') $empty)
     $libraryArguments = @('library','list','--all','--output','json')
     function Capture-UpgradeCatalog([string]$Id, [switch]$UpgradeBaseline) {
         Need-Pass (Run-Native $Id $cli $libraryArguments $empty {
@@ -1396,6 +1468,10 @@ function In-Place-Upgrade {
             Require ($saved.path -ieq $location.path) "Upgrade changed the $($location.kind) location."
         }
     })
+    Need-Pass (Run-Native '10.4-converted' $pwsh ($registryArgs + 'wal') $empty)
+    Need-Pass (Run-Native '10.5-census' $pwsh @('-NoProfile','-File',$probeScript,'-ExpectedSid',$sid,'-Probe','program',
+        '-Location',(Join-Path $installRoot 'program'),'-InstallId',[string]$before.data.installation.install_id,
+        '-Version',$UpgradeVersion,'-InventorySha256',$UpgradePayloadInventorySha256) $empty {param($s) Assert-Exit $s} 300)
     Capture-UpgradeCatalog '10-after-library'
     # A just-started service answers status with the typed service_starting
     # status (decision of 6 December 2026). Wait for it to end before one
@@ -1434,6 +1510,9 @@ function In-Place-Upgrade {
         (Join-Path $receipt '10-before-library.pages.json'),(Join-Path $receipt '10-after-library.pages.json'),$version,$UpgradeVersion) $empty)
     Need-Pass (Run-Native '10-same-search' 'python' @('-B',$compare,'same',
         (Join-Path $receipt '10-before-search.stdout.txt'),(Join-Path $receipt '10-after-search.stdout.txt')) $empty)
+    Need-Pass (Air '10.4-restart' @('service','restart'))
+    Need-Pass (Air '10.4-healthy' @('service','health') $empty { param($d) Check-Health $d $UpgradeVersion })
+    Need-Pass (Run-Native '10.4-reopened' $pwsh ($registryArgs + 'wal') $empty)
 }
 
 
@@ -1469,6 +1548,7 @@ Require (!$ReadOnly -or ($Section.Count -eq 1 -and $Section[0] -eq 4)) '-ReadOnl
 if (10 -in $Section) {
     Require ($Section.Count -eq 1 -and !$Interactive -and !$AcknowledgeInstallReset) 'Run section 10 by itself in silent keep-data mode.'
     if (!$WhatIf) {
+        Require ($UpgradePayloadInventorySha256 -match '^[a-fA-F0-9]{64}$') 'upgrade_inventory_missing: supply the new Inno payload-inventory.json SHA-256 from the build receipt.'
         Require (($UpgradeFixtureRoot -or $UpgradeInstalled) -and !($UpgradeFixtureRoot -and $UpgradeInstalled) -and $UpgradeVersion -and [version]$UpgradeVersion -gt [version]$version -and
             $InstallerPath -and $InstallerSha256) "Provide either a disposable -UpgradeFixtureRoot or -UpgradeInstalled, -UpgradeVersion newer than $version, and the reviewed installer and digest."
         if ($UpgradeInstalled) {
@@ -1559,4 +1639,5 @@ try {
         Write-Summary
     }
 }
+if (!$WhatIf -and !($results | Where-Object { $_.verdict -eq 'PASS' -and $_.id -notin 'cli-resolution','installed-version' })) { throw 'empty_case_selection: no selected case passed its assertions.' }
 if ($results | Where-Object verdict -eq 'FAIL') { exit 1 }

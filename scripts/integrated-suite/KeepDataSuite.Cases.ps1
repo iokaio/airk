@@ -295,7 +295,13 @@ function Invoke-Case($Row) {
 
     switch ($Row.removal) {
         'fresh' {
-            # The empty catalog and successful explicit indexing already prove 15.5.
+            $archiveDir = Join-Path $layout.state 'workbench-records'
+            $null = Assert-AirkOutputPathObservation $archiveDir $root $identity
+            if (!(Test-Path -LiteralPath $archiveDir)) { New-OwnedDirectory $archiveDir $root | Out-Null }
+            $null = Assert-AirkOutputPathObservation (Join-Path $archiveDir 'imports.sqlite3') $root $identity
+            $older = Invoke-Logged "$id-old-private-archives" $python @('-B',(Join-Path $PSScriptRoot 'private-archive.py'),
+                '--empty-slot',$root,'--cli',$cli,'--state',$layout.state) $cwd -Seconds 75
+            Require ($older.exitCode -eq 0) 'unsupported_archive_version_missing: inspect the older private archive controls.'
         }
         'live' {
             $other = New-Layout (Join-Path $root 'blocked-roots') (Join-Path $root 'blocked-portable')
