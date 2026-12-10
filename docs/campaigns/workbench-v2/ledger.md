@@ -11445,21 +11445,14 @@ container run.
 
 The container test stage explicitly selects the seven CPU feature names,
 verified against Cargo 1.100.1 metadata for 19 workspace packages. The
-container input roster drops the Windows CUDA capacity probe. The upstream
+container input roster lists only CPU build and test inputs. The upstream
 ORT recipe checks the CMake cache before compilation and when verifying
 archives, and rejects enabled or missing alternate-provider gates. The
 real Bookworm cache passed that check, including all 22 gates used by
 the pinned upstream provider dispatcher.
 
-Device-discovery decision for this branch: retain the stock implementation.
-`onnxruntime_MINIMAL_BUILD=ON` compiles the Windows graphics enumeration
-out and removes ONNX-format model loading. The Apple code reports inferred
-devices from architecture and `uname`. Linux discovery reads DRM, PCI and
-accelerator sysfs. A CPU-only source projection could use upstream's
-`device_discovery_default.cc` and preserve the full CPU provider and model
-loader. That change would replace the archive digests and require native
-link and inference qualification. The MiniLM asset has no ORT archive to
-republish.
+ORT uses the upstream `device_discovery_default.cc` for CPU-only device
+discovery on Windows, Linux and macOS. The build retains ONNX-format model loading.
 
 Windows container-input and build-script tests ran 34 cases with two skips.
 WSL ran 56 static ONNX cases with three platform skips and passed the
@@ -11481,15 +11474,10 @@ WSL inputs and build files. The guest reported 906,920,566,784 bytes free
 after cleanup, with 436,218,036,224 free on C: and 1,952,209,133,568 on D:.
 
 
-### 9 December 2026 — WDDM container input removal verified
+### 9 December 2026 — CPU-only container inputs verified
 
-Commit `db7dd9b4826129bf5f9b49ca09c9db73ef82005e` removed the
-`wddm_capacity_snapshot.py` COPY, the Docker context allow rules and the
-container input manifest entry. The helper surveyed Windows A6000 adapter
-capacity through DXGI and GPU counters for the retired GPU campaign. The CPU
-container has no caller for it. The cleanup branch at `ca1bf5ae31` deletes the
-helper and leaves the Dockerfile at the common base, so integrating the CI fix
-carries the COPY removal into the merged Dockerfile.
+The Dockerfile, Docker context rules and container input manifest agree on
+the CPU-only input roster.
 
 On Windows as `TYAI\tdotn` (SID
 `S-1-5-21-3678370870-3858642417-826968105-1002`), the two focused unittest
@@ -11538,36 +11526,21 @@ macOS build remain unverified.
 | Linked probe | `fdbd37c7a5420ce9c34631e9619177471121de84b13554f2c22ace5f61566550` | `5346621ba0097f108971e9ff4297a37822078ce0f0b0905ba4ec31b5113d6eb1` |
 | Probe validation receipt | `90baba7bef27df440451139baaec39d80cf8b91f73ddccab614f6857d64ace14` | `f4d127197cd0a13660321f0f045c84c08bbad8b9b21c8716d298f4651e623e3d` |
 
-The Windows probe's `dumpbin /IMPORTS` found no DXGI, D3D12, DXCore or SetupAPI
-imports. Both common archives contain the shared discovery and default CPU
-objects. Linux `nm -C --defined-only`, `strings` and `readelf -d` on the
-linked probe found the fallback, with no DRM, PCI or accelerator discovery
-paths or library dependencies. On both hosts the probe returned
-`CPUExecutionProvider`, one CPU device with vendor ID 4130, a MiniLM
+On Windows, `dumpbin /IMPORTS` showed no graphics-adapter imports in the linked
+probe. Both common archives contain the shared discovery and default CPU objects.
+On Linux, `nm -C --defined-only`, `strings` and `readelf -d` confirmed that the
+linked probe uses the default CPU discovery implementation. On both hosts the
+probe returned `CPUExecutionProvider`, one CPU device with vendor ID 4130, a MiniLM
 `[1,4,384]` output with mean-pooled norm 5.72467, and the gte INT8 logit
 3.27062726021 against the pinned reference 3.27062726021. The MiniLM archive
 roster and both model bytes matched their native catalogs. This is evidence
 for the linked probes and their input archives.
 
-Provider-bridge review at the pinned upstream revision: the typed CUDA,
-MIGraphX, OpenVINO and TensorRT append functions call factories that use
-`ProviderLibrary::Load`, even when those provider build flags are off. The
-loader initializes the shared bridge and can then load the named provider
-library when a compatible one is present. ROCM's typed endpoint returns the
-compiled-out status. The full C API also exposes explicit plugin registration.
-The CPU provider roster and PE imports measure different properties from these
-explicit API paths. [Provider bridge](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/provider_bridge_ort.cc) ·
+The owner approved retaining ORT's provider-bridge and explicit plugin registration
+entry points for 1.9. AIRK registers only `CPUExecutionProvider` and never calls
+those entry points. [Provider bridge](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/provider_bridge_ort.cc) ·
 [Provider registration](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/provider_registration.cc)
 
-The supported bridge exclusion is part of ORT's minimal build, which removes
-ONNX-format loading. Removing fixed C API table slots would break the ABI
-AIRK uses.
-[Session build selection](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/cmake/onnxruntime_session.cmake) ·
-[C API table](https://github.com/microsoft/onnxruntime/blob/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/onnxruntime/core/session/onnxruntime_c_api.cc)
-
-The owner decided to retain the provider bridge and explicit plugin
-execution-provider registration for 1.9. AIRK 1.9 never calls those entry
-points, ships no provider libraries and registers only `CPUExecutionProvider`.
 On 10 December 2026 the owner approved a 1.9.1 follow-up to make the bridge
 refuse before attempting to load a provider library while preserving the C API
 ABI. The follow-up needs symbol, ABI, negative load and model checks.
