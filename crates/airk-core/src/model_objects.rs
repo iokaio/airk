@@ -14,8 +14,10 @@ pub enum ModelAssetName {
     ModelJson,
     #[serde(rename = "vocabulary.json")]
     VocabularyJson,
-    #[serde(rename = "model.onnx")]
-    ModelOnnx,
+    #[serde(rename = "model.fp16.safetensors")]
+    ModelFp16Safetensors,
+    #[serde(rename = "config.json")]
+    ConfigJson,
     #[serde(rename = "tokenizer.json")]
     TokenizerJson,
     #[serde(rename = "LICENSE")]
@@ -26,15 +28,16 @@ impl ModelAssetName {
         match self {
             Self::ModelJson => "model.json",
             Self::VocabularyJson => "vocabulary.json",
-            Self::ModelOnnx => "model.onnx",
+            Self::ModelFp16Safetensors => "model.fp16.safetensors",
+            Self::ConfigJson => "config.json",
             Self::TokenizerJson => "tokenizer.json",
             Self::License => "LICENSE",
         }
     }
     pub fn maximum_bytes(self) -> u64 {
         match self {
-            Self::ModelJson => 16_384,
-            Self::VocabularyJson | Self::ModelOnnx => 268_435_456,
+            Self::ModelJson | Self::ConfigJson => 16_384,
+            Self::VocabularyJson | Self::ModelFp16Safetensors => 268_435_456,
             Self::TokenizerJson => 4_194_304,
             Self::License => 65_536,
         }
@@ -52,6 +55,8 @@ pub struct ModelObjectRef {
 #[serde(deny_unknown_fields)]
 pub struct ModelObjectSet {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub engine_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<SharedModelRef>,
     pub pipeline_digest: Sha256Digest,
@@ -80,7 +85,10 @@ impl ModelObjectSet {
         Ok(set)
     }
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "unsupported model object set");
+        ensure!(
+            matches!(self.version, 1 | 2),
+            "unsupported model object set"
+        );
         self.legacy_identity.parse::<Sha256Digest>()?;
         if let Some(shared) = &self.shared {
             ensure!(
@@ -94,14 +102,19 @@ impl ModelObjectSet {
         }
         let names: BTreeSet<_> = self.assets.keys().copied().collect();
         ensure!(
-            names == BTreeSet::from([ModelAssetName::ModelJson, ModelAssetName::VocabularyJson])
-                || names
-                    == BTreeSet::from([
-                        ModelAssetName::ModelJson,
-                        ModelAssetName::ModelOnnx,
-                        ModelAssetName::TokenizerJson,
-                        ModelAssetName::License
-                    ]),
+            (names == BTreeSet::from([ModelAssetName::ModelJson, ModelAssetName::VocabularyJson])
+                && ((self.version == 1 && self.engine_id.is_empty())
+                    || (self.version == 2 && self.engine_id == crate::embedding::WORD_ENGINE_ID)))
+                || (self.version == 2
+                    && self.engine_id == crate::embedding::CANDLE_ENGINE_ID
+                    && names
+                        == BTreeSet::from([
+                            ModelAssetName::ModelJson,
+                            ModelAssetName::ModelFp16Safetensors,
+                            ModelAssetName::ConfigJson,
+                            ModelAssetName::TokenizerJson,
+                            ModelAssetName::License
+                        ])),
             "model asset set is incomplete or unsupported"
         );
         let mut lengths = BTreeMap::new();
@@ -139,6 +152,152 @@ impl ModelObjectSet {
     }
 }
 
+/// A pre-marker reference can identify an indexed revision without opening a retired weight.
+#[derive(Clone, Debug)]
+pub struct PreviousModelSet {
+    pub pipeline_digest: Sha256Digest,
+    pub shared: Option<SharedModelRef>,
+    pub manifest: ModelObjectRef,
+    pub weights: ModelObjectRef,
+    pub tokenizer: ModelObjectRef,
+    pub license: ModelObjectRef,
+}
+
+pub enum RecordedModelSet {
+    Current(ModelObjectSet),
+    Previous(PreviousModelSet),
+}
+
+impl RecordedModelSet {
+    /// Stored collection metadata is canonical. Saved settings use ordinary JSON key order.
+    pub fn decode(bytes: &[u8], canonical: bool) -> Result<Self> {
+        ensure!(
+            bytes.len() <= MAX_MODEL_OBJECT_SET_BYTES,
+            "oversized model object set"
+        );
+        #[derive(Deserialize)]
+        struct Header {
+            version: u32,
+            assets: BTreeMap<String, ModelObjectRef>,
+        }
+        let header: Header = serde_json::from_slice(bytes)?;
+        if header.version != 1 || header.assets.contains_key("vocabulary.json") {
+            let set: ModelObjectSet = serde_json::from_slice(bytes)?;
+            let bound = set.canonical_bytes()?;
+            ensure!(
+                !canonical || bound == bytes,
+                "noncanonical model object set"
+            );
+            return Ok(Self::Current(set));
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Prior {
+            version: u32,
+            shared: Option<SharedModelRef>,
+            pipeline_digest: Sha256Digest,
+            legacy_identity: Sha256Digest,
+            assets: BTreeMap<String, ModelObjectRef>,
+        }
+        let mut prior: Prior = serde_json::from_slice(bytes)?;
+        ensure!(prior.assets.len() == 4, "incomplete predecessor model set");
+        let mut remove = |name: &str| {
+            prior
+                .assets
+                .remove(name)
+                .ok_or_else(|| anyhow::anyhow!("predecessor model asset missing: {name}"))
+        };
+        let manifest = remove("model.json")?;
+        let tokenizer = remove("tokenizer.json")?;
+        let license = remove("LICENSE")?;
+        let (payload_name, weights) = prior.assets.pop_first().expect("four distinct assets");
+        ensure!(
+            payload_name.starts_with("model.")
+                && payload_name.len() <= 64
+                && payload_name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.')
+                && !payload_name.contains("..")
+                && serde_json::from_value::<ModelAssetName>(payload_name.clone().into()).is_err(),
+            "invalid predecessor weight reference"
+        );
+
+        // Version 1 serialized the asset map in enum declaration order.
+        let assets = [
+            ("model.json", &manifest, 16_384u64),
+            (&payload_name, &weights, 268_435_456),
+            ("tokenizer.json", &tokenizer, 4_194_304),
+            ("LICENSE", &license, 65_536),
+        ];
+        let mut lengths = BTreeMap::new();
+        for (_, reference, maximum) in &assets {
+            ensure!(
+                (1..=*maximum).contains(&reference.bytes),
+                "invalid predecessor asset length"
+            );
+            if let Some(previous) = lengths.insert(reference.sha256, reference.bytes) {
+                ensure!(
+                    previous == reference.bytes,
+                    "conflicting predecessor asset lengths"
+                );
+            }
+        }
+        struct OrderedAssets<'a>(&'a [(&'a str, &'a ModelObjectRef, u64)]);
+        impl Serialize for OrderedAssets<'_> {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(self.0.len()))?;
+                for (name, reference, _) in self.0 {
+                    map.serialize_entry(name, reference)?;
+                }
+                map.end()
+            }
+        }
+        #[derive(Serialize)]
+        struct Seal<'a> {
+            version: u32,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            shared: Option<&'a SharedModelRef>,
+            pipeline_digest: Sha256Digest,
+            legacy_identity: Sha256Digest,
+            assets: OrderedAssets<'a>,
+        }
+        let mut seal = Seal {
+            version: prior.version,
+            shared: None,
+            pipeline_digest: prior.pipeline_digest,
+            legacy_identity: prior.legacy_identity,
+            assets: OrderedAssets(&assets),
+        };
+        if let Some(shared) = &prior.shared {
+            ensure!(
+                shared.owner != Sha256Digest::from_bytes([0; 32])
+                    && shared.set
+                        == Sha256Digest::from_bytes(
+                            Sha256::digest(serde_json::to_vec(&seal)?).into()
+                        ),
+                "invalid predecessor shared model seal"
+            );
+            seal.shared = Some(shared);
+        }
+        ensure!(
+            !canonical || serde_json::to_vec(&seal)? == bytes,
+            "noncanonical predecessor model set"
+        );
+        Ok(Self::Previous(PreviousModelSet {
+            pipeline_digest: prior.pipeline_digest,
+            shared: prior.shared,
+            manifest,
+            weights,
+            tokenizer,
+            license,
+        }))
+    }
+}
+
 /// Implementations verify bytes before returning them. They never fetch assets.
 pub trait ModelAssetSource {
     fn read_asset(&self, name: ModelAssetName, maximum: u64) -> Result<Vec<u8>>;
@@ -155,6 +314,7 @@ mod tests {
     fn original() -> ModelObjectSet {
         ModelObjectSet {
             version: 1,
+            engine_id: String::new(),
             shared: None,
             pipeline_digest: Sha256Digest::from_bytes([3; 32]),
             legacy_identity: Sha256Digest::from_bytes([4; 32]).to_string(),
@@ -194,6 +354,39 @@ mod tests {
         bytes.push(b' ');
         assert!(ModelObjectSet::from_bytes(&bytes).is_err());
         assert!(serde_json::from_str::<ModelAssetName>("\"../model.json\"").is_err());
+        Ok(())
+    }
+    #[test]
+    fn model_engine_marker_is_required_for_new_sets() -> Result<()> {
+        let retained = original();
+        let mut current = retained.clone();
+        current.version = 2;
+        assert!(current.validate().is_err());
+        current.engine_id = crate::embedding::WORD_ENGINE_ID.into();
+        let bytes = current.canonical_bytes()?;
+        assert_eq!(ModelObjectSet::from_bytes(&bytes)?, current);
+        assert!(
+            matches!(RecordedModelSet::decode(&retained.canonical_bytes()?, true)?,
+            RecordedModelSet::Current(prior) if prior == retained)
+        );
+        current.assets.remove(&ModelAssetName::VocabularyJson);
+        let reference = current.assets[&ModelAssetName::ModelJson].clone();
+        for name in [
+            ModelAssetName::ConfigJson,
+            ModelAssetName::ModelFp16Safetensors,
+            ModelAssetName::TokenizerJson,
+            ModelAssetName::License,
+        ] {
+            current.assets.insert(name, reference.clone());
+        }
+        assert!(current.validate().is_err());
+        current.engine_id = crate::embedding::CANDLE_ENGINE_ID.into();
+        assert_eq!(
+            ModelObjectSet::from_bytes(&current.canonical_bytes()?)?,
+            current
+        );
+        current.version = 1;
+        assert!(current.validate().is_err());
         Ok(())
     }
     #[test]
