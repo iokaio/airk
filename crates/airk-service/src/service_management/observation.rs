@@ -42,13 +42,18 @@ impl SavedObservations {
         }
     }
 
-    fn current(&self, registry: &ServiceRegistry, namespace: Incarnation) -> anyhow::Result<bool> {
+    fn current(
+        &self,
+        registry: &ServiceRegistry,
+        namespace: Incarnation,
+        catalog_dependent: bool,
+    ) -> anyhow::Result<bool> {
         if registry.incarnation()? != namespace
             || registry.recorded_service_instance()? != Some(self.instance)
         {
             return Ok(false);
         }
-        let Some(gate) = &self.gate else {
+        let Some(gate) = self.gate.as_ref().filter(|_| catalog_dependent) else {
             return Ok(true);
         };
         let (namespace, revision) = super::catalog_clock(registry)?;
@@ -77,17 +82,26 @@ impl SavedObservations {
         } else if let Some(refused) = effect_refusal(check.as_ref()) {
             refused
         } else {
+            let catalog_dependent = !matches!(method.as_ref(), super::ControlMethod::Job { .. });
             let observed = match self.namespace {
                 Err(code) => Ok(Some(failed(code))),
                 Ok(namespace) => {
-                    ServiceRegistry::with_unchanged_saved_before(root, deadline, |registry| {
-                        if !self.current(registry, namespace)? {
+                    let observe = |registry: &mut ServiceRegistry| {
+                        if !self.current(registry, namespace, catalog_dependent)? {
                             return Ok(None);
                         }
                         let response = registry_request(registry, root, (**method).clone(), None);
-                        Ok(self.current(registry, namespace)?.then_some(response))
-                    })
-                    .map(Option::flatten)
+                        Ok(self
+                            .current(registry, namespace, catalog_dependent)?
+                            .then_some(response))
+                    };
+                    if catalog_dependent {
+                        ServiceRegistry::with_unchanged_saved_before(root, deadline, observe)
+                            .map(Option::flatten)
+                    } else {
+                        // A committed Job is one SQLite row, independent of the catalog clock.
+                        ServiceRegistry::with_saved_before(root, Some(deadline), None, observe)
+                    }
                 }
             };
             match observed {

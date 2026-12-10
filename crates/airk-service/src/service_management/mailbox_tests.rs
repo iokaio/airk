@@ -390,3 +390,131 @@ async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> any
         if page.revision == state.revision && page.items.is_empty()));
     Ok(())
 }
+
+#[tokio::test]
+async fn wal_job_observation_does_not_wait_for_catalog_reconciliation() -> anyhow::Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogOperation, CatalogRequest},
+        catalog_setup::SetupSource,
+        identity::Incarnation,
+        index_catalog::QueryProjectId,
+        service::{ControlResponse, JobKind, ProjectRegistration, RequestKey},
+    };
+    use airk_kernel::service_broker::{Broker, BrokerLimits};
+    use airk_store::service::{ServiceLease, registry::ServiceRegistry};
+    use std::{
+        sync::{Arc, Mutex, mpsc::sync_channel},
+        time::Duration,
+    };
+
+    let owner = tempfile::tempdir()?;
+    let root = owner.path().canonicalize()?.join("control");
+    let instance = Incarnation::from_bytes([71; 16]);
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &root, instance,
+    )?);
+    let lease = Arc::new(ServiceLease::acquire(&root)?);
+    let mut registry = ServiceRegistry::open_for_service(&lease, instance)?;
+    registry.record_service_instance(&lease, instance)?;
+    airk_host::install_layout::record_registry_root(&lease, registry.incarnation()?)?;
+    let source = owner.path().canonicalize()?.join("source");
+    let data = owner.path().canonicalize()?.join("data");
+    std::fs::create_dir(&source)?;
+    std::fs::create_dir(&data)?;
+    let registration = ProjectRegistration::new(
+        source.to_str().unwrap().into(),
+        data.to_str().unwrap().into(),
+        "job-wal".into(),
+    )?;
+    airk_host::catalog_test_fixture::reviewed_index(
+        &mut registry,
+        &registration,
+        vec![SetupSource {
+            canonical_path: registration.root.clone(),
+            aliases: vec![],
+            owner: true,
+        }],
+        72,
+    )?;
+    let (namespace, epoch) = registry.request_epoch()?;
+    let key = |seed| RequestKey {
+        namespace,
+        epoch,
+        nonce: Incarnation::from_bytes([seed; 16]),
+    };
+    let job = registry.enqueue(registration.binding, instance, &key(73), JobKind::Inspect)?;
+    let catalog = registry.catalog_state()?.expect("active fixture catalog");
+    let gate = airk_catalog_control::catalog_admission::NativeCatalogAdmission::new(
+        instance,
+        namespace,
+        catalog.revision,
+        1,
+    )?;
+    let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+    let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+        root.clone(),
+        instance,
+        log.clone(),
+    )?;
+    let supervisor = airk_supervisor::project_supervisor::Supervisor::start(
+        root.clone(),
+        instance,
+        Arc::new(Mutex::new(Broker::new(instance, BrokerLimits::service())?)),
+        sources.process_id.clone(),
+        sources.telemetry_complete.clone(),
+        log.clone(),
+        lease.clone(),
+        airk_supervisor::runtime_metadata::project_worker_hooks(),
+    )?;
+    let control = supervisor.catalog_control(gate.clone())?;
+    let (entered, maintenance) = sync_channel(1);
+    let (release, held) = sync_channel::<()>(1);
+    let management = super::Management::start_with_catalog(
+        root.clone(),
+        instance,
+        sources.wake_handle(),
+        log,
+        lease,
+        Some(super::CatalogBinding {
+            gate: gate.clone(),
+            control,
+            registry,
+        }),
+        Some(Box::new(move || {
+            let _ = entered.send(());
+            let _ = held.recv();
+        })),
+    )?;
+    let _release_on_unwind = release;
+    maintenance.recv_timeout(Duration::from_secs(15))?;
+
+    let mut writer = ServiceRegistry::open(&root, instance)?;
+    let request = CatalogRequest {
+        caller: instance,
+        key: key(74),
+        expected_catalog_revision: catalog.revision,
+        operation: CatalogOperation::CreateProject {
+            id: QueryProjectId::from_identity(Incarnation::from_bytes([75; 16])),
+            name: "Concurrent WAL catalog commit".into(),
+        },
+    };
+    let digest = writer.catalog_preview(&request)?.identity()?;
+    let saved = writer.catalog_apply(&request, digest)?;
+    assert_ne!(saved.catalog_revision, catalog.revision);
+    assert_eq!(gate.catalog_clock().unwrap().revision, catalog.revision);
+
+    let connection = rusqlite::Connection::open(root.join("service-1.4.sqlite3"))?;
+    let mode: String = connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    assert_eq!(mode, "wal");
+    connection.execute_batch("BEGIN IMMEDIATE")?;
+    let expected = ControlResponse::Job {
+        job: ServiceRegistry::open_saved(&root)?.job(job.id)?,
+    };
+    let observed = management.request(ControlMethod::Job { id: job.id }).await;
+    assert_eq!(
+        serde_json::to_value(observed)?,
+        serde_json::to_value(expected)?
+    );
+    connection.execute_batch("ROLLBACK")?;
+    Ok(())
+}

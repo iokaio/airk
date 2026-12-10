@@ -1300,6 +1300,7 @@ impl maintenance::RegistryOwner {
             return;
         }
         let observation = method.is_registry_observation();
+        let catalog_dependent = !matches!(method, ControlMethod::Job { .. });
         if observation && deadline <= Instant::now() {
             ctx.active.fetch_sub(1, Ordering::AcqRel);
             let _ = reply.send(ControlResponse::registry_busy());
@@ -1369,11 +1370,13 @@ impl maintenance::RegistryOwner {
                                                 })
                                             }));
                                         }
-                                        if !matches!(
-                                            response,
-                                            ControlResponse::Failure { .. }
-                                                | ControlResponse::Retry(_)
-                                        ) && let Some(native) = catalog.as_ref()
+                                        if catalog_dependent
+                                            && !matches!(
+                                                response,
+                                                ControlResponse::Failure { .. }
+                                                    | ControlResponse::Retry(_)
+                                            )
+                                            && let Some(native) = catalog.as_ref()
                                         {
                                             native.reconcile(registry).context(
                                                 "reconcile live catalog after registry observation",
