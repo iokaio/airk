@@ -37,6 +37,13 @@ execution-provider registration in 1.9. The pinned ORT source retains
 library-loading paths behind these APIs. AIRK 1.9 never calls those entry
 points, ships no provider libraries and registers only `CPUExecutionProvider`.
 
+The shipped `airksvc --verify-model-smoke` diagnostic calls ORT's
+`GetAvailableProviders` before opening the embedded model. Its schema-1 JSON
+report includes the complete ordered list in `execution_providers`. Success
+requires exactly `["CPUExecutionProvider"]`. A roster mismatch exits with a
+failure and identifies the observed names on stderr. With `AIRK_ERROR_FORMAT=json`,
+the non-retryable error code is `unexpected_execution_providers`.
+
 On 10 December 2026 the owner approved the 1.9.1 follow-up to make the
 provider bridge refuse before attempting to load a provider library while
 preserving the C API ABI.

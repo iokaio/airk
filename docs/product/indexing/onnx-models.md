@@ -96,6 +96,8 @@ The current runtime builder executes the actual main image with
 `--verify-bundled-models` and `--verify-model-smoke`, and checks its native imports
 for an external ORT dependency. The model smoke runs fixed text twice with an
 isolated actual service lease and requires 384 finite, repeat-identical values.
+Its JSON report includes the linked runtime’s `execution_providers` list. AIRK 1.9
+requires exactly `["CPUExecutionProvider"]` and fails the smoke check on a mismatch.
 Schema-2 packages contain the main executable plus required metadata and notices;
 use the complete verified runtime/VSIX for installation and upgrades.
 

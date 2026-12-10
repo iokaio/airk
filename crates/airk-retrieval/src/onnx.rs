@@ -561,34 +561,43 @@ pub fn ensure_runtime_environment() -> Result<()> {
     Ok(())
 }
 
+/// Copy the available provider names reported by the statically linked runtime.
+pub fn available_execution_providers() -> Result<Vec<String>> {
+    use ort::ortsys;
+    let mut providers = std::ptr::null_mut();
+    let mut count = 0;
+    // SAFETY: both out parameters are writable. ORT owns the returned strings and array.
+    ortsys![unsafe GetAvailableProviders(&mut providers, &mut count)?];
+    let names = (|| -> Result<Vec<String>> {
+        ensure!(
+            !providers.is_null() && count > 0,
+            "invalid ORT provider list"
+        );
+        // SAFETY: a successful call supplies count pointers, valid until release below.
+        let entries = unsafe { std::slice::from_raw_parts(providers, count as usize) };
+        entries
+            .iter()
+            .map(|&entry| {
+                ensure!(!entry.is_null(), "null ORT provider name");
+                // SAFETY: each entry points to a NUL-terminated name in the live ORT array.
+                Ok(unsafe { std::ffi::CStr::from_ptr(entry) }
+                    .to_str()?
+                    .to_owned())
+            })
+            .collect()
+    })();
+    // SAFETY: return the original array and count once, including on a name decoding error.
+    ortsys![unsafe ReleaseAvailableProviders(providers, count)?];
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn linked_runtime_registers_only_the_cpu_provider() -> Result<()> {
-        use ort::ortsys;
-        let mut providers = std::ptr::null_mut();
-        let mut count = 0;
-        // ORT owns the array and its C strings until ReleaseAvailableProviders.
-        ortsys![unsafe GetAvailableProviders(&mut providers, &mut count)?];
-        ensure!(!providers.is_null(), "linked ORT returned no provider list");
-        // SAFETY: a successful call with one provider exposes its C string at index zero.
-        let name = if count == 1 && !unsafe { *providers }.is_null() {
-            Some(
-                unsafe { std::ffi::CStr::from_ptr(*providers) }
-                    .to_bytes()
-                    .to_vec(),
-            )
-        } else {
-            None
-        };
-        ortsys![unsafe ReleaseAvailableProviders(providers, count)?];
-        assert_eq!(
-            name.as_deref(),
-            Some(b"CPUExecutionProvider".as_slice()),
-            "registered provider count {count}"
-        );
+        assert_eq!(available_execution_providers()?, ["CPUExecutionProvider"]);
         Ok(())
     }
 

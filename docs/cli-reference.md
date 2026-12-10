@@ -6,6 +6,8 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 
 For combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member.
 
+The service diagnostic `airksvc --verify-model-smoke` prints the linked ONNX Runtime provider list in its JSON `execution_providers` field. AIRK 1.9 requires exactly `["CPUExecutionProvider"]` and exits with an error for any other list.
+
 ## Contents
 
 - [`airk`](#airk)

@@ -7,6 +7,11 @@ HOW AIRK WORKS
   commands and MCP frontends. Every command prints JSON on stdout. Errors exit non-zero with a
   message on stderr; set AIRK_ERROR_FORMAT=json for a structured error.
 
+VERIFYING THE EMBEDDED MODEL
+  airksvc --verify-model-smoke prints a JSON report. Its execution_providers
+  field lists the providers available in the linked ONNX Runtime. AIRK 1.9
+  requires exactly ["CPUExecutionProvider"]. A different list fails the check.
+
 SELECTING A SERVICE AND PROJECT
   A project is (--root, --data-dir, --collection). Its canonical form has a
   64-hex "binding". Commands reach the service in one of two ways:

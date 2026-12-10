@@ -153,7 +153,12 @@ fn main() -> std::process::ExitCode {
 /// selects the typed body). Shared by the process and `service session`.
 fn error_line(error: &anyhow::Error) -> String {
     if std::env::var("AIRK_ERROR_FORMAT").as_deref() == Ok("json") {
-        json!({"airk_error":1,"code":"operation_failed","retryable":false,"message":format!("{error:#}").chars().take(4096).collect::<String>()}).to_string()
+        let code = if error.is::<airk_cli::bundled_assets::UnexpectedExecutionProviders>() {
+            "unexpected_execution_providers"
+        } else {
+            "operation_failed"
+        };
+        json!({"airk_error":1,"code":code,"retryable":false,"message":format!("{error:#}").chars().take(4096).collect::<String>()}).to_string()
     } else {
         format!("Error: {error:#}")
     }

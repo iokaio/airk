@@ -1,5 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit offline extraction of verified embedded model assets.
+/// The linked runtime's available provider roster violates the shipped model contract.
+#[derive(Debug)]
+pub struct UnexpectedExecutionProviders(Vec<String>);
+
+impl std::fmt::Display for UnexpectedExecutionProviders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "expected only CPUExecutionProvider, linked ONNX Runtime reported {:?}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnexpectedExecutionProviders {}
+
+#[cfg(all(feature = "bundled-model", feature = "local-inference"))]
+fn verify_execution_providers(
+    providers: Vec<String>,
+) -> Result<Vec<String>, UnexpectedExecutionProviders> {
+    if providers == ["CPUExecutionProvider"] {
+        Ok(providers)
+    } else {
+        Err(UnexpectedExecutionProviders(providers))
+    }
+}
+
 /// Exercise the embedded graph inside an exact private native service fixture.
 /// This does not register projects, publish an index, or touch the user's runtime.
 #[cfg(all(feature = "bundled-model", feature = "local-inference"))]
@@ -19,6 +46,8 @@ pub fn verify_model_smoke() -> Result<serde_json::Value> {
     let report = airk_kernel::inference_owner::run_service_inference(
         ownership,
         || -> Result<serde_json::Value> {
+            let execution_providers =
+                verify_execution_providers(airk_retrieval::available_execution_providers()?)?;
             let plan = EmbeddedAssets::plan()?;
             let model =
                 airk_retrieval::model::EmbeddingModel::open_native_assets(&EmbeddedAssets, &plan)?;
@@ -35,9 +64,17 @@ pub fn verify_model_smoke() -> Result<serde_json::Value> {
                     && first == second,
                 "embedded model smoke output differs from approved contract"
             );
-            Ok(
-                serde_json::json!({"schema":1,"source":"embedded","engine":airk_retrieval::model::ONNX_RUNTIME_ENGINE,"profile":airk_retrieval::model_catalog::selected_profile()?.id,"legacy_identity":plan.legacy_identity,"pipeline_digest":plan.pipeline_digest,"dimensions":first.len(),"repeat_equal":true}),
-            )
+            Ok(serde_json::json!({
+                "schema": 1,
+                "source": "embedded",
+                "engine": airk_retrieval::model::ONNX_RUNTIME_ENGINE,
+                "execution_providers": execution_providers,
+                "profile": airk_retrieval::model_catalog::selected_profile()?.id,
+                "legacy_identity": plan.legacy_identity,
+                "pipeline_digest": plan.pipeline_digest,
+                "dimensions": first.len(),
+                "repeat_equal": true,
+            }))
         },
     )??;
     fixture.close()?;
@@ -282,4 +319,24 @@ pub fn verify_inventory() -> Result<serde_json::Value> {
             "assets": profile.assets,
         }],
     }))
+}
+
+#[cfg(all(test, feature = "local-inference", feature = "bundled-model"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_smoke_refuses_unexpected_execution_providers() {
+        for names in [
+            vec!["CPUExecutionProvider", "OtherExecutionProvider"],
+            vec!["OtherExecutionProvider"],
+            vec!["CPUExecutionProvider", "CPUExecutionProvider"],
+            vec![],
+        ] {
+            let providers: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+            let UnexpectedExecutionProviders(reported) =
+                verify_execution_providers(providers).unwrap_err();
+            assert_eq!(reported, names);
+        }
+    }
 }

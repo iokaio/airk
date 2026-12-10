@@ -5,6 +5,25 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{fs, process::Command};
 
+#[cfg(all(feature = "bundled-model", feature = "local-inference"))]
+#[test]
+fn model_smoke_reports_only_the_cpu_execution_provider() -> Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_airksvc"))
+        .arg("--verify-model-smoke")
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(
+        report["execution_providers"],
+        serde_json::json!(["CPUExecutionProvider"])
+    );
+    Ok(())
+}
+
 #[cfg(all(unix, feature = "bundled-model", feature = "local-inference"))]
 #[test]
 fn embedded_model_smoke_creates_private_runtime_under_inherited_unix_umasks() -> Result<()> {
