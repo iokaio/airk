@@ -66,7 +66,7 @@ pub fn reconnect_instruction(client_references: &Value, installed_cli: Option<&P
     let command =
         installed_cli.map_or_else(|| "airk".to_owned(), |cli| format!("\"{}\"", cli.display()));
     format!(
-        "Reconnect every coding agent that used the replaced installation: an agent entry that starts one of {} or connects to {} no longer works. Run airk agents connect --client claude (or codex or vscode) from the agent's working folder, or airk agents repair to rewrite existing entries; the installed {command} needs no agent setup of its own. In VS Code, use AIRK Explorer > Reconnect.",
+        "Reconnect every coding agent that used the replaced installation: an agent entry that starts one of {} or connects to {} no longer works. Run airk agents connect --client claude (or codex or vscode) from the agent's working folder, or airk agents repair to rewrite existing entries; the installed {command} needs no agent setup of its own. In VS Code, run AIRK: Reconnect Coding Agents… from the Command Palette.",
         client_references["executables"],
         client_references["http_endpoint"]
             .as_str()

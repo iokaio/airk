@@ -329,7 +329,7 @@ pub struct SessionMapArgs {
     pub focus: Option<airk_core::agent_assist::map::MapFocus>,
 }
 
-/// The agent assistance settings of one call (decision A14): the hook's profile, else
+/// The agent settings of one call (decision A14): the hook's profile, else
 /// `profile.active`, with the repository section of the kernel's root.
 fn assist_scope(
     kernel: &airk_kernel::Kernel,

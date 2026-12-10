@@ -61,7 +61,7 @@ export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:st
   return <section aria-label={`${title} workspace`}><h1>{title}</h1><div class="actions" aria-label="Search views">
     <button type="button" class={tools?'secondary':''} aria-current={!tools?'page':undefined} onClick={()=>props.onView(false)}>Query</button>
     <button type="button" class={tools?'':'secondary'} aria-current={tools?'page':undefined} onClick={()=>props.onView(true)}>Evidence tools</button>
-    </div>{queryMounted.current?<section hidden={tools&&!route}><Search guidedRoute={route} onGuidedRoute={route=>props.onView(true,route)}/></section>:null}{tools&&!route?<section class="evidence-tools" aria-label="Evidence tools hub">{lastTool.current?<button onClick={()=>props.onView(true,lastTool.current)}>Continue last guided tool</button>:null}{show(evidenceToolsPresentation('browser',undefined,BROWSER_EVIDENCE_ROUTES))}</section>:null}</section>;
+    </div>{queryMounted.current?<section hidden={tools&&!route}><Search guidedRoute={route}/></section>:null}{tools&&!route?<section class="evidence-tools" aria-label="Evidence tools hub">{lastTool.current?<button onClick={()=>props.onView(true,lastTool.current)}>Continue last guided tool</button>:null}{show(evidenceToolsPresentation(BROWSER_EVIDENCE_ROUTES))}</section>:null}</section>;
 }
 
 
@@ -310,7 +310,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       <nav id="console-navigation" class={'wk-navigation' + (menuOpen ? ' menu-open' : '')} aria-label="AIRK main navigation">
         {[
           { title: 'Manage', destinations: ['overview', 'indexes', 'activity', 'agents', 'service'] },
-          { title: 'Investigate', destinations: ['search', 'code', 'docs', 'evidence', 'review', 'strategies'] },
+          { title: 'Investigate', destinations: ['search', 'code', 'docs', 'evidence', 'review'] },
           { title: 'Help', destinations: ['help'] },
         ].map(group => <section class="console-nav-group" key={group.title} aria-label={group.title}>
           <h2>{group.title}</h2>
@@ -337,7 +337,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
               class={'nav' + (id === page ? ' current' : '')} aria-current={id === page ? 'page' : undefined}
               onClick={() => { setPage(id); setMenuOpen(false); content.current?.focus(); }}>
               <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
-                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id === 'records' ? 'review' : 'strategies']} /></svg>
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id === 'records' ? 'review' : 'service']} /></svg>
               <span class="nav-label">{servicePages[id]}</span>
             </button>
           ))}

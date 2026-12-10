@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser adapter only: scope, metadata decoding and all read authority stay
 // with the existing Search capture and canonical I3 operation.
-import { READ_TRANSPORT_DEADLINE_MS } from '../../vscode/src/generated/readBudget';
-import {runStrategy,validateStrategy,type RunRequest,type RunResult} from '../../ui/src/strategies';
-import {EvidenceFailure,publicationOf,publicationValues,type EvidenceReadPort,type ToolResult} from '../../ui/src/evidenceCore';
-import {FactHandles} from '../../vscode/src/explorerFacts';
-import {RefRegistry} from '../../vscode/src/explorerSearch';
+import {EvidenceFailure,publicationOf,publicationValues,type ToolResult} from '../../ui/src/evidenceCore';
 import type {ScopedReadCapture,ScopedReadObservation} from './SearchScreen';
 import {readResultBody} from '../../vscode/src/sourceVerification';
 import {comparePublication} from '../../vscode/src/publications';
-import helpManifest from '../../ui/generated/help-manifest.json';
 
-/** The legacy extensionVersion field records this compiled UI product version
- * in a browser run; it does not claim that a VS Code extension is installed. */
-export const browserProductVersion=helpManifest.productVersion;
-
-export interface BrowserStrategyRun {readonly run:RunResult;readonly reads:readonly ScopedReadObservation[];readonly pendingReads:number}
 export async function browserSha256(value:string):Promise<string> {
   if(!globalThis.crypto?.subtle)throw new Error('This browser cannot hash the evidence ledger. Use a supported secure browser context.');
   const bytes=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
@@ -52,23 +42,4 @@ export function capturedSingleIndexResult(capture:ScopedReadCapture,reply:Scoped
       {authority:vector.authority as string,collection:expected.collection as string,publication:value},
       {authority:vector.authority as string,collection:expected.collection as string,publication:expected})!=='equal'))throw new Error('The native member publication does not match its exact returned vector head.');
   return {payload,rawPayload:reply.raw,publication:token};
-}
-export async function runBrowserStrategy(request:RunRequest,capture:ScopedReadCapture,options:{sha256?:(text:string)=>Promise<string>;now?:()=>number;monotonic?:()=>number;checkCurrent?:()=>void}={}):Promise<BrowserStrategyRun> {
-  const checked=validateStrategy(request.strategy);
-  if(!checked.ok)throw new Error(checked.errors.join('\n'));
-  if(capture.indexIds.length!==1||!capture.backingBinding)throw new Error('Strategies need one explicit originating index with its native backing metadata. Apply a single index before running.');
-  const current=()=>{capture.checkCurrent();options.checkCurrent?.();};current();
-  const reads:ScopedReadObservation[]=[];let pendingReads=0;
-  const port:EvidenceReadPort={call:async(tool,args,callOptions)=>{
-    current();pendingReads++;
-    const original=capture.read(tool.replace(/^airk_/,''),structuredClone(args));
-    original.then(()=>{pendingReads--;},()=>{pendingReads--;});
-    const reply=await boundedWorkflowRead(original,callOptions?.timeout??READ_TRANSPORT_DEADLINE_MS);current();
-    reads.push(structuredClone(reply));
-    return capturedSingleIndexResult(capture,reply);
-  }};
-  const run=await runStrategy(request,{session:port,facts:new FactHandles(new RefRegistry()),project:capture.backingBinding,
-    extensionVersion:browserProductVersion,sha256:options.sha256??browserSha256,checkCurrent:current,
-    now:options.now??Date.now,monotonic:options.monotonic??(()=>performance.now())});
-  current();return {run,reads,pendingReads};
 }

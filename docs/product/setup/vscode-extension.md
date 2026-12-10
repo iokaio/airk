@@ -1,20 +1,6 @@
 # Native VS Code extension
 
-> **Split Phase 6 (first slice, on this branch).** The extension no longer
-> installs, updates or removes anything native. It finds the AIRK Service from
-> its install pointer and record (I4), verifies `airk` (Windows Authenticode
-> through a fixed PowerShell observation, macOS `codesign`, Linux record digest;
-> unsigned `airk` only in development and test modes), checks the version
-> handshake, and reaches the service only through `airk`: one `airk
-> session --owner-watch` per window (protocol 2) and one-shot commands. Reads
-> use `airk tools call`; since U110 the VS Code MCP definition carries only
-> the endpoint URL and mode header (no bearer); agent entries are listed, repaired and removed
-> with `airk agents …`, and without a service a removal-only recognizer
-> sweeps the workspace's pre-split entries. Management screens moved to the
-> admin pages (**Open AIRK Admin**). **Not yet:** window-scope reads (W4),
-> Assistance drafts over the session, the UI-only VSIX packaging rework, and
-> the installed-editor journey suite. The text below describes the pre-split
-> extension and is kept for history.
+In 1.9, use **AIRK: Open Workbench (v2)** for the main editor panel and **AIRK: Open Management (v2)** for service, index and agent settings. Workbench Help provides release guides. The extension verifies the installed CLI and uses its window session for native operations. Install the service separately. The following sections describe the pre-split extension.
 
 **1.8.16 source implementation; unpublished, with final native/installed-platform
 qualification pending.** The extension presents the native Artifact Indexing and

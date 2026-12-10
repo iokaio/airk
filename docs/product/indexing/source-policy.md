@@ -9,8 +9,7 @@ Index split (P10) reused these owners until decision 85 (6 December 2026)
 removed it from 1.9; the [dated evidence](../../research/implementation-v190.md#p10--local-phase-checkpoint-5-november-2026)
 is history.
 
-Permanent exclusions belong to an index. In **Explorer → Indexing → Index detail
-→ Sources**, select the native source-root identity, an exact file or a directory
+Permanent exclusions belong to an index. In the browser Admin **Index library**, open **Source policy** and select the native source-root identity, an exact file or a directory
 subtree, and review the complete native operation before applying it. A subtree
 also blocks future eligible descendants. Query filters and temporary index
 selections do not create permanent exclusions. Another index covering the same
@@ -144,7 +143,7 @@ job's retry authority and preserves its failure receipt; it does not claim the
 original removal succeeded.
 
 CLI management uses the same native catalog source-mutation draft, reviewed apply,
-policy status and explicit resume operations as Explorer. Full observations remain
+policy status and explicit resume operations as browser Admin. Full observations remain
 available in structured details and copies. A policy read failure uses the typed
 `source_policy_unavailable` result; narrower evidence must not be presented as a
 complete successful result when the requested read cannot be safely enforced.

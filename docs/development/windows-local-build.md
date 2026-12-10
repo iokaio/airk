@@ -118,7 +118,7 @@ pwsh -NoProfile -File scripts/build-windows.ps1 -OpenReview
 
 This installs the generated VSIX in a separate extensions directory and opens a private VS Code profile with a copy of the public project-a fixture, its own native installation and separate index data. It does not install into or alter your normal profile. Grant that fixture workspace trust, then select the AIRK status item. Try Index Now, Reindex, indexing modes, pause/resume, storage selection, collection status and Verify Native MCP.
 
-To install the reviewed package into your normal profile later, use **Extensions: Install from VSIX** and choose the printed VSIX path. Installation is not performed in the normal profile by this script. VS Code skips a VSIX whose version is already installed, so a rebuilt package with an unchanged version looks installed while the old code keeps running. Use `scripts/install-local-vsix.ps1` (or `scripts/install-local-vsix.sh`) instead. It runs `code --install-extension <vsix> --force` and verifies that the installed code matches the VSIX. A forced reinstall is an update, not an uninstall, so AIRK's uninstall cleanup does not run. A running VS Code on Windows locks the installed folder, so close every VS Code window before a same-version reinstall; a higher version installs beside the running one without closing it. The active 1.8.14 loader handles later detected replacements by reloading AIRK and reopening its singleton Explorer automatically. A window still running an older extension needs VS Code to activate the new loader first; use **Restart Extensions** in VS Code’s Extensions pane for that one-time transition.
+To install the reviewed package into your normal profile later, use **Extensions: Install from VSIX** and choose the printed VSIX path. Installation is not performed in the normal profile by this script. VS Code skips a VSIX whose version is already installed, so a rebuilt package with an unchanged version looks installed while the old code keeps running. Use `scripts/install-local-vsix.ps1` (or `scripts/install-local-vsix.sh`) instead. It runs `code --install-extension <vsix> --force` and verifies that the installed code matches the VSIX. A forced reinstall is an update, not an uninstall, so AIRK's uninstall cleanup does not run. A running VS Code on Windows locks the installed folder, so close every VS Code window before a same-version reinstall; a higher version installs beside the running one without closing it. The 1.8.14 loader reloaded AIRK after detecting an extension replacement. A window still running an older extension needs VS Code to activate the new loader first; use **Restart Extensions** in VS Code’s Extensions pane for that one-time transition.
 
 ## Automated packaged-editor smoke
 
@@ -152,18 +152,6 @@ citations and native isolation. The actual provider definition is checked agains
 are used; the normal user's settings are untouched.
 
 A passing run of a matching fixture is isolated installed-VSIX acceptance. Marketplace, remote-host, upgrade/rollback and clean-machine qualification remain separate. It does not exercise any paid coding model. VS Code startup may show a temporary test window even though the process is launched with its console hidden.
-
-The current production bootstrap and tab-handoff preflight is narrower:
-
-```console
-node scripts/check-installed-explorer.cjs "<Code.exe>" "<resources/app/out/cli.js>" "<verified Windows VSIX>"
-```
-
-It exercises the actual installed product API/controller with native execution
-disabled: platform manifest metadata, one Explorer after repeated opens,
-close/reopen and same-version interface replacement. It does not claim index
-creation, checkbox selection, native service installation or the broader native-enabled
-journeys. The working-build release record retains its actual results.
 
 `-RunEditorTests -OpenReview` runs acceptance first, then opens a separate private profile for review. The review-dialog scenarios explicitly set `airk.cli.autoInstall: false` and select manual native indexing. Runtime onboarding and agent-entry migration are covered separately by `check-agent-install.cjs`. Opening a trusted folder does not create an index; this fixture must perform explicit reviewed setup and apply its search selection.
 

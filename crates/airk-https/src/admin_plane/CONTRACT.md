@@ -167,14 +167,14 @@ The service bookmarks `manage/records` and `manage/scoring` serve the ordinary a
 
 The authenticated service-management `workbench.scoring_status` call forwards
 only the fixed native Status request after I3 admission. Its successful
-result preserves the full `airk.workbench.scoring-status/3` observation, including the model and revision, file verification, execution route, both enabled flags, target and ordinary retrieval. The body accepts an empty JSON object.
+result preserves the full `airk.workbench.scoring-status/3` observation, including the model and revision, file verification, both enabled flags, target and ordinary retrieval. Scoring runs on CPU on every platform. The body accepts an empty JSON object.
 
 ## Interface
 
 The reviewed operation table has 76 rows. Admin admits 72 of them, including
 43 reads, 26 mutations and three destructive calls, as counted from
 `fixtures/split/i3/admin_operations.json` on 9 December 2026. Agent
-assistance settings use `agents.settings` and `agents.settings_apply`
+settings use `agents.settings` and `agents.settings_apply`
 (`airk-core/src/agent_assist/CONTRACT.md` A14). Every admitted method
 names a native ControlMethod or one of the approved mappings below.
 Destructive rows remain catalog.apply,

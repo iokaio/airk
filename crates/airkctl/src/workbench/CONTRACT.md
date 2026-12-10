@@ -600,7 +600,7 @@ and its lifecycle where applicable. Retain only the verified association to
 the Workbench owner in the bridge. A W1 lease is not itself permission to
 run a CLI. The host captures the native launcher observer and allocates the
 page or panel owner. Renewal carries proof of the original bound generation.
-[Window session](../../../../docs/split/contracts.md#25-window-plane-session-identity-scope-grant-assistance-handoffs-c3),
+[Window session](../../../../docs/split/contracts.md#25-window-plane-session-identity-and-scope-grants-c3),
 [Admin peer and session proof](../../../airk-https/src/admin_plane/CONTRACT.md)
 
 The terminal launcher uses the same private native channel and

@@ -70,16 +70,7 @@ enabled-native extension r14 also passed. Final optimized-package qualification
 remains required; earlier r21 results retain their original compiled-source
 identity.
 
-Automatic HTTP enrollment also binds its saved connection identity to the exact
-Assistance window attachment. A recreated host receives a new attachment-bound
-credential while retaining the original reviewed grant and index scope; an
-unchanged attachment reuses its ID across catalog-clock and endpoint changes.
-Setup captures one attachment for both its key and native request and rejects
-superseded ownership. Fresh enrollment waits for local Assistance publication;
-it does not wait for model work or indexing. Optional Assistance failure retains
-headless operation, and headless keys keep their existing identity bytes.
-Legacy ownership lookup retains existing manually configured credential IDs and
-original migration provenance instead of silently rewriting those declarations.
+In 1.9, `airk agents connect` writes the loopback HTTP endpoint and selected scope to the client configuration. The service resolves connection scope independently of an editor window.
 
 The 1.8.14 working source retains at most **128 active records / 1 MiB** and
 implements reclamation after durable revocation and gateway delivery fencing.

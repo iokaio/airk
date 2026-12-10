@@ -56,9 +56,7 @@ The boundaries have practical consequences:
 The browser and editor share management, Search and guided workflows. The
 editor additionally has workspace capabilities such as guarded saves and
 opening source locations. Browser imports, downloads and clipboard operations
-do not establish an editor workspace save. Review, Strategies and Planner
-assemble bounded evidence and human/agent instructions; they do not execute an
-agent. Copies and exports retain the complete native results and disclose any
+do not establish an editor workspace save. Review displays bounded evidence and test candidates. Copies and exports retain the complete native results and disclose any
 selected subset.
 
 `airk` provides commands, diagnostics, setup, an interactive tool shell and
@@ -75,21 +73,10 @@ Search selection does not create an index. Progress, paused jobs, failures and
 actual readiness are exposed by the native job/catalog owners.
 
 **An AI agent asks a question.** The owner writes the agent's endpoint entry
-(no token since U110) and may store a workspace default by applying a search
-scope in the Explorer. The agent calls a listed MCP tool with bounded
-arguments, naming indexes or index sets or passing its `workspace` folder.
-Native admission resolves that scope; the query returns cited evidence,
-metadata, the resolved `scope` and disclosed gaps. AIRK does not execute the
-agent's proposed code change. The agent may name any index of the
-installation; workspace defaults are convenience, not an access-control list
-(ACL).
+(no token since U110) with `airk agents connect`. A configured scope takes precedence over the workspace default saved with `airk scope default`. A public MCP read uses that scope and returns cited evidence with any coverage gaps.
 
 **A person reviews evidence.** Search and guided tools expose native results
-alongside readable citations. Review can assemble an impact/test checklist;
-Strategies can run a closed bounded retrieval recipe and compile a prompt;
-Planner can store task dependencies and evidence snapshots. Completed is
-reviewed user task state, not proof an autonomous agent ran or that a source
-still matches.
+alongside readable citations. Review can assemble an impact and test checklist. Saved citations identify the indexed publication used for each observation.
 
 **A person changes service state.** Admin or `airk` requests a native
 management operation. Admission, immutable preparation, confirmation and
@@ -523,7 +510,7 @@ Paths below are repository-relative unless qualified by a crate. Private roots a
 | `crates/airk-catalog-control/`, `crates/airk-frontend/` | Catalog mutations and service-side client/read adapters | Owning source/tests; I1/I2/I3 where crossed |
 | `crates/airk-inference/`, `crates/airk-supervisor/` | Inference lifetime and in-process workers | Owning source/tests and `docs/architecture/process-model.md` |
 | `crates/airk-installer/`, `crates/airk-service/`, `crates/airk-cli/` | Installation, resident service/setup and thin `airksvc` executable | Service `src/setup_role/CONTRACT.md`; Core install-record contract |
-| `packages/vscode/` | VS Code host, Explorer and Workbench | I2 plus `docs/split/contracts.md` |
+| `packages/vscode/` | VS Code host, Workbench, Management and Workbench Help | I2 plus `docs/split/contracts.md` |
 | `packages/admin/` | Browser/Admin presentation and shared UI workflows | I3 plus `docs/split/contracts.md` |
 | `scripts/`, `.github/workflows/` | Checks, packaging, installers and release workflows | `CONTRIBUTING.md`, `docs/development/ci-and-builds.md`, script tests |
 | `temp/`, `.airk/` and private fixture/state subpaths under `artifacts/` (listed in the current campaign instructions) | Local scratch and private/index state. Never staged, packaged or published. | none |

@@ -446,7 +446,7 @@ remaining cases legible.
    `model_started` / `model_recovered` kinds. The Management activity view and
    the health report already print `code`, so no renderer change is needed
    beyond the label table in
-   [serviceConsoleView.ts](../../../packages/vscode/src/serviceConsoleView.ts).
+   [serviceConsoleView.ts](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/serviceConsoleView.ts).
    While there, make the helper's listener accept path non-fatal for transient
    errors (log and continue; exit only on repeated failure), and change the
    renewal path so a `Failed` reply for a worker that no longer holds a grant
@@ -764,7 +764,7 @@ and it is also the code for "controller disposed" and "generation changed",
 so one code covers three unrelated conditions. The command wrapper `safe`
 ([serviceExtension.ts:1049-1050](../../../packages/vscode/src/serviceExtension.ts#L1049-L1050))
 shows `AIRK: ${error.message}` (the `ServiceError` message is
-`AIRK service: <code>`, [serviceClient.ts:22-24](../../../packages/vscode/src/serviceClient.ts#L22-L24))
+`AIRK service: <code>`, [serviceClient.ts:22-24](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/serviceClient.ts#L22-L24))
 and rethrows, which is what produces the modal. `package.json` declares
 `untrustedWorkspaces.supported: "limited"` with a good description
 ([lines 76-79](../../../packages/vscode/package.json#L76-L79)) but none of the 59

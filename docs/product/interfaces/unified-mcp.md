@@ -35,9 +35,7 @@ records defaults, legacy conflicts and per-step plan selection.
 
 
 
-Tool names are unique within this server; the client may add its own server namespace. Repeating `airk_` on every tool adds no distinction between reading evidence and proposing a form. Verbs and descriptions carry that distinction. Previously saved `airk_*` and `airk_explorer_*` calls remain callable compatibility aliases; they are omitted from discovery so agents see one catalog. From 1.9 nine public names changed (see [Public tool names](#public-tool-names)); their earlier public spellings are not callable. Native `airk tools` exposes eighteen read-only aliases including `airk_parse`; Explorer retains its seventeen direct evidence operations.
-
-
+The service advertises six tools to coding agents. The table below describes the wider native read catalog available through the CLI. Use `airk tools` to inspect it.
 
 | Tool | Description |
 
@@ -83,15 +81,10 @@ Tool names are unique within this server; the client may add its own server name
 
 ## Public tool names
 
-On 26 November 2026 the user adopted the nine proposed public names
-([completion plan decision 12](../../history/campaigns/arbiter/completion-plan.md#decisions-for-the-user-at-this-review)).
-The user chose to adopt them without first running the plan's free-choice
-comparison, and chose a clean rename at 1.9: the earlier public name of a
-renamed tool is not callable and is not an alias.
+The native catalog uses the following public names for eight read operations. Prepared plan steps retain the operation names.
 
 | Native | Operation (pre-1.9 public name) | Public name from 1.9 |
 |---|---|---|
-| `airk_answer` | `answer` | `gather_context` |
 | `airk_search` | `search` | `search_passages` |
 | `airk_symbols` | `symbols` | `find_definition` |
 | `airk_references` | `references` | `find_identifier_occurrences` (`find_references` from 26 to 27 November) |
@@ -105,13 +98,13 @@ Every other public tool, including `file_info`, keeps its name.
 
 - The rename changes the public name layer only. Native names, CLI commands
   (`airk search`, `read`, `refs` and the rest), Rust types, schema
-  identifiers and receipts are unchanged. The feature is still called Answer.
+  identifiers and receipts are unchanged.
   Each operation keeps one canonical handler.
 - `airk-core::tool_names::RENAMED_PUBLIC_TOOLS` is the single owner of the
   table. Public catalog construction, dispatch, help selection, the CLI
   `tools help`/`tools call` selector and the HTTP alias listing read it.
   Routing that must treat every spelling of one operation alike, such as
-  Answer's read budget or the reserved status lane, uses
+  the reserved status lane, uses
   `tool_names::operation`. The test
   `emitted_public_tool_names_match_the_rust_owner` emits the table to
   `fixtures/split/catalog/public_tool_names.json` for tooling outside Rust
@@ -140,24 +133,9 @@ Every other public tool, including `file_info`, keeps its name.
 
 
 
-## What MCP offers (user decision, 27 November 2026)
+## What MCP offers
 
-On 27 November 2026, MCP clients could call seven retrieval tools:
-`gather_context`, `search_passages`, `find_definition`,
-`find_identifier_occurrences`, `read_indexed_range`, `outline_file` and
-`list_indexed_files`. The user first kept ten, then removed `read_around`,
-`file_info` and `index_status` the same day as of no real value to an agent:
-replies already carry publication tokens, readiness and coverage, and a wider
-`read_indexed_range` serves for more lines. Every other operation (`context`,
-`file_info`, `status`, `capabilities`, `changes`, `code_facts`,
-`relationships`, `imports`, `document_facts`, `parse`, `diagnostics`, `help`,
-`projects`, `query_scope`, `list_scopes`)
-stays in `airk`, Admin and Workbench. Over MCP it is absent from
-`tools/list`, and a call to it, by public or native name, is refused
-`UNKNOWN_TOOL`. `airk-core::tool_names::MCP_TOOLS` owns the list, and the MCP
-bridge (`airk-mcp::remote`) applies it; the CLI reads the complete catalog
-directly and is unaffected. This replaces completion plan decision 11, which
-had deferred narrowing to a free-choice comparison.
+Coding agents can discover and call `find_code`, `related_code`, `read_document`, `trail_query`, `read_work` and `airk_help`. The native owner is `airk_core::tool_names::MCP_TOOLS`. Other native reads remain available to local clients. An MCP call outside the advertised catalog returns `UNKNOWN_TOOL`.
 
 The schemas MCP advertises carry no scope argument (`project`, `project_ids`,
 `index_ids`, `index_set_ids`, `workspace`, `member_availability`,
@@ -176,7 +154,7 @@ refused once that publication is superseded.
 
 
 
-For a task needing evidence from several places, call `gather_context` first with `task` and `needs`. For a named identifier, prefer compact `find_definition`, scoped `find_references`, then a bounded `read_indexed_range`/`read_around` expansion. Use `search_passages` for concepts and supplementary code/document passages. `outline_file` returns indexed file structure in source order. Exact tokens, citations and original locations remain usable outside the connection. Terse status receipts suppress repeated observations without replacing evidence identity.
+Use `find_code` to locate definitions, uses or a passage. Follow a symbol or change with `related_code`, and use `read_document` for indexed text and its original document locations. Retain each result’s scope, citation and indexed revision.
 
 
 
@@ -196,9 +174,7 @@ From 1.5.9, the stdio lifecycle accepts a legacy `initialize` fallback after a d
 
 
 
-New project-local connections retain a canonical source folder as their scope: `airk-launcher --root <source> mcp`. They do not persist a data path or internal project ID. Each request resolves that source's active registration, so rebuilding or restoring the index does not require regenerating the connection. Multiple active indexes for one source require an explicit `--index-collection`. Missing, removed and ambiguous registrations remain distinct; tools/help still discover normally. Additional source folders use repeated `--additional-root` with `--no-default-project`. Select a configured scope from `projects`; it is a stable connection selector, not the internal native binding. Explorer selection never redirects retrieval. Legacy explicitly pinned launches remain supported, and Explorer's internal evidence connection retains its registration and revision fences.
-
-
+Use `airk agents connect --client <client>` from the project folder to configure the local MCP endpoint. Supply `--scope` for a fixed index or index set, or set a folder default with `airk scope default`.
 
 The native frontend owns stdio and direct evidence reads. For root-based launches, native help, tool-catalog discovery and configured-project listing do not elect the service; the first native observation/query checks the selected runtime and service. Explicit catalog-session and combined-session grant selectors resolve and validate live service authority before MCP metadata bootstrap, so an unavailable service or explicit Stop can refuse those connections before discovery. Both launch paths respect explicit Stop. Root-based registration discovery does not grant evidence access to newly created catalog indexes; use an explicitly reviewed catalog-session or combined-session grant for those indexes. Supported legacy imported-snapshot reads retain their own compatibility contract.
 
@@ -238,7 +214,7 @@ Version 1.5.11 checks saved editor bindings against the current native registry 
 
 
 
-For the current project, the old `airk-<collection>` and extension-owned `airk_explorer` definitions are removed and replaced with `airk`. Launchers, canonical roots, collection/binding and the extension descriptor must match this installation; old commands are never executed. New setup snippets also contain one entry. The retired VS Code Assistance provider withdraws its definitions instead of advertising a second server.
+For the current project, the old `airk-<collection>` and extension-owned `airk_explorer` definitions are removed and replaced with `airk`. Launchers, canonical roots, collection/binding and the extension descriptor must match this installation; old commands are never executed. New setup snippets also contain one entry.
 
 
 

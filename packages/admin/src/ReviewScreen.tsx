@@ -6,7 +6,7 @@ import {createReviewOperations,DEFAULT_TEST_PATTERN,type ReviewPage,type ChangeK
 import {FactHandles} from '../../vscode/src/explorerFacts';
 import {RefRegistry} from '../../vscode/src/explorerSearch';
 import {EvidenceFailure,type EvidenceReadPort} from '../../ui/src/evidenceCore';
-import {browserSha256,capturedSingleIndexResult,boundedWorkflowRead} from './strategyRunner';
+import {browserSha256,capturedSingleIndexResult,boundedWorkflowRead} from './reviewRead';
 import type {ScopedReadCapture,ScopedReadObservation} from './SearchScreen';
 import {manualReviewChanges} from './browserReview';
 import {completeEvidenceMarkdown} from './evidenceExports';

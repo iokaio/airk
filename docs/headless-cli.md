@@ -53,7 +53,7 @@ These belong to the editor integration and have no headless meaning:
 
 - the first-use setup review;
 - the `airk.runtime.nativeExecution` gate;
-- the Workbench and Explorer views, including saved Workbench sessions;
+- the main Workbench editor, Management and Workbench Help, including saved Workbench sessions;
 - the editor's terminal-command integration and **Remove Terminal Command**;
 - reporting the extension's uninstall cleanup result.
 

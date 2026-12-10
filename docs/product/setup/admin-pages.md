@@ -87,7 +87,7 @@ sets, with their sources, memberships and policy state.
   **Create index** applies exactly that review. Index names must be unique
   across live indexes, regardless of case. A refusal identifies the index
   that already holds the name. Setup also creates an index set named after
-  the index (1.8.34, U103), so agents and the Explorer can read it at once.
+  the index (1.8.34, U103), so agents and Workbench can read it at once.
 - **Make readable** (1.8.34): an index that belongs to no index set (created
   before 1.8.34) gets the set named after it, created or reused, with every
   enabled source root, through the same preview and apply as **Index sets**.
@@ -109,7 +109,7 @@ Removing or retiring something asks you to type the target's name. A wrong
 name is refused and nothing is sent.
 
 The page can be opened on a route: `airk open --page index-library
---for-folder <folder>` prefills a new index for that folder. In VS Code, **Create an index for this folder** opens setup within Explorer. The **Open Admin Console** button in the Explorer header opens this standalone console in the default browser.
+--for-folder <folder>` prefills a new index for that folder. In VS Code, run **AIRK: Manage Indexes and Sources (v2)** for index management or **AIRK: Open AIRK Admin** to open the standalone console in your browser.
 
 **Usage** shows whether usage recording is on and what it keeps, then the
 report for a chosen index and period (1, 7, 14 or 30 days): calls and
@@ -120,10 +120,9 @@ shown ready to copy.
 
 **Agents** shows your MCP endpoint (`http://127.0.0.1:<port>/mcp` and its
 state), how to connect
-an agent automatically (Explorer **Management → Agents** → **Connect**, or
-`airk agents connect`), how agents choose their scope (per call with
-`index_ids`, `index_set_ids` or `workspace`; `list_scopes`; the workspace
-default an Explorer window's applied search scope stores), and how to configure
+an agent automatically (**AIRK: Connect and Repair Agents (v2)** or
+`airk agents connect --client codex` for Codex), how the service resolves the configured `--scope` or the workspace
+default saved with `airk scope default`, and how to configure
 one by hand: ready-to-copy entries for Claude Code (`.mcp.json`), Codex
 (`config.toml`), VS Code / Copilot (`mcp.json`) and any other MCP client (URL,
 Streamable HTTP); no certificate trust step is needed. The snippets contain

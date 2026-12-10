@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Agent assistance settings (agent_assist/CONTRACT.md A14): the owner of the Admin settings page.
+// Agent settings (agent_assist/CONTRACT.md A14): the owner of the Admin settings page.
 // The service owns every key, limit and default and sends them with the read; this file only holds
 // local edits, checks them against the limits the read carried, and sends one apply against the
 // revision that was read. It imports no session or transport, so the page logic is testable alone.

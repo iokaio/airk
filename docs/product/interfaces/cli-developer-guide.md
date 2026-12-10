@@ -371,7 +371,7 @@ Usage: airk inspect [OPTIONS]
 
 **Purpose:** Read, retry or cancel one job by its ID.
 
-**Behavior and developer use:** `jobs get ID` prints the job record (`Job`); `jobs retry ID` retries a failed job with a fresh request key (`Retry`; not a saved client request, so a lost reply is an unknown outcome to check with `jobs get`); `jobs cancel ID` cancels a pending or running job (`Cancel`). The Explorer's job actions run these commands through the editor session (U103).
+**Behavior and developer use:** `jobs get ID` prints the job record (`Job`); `jobs retry ID` retries a failed job with a fresh request key (`Retry`; not a saved client request, so a lost reply is an unknown outcome to check with `jobs get`); `jobs cancel ID` cancels a pending or running job (`Cancel`).
 
 ```text
 Usage: airk jobs [OPTIONS] <COMMAND>
@@ -438,7 +438,7 @@ Usage: airk index pause [OPTIONS]
 
 **Purpose:** Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state.
 
-**Behavior and developer use:** Prints the service's `Progress` observation unchanged: the running job's phase, captured/extracted/prepared/committed counts, publications, elapsed times, stalled and paused flags, the pending and queued jobs and the project's pause state. The admin pages (`indexes.progress`) and the Explorer read the same observation. It needs no read authority, so it works while an index is being built or before it belongs to an index set.
+**Behavior and developer use:** Prints the service's `Progress` observation unchanged: the running job's phase, captured/extracted/prepared/committed counts, publications, elapsed times, stalled and paused flags, the pending and queued jobs and the project's pause state. The admin pages (`indexes.progress`) read the same observation. It needs no read authority, so it works while an index is being built or before it belongs to an index set.
 
 ```text
 Usage: airk progress [OPTIONS]
@@ -510,7 +510,7 @@ Usage: airk index resume [OPTIONS]
 
 **Purpose:** Workspace default scopes agents read when a call names no index or index set (U110).
 
-**Behavior and developer use:** Command group: `default` and `defaults`. Defaults are stored by the running service (`agent-workspace-defaults.json` in its private HTTP directory) and survive restarts and closed windows. The Explorer's applied search scope sets the default of every folder of its window through the same path.
+**Behavior and developer use:** Command group: `default` and `defaults`. Defaults are stored by the running service (`agent-workspace-defaults.json` in its private HTTP directory) and survive restarts and closed windows. Use `airk scope default --workspace <folder>` to select the workspace whose default you are updating.
 
 ```text
 Usage: airk scope [OPTIONS] <COMMAND>
@@ -1054,7 +1054,7 @@ Usage: airk index watch [OPTIONS] <MODE>
 
 `airksvc` is the service only. With no arguments it starts the installed service detached, through the `airk` installed beside it, or reports that the service is already running. With any user-style arguments it says that `airksvc` takes no commands and that `airk` is the CLI, reports the running state and starts nothing.
 
-`airk serve --runtime-dir` became the private role `airksvc __airk_role service-foreground --runtime-dir <dir>`, for development, tests and external supervisors; it is not a user interface. As an interim state (U93, not shippable until Phase 7), the pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are reachable only as `airksvc __airk_role setup-interim <arguments>` until the Phase 7 setup role and installer replace them. Retired: `mcp`, `bridge`, `service session`, `service console`, `explorer-assistance`, `runtime launch` and the universal launcher.
+`airk serve --runtime-dir` became the private role `airksvc __airk_role service-foreground --runtime-dir <dir>`, for development, tests and external supervisors; it is not a user interface. As an interim state (U93, not shippable until Phase 7), the pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are reachable only as `airksvc __airk_role setup-interim <arguments>` until the Phase 7 setup role and installer replace them. Retired: `mcp`, `bridge`, `service session`, `service console`, `runtime launch` and the universal launcher.
 
 Renamed in `airk`: `runtime http-*` became `agents …` (`runtime http-trust` and `http-issuer-rotation`, and their later `service trust`/`service issuer-rotation`, were removed with loopback TLS by local trust plan C on 23 November 2026); `setup` enrollment became `agents connect`; `runtime lifecycle` became `service stop`/`service restart`; `runtime inspect` and `runtime diagnose` became `service status`.
 

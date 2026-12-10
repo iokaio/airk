@@ -61,8 +61,8 @@ fn ordinary_attempts_cannot_exceed_the_general_read_ceiling() -> Result<()> {
         "airk_search",
         "search",
         "airk_read_file",
-        "airk_answer",
-        "gather_context",
+        "airk_find_code",
+        "find_code",
         "",
     ] {
         assert_eq!(read_budget_for_tool(tool), Duration::from_secs(125));

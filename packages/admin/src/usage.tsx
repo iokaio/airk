@@ -335,7 +335,7 @@ const CLIENT_NAMES: Record<string, string> = {
   copilot_cli: 'Copilot CLI',
   open_code: 'OpenCode',
   amazon_q: 'Amazon Q',
-  explorer: 'AIRK Explorer',
+  explorer: 'Legacy VS Code client',
   workbench: 'AIRK Workbench',
 };
 

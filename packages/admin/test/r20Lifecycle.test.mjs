@@ -51,7 +51,7 @@ test('restart guidance explains the local start before confirmation and after na
     assert.match(guidance,/this page does not start a replacement service/i);
     assert.match(guidance,/airk service start.*airk open/);
     const editorGuidance=text(editor.render()).replace(/\s+/g,' ');
-    assert.match(editorGuidance,/Start AIRK Service in Explorer and reconnect to management/);
+    assert.match(editorGuidance,/Start AIRK Service in the VS Code Command Palette and reconnect to management/);
     assert.doesNotMatch(editorGuidance,/airk open/);
     const control=nodes(tree).find(node=>node.props?.phrase==='restart service');
     assert.equal(control.props.action,'Stop for restart');

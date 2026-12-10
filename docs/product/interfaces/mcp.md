@@ -1,33 +1,8 @@
 # MCP tools
 
-**Scope per call (U110, 15 November 2026).** `/mcp` takes no token; any
-`Authorization` header is stripped and ignored. Every read tool takes
-`index_ids` and `index_set_ids` (id, exact name or a unique case-insensitive
-name; union, at most 32 each) and `workspace` (an absolute folder path). Named
-selectors win; otherwise the workspace default of the most specific stored
-folder containing `workspace` applies; otherwise the call is refused
-`scope_required`, with a message to call `list_scopes` or pass `workspace`.
-Results carry `structuredContent.read_scope` = `{source: "named" |
-"workspace_default", workspace_folder?, index_ids}`. `list_scopes` (formerly
-`list_indexes`) lists every index and index set with id, name, description and
-indexed folders; its first page adds `workspace_defaults`, and an optional
-`workspace` argument adds `workspace_default` (the match or null). When a read
-names neither selectors nor `workspace` and the client declared MCP `roots`,
-the service fills `workspace` from the client's first `file:` root
-(`roots/list`, once per session, refreshed on `roots/list_changed`, 2 s wait);
-roots are deprecated by SEP-2577 in newer protocol versions, so explicit
-`workspace` remains the primary path. Every read that takes `limit` and can
-span several indexes also takes `limit_per_index` (1–100): each index gets
-exactly that many results and `limit` becomes the overall cap. Members report
-`index_name` and `elapsed_ms` and are read concurrently up to the query
-concurrency.
-**Parity:** `airk tools call --index/--set/--workspace` (with
-`limit_per_index` in `--args`) and the Workbench's named-index selection and
-**Max results per index** reach the same service path and return the same
-complete result; only documented timing (`elapsed_ms`) differs between runs.
-Setup and limits: [agent integration](../setup/agent-integration.md#select-scope-and-provision-the-actual-client).
-The text below predates per-call scope; references to launches, grants and
-connection-bound scope describe earlier transports and contracts.
+The resident loopback HTTP service advertises six read tools. Use `find_code` and `related_code` for code evidence, `read_document` for indexed documents, `trail_query` and `read_work` for Workbench records, and `airk_help` for guidance. The service resolves each project read against the connection’s configured scope or the workspace default. The native CLI also accepts per-call selectors. [Agent setup and scope](../setup/agent-integration.md#select-scope-and-provision-the-actual-client)
+
+The following sections describe native reads and their earlier transports. The current agent tool schemas are available through `tools/list`.
 
 P7 adds explicit reviewed combined sessions, unique-index execution, shared
 budgets and complete member-qualified results. [Combined-read contracts](combined-reads.md)
@@ -60,7 +35,7 @@ For the purpose, inputs, examples and implementation/tests of every tool, read t
 
 AIRK 1.8.7 includes the response preparation work that reduces repeated response preparation without changing tool schemas, returned evidence or byte-budget semantics: status shares scalar metadata within one authorized read, inventory counts exact encoded path sizes, help avoids temporary content copies during complete-reply sizing, and immutable built-in catalogs are reused. Dynamic project authority remains per request. See the [implementation and validation ledger](../../history/optimizations.md).
 
-`parse` prepares or executes finite read-only evidence plans with schema `airk.parse.request/1`, one of text/recipe/plan and mode prepare/execute. It shares the Workbench native runner, exact publication checks, scope and aggregate budgets. See [examples, limits and qualification](../../history/campaigns/workbench-1.7/implementation.md). It works without Explorer and never writes sources, indexes or invokes an agent.
+`parse` prepares or executes finite read-only evidence plans with schema `airk.parse.request/1`, one of text/recipe/plan and mode prepare/execute. It shares the Workbench native runner, exact publication checks, scope and aggregate budgets. See [examples, limits and qualification](../../history/campaigns/workbench-1.7/implementation.md). It runs against native evidence and leaves sources and indexes unchanged.
 
 In 1.8.7 the plan runner delegates all 17 inner reads to the canonical MCP handlers. Complete results, native `items`, coverage, provenance, readiness, continuation and error receipts are retained in `steps[].result` within the aggregate payload/output budgets. Workbench asks for full responses and rich facts unless compact is selected. CLI tool calls and read aliases use the same response adapter; direct status/diagnostics and completed plan steps report `query_concurrency` from their outer request's admission observation. [The parity audit](read-interface-parity.md) documents command defaults and the remaining transport observations.
 
@@ -84,7 +59,7 @@ Each launch fixes an explicit allowlist of configured source scopes (or legacy p
 
 Multiple agents can launch independent stdio connections against the same root/data-directory/collection and query one shared disk index concurrently. No agent owns the collection. Reads continue during indexing and later requests reopen the published generation; compare exact publication tokens when combining results from multiple calls. A numerical generation alone does not establish identity. See [shared-collection behavior](../indexing/collections.md#multiple-agents-sharing-one-collection).
 
-The unpublished 1.8.14 implementation serves one `airk` connection with 29 unprefixed tools (the historical 1.6.4 catalog has 27). The nineteen native read-only tools including `parse` and `query_scope` are joined by projects, reviewed Explorer drafts, template discovery, validation, proposal status and shared handoffs. See [the complete catalog, rationale and migration contract](unified-mcp.md) and [current qualification record](../../releases/release-1.8.14.md). Old prefixed calls remain hidden compatibility aliases. Evidence scope never follows UI selection; multiple configured bindings require project explicitly. The editor adapter is optional and native evidence does not depend on an open window.
+In 1.9 the resident connection advertises `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. See the [tool catalog](unified-mcp.md) for scope and the wider native interface.
 
 `index_status {}` is intended for routine agent preflight. Its response modes all stay lightweight, with no imported fact payload loads, process hashing, detailed service work probes or editor process. The 1.8.0 F06a candidate allows up to ten seconds for shared cold runtime setup, followed by a two-second status-observation budget. Setup uses the retained attempt's original start time; another caller cannot restart its allowance. `status_timeout` reports `index_error.stage` as `setup` or `observation`, with unknown readiness and null publication/counts. Public `index_status` and hidden `airk_status` share this contract. A scoped status whose observation deadline expires after it was dispatched on a connection, while that connection's service instance reports an uptime under five minutes, returns a successful status instead of a refusal. A setup timeout, which reaches no connection, keeps its refusal. The status has `index_error.code: service_starting`, `stage: observation`, `retryable: true` and `warm_up: {uptime_ms, startup_window_ms}`, with unknown readiness and null publication and counts. Check status again shortly. Any other deadline or refusal is unchanged; see the [project connection contract](../../../crates/airk-frontend/src/project_client/CONTRACT.md#service-starting-status-6-december-2026-coordinator-contract-decision). Genuine preparation/verification failures retain their original error chain internally and for direct native callers. The MCP bridge returns its existing generic `isError` response; it does not misreport those failures as deadline expiry or expose the underlying error chain.
 
@@ -94,7 +69,7 @@ In 1.8.7, a setup deadline that closes admission retains its typed expiry after 
 
 ## Implemented tools
 
-`help` combines native documentation and optional bundled Explorer guidance. With no arguments it returns an overview and 35-topic catalog covering CLI/MCP usage, indexing/jobs, health, freshness, models, resources, storage, installation/retirement, troubleshooting, privacy and interpretation limits. `topic` selects bundled version-matched guidance; `command` selects exact public command help generated from the native executable's parser; `tool` selects a current MCP description/schema. It executes no command and reads no sources/indexes. Help needs no workspace registration. Since split Phase 4, `airk tools` commands, including `tools call airk_help`, are answered by the running service.
+`airk_help` returns version-matched guidance, public command help and tool schemas. It is available before a workspace is registered and runs without reading indexed sources.
 
 Help accepts `max_bytes` (4096–32768, default 8192) and 1-based `start_line`. Repeat the same selector with `next_line` to continue. The budget covers the complete help JSON payload. Unknown selectors, conflicting command/tool requests and out-of-range budgets fail explicitly. Native command help is unavailable explicitly when a non-native host supplies no parser catalog. Both response modes return the same guidance.
 

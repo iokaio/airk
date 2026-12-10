@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {build} from '../../vscode/node_modules/esbuild/lib/main.js';
+import {build} from 'esbuild';
 import {readFile} from 'node:fs/promises';
 const result=await build({entryPoints:[new URL('../src/guidedEvidence.ts',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1')],bundle:true,write:false,format:'esm',platform:'browser'});
 const api=await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);

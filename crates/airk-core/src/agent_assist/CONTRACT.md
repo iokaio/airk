@@ -1,4 +1,4 @@
-# Agent assistance facts: contract
+# Agent evidence facts: contract
 
 Owner: `airk-core/src/agent_assist.rs` (shapes and the compiled catalog) and
 `airk-kernel/src/agent_assist.rs` (the lookup). Plan:
@@ -659,8 +659,7 @@ and no replacement notice. `MCP_TOOLS` (`airk-core/src/tool_names.rs`) is
 exactly `find_code` and `related_code`, native `airk_find_code` and
 `airk_related_code`; their public and operation names are the same, so they
 need no rename row. The surviving native reads remain in the catalog for the CLI (`airk tools call`),
-Explorer and Workbench. Decision 72 retires Answer and Gather Context across
-those surfaces.
+Admin and Workbench.
 
 The resident MCP instructions describe its tools. `airk agents connect`
 writes MCP and hook configuration. Workbench uses its owned base instructions
@@ -677,7 +676,7 @@ four `related_code` locations with `basis: fact` (decision A10), confirmed in
 the working folder, once each a session and never a file the agent has
 already read; nothing when the search or read named no indexed definition.
 
-## Decision A14: agent assistance settings, `airk.agent.settings/1`
+## Decision A14: agent settings, `airk.agent.settings/1`
 
 Decided by the user on 28 November 2026 (`docs/history/campaigns/arbiter/back-to-rust.md`
 question 30): the tuning levers become settings, kept in one JSON file and
@@ -732,8 +731,7 @@ value of the section. Refusals: `settings_revision_changed`,
 (`agents.settings`, read; `agents.settings_apply`, natural mutation) in
 `fixtures/split/i3/admin_operations.json`; the I3 schema carries both shapes.
 The Admin page is the "Agent settings" view of the Agents destination, with
-Restore Default on each row and Restore All Defaults for a section. Explorer
-has no settings editor.
+Restore Default on each row and Restore All Defaults for a section.
 
 The flag `hooks.facts.coveringTests` controls all covering-test additions.
 With that flag enabled, `hooks.covering.onRead` (default true) offers at
@@ -952,7 +950,7 @@ Recorded 29 November 2026 with the user's approval of
 It amends A9 and A10.
 
 - **History is retired.** AIRK keeps no record of past publications' changes.
-  There is no `changes` operation, CLI change command or Explorer change view.
+  There is no `changes` operation, CLI change command.
 - **`related_code` loses `since`.** A request that carries it is refused as an
   unknown field. `changed` lists cited files whose freshness check found the
   live file different from the index.

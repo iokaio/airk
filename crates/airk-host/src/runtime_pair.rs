@@ -344,7 +344,7 @@ pub fn single_executable(main: &Path) -> Result<bool> {
 pub fn require_legacy_stdio(main: &Path) -> Result<()> {
     ensure!(
         !single_executable(main)?,
-        "stdio_mcp_retired: AIRK 1.8.14 uses the service's localhost HTTPS MCP endpoint. Reconnect through AIRK Explorer or use `airk setup` with an existing catalog/combined selection; migrate older owned configurations with `runtime http-legacy-connection`. Do not launch `airk mcp`, `bridge`, or an AIRK launcher."
+        "stdio_mcp_retired: AIRK uses the service's loopback HTTP MCP endpoint. Reconnect with airk agents connect --client <client> from the agent's working folder, or use AIRK: Connect and Repair Agents (v2) in VS Code."
     );
     Ok(())
 }

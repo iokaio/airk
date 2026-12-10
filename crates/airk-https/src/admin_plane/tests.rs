@@ -2617,7 +2617,7 @@ async fn invalid_original_read_parent_observes_no_scope_or_backend() {
                 "search.call",
                 Some(&cookie),
                 ControlMethod::ToolsCall {
-                    tool: "airk_answer".into(),
+                    tool: "airk_search".into(),
                     arguments: serde_json::Map::new(),
                     selection: ToolSelection::Admin,
                     response_mode: airk_core::service::ToolResponseMode::Full,

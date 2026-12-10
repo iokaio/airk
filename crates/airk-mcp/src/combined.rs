@@ -136,7 +136,7 @@ fn parse_agent_code_arguments(
             let parsed: crate::FindCodeArgs = serde_json::from_value(arguments)?;
             ensure!(
                 parsed.assist_profile.is_none() && parsed.assist_hook.is_none(),
-                "private assistance controls"
+                "private agent settings"
             );
             ensure!(
                 present(&parsed.query, MAX_QUERY_BYTES),
@@ -163,7 +163,7 @@ fn parse_agent_code_arguments(
             let parsed: crate::RelatedCodeArgs = serde_json::from_value(arguments)?;
             ensure!(
                 parsed.assist_profile.is_none() && parsed.assist_hook.is_none(),
-                "private assistance controls"
+                "private agent settings"
             );
             ensure!(
                 matches!((&parsed.target, &parsed.change),
@@ -199,7 +199,7 @@ pub fn validate_native_arguments(
     validate_arguments(tool, args, false)
 }
 
-/// Window callers can combine the two local assistance reads over one member.
+/// Window callers can combine the two local agent reads over one member.
 pub fn validate_window_arguments(
     tool: &str,
     args: &serde_json::Map<String, Value>,
@@ -399,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn local_assistance_admission_preserves_the_open_read_contract() {
+    fn local_agent_read_admission_preserves_the_open_read_contract() {
         for (tool, args) in [
             ("airk_session_map", json!({"focus":"components"})),
             ("airk_covering_tests", json!({"path":"src/lib.rs"})),

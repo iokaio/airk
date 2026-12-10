@@ -67,7 +67,7 @@ cargo clippy -p airkctl --all-targets --locked --timings --target "$target" -- -
 cargo nextest run --profile ci --test-threads 2 -p airk-process -p airkctl --locked --timings --target "$target"
 with_ort cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features \
   --features local-inference --lib --test native_read_retry --test legacy_native --test pdf_worker \
-  --test unix_guardian --test native_worker_storage --test combined_reads --test explorer_assistance \
+  --test unix_guardian --test native_worker_storage --test combined_reads \
   --locked --timings --target "$target"
 with_ort cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference \
   -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service \
@@ -291,8 +291,8 @@ The first failed graceful attempt remains bounded diagnostic evidence in the
 upgrade journal even if a later exact-image hard stop succeeds. No unexecuted
 branch is recorded as a successful semantic or Mac upgrade.
 
-Use reviewed index setup and the current Search scope / Index library / Index
-sets flows. One Explorer per window, automatic compatible AIRK host handoff,
+Review index setup, scope selection and index sets in Management. Workbench
+editor activation, compatible AIRK host handoff,
 dismissed notices, typed source-change busy refusals without mutation replay,
 Stop/uninstall ownership and exact-owned fixture cleanup remain installed tests.
 Mac login consent/registration, signed upgrade/rollback, offline extracted-ticket

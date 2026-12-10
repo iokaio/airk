@@ -21,7 +21,7 @@ pub use crate::tool_catalog::CONFIGURED_SCOPE;
 pub fn list_scopes_tool() -> Tool {
     serde_json::from_value(json!({
         "name": LIST_SCOPES,
-        "description": "List every index and index set this AIRK installation can read: id, name, description (stored, or generated from the name and paths), indexed source paths and catalog readiness; a set lists its member indexes. The first page also lists workspace_defaults: the search scope applied in the AIRK Explorer for each workspace folder. Pass ids or exact names as index_ids/index_set_ids on read tools. Pages follow next_cursor at one catalog revision. Never reads evidence or opens sources.",
+        "description": "List every index and index set this AIRK installation can read: id, name, description (stored, or generated from the name and paths), indexed source paths and catalog readiness; a set lists its member indexes. The first page also lists workspace_defaults: the default scope saved for each workspace folder with airk scope default. Pass ids or exact names as index_ids/index_set_ids on read tools. Pages follow next_cursor at one catalog revision. Never reads evidence or opens sources.",
         "inputSchema": {"type":"object","additionalProperties":false,"properties":{
             "cursor":{"type":"string","minLength":1,"maxLength":64,"description":"next_cursor of the previous page; expires when the catalog changes."}}},
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}
@@ -44,7 +44,7 @@ fn workspace_schema(list: bool) -> Value {
     let description = if list {
         "Optional absolute path of your working folder: adds workspace_default, the default scope that applies to it (or null). Filled from your MCP roots when your client provides them."
     } else {
-        "Absolute path of your working folder. With no index_ids/index_set_ids, reads the search scope applied for this folder (or the nearest containing folder) in the AIRK Explorer. Filled from your MCP roots when your client provides them."
+        "Absolute path of your working folder. With no index_ids/index_set_ids, reads the default saved with airk scope default for this folder or its nearest containing folder with a default. Filled from your MCP roots when your client provides them."
     };
     json!({"type":"string","minLength":1,"maxLength":4096,"description":description})
 }
@@ -247,7 +247,7 @@ mod tests {
                 .to_owned()
         };
         assert!(described("index_ids").contains("A scope is required"));
-        assert!(described("workspace").contains("AIRK Explorer"));
+        assert!(described("workspace").contains("airk scope default"));
         let list = local_catalog()
             .into_iter()
             .find(|tool| tool.name == LIST_SCOPES)

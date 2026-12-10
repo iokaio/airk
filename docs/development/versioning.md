@@ -17,7 +17,7 @@ python scripts/release-version.py check --expected 1.8.219
 ```
 
 After a version or interface change, regenerate native Help, the native-emitted
-UI fixtures, shared Help manifest and Explorer catalog through their owners,
+UI fixtures and shared Help manifest through their owners,
 then compile and seal the affected UI assets before building the matching native
 pair. Packaging consumes tested artifacts. Exact build and qualification order
 is in [CI and builds](ci-and-builds.md); a source-version check alone proves
@@ -129,8 +129,6 @@ and failed-attempt evidence. Publication still requires exact-source qualificati
 and successful release workflows.
 
 Use one numeric `major.minor.patch` version for the Rust workspace, every local AIRK crate in `Cargo.lock`, `packages/vscode/package.json`, and both root package entries in `packages/vscode/package-lock.json`. The compiled main, runtime metadata, native ZIP and VSIX must agree with that source version. The next candidate build uses `1.8.23`; a release dispatch/tag must use the separately reviewed, fully validated source version. The intended public 1.9.0 release requires separate qualification and promotion. The working-version adjustment authorizes no CI dispatch or publication.
-
-The generated offline template catalog in `crates/airk-mcp/src/explorer_templates.json` also embeds the extension version. After synchronizing manifests, compile the extension TypeScript modules and run `node packages/vscode/scripts/build-explorer.cjs --write-mcp-catalog`; review the generated diff. Normal extension compilation rejects catalog drift.
 
 The numeric working-version adjustment alone introduces no registry or collection-policy
 migration. The 1.8.14 implementation separately requires registry contract 13

@@ -15,7 +15,7 @@ The historical `check-service-console-client.cjs` fixture refuses current
 single-image payloads. Its dated results below do not qualify a modern
 Management repair/configuration or controller upgrade/rollback sequence.
 
-From 1.5.0 the console's controls are presented in **AIRK Explorer › Management** (Projects, Activity, Repair, Indexing, Storage, Service, Agents, Usage and Logs). The Explorer drives the same controller described here, so journaled requests, confirmations, paging and validation are unchanged. The separate **Service Console** webview view was removed in 1.5.0 together with its HTML rendering and the `airk.explorer.showServiceConsole` setting; the controller, request journal and diagnostic report described here remain and serve Management. Descriptions below of console buttons and panels are the historical 1.4 presentation; the same actions now appear on the matching Management tab. See the [Explorer design](../../history/campaigns/explorer/AIRK_Explorer_Final_Design.md).
+In 1.9, open **AIRK: Open Management (v2)** to inspect indexes, jobs, service recovery and agent connections. The console buttons and panels described below belong to the 1.4 interface.
 
 Installation and upgrades now display a VS Code progress notification with the current stage: version and payload checks, staging, native activation, agent connection updates, workspace setup and cleanup. Progress uses actual stages without an invented percentage. On Windows and Linux, an admitted upgrade hard-stops verified preceding AIRK processes and disconnects their clients; success and failure remain explicit. VS Code owns the earlier VSIX installation UI, before AIRK can activate.
 

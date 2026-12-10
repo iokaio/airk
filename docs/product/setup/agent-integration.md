@@ -5,7 +5,7 @@ loopback, at `http://127.0.0.1:<port>/mcp`. MCP connections and reads do not sta
 AIRK command, launcher, proxy, credential helper or Node bridge, and no process
 runs for each agent. Stdio MCP is retired. The listener URL comes from verified
 native discovery: an occupied preferred port can select another saved port, so
-copy the actual endpoint (`rk agents endpoint`) rather than assuming a
+copy the actual endpoint (`airk agents endpoint`) rather than assuming a
 machine-wide fixed port. Since local trust plan C (23 November 2026) there is no
 AIRK CA, certificate or client trust step; see the
 [local HTTP API](../interfaces/local-http-api.md#what-still-guards-the-api) for the guards
@@ -33,36 +33,17 @@ Ask and Workbench child controls are unavailable for both. [Windows modes and li
 
 ## Retrieval, ranking and contextual questions
 
-MiniLM remains the bundled embedding encoder for native candidate retrieval.
-The approved source design adds independently enabled **Focus**
-(Qwen3-Reranker-0.6B) and **Arbiter** (Qwen3-1.7B); an Answer's
-`decisions[].model` names `arbiter`. The Large model (Qwen3-4B) was retired. Focus can assist ordinary
-retrieval while Context is off; Context guides bounded evidence gathering.
-Controls and new profiles remain under implementation/qualification.
-
-The `gather_context` MCP tool gathers contextual evidence for a question and
-retains source receipts, gaps, work and stop reasons. It differs from
-`read_around`, which
-expands lines around an indexed coordinate. Neither model advice nor stage
-enrollment expands the scope a call names or resolves. Inspect the running
-catalog and native status for supported operations and active profiles.
-
-The [Arbiter operator guide](../../history/campaigns/arbiter/user-guide.md) explains stage/index consent,
-explicit model provisioning, hardware admission, offline use, selected versus
-active state and fallback. A reranker cannot recover evidence absent from the
-candidate set, and a relevance score is not a sufficiency guarantee.
+MiniLM encodes indexed evidence for local retrieval. Use `find_code` to locate code or a passage, `related_code` to follow a symbol or investigate a proposed change, and `read_document` to inspect indexed documents at their original locations. Keep the returned scope, citation and revision with each finding. `airk_help` describes the tools published by the running service.
 
 ## Select scope and provision the actual client
 
-**Connect (U110).** In the Explorer's **Management → Agents**, pick the agent
+**Connect (U110).** In **AIRK: Connect and Repair Agents (v2)**, pick the agent
 (Claude Code, Codex or VS Code / GitHub Copilot) and **Connect**; the page then
 shows its status, the endpoint with **Copy**, and this window's workspace
-default. These examples use `rk`, the shortcut for `airk`; see
-[Windows, macOS, Linux and portable invocation](../../cli.md#run-commands-with-rk)
-for PATH prerequisites. From a terminal:
+default. From a terminal, choose the client you want to connect:
 
 ```console
-rk agents connect --client claude|codex|vscode [--user] [--project-folder <folder>]
+airk agents connect --client claude|codex|vscode [--user] [--project-folder <folder>]
 ```
 
 Connect writes only AIRK's entry in the agent's configuration file: the
@@ -71,7 +52,7 @@ the `X-AIRK-Scope` header. It writes no
 `Authorization`, no `headersHelper`/`http_headers_helper` and creates no
 connection; entries are recognized by URL. Other servers, comments, disabled
 states and policies are kept. `--connection-id` and `--selection-file` are
-refused; `--open` is accepted and ignored. `rk agents list` reports older
+refused; `--open` is accepted and ignored. `airk agents list` reports older
 entries that still carry a token, a helper or a `<connection-id>` placeholder
 as needing repair (`https_unknown_connection` with that detail), and `rk
 agents repair` strips those fields. Since 23 November 2026 (local trust plan
@@ -83,7 +64,7 @@ gets a fixed placeholder, which the endpoint ignores.
 
 **Scope is configured, not chosen (27 November 2026).** An agent never lists
 or selects indexes: that would spend a model round trip on something the user
-already knows. `rk agents connect --scope <name>` writes the index set or
+already knows. `airk agents connect --client <client> --scope <name>` writes the index set or
 index the agent reads, by id or name, into its configuration entry as the
 `X-AIRK-Scope` header, beside `X-AIRK-Response-Mode`. Connecting again with
 another `--scope` replaces it. The tools an agent sees take no scope argument.
@@ -103,25 +84,25 @@ Results carry `structuredContent.read_scope` = `{source: "configured" |
 ambiguous or unknown names refuse `scope_name_ambiguous` or
 `scope_name_unknown`.
 
-The CLI keeps per-call scope: `rk tools call --index <id|name>…`, `--set
+The CLI keeps per-call scope: `airk tools call --index <id|name>…`, `--set
 <id|name>…` and `--workspace <folder>`, and `list_scopes` (formerly
 `list_indexes`) lists every index and index set with its id, name,
 description and indexed folders, with `workspace_defaults` on its first page.
-**Workspace defaults.** The Explorer's applied search scope is stored as the
-default of every folder of its VS Code window. AIRK Service persists them
+**Workspace defaults.** Use `airk scope default` to set the
+default for each named workspace folder. AIRK Service persists them
 (`agent-workspace-defaults.json` in its private HTTP directory, at most 256
 entries); they survive restarts and closed windows. A changed default applies to
 the agent's next call without a reconnect or configuration rewrite. From a
 terminal:
 
 ```console
-rk scope default --workspace <abs-folder>… [--index <id>]… [--set <id>]…
-rk scope defaults
+airk scope default --workspace <abs-folder>… [--index <id>]… [--set <id>]…
+airk scope defaults
 ```
 
 With no `--index`/`--set`, `scope default` clears the folders' default. Both
 print `{"schema":1,"entries":[{folder,index_ids,index_set_ids,applied_unix_ms}]}`.
-`rk tools call --workspace <folder>` follows the same resolution as MCP.
+`airk tools call --workspace <folder>` follows the same resolution as MCP.
 
 **MCP roots.** When the connection has no configured scope and the client
 declared the MCP `roots` capability, the service asks the client (`roots/list`,
@@ -140,9 +121,8 @@ up to the machine's query concurrency. Scopes are a convenience, not a
 boundary: the CLI can name any index.
 
 A named index is read whole (every enabled source root); an index set is read as
-its member indexes, each whole. Index and index-set descriptions are edited in
-the Explorer's Search scope (**Edit description**) or with `rk library
-describe --index <idx_…>|--set <prj_…> --text <text>|--clear --yes`; without a
+its member indexes, each whole. Index and index-set descriptions are edited with
+`airk library describe --index <idx_…>|--set <prj_…> --text <text>|--clear --yes`; without a
 stored description, `list_scopes` generates one from the name and source paths.
 Removing an agent in Management → Agents deletes AIRK's entry from its
 configuration file.
@@ -168,55 +148,14 @@ ownership or incomplete retirement remains an explicit blocker.
 No client needs a CA bundle, `NODE_EXTRA_CA_CERTS` or `CODEX_CA_CERTIFICATE`
 for AIRK.
 
-### Long Answer calls and client timeouts
-
-`airk_answer` runs a local multi-round loop and may take minutes: its
-`budget.deadline_ms` defaults to 300,000 ms and may be raised to 600,000 ms.
-AIRK delivers within that deadline plus 5 s, returning a partial reply rather
-than nothing when time runs out. Every other tool keeps its 120 s operation
-and 125 s transport limits. A client asks for less time by sending a smaller
-`deadline_ms`; AIRK honours it. A client's own tool-call timeout can still cut
-a call off first, so raise it where the client has one:
-
-- **Codex.** `tool_timeout_sec` defaults to 60 s per tool call
-  ([Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)).
-  `rk agents connect --client codex` and `rk agents repair` write
-  `tool_timeout_sec = 605` into AIRK's `[mcp_servers.<key>]` table, keeping a
-  larger value you set. `rk agents repair` also raises a missing or shorter
-  `tool_timeout_sec` on an otherwise healthy Codex entry, and its action then
-  reports `"toolTimeoutSec": 605`. For an entry you wrote yourself, add
-  `tool_timeout_sec = 605`.
-- **Claude Code.** The wall-clock tool limit `MCP_TOOL_TIMEOUT` defaults to
-  about 28 hours, and a per-server `"timeout"` (milliseconds) in `.mcp.json`
-  overrides it as a hard limit that progress does not extend; leave both unset
-  or at least 605,000 ms. The idle limit `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`
-  (30 minutes on stdio, 5 minutes on HTTP by default) is reset by progress
-  notifications ([Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)).
-  AIRK sends an MCP progress notification on the request's progress token at
-  least every 15 s while an Answer runs, which keeps that idle limit from
-  being reached. Claude Code moves a call to a background task after 2 minutes
-  only for servers that support MCP tasks, which AIRK does not. Measured with
-  headless Claude Code 2.1.330 on 22 November 2026: on stdio it waited for
-  150 s, 330 s and 610 s calls, with or without progress; on HTTP it waited
-  for a 330 s call that sent progress and aborted one that sent nothing for
-  300 s ("sent no response or progress for 300s").
-- **VS Code / GitHub Copilot.** Its documentation states no tool-call timeout
-  or progress handling ([MCP servers in VS Code](https://code.visualstudio.com/docs/copilot/customization/mcp-servers)).
-  If long Answers are cut off, send a smaller `deadline_ms`.
-
-The MCP specification lets a client reset its timeout on progress but asks it
-to keep a maximum regardless
-([MCP lifecycle, timeouts](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)),
-so progress cannot replace a large enough client timeout.
-
 ### Legacy credential entries
 
 Before U110, Claude Code's `headersHelper` and Codex's
 `mcp_servers.<id>.http_headers_helper` ran `airk agents credential
 --connection-id <id> --format header-json`, and VS Code entries used the
 `airk.httpCredential` command input. Those fields are no longer needed: the
-endpoint ignores `Authorization`. `airk agents list` and Explorer report such
-entries as needing repair, and `airk agents repair` (or Explorer's Connect)
+endpoint ignores `Authorization`. `airk agents list` and Management report such
+entries as needing repair, and `airk agents repair` (or Management's Connect)
 rewrites them to the URL-only form, removing the VS Code credential input that
 nothing references any more. The per-window session (`airk session`) never
 returns bearer tokens.
@@ -270,9 +209,9 @@ unverified; historical stdio formats do not qualify those fields.
 
 Source owners are the [extension client catalog and serializers](../../../packages/vscode/src/model.ts),
 [native setup (payload installation only since local trust plan B)](../../../crates/airk-cli/src/main.rs),
-[owned configuration locations](../../../packages/vscode/src/agentMigration.ts),
+[owned configuration locations](../../../crates/airkctl/src/agents/config/locations.rs),
 [Codex and Claude configuration editors in `airk`](../../../crates/airkctl/src/agents/config/edit.rs) and
-[Claude project configuration](../../../packages/vscode/src/agentConfig.ts).
+[Claude project configuration](../../../crates/airkctl/src/agents/config/edit.rs).
 The [implementation ledger](../../research/one-airk-implementation.md) retains the
 dated Codex TLS spike and installed-extension evidence with their original
 artifact identities. Unsupported clients stay blocked; classification completes
@@ -419,16 +358,16 @@ reuse an old namespace or silently broaden the client selection.
 
 ### Connect from a terminal
 
-Without the Explorer, write the entry and, optionally, a workspace default:
+From the command line, write the entry and, optionally, a workspace default:
 
 ```console
-rk agents connect --client codex
-rk scope default --workspace <abs-folder> --set <index-set-name> --index <index-name>
-rk tools call search_passages --workspace <abs-folder> --args '{"query":"…"}'
+airk agents connect --client codex
+airk scope default --workspace <abs-folder> --set <index-set-name> --index <index-name>
+airk tools call search_passages --workspace <abs-folder> --args '{"query":"…"}'
 ```
 
 `--index` and `--set` take ids or exact names and replace the folder's whole
-default; with neither, the default is cleared. `rk tools call --workspace`
+default; with neither, the default is cleared. `airk tools call --workspace`
 resolves scope exactly as an MCP read passing `workspace` does, and `airk
 tools call --index/--set` reads named indexes and sets through the same read
 path. Pass `limit_per_index` in `--args`, for example

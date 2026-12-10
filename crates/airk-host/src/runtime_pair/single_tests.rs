@@ -11,7 +11,7 @@ fn retired_stdio_rejects_modern_missing_and_malformed_receipts_but_preserves_leg
     let root = payload_root(&main)?;
     let receipt = root.join("airk-runtime.json");
     let error = require_legacy_stdio(&main).unwrap_err().to_string();
-    assert!(error.contains("stdio_mcp_retired") && error.contains("HTTPS"));
+    assert!(error.contains("stdio_mcp_retired") && error.contains("loopback HTTP MCP endpoint"));
     assert!(require_legacy_inference_process(&main).is_err());
     let mut pair = RuntimePair {
         schema: 2,

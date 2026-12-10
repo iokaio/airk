@@ -1403,7 +1403,7 @@ function SetDetail(props: {
 // catalog.apply review the Index sets panel uses. One click runs both reviewed
 // changes; neither needs a typed confirmation in that panel either.
 
-const READ_THROUGH_SET = 'Agents and the Explorer read an index through an index set.';
+const READ_THROUGH_SET = 'Agents and the Workbench read an index through an index set.';
 /** Index-set pages read while looking for a set with the index's name. */
 const MAX_SET_PAGES = 16;
 

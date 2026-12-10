@@ -56,7 +56,7 @@ Managed current-version writers participate in this protocol; raw filesystem cha
 
 See [collection retention](collections.md#retention-and-removal) and [transactional relocation](storage-relocation.md).
 
-In the sidebar, **Storage limits…** edits collection/shared limits while preserving other 1.2 collection overrides. **Reclaim Unreferenced Index Objects** runs current cleanup. Lowering a quota may first clean the selected collection; saving still refuses limits below live allocations. Historical retention controls are unavailable. No disk space is preallocated.
+Read the configured collection and shared limits with `airk settings project quota_policy`. Use `airk settings project quota_status` to inspect capacity. Lowering a quota may first clean the selected collection. Saving refuses limits below live allocations. No disk space is preallocated.
 
 Failed capacity admission retains the published index. The extension stops automatic retries for that collection until Resume or Index now is selected, rather than retrying on every file change. Physical disk-space checks remain independent of logical quotas.
 

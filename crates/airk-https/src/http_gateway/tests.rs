@@ -170,7 +170,7 @@ impl RemoteTools for Echo {
         args: serde_json::Map<String, serde_json::Value>,
     ) -> RemoteFuture<'_> {
         Box::pin(async move {
-            // A held call stands in for a long Answer (final plan 12.4).
+            // Simulate a read that occupies its slot until completion.
             if let Some(seconds) = args.get("hold_seconds").and_then(serde_json::Value::as_u64) {
                 tokio::time::sleep(Duration::from_secs(seconds)).await;
             }
@@ -1804,11 +1804,12 @@ async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyh
     Ok(())
 }
 
-/// Public MCP refuses the retired Answer name before dispatch. A supported
+/// Public MCP refuses an unadvertised native tool before dispatch. A supported
 /// read accepts a progress token and returns its full result without progress
 /// notifications.
 #[tokio::test(start_paused = true)]
-async fn mcp_refuses_answer_and_completes_offered_read_with_progress_token() -> anyhow::Result<()> {
+async fn mcp_refuses_unadvertised_tool_and_completes_offered_read_with_progress_token()
+-> anyhow::Result<()> {
     let mut f = fixture(57441)?;
     Arc::get_mut(&mut f.gateway.0)
         .context("the fixture gateway is not shared yet")?
@@ -1852,7 +1853,7 @@ async fn mcp_refuses_answer_and_completes_offered_read_with_progress_token() -> 
         .await;
     assert!(ready.status().is_success());
     ready.into_body().collect().await?;
-    for (id, tool, refused) in [(2, "airk_answer", true), (3, "find_code", false)] {
+    for (id, tool, refused) in [(2, "airk_symbols", true), (3, "find_code", false)] {
         let started = tokio::time::Instant::now();
         let response = f
             .gateway

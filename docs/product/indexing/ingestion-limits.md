@@ -27,10 +27,10 @@ Each collection selects how much derived evidence to retain. **Agent Lean (`agen
 
 Start lean and fast. Move to Rich Structure when broader structural facts or declaration continuity help the task, or Detailed when document-unit tracking or its other supported evidence is needed. Search Only suits workflows that require text and citations without structured facts. Richer detail can add extraction work and retained data; semantic inference remains separate, so this is not a guarantee of faster vector indexing.
 
-In the sidebar, choose **Index detail → Evidence to retain** on the collection card. Review the explanation and choose **Save and index** or **Save for next index**. The card distinguishes the configured level from the published level while a change is pending. Changing detail preserves adapter-selection overrides and affects only that collection. The CLI equivalent is:
+Review the extraction policy for the selected collection, then submit the detail level you want to apply at its next index. Changing the level preserves adapter-selection overrides.
 
 ```console
-airk settings extraction_policy
+airk settings project extraction_policy
 echo '{"operation":"detail","level":"agent_lean"}' | airk configure --stdin
 echo '{"operation":"detail","level":"essential"}' | airk configure --stdin
 echo '{"operation":"detail","level":"balanced"}' | airk configure --stdin

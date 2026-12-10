@@ -14,11 +14,11 @@ const bundled = await build({ stdin: { contents: `export * from './packages/ui/s
 });
 const actual = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 
-test('browser navigation retains the twelve destinations and their targets', () => {
+test('browser navigation retains the eleven destinations and their targets', () => {
   assert.deepEqual(actual.MAIN_DESTINATIONS.map(({ title, browser }) => [title, browser]), [
     ['Overview', 'overview'], ['Search', 'search'], ['Indexes', 'index-library'], ['Activity', 'activity'],
     ['Agents', 'agents'], ['Service', 'service'], ['Code', 'search'], ['Documents', 'search'],
-    ['Evidence', 'search'], ['Review', 'search'], ['Strategies', 'search'], ['Help', 'help'],
+    ['Evidence', 'search'], ['Review', 'search'], ['Help', 'help'],
   ]);
   for (const entry of actual.MAIN_DESTINATIONS) assert.ok(actual.browserRoute(entry.browser, 1));
   assert.equal(actual.evidenceDestination('review/tests'), 'review');

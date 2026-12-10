@@ -194,7 +194,7 @@ policy are in progress. The previous narrow reconciliation-continuation adapter
 was superseded before installed qualification.
 
 The installed 1.8.15 refusal happened in preflight before shutdown, despite its
-earlier progress text. Explorer failure publication and progress corrections
+earlier progress text. Editor failure reporting and progress corrections
 remain part of the new candidate: failure must be visible while an unrelated
 connection read is pending, and progress must not claim process exit before it
 is verified.
@@ -293,12 +293,6 @@ connection metadata while retaining ownership checks. Its flat managed
 `http-trust` census is bounded to 1,024 entries and 2 MiB total read work,
 including failed-read and overflow attempts. An old CA copy without proven
 ownership remains preserved with an explicit blocker.
-
-Only the current window's live Assistance creator can retire and positively
-refresh its endpoint. Refresh failure stays visible and retry rechecks current
-ownership; other windows are untouched. This does not enroll a new evidence
-connection automatically. Native completion, host cleanup and client
-reconnection remain separate observations.
 
 ## Standalone Windows EXE and user PATH
 
@@ -672,7 +666,7 @@ outcome; the reset contract does not authorize deleting original sources.
 Explicit Stop and pause preferences remain native. Observation is not authority
 to start a stopped owner or replay a request. Newer runtime versions cannot
 implicitly widen a configured search selection. Accepted source/index work
-retains its native request identity and durable status independently of Explorer.
+retains its native request identity and durable status independently of the editor.
 
 Upgrades journal `staged_verified`, `quiescing`, `checkpoint_ready`, `old_stopped`,
 `activation_prepared`, `candidate_started`, `committed` and `retiring` boundaries,
@@ -758,8 +752,7 @@ fresh installation.
   the on-demand service.
 - **Refusals.** A refused registration (OS policy, or the unqualified macOS
   shared adapter) keeps on-demand operation and is reported. It never fails
-  installation. Explorer then starts a service that ended without a Stop
-  request once for that stopped instance, and never after an explicit Stop.
+  installation. Use **AIRK: Start AIRK Service** in VS Code when a manual start is needed.
 - **Windows console.** The sign-in entry detaches from a console that no other
   process shares, so Task Scheduler's console window does not remain open.
 
@@ -839,8 +832,7 @@ references whose files are already missing, the old endpoint and its CA.
 
 Before `--apply`, the VS Code extension captures the affected agent entries in
 project and user-level configuration files into a reconnect ledger
-(`airk.reconnect.ledger.1`). After installation, Explorer offers **Reconnect**
-for them; see [agent setup](agent-integration.md#reconnecting-after-a-replacement).
+(`airk.reconnect.ledger.1`). After installation, use **AIRK: Reconnect Coding Agents…** in VS Code; see [agent setup](agent-integration.md#reconnecting-after-a-replacement).
 Standalone `airk setup` uses the same replacement boundary. Source folders are
 never touched.
 

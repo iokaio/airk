@@ -11,7 +11,6 @@ export const MAIN_DESTINATIONS = [
   { id: 'docs', title: 'Documents', browser: 'search' },
   { id: 'evidence', title: 'Evidence', browser: 'search' },
   { id: 'review', title: 'Review', browser: 'search' },
-  { id: 'strategies', title: 'Strategies', browser: 'search' },
   { id: 'help', title: 'Help', browser: 'help' },
 ] as const;
 export type Destination = typeof MAIN_DESTINATIONS[number]['id'];
@@ -31,26 +30,18 @@ export const EVIDENCE_TOOLS = [
   {title:'Documents',guide:'workbench-read-document',description:'Inspect indexed document facts with extraction limits and original page, slide or sheet locations.',entries:[['docs/facts','Document facts']]},
   {title:'Evidence',guide:'workbench-search',description:'Inspect citations, check their saved-source state. AIRK keeps no change history; use Git for changes.',entries:[['evidence/inspector','Inspector'],['evidence/checker','Check citations']]},
   {title:'Review',guide:'workbench-impact',description:'Review Git staged/worktree context, bounded impact and test candidates. These views do not execute tests or establish complete semantic impact.',entries:[['review/changes','Git changes'],['review/impact','Impact candidates'],['review/tests','Test candidates']]},
-  {title:'Strategies',guide:'workbench-read-record',description:'Keep guided Library, Studio and Planner workflows, source checks, complete exports and explicit save/import/overwrite review. No autonomous orchestration.',entries:[['strategies/library','Library'],['strategies/studio','Studio'],['strategies/planner','Planner']]},
 ] as const;
-export function isEvidenceToolRoute(route:unknown):boolean {
-  return typeof route==='string'&&EVIDENCE_TOOLS.some(group=>group.entries.some(([entry])=>entry===route));
-}
-export function evidenceToolLabel(route:unknown):string|undefined {
-  for(const group of EVIDENCE_TOOLS){const entry=group.entries.find(([key])=>key===route);if(entry)return `${group.title}: ${entry[1]}`;}
-  return undefined;
-}
 export type EvidenceToolsNode={tag:'section'|'h2'|'h3'|'p'|'div'|'button'|'a';children:readonly(EvidenceToolsNode|string)[];route?:string;href?:string};
-/** Shared named hub. Host actions remain existing guided routes; no read is issued here. */
-export function evidenceToolsPresentation(host:'editor'|'browser',lastRoute?:string,browserRoutes:readonly string[]=[]):EvidenceToolsNode {
-  const node=(tag:EvidenceToolsNode['tag'],...children:(EvidenceToolsNode|string)[]):EvidenceToolsNode=>({tag,children});
-  return node('section',node('h2','Evidence tools'),
-    node('p','Choose a guided workflow. Existing inputs, complete native results, citations, publication identity and full exports stay with their owning view.'),
-    ...(host==='editor'&&isEvidenceToolRoute(lastRoute)?[{...node('button',`Continue ${evidenceToolLabel(lastRoute)}`),route:lastRoute}]:[]),
-    ...(host==='browser'&&browserRoutes.length===0?[node('p','These guided workflows currently open in AIRK Explorer in VS Code. Browser workflow migration is not complete. Open AIRK Explorer → Search → Evidence tools for the named view; browser and editor scopes are separate. The browser native read form remains available without being represented as a replacement for these workflows.')]:[]),
-    ...EVIDENCE_TOOLS.map(group=>node('section',node('h3',group.title),node('p',group.description),
-      ...(host==='editor'?group.entries.map(([route,label])=>({...node('button',`${group.title}: ${label}`),route}))
-        :[...group.entries.filter(([route])=>browserRoutes.includes(route)).map(([route,label])=>({...node('button',`${group.title}: ${label}`),route})),...(group.entries.some(([route])=>!browserRoutes.includes(route))?[node('p',`Editor workflows: ${group.entries.filter(([route])=>!browserRoutes.includes(route)).map(([,label])=>label).join(', ')}. Their browser migration remains incomplete; scopes and host actions are separate.`)]:[]),{...node('a',`Read ${group.title} guide`),href:`#help?guide=${encodeURIComponent(group.guide)}`}]))));
+/** Browser hub for guided reads admitted by its route catalog. */
+export function evidenceToolsPresentation(browserRoutes: readonly string[]): EvidenceToolsNode {
+  const node = (tag: EvidenceToolsNode['tag'], ...children: (EvidenceToolsNode | string)[]): EvidenceToolsNode => ({tag, children});
+  return node('section', node('h2', 'Evidence tools'),
+    ...EVIDENCE_TOOLS.map(group => node('section', node('h3', group.title), node('p', group.description),
+      ...group.entries.filter(([route]) => browserRoutes.includes(route)).map(([route, label]) => ({
+        ...node('button', `${group.title}: ${label}`), route,
+      })),
+      {...node('a', `Read ${group.title} guide`), href: `#help?guide=${encodeURIComponent(group.guide)}`},
+    )));
 }
 
 /** Original destination-keyed vectors, shared by both rails. */
@@ -65,6 +56,5 @@ export const DESTINATION_ICONS: Readonly<Record<Destination, string>> = Object.f
   docs: 'M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h6',
   evidence: 'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6zM8 12l3 3 5-6',
   review: 'M9 5h12M9 12h12M9 19h12M2 5l1 1 2-2M2 12l1 1 2-2M2 19l1 1 2-2',
-  strategies: 'M4 4h6v6H4zM14 14h6v6h-6zM14 7h5v7M7 10v7h7',
   help: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 17h.01',
 });

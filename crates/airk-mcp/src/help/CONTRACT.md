@@ -27,7 +27,7 @@ release guide.
 ## Shared content contract
 
 The approved generation path is the native owner followed by the existing
-validated Explorer Help catalog builder. `content.json` has schema
+Workbench Help manifest builder. `content.json` has schema
 `airk.help.native-content/1` and these required fields:
 
 - `version`: the native package version.
@@ -49,11 +49,7 @@ public authored-content identities. Updating Help content is a content change;
 changing this generated test/build contract requires an explicit reviewed
 decision before consumers.
 
-`packages/vscode/scripts/build-explorer.cjs` consumes those native values and
-the authored `packages/vscode/src/explorerHelp/*.md` front matter and bodies.
-It retains existing topic IDs, aliases, route, area, applicability, related Help
-IDs, source and complete body. Its single output is
-`packages/ui/generated/help-manifest.json`, schema `airk.help.manifest/1`.
+`packages/vscode/scripts/build-explorer.cjs` derives the UI topics from the native IDs, titles and complete bodies. Its `--write-help-manifest` mode writes `packages/ui/generated/help-manifest.json` with schema `airk.help.manifest/1`.
 Native and extension versions derive from existing version owners and must
 agree. Content is channel-neutral (`channel: null`); shipped artifact identity
 supplies its actual channel. UI bundles and the static website consume the
@@ -109,7 +105,7 @@ user on 28 November 2026.
   keeps only the structural topics the selectors need (`overview`, `topics`,
   `cli`, `commands`, `mcp`, `tools`). Every document is a topic: `topic=<id>`
   reads it, and the topic catalog lists it, so the shared content
-  (`content.json`) and the Explorer Help catalog carry the documents too.
+  (`content.json`) and the Workbench Help manifest carry the documents too.
 - **`question`.** `HelpArgs.question` (at most 500 bytes, no control
   characters, exclusive with `topic`, `command`, `tool` and a continuation)
   returns `{schema, version, source, question, documents[{id,title,text}],
@@ -160,8 +156,7 @@ shipping behavior, including terminal chat and the executable rename.
   Decision 13 keeps the IDE UI in the VSIX, and the verified VSIX already
   supplies the static Help publisher and verifier. This data-only copy
   supports bundled Help and comes from the same validated release corpus as
-  the service index. Retire the Explorer Help sources and other embedded
-  copies after validating their replacements. Check packaged bytes and
+  the service index. Check packaged bytes and
   exact section citations across the service, VSIX and static Help.
 - Every released Workbench screen, operation and public command path has a
   task guide with a working route or selector. This includes contextual

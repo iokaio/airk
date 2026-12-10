@@ -747,12 +747,7 @@ mod tests {
         ] {
             assert!(!GUIDANCE.contains(gone), "removed tool named: {gone}");
         }
-        for gone in [
-            "airk_answer",
-            "airk_symbols",
-            "airk_search",
-            "airk_read_file",
-        ] {
+        for gone in ["airk_symbols", "airk_search", "airk_read_file"] {
             assert!(
                 !crate::response::GUIDANCE.contains(gone),
                 "removed native tool named: {gone}"

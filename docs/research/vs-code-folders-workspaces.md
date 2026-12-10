@@ -67,7 +67,7 @@ There is no notion of a repository boundary. A child repository is just a subdir
 
 - **VS Code's MCP provider** publishes one `AIRK` definition per window. Its first registered folder is the primary `--root`; every further folder is a `--additional-root`, plus `--no-default-project` ([serviceExtension.ts:996-999](../../packages/vscode/src/serviceExtension.ts#L996-L999), [model.ts:64-78](../../packages/vscode/src/model.ts#L64-L78)). Agents in a multi-root window must call `projects` and pass `project` ([unified-mcp.md](../product/interfaces/unified-mcp.md)).
 - **If any registered folder contains a recognized manual AIRK entry in `.vscode/mcp.json`**, the provider returns no definitions at all ([serviceExtension.ts:888-903](../../packages/vscode/src/serviceExtension.ts#L888-L903)).
-- **Project-local agent files** (`.mcp.json`, `.codex/config.toml` and similar) are written or migrated inside each project root as single-root entries ([agentMigration.ts:68](../../packages/vscode/src/agentMigration.ts#L68)).
+- **Project-local agent files** (`.mcp.json`, `.codex/config.toml` and similar) are written or migrated inside each project root as single-root entries ([agentMigration.ts:68](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/agentMigration.ts#L68)).
 - **Explorer Assistance** attaches only when the agent's working directory lies inside exactly one window's folders ([vscode-extension.md](../product/setup/vscode-extension.md), Explorer Assistance section).
 
 ### Where state is kept

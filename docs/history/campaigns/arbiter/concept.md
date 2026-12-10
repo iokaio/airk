@@ -159,7 +159,7 @@ Retain the actual exclusive service lease through synchronous native calls, as r
 
 Switching, disablement, shutdown and removal wait for observed completion, not fixed sleeps. A stuck call opens the appropriate circuit and reports unresolved drain; it is not safely unloaded. Recovery follows existing service ownership rules, without spawning another inference executable.
 
-Threads do not isolate access violations, aborts or driver crashes. Embedded inference shares the service failure domain. Recoverable failures can disable Arbiter; a native crash can affect the whole service. Backend qualification and restart/recovery evidence are release gates. Omit a model that cannot meet this boundary; do not introduce a sidecar fallback.
+Threads do not isolate access violations or process aborts. Embedded inference shares the service failure domain. Recoverable failures can disable Arbiter; a native crash can affect the whole service. Backend qualification and restart/recovery evidence are release gates. Omit a model that cannot meet this boundary; do not introduce a sidecar fallback.
 
 ## 5. Model choices and embedded execution
 
@@ -190,8 +190,8 @@ The catalog exposes:
 
 - Stable profile ID, upstream revision, complete file hashes, notices and license decisions.
 - Supported tasks, languages, evidence types, candidate limits and context profiles.
-- Required AIRK contract/runtime versions and qualified OS, architecture, CPU features, backend/device and driver ranges.
-- Exact context/candidate/concurrency profile; download and peak installed bytes including staging/rollback; measured RAM/VRAM peaks, service/display reserves and latency evidence.
+- Required AIRK contract/runtime versions and qualified OS, architecture, CPU features and runtime versions.
+- Exact context/candidate/concurrency profile; download and peak installed bytes including staging/rollback; measured RAM peaks, service and OS reserves and latency evidence.
 - Qualification receipt and status: research, prepared, qualified or withdrawn. Only qualified compatible profiles are selectable.
 - Selected versus actually active profile, including failure or rollback reasons.
 - Separate release qualification, system fit, current availability and asset readiness, with observation time, reason and permitted recovery. MiniLM semantic readiness is reported independently.
@@ -206,7 +206,7 @@ For the Intern pair, reproduce the exact question compiler, placeholder position
 
 A pinned embedded library/shim is an alternative only if the full decision path passes reference fixtures and packaging gates. Reference server support is not an embeddable API guarantee. AIRK never starts `llama-server`, Ollama, vLLM or Python serving for Arbiter. Native support is an unresolved gate for every optional choice.
 
-Runtime code belongs in the normal AIRK build and sealed dependency inventory. Model downloads cannot install backend DLLs, execute repository code, load unreviewed custom operators or install drivers. Unsupported backends remain unavailable until a qualified AIRK build supports them.
+Runtime code belongs in the normal AIRK build and sealed dependency inventory. Model downloads cannot install runtime DLLs, execute repository code or load unreviewed custom operators. Unsupported backends remain unavailable until a qualified AIRK build supports them.
 
 ## 6. Provisioning, activation and storage
 
@@ -227,7 +227,7 @@ Store assets in installation-owned, user-private content-addressed storage outsi
 | Downloading | Service-owned bounded transaction with progress, cancellation and retry details; private staging, size limits and validated paths/redirects |
 | Verifying | Verify catalog trust, lengths/digests, complete inventory, tokenizer/head bindings and safe data formats before loading |
 | Warming/qualifying | Load under service ownership; run native reference fixtures, memory probe and first inference. Downloaded is not ready |
-| Ready | Atomically activate the bundle; receipt binds service build, profile, backend, hardware/driver, fixtures and configuration generation |
+| Ready | Atomically activate the bundle; receipt binds service build, profile, CPU architecture, fixtures and configuration generation |
 | Qualified but resource-constrained | Preserve selection/enrollment and report the scarce resource; deny new Arbiter admissions while ordinary reads continue. Safely drain before unloading if needed; do not imply missing qualification or silently downgrade |
 | Switching/draining | Stop admissions, await actual native completion, unload safely, warm replacement and update active identity atomically |
 | Failed/unavailable | Preserve reason/recovery options; ordinary reads continue; partial assets never become active |
@@ -246,14 +246,14 @@ Use three separate gates. Passing one does not imply the others, and none enable
 | Gate | Required observations | Failure behavior |
 | --- | --- | --- |
 | Release qualification | Exact model/task/export/runtime/backend passes quality, calibration, native parity and package/platform tests | Mark profile unqualified; no product activation |
-| System fit | Supported OS/architecture/CPU features, device/backend/driver, address space, measured RAM/VRAM limits and peak disk requirement | Show unsupported requirements; do not download/install drivers or new executable runtimes |
-| Current availability | Available RAM/VRAM after AIRK/OS/display reserves, current device health, disk space for provisioning, bounded queue/concurrency capacity and remaining deadline | Report temporary unavailability; preserve selected model and index choices; use ordinary AIRK behavior |
+| System fit | Supported OS/architecture/CPU features, address space, measured RAM limits and peak disk requirement | Show unsupported requirements; do not install new executable runtimes |
+| Current availability | Available RAM after AIRK and OS reserves, disk space for provisioning, bounded queue/concurrency capacity and remaining deadline | Report temporary unavailability; preserve selected model and index choices; use ordinary AIRK behavior |
 
-Publish a measured requirements row for every qualified profile of all four models. Include minimum and recommended system resources, exact token/candidate/concurrency limits, peak load/warm/inference memory, transfer/staging/rollback disk, and cold/warm p50/p95/p99. No RAM or VRAM minimum is established by this concept. Measure the exact exported artifact before publishing a requirement; model-card sizes or advertised installed VRAM are not acceptance thresholds.
+Publish a measured requirements row for every qualified profile of all four models. Include minimum and recommended system resources, exact token/candidate/concurrency limits, peak load/warm/inference memory, transfer/staging/rollback disk, and cold/warm p50/p95/p99. No RAM minimum is established by this concept. Measure the exact exported artifact before publishing a requirement; model-card sizes are not acceptance thresholds.
 
-Recheck resources before provisioning, before loading/warming and at inference admission. Reserve capacity when admitting work; an earlier free-memory observation is not a reservation. Include load-time peaks and the already resident MiniLM session. Revalidate qualification after relevant service/model/backend/driver/device changes. Cache static observations only against those exact identities, never treat an old machine probe as current free-memory evidence.
+Recheck resources before provisioning, before loading/warming and at inference admission. Reserve capacity when admitting work; an earlier free-memory observation is not a reservation. Include load-time peaks and the already resident MiniLM session. Revalidate qualification after relevant service, model or CPU changes. Cache static observations only against those exact identities, never treat an old machine probe as current free-memory evidence.
 
-If another application consumes resources, stop new Arbiter admissions or use the already bounded queue within the original deadline. Do not terminate applications, silently reduce context/precision, offload to CPU, switch models or restart the service to manufacture capacity. Accepted native work retains its pins and charges until actual completion. When capacity returns, already enabled indexes may resume the same verified selected profile; no model download or enrollment occurs. An OOM, unhealthy device or failed warmup requires explicit recovery/probe evidence, not a retry loop.
+If another application consumes resources, stop new Arbiter admissions or use the already bounded queue within the original deadline. Do not terminate applications, silently reduce context/precision, switch models or restart the service to manufacture capacity. Accepted native work retains its pins and charges until actual completion. When capacity returns, already enabled indexes may resume the same verified selected profile; no model download or enrollment occurs. An OOM or failed warmup requires explicit recovery/probe evidence, not a retry loop.
 
 Lexical reads, health and metadata do not queue behind Arbiter. Reserve ordinary MiniLM embedding/indexing capacity and bound optional inference threads/memory. Separate queues do not prove zero contention. Measure latency and progress for ordinary semantic indexing under optional-model load, including a noisy enabled index beside an excluded index. Global or per-index Arbiter disablement releases only Arbiter resources; it never unloads a MiniLM session still needed by normal indexing.
 
@@ -441,13 +441,13 @@ Before a future feature PR, remind the contributor to increment patch/build once
 | Revocation | Disable during queue, execution and delivery; stale configuration cannot publish; pins/charges remain until actual completion |
 | Isolation | Cross-index/user negatives for features, caches/private artifacts; shared weights do not transfer evidence or authority |
 | Model selection | Compatible choices, exact selected/active identity, unsupported task, failed switch/rollback; no hidden substitute or read-triggered download |
-| System fit | Unsupported CPU/OS/backend/driver; changed qualification identity; insufficient total RAM/VRAM/disk; unified-memory accounting; explicit reasons and no automatic runtime/driver install |
-| Live availability | Qualified host becomes busy before load/admission; concurrent reservation; queue/deadline exhaustion; resource recovery on same selected model; OOM/device failure never treated as routine retry |
+| System fit | Unsupported CPU or OS; changed qualification identity; insufficient total RAM/disk; explicit reasons and no automatic runtime install |
+| Live availability | Qualified host becomes busy before load/admission; concurrent reservation; queue/deadline exhaustion; resource recovery on same selected model; out-of-memory or native runtime failure never treated as routine retry |
 | Assets | Untrusted/corrupt manifest, wrong bytes, traversal/links, disk full, interrupted transfer, canceled/superseded restart, offline import and removal with live references |
 | Native lifecycle | Deadline, OOM, owner/completion-persistence failure and stuck drain; no fabricated completion |
 | Evidence | Stale publication, same-name ambiguity, extraction gaps, contradiction, no valid choice, embedded instructions and intact excerpts |
 | Parity | Complete native/actual CLI/MCP results and input catalogs; Workbench details/copies/exports; no omitted state/errors/continuations |
-| Resources | Per-profile cold/warm p50/p95/p99 and load/inference peaks; RAM/VRAM/disk, fair queues, sustained load, MiniLM reservation and ordinary indexing progress across enabled/excluded indexes |
+| Resources | Per-profile cold/warm p50/p95/p99 and load/inference peaks; RAM/disk, fair queues, sustained load, MiniLM reservation and ordinary indexing progress across enabled/excluded indexes |
 | Package/offline | Existing executable inventory; no runner/DLL in model downloads; local content; inference with outbound network blocked |
 
 ## 10. Instrumentation and remaining decisions

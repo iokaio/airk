@@ -6,8 +6,7 @@ import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {browserAvailable,browserHarness} from '../../ui/test/browserHarness.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));let browser;
-// Match the session owner's subscribe/unsubscribe semantics. Strategies share
-// this same fixture module when Search mounts its guided destinations.
+// Match the session owner subscription semantics.
 const fixtureSession='export const currentSession=()=>window.session;export const onSessionChange=listener=>{window.sessionListeners.add(listener);return()=>window.sessionListeners.delete(listener);};';
 const searchBundle=()=>build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {Search} from './src/SearchScreen';render(h(Search,{}),document.getElementById('root'));",resolveDir:root,sourcefile:'guided-search-browser.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'synthetic-i3',setup(plugin){plugin.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'search-fixture'}));plugin.onLoad({filter:/.*/,namespace:'search-fixture'},()=>({contents:'export const call=(...args)=>window.testRun(...args);export const isUnknownOutcome=()=>false;export const preparationAdmissionRefused=()=>false;export const preparationOf=()=>null;export const reviewOf=()=>null;'}));plugin.onResolve({filter:/^\.\/session$/},()=>({path:'session',namespace:'search-session'}));plugin.onLoad({filter:/.*/,namespace:'search-session'},()=>({contents:fixtureSession}));}}]});
 before(async()=>{if(browserAvailable)browser=await browserHarness();});

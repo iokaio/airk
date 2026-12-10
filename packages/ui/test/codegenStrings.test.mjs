@@ -29,7 +29,7 @@ test('original supported-template codegen reproduces trailing whitespace while r
  assert.match(result.code,whitespace,'native authored indentation reproduces the physical generated-JS defect');
  assert.ok(isDeepStrictEqual(result.value,native),'the complete native object is unchanged');sameStrings(result.value,native);
 });
-for(const [host,policy] of [['Admin',adminSyntax],['Explorer',editorSyntax]]){
+for(const [host,policy] of [['Admin',adminSyntax],['Workbench',editorSyntax]]){
  test(`${host} real producer policy escapes complete native Help and Unicode shell examples without changing string bytes`,async()=>{
   assert.equal(policy['template-literal'],false);
   for(const original of [literal,native,manifest]){

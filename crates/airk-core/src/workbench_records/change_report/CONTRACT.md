@@ -66,11 +66,6 @@ admitted local check.
 | Brief and saved handoff | A saved handoff can use a Brief with its purpose and intended recipient. Cite the exact source revision, decision, note or activity by saved reference. Cite the issued brief version when carrying it forward. |
 | Change report | Keep links on individual statements so a reader can tell which part of a record supports which claim. Follow references under the current scope and retention checks. |
 
-Use the existing record, locator and witness references. The short-lived
-Assistance handoff carries references from the admitted Brief where
-available. Its publication alone creates no durable record or approval.
-[Assistance handoff owner](../../../../../docs/split/contracts.md#25-window-plane-session-identity-scope-grant-assistance-handoffs-c3)
-
 Approve saving independently of Send. Assign an immutable record identity
 and the accepted class retention at save. Default retention is 90 days.
 **Keep until I remove it** has no scheduled expiry. A disabled class

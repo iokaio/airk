@@ -148,7 +148,7 @@ The [Windows uninstall prompt](../../installers/windows/airk-service.iss#L690) p
 
 ### R16. Explorer retry decisions do not understand selection-authority receipts
 
-[explorerEvidence.ts:200](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerEvidence.ts#L200) passes `spec.catalogSession`, absent for W4, into [readRetry.ts:138](../../packages/vscode/src/readRetry.ts#L138). The validator requires catalog selection and native-control fields, while the new native producer supplies `window_scope_selection` and `scope_identity`. Safe pre-submission connection failures therefore surface instead of receiving their authorized retry.
+[explorerEvidence.ts:200](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerEvidence.ts#L200) passes `spec.catalogSession`, absent for W4, into [readRetry.ts:138](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/readRetry.ts#L138). The validator requires catalog selection and native-control fields, while the new native producer supplies `window_scope_selection` and `scope_identity`. Safe pre-submission connection failures therefore surface instead of receiving their authorized retry.
 
 Core also accepts selection-sourced single-required-member decisions that the TypeScript mirror rejects. Those additions have Rust-only tests rather than shared decision cases. This combined-read gap is distinct from the ordinary direct one-index W4 path.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Agent settings: the agent assistance settings file (agent_assist/CONTRACT.md A14). The service
+// Agent settings: the agent settings file (agent_assist/CONTRACT.md A14). The service
 // sends every key with its limits, default and value in force; this page edits them locally and
 // sends one apply against the revision it read. Every untrusted string is rendered as text.
 import type { JSX } from 'preact';
@@ -155,7 +155,7 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
     <>
       <Panel title="Settings file">
         <p>
-          How agent assistance behaves: the hooks, the session map, the local model and the find and related tools.
+          Configure hooks, the session map, the local model and the find and related tools.
           Each value shows its default, and a marker when the file holds a different one. Edits are sent together with
           Apply changes, against the revision read here.
         </p>

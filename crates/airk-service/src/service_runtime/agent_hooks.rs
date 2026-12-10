@@ -116,7 +116,7 @@ fn case_insensitive() -> bool {
     cfg!(windows) || cfg!(target_os = "macos")
 }
 
-/// The agent assistance settings file in the control folder, read and written
+/// The agent settings file in the control folder, read and written
 /// owner-private like the other records there (decision A14).
 pub(super) struct PrivateSettingsIo {
     pub(super) root: std::path::PathBuf,

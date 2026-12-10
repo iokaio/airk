@@ -720,18 +720,13 @@ async fn modern_http_schema_validation_rechecks_unknown_and_changed_tools() -> a
     Ok(())
 }
 
-/// Agent surface decision A13 (28 November 2026): Answer is no longer offered on
-/// MCP, so an Answer call over HTTP is refused as an unknown tool without reaching
-/// the backend, and an offered tool called with a progress token still replies. The Answer-only HTTP paths (progress heartbeats, the 605 s ceiling and
-/// the in-flight session lease past the idle timeout) are no longer reachable
-/// through MCP; the two tests that drove them through MCP were replaced by this one.
+/// An unadvertised native tool is refused before dispatch. An offered read accepts a progress token.
 #[tokio::test]
-async fn http_refuses_answer_and_an_offered_tool_with_a_progress_token_still_replies()
--> anyhow::Result<()> {
+async fn http_refuses_unadvertised_native_tool_and_completes_offered_read() -> anyhow::Result<()> {
     struct Counted(Arc<AtomicUsize>);
     impl RemoteTools for Counted {
         fn catalog(&self) -> Vec<Tool> {
-            ["airk_answer", "find_code"].into_iter().map(|name| serde_json::from_value(json!({"name":name,"description":"Agent surface HTTP fixture","inputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
+            ["airk_symbols", "find_code"].into_iter().map(|name| serde_json::from_value(json!({"name":name,"description":"Agent surface HTTP fixture","inputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
         }
         fn client(&self, _: airk_core::usage::ClientFamily) {}
         fn close(&self) {}
@@ -808,7 +803,11 @@ async fn http_refuses_answer_and_an_offered_tool_with_a_progress_token_still_rep
     };
     let refused = value(
         service
-            .handle(call(3, "airk_answer", json!({"progressToken":"answer-3"})))
+            .handle(call(
+                3,
+                "airk_symbols",
+                json!({"progressToken":"refused-3"}),
+            ))
             .await,
     )
     .await?;

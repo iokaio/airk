@@ -385,10 +385,10 @@ fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<
 }
 
 /// A native editor grant and a browser request offer the same ordinary read
-/// and both refuse the retired operation through the actual service.
+/// and both refuse an unknown operation through the actual service.
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[test]
-fn retired_answer_refuses_across_admin_transports() -> Result<()> {
+fn unknown_read_refuses_across_admin_transports() -> Result<()> {
     let airkctl = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
         .context("set AIRK_TEST_I4_AIRKCTL to the locally built companion")?;
     let parent = std::env::temp_dir().canonicalize()?;
@@ -462,7 +462,7 @@ fn retired_answer_refuses_across_admin_transports() -> Result<()> {
         assert_eq!(reply["ok"], true, "{reply}");
         assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
     }
-    for reply in read(0x53, "airk_answer", json!({"question": "owned fixture"}))? {
+    for reply in read(0x53, "unknown_read", json!({}))? {
         assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
         let refusal = &reply["result"]["result"];
         assert_eq!(refusal["isError"], true, "{refusal}");

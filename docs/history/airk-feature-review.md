@@ -1177,7 +1177,7 @@ pending.**
     connection.
   - Resolving re-checks the generation and the scope.
 - **Editing agent configuration safely**
-  ([`agentConfig.ts`](../../packages/vscode/src/agentConfig.ts),
+  ([`agentConfig.ts`](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/agentConfig.ts),
   [`agentSetup.ts`](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/agentSetup.ts)).
   - Only a regular, unlinked, strict UTF-8 file of at most 1 MiB is accepted, and
     the inode must not change between check and open.

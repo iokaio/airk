@@ -32,7 +32,7 @@ Munarium's extraction and provenance work and VCP's coding-agent retrieval exper
 
 ## what-agents-get
 title: What does AIRK give my coding agent?
-words: agent assistance, what does the agent get, agent context, tools, recording hooks, evidence on demand
+words: agent tools, what does the agent get, agent context, tools, recording hooks, evidence on demand
 
 AIRK offers six MCP reads: find_code, related_code, airk_help, trail_query, read_work and read_document. Read three-agent-tools for the individual capabilities. Findings keep their original locations and indexed revisions. Current-source observations are reported separately when the operation checks them.
 
@@ -628,9 +628,9 @@ A fact, such as the map or the tests for a file, is added once. The exception is
 
 ## settings-where
 title: Where are the agent settings kept?
-words: agent settings, settings file, agent-settings.json, where are settings, settings location, tuning, configuration file, agent assistance settings
+words: agent settings, settings file, agent-settings.json, where are settings, settings location, tuning, configuration file
 
-Agent assistance (hooks, the session map, and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.
+The service reads settings for hooks, the session map and the find and related tools from agent-settings.json in its control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.
 
 Use Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys.
 
@@ -780,7 +780,7 @@ words: admin pages, admin overview, index library, activity, storage, recovery, 
 - Index library: set up, rename and retire indexes and index sets.
 - Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.
 - Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.
-- Agent settings: the agent assistance settings (see settings-admin).
+- Agent settings: configure hooks and agent tools (see settings-admin).
 - Storage: locations and sizes, with guarded cache and log cleanup.
 - Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.
 - Usage: calls and failures per client and operation.
@@ -802,7 +802,7 @@ words: read commands, cli search, files, read, outline, symbol, refs, context, i
 
 - search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH
 - outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts
-- find, related, tests and map: the agent-assistance views (find-cli, related-cli, tests-cli, map-cli)
+- find, related, tests and map: agent evidence reads (find-cli, related-cli, tests-cli, map-cli)
 - parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)
 
 References are textual occurrences and relationships are candidates, not resolved calls. Results cite file, line and revision.

@@ -133,7 +133,7 @@ pub enum Caller {
     Hook,
 }
 
-/// Run `work` with `resolved` as the settings of every agent assistance read it makes.
+/// Run `work` with `resolved` as the settings of every agent evidence read it makes.
 pub fn with_assist<T>(resolved: settings::Resolved, caller: Caller, work: impl FnOnce() -> T) -> T {
     struct Restore(Option<(settings::Resolved, Caller)>);
     impl Drop for Restore {

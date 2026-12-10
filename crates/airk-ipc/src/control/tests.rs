@@ -168,7 +168,7 @@ async fn tools_call_frame_retains_original_parent_until_response_and_sends_once(
         protocol: PROTOCOL_VERSION,
         expected_instance: None,
         method: ControlMethod::ToolsCall {
-            tool: "airk_answer".into(),
+            tool: "airk_find_code".into(),
             arguments: serde_json::Map::new(),
             selection: airk_core::service::ToolSelection::Unselected,
             response_mode: airk_core::service::ToolResponseMode::Full,

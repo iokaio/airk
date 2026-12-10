@@ -518,12 +518,12 @@ pub enum ControlMethod {
         session: Option<String>,
     },
     /// `airk.agent.settings/1` (`agent_assist/CONTRACT.md` decision A14): the agent
-    /// assistance settings of the global part (`section` empty) or one section.
+    /// settings of the global part (`section` empty) or one section.
     AgentSettings {
         #[serde(default)]
         section: String,
     },
-    /// Change, restore or remove agent assistance settings, against the revision read.
+    /// Change, restore or remove agent settings, against the revision read.
     AgentSettingsApply {
         request: crate::agent_assist::settings::SettingsApply,
     },

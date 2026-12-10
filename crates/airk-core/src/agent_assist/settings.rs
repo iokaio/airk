@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Agent assistance settings (`airk.agent.settings/1`; `docs/history/campaigns/arbiter/back-to-rust.md`
+//! Agent settings (`airk.agent.settings/1`; `docs/history/campaigns/arbiter/back-to-rust.md`
 //! section 6.12 and question 30; contract `CONTRACT.md` decision A14).
 //!
 //! One JSON file in AIRK's own state folder, shaped like a VS Code settings
@@ -153,7 +153,7 @@ fn words(items: &[&str]) -> Vec<String> {
 
 macro_rules! settings {
     ($( $(#[$attr:meta])* $field:ident : $ty:ty = $default:expr, $key:literal, $group:literal, $limit:expr, $global:literal, $doc:literal; )*) => {
-        /// Every agent assistance setting, resolved for one use.
+        /// Every agent setting, resolved for one use.
         #[derive(Clone, Debug, PartialEq, Serialize)]
         pub struct AssistSettings {
             $( $(#[$attr])* pub $field: $ty, )*

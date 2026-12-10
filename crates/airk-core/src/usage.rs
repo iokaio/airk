@@ -85,14 +85,14 @@ pub enum UsageOperation {
     Relationships,
     Coverage,
     Parse,
-    /// `airk_covering_tests` (agent assistance, `agent_assist/CONTRACT.md`). Appended last so the
+    /// `airk_covering_tests` (agent tools, `agent_assist/CONTRACT.md`). Appended last so the
     /// existing variants keep their order in reports.
     CoveringTests,
     /// `airk_find_code` and `airk_related_code`, the two agent tools (decisions A9 and A10).
     FindCode,
     RelatedCode,
     ReadDocument,
-    /// `airk_session_map` (agent assistance decision A8).
+    /// `airk_session_map` (agent tools decision A8).
     SessionMap,
 }
 
@@ -133,7 +133,7 @@ pub enum ClientFamily {
     Kilo,
     AmazonQ,
     Windsurf,
-    /// The AIRK Explorer's own evidence session in the VS Code extension. Kept last so
+    /// Historical VS Code evidence-session client. Kept last so
     /// existing variant ordering, and therefore report key order, is unchanged.
     Explorer,
     Workbench,

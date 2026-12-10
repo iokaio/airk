@@ -59,7 +59,7 @@ const edit=(key,value)=>browser.evaluate(`(()=>{const input=document.querySelect
 
 test('Agent settings is a view of the Agents destination, reads on open and renders each kind with real inputs',live,async()=>{
  await open();
- assert.equal(await browser.evaluate(`document.querySelectorAll('nav[aria-label="AIRK main navigation"] button').length`),12);
+ assert.equal(await browser.evaluate(`document.querySelectorAll('nav[aria-label="AIRK main navigation"] button').length`),11);
  assert.equal(await browser.evaluate(`document.querySelector('nav button[aria-label="Agents"]').getAttribute('aria-current')`),'page');
  assert.deepEqual(await settingsCalls('agents.settings'),[{agent_settings:{section:''}}]);
  assert.deepEqual(await settingsCalls('agents.settings_apply'),[]);

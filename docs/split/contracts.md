@@ -234,8 +234,6 @@ holds each row as a scripted transcript (requests, injected disconnect point,
 expected responses and final state) driven against an in-process service with
 an injected clock.
 
-<a id="25-window-plane-session-identity-scope-grant-assistance-handoffs-c3"></a>
-
 ### 2.5 Window plane session identity and scope grants (C3)
 
 The 9 December 2026 retirement removed W5–W8 and M11/M12. The service owns W1–W4b, `WindowLease`, `WindowScopeSelection` and `ToolSelection::Window`. `window_plane_pipe_frames_are_exact_i1_frames` checks the window fixture against the I1 wire contract.
@@ -1885,7 +1883,7 @@ and contract docs (`CONTRACT.md` where a module gains one).
 2. **C1** Core moves (`usage_page`, resolution shapes, credential record parse) with re-exports; `usage_page.json`, `root_resolution.json`.
 3. **C2** I1 variants M1–M23, N1, V1 (and W1–W8, A1 types) with explicit `not_yet_served` arms and relay refusal arms; `control_methods.json`, `not_yet_served.json`.
 4. **C3a** Journal ownership contract (M5–M8 semantics, recovery matrix) as fixtures and transcripts; `request_recovery.json`.
-5. **C3b** Window plane, Assistance queue, handoffs, admin launch code contracts; `window_plane.json`, `admin_launch_code.json`.
+5. **C3b** Window plane and admin launch code contracts; `window_plane.json`, `admin_launch_code.json`.
 6. **C8** Read-retry envelope and native-outcome cases with Python generators; Rust and TypeScript tests over existing code.
 7. **C4a** `crates/airkctl` with `src/contract/` (version, exit classes, error line, session v2 types), `--version`/`version` only; U27 edge gate entries; `version.json`, `exit_codes.json`, `error_lines.json`, `compatibility_matrix.json`, `airkctl_session_frames.json`, `session_sequences.json`, `offline_operations.json`.
 8. **C4b** U47 I2 pilot: schemars derives, `contract_schema` test, `scripts/dev/contract_types.py`, checked-in `i2.schema.json`/`i2.ts`; pilot result recorded.
@@ -2009,7 +2007,7 @@ failed attempts remain failed evidence; corrected builds use fresh destinations.
 
 **Evidence tools hub (P6, 2026-11-14).** `search/tools` is an inert, addressable
 editor route under Search. Existing Code, Documents, Inspector, Checker, Indexed
-Changes, Review and Strategies/Planner routes and their command/deep-link owners
+Changes and Review routes and their command/deep-link owners
 survive unchanged. The hub opens those guided owners, never substitutes a generic
 tool runner, and does not acquire or broaden read authority. A shared display
 catalog exposes the same workflow names in the browser; browser-unavailable
@@ -2143,49 +2141,9 @@ failure is diagnostic data. Names never exclude a member or alter waiting,
 cleanup, the original five-second bound or qualification. This additive
 observer does not turn earlier forced cleanup into natural settlement.
 
-Browser Strategies and Planner reuse the existing closed Strategy model, all
-25 versioned core templates, validation, prompt compiler, snapshot and Plan
-algorithms. Their pure owners remain single source modules; shared UI facades
-expose them without importing the Node transport, workspace filesystem or
-editor host. The existing Node runner injects SHA-256 into the same bounded
-runner that browser WebCrypto consumes. The digest recipe and persisted
-Strategy/Studio/Plan shapes are unchanged. Exact pure-module allowlists include
-the extracted draft and Planner helpers; the import boundary remains enforced.
-
-Browser runs capture one explicitly applied originating index through the same
-Search/A2 owner. The actual pinned backing binding is required; no scope or
-project identity is invented. Each read checks the original session, scope and
-draft revision before and after waiting. Single-member combined results are
-projected only after exact member/publication-head checks, while complete
-original native outer replies remain in the run's copy/download evidence.
-Combined publication-vector authority and A2 scope identity retain their
-different native digest domains. No browser projection grants read authority.
-
-The runner conserves its existing call, fanout, concurrency, evidence and source
-budgets. Browser elapsed time uses a monotonic clock; a child wait never exceeds
-the original remaining deadline. Timeout or a changed owner cannot trigger a
-replay, later read or publication into a successor draft. Native work may still
-finish after the UI stops waiting. Saved-source receipts remain native data;
-unsaved editor-buffer checks are unavailable in the browser and runs disclose
-that limit rather than claiming a full match.
-
-Drafts and complete run observations live only in memory under the exact
-management-session object, survive navigation/remount in that session, and are
-cleared when it ends or is replaced. Hidden/unmounted views release pending
-confirmations and invalidate callbacks. Replacement uses the original draft
-revision, and Planner retains validation, dependency/cycle checks, derived
-blocked/stale states and explicit completion confirmation. Downloads and
-clipboard operations never execute an agent. Browser Plan downloads do not
-establish a workspace save or a verified `.airk/plans` handoff; the editor's
-existing save/overwrite/path owner continues to provide that capability.
-Focused browser/DOM controls establish these callbacks on synthetic replies;
-they do not qualify native transports, embedded assets or packaged clients.
-
-
 ### Browser guided evidence workflows (current implementation)
 
-Search → Evidence tools addresses the same thirteen retained route names in both
-hosts. Browser routes share the existing management Search catalog and applied
+Search → Evidence tools offers nine guided browser routes. Browser routes share the existing management Search catalog and applied
 A2 scope owner, not an editor-window selection or agent default. Switching tools
 keeps their form state and full receipts in that captured session. The visible
 scope is selected by names; scope/session replacement revokes any captured
@@ -2193,7 +2151,7 @@ follow-up reader before dispatch or delivery. These are implemented browser
 workflows; runtime, installed-host and cross-platform qualification are separate.
 
 Code Symbols, textual References, indexed Outline, Document Facts, Inspector,
-citation Checker and indexed Changes use dedicated forms and canonical native
+and citation Checker use dedicated forms and canonical native
 operations. Existing FactHandles/factList, citation parsing, native saved-source
 observations and publication-bound continuation remain their single owners.
 Advanced supported native arguments survive; original indexed path/name and
@@ -2218,14 +2176,6 @@ Manual provenance is explicit in every browser report; candidates are neither
 executed tests nor complete semantic impact. Native scope refusals cannot become
 a successful candidate fallback. Outstanding native work after a wait expires
 stays unknown and is never replayed.
-
-Library, Studio and Planner consume the existing versioned templates, validators,
-prompt compiler and bounded strategy runner with injected transport and hashing.
-Browser imports/downloads do not claim that a plan was saved under `.airk/plans`;
-workspace save, confirmed saved-path handoff, Git and editor buffers retain their
-existing editor owners. Actual native backing metadata is required where the
-existing strategy/plan identity needs it; a selected index ID or grant digest is
-not substituted for that metadata.
 
 Complete JSON and Markdown exports retain every original request/native reply,
 publication, unknown field, failed member and omission alongside any derived

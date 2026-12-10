@@ -387,7 +387,7 @@ export function Service(props: LifecycleProps): JSX.Element {
         <p>
           Both actions stop the service and end this management session. Stop for restart records the restart
           request. This page does not start a replacement service. After the service stops, {props.editor
-            ? <>use <strong>Start AIRK Service</strong> in Explorer and reconnect to management.</>
+            ? <>use <strong>Start AIRK Service</strong> in the VS Code Command Palette and reconnect to management.</>
             : props.onBrowserLifecycle
               ? <>run <code>airk service start</code>. This page checks service status at the same address. After a restart, run <code>airk open</code> to open Admin and sign in again.</>
               : <>run <code>airk service start</code>, then <code>airk open</code> for a fresh browser session.</>}

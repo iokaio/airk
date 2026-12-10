@@ -256,7 +256,7 @@ pub(super) fn fixture(role: &str, input: &mut impl BufRead, mut send: impl FnMut
         "exec_command",
         "mcp__airk-child__start",
         "mcp__airk-child__stop",
-        "airk_answer",
+        "airk_find_code",
         "airk_search",
         "airk_read_file",
         "airk_record_write",

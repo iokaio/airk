@@ -5,7 +5,6 @@ import {EvidenceToolsScreen} from './EvidenceToolsScreen';
 import {GUIDED_EVIDENCE_ROUTES} from './guidedEvidence';
 import type {BrowserEvidenceRoute} from './browserEvidenceRoutes';
 import {BrowserReviewScreen,isBrowserReviewRoute} from './ReviewScreen';
-import {BrowserStrategiesScreen,isBrowserStrategyRoute} from './StrategiesScreen';
 import {PageVisible} from './pageVisibility';
 import {guardWorkflowCapture} from './workflowLifetime';
 import type { JSX } from 'preact';
@@ -303,7 +302,7 @@ function Results({ state, request, binding, verifiedScope, logicalBody, metadata
     <details><summary>Complete original native response</summary><pre><Text value={JSON.stringify(original, null, 2)} /></pre></details>
   </section>;
 }
-export function Search(props:{guidedRoute?:BrowserEvidenceRoute;onGuidedRoute?:(route:BrowserEvidenceRoute)=>void}={}): JSX.Element {
+export function Search(props:{guidedRoute?:BrowserEvidenceRoute}={}): JSX.Element {
   const visible=useContext(PageVisible),presentation=useRef({visible,route:props.guidedRoute,epoch:0});
   if(presentation.current.visible!==visible||presentation.current.route!==props.guidedRoute)presentation.current={visible,route:props.guidedRoute,epoch:presentation.current.epoch+1};
   const [, refresh] = useState(0), workspace = useRef<ReturnType<typeof createSearchWorkspace> | null>(null);
@@ -343,7 +342,6 @@ export function Search(props:{guidedRoute?:BrowserEvidenceRoute;onGuidedRoute?:(
       </form></section>
       {GUIDED_EVIDENCE_ROUTES.map(route=><section hidden={props.guidedRoute!==route}><EvidenceToolsScreen route={route} scopeIdentity={view.applied?.scopeIdentity} disabled={!view.applied||view.loading||view.applying||view.result.phase==='pending'} capture={()=>captureFor(route)} active={visible&&props.guidedRoute===route}/></section>)}
       <section hidden={!isBrowserReviewRoute(props.guidedRoute)}><BrowserReviewScreen route={isBrowserReviewRoute(props.guidedRoute)?props.guidedRoute:'review/changes'} scopeIdentity={view.applied?.scopeIdentity} disabled={!view.applied||view.loading||view.applying||view.result.phase==='pending'} capture={()=>captureFor(isBrowserReviewRoute(props.guidedRoute)?props.guidedRoute:'review/changes')} active={visible&&isBrowserReviewRoute(props.guidedRoute)}/></section>
-      <section hidden={!isBrowserStrategyRoute(props.guidedRoute)}><BrowserStrategiesScreen route={isBrowserStrategyRoute(props.guidedRoute)?props.guidedRoute:'strategies/library'} scopeIdentity={view.applied?.scopeIdentity} disabled={!view.applied||view.loading||view.applying||view.result.phase==='pending'} capture={()=>captureFor(isBrowserStrategyRoute(props.guidedRoute)?props.guidedRoute:'strategies/library')} active={visible&&isBrowserStrategyRoute(props.guidedRoute)} onNavigate={props.onGuidedRoute}/></section>
     </Panel>
     {props.guidedRoute?<details><summary>Most recent native management read receipt</summary><p>Original arguments identify this saved read. Selecting another tool keeps this complete receipt as history.</p><Results state={view.result} request={view.originalRequest} binding={view.requestBinding} verifiedScope={view.verifiedScope} logicalBody={view.logicalBody} metadataError={view.metadataError}/></details>:<Panel title="Results"><Results state={view.result} request={view.originalRequest} binding={view.requestBinding} verifiedScope={view.verifiedScope} logicalBody={view.logicalBody} metadataError={view.metadataError} more={cursor => { if (view.originalRequest && view.applied) void owner.execute(view.originalRequest.tool, { ...view.originalRequest.arguments, cursor }, response); }} /></Panel>}
   </>;

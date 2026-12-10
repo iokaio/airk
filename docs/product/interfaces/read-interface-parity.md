@@ -30,7 +30,6 @@ consume `out/test/`, while Admin tests bundle their source through esbuild.
 | Jobs and service management | `cargo nextest run --profile ci -p airk-cli --no-default-features --features local-inference,test-i4-fixture --test management_service --locked --timings` | Owner-private Windows I4 fixture with actual I1, framed I2, authenticated I3 and CLI reads. Compares full results, event continuations, original receipts, scoped logs, typed refusals and retry delays, reviewed verification plans and digest-bound cache purge. The browser and editor tests separately cover display and interaction. |
 | Admin API, outcomes and selection ownership | `node --test packages/admin/test/r04Outcomes.test.mjs packages/admin/test/r19Serial.test.mjs packages/admin/test/r19Race.test.mjs` | Production API/envelope/workflow callbacks and request-state procedures, shared native fixtures, retained unknown outcomes and stale ownership. Injected hooks/fetch are not DOM, focus, browser export or live-transport qualification. |
 | Workbench host, forms, complete details/copies/exports and session consumer | `npm run compile --prefix packages/vscode`, then selection B below | Production host/consumer paths with injected native replies/children, plus render/form/export checks. Combine with selection A's native parser/result evidence; these tests do not establish the new-index default-entry journey against a live session. |
-| Workbench automatic/applied window scope and explicit-index native reads | `python scripts/check-workbench-window-scope.py --runtime-dir <matched-debug-pair-dir> --node <Node-24.15.0-executable> --report <fresh-private-receipt.json>` | Compiled production Workbench callbacks, WindowScope, adapter and framed session against a disposable native fixture. Compares complete native results and JSON exports for status/search and current Answer, plus Workbench/Explorer search/symbol adapters and legacy-binding refusal. Answer accepts the actual singleton `airk.arbiter.context/3` or explicitly combined `airk.combined-read/1` shape, retaining complete requests, raw results, member-bound citations and real source-verification fences; a one-index fixture still requires exactly one successful partition. The VS Code host and session-history store are injected: this is not installed-editor, DOM or persistence qualification. The runner seals the compiled tree, harness owners and matched pair, preserves source hashes, and writes a pass only after owned native/directory cleanup. This is an executable selection, not a claim that it has passed on the current pair. |
 
 **A — native full-result and input-catalog selection:**
 
@@ -88,13 +87,6 @@ They repeat the original arguments within the original deadline and retain the
 complete receipt. Backward clocks, changed authority, unknown errors and
 submitted or uncertain work do not authorize a retry.
 
-Answer's validated nested deadline is anchored at public canonical admission,
-before routing, scope setup or selected-member work. MCP projects the payload
-using the actual native, Unified and combined tool schemas; selectors remain in
-the unchanged original call for their owning authority and error checks. A
-longer parent never refreshes the nested Answer ceiling after setup. Generic
-reads retain their supported original allowance, including queries over30s.
-Malformed arguments retain the canonical handler's existing error envelope.
 A `context` or `read_file` range that crosses two locations of a document
 source (page, block, slide, table or worksheet row) is refused as invalid
 arguments for that source, not as a failed read: the typed receipt
@@ -186,7 +178,7 @@ Since split Phase 4 the CLI is `airk`; the aliases below keep their names and ar
 | capabilities | `/capabilities` | `airk tools call airk_capabilities` |
 | help | `/help` | `airk tools call airk_help` |
 
-The two agent tools (back-to-rust Phase 4, `airk-core/src/agent_assist/CONTRACT.md` decisions A9 to A13), `find_code` and `related_code`, are the only operations offered on MCP. Their one implementation is the kernel's (`Kernel::find_code`, `Kernel::related_code`); people reach the same reads with `airk tools call airk_find_code` and `airk tools call airk_related_code`, the path Explorer and Workbench use for every read. They have no Workbench command or dedicated alias yet (Phase 5). Transport parity: `cargo nextest run --profile ci -p airk-cli --test mcp --locked --timings -E 'test(find_code_and_related_code_read_alike)'` compares complete HTTPS MCP replies with the open `tools call` and checks the scoped session read.
+`find_code` and `related_code` share their kernel implementations with the native CLI. The `find_code_and_related_code_read_alike` integration test compares their HTTPS MCP replies with `airk tools call` and checks the scoped session read.
 
 `airk parse --execute '/status'` and Workbench execute the same native `airk_parse` handler. `airk tools call airk_parse --args-file request.json` accepts an explicit bounded plan. This is a read-only composition layer, not an agent or management runner.
 
@@ -218,7 +210,7 @@ literal. Raw authenticated replies are retained unchanged.
 
 The frontend and one-shot CLI share response observation code. Direct status/diagnostics and completed plan steps report configured `query_concurrency`, reusing the policy observation made for admission. Unified project selection and diagnostics editor observations are also retained inside plan steps. Fresh inner status reads identify their own observation time, zero cache age and `cached: false`; separately cached direct status calls report their actual captured time and age. These values need not match between separate requests.
 
-Scope selection remains interface-specific: unified MCP's `project` is a connection-configured selector, while CLI root/data/collection options select a native registration. The unified endpoint adds its configured project identity and optional Explorer diagnostic observation to both direct and nested results. Headless native CLI calls do not fabricate an attached editor or a connection allowlist. Compare the same underlying collection and native arguments, retain those additional observations when present, and distinguish them from indexed evidence. Native usage accounting measures the worker response before frontend-only metadata is added.
+Scope selection remains interface-specific: unified MCP's `project` is a connection-configured selector, while CLI root/data/collection options select a native registration. The unified endpoint adds its configured project identity and optional editor diagnostic observation to both direct and nested results. Headless native CLI calls do not fabricate an attached editor or a connection allowlist. Compare the same underlying collection and native arguments, retain those additional observations when present, and distinguish them from indexed evidence. Native usage accounting measures the worker response before frontend-only metadata is added.
 
 This configured-binding selector also appears on public `query_scope`. Its
 closed public input schema includes optional `project`; the native prefixed
@@ -230,13 +222,7 @@ Workbench requests full responses with explicit rich facts unless compact is cho
 
 ### Code-fact line ranges and minimal rows (user decision, 26 November 2026)
 
-The Answer loop fetches structure around a located passage: the definition a
-line sits in, the calls inside a body and the places that call it. Two
-additive, opt-in `code_facts` inputs serve it through the one canonical page
-(`CurrentRead::native_facts_page_with_options`), so MCP, `airk code-facts`
-(`--path`, `--start-line`, `--end-line`, `--minimal`), Workbench and Parse
-steps (`/code-facts ... --start-line N --end-line M --minimal`) return the
-same records:
+Use `code_facts` to locate a containing definition, calls within a body or candidate call sites. The native fact reader handles two optional inputs.
 
 - `start_line` and `end_line`: a 1-based inclusive range, both or neither,
   `start_line <= end_line`, only with an exact `path`. A fact matches when its
@@ -375,64 +361,3 @@ completion under the same original 90-second deadline. It adds no jobs, pause,
 fixed sleeps, retries of failed evidence reads or state normalization. These
 checks establish the exercised current native/CLI/shell boundaries; installed
 clients, other platforms and final candidate qualification retain their own gates.
-
-### Current /2 Answer comparison boundary
-
-Fresh Answer transport tests validate each complete raw ContextResponseV2 with
-its original Core budget before comparison. For unassessed native fallback,
-the existing pure Kernel Gathering owner first replays the complete retained
-fallback dispatch prefix and regenerates every canonical record digest. A
-disclosed omitted suffix additionally needs the separate prefix proof: the
-mandatory initial Search remains, candidate/omission/call counts agree, retained
-bytes remain charged, and the owning recipe has a next omitted dispatch.
-Omitted bodies are not reconstructed or declared equivalent. Learned or
-non-prefix packets are refused by this proof. Only then may tests
-normalize canonical-record primitive transport request IDs and typed clocks, then rebind that record's derived identifier by a
-validated positional bijection at records, grounded paragraph references and
-assessment basis source-unit references and retained unavailable-advice evidence
-references. Typed source verification validates every top-level/per-source
-observation interval before normalizing only its two dated clock fields. Its
-actual selection digest is checked using the Kernel owner recipe before
-normalization, then recomputed over the normalized graph; it is never masked as
-an arbitrary hash. Original records, stable source/model/
-publication identities, native arguments, counters, allocations and unknown
-nested evidence fields remain retained. Raw replies are saved on differences.
-Learned selected/abstained assessments require their own decision/prompt parity
-proof; this fallback comparator refuses them rather than hiding a changed
-model input or decision. Whole-verification copies first validate against the
-complete original projection, then replay each duplicated member packet and
-recompute its authenticated derived selection digest. Only typed source
-intervals and bounded elapsed verification windows are normalized; original
-source/raw-byte caps, counts, work, locators, proof fields and unknown data stay
-literal. The original Answer arguments supply the expected verification budget.
-Tamper cases must detect changed evidence, authority,
-coverage and orphaned record references.
-
-The optional `check-service-clients.py --answer-validator <prebuilt-combined_reads-test-binary>`
-selection collects actual current CLI/session/MCP/API packets and executes only
-`retained_current_answer_pair_validates_full_transport_results --exact --ignored`
-on that existing Rust integration binary. It never invokes Cargo. The validator
-checks the full raw packets and emits its executable, input and compiled owner/
-fixture hashes; the harness refuses stale source/fixture identities. It requires
-the Rust-emitted current /2 public request case. This selection proves only the
-exercised unassessed fallback; learned prompt/decision transport parity remains
-a separate required qualification. Without this option the preflight report
-explicitly records Answer transport coverage as unexecuted.
-
-
-Current Answer citation navigation consumes the native verification receipt at
-its actual owner: the complete context packet, with exact
-`/records/<original-position>/canonical_result/hits/<hit>/citation` references.
-Combined-root receipts retain that same outer owner and prefix each reference
-with its original `/members/<position>/result` and, only for actual MCP
-structured envelopes, `/structuredContent`. No receipt is copied into a child.
-A per-read receipt, where independently returned, retains its own local pointer.
-A present invalid whole-context receipt never falls back to a nested receipt.
-Record scope, canonical authorization/publication, unique reference/source/origin
-and original combined-member checks still precede native `file_info` and editor
-effects. Rendering/copy/export never relocates receipts or mutates record bytes.
-
-Source reference paths must resolve to the same actual citation object in the
-original receipt custodian. JSON parsed only from an error text string remains
-display data and cannot supply an addressable member/source location, even when
-it resembles a valid packet or contains a nested verification receipt.

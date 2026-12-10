@@ -4,7 +4,7 @@ AIRK supplies optional [evidence guidance](evidence-guidance.md)
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
 
-This guide explains **the public tools in the unpublished AIRK 1.8.14 implementation**: why each exists, when to choose it, how it works, its inputs/results, a request example, and the owning implementation/tests. It complements the [catalog and connection contract](unified-mcp.md), [native protocol/evidence contract](mcp.md), [response modes](mcp-response-modes.md) and [CLI developer guide](cli-developer-guide.md). Current implementation and qualification limits are in the [1.8.14 working record](../../releases/release-1.8.14.md); inherited [1.8.8](../../releases/release-1.8.8.md) and [1.8.7 contracts and evidence](../../releases/release-1.8.7.md) remain dated history.
+The current agent catalog publishes `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. For their inputs and use, see the [agent tool contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md). The reference below describes the wider native read catalog and the historical 1.8.14 transport. Native CLI callers can inspect supported calls with `airk tools list`. [CLI developer guide](cli-developer-guide.md)
 
 ## Start with the right layer
 
@@ -37,18 +37,18 @@ record the new session, authority and qualification boundary.
 
 ## Shared request and evidence rules
 
-- For a task needing evidence from several places, call `gather_context` first with `task` and `needs`. For a named identifier, start with compact `find_definition`, inspect scoped `find_references`, then expand one chosen definition using `read_indexed_range`/`read_around`. Use `search_passages` for concepts and supplementary code/document discovery. `symbols` and `code_facts` share the native fact reader; their cost depends on filters and requested detail, not just the tool name.
+- In an agent session, use `find_code` to locate evidence, `related_code` to follow a symbol or change, and `read_document` to inspect indexed documents. Keep source locations and revisions with the results.
 - Obtain `index_status` before broad evidence fan-out and prefer small batches. Concurrent evidence capacity defaults to 16 and is configurable in Management → Service to 4, 8, 16, 32 or 64. Matching native channels and project processing have the same allowance; status has one additional slot. A bounded 128-request queue absorbs brief contention, but downstream setup, ownership and deadlines can still refuse unsubmitted work. Honor typed busy receipts without treating saturation as missing evidence.
-- In a multi-root connection, obtain selectors from projects and pass `project` only where the schema accepts it. Explorer UI selection never changes retrieval scope. A returned configured selector and the native service registry binding are different identity roles.
+- In a multi-root connection, obtain selectors from projects and pass `project` only where the schema accepts it. Editor selection never changes retrieval scope. A returned configured selector and the native service registry binding are different identity roles.
 - Native evidence is an indexed snapshot. Preserve exact publication tokens, content hashes, validators and original locations. Neither a successful tool call nor a matching indexed hash proves live-source freshness.
 - Use literal relative prefixes where supported. `path` selects an exact indexed path. Scope before raising budgets. `limit`, `max_bytes`, compactness and pagination have per-tool contracts; a small response is not proof that internal work is constant.
-- Terse is the default where response options exist. `response_mode: full` adds explicit provenance/coverage; `include_status` repeats current observations. `compact: false` controls record richness separately. Do not add these keys to template/proposal calls whose schemas omit them.
+- Terse is the default where response options exist. `response_mode: full` adds explicit provenance/coverage; `include_status` repeats current observations. `compact: false` controls record richness separately.
 - Exact publication tokens and original source locations remain in evidence. Terse status receipts suppress repeated scalar observations; they are not connection-only replacements for citation identity. Copied replies and exports must remain independently interpretable.
 - Repeat continuation requests with the same filters and representation. Current-only revision tokens/cursors expire when superseded. Finish every needed changes page before advancing its baseline; independent coverage floors can make remembered history unavailable.
 - Typed busy/retry responses must be honored exactly as returned. Retry unchanged only where the receipt explicitly says the query was not submitted or permits that exact read retry. Transport failure after submission is uncertain; do not blindly replay a plan or operation.
 - Native evidence tools do not write project sources or expose management commands. Normal connection, cache, usage-accounting and owned service lifecycle metadata can still be maintained.
 
-Examples below are **tool argument objects**, not executed calls. Source paths/names are fictional. Replace angle-bracket placeholders only with actual returned tokens or IDs; they are not valid synthetic capabilities. Draft examples illustrate schema shape and must not be posted to a live window merely to test documentation.
+Examples below are **tool argument objects**, not executed calls. Source paths/names are fictional. Replace angle-bracket placeholders only with actual returned tokens or IDs; they are not valid synthetic capabilities.
 
 ## Tool index
 
@@ -84,7 +84,7 @@ frozen native-reviewed grant before forming a combined request.
 These are new opaque `prj_`/`idx_` identities, separate from legacy `project`.
 For a connection with configured legacy bindings, the optional transport
 `project` selects the advertised binding and is required when no single default
-exists. It never follows the Explorer selection. Combined sessions and the
+exists. It never follows the editor selection. Combined sessions and the
 native prefixed handler omit that transport selector.
 
 **Result and limits:** Granted-only metadata, exact scope/grant revisions,

@@ -6390,7 +6390,7 @@
     },
     {
       "id": "settings-where",
-      "text": "Agent assistance (hooks, the session map, and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys.",
+      "text": "The service reads settings for hooks, the session map and the find and related tools from agent-settings.json in its control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys.",
       "title": "Where are the agent settings kept?"
     },
     {
@@ -6480,7 +6480,7 @@
     },
     {
       "id": "admin-pages",
-      "text": "- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: the agent assistance settings (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON).",
+      "text": "- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: configure hooks and agent tools (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON).",
       "title": "What pages does Admin have?"
     },
     {
@@ -6490,7 +6490,7 @@
     },
     {
       "id": "cli-read-commands",
-      "text": "- search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH\n- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts\n- find, related, tests and map: the agent-assistance views (find-cli, related-cli, tests-cli, map-cli)\n- parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)\n\nReferences are textual occurrences and relationships are candidates, not resolved calls. Results cite file, line and revision.",
+      "text": "- search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH\n- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts\n- find, related, tests and map: agent evidence reads (find-cli, related-cli, tests-cli, map-cli)\n- parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)\n\nReferences are textual occurrences and relationships are candidates, not resolved calls. Results cite file, line and revision.",
       "title": "Which airk commands read the index?"
     },
     {

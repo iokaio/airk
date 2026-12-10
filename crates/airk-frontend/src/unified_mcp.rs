@@ -687,7 +687,7 @@ fn root_failure(
         crate::service_frontend::RootResolution::Missing => (
             "PROJECT_NOT_REGISTERED",
             "missing",
-            "No index is registered for this source folder. Open the trusted folder in AIRK Explorer to prepare it. This MCP connection remains usable after registration.",
+            "No index is registered for this source folder. Use AIRK: Manage Indexes and Sources (v2) in VS Code to register it. This MCP connection remains usable after registration.",
         ),
         crate::service_frontend::RootResolution::Removed => (
             "PROJECT_REMOVED",

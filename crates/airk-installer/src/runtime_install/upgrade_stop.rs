@@ -179,7 +179,7 @@ fn predecessor_images(root: &Path, main: &Path) -> Result<Vec<PathBuf>> {
     if !runtime_pair::single_executable(main)? {
         paths.push(runtime_pair::payload_root(main)?.join(helper_name()));
     }
-    // This stable launcher may itself be held by old MCP/Assistance clients.
+    // This stable launcher may itself be held by older client processes.
     // Its saved receipt, rather than the new candidate, proves its identity.
     let launcher = launcher_path(root);
     if launcher.try_exists()? {

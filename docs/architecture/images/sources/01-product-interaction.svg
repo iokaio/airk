@@ -18,7 +18,7 @@
 <path d="M78 466 V614" stroke="#2563a6" stroke-width="4"/>
 <text x="95" y="484" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">Shared browser + editor UI</text>
 <text x="95" y="513" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Management and Search</text>
-<text x="95" y="540" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Guided evidence, Review, Strategies / Planner</text>
+<text x="95" y="540" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Guided evidence and change review</text>
 <text x="95" y="567" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Editor-only workspace actions stay guarded.</text>
 <rect x="780" y="450" width="330" height="180" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M798 466 V614" stroke="#2563a6" stroke-width="4"/>
@@ -30,7 +30,7 @@
 <path d="M1188 466 V614" stroke="#2563a6" stroke-width="4"/>
 <text x="1205" y="484" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">Loopback HTTP / MCP</text>
 <text x="1205" y="513" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">No token; same-user peer</text>
-<text x="1205" y="540" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Per-call scope</text>
+<text x="1205" y="540" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Configured read scope</text>
 <text x="1205" y="567" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Complete native results</text>
 <rect x="160" y="805" width="1280" height="140" rx="12" fill="#edf9f7" stroke="#087f82" stroke-width="1.7"/>
 <path d="M178 821 V929" stroke="#087f82" stroke-width="4"/>

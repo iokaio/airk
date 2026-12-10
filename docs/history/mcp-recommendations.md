@@ -83,7 +83,7 @@ Related names that an exact-match lookup does not reach:
 - `struct RemoteSession` at [tools.rs:17](https://github.com/iokaio/airk/blob/5adb4677/crates/airk-cli/src/tools.rs#L17), an unrelated wrapper over `airk_mcp::remote::RemoteTools` implementing `ToolSession`.
 - `OwnerSession` and `NativeOwnerSession` in `airk-store` (found only by `rg`).
 - `ort::session::Session` used behind a mutex at [onnx.rs:30](../../crates/airk-retrieval/src/onnx.rs#L30).
-- TypeScript: `McpStdioSession` at [mcpStdioSession.ts:29](../../packages/vscode/src/mcpStdioSession.ts#L29) and the persisted `WorkbenchSession`/`WorkbenchSessionSummary` contracts at [workbenchContracts.ts:6](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/workbenchContracts.ts#L6).
+- TypeScript: `McpStdioSession` at [mcpStdioSession.ts:29](https://github.com/iokaio/airk/blob/da5c1817b0d6152387bbb809db8b78d06259a42f/packages/vscode/src/mcpStdioSession.ts#L29) and the persisted `WorkbenchSession`/`WorkbenchSessionSummary` contracts at [workbenchContracts.ts:6](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/workbenchContracts.ts#L6).
 - Doc comments in [runtime_setup.rs](../../crates/airk-installer/src/runtime_install/setup.rs) use "Session" for the MCP connection lifetime, not a type.
 
 ## 5. Recommendations

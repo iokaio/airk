@@ -204,7 +204,7 @@ export const body = {
   logsProjectRecent: (request: import('../../vscode/src/generated/i3').ScopedLogRequest) => ({ scoped_logs: { request } }),
   /** M15a: the checked local HTTP endpoint (AgentEndpoint {}). */
   agentsEndpoint: () => ({ agent_endpoint: {} }),
-  /** Agent assistance settings (agent_assist/CONTRACT.md A14): the global part (`""`) or one section. */
+  /** Agent settings (agent_assist/CONTRACT.md A14): the global part (`""`) or one section. */
   agentSettings: (section: string) => ({ agent_settings: { section } }),
   /** Natural idempotency: a stale `expected_revision` is refused with `settings_revision_changed`. */
   agentSettingsApply: (request: import('../../contracts-gen/i3').SettingsApply) => ({ agent_settings_apply: { request } }),

@@ -39,7 +39,7 @@ At service startup the source coordinator waits for the metadata owner’s first
 
 ## Confirmed missing project folders
 
-From 1.6.4, trusted open folders register and start indexing automatically after upgrades unless explicitly opted out. Confirmed missing project folders leave active indexing automatically. Removing a project stops its work, drains owned workers and deletes its AIRK index files and saved settings; only an opaque project identifier and removal time remain in native history. Source files are untouched. Cleanup resumes after interruptions, including for registrations removed before this upgrade. Explorer keeps active project choices available while Management browses removed projects.
+From 1.6.4, trusted open folders register and start indexing automatically after upgrades unless explicitly opted out. Confirmed missing project folders leave active indexing automatically. Removing a project stops its work, drains owned workers and deletes its AIRK index files and saved settings; only an opaque project identifier and removal time remain in native history. Source files are untouched. Cleanup resumes after interruptions, including for registrations removed before this upgrade.
 
 The supervised source child confirms a missing folder with two metadata probes at least ten seconds apart while its immediate parent is accessible at its canonical location. Missing ancestors/drives, permission errors, replacement files and redirected paths remain unavailable. Probes include paused and manual projects and open no source content.
 
