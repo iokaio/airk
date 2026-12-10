@@ -151,6 +151,6 @@ regressions separately refuse new packages, same-version Git revision/URL change
 checksum changes, malformed metadata and escaped local identities.
 
 This gate complements advisory/license checks. It does not inspect npm packages,
-downloaded ONNX binaries, model weights, signed distribution artifacts or private
+model weights or signed distribution artifacts. AIRK builds Candle and safetensors from reviewed Rust crates. The gate excludes private
 source content, and it does not replace vulnerability scanning or the existing
 release qualification matrix.
