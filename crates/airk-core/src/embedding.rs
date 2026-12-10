@@ -4,6 +4,10 @@ use crate::identity::{Sha256Digest, framed_digest};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+pub const CANDLE_ENGINE_ID: &str = "candle-cpu";
+pub const CANDLE_ENGINE_VERSION: &str = "0.11.1";
+pub const WORD_ENGINE_ID: &str = "airk-local-word-vectors";
+
 pub const EMBEDDING_CACHE_CONTRACT_VERSION: u32 = 1;
 pub const MAX_EMBEDDING_DIMENSIONS: usize = 2048;
 pub const MAX_EMBEDDING_INPUT_BYTES: usize = 4 * 1024 * 1024;
