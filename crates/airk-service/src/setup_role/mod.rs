@@ -2205,6 +2205,14 @@ impl Setup {
         )
     }
 
+    fn alias_home() -> Result<PathBuf> {
+        #[cfg(all(test, windows))]
+        if let Some(home) = in_place_journey::home() {
+            return Ok(home);
+        }
+        airk_host::user_paths::home()
+    }
+
     fn remove_rk(
         &mut self,
         program_pin: &airk_process::directory::OpenedDirectory,
@@ -2212,7 +2220,7 @@ impl Setup {
         airkctl: &Path,
         install_id: Incarnation,
     ) {
-        let result = airk_host::user_paths::home()
+        let result = Self::alias_home()
             .and_then(|home| shortcuts::remove(program_pin, &home, airkctl, install_id));
         if let Err(error) = result {
             self.leave(
@@ -2221,7 +2229,7 @@ impl Setup {
                 false,
             );
         }
-        if let Err(error) = airk_host::user_paths::home()
+        if let Err(error) = Self::alias_home()
             .and_then(|home| shortcuts::remove_note(program_pin, &home, airkctl, install_id))
         {
             self.leave(
@@ -2241,7 +2249,7 @@ impl Setup {
             }) || self.owner.is_some()
                 && self.receipt.reached(SetupPhase::PointerWritten),
             program,
-            home: airk_host::user_paths::home()?,
+            home: Self::alias_home()?,
             install_id: self.install_id(),
             lookup_directory: std::env::current_dir()?,
         })

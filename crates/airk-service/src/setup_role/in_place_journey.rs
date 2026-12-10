@@ -33,14 +33,14 @@ thread_local! {
     static PLATFORM: RefCell<Option<FixturePlatform>> = const { RefCell::new(None) };
 }
 
-struct FixtureScope;
+pub(super) struct FixtureScope;
 impl Drop for FixtureScope {
     fn drop(&mut self) {
         PLATFORM.set(None);
     }
 }
 
-fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
+pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
     PLATFORM.with_borrow_mut(|selected| {
         assert!(selected.is_none());
         *selected = Some(FixturePlatform {
@@ -63,6 +63,10 @@ fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
 
 pub(super) fn pointer() -> Option<PathBuf> {
     PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.pointer.clone()))
+}
+
+pub(super) fn home() -> Option<PathBuf> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.root.join("home")))
 }
 
 pub(super) fn build_version() -> Option<&'static str> {

@@ -290,6 +290,9 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
     use airk_core::install_record::{Leftover, payload_inventory::PayloadInventory};
 
     let mut f = fixture(true)?;
+    #[cfg(windows)]
+    let _platform =
+        crate::setup_role::in_place_journey::scoped_platform(&f, std::env::current_exe()?);
     for path in [
         &f.operation.locations.program,
         &f.operation.locations.data,
