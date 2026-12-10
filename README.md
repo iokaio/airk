@@ -117,7 +117,7 @@ With covering tests enabled, a successful source read can add one representative
 
 In Copilot CLI 1.0.117, the main agent received covering tests after a tool call. Neither tested sub-agent received tool facts. The `explore` sub-agent missed its start map. The `general-purpose` sub-agent received one in the probe, although Copilot documents that it emits no start event. Map delivery to either sub-agent is unreliable. VS Code delivery remains unverified. [Known client limits](docs/history/campaigns/arbiter/knownissues.md#agent-hooks-in-the-19-candidate)
 
-Browser and editor share Overview, Search, Indexes, Activity, Agents, Service and Help. Editor evidence/review/strategy tools and Workbench remain available. Native Admin keeps credentials and request custody in the native owner; uncertain outcomes retain their original identity and never authorize automatic replay. Complete native evidence, provenance, continuations and errors remain available for inspection and export.
+In browser Admin, **Evidence** lets you inspect citations and check their sources. **Review** shows Git changes and candidate impacts and tests. In VS Code, the main **Workbench** editor lets you inspect cited evidence and choose what to send to an agent. Native Admin keeps credentials and request custody in the native owner; uncertain outcomes retain their original identity and never authorize automatic replay. Complete native evidence, provenance, continuations and errors remain available for inspection and export.
 
 The service bundles MiniLM for indexed retrieval and gte-reranker-modernbert-base for offline Search reranking and Screen context selection. Indexing and scoring run on the CPU on every platform. Scoring uses the built-in INT8 model. Both scoring settings default on. Run `airk scoring status` to inspect the model, verification and CPU scoring readiness. Product Help shares a generated catalog across interfaces and stays available where bundled.
 
@@ -211,11 +211,9 @@ system refuses the registration, AIRK starts on demand instead and reports why.
 
 **Agents connect directly over HTTP:** agents use the service's
 `http://127.0.0.1:<port>/mcp` endpoint, and no AIRK process runs per agent.
-The endpoint takes no token or credential. If an installation replaced an earlier
-one and left an agent entry broken, Explorer warns you (notification, banner,
-status bar and Management → Agents). **Reconnect** fixes the entry after one
-confirmation, using an existing index. Reconnect does not create indexes; use
-Indexing → Index library explicitly before reconnecting. See [agent setup](docs/product/setup/agent-integration.md#reconnecting-after-a-replacement).
+The endpoint takes no token or credential. After a replacement, use
+**AIRK: Connect and Repair Agents (v2)** to repair an agent entry for an existing
+index. See [agent setup](docs/product/setup/agent-integration.md#reconnecting-after-a-replacement).
 
 **Fresh installation.** Setup completes the owned predecessor's uninstall
 before placing the new install, including when reinstalling the same build.
@@ -259,8 +257,8 @@ remain unqualified; the 13 static/mocked checks are not installed acceptance.
 Installation does not replay saved indexes. It verifies predecessor process
 exit and removes owned index storage, state and executables; incomplete or
 unproven cleanup blocks successor setup. Existing terminals need reopening
-to inherit installed CLI PATH changes. If Explorer still runs old extension
-JavaScript, use **Restart Extensions** once to activate the replacement loader.
+to inherit installed CLI PATH changes. The 1.8.23 candidate required **Restart Extensions** when VS Code
+still had the older loader in memory.
 Public-release and full-matrix qualification remain incomplete. The
 [working record](docs/releases/release-1.8.23.md) records the Windows debug candidate and pending installed acceptance scopes and preserves failed evidence.
 
@@ -279,7 +277,7 @@ plain HTTP. Setup can retire the verified trust material of an owned HTTPS
 predecessor. See the [local HTTP API](docs/product/interfaces/local-http-api.md) for endpoint
 discovery and request admission.
 
-**Explorer notices and updates:** dismiss update, connection and action-outcome notices with **×**. Dismissals are saved for the workspace and stay hidden across screens, Explorer reopen and window reload. Once the new loader is running, later detected AIRK extension replacements reload AIRK automatically and reopen its single Explorer panel when it was open. For the first transition from an older loaded extension, use **Restart Extensions** in VS Code’s Extensions pane to activate the new version. Installed-editor acceptance is recorded separately.
+The 1.8 candidate saved dismissed notices for the workspace across panel and window reloads. Its loader reopened the Explorer panel after detecting an extension replacement if the panel had been open. Installed-editor acceptance was recorded separately.
 
 **Inherited 1.8.12 behavior:** Indexing has three tabs: **Search scope** selects local indexes and index sets with checkboxes; **Index library** creates and manages indexes, including **Delete index**; **Index sets** organizes reusable search groups. Choose indexes or sets and apply the selection; access details are handled internally. See the [historical 1.8.12 working-build record](docs/releases/release-1.8.12.md) for behavior and validation. The earlier 1.8.11, 1.8.10 and 1.8.9 records retain their dated evidence.
 
@@ -342,7 +340,7 @@ The Workbench development catalog following 1.6.4 exposed 29 tools, including re
 
 **Introduced in 1.6.0 — offline semantic index optimization.** Two bundled INT8 MiniLM exports replace the previous FP32 model. Native CPU detection chooses unsigned INT8 on x64 without VNNI and signed INT8 on VNNI x64 and ARM64. Installation and rebuilding require no model download. Upgrade rebuilds semantic vectors and caches while preserving text/fact evidence, pause and semantic opt-out settings. See the [1.6.0 record](docs/releases/release-1.6.0.md) and [optimization rationale](docs/product/indexing/semantic-index-optimization.md).
 
-The following management and agent improvements were introduced in 1.5.12 and remain available.
+The following notes describe the management and agent features introduced in 1.5.12.
 
 Management → Agents now offers **Copy instructions** and separate buttons to open Claude Code (`CLAUDE.md`), Codex (`AGENTS.md`) and GitHub Copilot (`.github/copilot-instructions.md`) project instructions. The suggestion teaches agents to discover deferred AIRK tools, confirm status and use focused evidence. Existing files stay unchanged; missing files open as unsaved drafts for review and saving. The bundled **Project instructions for AI agents** help topic also covers other assistants.
 
@@ -362,7 +360,7 @@ Failed jobs observed by the service now produce retained `job_failed` events wit
 
 Queued repair requests whose plan has finished or lost its owner are settled without replaying old approvals, so they cannot indefinitely block otherwise eligible source work. Overview and Management update automatically while visible. Management exposes plan gates, confirms manual diagnostic status checks, separates old counters from queued work, and provides Copy details for troubleshooting panels.
 
-Updates distinguish the installed extension, the running interface and native runtime activation. Once its loader is active, AIRK reloads its own extension automatically after detecting a replacement and reopens Explorer if it was open. Native runtime activation remains separately observed. Notices can be dismissed without changing accepted work or connection permissions. An older loaded extension cannot gain the new loader until VS Code activates the new version; use **Restart Extensions** in VS Code’s Extensions pane for that one-time transition.
+In that release, the loader reloaded the extension after detecting a replacement and reopened Explorer if it had been open. Native runtime activation was tracked separately. Dismissing notices preserved accepted work and connection permissions. The first transition required VS Code to activate the new loader.
 
 Indexing recovery now belongs to the native service: accepted search/detail settings finish without the editor, temporary source/storage failures wait for restored conditions, and worker/helper retry budgets survive service restarts. Version 1.5.7 corrects a completed-bootstrap marker that repeatedly requested recovery, resumes outstanding source work after successful recovery, and prevents source hints from replenishing repeated failure budgets. Pause, Cancel, manual updates, custom models and guarded cleanup remain authoritative. Management can open/copy/save a captured diagnostic report and export the full retained service log ring. Verified completed installations reopen quietly without repeating terminal installation or runtime cleanup.
 
