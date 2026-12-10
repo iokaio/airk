@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding(SupportsShouldProcess)]
 param(
+    [Parameter(Mandatory)][string]$Airk,
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Vsix,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$VsixSha256,
     [string]$PreviousVsix,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PreviousVsixSha256,
     [string]$Editor = (Join-Path $env:LOCALAPPDATA 'Programs/Microsoft VS Code/Code.exe'),
     [string]$Munarium = 'D:/code/Github/munarium',
-    [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
     [string]$ExpectedServiceVersion,
     [string]$ExitReceipt,
     [ValidateSet('clean','forced')][string]$ExitMode,
     [switch]$AllowVersionSkew,
     [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002',
     [string[]]$Case,
+    [scriptblock]$ReleaseDisposableSlot,
     [switch]$AllowServiceRemoval
 )
 $ErrorActionPreference = 'Stop'
@@ -28,7 +30,7 @@ if ($PSBoundParameters.ContainsKey('Case')) {
 if ($AllowServiceRemoval -and ($cases.Count -ne 1 -or $cases[0] -ne '12.4')) {
     throw 'Select case 12.4 alone for the disposable, service-absent journey.'
 }
-if (!$PSBoundParameters.ContainsKey('Case')) { $cases = @($cases | Where-Object { $_ -ne '13.17' }) }
+if (!$PSBoundParameters.ContainsKey('Case')) { $cases = @($cases | Where-Object { $_ -notin '12.4','13.17' }) }
 $plan = $cases -join ', '
 if (!$PSCmdlet.ShouldProcess($plan, 'Install the input VSIX in private editor profiles and observe the selected journeys')) {
     if ('12.4' -in $cases -and !$AllowServiceRemoval) { Write-Host '12.4 will be skipped without -AllowServiceRemoval.' }
@@ -41,6 +43,8 @@ if ([bool]$PreviousVsix -ne [bool]$PreviousVsixSha256) {
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $root 'scripts/dev/assert-human-execution.ps1')
 $identity = Assert-AirkHumanExecution $ExpectedSid
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+$Airk = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
 $testElectron = Join-Path $PSScriptRoot 'node_modules/@vscode/test-electron/package.json'
 if (!(Test-Path -LiteralPath $testElectron -PathType Leaf)) {
     throw 'Missing scripts/integrated-suite/node_modules/@vscode/test-electron. Run npm ci --ignore-scripts in scripts/integrated-suite before running this suite.'
@@ -66,6 +70,10 @@ if (!$AllowServiceRemoval) {
     $Munarium = Resolve-Input $Munarium
 }
 
+if ($AllowServiceRemoval) {
+    if (!$ReleaseDisposableSlot) { throw 'empty_slot_transition_required: run 12.4 through the bound keep-data runner.' }
+    & $ReleaseDisposableSlot
+}
 $run = Join-Path $root ('temp/integrated-suite/editor-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ'))
 $fixtureNames = @{}
 $recordFixtures = @{}

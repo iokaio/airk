@@ -328,10 +328,15 @@ function Install-Inno([string]$Name, $Layout, [string]$Exe = $InstallerPath,
 function Wait-Until([string]$Message, [scriptblock]$Probe, [int]$Seconds = 60) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
-        if (& $Probe) { return }
+        if ((& $Probe) -and $clock.Elapsed.TotalSeconds -le $Seconds) { return }
         Start-Sleep -Milliseconds 250
     } while ($clock.Elapsed.TotalSeconds -lt $Seconds)
-    throw $Message
+    $errorRecord = [TimeoutException]::new("keep_data_deadline: $Message (limit ${Seconds}s, elapsed $($clock.ElapsedMilliseconds)ms)")
+    $errorRecord.Data['code'] = 'keep_data_deadline'
+    $errorRecord.Data['step'] = $Message
+    $errorRecord.Data['timeout_ms'] = $Seconds * 1000
+    $errorRecord.Data['elapsed_ms'] = $clock.ElapsedMilliseconds
+    throw $errorRecord
 }
 
 function Check-Refusal([string]$Name, $Result, [string]$Pattern, [string]$Log = $Result.stderr) {

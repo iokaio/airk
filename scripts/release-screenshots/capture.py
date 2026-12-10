@@ -3,8 +3,8 @@
 
 The run creates a disposable index of the fictional payout fixture from the
 integrated suite, captures Workbench in the browser, VS Code and the console,
-then retires the fixture. The Admin overview uses the sealed Admin bundle with
-fictional project data. Each capture checks visible text before writing.
+then retires the fixture. The installed Admin project Records view shows the
+same fictional project. Each capture checks visible text before writing.
 """
 import argparse
 import hashlib
@@ -81,6 +81,7 @@ def run(command, label, directory, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--airk", type=Path, required=True, help="The installed airk.exe")
+    parser.add_argument("--disposable-install-id", required=True, help="The private seed setup receipt ID")
     parser.add_argument("--sign-in-airk", type=Path, required=True,
                         help="The matching test-support debug client used by the browser suite (-SignInAirk)")
     parser.add_argument("--vsix", type=Path, required=True)
@@ -106,6 +107,9 @@ def main():
     if args.what_if:
         print(json.dumps(plan, indent=2))
         return 0
+    subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                    str(HERE.parent / "integrated-suite/SuiteBinding.ps1"), "-Airk", str(args.airk),
+                    "-DisposableInstallId", args.disposable_install_id], check=True, timeout=30)
     directory.mkdir(parents=True, exist_ok=False)
     staging = directory / "shots"
     staging.mkdir()

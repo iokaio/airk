@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding(SupportsShouldProcess)]
 param(
+    [Parameter(Mandatory)][string]$Airk,
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [object[]]$Case,
     [string]$RecoverFixtureRun,
     [string]$ExitReceipt,
     [ValidateSet('clean','forced')][string]$ExitMode,
-    [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
     [string]$SignInAirk,
     [string]$Munarium = 'D:/code/Github/munarium',
     [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
@@ -32,6 +33,8 @@ if (!$PSCmdlet.ShouldProcess(($cases -join ', '), 'Run the installed Admin and W
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $root 'scripts/dev/assert-human-execution.ps1')
 $identity = Assert-AirkHumanExecution $ExpectedSid
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+$Airk = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
 function Add-Directory([string]$Path) {
     Assert-AirkOutputPathObservation $Path $root $identity | Out-Null
     [IO.Directory]::CreateDirectory($Path) | Out-Null
@@ -85,7 +88,7 @@ $startFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($run)).AvailableFreeSpac
 foreach ($directory in @((Join-Path $root 'temp'), $base, $run, $profile, $tmp)) { Add-Directory $directory }
 foreach ($id in $cases) { Add-Directory (Join-Path $run $id) }
 $recordFixtures = @{}
-foreach ($id in $cases | Where-Object { $_ -in '4.9','6.10','6.11','6.12' }) {
+foreach ($id in $cases | Where-Object { $_ -in '4.9','6.6','6.10','6.11','6.12' }) {
     $slots = @('records-a','records-b')
     if ($id -eq '4.9') { $slots += 'load-writer' }
     $recordFixtures[$id] = @(foreach ($slot in $slots) {
@@ -126,7 +129,7 @@ if ('6.1' -in $cases) {
 $config = Join-Path $run 'inputs.json'
 Assert-AirkOutputPathObservation $config $root $identity | Out-Null
 [IO.File]::WriteAllText($config, (ConvertTo-Json -Depth 5 -InputObject @{
-    exitReceipt = $ExitReceipt; exitMode = $ExitMode
+    installId = $DisposableInstallId; exitReceipt = $ExitReceipt; exitMode = $ExitMode
     root = $root; run = $run; profile = $profile; tmp = $tmp; cases = $cases; recordFixtures = $recordFixtures
     airk = $Airk; edge = $Edge; signInAirk = $SignInAirk; python = $Python; munarium = $Munarium
     pwsh = (Get-Process -Id $PID).Path; recoverFixtureRun = $RecoverFixtureRun; recoverFixtureCase = $recoverFixtureCase

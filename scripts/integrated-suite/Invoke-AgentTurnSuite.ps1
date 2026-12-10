@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding()]
 param(
+    [Parameter(Mandatory)][string]$Airk,
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [ValidateSet('claude','codex','copilot','grok','agy')]
     [string[]]$Agent = @('claude','codex','copilot','grok','agy'),
     [ValidateSet('6A.1','6A.2','6A.3','6A.3-edit','6A.4','6A.5','6A.6','6A.7','6A.9')]
-    [string[]]$Case = @('6A.1','6A.2','6A.3','6A.4','6A.5','6A.6','6A.9'),
+    [string[]]$Case = @('6A.1','6A.2','6A.3','6A.3-edit','6A.4','6A.5','6A.6','6A.9'),
     [switch]$IncludeWeb,
     [switch]$WhatIf,
     [string]$Version = '1.9.0',
@@ -19,7 +21,12 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 $identity = Assert-AirkHumanExecution $sid
 
+if (!$WhatIf) {
+    . (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+    $Airk = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
+}
 if ($RestoreFixtureFile) {
+    if ($WhatIf) { throw 'fixture_restore_requires_binding' }
     $target = Get-AirkCheckedPath -Path $RestoreFixtureFile -Root $repo
     $relative = [IO.Path]::GetRelativePath($repo, $target).Replace('\', '/')
     if ($relative -cnotmatch '^temp/integrated-suite/agents/[0-9]{8}T[0-9]{6}\.[0-9]{7}Z-[a-f0-9]{6}/payout/payout_export\.py$') {
@@ -45,7 +52,6 @@ if ($WhatIf) {
     exit $LASTEXITCODE
 }
 
-$airk = (Get-Command airk -CommandType Application -ErrorAction Stop).Source
 $install = Split-Path (Split-Path (Split-Path $airk))
 $serviceDirectory = Join-Path $install 'state/service'
 $owners = Get-CimInstance Win32_Process -Filter "Name = 'airksvc.exe'" |
@@ -87,7 +93,7 @@ $exitCode = 1
 try {
     Write-Output "Section 6A receipts $run"
     $liveArguments = @('--directory', $run, '--airk', $airk, '--version', $Version, '--sid', $sid,
-                       '--pwsh', (Get-Process -Id $PID).Path, '--wrapper', $PSCommandPath)
+                       '--pwsh', (Get-Process -Id $PID).Path, '--wrapper', $PSCommandPath, '--disposable-install-id', $DisposableInstallId)
     if ($IncludeWeb) {
         if (!$SignInAirk) { throw 'browser_input_missing: supply -SignInAirk before admitting paid turns.' }
         $liveArguments += @('--edge',(Resolve-Path -LiteralPath $Edge).Path,'--sign-in-airk',(Resolve-Path -LiteralPath $SignInAirk).Path)

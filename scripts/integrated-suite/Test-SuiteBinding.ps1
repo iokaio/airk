@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Pure admission controls. No installed executable or account pointer is opened.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+function Refuses([scriptblock]$Probe, [string]$Code) {
+    try { & $Probe | Out-Null } catch { if ($_.Exception.Message -notlike "*$Code*") { throw }; return }
+    throw "Expected $Code"
+}
+$id = 'a' * 32
+$local = Join-Path ([IO.Path]::GetTempPath()) 'fictional-local'
+$fixture = Join-Path $local 'test-install/program'
+$cli = Join-Path $fixture 'bin/airk.exe'
+$pointer = @{schema='airk-install-pointer/1'; install_id=$id; record='install-record.json'; program=$fixture}
+if ((Get-DisposableProgram $cli $id $pointer $local) -ne $fixture) { throw 'Incorrect fixture program' }
+Refuses { Get-DisposableProgram $cli ('b' * 32) $pointer $local } 'disposable_install_pointer_mismatch'
+Refuses { Get-DisposableProgram (Join-Path $local 'another/airk.exe') $id $pointer $local } 'disposable_install_pointer_mismatch'
+$pointer.program = Join-Path $local 'AIRK Service/program'
+Refuses { Get-DisposableProgram (Join-Path $pointer.program 'bin/airk.exe') $id $pointer $local } 'disposable_install_pointer_mismatch'
+$version = @{installation=@{pair='exact';install_id=$id}}
+Assert-DisposableVersion $version $id
+Refuses { Assert-DisposableVersion $version ('c' * 32) } 'disposable_install_id_mismatch'
+foreach ($name in 'Integrated','AgentTurn','Extension','Browser','KeepData') {
+    $params = (Get-Command (Join-Path $PSScriptRoot "Invoke-${name}Suite.ps1")).Parameters
+    foreach ($key in 'Airk','DisposableInstallId') {
+        if (!$params[$key].Attributes.Mandatory) { throw "Missing mandatory $key in $name" }
+    }
+}
+$d = @{source='embedded'; dimensions=384; repeat_equal=$true; execution_providers=@('CPUExecutionProvider')}
+function Smoke([int]$ExitCode=0) { Assert-ModelSmoke @{stdout=($d | ConvertTo-Json -Compress); exit_code=$ExitCode} }
+Smoke
+foreach ($bad in @(@{value='CPUExecutionProvider'},@{value=@()},@{value=@('cpuexecutionprovider')},
+        @{value=@('CPUExecutionProvider','CPUExecutionProvider')},@{value=@('OtherExecutionProvider')})) {
+    $d.execution_providers = $bad.value
+    Refuses { Smoke } 'provider_roster_mismatch'
+}
+$d.code = 'unexpected_execution_providers'
+Refuses { Smoke 1 } 'unexpected_execution_providers*OtherExecutionProvider'
+Write-Host 'Disposable binding and installed model smoke controls passed.'
+
+Assert-CpuProcessBinding 'fixture' 23
+Refuses { Assert-CpuProcessBinding 'fixture' $null } 'installed_process_binding_missing'
+Refuses { Assert-CpuProcessBinding '' 23 } 'installed_process_binding_missing'
+$cpu = @('1.8-modules','1.9-gte','1.10-minilm' | ForEach-Object { @{id=$_; verdict='PASS'} })
+Assert-SelectedCpuResults $cpu
+foreach ($row in $cpu) {
+    $row.verdict = 'SKIPPED'
+    Refuses { Assert-SelectedCpuResults $cpu } "selected_cpu_case_missing: $($row.id)"
+    $row.verdict = 'PASS'
+}
+Refuses { Assert-SelectedCpuResults @(@{id='1.5-health';verdict='PASS'}) } 'selected_cpu_case_missing'

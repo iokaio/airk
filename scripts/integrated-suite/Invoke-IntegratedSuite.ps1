@@ -2,6 +2,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
+    [Parameter(Mandatory)][string]$Airk,
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [ValidateSet(1, 2, 3, 4, 8, 9, 10)][int[]]$Section = @(1, 2, 3, 4, 8),
     [ValidateSet('1','1.1','1.2','1.3','1.4','1.4-path','1.4-version-flag','1.4-version','1.5','1.6','1.7',
         '2','2.1','2.2','2.3','2.3-signed-in','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.6','4.7','4.8',
@@ -11,7 +13,6 @@ param(
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$UpgradeVersion,
     [string]$UpgradeFixtureRoot,
-    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$UpgradePayloadInventorySha256,
     [switch]$UpgradeInstalled,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.9.0',
@@ -31,7 +32,7 @@ param(
     [switch]$WhatIf
 )
 
-if (9 -in $Section) { throw 'Decision 77 moved section 9 to Invoke-KeepDataSuite.ps1. Use that runner with -Section 9 -DisplaceWorkingInstall.' }
+if (9 -in $Section) { throw 'Decision 77 moved section 9 to Invoke-KeepDataSuite.ps1. Use that runner with -Section 9 with the bound disposable seed.' }
 
 class SuiteDependencyException : Exception {
     SuiteDependencyException([string]$Message) : base($Message) {}
@@ -50,18 +51,14 @@ $smoke = Join-Path $scratch 'airk-smoke'
 $smokeName = "airk-smoke-$runId"
 $smokeSetName = "integrated-suite-$runId"
 $watchScratch = Join-Path $scratch 'watch-scratch'
-$defaultInstallRoot = Join-Path $env:LOCALAPPDATA 'AIRK Service'
-$installRoot = if ($UpgradeFixtureRoot) {
-    [IO.Path]::GetFullPath($UpgradeFixtureRoot)
-} elseif ($WhatIf -and 10 -in $Section -and !$UpgradeInstalled) {
-    Join-Path $env:LOCALAPPDATA 'AIRK Upgrade Fixture'
-} else { $defaultInstallRoot }
+$installRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Airk))))
 $defaultBin = Join-Path $installRoot 'program/bin'
 $expectedCli = Join-Path $defaultBin 'airk.exe'
 $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 $cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'munarium-queries.json') -Raw | ConvertFrom-Json -AsHashtable
 $probeScript = Join-Path $PSScriptRoot 'installed-probe.ps1'
-$gte = Get-Content -LiteralPath (Join-Path $checkout 'scripts/workbench-scoring/gte-catalog.json') -Raw | ConvertFrom-Json -AsHashtable
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+$gte = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'scoring-acceptance.json') -Raw | ConvertFrom-Json -AsHashtable
 if (!$ReceiptDir) { $ReceiptDir = 'temp/integrated-suite/' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ') }
 $receipt = [IO.Path]::GetFullPath($ReceiptDir, $checkout)
 $results = [Collections.Generic.List[object]]::new()
@@ -141,6 +138,10 @@ function Test-OperatorSkip([string]$Id) {
 function Skip-Step([string]$Id, [string]$Reason, [string]$Command = '') {
     if ($WhatIf) { Write-Host "$Id [conditional] $Command ($Reason)"; return }
     Record-Step (New-Step $Id $Command $empty @()) SKIPPED $Reason | Out-Null
+}
+
+function Record-Conditional([string]$Id, [string]$Reason) {
+    if (!$WhatIf) { Record-Step (New-Step $Id '' $empty @()) NOT_APPLICABLE $Reason | Out-Null }
 }
 
 function Start-Logged([string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory) {
@@ -519,10 +520,7 @@ function Check-Installed {
         param($d) Require ($d.startup.registered -eq $true -or $d.login.registered -eq $true -or $d.registered -eq $true) 'No registered login startup.'
     } | Out-Null
     $program = ($inventory.data.inventory.locations | Where-Object kind -eq 'program').path
-    if (!$WhatIf -and (!$program -or !$health.data.observation.process_id)) {
-        Skip-Step '1.7-processes' 'Process verification requires the program location and service PID.'
-        return
-    }
+    if (!$WhatIf) { Assert-CpuProcessBinding $program $health.data.observation.process_id }
     Observe '1.7-processes' 'Get-CimInstance Win32_Process; Invoke-CimMethod GetOwnerSid; Get-ScheduledTask' {
         $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'airksvc.exe' OR Name = 'airk.exe'")
         $process = @($processes | Where-Object ProcessId -eq $health.data.observation.process_id)
@@ -558,11 +556,7 @@ function Check-InstalledCpu($Program, $Health) {
     } 65)
     Need-Pass (Run-Native '1.10-minilm' $image @('--verify-model-smoke') $empty {
         param($s)
-        Assert-Exit $s
-        $d = Read-Json $s.stdout
-        Require ($d.source -ceq 'embedded' -and $d.dimensions -eq 384 -and $d.repeat_equal -is [bool] -and $d.repeat_equal) 'minilm_vector_mismatch: expected 384 repeatable dimensions.'
-        Require ($null -ne $d.providers) 'provider_roster_unavailable: installed smoke output must enumerate registered providers.'
-        Require ($d.providers -is [array] -and $d.providers.Length -eq 1 -and $d.providers[0] -ceq 'CPUExecutionProvider') 'provider_roster_mismatch: expected only CPUExecutionProvider.'
+        Assert-ModelSmoke $s
     })
 }
 
@@ -753,7 +747,7 @@ function Index-Munarium {
     $existing = $null -ne $catalog.data
     if (!$WhatIf) { Require $existing 'reference_index_missing: section 3 requires the retained munarium index for the specified source.' }
     $indexId = $catalog.data.id
-    Skip-Step '3.1-create' 'Section 3 reads the retained reference index. Case 5.3 creates and retires the disposable setup fixture.'
+    Record-Conditional '3.1-create' 'Section 3 reads the retained reference index. Case 5.3 creates and retires the disposable setup fixture.'
     Run-Native '3.2' $cli @('library','setup','--name','munarium','--root',$repo,'--apply','--output','json') $empty {
         param($s) Refusal $s '^index_setup_(already_registered|storage_occupied)$'
     } | Out-Null
@@ -770,7 +764,7 @@ function Index-Munarium {
     Air '3.4-files' @('files') $repo { param($d) Require ($d.paths.Count -gt 0 -or $d.items.Count -gt 0) 'No indexed paths.' } | Out-Null
     $map = Air '3.4-map' @('map') $repo -RefusalCode 'tool_disabled'
     if ($map.data.error.code -eq 'tool_disabled') {
-        Skip-Step '3.4-map-evidence' $map.data.error.message
+        Record-Conditional '3.4-map-evidence' $map.data.error.message
     }
     foreach ($kind in 'source', 'markdown') {
         $file = $cases.files[$kind]
@@ -1054,8 +1048,7 @@ function Review-IndexSet {
 
 function Read-Parity {
     if (!$AdminDebugPort -and !$WhatIf) {
-        Skip-Step '4.8' 'Pass -AdminDebugPort for the signed-in Edge CDP window described in the README.'
-        return
+        throw 'admin_debug_port_required: 4.8 requires a signed-in private browser CDP port.'
     }
     $base = Air '4.8-bookmark' @('admin','url','--page','overview')
     Need-Pass $base
@@ -1096,7 +1089,7 @@ function Read-Related([string]$Name) {
         Require (@($related | Where-Object { $_.body.target -or $_.body.locations }).Count -gt 0) 'No related target or locations.'
     }
     if ($isEnabled) {
-        Skip-Step '4.2-related-disabled' 'Related was already enabled in the original settings.'
+        Record-Conditional '4.2-related-disabled' 'Related was already enabled in the original settings.'
         Comparable-Read '4.2-related' $read $validate | Out-Null
         return
     }
@@ -1190,7 +1183,7 @@ function Read-Munarium {
         Comparable-Read '4.3-office' @('read-document',$relative) {
             param($d) Require ((ConvertTo-Json $d -Depth 100 -Compress).Contains($relative)) 'The Office/PDF reply lacks its original file location.'
         } | Out-Null
-    } else { Skip-Step '4.3-office' 'No Office or PDF source found in the run input.' 'airk read-document <Office or PDF file>' }
+    } else { Record-Conditional '4.3-office' 'The selected corpus contains no Office or PDF source.' }
     Comparable-Read '4.3-outline' @('outline',$source.path) { param($d) Require ($d.symbols -or $d.items -or $d.outline) 'No source outline.' } | Out-Null
     $checks = @(
         @('imports',$source.path),
@@ -1565,10 +1558,9 @@ if (10 -in $Section) {
         Require ($UpgradePayloadInventorySha256 -match '^[a-fA-F0-9]{64}$') 'upgrade_inventory_missing: supply the new Inno payload-inventory.json SHA-256 from the build receipt.'
         Require (($UpgradeFixtureRoot -or $UpgradeInstalled) -and !($UpgradeFixtureRoot -and $UpgradeInstalled) -and $UpgradeVersion -and [version]$UpgradeVersion -gt [version]$version -and
             $InstallerPath -and $InstallerSha256) "Provide either a disposable -UpgradeFixtureRoot or -UpgradeInstalled, -UpgradeVersion newer than $version, and the reviewed installer and digest."
-        if ($UpgradeInstalled) {
-            Require ($installRoot -ieq $defaultInstallRoot) 'In-place upgrade of the working installation uses the default per-user roots.'
-        } else { Require ($installRoot -ine $env:LOCALAPPDATA -and (Contains-Path $env:LOCALAPPDATA $installRoot) -and
-            !(Contains-Path $defaultInstallRoot $installRoot) -and !(Contains-Path $installRoot $defaultInstallRoot)) 'Section 10 requires a separate fixture under LocalAppData.' }
+        if ($UpgradeFixtureRoot -and [IO.Path]::GetFullPath($UpgradeFixtureRoot) -ine $installRoot) {
+            throw 'upgrade_fixture_root_mismatch'
+        }
     }
 } else {
     Require (!$UpgradeFixtureRoot -and !$UpgradeVersion -and !$UpgradeInstalled) 'Upgrade options require section 10.'
@@ -1579,6 +1571,7 @@ if ($WhatIf) {
 } else {
     . (Join-Path $checkout 'scripts/dev/assert-human-execution.ps1')
     $identity = Assert-AirkHumanExecution $sid
+    $expectedCli = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
     if ($Section | Where-Object { $_ -in 3, 4, 8 -and [string]$_ -notin $Skip }) {
         Require ([IO.Directory]::Exists($repo)) "Source repository does not exist: $repo"
         Get-AirkCheckedPath $repo $repo | Out-Null
@@ -1617,10 +1610,11 @@ try {
                 Need-Pass (Check-Installer)
                 Install-Candidate '1.3'
             } else {
-                Skip-Step '1.1-preinstall' 'Use the separate -BeforeInstall run before replacement.'
+                Record-Conditional '1.1-preinstall' 'Use the separate -BeforeInstall run before replacement.'
                 Check-Installer | Out-Null
                 $setupSkipReason = if (Test-OperatorSkip '1.3') { 'Omitted by -Skip.' } else { 'Setup runs separately in installed-only verification.' }
-                Skip-Step '1.3' $setupSkipReason
+                if ($VerifyInstalledOnly) { Record-Conditional '1.3' $setupSkipReason }
+                else { Skip-Step '1.3' $setupSkipReason }
                 Select-Airk 'cli-resolution'
                 Check-SetupReceipt '1.3-receipt'
             }
@@ -1658,4 +1652,7 @@ try {
     }
 }
 if (!$WhatIf -and !($results | Where-Object { $_.verdict -eq 'PASS' -and $_.id -notin 'cli-resolution','installed-version','8-install-binding' })) { throw 'empty_case_selection: no selected case passed its assertions.' }
-if ($results | Where-Object verdict -eq 'FAIL') { exit 1 }
+if (!$WhatIf -and !$BeforeInstall -and 1 -in $Section -and !(Test-OperatorSkip '1')) {
+    Assert-SelectedCpuResults $results
+}
+if ($results | Where-Object { $_.verdict -eq 'FAIL' -or ($_.verdict -eq 'SKIPPED' -and !(Test-OperatorSkip $_.id)) }) { exit 1 }
