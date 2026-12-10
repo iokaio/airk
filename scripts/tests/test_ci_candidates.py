@@ -311,7 +311,7 @@ def receipt_download(tree=TREE, commit=MERGE, dirty=False):
         destination.mkdir(parents=True)
         name = next(a["name"] for a in pr_artifacts_fixture() if a["id"] == artifact["id"])
         target = "universal" if "universal" in name else next(t for t in candidates.PR_TARGETS if f"-{t}-" in name)
-        schema = "airk-extension-candidate/2" if target == "universal" else "airk-native-candidate/3"
+        schema = "airk-extension-candidate/2" if target == "universal" else "airk-native-candidate/4"
         receipt = dict(schema=schema, commit=commit, tree=tree, dirty_checkout=dirty, target=target, version=SPLIT)
         (destination / "manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
     return write
@@ -476,7 +476,7 @@ def split_receipt_download(tree=TREE, vsix_tree=TREE):
             receipt = dict(schema="airk-extension-candidate/2", commit=MERGE, tree=vsix_tree, target="universal", version=SPLIT)
         else:
             target = next(t for t in (LINUX, WINDOWS, ARM) if f"-{t}-" in name)
-            receipt = dict(schema="airk-native-candidate/3", commit=MERGE, tree=tree, dirty_checkout=False, target=target, version=SPLIT)
+            receipt = dict(schema="airk-native-candidate/4", commit=MERGE, tree=tree, dirty_checkout=False, target=target, version=SPLIT)
         (destination / "manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
     return write
 

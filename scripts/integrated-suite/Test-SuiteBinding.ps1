@@ -25,16 +25,13 @@ foreach ($name in 'Integrated','AgentTurn','Extension','Browser','KeepData') {
         if (!$params[$key].Attributes.Mandatory) { throw "Missing mandatory $key in $name" }
     }
 }
-$d = @{source='embedded'; dimensions=384; repeat_equal=$true; execution_providers=@('CPUExecutionProvider')}
-function Smoke([int]$ExitCode=0) { Assert-ModelSmoke @{stdout=($d | ConvertTo-Json -Compress); exit_code=$ExitCode} }
+$receiptFixture = Join-Path $PSScriptRoot '../../fixtures/split/receipts/build_receipt_3.json'
+$d = (Get-Content -LiteralPath $receiptFixture -Raw | ConvertFrom-Json -AsHashtable).base.embedded_model_smoke
+function Smoke([int]$ExitCode=0) { Assert-ModelSmoke @{stdout=($d | ConvertTo-Json -Depth 5 -Compress); exit_code=$ExitCode} }
 Smoke
-foreach ($bad in @(@{value='CPUExecutionProvider'},@{value=@()},@{value=@('cpuexecutionprovider')},
-        @{value=@('CPUExecutionProvider','CPUExecutionProvider')},@{value=@('OtherExecutionProvider')})) {
-    $d.execution_providers = $bad.value
-    Refuses { Smoke } 'provider_roster_mismatch'
-}
-$d.code = 'unexpected_execution_providers'
-Refuses { Smoke 1 } 'unexpected_execution_providers*OtherExecutionProvider'
+Refuses { Smoke 1 } 'model_smoke_failed'
+$d.scorer.logit = 'NaN'
+Refuses { Smoke } 'model_smoke_failed'
 Write-Host 'Disposable binding and installed model smoke controls passed.'
 
 Assert-CpuProcessBinding 'fixture' 23

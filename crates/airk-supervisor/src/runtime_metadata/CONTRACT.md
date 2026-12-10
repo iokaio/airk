@@ -21,12 +21,12 @@ observation bounds the inventory at 512 KiB, receipt at 16 KiB, profile at 32
 bytes, and rustc at 2,048 bytes. The reader refuses unknown inventory and
 receipt schemas.
 
-Additive C7schema2 observation requires the recognized existing C7 top-level
+The schema 3 build observation requires the recognized existing C7 top-level
 shape, exact Source keys/files1..1_000_000 and original profile/rustc, full Core SplitRuntimeMetadata, exact
 current version/OS/architecture and a declared debug/release/release-local
 profile. Current C7 rustc must be nonempty and at most4096 Unicode characters,
 with C0 controls refused except CR/LF/TAB, matching the existing writer.
-All five report blocks are required JSON objects; their contents are opaque
+All four report blocks are required JSON objects; their contents are opaque
 sealed reports, never model/build/release qualification. The original receipt's full pair declaration must equal the actual
 native Host-validated split pair metadata. Both pair metadata and CLI digest
 must be inventory-bound; actual CLI must be an ordinary unlinked file and its
@@ -40,9 +40,9 @@ CLI/source authority all refuse. Full C7 build/provenance/release validation
 remains with its existing owner; opaque build reports are never qualification.
 No receipt rewriting, projected schema1 or invented source authority is allowed.
 Original-byte typed deserialization is mandatory: no Value-map roundtrip that
-collapses duplicate source/runtime keys. The schema2 checkpoint preflight uses
+collapses duplicate source/runtime keys. The schema 3 checkpoint preflight uses
 this SAME typed reader plus its existing complete payload hash pass; its old
-schema1 path and schema2-with-runtime2 refusal stay unchanged.
+schema1 path and refusal of previous split receipts stay unchanged.
 
 Private fixtures gain only explicit preserve_pair_metadata=False by default.
 The existing historical U93schema2 adapter remains byte-for-byte default. The

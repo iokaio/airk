@@ -104,7 +104,7 @@ def inventory_document(node, npm, assets=None):
 
 
 def build_block(node, npm, assets=None):
-    """The `admin_assets` block of `airk-build.json` schema 2."""
+    """The `admin_assets` block of `airk-build.json` schema 3."""
     block = {**digests(assets), "node": node, "npm": npm,
              "locks": {name: _file_digest(ROOT / name) for name in LOCKS}}
     return {key: block[key] for key in ("bundle_sha256", "inventory_sha256", "node", "npm", "locks")}

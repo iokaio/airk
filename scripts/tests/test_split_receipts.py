@@ -29,9 +29,9 @@ receipts = load("split_receipts")
 
 FIXTURE_VALIDATORS = {
     "pair_metadata_4.json": "pair_metadata_4",
-    "build_receipt_2.json": "build_receipt_2",
+    "build_receipt_3.json": "build_receipt_3",
     "admin_assets_1.json": "admin_assets_1",
-    "native_candidate_3.json": "native_candidate_3",
+    "native_candidate_4.json": "native_candidate_4",
     "ci_runtime_2.json": "ci_runtime_2",
     "vsix_universal.json": "vsix_universal",
     "release_catalog.json": "release_catalog",
@@ -41,9 +41,9 @@ FIXTURE_VALIDATORS = {
 }
 SPLIT_SCHEMAS = {
     "pair_metadata_4": 4,
-    "build_receipt_2": 2,
+    "build_receipt_3": 3,
     "admin_assets_1": "airk-admin-assets/1",
-    "native_candidate_3": "airk-native-candidate/3",
+    "native_candidate_4": "airk-native-candidate/4",
     "ci_runtime_2": "airk-ci-runtime/2",
     "vsix_universal": "airk-extension-candidate/2",
     "release_catalog": "airk-release-catalog/1",
@@ -51,11 +51,11 @@ SPLIT_SCHEMAS = {
     "service_pair_signing_local": "airk-service-pair-signing-local/1",
     "standalone_installer_local": "airk-standalone-installer-local/1",
 }
-PRE_SPLIT_NAMES = ("airk-native-candidate/1", "airk-native-candidate/2", "airk-ci-runtime/1",
+PRE_SPLIT_NAMES = ("airk-native-candidate/3", "airk-native-candidate/1", "airk-native-candidate/2", "airk-ci-runtime/1",
                    "airk-extension-candidate/1", "airk-extension-stage/1", "airk-native-signing/1",
                    "airk-service-pair-signing/1", "airk-standalone-installer/1", "airk-github-release/1")
 # Integer schemas: pair metadata 1 (historical pair) and 2 (single image); build receipt 1.
-PRE_SPLIT_INTEGERS = {"pair_metadata_4": (1, 2, 3), "build_receipt_2": (1,)}
+PRE_SPLIT_INTEGERS = {"pair_metadata_4": (1, 2, 3), "build_receipt_3": (1, 2)}
 REQUIRED_CODES = {"ok", "schema_mismatch", "unknown_field", "digest_invalid"}
 LOCAL_CODES = {"hosted_provenance", "path_absolute"}
 LOCAL_FIXTURES = {"native-signing-local.json", "service-pair-signing-local.json", "standalone-installer-local.json"}
@@ -216,7 +216,7 @@ class PreSplitDecoderTests(unittest.TestCase):
 
     def test_release_assembly_refuses_split_candidate_and_local_installer(self):
         release = load("github-release")
-        candidate = fixture("native_candidate_3.json")["base"]
+        candidate = fixture("native_candidate_4.json")["base"]
         directory = self.root / "native"
         archive = self.write(directory, candidate["archive"], b"fixture archive")
         manifest = self.write(directory, "manifest.json", {**candidate, "archive_sha256": archive})

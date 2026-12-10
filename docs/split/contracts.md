@@ -1687,14 +1687,14 @@ Hosted receipts keep `AZURE_SIGNING` byte-identical; local receipts use the
 | Owner | `scripts/split_receipts.py` (C7: pure validators for every split receipt schema; existing pre-split decoders stay unchanged and refuse the new schemas). Consumers in Phases 5 and 7 (`build-service-runtime.py`, packagers, `ci-candidates.py`, `github-release.py`) call it |
 | Consumers | `package-native.py`, `ci-runtime.py`, `sign-native.py`, `package-standalone-*.py`, `package-extension.py`, release workflows, `verify-published-release.py`, the I4 record writer |
 | Version | Every changed receipt bumps its schema; pre-split decoders stay unchanged and version-gated; no pre-split receipt qualifies a split payload |
-| Fixtures | `fixtures/split/receipts/{pair_metadata_3.json, build_receipt_2.json, admin_assets_1.json, native_candidate_3.json, ci_runtime_2.json, vsix_universal.json, release_catalog.json, *-local.json}`; Python tests with independent expectations |
+| Fixtures | `fixtures/split/receipts/{pair_metadata_3.json, build_receipt_3.json, admin_assets_1.json, native_candidate_4.json, ci_runtime_2.json, vsix_universal.json, release_catalog.json, *-local.json}`; Python tests with independent expectations |
 | Generation | Fixtures-only |
 | Lands in | C7 (contract and fixtures), consumers in Phases 5 and 7 |
 
 | Receipt | Today [V build.md] | Split [P] |
 |---|---|---|
 | Pair metadata `airk-runtime.json` | schema 2, `airk_sha256` | schema 3: `airk_sha256`, `airkctl_sha256`, `version`, `i1_protocol`, `i2_contract`, `admin_inventory_sha256`; exact key set |
-| Build receipt `airk-build.json` | schema 1, ≤ 16 KiB | schema 2: adds `admin_assets {bundle_sha256, inventory_sha256, node, npm, locks}` and an `airk` import report; bound rechecked |
+| Build receipt `airk-build.json` | schema 1, ≤ 16 KiB | schema 3 binds both executable import reports, the Admin inventory and a schema 2 smoke report from the embedded CPU models |
 | Admin inventory `admin-assets.json` | none | `airk-admin-assets/1`: `files[{name, sha256, bytes, content_type}]`, `bundle_sha256`, toolchain; produced by one `scripts/build-admin-assets.py` |
 | Native candidate | `airk-native-candidate/2` (`vsix_target`) | `/3`: both image hashes, admin inventory, no `vsix_target` |
 | CI runtime seal | `airk-ci-runtime/1` | `/2`: binds both executables and the admin digest; `restore` re-verifies against `source_identity()` including frontend inputs |
@@ -1707,7 +1707,7 @@ The build receipt's exact `profile` enum is `debug`, `release`, or
 force-build installer wrapper; it is recorded literally, never relabeled as a
 published `release` build. This additive C7 decision is authorized by the
 13 November end-to-end plan instruction. The independent
-`build_receipt_2.json` fixture retains refusal of unknown profile values.
+`build_receipt_3.json` fixture retains refusal of unknown profile values.
 
 The runtime source seal includes the compiled signing policy and conservatively
 resolves literal and `CARGO_MANIFEST_DIR` data includes from Rust source into

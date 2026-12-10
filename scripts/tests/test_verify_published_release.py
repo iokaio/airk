@@ -47,7 +47,7 @@ def release_set(root, platform, channel="stable", vsix_extra=None, member_change
     native = root / f"airk-{VERSION}-{target}.zip"
     write_zip(native, pair)
     images = list(placements)
-    candidate = {**base("native_candidate_3"), "version": VERSION, "target": target, "commit": COMMIT, "tree": TREE,
+    candidate = {**base("native_candidate_4"), "version": VERSION, "target": target, "commit": COMMIT, "tree": TREE,
                  "archive": native.name, "archive_sha256": sha(native.read_bytes()),
                  "install_manifest_sha256": sha(pair["airk-install.json"]),
                  "payload": {name: sha(data) for name, data in pair.items()},

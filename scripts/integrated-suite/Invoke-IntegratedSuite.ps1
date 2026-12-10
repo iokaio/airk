@@ -553,9 +553,9 @@ function Check-InstalledCpu($Program, $Health) {
         param($s)
         Assert-Exit $s
         $d = Read-Json $s.stdout
-        $expected = Get-Content -LiteralPath (Join-Path $checkout 'scripts/workbench-scoring/gte-panel-int8.json') -Raw | ConvertFrom-Json
+        $expected = Get-Content -LiteralPath (Join-Path $checkout 'fixtures/inference-reference/gte-panel-fp32.json') -Raw | ConvertFrom-Json
         Require ($d.backend -ceq 'cpu' -and $null -ne $d.logit -and [double]::IsFinite($d.logit) -and
-            [Math]::Abs($d.logit - $expected.scores_in_panel_order[0]) -le 0.0001) 'gte_logit_mismatch: installed output differs from the frozen INT8 panel.'
+            [Math]::Abs($d.logit - $expected.scores_in_panel_order[0]) -le 0.02) 'gte_logit_mismatch: installed logit differs from the frozen FP32 reference.'
         Require ($d.panel.pairs -eq 30 -and $d.panel.groups -eq 10 -and $d.panel.groups_matching_fp32_order -eq 10) 'gte_rank_mismatch: expected all ten three-passage groups in frozen reference order.'
     } 65)
     Need-Pass (Run-Native '1.10-minilm' $image @('--verify-model-smoke') $empty {

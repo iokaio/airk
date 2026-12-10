@@ -149,44 +149,14 @@ fn finish_cli(result: Result<()>, io: &CliIo) -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     };
     let message = format!("{error:#}");
-    let mut diagnostic = json!({"airk_error":1,"code":"operation_failed","retryable":false,
+    let diagnostic = json!({"airk_error":1,"code":"operation_failed","retryable":false,
         "message":message.chars().take(4096).collect::<String>()});
-    if let Some(refusal) =
-        error.downcast_ref::<airk_cli::bundled_assets::UnexpectedExecutionProviders>()
-    {
-        diagnostic["code"] = json!("unexpected_execution_providers");
-        diagnostic["execution_providers"] = json!(refusal.execution_providers);
-        io.line(&diagnostic);
-    }
     if std::env::var("AIRK_ERROR_FORMAT").as_deref() == Ok("json") {
         io.error_line(diagnostic);
     } else {
         io.error_line(format!("Error: {message}"));
     }
     std::process::ExitCode::FAILURE
-}
-
-#[cfg(test)]
-#[test]
-fn model_smoke_refusal_emits_roster_and_exits_nonzero() -> Result<()> {
-    for expected in [
-        vec![],
-        vec!["CPUExecutionProvider", "OtherExecutionProvider"],
-    ] {
-        let refusal = airk_cli::bundled_assets::UnexpectedExecutionProviders {
-            execution_providers: expected.iter().map(|name| (*name).to_owned()).collect(),
-        };
-        let io = CliIo::captured(None, 4096, 4096);
-        assert_eq!(
-            finish_cli(Err(refusal.into()), &io),
-            std::process::ExitCode::FAILURE
-        );
-        let report: serde_json::Value = serde_json::from_slice(&io.finish().stdout)?;
-        assert_eq!(report["code"], "unexpected_execution_providers");
-        assert_eq!(report["execution_providers"], json!(expected));
-        assert_eq!(report["retryable"], false);
-    }
-    Ok(())
 }
 
 fn run_cli() -> Result<()> {
@@ -227,7 +197,9 @@ fn run_cli() -> Result<()> {
     {
         #[cfg(all(feature = "local-inference", feature = "bundled-model"))]
         {
-            println!("{}", airk_cli::bundled_assets::verify_model_smoke()?);
+            let mut report = airk_cli::bundled_assets::verify_model_smoke()?;
+            report["scorer"] = airk_service::scoring_qualification::verify_runtime(false)?;
+            println!("{report}");
             return Ok(());
         }
         #[cfg(not(all(feature = "local-inference", feature = "bundled-model")))]

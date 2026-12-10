@@ -152,7 +152,7 @@ fn build(
                 rustc: receipt.rustc,
             }
         }
-        2 => {
+        3 => {
             let receipt = split_build::decode(&receipt_bytes)?;
             validate_split_build(root, main, executable, &inventory, &receipt)?;
             receipt.observation()

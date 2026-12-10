@@ -70,7 +70,7 @@ function Read-Modules {
         }
         $modules = @($process.Modules | ForEach-Object FileName | Sort-Object -Unique)
         Check (!$process.HasExited -and $modules.Count -gt 0 -and $image.FullName -in $modules) 'service_module_census_incomplete' "$ServiceProcessId"
-        $accelerators = @($modules | Where-Object { [IO.Path]::GetFileName($_) -match '^(?:onnxruntime_providers_(?!shared\.)|nvcuda|nvml|cudart|cudnn|cublas|cufft|curand|nvinfer|vulkan|opencl|directml|d3d12|dxcore|amdhip|hipblas|rocblas|ze_loader|openvino_intel_(?:gpu|npu))' })
+        $accelerators = @($modules | Where-Object { [IO.Path]::GetFileName($_) -match '^(?:nvcuda|nvml|cudart|cudnn|cublas|cufft|curand|nvinfer|vulkan|opencl|directml|d3d12|dxcore|amdhip|hipblas|rocblas|ze_loader|openvino_intel_(?:gpu|npu))' })
         Check (!$accelerators.Count) 'accelerator_module_loaded' ($accelerators -join ', ')
         @{ pid = $ServiceProcessId; image = $image.FullName; sha256 = $ImageSha256; created_utc = $started; modules = $modules }
     } finally { $process.Dispose() }

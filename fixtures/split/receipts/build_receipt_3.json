@@ -1,9 +1,9 @@
 {
  "schema": "airk.split-fixture.receipts/1",
- "validator": "build_receipt_2",
- "contract": "docs/split/contracts.md §9: airk-build.json schema 2 adds admin_assets and the airkctl import report; 16 KiB bound",
+ "validator": "build_receipt_3",
+ "contract": "docs/split/contracts.md §9: airk-build.json schema 3 binds both model smoke observations and executable import reports within 16 KiB",
  "base": {
-  "schema": 2,
+  "schema": 3,
   "source": {"sha256": "5555555555555555555555555555555555555555555555555555555555555555", "files": 1834},
   "profile": "release",
   "runtime": {
@@ -18,17 +18,9 @@
    "admin_inventory_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
   },
   "rustc": "rustc 1.90.0 (fixture)\nhost: x86_64-pc-windows-msvc",
-  "static_ort": {
-   "build_receipt_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
-   "target": "x86_64-pc-windows-msvc",
-   "static_link_closure_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
-   "static_link_supplement_sha256": null,
-   "static_link_recovery_sha256": null,
-   "verified_inputs_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
-  },
-  "static_imports": {"schema": 1, "command": ["dumpbin", "/NOLOGO", "/DEPENDENTS", "airksvc.exe"], "stdout": "Image has the following dependencies:\n    KERNEL32.dll\n", "external_onnxruntime_imports": false},
-  "airkctl_static_imports": {"schema": 1, "command": ["dumpbin", "/NOLOGO", "/DEPENDENTS", "airk.exe"], "stdout": "Image has the following dependencies:\n    KERNEL32.dll\n", "external_onnxruntime_imports": false, "inference_symbols": false},
-  "embedded_model_smoke": {"schema": 1, "source": "embedded", "execution_providers": ["CPUExecutionProvider"], "engine": "onnxruntime-cpu/1.22.1", "dimensions": 384, "repeat_equal": true},
+  "static_imports": {"schema": 1, "command": ["dumpbin", "/NOLOGO", "/DEPENDENTS", "airksvc.exe"], "stdout": "Image has the following dependencies:\n    KERNEL32.dll\n"},
+  "airkctl_static_imports": {"schema": 1, "command": ["dumpbin", "/NOLOGO", "/DEPENDENTS", "airk.exe"], "stdout": "Image has the following dependencies:\n    KERNEL32.dll\n", "inference_symbols": false},
+  "embedded_model_smoke": {"schema": 2, "source": "embedded", "engine": "candle-cpu", "candle_version": "0.11.1", "profile": "minilm-l6-v2-candle-fp16-v1", "weight_sha256": "e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0", "pipeline_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "dimensions": 384, "repeat_equal": true, "scorer": {"model": "Alibaba-NLP/gte-reranker-modernbert-base", "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c", "catalog_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "profile_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "logit": 0.25}},
   "admin_assets": {
    "bundle_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
    "inventory_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
@@ -41,15 +33,16 @@
   }
  },
  "cases": [
-  {"name": "missing provider roster", "delete": [["embedded_model_smoke", "execution_providers"]], "expect": "missing_field"},
-  {"name": "empty provider roster", "set": [[["embedded_model_smoke", "execution_providers"], []]], "expect": "value_invalid"},
-  {"name": "mixed provider roster", "set": [[["embedded_model_smoke", "execution_providers"], ["CPUExecutionProvider", "OtherExecutionProvider"]]], "expect": "value_invalid"},
-  {"name": "duplicate provider", "set": [[["embedded_model_smoke", "execution_providers"], ["CPUExecutionProvider", "CPUExecutionProvider"]]], "expect": "value_invalid"},
-  {"name": "other provider only", "set": [[["embedded_model_smoke", "execution_providers"], ["OtherExecutionProvider"]]], "expect": "value_invalid"},
+  {"name": "previous receipt schema", "set": [[["schema"], 2]], "expect": "schema_mismatch"},
+  {"name": "missing scorer report", "delete": [["embedded_model_smoke", "scorer"]], "expect": "missing_field"},
+  {"name": "incorrect engine", "set": [[["embedded_model_smoke", "engine"], "other"]], "expect": "value_invalid"},
+  {"name": "unsupported engine version", "set": [[["embedded_model_smoke", "candle_version"], "0.0.0"]], "expect": "value_invalid"},
+  {"name": "invalid weight digest", "set": [[["embedded_model_smoke", "weight_sha256"], "bad"]], "expect": "digest_invalid"},
+  {"name": "nonnumeric scorer logit", "set": [[["embedded_model_smoke", "scorer", "logit"], "NaN"]], "expect": "value_invalid"},
+  {"name": "wrong embedding width", "set": [[["embedded_model_smoke", "dimensions"], 383]], "expect": "value_invalid"},
   {"name": "valid release receipt", "expect": "ok"},
   {"name": "valid debug receipt", "set": [[["profile"], "debug"]], "expect": "ok"},
   {"name": "valid local release receipt", "set": [[["profile"], "release-local"]], "expect": "ok"},
-  {"name": "static ORT supplement digest present", "set": [[["static_ort", "static_link_supplement_sha256"], "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]], "expect": "ok"},
   {"name": "pre-split schema 1", "set": [[["schema"], 1]], "expect": "schema_mismatch"},
   {"name": "pre-split pair metadata inside", "set": [[["runtime", "schema"], 2]], "expect": "schema_mismatch"},
   {"name": "unknown top-level key", "set": [[["airkctl_imports"], {}]], "expect": "unknown_field"},
@@ -60,8 +53,6 @@
   {"name": "uppercase lock digest", "set": [[["admin_assets", "locks", "packages/ui/package-lock.json"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]], "expect": "digest_invalid"},
   {"name": "uppercase source digest", "set": [[["source", "sha256"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]], "expect": "digest_invalid"},
   {"name": "admin inventory differs from pair metadata", "set": [[["admin_assets", "inventory_sha256"], "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]], "expect": "inventory_mismatch"},
-  {"name": "static ORT host differs from pair platform", "set": [[["static_ort", "target"], "x86_64-unknown-linux-gnu"]], "expect": "inventory_mismatch"},
-  {"name": "airkctl imports external ORT", "set": [[["airkctl_static_imports", "external_onnxruntime_imports"], true]], "expect": "value_invalid"},
   {"name": "airkctl carries inference symbols", "set": [[["airkctl_static_imports", "inference_symbols"], true]], "expect": "value_invalid"},
   {"name": "two-part npm version", "set": [[["admin_assets", "npm"], "10.9"]], "expect": "value_invalid"},
   {"name": "absolute lock path", "set": [[["admin_assets", "locks", "/packages/ui/package-lock.json"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]], "expect": "value_invalid"},

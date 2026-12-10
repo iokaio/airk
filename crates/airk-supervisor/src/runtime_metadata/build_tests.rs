@@ -25,7 +25,7 @@ impl Fixture {
             directory.map_or_else(|| root.path().to_path_buf(), |dir| root.path().join(dir));
         let mut receipt: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/split/receipts/build_receipt_2.json"
+            "/../../fixtures/split/receipts/build_receipt_3.json"
         )))?;
         receipt = receipt["base"].take();
         let mut metadata = receipt["runtime"].clone();
@@ -209,7 +209,7 @@ fn c7_build_observation_refuses_unknown_missing_tampered_or_projected_authority(
         let mut receipt = fixture.receipt.clone();
         let mut metadata = fixture.metadata.clone();
         match mutation {
-            "schema" => receipt["schema"] = 3.into(),
+            "schema" => receipt["schema"] = 2.into(),
             "runtime_missing" => {
                 receipt.as_object_mut().unwrap().remove("runtime");
             }
@@ -237,7 +237,7 @@ fn c7_build_observation_refuses_unknown_missing_tampered_or_projected_authority(
             "report_missing" => {
                 receipt.as_object_mut().unwrap().remove("admin_assets");
             }
-            "report_scalar" => receipt["static_ort"] = Value::Null,
+            "report_scalar" => receipt["static_imports"] = Value::Null,
             _ => {}
         }
         let cli_name = fixture

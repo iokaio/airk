@@ -76,7 +76,7 @@ The workflow:
 5. With publish enabled, fully reauthenticates the exact producer once more to reject changed attempts/artifact identities, then creates a draft at the exact source commit, uploads those files, finds the draft through the paginated release list, and compares GitHub's asset digests against the local bundle. It verifies and publishes by the same release ID because GitHub's release-by-tag endpoint only returns published releases. Preview releases are marked prerelease; stable releases are marked latest. An upload/verification failure leaves the draft unpublished, and a retry resumes only an identical draft or a verified subset of its expected assets.
 6. After successful publication, calls the downloads workflow with the published tag. That workflow verifies the tag and producer directly, then requires the nominated release in the verified catalog before deploying Pages. The tag-push workflow also verifies tags pushed independently.
 
-The current package formats are `airk-native-candidate/3` and `airk-extension-candidate/2`. Compatibility begins with 1.9 after its release.
+The current package formats are `airk-native-candidate/4` and `airk-extension-candidate/2`. Compatibility begins with 1.9 after its release.
 
 Published assets live on [AIRK's GitHub Releases page](https://github.com/iokaio/airk/releases). They are release downloads, independent of the seven-day Actions artifact retention. The [downloads website](#downloads-website) provides an overview and direct links to those same files. This workflow does not publish to Visual Studio Marketplace. The Marketplace workflow below remains separate and reuses these exact verified signed VSIX packages in the same channel.
 

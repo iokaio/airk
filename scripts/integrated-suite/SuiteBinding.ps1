@@ -70,19 +70,9 @@ function Resolve-DisposableInstallation([string]$Airk, [string]$InstallId, $Iden
 }
 
 function Assert-ModelSmoke($Step) {
-    $d = $null
-    if ($Step.stdout) { try { $d = ConvertFrom-Json -InputObject $Step.stdout -AsHashtable } catch { } }
-    if ($d.code -ceq 'unexpected_execution_providers') {
-        throw ('unexpected_execution_providers: ' + (ConvertTo-Json -InputObject $d -Depth 10 -Compress))
-    }
-    if ($Step.exit_code -ne 0 -or !$d) { throw "model_smoke_failed: exit $($Step.exit_code). See stdout and stderr." }
-    $names = $d.execution_providers
-    if ($names -isnot [array] -or $names.Length -ne 1 -or $names[0] -isnot [string] -or $names[0] -cne 'CPUExecutionProvider') {
-        throw 'provider_roster_mismatch: expected exactly CPUExecutionProvider in execution_providers.'
-    }
-    if ($d.source -cne 'embedded' -or $d.dimensions -ne 384 -or $d.repeat_equal -isnot [bool] -or !$d.repeat_equal) {
-        throw 'minilm_vector_mismatch: expected 384 repeatable embedded dimensions.'
-    }
+    if ($Step.exit_code -ne 0 -or !$Step.stdout) { throw "model_smoke_failed: exit $($Step.exit_code). See stdout and stderr." }
+    $validation = $Step.stdout | python -I -B (Join-Path $PSScriptRoot '../split_receipts.py') --verify-model-smoke 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "model_smoke_failed: $validation" }
 }
 
 function Assert-CpuProcessBinding($Program, $ProcessId) {

@@ -223,7 +223,7 @@ pub(super) fn verify_modern_fixture_inputs(
     struct ReceiptSchema {
         schema: u32,
     }
-    if serde_json::from_slice::<ReceiptSchema>(&build_bytes)?.schema == 2 {
+    if serde_json::from_slice::<ReceiptSchema>(&build_bytes)?.schema == 3 {
         let build = crate::runtime_metadata::split_build::decode(&build_bytes)?;
         let observed = build.observation();
         ensure!(
@@ -905,7 +905,7 @@ fn modern_checkpoint_fixture_accepts_only_complete_original_c7_build_and_pair() 
     let runtime = owner.path().canonicalize()?;
     let mut document: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/split/receipts/build_receipt_2.json"
+        "/../../fixtures/split/receipts/build_receipt_3.json"
     )))?;
     let mut build = document["base"].take();
     let mut metadata = build["runtime"].clone();
