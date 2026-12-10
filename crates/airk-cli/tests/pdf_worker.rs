@@ -33,16 +33,26 @@ fn pdf() -> Vec<u8> {
 #[test]
 fn distributed_cli_indexes_pdf_in_its_worker_and_preserves_source_locations() -> anyhow::Result<()>
 {
+    let started = std::time::Instant::now();
+    let phase = |name: &str| {
+        common::diagnostic(&format!(
+            "PDF {name} at {} ms",
+            started.elapsed().as_millis()
+        ));
+    };
+    phase("setup started");
     let source = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     let original = pdf();
     fs::write(source.path().join("original.pdf"), &original)?;
     let service = common::Service::reviewed(source.path(), state.path(), "isolated-pdf");
     service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
+    phase("setup finished");
     let command = |args: &[&str]| -> anyhow::Result<Value> {
         common::call(source.path(), state.path(), "isolated-pdf", args)
     };
     command(&["index"])?;
+    phase("first index finished");
     let envelope = command(&[
         "tools",
         "call",
@@ -72,7 +82,11 @@ fn distributed_cli_indexes_pdf_in_its_worker_and_preserves_source_locations() ->
         airk_core::DocumentLocation::Page { number: 1 }
     );
     assert_eq!(fs::read(source.path().join("original.pdf"))?, original);
+    phase("read and search finished");
     // Reindex exercises persisted extraction-profile reuse through the same CLI.
     command(&["index"])?;
+    phase("reindex finished");
+    drop(service);
+    phase("service cleanup finished");
     Ok(())
 }
