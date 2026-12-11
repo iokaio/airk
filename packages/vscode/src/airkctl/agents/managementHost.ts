@@ -10,10 +10,12 @@ import { runAgentCommand, settingsApplyInput } from './management';
 type Observation = (operation: string, input: unknown, output: unknown, status: number | null, ok: boolean,
     error?: string, nativeError?: ErrorLine) => NativeObservation;
 
+type ActivityRemovalTarget = { sessionLabel: string; folderLabel: string };
+
 /** The agent screen's trusted native command and reviewed-selection owner. */
 export class AgentManagementHost {
     private trailGeneration = 0;
-    private trailPreview?: { index: string; session: string; review: string; count: number };
+    private trailPreview?: { index: string; session: string; review: string; count: number; target: ActivityRemovalTarget };
 
     constructor(private readonly airkctl: Airkctl, private readonly folders: () => string[],
         private readonly readiness: () => ManagementReadiness, private readonly observation: Observation) {}
@@ -45,7 +47,8 @@ export class AgentManagementHost {
         }
     }
 
-    async agent(message: AgentManagementMessage, active: () => boolean = () => true): Promise<NativeObservation> {
+    async agent(message: AgentManagementMessage, active: () => boolean = () => true,
+        target?: ActivityRemovalTarget): Promise<NativeObservation> {
         const ready = this.readiness();
         if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') throw new Error('AIRK agent management is unavailable.');
         const folders = this.folders();
@@ -79,7 +82,7 @@ export class AgentManagementHost {
             case 'agent-hooks':
                 return this.agentCommand('agents.hooks', ['agents', 'hooks', message.action, '--client', message.client]);
             case 'agent-sessions':
-                return this.trailSessions(message, active);
+                return this.trailSessions(message, active, target);
             case 'agent-silence':
                 return this.agentCommand('agents.silence', ['agents', 'silence', ...(message.project ? [message.project] : []),
                     ...(message.action === 'remove' ? ['--remove'] : [])]);
@@ -88,7 +91,8 @@ export class AgentManagementHost {
         }
     }
 
-    private async trailSessions(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>, active: () => boolean): Promise<NativeObservation> {
+    private async trailSessions(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>, active: () => boolean,
+        target?: ActivityRemovalTarget): Promise<NativeObservation> {
         const generation = ++this.trailGeneration;
         const argv = ['agents', 'sessions', '--index', message.index];
         if (message.after) argv.push('--after', message.after);
@@ -97,10 +101,11 @@ export class AgentManagementHost {
             const preview = this.trailPreview;
             if (!preview || preview.index !== message.index || preview.session !== message.session || preview.review !== message.review)
                 throw new Error('Review the current native removal preview first.');
+            const { sessionLabel, folderLabel } = preview.target;
             const approved = await vscode.window.showWarningMessage(
-                'Remove ' + preview.count + ' saved activity events from the reviewed session?',
-                { modal: true }, 'Remove reviewed Activity');
-            if (approved !== 'Remove reviewed Activity') return this.observation('agents.sessions.cancelled',
+                'Remove ' + preview.count + ' saved activity ' + (preview.count === 1 ? 'event' : 'events') + '?',
+                { modal: true, detail: 'Session: ' + sessionLabel + '\nFolder: ' + folderLabel }, 'Remove reviewed activity');
+            if (approved !== 'Remove reviewed activity') return this.observation('agents.sessions.cancelled',
                 { index: message.index, session: message.session, review: message.review }, null, null, true);
             const ready = this.readiness();
             if (!active() || this.trailGeneration !== generation || this.trailPreview !== preview
@@ -111,8 +116,9 @@ export class AgentManagementHost {
             return this.agentCommand('agents.sessions.apply', argv);
         }
         this.trailPreview = undefined;
+        if (message.session && !target) throw new Error('Check saved sessions and select the session again.');
         const observation = await this.agentCommand(message.session ? 'agents.sessions.preview' : 'agents.sessions', argv);
-        if (observation.ok && message.session && generation === this.trailGeneration) {
+        if (observation.ok && message.session && target && generation === this.trailGeneration) {
             const preview = observation.output as { review?: unknown; index_id?: unknown;
                 plan?: { session_id?: unknown; event_count?: unknown } } | null;
             if (preview?.index_id !== message.index || preview.plan?.session_id !== message.session
@@ -120,7 +126,7 @@ export class AgentManagementHost {
                 || typeof preview.plan.event_count !== 'number' || !Number.isSafeInteger(preview.plan.event_count)
                 || preview.plan.event_count <= 0) throw new Error('AIRK returned a different removal preview.');
             this.trailPreview = { index: message.index, session: message.session, review: preview.review,
-                count: preview.plan.event_count };
+                count: preview.plan.event_count, target };
         }
         return observation;
     }

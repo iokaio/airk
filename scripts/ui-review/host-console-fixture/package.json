@@ -18,6 +18,9 @@
       ]
     },
     "commands": [
+      { "command": "airk.hostReview.ActivityRemoval", "title": "Review Fixture: Activity Removal" },
+      { "command": "airk.hostReview.InvalidManagementRequest", "title": "Review Fixture: Invalid Management Request" },
+      { "command": "airk.hostReview.RecipeHandoffFailure", "title": "Review Fixture: Recipe Handoff Failure" },
       { "command": "airk.hostReview.LauncherRecovery", "title": "Review Fixture: Launcher Recovery" },
       { "command": "airk.hostReview.TerminalRecovery", "title": "Review Fixture: Terminal Recovery" },
       { "command": "airk.hostReview.SetupRecovery", "title": "Review Fixture: Setup Recovery" },

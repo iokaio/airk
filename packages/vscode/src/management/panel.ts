@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { errorOf, type Airkctl } from '../airkctl/index';
 import { SERVICE_LIFECYCLE, type ServiceLifecycleAction } from '../serviceLifecycle';
 import { readyServiceInstance } from '../airkctl/states';
-import { parseAdminUiRequest, type AdminUiObservation, type AdminUiRequest } from '../adminUiContract';
+import { ADMIN_UI_BODY_BYTES, parseAdminUiRequest, type AdminUiObservation, type AdminUiRequest } from '../adminUiContract';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
     MANAGEMENT_VIEW_ID, MAX_MANAGEMENT_COPY_BYTES, exportManagement, retainedUsageDocument,
@@ -17,7 +17,7 @@ import { agentManagementConfirmation, isAgentManagementMessage } from '../airkct
 import { ManagementNative } from './native';
 import { chooseWorkbenchExport, nativeExportDocument } from '../workbench/export';
 import type { CatalogExportRequest } from './pageState';
-import { manageWorkbenchRecipes } from '../workbenchRecipes';
+import { manageWorkbenchRecipes, RecipeHandoffError } from '../workbenchRecipes';
 import { managementHtml } from './webview';
 
 type Surface = vscode.WebviewPanel;
@@ -38,6 +38,7 @@ export class ManagementController implements vscode.Disposable {
     private lifecycleStatus?: vscode.Disposable;
     private scoringChangeInProgress = false;
     private recipesInProgress = false;
+    private diagnostics?: vscode.OutputChannel;
     private state: ManagementState = {
         screen: 'indexes', ready: { trusted: vscode.workspace.isTrusted, nativeEnabled: false, service: 'not_observed' }, busy: false,
         observations: [], workspaceChoices: [], workspaceFolders: [],
@@ -111,10 +112,16 @@ export class ManagementController implements vscode.Disposable {
                 void this.exportRetainedCatalog(webview, input);
                 return;
             }
-            const admin = parseAdminUiRequest(input);
+            let limit: string | undefined;
+            const admin = parseAdminUiRequest(input, () => { limit = 'This request exceeds the ' + ADMIN_UI_BODY_BYTES / 1024 + ' KiB request limit.'; });
             if (admin) { void this.sharedAdmin(webview, admin); return; }
-            const message = parseManagementMessage(input);
-            if (!message) { void vscode.window.showErrorMessage('AIRK Management rejected an invalid or oversized request.'); return; }
+            const message = parseManagementMessage(input, guidance => { limit = guidance; });
+            if (!message) {
+                this.reportDiagnostic('Management request', limit ? 'Size limit exceeded' : 'Invalid request');
+                void this.recoverEditor((limit ?? 'AIRK couldn’t use that Management request.')
+                    + ' Reopen Management and try the action again.', 'Reopen Management', this.state.screen, this.focused);
+                return;
+            }
             void this.receive(message);
         });
         const disposed = surface.onDidDispose(() => {
@@ -249,7 +256,7 @@ export class ManagementController implements vscode.Disposable {
                 const screen = this.state.screen;
                 await this.readRecordActivity(async () => {
                     if (message.session || message.review) {
-                        return screen === 'agents' ? [await this.native.reviewRecordSession(message)] : [];
+                        return screen === 'agents' ? [await this.native.reviewRecordSession(message, this.state.observations)] : [];
                     }
                     const page = await this.native.listRecordSessions(message);
                     const value = page.output as { sessions?: unknown } | undefined;
@@ -308,19 +315,45 @@ export class ManagementController implements vscode.Disposable {
 
     private async recipes(): Promise<void> {
         const generation = this.generation;
+        const current = () => !this.disposed && this.state.screen === 'records' && this.generation === generation;
         const active = () => {
             const ready = this.native.readiness();
-            return !this.disposed && this.state.screen === 'records' && this.generation === generation
-                && ready.trusted && ready.nativeEnabled && ready.service === 'ready';
+            return current() && ready.trusted && ready.nativeEnabled && ready.service === 'ready';
         };
         if (!active() || this.recipesInProgress) return;
         this.recipesInProgress = true;
         try {
             await manageWorkbenchRecipes(this.airkctl, this.host, active);
         } catch (error) {
-            if (active()) void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+            if (current()) {
+                const handoff = error instanceof RecipeHandoffError ? error : undefined;
+                this.reportDiagnostic('Saved searches and workflow guides', errorOf(handoff?.cause ?? error));
+                if (handoff?.destination === 'workspace') {
+                    void this.recoverEditor(handoff.message, 'Open Workspaces', 'workspace');
+                } else if (handoff?.destination === 'service') {
+                    void this.recoverEditor(handoff.message, 'Open Service and recovery', 'service');
+                } else {
+                    void this.recoverEditor('AIRK couldn’t open saved searches and workflow guides. Return to Record settings and try again.',
+                        'Open Record settings', 'records');
+                }
+            }
         } finally {
             this.recipesInProgress = false;
+        }
+    }
+
+    private reportDiagnostic(action: string, value: string | { code: string; message: string }): void {
+        this.diagnostics ??= vscode.window.createOutputChannel('AIRK Management');
+        this.diagnostics.appendLine(action + ': ' + (typeof value === 'string' ? value : value.code + ' · ' + value.message));
+    }
+
+    private async recoverEditor(message: string, action: string, screen: ManagementScreen, target?: IndexFocus): Promise<void> {
+        const generation = this.generation;
+        if (await vscode.window.showErrorMessage(message, action) !== action || this.disposed || generation !== this.generation) return;
+        try { await this.open(screen, target); }
+        catch (error) {
+            this.reportDiagnostic('Open Management', errorOf(error));
+            void vscode.window.showErrorMessage('AIRK couldn’t reopen Management. Open AIRK Management from the Command Palette.');
         }
     }
 
@@ -606,6 +639,7 @@ export class ManagementController implements vscode.Disposable {
         if (this.disposed) return;
         this.disposed = true; this.generation++; for (const surface of this.surfaces.values()) surface.dispose();
         this.lifecycleStatus?.dispose(); this.lifecycleStatus = undefined;
+        this.diagnostics?.dispose();
         this.surfaces.clear(); this.actionObservations.clear(); this.editor?.dispose(); this.editor = undefined; this.workspaceSubscription.dispose(); this.serviceSubscription.dispose(); this.native.dispose();
     }
 }
