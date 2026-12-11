@@ -3,10 +3,9 @@
 use super::*;
 #[cfg(windows)]
 use airk_core::install_record::inno_handoff::{
-    HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, MAX_HANDOFF_BYTES, ORIGINAL_OPERATION,
-    is_uninstaller_name,
+    HANDOFF_FILE, HANDOFF_SCHEMA, MAX_HANDOFF_BYTES, ORIGINAL_OPERATION, is_uninstaller_name,
 };
-use airk_core::install_record::setup_recovery::InstallationImage;
+use airk_core::install_record::{inno_handoff::InnoHandoff, setup_recovery::InstallationImage};
 
 #[cfg(windows)]
 use {
@@ -223,11 +222,14 @@ fn is_missing(error: &anyhow::Error) -> bool {
         .is_some_and(|err| err.kind() == io::ErrorKind::NotFound)
 }
 
-/// The outer uninstaller's exact pair is removed by Inno. Verify those
-/// remaining files before releasing the native handoff, and keep its proof in
-/// the original private operation folder for retry.
+pub(super) fn messages_name(handoff: &InnoHandoff) -> String {
+    format!("{}.msg", handoff.uninstaller.path.trim_end_matches(".exe"))
+}
+
+/// Inno removes its EXE, DAT and optional messages file. Verify the remaining
+/// files before releasing the native handoff, and retain the proof for retry.
 #[cfg(windows)]
-fn require_wrapper_pair(
+fn require_wrapper_files(
     root: &OpenedDirectory,
     custody: &OpenedDirectory,
     program: &Path,
@@ -253,14 +255,18 @@ fn require_wrapper_pair(
     );
     let handoff = InnoHandoff::decode(raw, image)
         .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+    let data = handoff.data.path.as_str();
+    let exe = handoff.uninstaller.path.as_str();
+    let messages = messages_name(&handoff);
+    let has_messages = tracked == [data, exe, messages.as_str()];
     ensure!(
-        tracked
-            == [
-                handoff.data.path.as_str(),
-                handoff.uninstaller.path.as_str()
-            ],
-        "the program location still contains files outside the original Inno uninstaller pair"
+        tracked == [data, exe] || has_messages,
+        "the program location contains files that do not belong to the original Inno uninstaller"
     );
+    let _messages = has_messages
+        .then(|| hold_wrapper_file(root, &messages))
+        .transpose()
+        .context("inno_custody_unverified: unsafe uninstaller messages file")?;
     verify_wrapper_pair(root, program, &handoff)?;
     if retained.is_none() {
         private_record::write_private_at(custody, HANDOFF_FILE, raw, MAX_HANDOFF_BYTES, false)?;
@@ -270,18 +276,24 @@ fn require_wrapper_pair(
 }
 
 #[cfg(windows)]
+fn hold_wrapper_file(root: &OpenedDirectory, name: &str) -> Result<std::fs::File> {
+    let name = OsStr::new(name);
+    let held = root.open_file(name)?;
+    airk_ipc::endpoint::require_private_metadata_handle(&held)?;
+    root.require_default_stream(name, &held)?;
+    Ok(held)
+}
+
+#[cfg(windows)]
 fn verify_wrapper_pair(
     root: &OpenedDirectory,
     program: &Path,
     handoff: &InnoHandoff,
 ) -> Result<()> {
     for expected in [&handoff.uninstaller, &handoff.data] {
-        let name = OsStr::new(&expected.path);
-        let held = root.open_file(name)?;
-        airk_ipc::endpoint::require_private_metadata_handle(&held)?;
-        root.require_default_stream(name, &held)?;
+        let _held = hold_wrapper_file(root, &expected.path)?;
         ensure!(
-            files::digest_file(&program.join(name))? == (expected.sha256, expected.bytes),
+            files::digest_file(&program.join(&expected.path))? == (expected.sha256, expected.bytes),
             "inno_custody_unverified: finalized uninstaller files changed"
         );
     }
@@ -360,7 +372,7 @@ pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
                 }
             }
             let inno_remains =
-                require_wrapper_pair(&root, &custody, program, image, handoff.as_deref())?;
+                require_wrapper_files(&root, &custody, program, image, handoff.as_deref())?;
             let (_, directories) = files::list_program(program)?;
             ensure!(
                 directories.is_empty(),
@@ -611,12 +623,8 @@ fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
     );
     let name = &candidates[0];
     let data = format!("{}.dat", name.strip_suffix(".exe").unwrap());
-    let exe = root.open_file(std::ffi::OsStr::new(name))?;
-    let dat = root.open_file(std::ffi::OsStr::new(&data))?;
-    for (name, file) in [(name.as_str(), &exe), (data.as_str(), &dat)] {
-        airk_ipc::endpoint::require_private_metadata_handle(file)?;
-        root.require_default_stream(std::ffi::OsStr::new(name), file)?;
-    }
+    let _exe = hold_wrapper_file(&root, name)?;
+    let _dat = hold_wrapper_file(&root, &data)?;
     let observe = |name: &str| -> Result<Executable> {
         let (sha256, bytes) = files::digest_file(&program.join(name))?;
         Ok(Executable {

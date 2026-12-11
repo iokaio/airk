@@ -253,7 +253,8 @@ impl Predecessor {
             if role == "program" {
                 if let Some((handoff, bytes)) = self.handoff(pin)? {
                     ensure!(
-                        !path.join(handoff.uninstaller.path).try_exists()?
+                        !path.join(inno::messages_name(&handoff)).try_exists()?
+                            && !path.join(handoff.uninstaller.path).try_exists()?
                             && !path.join(handoff.data.path).try_exists()?,
                         "predecessor_reset_refused: the original Inno cleanup is incomplete"
                     );

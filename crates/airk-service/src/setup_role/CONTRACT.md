@@ -684,9 +684,12 @@ cleanup. Inno 6.7.1 can release its launching uninstaller with success
 during tracked cleanup. The native role verifies the settled original
 operation and inventory, retains that inventory with its private receipts,
 then removes exact payload files, their empty directories and the handoff.
-Inno retains custody of its verified EXE/DAT pair and removes it through
-its normal tracked cleanup. Native cleanup removes the program root when the
-pair is already absent and the root is empty. A sharing violation, changed
+Inno retains custody of its verified EXE/DAT pair and, if present, one `.msg`
+file with the same base name. Native cleanup verifies that this sibling is a
+same-user private regular file with one link and no alternate streams. Inno
+removes these files through its normal tracked cleanup. Native cleanup removes
+the program root when the Inno files are absent and the root is empty.
+A sharing violation, changed
 entry, nonempty owned directory or missing custody fails cleanup and
 prevents the wrapper from reporting completion. The original operation,
 native settlement receipt and cleanup diagnostics remain available for retry.
