@@ -46,6 +46,14 @@ test('the Management shell keeps the four session-end notices and their recovery
         const help = '[...' + notice + '.querySelectorAll("button")].find(button => button.textContent === "Read offline Help")';
         await browser.evaluate(help + '.click()');
         await browser.observed('document.querySelector("main [aria-label=Help]") && location.pathname.endsWith("/help")');
+        const rail = 'document.querySelector("#console-navigation")';
+        assert.equal(await browser.evaluate(rail + '.querySelector(\'[aria-label="Help"]\').getAttribute("aria-current")'), 'page');
+        assert.equal(await browser.evaluate(rail + '.querySelector(\'[aria-label="Overview"]\').disabled'), false);
+        const returnToManagement = '[...document.querySelectorAll("main nav button")].find(button => button.textContent.trim() === "Management")';
+        await browser.observed(returnToManagement);
+        await browser.evaluate(returnToManagement + '.click()');
+        await browser.observed('location.pathname.endsWith("/overview") && !!' + notice);
+        assert.equal(await browser.evaluate(rail + '.querySelector(\'[aria-label="Overview"]\').getAttribute("aria-current")'), 'page');
         assert.deepEqual(fixture.requests, []);
       });
     }
