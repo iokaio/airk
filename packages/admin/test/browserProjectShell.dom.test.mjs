@@ -268,6 +268,7 @@ test('project Management and Help keep named breadcrumbs while the project loads
 test('project Evidence desk retains scoped results and the Workbench navigation',
   { skip: !browserAvailable, timeout: 80_000 }, async t => {
     let hold, crossed = false;
+    let relatedDisabled = false;
     const sourcePath = 'src/csv.rs';
     const savedSession = 'b5'.repeat(16);
     const observedAt = 1796659200000;
@@ -318,6 +319,9 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         ] }],
         total: 2, read_errors: true, candidate_basis: 'static_candidates',
       });
+      if (tool.tool === 'airk_related_code' && relatedDisabled) return {
+        status: 'tool_result', result: { isError: true, structuredContent: { error: { code: 'tool_disabled' } } },
+      };
       if (tool.tool === 'airk_related_code') return native({
         scope_observation: observation, schema: 'airk.agent.related/1', purpose: tool.arguments.purpose, limit_reached: 'time',
         target: { path: sourcePath, range: { start: 88, end: 90 }, name: 'write_payout_row' },
@@ -429,6 +433,15 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
           await browser.evaluate(details + '.querySelector("summary").click()');
         }
       }
+      await select(1, 'related');
+      await select(2, indexes[0].id);
+      await enter('input', sourcePath, 'input');
+      relatedDisabled = true;
+      await run();
+      await seen('This evidence tool is off. Turn it on in Agent settings, then try again.');
+      assert.equal(await browser.evaluate(area + '.innerText.includes("tool_disabled")'), false);
+      assert.equal(await browser.evaluate(details + '.open'), false);
+
       await select(1, 'changes');
       await select(2, indexes[0].id);
       await enter('textarea', sourcePath, 'input');

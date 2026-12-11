@@ -214,7 +214,10 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
             }
         } catch (error) {
             if (current()) {
-                setProblem(error instanceof AgentFactInputError ? error.message : 'AIRK couldn’t finish the review. Check the selected folder and try again.');
+                const disabled = error instanceof Error && error.message === 'tool_disabled';
+                setProblem(error instanceof AgentFactInputError ? error.message
+                    : disabled ? 'This evidence tool is off. Turn it on in Agent settings, then try again.'
+                    : 'AIRK couldn’t finish the review. Check the selected folder and try again.');
                 setRejected(seen);
             }
         } finally {
