@@ -1952,6 +1952,10 @@ test('Admin Records and Local scoring admit only service reads until a project i
     const operation = req.url.split('/').at(-1);
     calls.push(operation);
     const result = operation === 'service.health' ? { observation: { instance: 'af'.repeat(16) } }
+      : operation === 'agents.settings' ? { document: {
+        schema: 'airk.agent.settings/1', path: 'agent-settings.json', exists: true, section: '',
+        revision: 'ab'.repeat(8), digest: 'cd'.repeat(32), entries: [], sections: [], problems: [],
+      } }
       : operation === 'catalog.page' ? { page: { namespace: 'af'.repeat(16), revision: 1, continuation: null,
         items: [{ kind: 'project', value: { id: project, name: 'Payout project' } }] } }
       : operation === 'workbench.scoring_status' ? { scoring: {
@@ -1976,8 +1980,8 @@ test('Admin Records and Local scoring admit only service reads until a project i
   await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
   const link = href => 'document.querySelector(' + JSON.stringify('a[href="' + href + '"]') + ')';
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/records' });
-  await browser.observed(link(records));
-  assert.deepEqual(calls, ['service.health', 'catalog.page']);
+  await browser.observed(link(records) + ' && document.querySelector(\'main section[aria-label="Record settings"]\')');
+  assert.deepEqual(calls, ['service.health', 'agents.settings', 'catalog.page']);
   await browser.evaluate(link(records) + '.click()');
   await browser.observed('document.getElementById("project-records")');
   assert.ok(calls.includes('project.describe'));
@@ -1986,18 +1990,17 @@ test('Admin Records and Local scoring admit only service reads until a project i
   calls.length = 0;
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/scoring' });
   const options = projectBase + '/workbench/search#local-scoring';
-  await browser.observed(link(options) + ' && document.querySelector("dl.admin-scoring")');
-  const facts = await browser.evaluate('Object.fromEntries([...document.querySelectorAll("dl.admin-scoring dt")].map(term=>[term.innerText, term.nextElementSibling.innerText]))');
-  assert.equal(facts['Search reranking'], 'on (default on)');
-  assert.equal(facts['Screen context selection'], 'on (default on)');
-  assert.equal(facts['CPU scorer'], 'Ready');
-  assert.equal(facts.Verification, "Verified: matches this build's fingerprints");
-  assert.equal(facts.Revision, undefined);
-  const details = '[...document.querySelectorAll("details")].find(node=>node.querySelector("summary")?.textContent==="Native scoring response")';
+  const score = 'document.querySelector(\'main section[aria-label="Local scoring"]\')';
+  await browser.observed(link(options) + ' && ' + score + '?.innerText.includes("Local scoring is ready")');
+  const settings = await browser.evaluate('[...' + score + '.querySelectorAll(\'input[type=checkbox]\')].map(input=>[input.closest("label").innerText.trim(),input.checked,input.disabled])');
+  assert.deepEqual(settings, [['Sort passage search results', true, true], ['Select screen context', true, true]]);
+  const details = score + '.querySelector(".airk-technical-details")';
   assert.equal(await browser.evaluate(details + '?.open'), false);
-  assert.match(await browser.evaluate(details + '.textContent'), /f7481e6055501a30fb19d090657df9ec1f79ab2c/);
+  const scoring = await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent).result.scoring');
+  assert.equal(scoring.model_revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
+  assert.equal(scoring.verification, 'verified');
+  assert.equal(await browser.evaluate(score + '.innerText.includes(' + JSON.stringify(scoring.model_revision) + ')'), false);
   assert.deepEqual([...calls].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);
-  assert.ok(await browser.evaluate('[...document.querySelectorAll("details")].some(node => !node.open && node.querySelector("summary")?.textContent === "Native scoring response")'));
   assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("button, a")].map(node => node.innerText).filter(label => /download/i.test(label))'), []);
   await browser.evaluate(link(options) + '.click()');
   await browser.observed('document.querySelector("h1")?.innerText === "Local scoring"');
