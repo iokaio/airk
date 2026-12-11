@@ -12099,3 +12099,30 @@ SSH and console identity used the Darwin per-user scratch and target.
 The PDF timeout's residual private process was stopped and the
 batch cleaned its target and scratch, with free bytes changing from
 106,500,206,592 before the batch to 106,351,235,072 after it.
+
+### Remaining hosted macOS fixtures and owner pause
+
+Commit `3cf332cb3` adds bounded Attach, Ready, bind and administrative
+read diagnostics. The startup observer preserves its 20-second deadline
+and checks native readiness after filesystem events or a bounded fallback.
+The settings fixture publishes through the private-record writer and
+has a subprocess check under umask 022. The PDF fixture uses an owned
+foreground service. The earlier timing isolated its watchdog failure
+to installer setup before indexing.
+
+Windows passed all eight requested integration cases and all four
+native fence cases. PDF finished in 11.074 seconds. The old hosted
+UsageReport failure landed near the worker's 15-second idle boundary.
+An exiting worker retained in the supervisor map is the leading
+explanation. The generic hosted response cannot prove the individual
+branch. The new diagnostic distinguishes the issue gate and the worker
+boundaries. [Hosted job](https://github.com/iokaio/airk/actions/runs/48669433918/job/149595287389)
+
+The owner paused testing. Neo had passed three selected cases, including
+the missing-wake regression and two restart cases. Two cases were stopped
+with SIGTERM and nine were never started. The umask 022, retention and PDF
+cases remain unrun on Neo. SSH and console both reported UID 501.
+The surviving fixtures were stopped and the per-user temporary target
+and scratch were removed. Evidence is outside the lane. Neo free space
+was 106,347,528,192 bytes before the batch and 106,349,015,040 after
+cleanup. The final Windows census found no scoped writers.
