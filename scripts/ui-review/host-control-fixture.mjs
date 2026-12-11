@@ -6,6 +6,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import Module, { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { isolateAgentProfiles } from './host-console-fixture/agent-profiles.mjs';
 
 const require = createRequire(import.meta.url);
 const output = '../../packages/vscode/out/';
@@ -32,14 +33,16 @@ export async function runHostControlFixture({ project, client, control, folder, 
     const { AirkctlSession, AirkctlCommandError } = require(output + 'airkctl/session.js');
     const { spawnBounded, splitErrorLine, exitClass, airkctlEnvironment } = require(output + 'airkctl/runner.js');
     const { presentError } = require(output + 'errorCatalog.js');
-    const environment = airkctlEnvironment({ ...process.env });
-    for (const key of Object.keys(environment)) if (key.toUpperCase().startsWith('GIT_')) delete environment[key];
-    delete environment.AIRK_TEST_I4_REAL_ACP;
-    delete environment.AIRK_UI_REVIEW_ENTRY;
-    environment.TEMP = environment.TMP = temporary;
+    const inherited = airkctlEnvironment({ ...process.env });
+    for (const key of Object.keys(inherited)) if (key.toUpperCase().startsWith('GIT_')) delete inherited[key];
+    delete inherited.AIRK_TEST_I4_REAL_ACP;
+    delete inherited.AIRK_UI_REVIEW_ENTRY;
+    inherited.TEMP = inherited.TMP = temporary;
+    const { environment, verify } = isolateAgentProfiles(temporary, serviceRoot, inherited);
     const requests = [], cases = [], children = [], sessionEvents = [];
     const session = new AirkctlSession({ clientVersion: '1.9.0', label: 'Private host control review',
         launch: image => {
+            verify();
             const child = spawn(image.path, ['--service-runtime-dir', control, 'session', '--owner-watch'],
                 { cwd: workspace, env: environment, windowsHide: true, shell: false, stdio: 'pipe' });
             const observation = { pid: child.pid, stdoutBytes: 0, stderr: '' };
@@ -57,12 +60,14 @@ export async function runHostControlFixture({ project, client, control, folder, 
     for (const method of ['control', 'invoke']) {
         const send = session[method].bind(session);
         session[method] = async (...args) => {
+            if (method === 'invoke') verify(args[0]);
             const result = await send(...args);
             requests.push({ transport: 'I2', method, request: args[0], result });
             return result;
         };
     }
     const cli = async (args, options = {}) => {
+        verify(args);
         const invoked = await spawnBounded(client, ['--service-runtime-dir', control, ...args], {
             env: environment, cwd: workspace, input: options.input, timeoutMs: options.timeoutMs ?? 30_000,
             maxStdout: 4 * 1024 * 1024, maxStderr: 128 * 1024,
@@ -371,6 +376,21 @@ export async function runHostControlFixture({ project, client, control, folder, 
             ]);
             assert.ok(!JSON.stringify(summary).includes(recordedSession));
         });
+        await exercise('Verify each native hook home before connecting agents', {}, async () => {
+            interaction.hookHomes = [];
+            for (const [name, home, filename] of [
+                ['claude', 'CLAUDE_CONFIG_DIR', 'settings.json'],
+                ['codex', 'CODEX_HOME', 'hooks.json'],
+                ['copilot', 'COPILOT_HOME', 'settings.json'],
+            ]) {
+                const reply = await airing.oneShotJson(['agents', 'hooks', 'status', '--client', name, '--development']);
+                const expected = join(environment[home], filename);
+                assert.ok(reply.file === expected, 'The native hook home did not resolve to the fixture directory.');
+                await assert.rejects(stat(expected), { code: 'ENOENT' });
+                interaction.hookHomes.push(name);
+            }
+        }, record => assert.deepEqual(record.hookHomes, ['claude', 'codex', 'copilot']));
+        assert.ok(cases.at(-1).pass, 'Native hook home verification failed. Agent connections were not attempted.');
         const settings = new Map();
         const pointer = JSON.parse(await readFile(join(serviceRoot, 'install-pointer', 'current.json'), 'utf8'));
         assert.match(pointer.install_id, /^[a-f0-9]{32}$/);
@@ -485,8 +505,10 @@ export async function runHostControlFixture({ project, client, control, folder, 
     } finally {
         session.dispose();
         await Promise.all(children);
+        const agentHomes = Object.fromEntries(['CODEX_HOME', 'COPILOT_HOME', 'CLAUDE_CONFIG_DIR', 'HOME', 'USERPROFILE']
+            .map(key => [key, environment[key]]));
         await writeFile(evidence, JSON.stringify({ started, finished: new Date().toISOString(), serviceRoot,
-            workspace, project, client, sessionEvents, requests, cases }, null, 2) + '\n', { flag: 'wx' });
+            workspace, project, client, agentHomes, sessionEvents, requests, cases }, null, 2) + '\n', { flag: 'wx' });
     }
     const failures = cases.filter(record => !record.pass);
     assert.equal(failures.length, 0, failures.map(record => record.name + '\n' + record.failure).join('\n'));
