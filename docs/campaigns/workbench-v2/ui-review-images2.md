@@ -2241,7 +2241,7 @@ Each table describes the dated baseline in the [UI review inventory](ui-review-i
 [rguide]: ../../../packages/ui/src/workbench/search.ts
 [vs]: ../../../packages/vscode/src/workbench/webview.ts
 [vp]: ../../../packages/vscode/src/workbench/panel.ts
-[ev]: ../../../packages/vscode/src/workbench/evidenceWebview.ts
+[ev]: editor-retirement-report.md "Retired Evidence webview (packages/vscode/src/workbench/evidenceWebview.ts, removed in 1.9)"
 [vrec]: ../../../packages/vscode/src/workbench/index.ts
 [mg]: ../../../packages/vscode/src/management/webview.ts
 [mi]: ../../../packages/vscode/src/management/index.ts

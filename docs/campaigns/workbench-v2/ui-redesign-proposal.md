@@ -142,7 +142,7 @@ The two images at the top of the private gallery compare Indexes and sources at 
 
 | Before | After |
 | --- | --- |
-| <img src="../../../temp/ui-proposal/indexes-before-airk-panel.png" width="480" alt="Baseline Indexes form with one folder selected and a JSON editor"> | <img src="../../../temp/ui-proposal/indexes-light-panel.png" width="480" alt="Proposed compact table with three named index rows and source details"> |
+| <img src="../../design/proposal/indexes-before-airk-panel.png" width="480" alt="Baseline Indexes form with one folder selected and a JSON editor"> | <img src="../../design/proposal/indexes-light-panel.png" width="480" alt="Proposed compact table with three named index rows and source details"> |
 
 The title bar keeps the approved 42 px height, mark and switch. Below it the proposal uses a 27 px breadcrumb, 19 px page titles, 14 px panel headings, 13 px body text and 26 px table rows. Tables, split panes, short toolbars and a source tree use the available width. Help retains three compact starting actions. Article text wraps in its pane beside related guides. Tables stay aligned with their headers and expose details on selection. Keyboard focus has a distinct outline, controls have names, and statuses use text as well as color. Sparse empty states occupy one inline panel at the upper left.
 
