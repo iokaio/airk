@@ -151,8 +151,8 @@ try {
                         @{ Name = 'browser'; Width = 1520; Height = 1000 })) {
         $x = $monitor.Left + 8
         $y = $monitor.Top + 8
-        $width = [Math]::Min($size.Width, $monitor.Right - $x - 8)
-        $height = [Math]::Min($size.Height, $monitor.Bottom - $y - 8)
+        $width = [Math]::Min($size.Width + 16, $monitor.Right - $x - 4)
+        $height = [Math]::Min($size.Height + 8, $monitor.Bottom - $y - 4)
         if (![SaveDialogWindow]::SetWindowPos($main, [IntPtr]::Zero, $x, $y, $width, $height, 0x14)) {
             throw 'The private Code window could not be resized.'
         }
@@ -167,10 +167,11 @@ try {
                 throw "The private editor did not resize to ${width}x${height}. Observed $frame."
             }
         } while ($true)
-        $modal = Bounds $dialog
-        $left = $frame.Left + [int](($frame.Width - $modal.Width) / 2)
-        $top = $frame.Top + [int](($frame.Height - $modal.Height) / 2)
-        if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $left, $top, 0, 0, 0x15)) {
+        $dialogWidth = [Math]::Min(880, $frame.Width - 80)
+        $dialogHeight = [Math]::Min(560, $frame.Height - 96)
+        $left = $frame.Left + [int](($frame.Width - $dialogWidth) / 2)
+        $top = $frame.Top + [int](($frame.Height - $dialogHeight) / 2)
+        if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $left, $top, $dialogWidth, $dialogHeight, 0x14)) {
             throw 'The native save dialog could not be positioned inside its editor.'
         }
         [SaveDialogWindow]::SetForegroundWindow($dialog) | Out-Null

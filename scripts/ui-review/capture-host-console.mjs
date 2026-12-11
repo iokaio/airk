@@ -248,6 +248,11 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await choose('List saved searches and guides');
             await until(() => evaluate('!(' + widget(visible) + ') && document.body.innerText.includes("Saved searches and workflow guides")'),
                 'the compiled Local records editor tab');
+            if (await evaluate('document.querySelector(".part.sidebar")?.getBoundingClientRect().width > 0')) {
+                for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', {
+                    type, code: 'KeyB', key: 'b', windowsVirtualKeyCode: 66, modifiers: 2,
+                });
+            }
         }
         if (selection) {
             await start('Recipes');
