@@ -63,7 +63,7 @@ reports the configuration error, fences admission and accepts an explicit repair
 
 ## Default Balanced admission (eight processors)
 
-| Memory | Limit | Computed residents | Effective residents |
+| Memory | Ordinary preset limit | Computed residents | Effective residents |
 |---|---|---|---|
 | 8 GiB | 2,048 MiB | 1 | 1 |
 | 16 GiB | 4,096 MiB | 4 | 2 |

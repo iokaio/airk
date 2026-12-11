@@ -12051,3 +12051,51 @@ identity prevented the local build and smoke. The startup root cause
 was established from the hosted failure and the split entrypoint and
 manifest paths. The Windows regression exercises the split and prior
 single-image layout. Live container verification remains open.
+
+### Hosted Apple silicon scorer admission and PDF timing
+
+Run 48669433918 passed 163 of 175 selected native service tests, with
+11 failures, one timeout and five filtered. The gte startup log showed
+valid Mach availability well above the 1,536-MiB host requirement.
+The default 2,048-MiB service limit could not hold 544 MiB of existing
+charges, 512 MiB of query headroom and the 1,280-MiB scorer lane.
+Admission refused before model verification. The 30-second fixture
+wait could not make that attempt succeed. The fix sizes the automatic
+Balanced budget to support the scorer when the known host capacity
+permits it, while retaining ordinary query and minimum job headroom.
+Explicit limits, larger defaults and the existing 10-second cold
+product budget remain in force. The fixture now reports bounded
+startup phases and derives its outer ceiling from that budget.
+[Hosted job](https://github.com/iokaio/airk/actions/runs/48669433918/job/149595287389)
+
+Four cases failed at the common scorer wait. Five separate tests
+failed to observe `RequestEpoch` before the restarted service
+socket became visible to the fixture. The settings fixture seeded
+the file with plain I/O, which can omit the owner-private mode required
+on the service read. The retention case was refused by the native
+administrative connection gate while reading index counters.
+The hosted PDF watchdog killed the case at 60 seconds. The updated
+test profile optimizes the repeated SHA-256 checks and the case
+reports reviewed setup, indexing, evidence reads and teardown.
+
+Windows passed 26 selected cases, with 467 filtered and zero failures,
+and both the original 16-GiB admission regression and the new simulated
+7-GiB case passed. The final Nextest command took 69.297 seconds.
+The PDF case took 12.806 seconds and spent 7.845 seconds in setup.
+Warnings-denied Clippy, repository, boundary, format and whitespace
+checks passed. Windows used the verified `TYAI\tdotn` account and
+human default owner, an isolated warm target, six jobs and incremental
+compilation.
+
+Neo passed 18 of 19 selected cases and filtered 444. All scorer, restart,
+settings and retention cases passed. Retention took 291.885 seconds.
+The PDF case alone timed out at 60.005 seconds, before its first index.
+The payload staged at 20.939 seconds and activation with installed-path
+verification returned at 58.925 seconds. The project bound at 59.295
+seconds. The live scorer recorded admission at 20 ms, verified assets
+at 790 ms, loaded at 1,101 ms and completed warm-up at 1,430 ms.
+Nextest took 769 seconds including compilation. The verified 501/501
+SSH and console identity used the Darwin per-user scratch and target.
+The PDF timeout's residual private process was stopped and the
+batch cleaned its target and scratch, with free bytes changing from
+106,500,206,592 before the batch to 106,351,235,072 after it.
