@@ -5,6 +5,7 @@ export type AppearanceTitle = 'AIRK Workbench' | 'AIRK Management' | 'AIRK Help'
 export type AppearancePreference = {
   read(): AppearanceMode;
   write(mode: AppearanceMode): void;
+  pending?(): boolean;
   subscribe(change: (mode: AppearanceMode) => void): () => void;
 };
 
@@ -23,37 +24,46 @@ export function appearanceTitleBar<N>(h: View<N>, title: AppearanceTitle): N {
       h('span', { class: 'airk-high-contrast-label', hidden: true }, 'High contrast from VS Code')));
 }
 
-/** Controls update from the preference owner and retain the saved choice during high contrast. */
+const controlSelector = '.airk-appearance-toggle';
+
+/** Keep the document and replacement title bars aligned with the preference owner. */
 export function bindAppearanceControl(root: HTMLElement, preference: AppearancePreference): () => void {
-  const control = root.querySelector<HTMLFieldSetElement>('.airk-appearance-toggle');
-  if (!control) return () => {};
-  const choices = control.querySelectorAll<HTMLInputElement>('input[type="radio"]');
-  const contrastLabel = control.querySelector<HTMLElement>('.airk-high-contrast-label');
   let mode = preference.read();
   function refresh() {
     root.dataset.airkAppearance = mode;
-    for (const choice of choices) choice.checked = choice.value === mode;
+    const control = root.querySelector<HTMLFieldSetElement>(controlSelector);
+    if (!control) return;
+    for (const choice of control.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+      choice.checked = choice.value === mode;
+    }
     const contrast = root.classList.contains('vscode-high-contrast') || root.classList.contains('vscode-high-contrast-light');
-    control!.disabled = contrast;
-    control!.setAttribute('aria-label', contrast ? 'High contrast from VS Code' : 'Appearance');
+    const pending = preference.pending?.() === true;
+    control.disabled = contrast || pending;
+    if (pending) control.setAttribute('aria-busy', 'true');
+    else control.removeAttribute('aria-busy');
+    const contrastLabel = control.querySelector<HTMLElement>('.airk-high-contrast-label');
     if (contrastLabel) contrastLabel.hidden = !contrast;
   }
   function change(event: Event) {
     const input = event.target;
-    if (control!.disabled || !(input instanceof HTMLInputElement) || !input.checked) return;
+    if (!(input instanceof HTMLInputElement) || !input.checked || !input.closest(controlSelector) || input.matches(':disabled')) return;
     preference.write(appearanceMode(input.value));
     mode = preference.read();
     refresh();
   }
   const unsubscribe = preference.subscribe(next => { mode = next; refresh(); });
-  const theme = new MutationObserver(refresh);
-  theme.observe(root, { attributes: true, attributeFilter: ['class'] });
-  control.addEventListener('change', change);
+  const theme = new MutationObserver(changes => {
+    const changed = changes.some(change => change.target === root && change.attributeName === 'class' ||
+      Array.from(change.addedNodes).some(node => node instanceof Element && (node.matches(controlSelector) || node.querySelector(controlSelector))));
+    if (changed) refresh();
+  });
+  theme.observe(root, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+  root.addEventListener('change', change);
   refresh();
   return () => {
     theme.disconnect();
     unsubscribe();
-    control.removeEventListener('change', change);
+    root.removeEventListener('change', change);
   };
 }
 
@@ -79,4 +89,28 @@ export function browserAppearancePreference(host: Window): AppearancePreference 
       return () => host.removeEventListener('storage', observe);
     },
   };
+}
+
+export function initializeEditorAppearance(api: { postMessage(message: unknown): void }): void {
+  let mode: AppearanceMode = 'dark';
+  let pending = true;
+  bindAppearanceControl(document.body, {
+    read: () => mode,
+    pending: () => pending,
+    write(next) {
+      pending = true;
+      api.postMessage({ type: 'appearance.set', mode: next });
+    },
+    subscribe(change) {
+      const observe = ({ data }: MessageEvent) => {
+        if (data?.type !== 'appearance.state' || (data.mode !== 'dark' && data.mode !== 'light')) return;
+        pending = false;
+        mode = data.mode;
+        change(mode);
+      };
+      window.addEventListener('message', observe);
+      return () => window.removeEventListener('message', observe);
+    },
+  });
+  api.postMessage({ type: 'appearance.ready' });
 }

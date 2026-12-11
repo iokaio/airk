@@ -52,40 +52,40 @@ function fixture(workspaceFolders: readonly string[] = ['/fictional/payouts']) {
     return { view, external, writes, errors, listeners, refuse: () => { fail = true; } };
 }
 
-test('one workspace setting round trips across all open views and newly attached renderers', async () => {
+test('the global user setting round trips across all open views and newly attached renderers', async () => {
     const f = fixture();
     const views = Array.from({ length: 6 }, () => f.view());
-    for (const view of views) assert.deepEqual(view.posts, [{ type: 'appearance.state', mode: 'airk' }]);
-    assert.equal(views[0].receive({ type: 'appearance.set', mode: 'vscode' }), true);
+    for (const view of views) assert.deepEqual(view.posts, [{ type: 'appearance.state', mode: 'dark' }]);
+    assert.equal(views[0].receive({ type: 'appearance.set', mode: 'light' }), true);
     await new Promise<void>(resolve => setImmediate(resolve));
-    assert.deepEqual(f.writes, [{ key: 'appearance', mode: 'vscode', target: 2 }]);
-    for (const view of views) assert.deepEqual(view.posts.at(-1), { type: 'appearance.state', mode: 'vscode' });
-    assert.deepEqual(f.view().posts, [{ type: 'appearance.state', mode: 'vscode' }]);
+    assert.deepEqual(f.writes, [{ key: 'appearance', mode: 'light', target: 1 }]);
+    for (const view of views) assert.deepEqual(view.posts.at(-1), { type: 'appearance.state', mode: 'light' });
+    assert.deepEqual(f.view().posts, [{ type: 'appearance.state', mode: 'light' }]);
     const inactive = views[0];
     inactive.dispose();
-    f.external('appearance', 'airk');
-    assert.deepEqual(inactive.posts.at(-1), { type: 'appearance.state', mode: 'vscode' });
-    for (const active of views.slice(1)) assert.deepEqual(active.posts.at(-1), { type: 'appearance.state', mode: 'airk' });
+    f.external('appearance', 'dark');
+    assert.deepEqual(inactive.posts.at(-1), { type: 'appearance.state', mode: 'light' });
+    for (const active of views.slice(1)) assert.deepEqual(active.posts.at(-1), { type: 'appearance.state', mode: 'dark' });
 });
 
 test('empty windows use the user setting and unrelated configuration never triggers a broadcast', () => {
     const f = fixture([]);
     const view = f.view();
-    assert.equal(view.receive({ type: 'appearance.set', mode: 'vscode', target: 'foreign' }), false);
+    assert.equal(view.receive({ type: 'appearance.set', mode: 'light', target: 'foreign' }), false);
     assert.equal(view.receive({ type: 'appearance.set', mode: 'other' }), false);
-    f.external('irrelevant', 'vscode');
-    assert.deepEqual(view.posts, [{ type: 'appearance.state', mode: 'airk' }]);
-    assert.equal(view.receive({ type: 'appearance.set', mode: 'vscode' }), true);
-    assert.deepEqual(f.writes, [{ key: 'appearance', mode: 'vscode', target: 1 }]);
+    f.external('irrelevant', 'light');
+    assert.deepEqual(view.posts, [{ type: 'appearance.state', mode: 'dark' }]);
+    assert.equal(view.receive({ type: 'appearance.set', mode: 'light' }), true);
+    assert.deepEqual(f.writes, [{ key: 'appearance', mode: 'light', target: 1 }]);
 });
 
 test('a failed appearance write restores the saved mode and reports the error', async () => {
     const f = fixture();
     const view = f.view();
     f.refuse();
-    view.receive({ type: 'appearance.set', mode: 'vscode' });
+    view.receive({ type: 'appearance.set', mode: 'light' });
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.deepEqual(f.errors, ['AIRK could not save the appearance setting.']);
     assert.deepEqual(f.writes, []);
-    assert.deepEqual(view.posts, Array(2).fill({ type: 'appearance.state', mode: 'airk' }));
+    assert.deepEqual(view.posts, Array(2).fill({ type: 'appearance.state', mode: 'dark' }));
 });

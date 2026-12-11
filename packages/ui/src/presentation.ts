@@ -3,11 +3,12 @@ import type { OutcomeAction, OutcomeView } from './resultPresenter';
 
 type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...children: (N | string | null)[]) => N;
 
-export type TechnicalDetailsOptions = {
+export type TechnicalDetailsOptions<N = never> = {
   /** Complete public data from the operation owner. Never pass credentials or private transport state. */
   value: unknown;
   filename: string;
   allowDownload?: boolean;
+  extraActions?: N;
   copy?(text: string): Promise<void>;
   export?(filename: string, text: string): void;
 };
@@ -46,7 +47,7 @@ export function presentationComponents<N>(h: View<N>) {
       : h('button', { type: 'button', onClick: action.run }, action.label);
   }
 
-  function TechnicalDetails(options: TechnicalDetailsOptions): N {
+  function TechnicalDetails(options: TechnicalDetailsOptions<N>): N {
     const content = () => (JSON.stringify(options.value, null, 2) ?? 'null') + '\n';
     async function copy(event: Event) {
       const button = event.currentTarget as HTMLButtonElement;
@@ -60,13 +61,13 @@ export function presentationComponents<N>(h: View<N>) {
         if (status) status.textContent = 'Could not copy technical details.';
       }
     }
-    return h('details', { class: 'airk-technical-details' },
+    return h('details', { class: 'airk-technical-details', key: options.filename },
       h('summary', null, 'Technical details'),
       h('div', { class: 'airk-technical-actions' },
-        h('button', { type: 'button', onClick: copy }, 'Copy technical details'),
+        h('button', { type: 'button', onClick: copy }, 'Copy JSON'),
         options.allowDownload === false ? null : h('button', { type: 'button', onClick: () => {
           (options.export ?? exportJson)(options.filename, content());
-        } }, 'Export technical details')),
+        } }, 'Download JSON'), options.extraActions ?? null),
       h('p', { class: 'airk-technical-status', role: 'status' }),
       h('pre', null, displayJson(content())));
   }
@@ -80,15 +81,15 @@ export function presentationComponents<N>(h: View<N>) {
       options.description ? h('p', null, options.description) : null, actionNode(options.action));
   }
 
-  function Outcome(view: OutcomeView, technical?: TechnicalDetailsOptions): N {
+  function Outcome(view: OutcomeView, technical?: TechnicalDetailsOptions<N>): N {
     if (view.phase === 'empty') return EmptyState({ title: view.title, description: view.status, action: view.action });
     if (view.phase === 'loading') return LoadingState({ message: view.status });
     const contents = h('div', { role: view.phase === 'error' ? 'alert' : 'status' },
-      h('h3', null, view.title), h('p', null, view.status),
+      h('h3', null, view.title), view.status ? h('p', null, view.status) : null,
       view.facts?.length ? h('dl', null, ...view.facts.map(fact =>
         h('div', { key: fact.label }, h('dt', null, fact.label), h('dd', null, String(fact.value))))) : null,
       view.nextStep ? h('p', null, view.nextStep) : null);
-    return h('section', { class: 'airk-outcome airk-outcome-' + view.phase }, contents,
+    return h('section', { class: 'airk-outcome airk-outcome-' + view.phase, key: view.phase }, contents,
       actionNode(view.action), technical ? TechnicalDetails(technical) : null);
   }
 

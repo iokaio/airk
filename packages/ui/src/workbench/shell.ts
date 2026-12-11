@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared presentation only. Each host supplies its scoped operations and their results.
+import { appearanceTitleBar, type AppearanceTitle } from '../appearance';
 export const WORKBENCH_NAVIGATION = [
   ['Workspace', ['Workflow guide', 'Search', 'Evidence desk', 'Briefs', 'Conflicts']],
   ['Supervision', ['Run activity', 'Change reports', 'Assignments', 'Query records']],
@@ -16,7 +17,7 @@ type View<N> = (tag: string, attributes: Record<string, unknown> | null, ...chil
 type ShellOptions<N> = {
   project: string; destination?: Destination; title: string; subtitle?: string;
   tree: readonly TreeEntry[]; onNavigate?(destination: Destination): void; link?(destination: Destination): string | undefined;
-  destinations?: readonly Destination[]; className?: string; hostTitleBar?: boolean; brandTitle?: 'AIRK Help'; mainRef?(node: HTMLElement | null): void;
+  destinations?: readonly Destination[]; className?: string; hostTitleBar?: boolean; brandTitle?: AppearanceTitle; mainRef?(node: HTMLElement | null): void;
   switchProject: N; search?: N; content: N; conversation?: N; footer?: N; notice?: N; projectTools?: N;
 };
 
@@ -62,8 +63,7 @@ export function workbenchComponents<N>(h: View<N>) {
   }
   function Shell(props: ShellOptions<N>): N {
     return h('div', { class: props.className ? 'wk-shell ' + props.className : 'wk-shell' },
-      props.hostTitleBar ? null : h('header', { class: 'wk-title-bar' },
-        h('div', { class: 'wk-brand' }, h('i', { 'aria-hidden': 'true' }), h('span', null, props.brandTitle ?? 'AIRK Workbench'))),
+      props.hostTitleBar ? null : appearanceTitleBar(h, props.brandTitle ?? 'AIRK Workbench'),
       h('aside', { class: 'wk-rail', 'aria-label': 'Workbench navigation' },
         h('nav', { 'aria-label': 'Project navigation' }, ...WORKBENCH_NAVIGATION.map(([group, items]) =>
           h('section', { key: group }, label(group), ...items.filter(item => !props.destinations || props.destinations.includes(item)).map(item => {
