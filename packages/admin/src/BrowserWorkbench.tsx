@@ -35,7 +35,7 @@ const titles = {
   'Evidence desk': ['Evidence desk', 'Read the indexed publication and check its citation before using it.'],
   Briefs: ['Prepare a brief', 'Review the sources pinned for the next handoff.'],
   Conflicts: ['Resolve conflicting claims', 'Compare the governing passage, the implementation and the recorded reproduction.'],
-  'Run activity': ['Run activity', 'Inspect the witness, command and recorded result for the selected run.'],
+  'Run activity': ['Run activity', 'See what happened during this run.'],
   'Change reports': ['Review the change report', 'Compare the requested change with the recorded evidence.'],
   Assignments: ['Review assignments', 'Inspect the available agent sessions and the work they recorded.'],
   'Query records': ['Reopen project records', 'Use an indexed record reference to inspect its source and status.'],
