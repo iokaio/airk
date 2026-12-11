@@ -22,6 +22,18 @@ The Edge driver opens authenticated Admin and project pages and checks that brow
 
 Private PNGs and terminal text land in a fresh `temp/wb-final-ui-review/captures-*` directory on each run. The driver prints its path after the browser, editor and console have returned successfully. Inspect them before copying the selected captures to the public inventory. The owning sources are [the I4 review test](../../crates/airk-cli/tests/combined_reads/ui_review.rs), [the shared browser harness](../../packages/ui/test/browserHarness.mjs) and [the editor DOM driver](../editor-ui.cjs).
 
+## Verify shared controls against the private I4 service
+
+The Windows `combined_reads` test runner can exercise controls against its owned service and fictional catalog. Build the runner from the top-level verification checkout so its native scratch check can use the approved checkout `-source-scratch` sibling. Retain the exact published debug pair: the runner copies its compiled-in service path and the build can refresh that path, so verify both images again before launching. The test stages both copies and admits them using the fixture's native install record.
+
+Use a checked, unique child under that sibling for `TEMP` and `TMP`. Set `AIRK_TEST_I4_AIRKCTL` to the verified private CLI copy, `AIRK_TEST_UI_NODE` to Node, `AIRK_UI_REVIEW_DRIVER` to the maintained driver, and `NODE_OPTIONS` to `--import=` followed by the absolute file URL of `scripts/ui-review/fixture-hook.mjs`. The hook runs only from the existing `capture_ui_review` launcher and verifies the private loopback entry. A driver exports `run({ entry, project, client, control, folder, catalogRoot })` and finishes before the Rust launcher shuts down its service. The entry URL carries an ephemeral grant and stays private.
+
+Run the hash-verified test executable with `--exact combined_reads::ui_review::capture_ui_review --ignored --nocapture`. For `foundation-controls.mjs`, set `AIRK_FOUNDATION_CONTROL_RECEIPT` to a fresh absolute JSON path under the worktree's private `temp/`. The receipt records the bound images, observed replies, UI checks and owned browser shutdown. Retain the Rust test transcript and confirm that its scratch child is gone.
+
+When the shared service still embeds the previous Admin seal, use `node packages/admin/build.mjs --output <new-checked-directory>` to emit private branch assets. Set `AIRK_FOUNDATION_BROWSER_ASSETS` to that directory and `AIRK_FOUNDATION_ASSET_REVISION` to the full source commit. The browser substitutes only the successful same-origin Admin shell and static CSS and JavaScript responses. The service handles authentication and every API request. The receipt retains the bundle hashes and the served shell hash.
+
+The existing `editor.mjs` driver checks the real editor preference when `AIRK_UI_REVIEW_VERIFY_APPEARANCE=1`. Pass the private Code executable, the checked output directory and a fictional fixture folder containing `api/policy.md`. Use `AIRK_UI_REVIEW_EXTENSION_STAGE` to select the private allowlisted stage, and check `appearance-controls.json` for the Workbench, Management and Help results. This mode needs the visible editor lane and writes its receipt without a screenshot.
+
 ## Headless fixture screenshots
 
 The browser DOM tests can capture the real AIRK page served by a disposable loopback fixture. Import `captureFixturePage` from [capture-fixture.mjs](capture-fixture.mjs) and use the browser returned by the [private headless Chromium harness](../../packages/ui/test/browserHarness.mjs). Wait for the application state you want to review, then pass the fixture's exact HTTP origin, a checked, existing directory in the worktree's private `temp/` output, and a lowercase scene name such as `overview-ready`.
