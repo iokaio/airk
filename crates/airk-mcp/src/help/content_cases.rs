@@ -169,7 +169,9 @@ fn help_guides_have_no_internal_fields_codes_ids_or_raw_payloads() {
     let raw = regex::Regex::new(
         r#"(?mi)\b[0-9a-f]{16,}\b|\b(?:index|project|job|binding|review|recording|run|session|fixture|case) ID\b|\x60{3}json|\{\s*"|\[\s*\{\s*"|\b(?:hooks|find|related|watch|trace|map|profile|tools)\.[a-z][a-zA-Z]*(?:\.[a-zA-Z][a-zA-Z]*)?\b"#
     ).unwrap();
-    let command = regex::Regex::new(r"\bairk (?:--[a-z-]+|service|library|index|agents|tools|admin|open|help|scope|settings|scoring|usage|search|parse|version|progress|case|read-document|workbench|map|find|related|tests)\b").unwrap();
+    let command = regex::Regex::new(r"\bairk\s+(?:--)?[a-z][a-z0-9_-]*").unwrap();
+    assert!(command.is_match("airk\tfuture-subcommand"));
+    assert!(command.is_match("airk future_subcommand"));
     let topics = all_topics();
     for &id in TOOL_REFERENCE_GUIDES.iter().chain(CLI_REFERENCE_GUIDES) {
         assert!(

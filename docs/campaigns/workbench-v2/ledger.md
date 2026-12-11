@@ -12298,3 +12298,17 @@ complete native Help results captured at the network boundary.
   case. The test now uses Tab to reach the switch and retains the focus-ring,
   activation, and high-contrast assertions. The capture sources and
   appearance behavior are the same.
+
+- The owner gallery spot-check found that the collapsed section list looked
+  empty even when a guide had a heading. Help now opens the list when
+  headings are available and keeps it out of guides without headings. The
+  browser and editor article rows 10, 16, 31, and 37 were recaptured. The
+  earlier `help-installed-guides` capture scene is still available for the
+  focused fallback check alongside the host-specific gallery scenes.
+- The native Help content check now detects any lowercase AIRK command
+  invocation in guide text, including subcommands added in later releases.
+  The focused native check passed under Nextest run
+  `591fc1a4-9117-4dd0-971d-90618f9906d7` with four jobs. Help UI passed
+  19 checks and skipped one installed transport case. Packaged editor
+  Help and the repository checks passed. The design review approved the
+  four replacement rows at `f88618a99`.
