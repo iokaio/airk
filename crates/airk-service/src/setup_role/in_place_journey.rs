@@ -750,6 +750,8 @@ async fn uninstall_registry_wal(purge: bool) -> Result<()> {
     };
     assert!(fs::metadata(state.join("service-1.4.sqlite3-wal"))?.len() > 0);
 
+    let messages = journey.program().join("unins000.msg");
+    write(&messages, b"Inno uninstaller messages")?;
     let remove = if purge {
         journey.purge(73).await?
     } else {
@@ -759,6 +761,8 @@ async fn uninstall_registry_wal(purge: bool) -> Result<()> {
         remove
     };
     journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert_eq!(fs::read(messages)?, b"Inno uninstaller messages");
+    assert!(!journey.program().join(HANDOFF_FILE).try_exists()?);
     let receipt =
         files::read_receipt(state, &remove.operation_id)?.context("removal receipt missing")?;
     assert!(receipt.closed && receipt.failure.is_none());
@@ -785,6 +789,38 @@ async fn uninstall_registry_wal(purge: bool) -> Result<()> {
             b"Workbench record"
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_removal_refuses_unknown_files_and_wrong_base_messages() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(74, OperationKind::Install))
+        .await?;
+    let remove = journey.operation(75, OperationKind::Uninstall);
+    journey.run(&remove, SetupMode::Complete).await?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+
+    for name in ["foreign.txt", "unins001.msg"] {
+        let unexpected = journey.program().join(name);
+        write(&unexpected, b"preserve unrecognized file")?;
+        let failure = journey
+            .run(&remove, SetupMode::FinishInnoRemoval)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{failure:#}").contains("do not belong to the original Inno uninstaller"),
+            "{name}: {failure:#}"
+        );
+        assert_eq!(fs::read(&unexpected)?, b"preserve unrecognized file");
+        assert_eq!(fs::read(&handoff)?, sealed);
+        fs::remove_file(unexpected)?;
+    }
+
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert!(!handoff.try_exists()?);
     Ok(())
 }
 

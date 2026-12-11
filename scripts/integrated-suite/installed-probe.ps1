@@ -91,6 +91,7 @@ function Read-Program {
     foreach ($name in @($inventory.files.Keys) + @('payload-inventory.json','install-record.json','wrapper-handoff.json',$handoff.uninstaller.path,$handoff.data.path)) {
         Check ($expected.Add($name)) 'duplicate_program_entry' $name
     }
+    $messages = [IO.Path]::ChangeExtension($handoff.uninstaller.path,'msg')
     $found = @()
     foreach ($entry in Get-ChildItem -LiteralPath $locationPath -Recurse -Force) {
         $name = [IO.Path]::GetRelativePath($locationPath,$entry.FullName).Replace('\','/')
@@ -98,7 +99,13 @@ function Read-Program {
         if ($entry.PSIsContainer) {
             Check ([bool](Get-ChildItem -Force -LiteralPath $entry.FullName | Select-Object -First 1)) 'empty_program_directory' $name
         } else {
-            Check ($expected.Remove($name)) 'unlisted_program_file' $name
+            if ($name -ceq $messages) {
+                $null = OwnedFile $entry.FullName
+                $streams = @(Get-Item -LiteralPath $entry.FullName -Stream '*')
+                Check ($entry.LinkType -ne 'HardLink' -and $streams.Count -eq 1 -and $streams[0].Stream -ceq ':$DATA') 'unsafe_uninstaller_messages' $name
+            } else {
+                Check ($expected.Remove($name)) 'unlisted_program_file' $name
+            }
             $expectedBytes = $inventory.files[$name]
             if ($name -ceq $handoff.uninstaller.path) { $expectedBytes = $handoff.uninstaller }
             if ($name -ceq $handoff.data.path) { $expectedBytes = $handoff.data }
