@@ -1,6 +1,6 @@
 # UI fix inventory for AIRK 1.9
 
-This file tracks every UI problem the owner, the design lead or a code reviewer found during the 1.9 interface redesign, and what became of each one. The coordinator keeps it current: each change is recorded when it is decided and again when it lands. For the full design, see `ui-redesign-proposal.md` on `ui/redesign-proposal`. Decisions are in [decisions.md](decisions.md), and validation receipts are in [ledger.md](ledger.md).
+This file tracks every UI problem the owner, the design lead or a code reviewer found during the 1.9 interface redesign, and what became of each one. The coordinator keeps it current: each change is recorded when it is decided and again when it lands. For the full design, see [ui-redesign-proposal.md](ui-redesign-proposal.md) on `ui/redesign-proposal`. Decisions are in [decisions.md](decisions.md), and validation receipts are in [ledger.md](ledger.md).
 
 ## How a fix counts as done
 
@@ -128,7 +128,7 @@ On the sealed integration commit `60cfe5db3`, after every surface merged and the
 | Partly addressed | 2 (console 552 and 553: the screen evidence draft and /context list showed serialized JSON) |
 | Still present | 0 |
 
-Of the additional findings, Workbench A01 (Briefs) and A02 (Conflicts) are corrected. Console A03, where a sent screen showed its wire name, is still present. The fixes for 552, 553 and A03 are in progress on ui/console-final. The sealed Admin JS, CSS and entry HTML match the manifest.
+Of the additional findings, Workbench A01 (Briefs) and A02 (Conflicts) are corrected. Console A03, where a sent screen showed its wire name, is still present. 552, 553 and A03 were then fixed on ui/console-final (`061a78abc`), approved by the design lead and Copilot, and merged. The full audit report is [ui-redesign-final-audit.md](ui-redesign-final-audit.md). The sealed Admin JS, CSS and entry HTML match the manifest.
 
 ## Deferred, with owner approval
 
