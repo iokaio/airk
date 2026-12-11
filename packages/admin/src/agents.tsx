@@ -123,7 +123,7 @@ export function manualEntriesOf(state: CallState): AgentManualEntry[] {
 function ConnectCard(): JSX.Element {
   return <Panel title="How to connect an agent">
     <p>In VS Code, open AIRK Management and choose Agents. Select your client and the workspace folder it should read, then review the connection.</p>
-    <p>Use Workspace switching to review the folders AIRK makes available.</p>
+    <p>Use Workspaces to review the folders AIRK makes available.</p>
   </Panel>;
 }
 

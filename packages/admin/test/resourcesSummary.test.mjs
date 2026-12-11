@@ -19,7 +19,15 @@ test('resource summary shows observed memory and request capacity with policy re
 test('missing, invalid and unsafe measurements remain unavailable rather than guessed or zero-filled',()=>{
  assert.deepEqual(resourceSummaryOf({status:'health'}),[]);
  const rows=Object.fromEntries(resourceSummaryOf({status:'resources',observation:{configuration:{query_concurrency:4.5},logical_cpus:-1,observed_rss_bytes:Number.MAX_SAFE_INTEGER+1}}));
- assert.deepEqual(rows, { Measurements: 'No measurements were available.' });
+ assert.deepEqual(rows, {
+   'Concurrent evidence requests': 'Unavailable', 'Logical CPUs': 'Unavailable', 'Resident workers': 'Unavailable',
+   'Service memory in use': 'Unavailable', 'System memory available': 'Unavailable', 'System memory detected': 'Unavailable',
+   'Running jobs': 'Unavailable', 'Waiting indexes': 'Unavailable',
+ });
+ const partial=Object.fromEntries(resourceSummaryOf({status:'resources',observation:{logical_cpus:8,running_jobs:0}}));
+ assert.equal(partial['Logical CPUs'],'8');
+ assert.equal(partial['Running jobs'],'0');
+ assert.equal(partial['Resident workers'],'Unavailable');
 });
 test('provider failures and memory pressure remain explicit even with complete telemetry',()=>{
  const snapshot={telemetry_complete:true,pressure:true,provider_drain_error:false};

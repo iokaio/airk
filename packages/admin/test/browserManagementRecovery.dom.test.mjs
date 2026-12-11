@@ -50,24 +50,30 @@ test('browser Admin Service and Jobs and logs show the previous instance exit', 
     }
     return {};
   };
-  const notice = "document.querySelector('main')?.textContent.includes('PID 4321')";
+  const notice = 'document.querySelector("main")?.innerText.includes("previous service session ended without a recorded stop")';
+  const details = '[...document.querySelectorAll("main .airk-technical-details")].find(node => node.querySelector("pre")?.textContent.includes("previous_exit"))';
+  async function observedExit(browser) {
+    await browser.observed(notice + ' && !!(' + details + ')');
+    assert.equal(await browser.evaluate('(' + details + ').open'), false);
+    await browser.evaluate('(' + details + ').querySelector("summary").click()');
+    return browser.evaluate('JSON.parse((' + details + ').querySelector("pre").textContent).result.envelope.result');
+  }
   await withPage(t, 'service', answer, async (browser, calls) => {
     await browser.observed(notice);
     await browser.observed("document.querySelector('main').textContent.includes('Last observed')");
     assert.deepEqual(calls.map(({ operation, body }) => [operation, body]).sort(),
       [['service.health', 'health'], ['service.resources', 'resources']],
       'Service reuses its opening health response for the previous-exit notice');
-    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('Exit status 37')"), true);
-    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('" + previousExit.instance + "')"), true);
+    assert.deepEqual((await observedExit(browser)).observation.previous_exit, previousExit);
   });
   await withPage(t, 'logs', answer, async (browser, calls) => {
-    const load = "[...document.querySelectorAll('button')].find(button => button.textContent === 'Load recent logs')";
+    const load = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Check recent service logs')";
     await browser.observed('!!' + load);
     await browser.evaluate(load + '.click()');
     await browser.observed(notice);
-    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('Exit status 37')"), true);
-    assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('PID unavailable')"), true);
-    assert.deepEqual(calls.map(({ operation, body }) => [operation, body]),
+    const records = (await observedExit(browser)).page.records;
+    assert.deepEqual(records.map(record => record.previous_exit), [previousExit, { instance: '33'.repeat(16), last_log_unix_ms: 42 }]);
+    assert.deepEqual(calls.filter(call => ['service.health', 'logs.recent'].includes(call.operation)).map(({ operation, body }) => [operation, body]),
       [['service.health', 'health'], ['logs.recent', { logs: { limit: 32 } }]],
       'the Jobs notice uses the loaded log record without another health read');
   });
@@ -147,15 +153,21 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
     { adapter_id: 'agy', executable: 'C:\\fixture\\Antigravity\\agy.exe' },
     { adapter_id: 'codex', executable: 'C:\\fixture\\Codex\\codex.exe' },
   ];
-  const names = ['Claude Code', 'GitHub Copilot', 'Grok', 'Google Antigravity', 'OpenAI Codex'];
+  const names = ['Claude Code', 'GitHub Copilot', 'Grok', 'Google Antigravity', 'Codex'];
   await withPage(t, 'agents', operation => {
     if (operation === 'workbench.client_inventory') return { clients };
     if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
     return {};
   }, async (browser, calls) => {
-    await browser.observed("document.querySelector('main')?.textContent.includes('C:\\\\fixture\\\\Codex\\\\codex.exe')");
-    const rows = await browser.evaluate("[...document.querySelectorAll('main .panel li')].filter(row => row.querySelector('strong') && row.querySelectorAll('code').length === 2).map(row => ({ name: row.querySelector('strong').textContent, values: [...row.querySelectorAll('code')].map(code => code.textContent) }))");
-    assert.deepEqual(rows, clients.map((client, index) => ({ name: names[index], values: [client.adapter_id, client.executable] })));
+    const roster = 'document.querySelector(\'table[aria-label="Detected agents"] tbody\')';
+    await browser.observed(roster + '?.rows.length === ' + clients.length);
+    const rows = await browser.evaluate('[...(' + roster + ').rows].map(row => [...row.cells].map(cell => cell.textContent))');
+    assert.deepEqual(rows, names.map(name => [name, 'Not checked', 'Not checked']));
+    const details = '[...document.querySelectorAll("main .airk-technical-details")].find(node => node.querySelector("pre")?.textContent.includes("workbench.client_inventory"))';
+    await browser.observed(details);
+    assert.equal(await browser.evaluate('(' + details + ').open'), false);
+    await browser.evaluate('(' + details + ').querySelector("summary").click()');
+    assert.deepEqual(await browser.evaluate('JSON.parse((' + details + ').querySelector("pre").textContent).envelope.result.clients'), clients);
     assert.deepEqual(calls.filter(call => call.operation.startsWith('workbench.')), [
       { operation: 'workbench.client_inventory', body: {}, method: 'POST', intent: '1' },
     ]);
@@ -197,21 +209,24 @@ for (const replacement of replacementCases) {
       }
       return {};
     }, async (browser, calls, url) => {
-      const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('button')?.textContent === 'Stop')";
+      const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('code')?.textContent === 'stop service')";
+      const review = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'Review stop')";
       const status = "document.querySelector('[aria-label=\"Service lifecycle\"] [role=\"status\"]')?.textContent";
       const sessions = "window.sessionWitness.sessions.map(session => session?.serviceInstance ?? null)";
-      await browser.observed("document.querySelector('main')?.textContent.includes('Last observed') && !!" + stopForm);
+      await browser.observed("document.querySelector('main')?.textContent.includes('Last observed') && " + review + '?.disabled === false');
+      await browser.evaluate(review + '.click()');
+      await browser.observed(stopForm);
       assert.deepEqual(await browser.evaluate(sessions), [original]);
 
-      await browser.evaluate("(() => { const form = " + stopForm + "; form.closest('details').open = true; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      await browser.evaluate("(() => { const form = " + stopForm + "; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
       await browser.observed('!' + stopForm + ".querySelector('button').disabled");
       await browser.evaluate(stopForm + ".querySelector('button').click()");
-      await browser.observed(status + "?.includes('Stop outcome unknown. Check service status. Service unavailable')");
+      await browser.observed(status + "?.includes('Stop outcome unknown. Check service status.') && document.querySelector('main').innerText.includes('Service unavailable at this address.')");
 
       service = 'original';
-      await browser.observed(status + "?.includes('The original service still answers.')");
+      await browser.observed("document.querySelector('main').innerText.includes('The service is running.')");
       assert.equal(await browser.evaluate('window.sessionWitness.currentSession() === window.sessionWitness.sessions[0]'), true);
-      assert.equal(await browser.evaluate(stopForm + ".querySelector('button').disabled"), true);
+      assert.equal(await browser.evaluate(review + '.disabled'), true);
       const originalCallCount = calls.filter(call => call.operation === 'service.resources').length;
 
       service = 'replacement';
@@ -219,7 +234,7 @@ for (const replacement of replacementCases) {
       assert.equal(replacementCookie, 'airk_admin=fixture');
       assert.equal(await browser.evaluate('window.sessionWitness.currentSession()'), null);
       assert.deepEqual(await browser.evaluate(sessions), [original, null]);
-      assert.equal(await browser.evaluate("!!document.querySelector('.gate') && !document.querySelector('main.admin-workspace, main[aria-label=\"Admin workspace\"]')"), true);
+      assert.equal(await browser.evaluate("!!document.querySelector('main .gate') && !!document.querySelector('#console-navigation [aria-current=page]')"), true);
       assert.equal(await browser.evaluate("document.querySelector('.gate p code')?.textContent"), 'airk open');
       assert.equal(await browser.evaluate('location.href'), url);
       assert.equal(calls.filter(call => call.operation === 'service.resources').length, originalCallCount);
@@ -242,15 +257,23 @@ test('browser Stop shows its pending button and reads canonical health after a t
     return {};
   }, async (browser, calls) => {
     const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('code')?.textContent === 'stop service')";
+    const review = "[...document.querySelectorAll('main button')].find(button => button.textContent === 'Review stop')";
+    await browser.observed(review + '?.disabled === false');
+    await browser.evaluate(review + '.click()');
     await browser.observed(stopForm);
     try {
-      await browser.evaluate("(() => { const form = " + stopForm + "; form.closest('details').open = true; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      await browser.evaluate("(() => { const form = " + stopForm + "; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
       await browser.observed('!' + stopForm + ".querySelector('button').disabled");
       await browser.evaluate(stopForm + ".querySelector('button').click()");
       await browser.observed(stopForm + ".querySelector('button[aria-busy=true]')?.textContent==='Stopping AIRK…'");
     } finally { refusal.resolve(new Refusal(409, 'lifecycle_request_in_progress', 'refused')); }
-    await browser.observed("document.querySelector('[aria-label=\"Service lifecycle\"] [role=\"status\"]')?.textContent === 'Stop refused. The original service still answers.'");
-    await browser.observed("document.body.textContent.includes('lifecycle_request_in_progress')");
+    const receipt = 'document.querySelector(\'[aria-label="Service lifecycle"]\')';
+    await browser.observed(receipt + '?.querySelector("[role=status]")?.textContent.trim() === "Stop refused."');
+    await browser.observed('document.querySelector("main").innerText.includes("The service is running.")');
+    const disclosure = receipt + '.querySelector(".airk-technical-details")';
+    assert.equal(await browser.evaluate(disclosure + '.open'), false);
+    await browser.evaluate(disclosure + '.querySelector("summary").click()');
+    assert.equal(await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent).output.envelope.error.code'), 'lifecycle_request_in_progress');
     const submitted = calls.findIndex(call => call.operation === 'service.stop');
     assert.ok(submitted >= 0);
     assert.deepEqual(calls.slice(submitted).filter(call => call.operation === 'service.stop' || call.operation === 'service.health'), [

@@ -34,11 +34,18 @@ test('all eleven Admin destinations show their independently expected rail label
    await browser.observed(`(${headings}).includes(${JSON.stringify(title)})`);
    assert.deepEqual(await browser.evaluate(headings),[title]);
   }
-  // Grouped service/activity routes retain the main destination title.
-  for(const [route,title]of [['storage','Storage'],['recovery','Recovery'],['logs','Logs'],['usage','Usage']]){
+  // Deep links keep one page heading and select the exact subview.
+  for (const [route, title, group, tab] of [
+   ['storage', 'Service and recovery', 'Service and recovery views', 'Storage'],
+   ['recovery', 'Service and recovery', 'Service and recovery views', 'Verification'],
+   ['logs', 'Jobs and logs', 'Jobs and logs views', 'Logs'],
+   ['usage', 'Jobs and logs', 'Jobs and logs views', 'Usage'],
+  ]) {
    await browser.evaluate(`location.hash=${JSON.stringify(route)}`);
-   await browser.observed(`(${headings}).includes(${JSON.stringify(title)})`);
-   assert.deepEqual(await browser.evaluate(headings),[title]);
+   const active = `[...document.querySelectorAll('main [role="group"][aria-label="${group}"] button[aria-pressed="true"]')].filter(e=>e.getClientRects().length).map(e=>e.textContent)`;
+   await browser.observed(`JSON.stringify(${active})===${JSON.stringify(JSON.stringify([tab]))}`);
+   assert.deepEqual(await browser.evaluate(headings), [title]);
+   assert.deepEqual(await browser.evaluate(active), [tab]);
   }
  }finally{try{await browser?.close();}finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}}
 });

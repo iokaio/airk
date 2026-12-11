@@ -32,7 +32,7 @@ test('U110 and local trust plan C: the Agents page source offers no credential, 
     /NODE_EXTRA_CA_CERTS/, /CODEX_CA_CERTIFICATE/, /airkctl service trust/, /trustStatus/, /https\.trust_status/, /ca_sha256/, /https:\/\/127\.0\.0\.1/]) {
     assert.doesNotMatch(source, forbidden, String(forbidden));
   }
-  assert.match(source, /Use Workspace switching to review the folders AIRK makes available/);
+  assert.match(source, /Use Workspaces to review the folders AIRK makes available/);
   assert.doesNotMatch(source, /airk scope default --workspace|list_scopes/);
   const defaults = await readFile(resolve(src, 'workspaceDefaults.tsx'), 'utf8');
   assert.match(defaults, /call\(OPS\.scopeDefaults, body\.scopeDefaults\(\)\)/);

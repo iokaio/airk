@@ -519,7 +519,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.deepEqual(saved.request.pages, retained);
 
   await click('Index this folder');
-  await browser.observed('[...document.querySelectorAll("label")].some(l=>l.textContent.includes("Primary root (the folder to index)")&&l.querySelector("input")?.value===' + JSON.stringify(indexes[2].root) + ')');
+  await browser.observed('[...document.querySelectorAll("label")].some(l=>l.textContent.includes("Folder to index")&&l.querySelector("input")?.value===' + JSON.stringify(indexes[2].root) + ')');
   assert.equal(await browser.evaluate('location.pathname'), path);
   assert.equal(calls.some(call => call.operation.endsWith('_apply') || call.operation === 'jobs.enqueue'), false);
   // The explicit Index Library review is intentionally outside this route.
@@ -1244,8 +1244,15 @@ test('project records browse both indexes and bookmarks fetch one record only on
   assert.equal(details().length, 2);
 
   await go(projectBase + '/manage/agent-settings');
-  await browser.observed('document.body.textContent.includes(' + JSON.stringify(policyKey) + ')');
-  assert.match(await browser.evaluate('document.body.textContent'), /Change this in the CLI or VS Code/);
+  await browser.observed('document.querySelector(".au-setting output")?.textContent === "days_90"');
+  assert.equal(await browser.evaluate('document.querySelector(".au-setting dt").innerText'), 'Decision retention.');
+  const policyDetails = '[...document.querySelectorAll("details")].find(node=>node.querySelector("summary")?.textContent === "How to change agent settings")';
+  await browser.evaluate(policyDetails + '.querySelector("summary").click()');
+  assert.match(await browser.evaluate(policyDetails + '.innerText'), /In the VS Code Command Palette, open AIRK Management\. Choose Agents, then Agent policy settings\./);
+  assert.equal(await browser.evaluate('document.body.innerText.includes(' + JSON.stringify(policyKey) + ')'), false);
+  const policyReceipt = '[...document.querySelectorAll("details")].find(node=>node.querySelector("pre")?.textContent.includes(' + JSON.stringify(policyKey) + '))';
+  assert.equal(await browser.evaluate(policyReceipt + '.open'), false);
+  assert.equal(await browser.evaluate('JSON.parse(' + policyReceipt + '.querySelector("pre").textContent).result.document.entries[0].key'), policyKey);
   assert.equal(await browser.evaluate('[...document.querySelectorAll("button")].some(button=>button.textContent.includes("Apply"))'), false);
   await go(projectBase + '/workbench/compose');
   const choose = '[...document.querySelectorAll("button")].find(node=>node.textContent.trim()==="Choose or refresh clients")';
@@ -1863,18 +1870,36 @@ test('Admin enters the selected project before reviewing or changing personal ag
     observer.observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'value']});
     selectAgent();
   })`);
-  await click('Review profile');
-  await browser.observed('document.body.innerText.includes("C:/Fixture User/.agents/skills")');
-  assert.ok((await browser.evaluate('document.body.innerText')).includes('Read by codex, copilot, grok, gemini'));
-  await click('I acknowledge the Full access risk');
-  await click('Revoke acknowledgement');
-  await click('install');
-  await click('remove');
-  await browser.observed('document.querySelector("[role=alert]")?.textContent.includes(".airk-stage-fixture")');
-  assert.ok((await browser.evaluate('document.body.innerText')).includes('workbench_skill_publication_unconfirmed · Concurrent edit preserved.'));
+  await click('Check skills and permissions');
+  const profile = 'document.querySelector(\'section[aria-label="Agent profiles"]\')';
+  await browser.observed(profile + '?.innerText.includes("Available to install")');
+  assert.match(await browser.evaluate(profile + '.innerText'), /Codex, GitHub Copilot, Grok, Gemini/);
+  const receipt = distinct => '[...(' + profile + ').querySelectorAll("details")].find(node=>node.querySelector("pre")?.textContent.includes(' + JSON.stringify(distinct) + '))';
+  const inventoryReceipt = receipt('C:/Fixture User/.agents/skills');
+  assert.equal(await browser.evaluate(inventoryReceipt + '.open'), false);
+  assert.equal(await browser.evaluate('JSON.parse(' + inventoryReceipt + '.querySelector("pre").textContent).inventory.home'), 'C:/Fixture User/.agents/skills');
+  await click('Review Full access risk');
+  assert.equal(calls.filter(call => call.operation.endsWith('update')).length, 0);
+  await click('Acknowledge Full access risk');
+  await click('Review revoking acknowledgement');
+  await click('Revoke Full access acknowledgement');
+  await click('Review install');
+  await click('Install Search');
+  await click('Review remove');
+  await click('Remove Search');
+  await browser.observed(profile + '?.innerText.includes("Check the current skill before trying again.")');
+  const refused = receipt('workbench_skill_publication_unconfirmed');
+  assert.equal(await browser.evaluate(refused + '.open'), false);
+  const refusal = await browser.evaluate('JSON.parse(' + refused + '.querySelector("pre").textContent).failure');
+  assert.equal(refusal.code, 'workbench_skill_publication_unconfirmed');
+  assert.equal(refusal.detail, 'Concurrent edit preserved.');
+  assert.ok(refusal.recovery_locations.includes('C:/Fixture User/.agents/skills/.airk-stage-fixture'));
   helper = false;
-  await click('Review profile');
-  await browser.observed('document.body.innerText.includes("airk agents skills remove --agent codex --skill airk-workbench-search --expected-revision installed")');
+  await click('Check skills and permissions');
+  await browser.observed(profile + '?.innerText.includes("Open the project with its Workbench helper running to review skills and permissions.")');
+  assert.equal(await browser.evaluate(button('Review remove') + ' === undefined'), true);
+  assert.equal(await browser.evaluate(profile + '.innerText.includes("airk agents skills remove")'), false);
+  assert.equal(await browser.evaluate(receipt('workbench_helper_unavailable') + '.open'), false);
   assert.deepEqual(calls.filter(call => call.operation.endsWith('update') || call.operation.endsWith('change')).map(call => call.body), [
     { agent: 'codex', change: { action: 'acknowledge_full_access' }, expected_revision: 'absent', action_token:'01'.repeat(16) },
     { agent: 'codex', change: { action: 'revoke_full_access' }, expected_revision: 'acknowledged', action_token:'02'.repeat(16) },

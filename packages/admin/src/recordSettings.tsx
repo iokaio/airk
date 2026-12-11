@@ -243,7 +243,7 @@ export function SavedRunActivity(props: ActivityProps): JSX.Element {
     <summary>Browse saved run activity</summary>
     {!index ? ui.EmptyState({ title: 'Choose a folder to read saved activity',
       description: 'Saved activity is available for folders selected in this window.',
-      action: { label: 'Open Workspace switching', run: props.chooseFolders } })
+      action: { label: 'Open Workspaces', run: props.chooseFolders } })
       : <>
         <div class="row">
           <label class="field">Recording folder <select value={index} disabled={props.pending} onChange={event => {

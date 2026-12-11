@@ -301,10 +301,7 @@ export function resourceSummaryOf(value: unknown): readonly [string, string][] {
     ['Running jobs', quantity('running_jobs')],
     ['Waiting indexes', quantity('waiting_projects')],
   ];
-  const rows = observations.filter((row): row is [string, string] => row[1] !== undefined);
-  if (rows.length < observations.length || field(snapshot, 'telemetry_complete') !== true) {
-    rows.push(['Measurements', rows.length ? 'Some measurements were unavailable.' : 'No measurements were available.']);
-  }
+  const rows: [string, string][] = observations.map(([label, observed]) => [label, observed ?? 'Unavailable']);
   if (field(snapshot, 'provider_drain_error') === true) rows.push(['Resources', 'Provider recovery needs attention']);
   else if (field(snapshot, 'pressure') === true) rows.push(['Resources', 'Memory pressure. Background work may wait.']);
   return rows;
@@ -451,6 +448,7 @@ export function Service(props: LifecycleProps): JSX.Element {
         <div class="actions">
           <Confirm key={review} phrase={review === 'restart' ? 'restart service' : 'stop service'}
             action={review === 'restart' ? 'Stop for restart' : 'Stop AIRK Service'} danger disabled={blocked}
+            busy={retained?.pending ? 'Stopping AIRK…' : undefined}
             onConfirm={() => { void lifecycleCall(review).finally(closeReview); }} />
           <button type="button" class="secondary" disabled={retained?.pending} onClick={closeReview}>Cancel</button>
         </div>
