@@ -404,7 +404,7 @@ fn unavailable() -> ErrorLine {
 }
 
 impl Chat {
-    pub(super) fn trail(&self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
+    pub(super) fn trail(&mut self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
         fn usage() -> ErrorLine {
             owner_error("usage", "Use /trail [session|current] [cursor].")
         }
@@ -467,7 +467,12 @@ impl Chat {
         self.scope.confirm_read_scope(&activity.binding, &[])?;
         let Some(address) = &activity.snapshot.recording_address else {
             activity.notices = "Recording unavailable for this turn".into();
-            return show_value(cx, &activity.notices);
+            return show_value(
+                cx,
+                &mut self.retained_result,
+                &activity.notices,
+                &activity.notices,
+            );
         };
         let request = TrailQuery {
             recording_index: Some(address.index_id),
@@ -493,6 +498,7 @@ impl Chat {
         };
         self.scope.confirm_read_scope(&activity.binding, &[])?;
         let result = activity.project(&page)?;
-        show_value(cx, &result)
+        let summary = PanelLine::plain(&activity.panel_lines());
+        show_value(cx, &mut self.retained_result, &result, &summary)
     }
 }

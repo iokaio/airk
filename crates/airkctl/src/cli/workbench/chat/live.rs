@@ -12,6 +12,7 @@ mod reconnect;
 mod scope;
 mod search;
 mod terminal;
+mod transfer;
 mod views;
 
 use super::{
@@ -43,7 +44,13 @@ use airk_core::{
     workbench_packet::{
         EvidenceDraft, EvidenceEdit, EvidenceOrigin, TurnRequest, TurnResult, VisibleSkill,
     },
-    workbench_records::{SnapshotStatus, reads::READ_WORK_TOOL},
+    workbench_records::{
+        SnapshotStatus,
+        reads::{
+            ProjectWorkList, ProjectWorkListItem, ProjectWorkListOutcome, ProjectWorkListResult,
+            READ_WORK_TOOL, WorkReadRef,
+        },
+    },
     workbench_scoring::{
         ContextScoring, ContextSelection, Request as ScoringRequest, ScoringUse,
         Status as ScoringStatus,
@@ -74,25 +81,29 @@ const COMMANDS: &str = concat!(
     "/index-setup <number>  Open index management for an unpublished Search member\n",
     "/excerpt <number>    Inspect a returned indexed passage\n",
     "/find <query>        Find code definitions or uses\n",
-    "/read-document <path or JSON>  Read one indexed document\n",
-    "/impact <JSON>       Review changed paths or a unified diff\n",
-    "/related <JSON>      Read related code\n",
-    "/map <JSON>          Read the session map\n",
-    "/tests <JSON>        Read covering tests\n",
+    "/read-document <file>  Read a document by path or Search passage number\n",
+    "/impact <paths>      Review changed paths or paste a unified diff\n",
+    "/related <symbol or file>  Read related code or enter change followed by a description\n",
+    "/map [focus]         Read all relationships, components or testing\n",
+    "/tests <file>        Find candidate tests for an indexed file\n",
     "/evidence            Inspect the draft evidence\n",
-    "/evidence add <screen|number|JSON>  Attach the current evidence, a Search passage or native EvidenceDraft\n",
-    "/evidence pin|unpin|remove|restore|forget <id>\n",
-    "/evidence trim <id> <start> <end>  Trim by UTF-8 byte offsets\n",
+    "/evidence add <screen or number>  Attach the current read or a Search passage\n",
+    "/evidence pin|remove|restore <number>  Change an attachment in the draft\n",
+    "/evidence trim <number> | <text>  Keep selected text from an attachment\n",
+    "/evidence original <number>  Restore the original excerpt\n",
+    "/export <file>      Save the complete last result to a new JSON file\n",
     "/preview             Review the exact outgoing packet\n",
     "/retry               Prepare a fresh preview after agent feedback\n",
     "/send                Request a fresh Send confirmation\n",
     "/permission          Inspect pending requests and offered choices\n",
-    "/permission <id> <choice>  Relay the selected answer\n",
+    "/permission <number>  Answer the reviewed permission request\n",
     "/subagents          Show current children and their status\n",
     "/subagents on|off   Set child admission on a draft\n",
     "/stop [child-id]    Stop an active turn or child\n",
-    "/records [--class CLASS] [--retention MODE] [--cursor TOKEN]   Browse saved records\n",
-    "/record <class> <id>  Reopen a saved record\n",
+    "/records             Browse saved records\n",
+    "/records more        Open the next page of records\n",
+    "/record <number>     Open a record from the displayed page\n",
+    "/transfer            Review an export or import of saved records\n",
     "/turn-activity [cursor]   Read the current turn's recorded outline and agent reply\n",
     "/trail [session|current] [cursor]  Reopen recorded activity\n",
     "/clients            List installed client capabilities\n",
@@ -100,26 +111,39 @@ const COMMANDS: &str = concat!(
     "/client <adapter>   Select a client for subsequent previews\n",
     "/mode [full|auto|ask|inherit|read-only]   Inspect or change the draft permission\n",
     "/mode save|clear|revoke   Save the selected level, clear it, or revoke Full access acknowledgement\n",
-    "/mode acknowledge <revision>   Acknowledge the warning shown by /mode\n",
-    "/help [topic]       Open canonical Workbench Help\n",
+    "/mode acknowledge    Acknowledge the warning you reviewed\n",
+    "/help [question]    Search the release guides in plain words\n",
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
     "/scoring [on|off|screen on|screen off]  Inspect or change local scoring\n",
     "/worksheet <present source> <absent source> | <present> | <absent>   Check indexed output excerpts\n",
     "/review new <approval|patch|hold|wording> [evidence number]   Start a local role decision\n",
     "/review subject|first|second|basis|author <text>   Edit a review field\n",
-    "/review save|confirm <decision ID>   Review and confirm a scoped save\n",
-    "/review reopen <index> <decision ID>   Reopen its receipt and citations\n",
+    "/review save|confirm  Review and confirm a scoped save\n",
+    "/review reopen <number>  Reopen a decision from the Records page\n",
     "/review note|citation [number]   Read a single reopened detail\n",
-    "/case open <index> <run>   Open a witnessed QA run\n",
-    "/case check <evidence number> <build SHA> <fixture SHA> | <present> | <absent>   Qualify the selected case\n",
-    "/case accept <decision ID> <author> | <note>   Accept this case after qualification\n",
-    "/case reopen <index> <decision ID>   Reopen a saved decision\n",
+    "/case open [number]   Browse or open a witnessed QA run\n",
+    "/case check <present> | <absent>  Check the build and fixture from the selected run\n",
+    "/case accept <author> | <note>  Accept this case after qualification\n",
+    "/case reopen <number>  Reopen a case decision from the Records page\n",
     "/case note|receipt   Read one detail of the reopened decision\n",
-    "/record-action <JSON>  Run a native save or transfer operation\n",
     "/activity           Show live output and outcomes\n",
     "/exit               Close this console owner\n",
 );
+
+fn console_commands() -> impl Iterator<Item = &'static str> {
+    COMMANDS
+        .lines()
+        .chain(draft::COMMANDS.lines().filter_map(
+            |definition| match definition.split_once(' ')?.0 {
+                "/draft" => Some("/draft show          Review the local draft"),
+                "/context" => Some("/context list        Show selected context"),
+                "/history" => Some("/history list        Review selected conversation history"),
+                "/skill" => Some("/skill list          Browse available skills"),
+                _ => None,
+            },
+        ))
+}
 
 struct Review {
     packet: Box<TurnRequest>,
@@ -217,7 +241,14 @@ struct Chat {
     read_only: bool,
     allow_subagents: bool,
     pending: BTreeMap<Incarnation, WorkbenchOwnerEvent>,
+    permission_menu: Vec<(Incarnation, String)>,
+    record_query: Option<ProjectWorkList>,
+    record_addresses: Vec<(airk_core::index_catalog::IndexId, WorkReadRef)>,
+    transfer_pending: Option<transfer::Pending>,
+    help_guides: Vec<String>,
     children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
+    clients: Vec<airk_core::workbench_owner::WorkbenchClientCapability>,
+    retained_result: Option<Value>,
     cases: cases::CaseReview,
     turn_activity: Option<activity::TurnActivity>,
     decision: decisions::DecisionReview,
@@ -338,7 +369,14 @@ impl Chat {
             read_only,
             allow_subagents: false,
             pending: BTreeMap::new(),
+            permission_menu: Vec::new(),
+            record_query: None,
+            record_addresses: Vec::new(),
+            transfer_pending: None,
+            help_guides: Vec::new(),
             children: BTreeMap::new(),
+            clients: Vec::new(),
+            retained_result: None,
             cases: cases::CaseReview::default(),
             turn_activity: None,
             decision: Default::default(),
@@ -880,7 +918,7 @@ impl Chat {
                             "QA case review" => self.cases.panel(),
                             "Permissions" if permission_list => Panels::permissions(self),
                             "Sub-agents" if children_list => Panels::children(self),
-                            "Clients" => Panels::clients(&text),
+                            "Clients" => Panels::clients(&self.clients),
                             "Draft evidence" => Panels::evidence(self),
                             _ => Panels::default(),
                         };
@@ -998,16 +1036,19 @@ impl Chat {
             )),
             "/stop" => self.stop(cx, arg),
             "/permission" if arg.is_empty() => {
-                if self.pending.is_empty() {
-                    return console_write(writeln!(
-                        cx.io.stderr,
-                        "No current permission requests."
-                    ));
-                }
-                for event in self.pending.values() {
-                    render_event(cx, event)?;
-                }
-                Ok(())
+                self.permission_menu = self
+                    .pending
+                    .iter()
+                    .flat_map(|(id, event)| match event {
+                        WorkbenchOwnerEvent::PermissionRequest { options, .. } => options
+                            .iter()
+                            .map(|choice| (*id, choice.choice_id.clone()))
+                            .collect::<Vec<_>>(),
+                        _ => Vec::new(),
+                    })
+                    .collect();
+                let panel = Panels::permissions(self);
+                console_write(writeln!(cx.io.stderr, "{}", safe(&panel.summary(), true)))
             }
             "/permission" => self.permission(cx, arg),
             "/mode" => self.permission_mode(cx, arg),
@@ -1036,9 +1077,24 @@ impl Chat {
                         "Select the number of a passage from the current Search page.",
                     )
                 })?;
+                let summary = format!(
+                    "{} · {} · Lines {}–{}{}\n{}",
+                    entry.index_name,
+                    entry.origin.source_relative_path,
+                    entry.hit.citation.start_line,
+                    entry.hit.citation.end_line,
+                    if entry.hit.truncated {
+                        " · Excerpt truncated"
+                    } else {
+                        ""
+                    },
+                    entry.hit.text
+                );
                 show_value(
                     cx,
+                    &mut self.retained_result,
                     &serde_json::json!({"origin":entry.origin,"hit":entry.hit}),
+                    &summary,
                 )
             }
 
@@ -1049,7 +1105,16 @@ impl Chat {
                 })?;
                 self.read_args(cx, "read_document", arguments)
             }
-            "/read-document" if !arg.is_empty() => self.read_tool(cx, "read_document", "path", arg),
+            "/read-document" if !arg.is_empty() => {
+                let path = if let Some(passage) = self.search.passage(arg) {
+                    let path = passage.origin.source_relative_path.clone();
+                    self.check_search_scope()?;
+                    path
+                } else {
+                    arg.to_owned()
+                };
+                self.read_tool(cx, "read_document", "path", &path)
+            }
             "/impact" | "/related" | "/map" | "/tests" => {
                 use airk_core::workbench_packet::ScreenOperation;
                 let operation = match verb {
@@ -1060,7 +1125,20 @@ impl Chat {
                 };
                 self.read_screen(cx, operation, arg)
             }
-            "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
+            "/help" if !arg.is_empty() => {
+                match arg.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) {
+                    Some(index) => {
+                        let guide = self.help_guides.get(index).cloned().ok_or_else(|| {
+                            owner_error(
+                                "usage",
+                                "Choose a guide number from the current Help results.",
+                            )
+                        })?;
+                        self.read_tool(cx, "airk_help", "topic", &guide)
+                    }
+                    None => self.read_tool(cx, "airk_help", "question", arg),
+                }
+            }
             "/help-chat" if !arg.trim().is_empty() => {
                 set_help_question(&mut self.draft, arg);
                 self.edits = DraftEdits::default();
@@ -1070,7 +1148,13 @@ impl Chat {
                 "usage",
                 "Enter /help-chat followed by the question.",
             )),
-            "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
+            "/help" => {
+                for command in console_commands() {
+                    console_write(writeln!(cx.io.stderr, "{command}"))?;
+                }
+                Ok(())
+            }
+            "/export" => self.export_result(cx, arg),
             "/evidence" => self.evidence(cx, arg),
             "/skills" => {
                 use airk_core::agent_assist::settings::workbench_permissions::AgentCli;
@@ -1105,24 +1189,47 @@ impl Chat {
                     }
                 };
                 match self.exchange(request)? {
-                    Outcome::SkillsReviewed { inventory } => show_value(cx, &inventory),
+                    Outcome::SkillsReviewed { inventory } => show_value(
+                        cx,
+                        &mut self.retained_result,
+                        &inventory,
+                        &views::skills(&inventory),
+                    ),
                     Outcome::SkillRefused { skill_error } => {
                         Err(crate::agents::skills::error_line(skill_error))
                     }
                     _ => Err(invalid_owner_reply()),
                 }
             }
-            "/clients" if arg.is_empty() => show_value(cx, &crate::workbench::client_routes()),
+            "/clients" if arg.is_empty() => {
+                self.clients = crate::workbench::client_routes();
+                let panel = Panels::clients(&self.clients);
+                show_value(
+                    cx,
+                    &mut self.retained_result,
+                    &self.clients,
+                    &panel.summary(),
+                )
+            }
             "/client" if !arg.is_empty() => self.select_client(cx, arg),
             "/records" => self.read_records(cx, arg),
             "/record" => {
-                let (class, id) = arg
-                    .split_once(' ')
-                    .ok_or_else(|| owner_error("usage", "Use /record <class> <id>."))?;
+                let reference = if let Some((class, id)) = arg.split_once(' ') {
+                    serde_json::json!({"class": class, "id": id})
+                } else {
+                    let (index, selected) = self.record_choice(arg)?;
+                    if self.indexes.as_slice() != [index] {
+                        return Err(owner_error(
+                            "usage",
+                            "Choose the record's folder in Projects and scope, then browse the records again.",
+                        ));
+                    }
+                    serde_json::to_value(selected).map_err(|_| output_error())?
+                };
                 self.read_args(
                     cx,
                     READ_WORK_TOOL,
-                    native_arguments(serde_json::json!({"ref":{"class":class,"id":id}}))?,
+                    native_arguments(serde_json::json!({"ref":reference}))?,
                 )
             }
             "/turn-activity" => self.turn_activity(cx, arg),
@@ -1144,16 +1251,26 @@ impl Chat {
             "/worksheet" => self.worksheet(cx, arg),
             "/review" => self.decision(cx, arg),
             "/case" => self.case_action(cx, arg),
+            "/transfer" => self.transfer(cx, arg),
             "/record-action" => self.record_owner(cx, arg),
             "/subagents" if matches!(arg, "on" | "off") => self.child_policy(cx, arg == "on"),
             "/subagents" if arg.is_empty() => {
-                show_value(cx, &self.children.values().collect::<Vec<_>>())
+                let panel = Panels::children(self);
+                show_value(
+                    cx,
+                    &mut self.retained_result,
+                    &self.children.values().collect::<Vec<_>>(),
+                    &panel.summary(),
+                )
             }
             _ => {
                 let text = if verb.starts_with('/') { arg } else { &line };
                 match self.edits.apply(&mut self.draft, verb, text)? {
                     Action::Changed => self.draft_edited(cx),
-                    Action::Display(value) => show_value(cx, &value),
+                    Action::Display(value) => {
+                        let summary = views::draft_display(self, verb, text);
+                        show_value(cx, &mut self.retained_result, &value, &summary)
+                    }
                     Action::Unhandled => Err(owner_error(
                         "usage",
                         "Unknown command. Press F1 for actions.",
@@ -1228,9 +1345,34 @@ impl Chat {
 
     fn evidence(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
         if arg.is_empty() {
-            return show_value(cx, &self.draft.evidence);
+            let summary = Panels::evidence(self).summary();
+            return show_value(
+                cx,
+                &mut self.retained_result,
+                &self.draft.evidence,
+                &summary,
+            );
         }
         let (verb, data) = arg.split_once(' ').ok_or_else(evidence_usage)?;
+        if verb == "trim"
+            && let Some((number, excerpt)) = data.split_once('|')
+        {
+            let index = number
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .ok_or_else(evidence_usage)?;
+            let item = self
+                .draft
+                .evidence
+                .get_mut(index)
+                .ok_or_else(evidence_usage)?;
+            let excerpt = excerpt.strip_prefix(' ').unwrap_or(excerpt);
+            let (start, end) = excerpt_selection(&item.original_text, excerpt)?;
+            item.edit = EvidenceEdit::Trim { start, end };
+            return self.edit(cx);
+        }
         if verb == "add" {
             if data.parse::<usize>().is_ok() {
                 self.check_search_scope()?;
@@ -1290,9 +1432,14 @@ impl Chat {
             self.draft.evidence.push(item);
         } else {
             let mut words = data.split_whitespace();
-            let id: Incarnation = words
-                .next()
-                .and_then(|word| word.parse().ok())
+            let selector = words.next().ok_or_else(evidence_usage)?;
+            let id: Incarnation = selector
+                .parse()
+                .ok()
+                .or_else(|| {
+                    let number = selector.parse::<usize>().ok()?.checked_sub(1)?;
+                    self.draft.evidence.get(number).map(|item| item.id)
+                })
                 .ok_or_else(evidence_usage)?;
             let item = self
                 .draft
@@ -1305,6 +1452,7 @@ impl Chat {
                 ("unpin", None, None, None) => item.pinned = false,
                 ("remove", None, None, None) => item.removed = true,
                 ("restore", None, None, None) => item.removed = false,
+                ("original", None, None, None) => item.edit = EvidenceEdit::Original,
                 ("forget", None, None, None) => {
                     self.edits.source_hashes.remove(&id);
                     self.draft.evidence.retain(|item| item.id != id);
@@ -1335,7 +1483,7 @@ impl Chat {
         }
     }
 
-    fn read_records(&self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
+    fn read_records(&mut self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
         use clap::Parser;
 
         #[derive(Parser)]
@@ -1345,20 +1493,97 @@ impl Chat {
             options: crate::workbench::RecordListOptions,
         }
 
-        let arguments: Vec<_> = input.split_whitespace().collect();
-        let parsed = match arguments.as_slice() {
-            [cursor] if !cursor.starts_with('-') => List::try_parse_from(["--cursor", *cursor]),
-            _ => List::try_parse_from(arguments),
+        let request = if input == "more" {
+            self.record_query
+                .clone()
+                .filter(|query| query.cursor.is_some())
+                .ok_or_else(|| {
+                    owner_error(
+                        "usage",
+                        "There is no next page. Enter /records to read the first page.",
+                    )
+                })?
+        } else {
+            let arguments: Vec<_> = input.split_whitespace().collect();
+            let parsed = match arguments.as_slice() {
+                [cursor] if !cursor.starts_with('-') => List::try_parse_from(["--cursor", *cursor]),
+                _ => List::try_parse_from(arguments),
+            }
+            .map_err(|error| owner_error("usage", &error.to_string()))?;
+            parsed.options.request(self.project.id)
+        };
+        let response = self
+            .scope
+            .tool(READ_WORK_TOOL, native_arguments(&request)?)?;
+        let page = if let ControlResponse::ToolResult { result } = &response {
+            let body = super::super::native_body(result);
+            views::read_body::<ProjectWorkListResult>(&body).ok()
+        } else {
+            None
+        };
+        self.show_read(cx, READ_WORK_TOOL, response)?;
+        self.record_query = None;
+        self.record_addresses.clear();
+        if let Some(page) = page
+            && let ProjectWorkListOutcome::Page(page) = page.result
+            && page.project_id == self.project.id
+        {
+            self.record_query = Some(ProjectWorkList {
+                cursor: page.next_cursor,
+                ..request
+            });
+            self.record_addresses = page
+                .records
+                .into_iter()
+                .filter_map(|item| match item {
+                    ProjectWorkListItem::Found {
+                        index_id,
+                        reference,
+                        ..
+                    } if self.indexes.contains(&index_id) => Some((index_id, reference)),
+                    _ => None,
+                })
+                .collect();
+            if !self.record_addresses.is_empty() {
+                console_write(writeln!(
+                    cx.io.stderr,
+                    "Enter /record followed by a record number to open it."
+                ))?;
+            }
+            if self
+                .record_query
+                .as_ref()
+                .is_some_and(|query| query.cursor.is_some())
+            {
+                console_write(writeln!(
+                    cx.io.stderr,
+                    "Enter /records more to continue with the same selection."
+                ))?;
+            }
         }
-        .map_err(|error| owner_error("usage", &error.to_string()))?;
-        self.read_args(
-            cx,
-            READ_WORK_TOOL,
-            native_arguments(parsed.options.request(self.project.id))?,
-        )
+        Ok(())
     }
 
-    fn record_owner(&self, cx: &mut Context, text: &str) -> Result<(), ErrorLine> {
+    fn record_choice(
+        &self,
+        input: &str,
+    ) -> Result<(airk_core::index_catalog::IndexId, WorkReadRef), ErrorLine> {
+        self.scope.live_read_grant()?;
+        input
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| self.record_addresses.get(i).copied())
+            .ok_or_else(|| {
+                owner_error(
+                    "usage",
+                    "Choose a record number from the current Records page.",
+                )
+            })
+    }
+
+    fn record_owner(&mut self, cx: &mut Context, text: &str) -> Result<(), ErrorLine> {
         use airk_core::{service::ControlMethod, workbench_records::transfer::owner::Request};
         airk_core::workbench_records::require_unique_json_keys(text.as_bytes()).map_err(|_| {
             owner_error(
@@ -1384,9 +1609,11 @@ impl Chat {
                     use airk_core::workbench_records::{CaseRefusal, ProjectDispositionOutcome};
                     return show_value(
                         cx,
+                        &mut self.retained_result,
                         &ProjectDispositionOutcome::CaseUnavailable {
                             reason: CaseRefusal::Stale,
                         },
+                        "Case unavailable. Reopen the current project and select the evidence again.",
                     );
                 }
                 return Err(owner_error(
@@ -1433,18 +1660,59 @@ impl Chat {
                 for notice in case::snapshot_notices(&result) {
                     console_write(writeln!(cx.io.stderr, "{}", safe(&notice, false)))?;
                 }
-                show_value(cx, &result)
+                show_value(
+                    cx,
+                    &mut self.retained_result,
+                    &result,
+                    views::record_operation(&result),
+                )
             }
             other => Err(crate::service::refusal(&other)),
         }
     }
 
-    fn scoring(&self, cx: &mut Context) -> Result<(), ErrorLine> {
+    fn scoring(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
         let status = self.scoring_request(ScoringRequest::Status)?;
-        if cx.output != Output::Json {
-            super::super::scoring_console_status(cx, &status)?;
+        show_value(
+            cx,
+            &mut self.retained_result,
+            &status,
+            &views::scoring(&status),
+        )
+    }
+
+    fn export_result(&self, cx: &mut Context, path: &str) -> Result<(), ErrorLine> {
+        if path.trim().is_empty() {
+            return Err(owner_error(
+                "usage",
+                "Enter /export followed by a new file path.",
+            ));
         }
-        show_value(cx, &status)
+        let result = self.retained_result.as_ref().ok_or_else(|| {
+            owner_error(
+                "usage",
+                "There is no result to export. Run a Workbench task first.",
+            )
+        })?;
+        self.scope.live_read_grant()?;
+        let target = std::path::absolute(path.trim())
+            .map_err(|_| owner_error("workbench_export_failed", "Choose a valid file path."))?;
+        crate::cli::capture(&target, |file| {
+            serde_json::to_writer_pretty(&mut *file, result)?;
+            std::io::Write::write_all(file, b"\n")?;
+            Ok(())
+        })
+        .map_err(|_| {
+            owner_error(
+                "workbench_export_failed",
+                "Could not save the result. Choose a writable folder and a new file name.",
+            )
+        })?;
+        console_write(writeln!(
+            cx.io.stderr,
+            "Saved the complete result to {}.",
+            safe(&target.display().to_string(), false)
+        ))
     }
 
     fn scoring_request(&self, request: ScoringRequest) -> Result<ScoringStatus, ErrorLine> {
@@ -1745,7 +2013,12 @@ impl Chat {
             }
             Outcome::Child { child } if Some(child.child_id) == child_id => {
                 self.children.insert(child.child_id, (*child).clone());
-                show_value(cx, &child)
+                show_value(
+                    cx,
+                    &mut self.retained_result,
+                    &child,
+                    &views::child_summary(&child),
+                )
             }
             _ => Err(invalid_owner_reply()),
         }
@@ -1758,11 +2031,24 @@ impl Chat {
                 "There is no active permission request.",
             ));
         };
-        let (permission, choice) = arg
-            .split_once(' ')
-            .and_then(|(id, choice)| Some((id.parse().ok()?, choice)))
-            .filter(|(_, choice)| !choice.is_empty())
-            .ok_or_else(|| owner_error("usage", "Use /permission <id> <choice>."))?;
+        let selected = arg
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| self.permission_menu.get(index))
+            .map(|(id, choice)| (*id, choice.as_str()));
+        let (permission, choice) = selected
+            .or_else(|| {
+                arg.split_once(' ')
+                    .and_then(|(id, choice)| Some((id.parse().ok()?, choice)))
+                    .filter(|(_, choice)| !choice.is_empty())
+            })
+            .ok_or_else(|| {
+                owner_error(
+                    "usage",
+                    "Open /permission and choose one of its response numbers.",
+                )
+            })?;
         if !matches!(self.pending.get(&permission), Some(WorkbenchOwnerEvent::PermissionRequest { options, .. })
             if options.iter().any(|option| option.choice_id == choice))
         {
@@ -1894,10 +2180,16 @@ impl Chat {
         self.folder_name = self.scope.folder_name(&self.working_directory);
         self.unverified.clear();
         self.screen = None;
+        self.retained_result = None;
         self.review = None;
         self.confirmation = None;
         self.children.clear();
         self.pending.clear();
+        self.permission_menu.clear();
+        self.record_query = None;
+        self.record_addresses.clear();
+        self.transfer_pending = None;
+        self.help_guides.clear();
         self.draft.evidence.clear();
         self.draft.history.clear();
         self.draft.prompt.clear();
@@ -1974,10 +2266,9 @@ impl Chat {
                     "Search again in the current scope.",
                 ));
             }
-            console_write(writeln!(cx.io.stderr, "{}", page.summary()))?;
             self.search = page;
         }
-        Self::show_read(cx, response)?;
+        self.show_read(cx, "search", response)?;
         if let Ok(status) = self.scoring_request(ScoringRequest::Status) {
             super::super::scoring_console_status(cx, &status)?;
         }
@@ -1985,7 +2276,7 @@ impl Chat {
     }
 
     fn read_tool(
-        &self,
+        &mut self,
         cx: &mut Context,
         tool: &str,
         key: &str,
@@ -2001,12 +2292,7 @@ impl Chat {
         arg: &str,
     ) -> Result<(), ErrorLine> {
         self.screen = None;
-        let mut arguments: Map<String, Value> = if arg.is_empty() {
-            Map::new()
-        } else {
-            serde_json::from_str(arg)
-                .map_err(|_| owner_error("usage", "Enter the native argument object."))?
-        };
+        let mut arguments = screen_arguments(operation, arg)?;
         arguments.insert("response_mode".into(), Value::String("full".into()));
         let scope = self.scope.observe()?.selection.scope_identity;
         let response = self.scope.tool(operation.tool(), arguments.clone())?;
@@ -2021,7 +2307,7 @@ impl Chat {
             .map_err(|_| output_error())?;
             self.screen = EvidenceDraft::screen(id()?, operation, scope, text).ok();
         }
-        Self::show_read(cx, response)?;
+        self.show_read(cx, operation.tool(), response)?;
         if self.screen.is_some() {
             console_write(writeln!(
                 cx.io.stderr,
@@ -2035,30 +2321,120 @@ impl Chat {
         }
         Ok(())
     }
-
     fn read_args(
-        &self,
+        &mut self,
         cx: &mut Context,
         tool: &str,
         arguments: Map<String, Value>,
     ) -> Result<(), ErrorLine> {
-        Self::show_read(cx, self.scope.tool(tool, arguments)?)
+        let response = self.scope.tool(tool, arguments)?;
+        self.show_read(cx, tool, response)
     }
 
-    fn show_read(cx: &mut Context, response: ControlResponse) -> Result<(), ErrorLine> {
-        if cx.output == Output::Json
-            && let ControlResponse::ToolResult { result } = &response
-        {
-            let body = super::super::native_body(result);
-            console_write(writeln!(
+    fn show_read(
+        &mut self,
+        cx: &mut Context,
+        tool: &str,
+        response: ControlResponse,
+    ) -> Result<(), ErrorLine> {
+        let ControlResponse::ToolResult { result } = response else {
+            return Err(crate::service::refusal(&response));
+        };
+        let body = super::super::native_body(&result);
+        if tool == "airk_help" {
+            self.retained_result = None;
+            if let Some(documents) = body["documents"].as_array()
+                && body["question"].is_string()
+            {
+                self.help_guides = documents
+                    .iter()
+                    .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
+                    .collect();
+            }
+            if result["isError"] == true {
+                return Err(super::super::native_read_failure(&body));
+            }
+            return console_write(writeln!(
                 cx.io.stderr,
                 "{}",
-                serde_json::to_string_pretty(&body).map_err(|_| output_error())?
-            ))?;
+                safe(&views::help(&body), true)
+            ));
         }
-        super::super::read_response(cx, response);
-        Ok(())
+        if result["isError"] == true {
+            self.retained_result = Some(result.clone());
+            if cx.output == Output::Json {
+                check_output(json_line(cx, &result))?;
+            }
+            return Err(super::super::native_read_failure(&body));
+        }
+        let summary = if tool == "search" {
+            self.search.summary()
+        } else {
+            views::read_summary(tool, &body)?
+        };
+        show_value(cx, &mut self.retained_result, &result, &summary)
     }
+}
+
+fn screen_arguments(
+    operation: airk_core::workbench_packet::ScreenOperation,
+    arg: &str,
+) -> Result<Map<String, Value>, ErrorLine> {
+    use airk_core::workbench_packet::ScreenOperation::*;
+    use serde_json::json;
+    let arg = arg.trim();
+    if arg.starts_with('{') {
+        return serde_json::from_str(arg)
+            .map_err(|_| owner_error("usage", "The requested read arguments could not be read."));
+    }
+    let arguments = match operation {
+        ReviewChanges if !arg.is_empty() => {
+            let format = if arg.starts_with("diff --git ") || arg.starts_with("--- ") {
+                "diff"
+            } else {
+                "paths"
+            };
+            json!({"input": {"format": format, "text": arg}, "view": "impact"})
+        }
+        RelatedCode if !arg.is_empty() => match arg.strip_prefix("change ") {
+            Some(change) => json!({"change": change}),
+            None => json!({"target": arg}),
+        },
+        CoveringTests if !arg.is_empty() => json!({"path": arg}),
+        SessionMap => {
+            let focus = match arg {
+                "" | "all" | "full" => "full",
+                "components" => "components",
+                "tests" | "testing" => "testing",
+                _ => {
+                    return Err(owner_error(
+                        "usage",
+                        "Choose /map all, /map components or /map testing.",
+                    ));
+                }
+            };
+            json!({"focus": focus})
+        }
+        ReviewChanges => {
+            return Err(owner_error(
+                "usage",
+                "Enter the changed paths or paste a unified diff after /impact.",
+            ));
+        }
+        RelatedCode => {
+            return Err(owner_error(
+                "usage",
+                "Enter a file, symbol or change description after /related.",
+            ));
+        }
+        CoveringTests => {
+            return Err(owner_error(
+                "usage",
+                "Enter an indexed file path after /tests.",
+            ));
+        }
+    };
+    native_arguments(arguments)
 }
 
 fn native_arguments(value: impl serde::Serialize) -> Result<Map<String, Value>, ErrorLine> {
@@ -2068,18 +2444,37 @@ fn native_arguments(value: impl serde::Serialize) -> Result<Map<String, Value>, 
     }
 }
 
-fn show_value<T: serde::Serialize>(cx: &mut Context, value: &T) -> Result<(), ErrorLine> {
+fn show_value<T: serde::Serialize>(
+    cx: &mut Context,
+    retained: &mut Option<Value>,
+    value: &T,
+    summary: &str,
+) -> Result<(), ErrorLine> {
     if cx.output == Output::Json {
         check_output(json_line(cx, value))?;
     }
-    let body = serde_json::to_string_pretty(value).map_err(|_| output_error())?;
-    console_write(writeln!(cx.io.stderr, "{body}"))
+    *retained = Some(serde_json::to_value(value).map_err(|_| output_error())?);
+    console_write(writeln!(cx.io.stderr, "{}", safe(summary, true)))
+}
+
+fn excerpt_selection(text: &str, excerpt: &str) -> Result<(usize, usize), ErrorLine> {
+    if !excerpt.is_empty()
+        && let Some(start) = text.find(excerpt)
+        && let Some(first) = excerpt.chars().next()
+        && !text[start + first.len_utf8()..].contains(excerpt)
+    {
+        return Ok((start, start + excerpt.len()));
+    }
+    Err(owner_error(
+        "usage",
+        "Choose text that appears once in the original excerpt.",
+    ))
 }
 
 fn evidence_usage() -> ErrorLine {
     owner_error(
         "usage",
-        "Use /evidence, /evidence add <JSON>, or an evidence action with the displayed ID.",
+        "Open /evidence and use the attachment number to select an action.",
     )
 }
 
@@ -2380,21 +2775,14 @@ fn render_event(cx: &mut Context, event: &WorkbenchOwnerEvent) -> Result<(), Err
             console_write(write!(cx.io.stderr, "{}", safe(text, true)))?;
             console_write(cx.io.stderr.flush())
         }
-        WorkbenchOwnerEvent::PermissionResolved {
-            permission_id,
-            resolution,
-            ..
-        } => {
+        WorkbenchOwnerEvent::PermissionResolved { resolution, .. } => {
             use airk_core::service_events::workbench_lifecycle::WorkbenchPermissionResolution;
             let status = match resolution {
                 WorkbenchPermissionResolution::Answered => "answered",
                 WorkbenchPermissionResolution::Expired => "expired",
                 WorkbenchPermissionResolution::Unresolved => "unresolved",
             };
-            console_write(writeln!(
-                cx.io.stderr,
-                "\nPermission {permission_id}: {status}."
-            ))
+            console_write(writeln!(cx.io.stderr, "\nPermission request {status}."))
         }
         WorkbenchOwnerEvent::Child { child, .. } => {
             use crate::contract::workbench_agent::ChildDisplayState;
@@ -2405,24 +2793,26 @@ fn render_event(cx: &mut Context, event: &WorkbenchOwnerEvent) -> Result<(), Err
                 ChildDisplayState::Blocked => "Blocked",
                 ChildDisplayState::Idle => "Idle",
             };
-            console_write(writeln!(cx.io.stderr, "Child {} · {state}", child.child_id))
+            console_write(writeln!(
+                cx.io.stderr,
+                "Sub-agent {} · {state}",
+                agent_name(&child.adapter_id)
+            ))
         }
         WorkbenchOwnerEvent::PermissionRequest {
-            permission_id,
             child_id,
             action,
             target_path,
             target_root,
             outside_write_root,
-            options,
             ..
         } => {
-            if let Some(child_id) = child_id {
-                console_write(writeln!(cx.io.stderr, "Child {child_id} needs a decision."))?;
+            if child_id.is_some() {
+                console_write(writeln!(cx.io.stderr, "A sub-agent needs a decision."))?;
             }
             console_write(writeln!(
                 cx.io.stderr,
-                "Permission {permission_id}: {}",
+                "Permission requested: {}",
                 safe(action, false)
             ))?;
             if let Some(path) = target_path {
@@ -2437,14 +2827,10 @@ fn render_event(cx: &mut Context, event: &WorkbenchOwnerEvent) -> Result<(), Err
                 None => "scope unknown",
             };
             console_write(writeln!(cx.io.stderr, "Target scope: {scope}"))?;
-            for opt in options {
-                console_write(writeln!(
-                    cx.io.stderr,
-                    "/permission {permission_id} {}  {}",
-                    safe(&opt.choice_id, false),
-                    safe(&opt.label, false)
-                ))?;
-            }
+            console_write(writeln!(
+                cx.io.stderr,
+                "Open /permission to review the offered responses."
+            ))?;
             console_write(cx.io.stderr.flush())
         }
         _ => Ok(()),

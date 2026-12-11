@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read-only projections and focused rows for the foreground console.
 use super::{
-    COMMANDS, Chat, draft,
+    Chat, console_commands,
     search::SearchPage,
     terminal::{Region, Screen},
 };
@@ -74,6 +74,494 @@ fn permission_target<'a>(path: Option<&'a str>, root: Option<&str>) -> &'a str {
     .unwrap_or("Target unavailable")
 }
 
+pub(super) fn child_summary(child: &super::WorkbenchChildSnapshot) -> String {
+    use super::WorkbenchStopStatus::*;
+    let status = match child.stop_status {
+        NotStarted => "Waiting to start",
+        Running => "Running",
+        Stopping => "Stop requested",
+        Stopped => "Stopped",
+        StopUnconfirmed => "Stop could not be confirmed",
+    };
+    format!(
+        "Sub-agent\nClient: {}\nStatus: {status}",
+        super::agent_name(&child.adapter_id)
+    )
+}
+
+fn screen_name(operation: airk_core::workbench_packet::ScreenOperation) -> &'static str {
+    use airk_core::workbench_packet::ScreenOperation;
+    match operation {
+        ScreenOperation::ReviewChanges => "Changed files",
+        ScreenOperation::RelatedCode => "Related code",
+        ScreenOperation::SessionMap => "Session map",
+        ScreenOperation::CoveringTests => "Covering tests",
+    }
+}
+
+pub(super) fn skills(inventory: &airk_core::workbench_skills::AgentSkillInventory) -> String {
+    use airk_core::workbench_skills::SkillStatus::*;
+    let mut out = format!(
+        "Personal AIRK skills\nClient: {}\nSkill folder: {}",
+        super::agent_name(inventory.agent.id()),
+        inventory.home
+    );
+    for skill in &inventory.skills {
+        let state = match skill.status {
+            Absent => "Not installed",
+            Current => "Up to date",
+            Outdated => "Update available",
+            LocallyModified => "Locally edited",
+            Unmanaged => "Managed outside AIRK",
+            Removed => "Removed",
+            Unavailable => "Unavailable",
+        };
+        let _ = writeln!(out, "\n{} · {state}", skill.activity);
+        if let Some(release) = &skill.installed_release {
+            let _ = write!(out, "Installed release: {release}");
+        }
+    }
+    out
+}
+
+pub(super) fn scoring(status: &super::ScoringStatus) -> String {
+    use airk_core::workbench_scoring::Verification::*;
+    let verification = match status.verification {
+        Unchecked => "Verification pending",
+        Verified => "Verified",
+        Missing => "Built-in files missing",
+        IntegrityFailed => "Could not verify the built-in files",
+    };
+    let setting = |enabled| if enabled { "On" } else { "Off" };
+    format!(
+        "Local scoring\nBuilt-in model: {}\nModel files: {verification}\nSearch ordering: {}\nScreen context selection: {}",
+        status.model,
+        setting(status.search_enabled),
+        setting(status.screen_context_enabled)
+    )
+}
+
+pub(super) fn record_operation(result: &serde_json::Value) -> &'static str {
+    match result.get("status").and_then(serde_json::Value::as_str) {
+        Some("saved") => "Record saved.",
+        Some("found") => "Saved record found.",
+        Some("removed") => "Record removed.",
+        Some("exported") => "Record bundle exported.",
+        Some("prepared" | "preview" | "previewed") => "Record review prepared.",
+        Some("applied") => "Reviewed change applied.",
+        Some("recording_off") => "Recording is off. No record was saved.",
+        Some("missing") => "The saved record is unavailable.",
+        Some("expired") => "The saved record has expired.",
+        _ => "The record operation returned a result. Export it to inspect the complete receipt.",
+    }
+}
+
+pub(super) fn draft_display(chat: &Chat, verb: &str, arg: &str) -> String {
+    use airk_core::workbench_packet::{HistoryChoice, HistoryRole};
+    match (verb, arg) {
+        ("/context", "list") => Panels::evidence(chat).summary(),
+        ("/history", "list") => {
+            let mut out = String::from("Conversation history");
+            if chat.draft.history.is_empty() {
+                out.push_str("\nNo history selected.");
+            }
+            for (index, row) in chat.draft.history.iter().enumerate() {
+                let role = match row.entry.role {
+                    HistoryRole::User => "You",
+                    HistoryRole::Assistant => "Agent",
+                };
+                let state = match row.choice {
+                    HistoryChoice::Keep => "Included",
+                    HistoryChoice::Exclude => "Excluded",
+                };
+                let _ = write!(
+                    out,
+                    "\n\n{}  {role} · {state}\n{}",
+                    index + 1,
+                    row.entry.text
+                );
+            }
+            out
+        }
+        ("/skill", "list") => {
+            let (_, choices) = crate::agents::skills::release_skills();
+            let mut out = String::from("Available AIRK skills");
+            for (index, skill) in choices.iter().enumerate() {
+                let _ = write!(out, "\n{}  {}", index + 1, skill.name);
+            }
+            out
+        }
+        ("/skill", "show") => chat.draft.skill.as_ref().map_or_else(
+            || "No skill selected.".into(),
+            |skill| format!("Selected skill · {}\n{}", skill.name, skill.text),
+        ),
+        _ => Panels::draft_summary(chat),
+    }
+}
+
+pub(super) fn read_summary(
+    tool: &str,
+    body: &serde_json::Value,
+) -> Result<String, super::ErrorLine> {
+    use airk_core::{
+        agent_assist::{
+            CoveringTests,
+            document::DocumentReply,
+            map::SessionMap,
+            tools::{FindReply, RelatedReply},
+        },
+        workbench_records::reads::{TrailQueryOutcome, TrailQueryResult},
+    };
+    let mut text = String::new();
+    match tool {
+        "read_document" => {
+            let reply: DocumentReply = read_body(body)?;
+            let _ = write!(text, "Indexed document · {}", reply.path);
+            if reply.locations.is_empty() {
+                text.push_str("\nNo matching excerpts were returned.");
+            }
+            for row in reply.locations {
+                let _ = write!(text, "\n\nLines {}–{}", row.start_line, row.end_line);
+                if !row.heading_path.is_empty() {
+                    let _ = write!(text, " · {}", row.heading_path.join(" › "));
+                }
+                if let Some(cell) = row.cell {
+                    let _ = write!(text, " · {cell}");
+                }
+                let _ = write!(text, "\n{}", row.text);
+            }
+            if reply.truncated || reply.continuation.is_some() {
+                text.push_str("\nMore excerpts are available.");
+            }
+            if reply.indexed_detail_limited {
+                text.push_str("\nSome document details were unavailable in the index.");
+            }
+        }
+        "review_changes" => {
+            use airk_core::changes::review::{ChangeKind, ChangedFile};
+            text.push_str("Changed files and impact candidates");
+            if let Some(files) = body["files"].as_array() {
+                if files.is_empty() {
+                    text.push_str("\nNo changed files supplied.");
+                }
+                for file in files {
+                    let change: ChangedFile = read_body(&file["change"])?;
+                    let kind = match change.change {
+                        ChangeKind::Added => "Added",
+                        ChangeKind::Modified => "Modified",
+                        ChangeKind::Deleted => "Deleted",
+                        ChangeKind::Renamed => "Renamed",
+                        ChangeKind::Untracked => "Untracked",
+                        ChangeKind::Conflicted => "Conflicted",
+                    };
+                    let _ = write!(text, "\n\n{kind} · {}", change.path);
+                    if let Some(original) = change.original_path {
+                        let _ = write!(text, "\nOriginal path: {original}");
+                    }
+                    if let Some(reads) = file["reads"].as_array() {
+                        for read in reads {
+                            let response = &read["response"];
+                            if response["isError"] == true {
+                                text.push_str("\nSome evidence could not be read for this file.");
+                            } else if let Some(tool) = read["request"]["tool"].as_str()
+                                && matches!(tool, "related_code" | "covering_tests")
+                            {
+                                let native = super::super::super::native_body(response);
+                                match read_summary(tool, &native) {
+                                    Ok(summary) => {
+                                        let _ = write!(text, "\n{summary}");
+                                    }
+                                    Err(_) => text
+                                        .push_str("\nThe candidate read could not be displayed."),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            text.push_str("\n\nCandidates are based on indexed evidence. No tests were run.");
+            if body["next_offset"].is_number() {
+                text.push_str("\nOnly part of the changed-file set was returned.");
+            }
+        }
+        "related_code" => {
+            let reply: RelatedReply = read_body(body)?;
+            text.push_str("Related code");
+            if let Some(target) = reply.target {
+                let _ = write!(text, "\nTarget: {}:{}", target.path, target.range.start);
+            }
+            for row in reply.locations {
+                let _ = write!(text, "\n{}:{} · {}", row.path, row.range.start, row.why);
+            }
+            for row in reply.tests {
+                let _ = write!(text, "\nTest candidate · {}", row.path);
+            }
+            if let Some(note) = reply.note {
+                let _ = write!(text, "\n{note}");
+            }
+            if reply.more > 0 {
+                let _ = write!(text, "\n{} more locations available.", reply.more);
+            }
+        }
+        "covering_tests" => {
+            let reply: CoveringTests = read_body(body)?;
+            let _ = write!(text, "Test candidates for {}", reply.target.path);
+            for row in reply.links {
+                let _ = write!(text, "\n{}", row.path);
+                if !row.tests.is_empty() {
+                    let _ = write!(text, " · {}", row.tests.join(", "));
+                }
+            }
+            if let Some(note) = reply.note {
+                let _ = write!(text, "\n{note}");
+            }
+            for command in reply.commands {
+                let _ = write!(text, "\nSuggested command: {}", command.command);
+            }
+            if reply.examination_truncated || reply.more_links > 0 {
+                text.push_str("\nOnly part of the test evidence was returned.");
+            }
+        }
+        "session_map" => {
+            let reply: SessionMap = read_body(body)?;
+            let _ = write!(
+                text,
+                "Session map · {} indexed files\n{}",
+                reply.files, reply.text
+            );
+        }
+        "find_code" => {
+            let reply: FindReply = read_body(body)?;
+            let _ = write!(text, "Code matches for {}", reply.query);
+            if reply.results.is_empty() {
+                text.push_str("\nNo matching locations were returned.");
+            }
+            for row in reply.results {
+                let _ = write!(
+                    text,
+                    "\n{}:{} · {}",
+                    row.path,
+                    row.line,
+                    row.name.as_deref().unwrap_or("Indexed location")
+                );
+            }
+            if reply.limit_reached.is_some() || reply.dropped > 0 {
+                text.push_str("\nOnly part of the matching evidence was returned.");
+            }
+        }
+        "trail_query" => {
+            let reply: TrailQueryResult = read_body(body)?;
+            match reply.result {
+                TrailQueryOutcome::Page(page) => {
+                    let _ = write!(
+                        text,
+                        "Recorded activity\n{} events returned · {} coverage notices",
+                        page.events.len(),
+                        page.gaps.len() + page.unavailable.len()
+                    );
+                    for event in &page.events {
+                        use airk_core::workbench_records::Observation;
+                        match &event.row.event {
+                            Observation::AgentStatement {
+                                statement_text: Some(statement),
+                            } => {
+                                let _ = write!(text, "\nAgent statement · {statement}");
+                            }
+                            Observation::McpRead(read) => {
+                                for source in &read.citations {
+                                    let _ = write!(
+                                        text,
+                                        "\nRead indexed code · {}",
+                                        source.source_relative_path
+                                    );
+                                }
+                            }
+                            Observation::FileAction { source, .. } => {
+                                let _ = write!(
+                                    text,
+                                    "\nObserved file activity · {}",
+                                    source.source_relative_path
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                    if page.next_cursor.is_some() {
+                        text.push_str("\nMore activity is available.");
+                    }
+                }
+                TrailQueryOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
+            }
+        }
+        "read_work" => return record_summary(body),
+        _ => text.push_str("Result ready. Export the complete result to inspect its contents."),
+    }
+    Ok(text)
+}
+
+pub(super) fn read_body<T: serde::de::DeserializeOwned>(
+    body: &serde_json::Value,
+) -> Result<T, super::ErrorLine> {
+    let mut body = body.clone();
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("scope_observation");
+    }
+    serde_json::from_value(body).map_err(|_| {
+        super::owner_error(
+            "workbench_result_unavailable",
+            "The result could not be displayed. Review the current scope and try again.",
+        )
+    })
+}
+
+fn record_read_refusal(
+    reason: airk_core::workbench_records::reads::ReadRefusal,
+) -> super::ErrorLine {
+    use airk_core::workbench_records::reads::ReadRefusal::*;
+    match reason {
+        ByteLimit { .. } => super::owner_error(
+            "byte_limit",
+            "This result is too large to display. Narrow the selection.",
+        ),
+        CursorExpired => super::owner_error(
+            "cursor_expired",
+            "This page expired. Start again from the first page.",
+        ),
+    }
+}
+
+pub(super) fn record_class(
+    class: airk_core::workbench_records::reads::WorkReadClass,
+) -> &'static str {
+    use airk_core::workbench_records::reads::WorkReadClass::*;
+    match class {
+        Decision => "Decision",
+        Brief => "Brief",
+        ReviewNote => "Review note",
+        SelectedEvidence => "Selected evidence",
+        ChangeReport => "Change report",
+        Activity => "Activity",
+        SavedQuery => "Saved search",
+        ReusableReadPlan => "Workflow guide",
+    }
+}
+
+fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> {
+    use airk_core::workbench_records::reads::{
+        NativeReadWorkResponse, ProjectWorkListItem, ProjectWorkListOutcome, ReadWorkOutcome,
+        ReadWorkResponse, SavedWorkBody, WorkListOutcome,
+    };
+    let reply: NativeReadWorkResponse = read_body(body)?;
+    let mut text = String::from("Saved records");
+    let rows = match reply {
+        NativeReadWorkResponse::Legacy(ReadWorkResponse::List(result)) => match result.result {
+            WorkListOutcome::Page(page) => page
+                .records
+                .into_iter()
+                .map(|row| (row.reference, row.record.title))
+                .collect::<Vec<_>>(),
+            WorkListOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
+        },
+        NativeReadWorkResponse::ProjectList(result) => match result.result {
+            ProjectWorkListOutcome::Page(page) => {
+                let mut rows = Vec::new();
+                let mut omitted = 0;
+                for item in page.records {
+                    match item {
+                        ProjectWorkListItem::Found {
+                            reference, record, ..
+                        } => rows.push((reference, record.title)),
+                        ProjectWorkListItem::Omitted { .. } => omitted += 1,
+                    }
+                }
+                if omitted > 0 {
+                    let _ = write!(
+                        text,
+                        "\n{omitted} records could not be included in this scope."
+                    );
+                }
+                rows
+            }
+            ProjectWorkListOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
+        },
+        NativeReadWorkResponse::Legacy(ReadWorkResponse::Record(result)) => {
+            let page = match result.result {
+                ReadWorkOutcome::Page(page) => page,
+                ReadWorkOutcome::Refused(reason) => return Err(record_read_refusal(reason)),
+            };
+            let Some(record) = page.record else {
+                return Ok("The selected record is unavailable in this scope.".into());
+            };
+            let _ = write!(
+                text,
+                "\n{} · {}\n{} citations",
+                record.title,
+                record_class(page.reference.class),
+                record.citations.len()
+            );
+            if let Some(owner) = record.decision_owner {
+                let _ = write!(text, "\nRecorded by {owner}");
+            }
+            if let Some(locator) = record.locator {
+                let _ = write!(text, "\nSource: {}", locator.source_relative_path);
+            }
+            if let Some(full) = record.full_text {
+                match full.body {
+                    SavedWorkBody::Decision { text: body, .. }
+                    | SavedWorkBody::Brief { text: body, .. }
+                    | SavedWorkBody::ReviewNote { text: body, .. }
+                    | SavedWorkBody::SelectedEvidence {
+                        excerpt: Some(body),
+                        ..
+                    } => {
+                        let _ = write!(text, "\n\n{body}");
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(text);
+        }
+    };
+    if rows.is_empty() {
+        text.push_str("\nNo records were returned.");
+    }
+    for (index, (reference, title)) in rows.iter().enumerate() {
+        let _ = write!(
+            text,
+            "\n{}  {title} · {}",
+            index + 1,
+            record_class(reference.class)
+        );
+    }
+    Ok(text)
+}
+
+pub(super) fn help(body: &serde_json::Value) -> String {
+    let mut text = String::from("AIRK Help");
+    if let Some(title) = body["title"].as_str()
+        && let Some(content) = body["content"].as_str()
+    {
+        let _ = write!(text, "\n\n{title}\n{content}");
+    }
+    if let Some(rows) = body["documents"].as_array() {
+        for (index, row) in rows.iter().enumerate() {
+            if let (Some(title), Some(content)) = (row["title"].as_str(), row["text"].as_str()) {
+                let _ = write!(text, "\n\n{}  {title}\n{content}", index + 1);
+            }
+        }
+        if !rows.is_empty() {
+            text.push_str("\n\nEnter /help followed by a guide number to open it.");
+        }
+    }
+    if text == "AIRK Help" {
+        text.push_str("\nNo guides match this question. Try a shorter phrase.");
+    }
+    if body["truncated"] == true || body["more"].as_array().is_some_and(|rows| !rows.is_empty()) {
+        text.push_str("\nMore guides may be available. Try a more specific question.");
+    }
+    text
+}
+
 fn permission_boundary(outside: Option<bool>) -> &'static str {
     match outside {
         Some(true) => "Outside the intended write folder",
@@ -109,6 +597,22 @@ impl Panels {
         screen
     }
 
+    pub fn summary(&self) -> String {
+        let mut out = format!("{}\n{}", self.label, self.body);
+        for (index, row) in self.choices.iter().enumerate() {
+            let _ = write!(out, "\n{}  {}", index + 1, row.label);
+            if !row.detail.is_empty() {
+                let _ = write!(out, "\n{}", row.detail);
+            }
+        }
+        if let Some((label, body)) = &self.side
+            && !body.is_empty()
+        {
+            let _ = write!(out, "\n\n{label}\n{body}");
+        }
+        out
+    }
+
     pub fn list(&self, selected: usize) -> String {
         if self.choices.is_empty() {
             return self.body.clone();
@@ -137,34 +641,26 @@ impl Panels {
 
     pub fn permissions(chat: &Chat) -> Self {
         use super::WorkbenchOwnerEvent::PermissionRequest;
-        let mut choices = Vec::new();
-        let multiple = chat.pending.len() > 1;
-        for event in chat.pending.values() {
-            if let PermissionRequest {
-                permission_id,
-                action,
-                target_path,
-                target_root,
-                outside_write_root,
-                options,
-                ..
-            } = event
+        let choices = chat.permission_menu.iter().enumerate().map(|(index, (request, choice))| {
+            if let Some(PermissionRequest { action, target_path, target_root, outside_write_root, options, .. }) =
+                chat.pending.get(request)
+                && let Some(option) = options.iter().find(|option| option.choice_id == *choice)
             {
                 let name = permission_target(target_path.as_deref(), target_root.as_deref());
                 let boundary = permission_boundary(*outside_write_root);
-                for opt in options {
-                    choices.push(Choice {
-                        label: opt.label.clone(),
-                        detail: if multiple {
-                            format!("Selected request\n{action} · {name}\n{boundary}")
-                        } else {
-                            String::new()
-                        },
-                        command: format!("/permission {permission_id} {}", opt.choice_id),
-                    });
+                Choice {
+                    label: option.label.clone(),
+                    detail: format!("Selected request\n{action} · {name}\n{boundary}\nUse /permission {} to answer.", index + 1),
+                    command: format!("/permission {}", index + 1),
+                }
+            } else {
+                Choice {
+                    label: "That permission request ended".into(),
+                    detail: "Refresh requests with /permission.".into(),
+                    command: "/permission".into(),
                 }
             }
-        }
+        }).collect::<Vec<_>>();
         Self {
             label: "Permission request",
             body: if chat.pending.is_empty() {
@@ -176,13 +672,7 @@ impl Panels {
                 "Permission level",
                 chat.permission
                     .as_ref()
-                    .map(|review| {
-                        format!(
-                            "{}\nRevision {:.8}",
-                            super::permissions::summary(review),
-                            review.policy.settings_revision
-                        )
-                    })
+                    .map(super::permissions::summary)
                     .unwrap_or_else(|| "Permission unavailable.".into()),
             )),
             choices,
@@ -206,11 +696,7 @@ impl Panels {
                 };
                 Choice {
                     label: format!("{} · {state}", super::agent_name(&child.adapter_id)),
-                    detail: format!(
-                        "Selected sub-agent\n{} · {state}\nParent turn {:.8}",
-                        child.child_id,
-                        child.parent_click_id.to_string()
-                    ),
+                    detail: child_summary(child),
                     command: if matches!(
                         child.stop_status,
                         super::WorkbenchStopStatus::Running | super::WorkbenchStopStatus::Stopping
@@ -245,9 +731,7 @@ impl Panels {
 
     pub fn palette(filter: &str) -> Self {
         let filter = filter.trim_start_matches('/').to_lowercase();
-        let choices = COMMANDS
-            .lines()
-            .chain(draft::COMMANDS.lines())
+        let choices = console_commands()
             .filter(|line| line.starts_with('/') && line.to_lowercase().contains(&filter))
             .map(|line| {
                 let (syntax, description) = line.split_once("  ").unwrap_or((line, ""));
@@ -257,8 +741,12 @@ impl Panels {
                     .collect::<Vec<_>>()
                     .join(" ");
                 Choice {
-                    label: syntax.trim().to_owned(),
-                    detail: description.trim().to_owned(),
+                    label: if description.trim().is_empty() {
+                        syntax.trim().to_owned()
+                    } else {
+                        description.trim().to_owned()
+                    },
+                    detail: syntax.trim().to_owned(),
                     command,
                 }
             })
@@ -310,8 +798,8 @@ impl Panels {
                 );
                 Choice {
                     label: format!(
-                        "{location}  ·  {:.8}{}",
-                        passage.origin.publication.revision.to_string(),
+                        "{location} · {}{}",
+                        passage.index_name,
                         if hit.truncated {
                             " · Excerpt truncated"
                         } else {
@@ -345,11 +833,12 @@ impl Panels {
             .draft
             .evidence
             .iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(index, item)| {
                 let origin = match &item.origin {
                     EvidenceOrigin::Source(source) => source.source_relative_path.clone(),
                     EvidenceOrigin::Screen(source) => {
-                        source.screen_context.operation.tool().to_owned()
+                        screen_name(source.screen_context.operation).to_owned()
                     }
                 };
                 let state = if item.removed {
@@ -361,7 +850,7 @@ impl Panels {
                 };
                 Choice {
                     label: format!("{state} · {origin}"),
-                    detail: format!("Evidence {}\n{}", item.id, item.original_text),
+                    detail: format!("Evidence {}\n{}", index + 1, item.original_text),
                     command: format!(
                         "/evidence {} {}",
                         if item.removed {
@@ -371,7 +860,7 @@ impl Panels {
                         } else {
                             "pin"
                         },
-                        item.id
+                        index + 1
                     ),
                 }
             })
@@ -518,10 +1007,7 @@ impl Panels {
         }
     }
 
-    pub fn clients(detail: &str) -> Self {
-        use airk_core::workbench_owner::WorkbenchClientCapability;
-        let clients =
-            serde_json::from_str::<Vec<WorkbenchClientCapability>>(detail).unwrap_or_default();
+    pub fn clients(clients: &[airk_core::workbench_owner::WorkbenchClientCapability]) -> Self {
         let choices = clients
             .iter()
             .map(|client| Choice {

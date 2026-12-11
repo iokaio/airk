@@ -11,6 +11,41 @@ use std::{
     time::Instant,
 };
 
+#[test]
+fn witnessed_run_picker_lists_named_runs_once_and_guides_an_empty_session() {
+    use airk_core::workbench_records::{AssertionOutcome, CaseSelection, CaseWitness};
+    let mut review = cases::CaseReview::default();
+    let empty = review.run_choices();
+    assert!(empty.contains("No witnessed runs are available in this session."));
+    assert!(empty.contains("open a saved case decision from Records"));
+    let hash = "ab".repeat(32);
+    let index = "idx_22222222222222222222222222222222";
+    let root = "src_33333333333333333333333333333333";
+    let run = "44".repeat(16).parse().unwrap();
+    let selection: CaseSelection = serde_json::from_value(serde_json::json!({
+        "project_id":"prj_11111111111111111111111111111111",
+        "build":{"source_root_id":root,"relative_path":"bin/exporter.exe","artifact_sha256":hash,"declared_revision":null},
+        "fixture":{"index_id":index,"source_root_id":root,"source_relative_path":"cases/settlements.xlsx",
+            "publication":airk_core::identity::RevisionToken{incarnation:Incarnation::from_bytes([5; 16]),generation:1,revision:hash.parse().unwrap()},
+            "content_sha256":hash,"lines":null},
+        "format":"manuscript_docx",
+        "assertions":[{"expect":"present","literal_sha256":hash},{"expect":"absent","literal_sha256":"bc".repeat(32)}]
+    })).unwrap();
+    let witness = CaseWitness::new(
+        run,
+        selection,
+        hash.parse().unwrap(),
+        [AssertionOutcome::Passed; 2],
+    )
+    .unwrap();
+    review.remember_run(index.parse().unwrap(), run, &witness);
+    review.remember_run(index.parse().unwrap(), run, &witness);
+    let choices = review.run_choices();
+    assert_eq!(choices.matches("bin/exporter.exe").count(), 1);
+    assert!(choices.contains("1. Build: bin/exporter.exe · Fixture: cases/settlements.xlsx"));
+    assert!(!choices.contains(index) && !choices.contains(&hash));
+}
+
 #[cfg(windows)]
 const TITLE: &str = "A fictional terminal suggestion";
 #[cfg(windows)]
@@ -172,7 +207,14 @@ fn console_with_active_turn(
         read_only: true,
         allow_subagents: false,
         pending: BTreeMap::new(),
+        permission_menu: Vec::new(),
+        record_query: None,
+        record_addresses: Vec::new(),
+        transfer_pending: None,
+        help_guides: Vec::new(),
         children: BTreeMap::new(),
+        clients: Vec::new(),
+        retained_result: None,
         cases: cases::CaseReview::default(),
         turn_activity: None,
         decision: Default::default(),
@@ -238,6 +280,48 @@ fn feedback_console_renews_leases_while_the_form_has_the_console() {
         || observed.recv_timeout(Duration::from_secs(5)).unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn console_excerpt_selection_uses_original_utf8_boundaries() {
+    let original = "Alpha 🦀 café.\nSecond line.";
+    assert_eq!(
+        super::excerpt_selection(original, "🦀 café").unwrap(),
+        (6, 16)
+    );
+    assert!(super::excerpt_selection("one one", "one").is_err());
+    assert!(super::excerpt_selection(original, "").is_err());
+    assert!(super::excerpt_selection(original, "missing").is_err());
+}
+
+#[test]
+fn console_named_screen_reads_keep_the_native_request() {
+    use airk_core::workbench_packet::ScreenOperation::*;
+    assert_eq!(
+        super::screen_arguments(RelatedCode, "change drop the old export").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(
+            r#"{"change":"drop the old export"}"#
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        super::screen_arguments(SessionMap, "components").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(r#"{"focus":"components"}"#)
+            .unwrap()
+    );
+    assert_eq!(
+        super::screen_arguments(CoveringTests, "src/service.rs").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(r#"{"path":"src/service.rs"}"#)
+            .unwrap()
+    );
+    assert!(super::screen_arguments(CoveringTests, "").is_err());
+    assert_eq!(
+        super::screen_arguments(ReviewChanges, "src/service.rs").unwrap(),
+        serde_json::from_str::<serde_json::Map<String, Value>>(
+            r#"{"input":{"format":"paths","text":"src/service.rs"},"view":"impact"}"#
+        )
+        .unwrap()
+    );
 }
 
 #[test]

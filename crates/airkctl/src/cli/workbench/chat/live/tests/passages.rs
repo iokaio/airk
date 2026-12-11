@@ -778,11 +778,43 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
                         if window_id == Incarnation::from_bytes([2; 16])));
                     let body = match (tool.as_str(), arguments.get("session")) {
                         ("trail_query", Some(value)) if value == SESSION => {
-                            json!({"result":{"session_id":SESSION,"events":[
-                                {"statement_text":"retained answer"},
-                                {"row":{"event":{"kind":"mcp_read","tool":"find_code",
-                                    "citations":[{"source_relative_path":"payout.py"}]}}}
-                            ]}})
+                            let publication = observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
+                            let projected = |sequence, schema, event: Value, witness, status| {
+                                json!({
+                                    "row":{"schema":schema,"id":if sequence == 1 { "11".repeat(16) } else { "22".repeat(16) },
+                                        "index_id":INDEX,"session_id":SESSION,"turn_id":null,"sequence":sequence,
+                                        "observed_at_ms":1,"saved_at_ms":1,"witness":{"kind":witness,"client":"codex","observation_id":null},
+                                        "status":status,"capture":"full_text","publication":publication,"gaps":[],
+                                        "retention":{"mode":"until_removed","expires_at_ms":null},"event":event},
+                                    "disclosed_capture":"full_text","withheld_text":false
+                                })
+                            };
+                            let statement = projected(
+                                1,
+                                "airk.workbench.trail-event/1",
+                                json!({"kind":"agent_statement","statement_text":"retained answer"}),
+                                "agent",
+                                "asserted",
+                            );
+                            let read = projected(
+                                2,
+                                "airk.workbench.trail-event/3",
+                                json!({
+                                    "kind":"mcp_read","tool":"find_code","arguments_sha256":"aa".repeat(32),
+                                    "scope_identity":"bb".repeat(32),"catalog_revision":1,
+                                    "publications":{"authority":"bb".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":1,"members":[]},
+                                    "result_sha256":"cc".repeat(32),
+                                    "citations":[{"index_id":INDEX,"source_root_id":"src_33333333333333333333333333333333",
+                                        "source_relative_path":"payout.py","publication":publication,"content_sha256":null,"lines":null}]
+                                }),
+                                "workbench_host",
+                                "observed",
+                            );
+                            json!({"schema":"airk.workbench.trail-query/1","result":{"index_id":INDEX,
+                                "session_id":SESSION,"status":"found","recording":"on","client_coverage":"supported",
+                                "supported_capture":"full_text","disclosed_capture":"full_text",
+                                "events":[statement,read],"gaps":[],"summary":{"edited_locations":[],"test_receipt_event_ids":[]},
+                                "comparisons":[],"related_leads":[],"lead_coverage":"complete","next_cursor":null}})
                         }
                         _ => panic!("Unexpected retained trail read: {tool}: {arguments:?}"),
                     };
@@ -855,13 +887,182 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
             SESSION
         );
         assert_eq!(
-            results[1]["structuredContent"]["result"]["events"][0]["statement_text"],
+            results[1]["structuredContent"]["result"]["events"][0]["row"]["event"]["statement_text"],
             "retained answer"
         );
         let witness = &results[1]["structuredContent"]["result"]["events"][1]["row"]["event"];
         assert_eq!(witness["tool"], "find_code");
         assert_eq!(witness["citations"][0]["source_relative_path"], "payout.py");
+        let summary = String::from_utf8(stderr).unwrap();
+        assert!(summary.contains("Agent statement · retained answer"));
+        assert!(summary.contains("Read indexed code · payout.py"));
+        assert!(!summary.contains(SESSION));
         drop(chat);
+    });
+    let (server, client) = tokio::join!(server, client);
+    client?;
+    server
+}
+
+#[tokio::test]
+async fn named_transfer_uses_the_reviewed_record_snapshot_and_cancellable_import()
+-> anyhow::Result<()> {
+    use airk_core::workbench_records::{
+        RecordClass,
+        transfer::owner::{ProjectTransfer, Request as RecordRequest},
+    };
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
+    let server = async move {
+        let mut observed = Vec::new();
+        let review = Incarnation::from_bytes([8; 16]);
+        loop {
+            let mut stream = tokio::select! { _ = &mut finished => break, stream = listener.accept() => stream? };
+            let wait = Duration::from_secs(4);
+            let incoming: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+            let result = match incoming.method {
+                ControlMethod::WorkbenchRecordsOwner {
+                    request: RecordRequest::ProjectTransfer { scope, request },
+                } => {
+                    assert_eq!(scope.project.to_string(), PROJECT);
+                    assert_eq!(scope.selection.index_ids[0].to_string(), INDEX);
+                    assert_eq!(scope.window.unwrap().id, Incarnation::from_bytes([2; 16]));
+                    match *request {
+                        ProjectTransfer::PreviewExport {
+                            class: RecordClass::SavedQuery,
+                        } => {
+                            observed.push("preview export");
+                            json!({"status":"previewed","items":[{
+                                "index_id":INDEX,"class":"saved_query","kind":"record","id":"66".repeat(16),
+                                "snapshot":"aa".repeat(32),"title":"Settlements","status":"retained","decision_owner":null,
+                                "citations":[],"source":null
+                            }]})
+                        }
+                        ProjectTransfer::Export {
+                            record: Some(record),
+                            output,
+                            classes,
+                            archive_origin: None,
+                        } => {
+                            assert_eq!(output.file_name().unwrap(), "settlements.airk");
+                            assert_eq!(classes, [RecordClass::SavedQuery]);
+                            assert_eq!(record.id.to_string(), "66".repeat(16));
+                            assert_eq!(record.snapshot.to_string(), "aa".repeat(32));
+                            observed.push("export");
+                            json!({"status":"exported","omitted_count":1,"unbundled_references":[]})
+                        }
+                        ProjectTransfer::PreviewImport {
+                            input,
+                            classes,
+                            mappings,
+                        } => {
+                            assert_eq!(input.file_name().unwrap(), "settlements.airk");
+                            assert_eq!(classes, [RecordClass::SavedQuery]);
+                            assert!(mappings.is_empty());
+                            observed.push("preview import");
+                            json!({"status":"previewed","review":review,"plan":{"items":[{"outcome":"imported"}]}})
+                        }
+                        ProjectTransfer::ApplyImport {
+                            input,
+                            review: received,
+                            mappings,
+                        } => {
+                            assert_eq!(input.file_name().unwrap(), "settlements.airk");
+                            assert_eq!(received, review);
+                            assert!(mappings.is_empty());
+                            observed.push("apply import");
+                            json!({"status":"applied","result":{"items":[{"outcome":"imported"}]}})
+                        }
+                        other => panic!("Unexpected transfer: {other:?}"),
+                    }
+                }
+                ControlMethod::WindowClose { .. } => Value::Null,
+                other => panic!(
+                    "Unexpected transfer control: {}",
+                    serde_json::to_value(other)?
+                ),
+            };
+            write_message(
+                &mut stream,
+                &ControlResponse::WorkbenchRecords { result },
+                wait,
+            )
+            .await?;
+        }
+        assert_eq!(
+            observed,
+            [
+                "preview export",
+                "export",
+                "preview import",
+                "preview import",
+                "apply import"
+            ]
+        );
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let _done = done;
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut chat =
+            console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        chat.active = None;
+        chat.indexes = vec![INDEX.parse().unwrap()];
+        chat.scope.fixture_grant(
+            WindowScopeSelection {
+                namespace: Incarnation::from_bytes([9; 16]),
+                expected_catalog_revision: CatalogRevision::INITIAL,
+                index_ids: chat.indexes.clone(),
+                project_ids: vec![chat.project.id],
+            },
+            chat.draft.read_scope_id,
+        );
+        let mut stdin = std::io::empty();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut io = Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            read_attempt: None,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Text,
+            io: &mut io,
+        };
+        for command in [
+            "/transfer export 8",
+            "/transfer save 1 | settlements.airk",
+            "/transfer import 8 | settlements.airk",
+            "/transfer cancel",
+        ] {
+            chat.line(&mut cx, command.to_owned(), |_| unreachable!())
+                .unwrap();
+        }
+        assert!(
+            chat.line(&mut cx, "/transfer confirm".to_owned(), |_| unreachable!())
+                .is_err()
+        );
+        for command in ["/transfer import 8 | settlements.airk", "/transfer confirm"] {
+            chat.line(&mut cx, command.to_owned(), |_| unreachable!())
+                .unwrap();
+        }
+        assert!(stdout.is_empty());
+        let summary = String::from_utf8(stderr).unwrap();
+        assert!(summary.contains("1. Settlements"));
+        assert!(summary.contains("Omissions: 1"));
+        assert!(summary.contains("Record transfer cancelled."));
+        assert!(summary.contains("Imported records: 1"));
+        assert!(!summary.contains(INDEX) && !summary.contains(&"66".repeat(16)));
     });
     let (server, client) = tokio::join!(server, client);
     client?;

@@ -243,6 +243,65 @@ mod tests {
     }
 
     #[test]
+    fn impact_results_use_the_console_renderer_in_both_palettes_and_monochrome() {
+        use airk_core::agent_assist::map::{MapFocus, SessionMap};
+        let native = SessionMap {
+            schema: "airk.agent.map/1".into(),
+            publication: "internal-publication".into(),
+            focus: MapFocus::Components,
+            files: 3,
+            budget_tokens: 1_000,
+            approximate_tokens: 80,
+            cuts: Vec::new(),
+            text: "Service owns the payout queue.\nThe exporter reads the settlement date.".into(),
+            settings: None,
+        };
+        let public = super::super::views::read_summary(
+            "session_map",
+            &serde_json::to_value(native).unwrap(),
+        )
+        .unwrap();
+        let mut screen = Screen::new(
+            "Session map",
+            "Coastal Atlas · Codex",
+            "Indexed relationships",
+            &public,
+        );
+        screen.side = Some(Region {
+            label: "Scope",
+            text: "Coastal Atlas\nThree indexed files",
+        });
+        let destination =
+            std::env::var_os("AIRK_HOST_CONSOLE_CAPTURE_DIR").map(std::path::PathBuf::from);
+        for (size, columns) in [("narrow", 80), ("normal", 120)] {
+            for (mode, theme) in [
+                ("dark", Some(Theme::Dark)),
+                ("light", Some(Theme::Light)),
+                ("monochrome", None),
+            ] {
+                let (frame, _, _) =
+                    layout::frame(&screen, "", 0, columns, 28, theme.is_none(), theme);
+                assert!(
+                    frame.contains("payout queue"),
+                    "{size} {mode} omits the known evidence"
+                );
+                assert!(frame.contains("Coastal Atlas"));
+                assert!(!frame.contains("internal-publication"));
+                assert_eq!(frame.contains("48;2;"), theme.is_some());
+                if let Some(directory) = &destination {
+                    let path = directory.join(format!("console-session-map-{mode}-{size}.vt"));
+                    let mut output = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(path)
+                        .unwrap();
+                    std::io::Write::write_all(&mut output, frame.as_bytes()).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
     fn idle_refresh_keeps_queued_input_in_order_until_one_run() {
         use std::collections::VecDeque;
 

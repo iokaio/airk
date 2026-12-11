@@ -533,13 +533,12 @@ impl SearchPage {
             let entry = &self.passages[index];
             let _ = writeln!(
                 output,
-                "{}  {}:{}–{}  ·  {}  ·  {}{}",
+                "{}  {}:{}–{}  ·  {}{}",
                 index + 1,
                 entry.origin.source_relative_path,
                 entry.hit.citation.start_line,
                 entry.hit.citation.end_line,
-                entry.origin.index_id,
-                entry.origin.publication.token,
+                entry.index_name,
                 if entry.hit.truncated {
                     " (excerpt truncated)"
                 } else {

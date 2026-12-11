@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind an explicit QA decision to one native case qualification.
 use super::{Chat, Context, ErrorLine, Panels, owner_error, search::SearchBinding, show_value};
+use crate::cli::workbench::chat::id;
 use airk_core::{
     index_catalog::IndexId,
     service::{ControlMethod, ControlResponse},
@@ -8,18 +9,27 @@ use airk_core::{
     workbench_records::{
         AssertionOutcome, CaseAvailability, CaseExpectation, CaseLiteral, CaseRunDeclaration,
         CaseSelection, CaseWitness, DispositionAction as Action, MANUSCRIPT_DOCX,
-        ProjectDispositionOutcome as Row, ProjectDispositionRequest, SourceLocator, WorkbenchId,
+        ProjectDispositionOutcome as Row, ProjectDispositionRequest, WorkbenchId,
         transfer::owner::{DispositionWindow, Request},
     },
 };
+use std::fmt::Write as _;
 
 #[derive(Default)]
 pub(super) struct CaseReview {
     opened: Option<(IndexId, WorkbenchId, Box<CaseWitness>)>,
     qualified: Option<Qualification>,
     saved: Option<(IndexId, WorkbenchId, WorkbenchId)>,
+    runs: Vec<RunChoice>,
     body: String,
     detail: String,
+}
+
+struct RunChoice {
+    index: IndexId,
+    id: WorkbenchId,
+    build: String,
+    fixture: String,
 }
 
 struct Qualification {
@@ -29,6 +39,38 @@ struct Qualification {
 }
 
 impl CaseReview {
+    pub(super) fn remember_run(&mut self, index: IndexId, run: WorkbenchId, witness: &CaseWitness) {
+        if !self
+            .runs
+            .iter()
+            .any(|row| (row.index, row.id) == (index, run))
+        {
+            self.runs.push(RunChoice {
+                index,
+                id: run,
+                build: witness.build.relative_path.clone(),
+                fixture: witness.fixture.source_relative_path.clone(),
+            });
+        }
+    }
+
+    pub(super) fn run_choices(&self) -> String {
+        if self.runs.is_empty() {
+            return "No witnessed runs are available in this session. Return to the run that produced the evidence, or open a saved case decision from Records.".into();
+        }
+        let mut body = "Witnessed QA runs\nEnter /case open followed by the run number.".to_owned();
+        for (i, row) in self.runs.iter().enumerate() {
+            let _ = write!(
+                body,
+                "\n{}. Build: {} · Fixture: {}",
+                i + 1,
+                row.build,
+                row.fixture
+            );
+        }
+        body
+    }
+
     pub(super) fn qualified_view(&self) -> Option<(&str, &[String; 2])> {
         self.qualified
             .as_ref()
@@ -109,32 +151,76 @@ impl Chat {
     pub fn case_action(&mut self, cx: &mut Context, args: &str) -> Result<(), ErrorLine> {
         let (action, arg) = args.split_once(' ').unwrap_or((args, ""));
         let result = match action {
+            "open" if arg.is_empty() => {
+                self.scope.live_read_grant()?;
+                if let Some((index, id, evidence)) = self.cases.saved
+                    && let Row::CaseRunDetail {
+                        run_id, receipt, ..
+                    } = self.disposition(
+                        index,
+                        id,
+                        Action::ReadCaseDetail {
+                            record_id: evidence,
+                        },
+                    )?
+                    && receipt.project_id == self.project.id
+                    && receipt.validate(run_id, index).is_ok()
+                {
+                    self.cases.remember_run(index, run_id, &receipt);
+                }
+                let choices = self.cases.run_choices();
+                self.cases.body.clone_from(&choices);
+                self.cases.detail.clear();
+                return super::console_write(writeln!(
+                    cx.io.stderr,
+                    "{}",
+                    super::safe(&choices, true)
+                ));
+            }
             "open" => {
-                self.cases = Default::default();
-                let (index, run_id) = address(arg)?;
+                let (index, run_id) = if arg.contains(' ') {
+                    address(arg)?
+                } else {
+                    let row = arg
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|n| n.checked_sub(1))
+                        .and_then(|i| self.cases.runs.get(i))
+                        .ok_or_else(|| input("Enter /case open and choose a witnessed run."))?;
+                    (row.index, row.id)
+                };
+                self.cases.opened = None;
+                self.cases.qualified = None;
                 let result = self.disposition(index, run_id, Action::ReadCaseRun { run_id })?;
                 if let Row::CaseRunDetail {
                     run_id: observed,
                     receipt,
-                    availability: CaseAvailability::Qualified,
+                    availability,
                     ..
                 } = &result
                     && *observed == run_id
                     && receipt.project_id == self.project.id
                     && receipt.validate(run_id, index).is_ok()
                 {
-                    self.cases.opened = Some((index, run_id, receipt.clone()));
+                    self.cases.remember_run(index, run_id, receipt);
+                    if *availability == CaseAvailability::Qualified {
+                        self.cases.opened = Some((index, run_id, receipt.clone()));
+                    }
                 }
                 result
             }
             "check" => return self.qualify_case(cx, arg),
             "accept" => {
-                let (id, by) = arg
-                    .split_once(' ')
-                    .ok_or_else(|| input("Enter a stable decision ID, author and note."))?;
-                let id = id
-                    .parse()
-                    .map_err(|_| input("Enter a valid decision ID."))?;
+                let (id, by) = if let Some((id, by)) = arg.split_once(' ')
+                    && let Ok(id) = id.parse::<WorkbenchId>()
+                {
+                    (id, by)
+                } else {
+                    let id = id()?
+                        .try_into()
+                        .map_err(|_| input("Could not prepare the acceptance."))?;
+                    (id, arg)
+                };
                 let (author, text) = by
                     .split_once('|')
                     .ok_or_else(|| input("Separate the author and note with |."))?;
@@ -163,8 +249,15 @@ impl Chat {
                 )?
             }
             "reopen" => {
-                self.cases = Default::default();
-                let (index, id) = address(arg)?;
+                self.cases.opened = None;
+                self.cases.qualified = None;
+                self.cases.saved = None;
+                let (index, id) = if arg.contains(' ') {
+                    address(arg)?
+                } else {
+                    let (index, record) = self.record_choice(arg)?;
+                    (index, record.id)
+                };
                 let result = self.disposition(index, id, Action::ReopenCase)?;
                 if let Row::CaseFound {
                     id: found,
@@ -182,13 +275,22 @@ impl Chat {
                     .cases
                     .saved
                     .ok_or_else(|| input("Reopen the saved case first."))?;
-                self.disposition(
+                let detail = self.disposition(
                     index,
                     id,
                     Action::ReadCaseDetail {
                         record_id: if action == "note" { id } else { evidence },
                     },
-                )?
+                )?;
+                if let Row::CaseRunDetail {
+                    run_id, receipt, ..
+                } = &detail
+                    && receipt.project_id == self.project.id
+                    && receipt.validate(*run_id, index).is_ok()
+                {
+                    self.cases.remember_run(index, *run_id, receipt);
+                }
+                detail
             }
             _ => {
                 return Err(input(
@@ -199,20 +301,16 @@ impl Chat {
         self.cases.detail.clear();
         self.cases.body = match &result {
             Row::CaseRunDetail {
-                run_id,
                 receipt,
                 availability,
                 ..
             } => {
                 self.cases.detail = format!(
-                    "Output inspected\nRun {:.8} · output.docx\nSHA-256 {:.12}\nExit code {}",
-                    run_id.to_string(),
-                    receipt.output.content_sha256.to_string(),
-                    receipt.exit_code
+                    "Output inspected\nFile: {}\nExit code: {}",
+                    receipt.output.locator, receipt.exit_code
                 );
                 format!(
-                    "Witnessed run · {:.8}\nBuild: {}\nFixture: {}\nFormat: Manuscript DOCX\n{}",
-                    run_id.to_string(),
+                    "Witnessed run\nBuild: {}\nFixture: {}\nFormat: Manuscript DOCX\n{}",
                     receipt.build.relative_path,
                     receipt.fixture.source_relative_path,
                     availability_label(availability)
@@ -230,8 +328,8 @@ impl Chat {
                     availability_label(availability)
                 )
             }
-            Row::CaseAccepted { id, retention, .. } => {
-                format!("Case accepted\nSaved decision {id}\nRetention: {retention:?}")
+            Row::CaseAccepted { retention, .. } => {
+                format!("Case accepted\nDecision saved\nRetention: {retention:?}")
             }
             Row::NoteDetail { text, .. } => format!("Saved note\n{text}"),
             other => result_message(other),
@@ -240,7 +338,8 @@ impl Chat {
             self.cases.body.push_str("\nWitnessed fixture · ");
             self.cases.body.push_str(notice);
         }
-        show_value(cx, &result)
+        let summary = self.cases.panel().summary();
+        show_value(cx, &mut self.retained_result, &result, &summary)
     }
 
     fn qualify_case(&mut self, cx: &mut Context, arg: &str) -> Result<(), ErrorLine> {
@@ -253,36 +352,61 @@ impl Chat {
             .ok_or_else(|| input("Open the witnessed run first."))?;
         let (index, run) = (*index, *run);
         let usage = || {
-            input(
-                "Enter an evidence number, build SHA-256 and fixture SHA-256, followed by | required literal | excluded literal.",
-            )
+            input("Enter /case check with expected present text, then | and expected absent text.")
         };
         let mut parts = arg.splitn(3, '|').map(str::trim);
-        let mut ids = parts.next().unwrap_or_default().split_whitespace();
-        let number: usize = ids.next().and_then(|n| n.parse().ok()).ok_or_else(usage)?;
-        let build_sha = ids.next().and_then(|n| n.parse().ok()).ok_or_else(usage)?;
-        let fixture_sha = ids.next().and_then(|n| n.parse().ok()).ok_or_else(usage)?;
-        if ids.next().is_some() {
-            return Err(usage());
-        }
-        let present = parts.next().ok_or_else(usage)?;
-        let absent = parts.next().ok_or_else(usage)?;
+        let first = parts
+            .next()
+            .filter(|text| !text.is_empty())
+            .ok_or_else(usage)?;
+        let second = parts
+            .next()
+            .filter(|text| !text.is_empty())
+            .ok_or_else(usage)?;
         let binding = self.scope.search_binding()?;
-        let item = number
-            .checked_sub(1)
-            .and_then(|n| self.draft.evidence.get(n))
-            .filter(|i| !i.removed)
-            .ok_or_else(|| input("Select indexed fixture evidence for the witnessed run."))?;
-        let EvidenceOrigin::Source(source) = &item.origin else {
-            return Err(input("Select indexed fixture evidence."));
-        };
-        if source.index_id != index || !binding.in_scope(source) {
-            return Err(input(
-                "Select fixture evidence from the owning index in this project.",
-            ));
-        }
         let mut build = witness.build.clone();
-        build.artifact_sha256 = build_sha;
+        let mut fixture = witness.fixture.clone();
+        let (present, absent) = if let Some(third) = parts.next() {
+            // Keep existing exact syntax callable for previously scripted console sessions.
+            let mut ids = first.split_whitespace();
+            let number = ids
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| n.checked_sub(1))
+                .ok_or_else(usage)?;
+            let Some(EvidenceOrigin::Source(source)) = self
+                .draft
+                .evidence
+                .get(number)
+                .filter(|item| !item.removed)
+                .map(|item| &item.origin)
+            else {
+                return Err(input(
+                    "Select indexed fixture evidence for the witnessed run.",
+                ));
+            };
+            if !binding.in_scope(source) || source.index_id != index {
+                return Err(input(
+                    "Select fixture evidence from the owning index in this project.",
+                ));
+            }
+            fixture.source_root_id = source.source_root_id;
+            fixture
+                .source_relative_path
+                .clone_from(&source.source_relative_path);
+            fixture.lines = None;
+            if let Some(hash) = ids.next() {
+                build.artifact_sha256 = hash.parse().map_err(|_| usage())?;
+                fixture.content_sha256 =
+                    Some(ids.next().ok_or_else(usage)?.parse().map_err(|_| usage())?);
+            }
+            if ids.next().is_some() {
+                return Err(usage());
+            }
+            (second, third)
+        } else {
+            (first, second)
+        };
         let declaration = CaseRunDeclaration {
             selection: self
                 .scope
@@ -294,14 +418,7 @@ impl Chat {
             project_id: self.project.id,
             index_id: index,
             build,
-            fixture: SourceLocator {
-                index_id: index,
-                source_root_id: source.source_root_id,
-                source_relative_path: source.source_relative_path.clone(),
-                publication: witness.fixture.publication,
-                content_sha256: Some(fixture_sha),
-                lines: None,
-            },
+            fixture,
             format: MANUSCRIPT_DOCX.into(),
             assertions: [
                 CaseLiteral {
@@ -340,25 +457,18 @@ impl Chat {
                 ));
             }
             self.cases.body = format!(
-                "Build: {} @ {:.12}\nFixture: {} @ {:.12}",
-                case.build.relative_path,
-                build_sha.to_string(),
-                case.fixture.source_relative_path,
-                fixture_sha.to_string()
+                "Build: {}\nFixture: {}\nFormat: Manuscript DOCX",
+                case.build.relative_path, case.fixture.source_relative_path
             );
             self.cases.detail = format!(
-                "Output inspected\nRun {:.8} · output.docx\nSHA-256 {:.12}\nExit code {}\nScope: this build, fixture and format",
-                run.to_string(),
-                witness.output.content_sha256.to_string(),
-                witness.exit_code
+                "Output inspected\nFile: {}\nExit code: {}\nScope: this build, fixture and format",
+                witness.output.locator, witness.exit_code
             );
             self.cases.qualified = Some(Qualification {
                 case,
                 binding,
                 literals: [present.into(), absent.into()],
             });
-            let raw = serde_json::to_string_pretty(witness).map_err(|_| super::output_error())?;
-            super::console_write(writeln!(cx.io.stderr, "{raw}"))?;
         } else {
             self.cases.body = result_message(&result);
         }
@@ -366,7 +476,12 @@ impl Chat {
             self.cases.body.push_str("\nWitnessed fixture · ");
             self.cases.body.push_str(notice);
         }
-        show_value(cx, &result)
+        let summary = self.cases.panel().summary();
+        show_value(cx, &mut self.retained_result, &result, &summary)?;
+        if matches!(result, Row::CaseQualified { .. }) {
+            self.retained_result = Some(serde_json::json!({"result": result, "receipt": witness}));
+        }
+        Ok(())
     }
 }
 fn fixture_notice(row: &Row) -> Option<&'static str> {
@@ -393,6 +508,6 @@ fn result_message(row: &Row) -> String {
         Row::Missing => "Saved case missing".into(),
         Row::Expired => "Saved case expired".into(),
         Row::RecordingOff => "Recording off · No decision saved".into(),
-        _ => "Inspect the full native result with F3.".into(),
+        _ => "Export the result to inspect the complete case receipt.".into(),
     }
 }
