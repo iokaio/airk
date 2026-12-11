@@ -147,6 +147,44 @@ async fn configure(f: &Fixture, name: &str, draft: Value) -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn usage_counters_rebind_reissues_the_same_read() -> Result<()> {
+    let method = ControlMethod::NativeRead {
+        project: serde_json::from_value(json!("11".repeat(32)))?,
+        usage_client: airk_core::usage::ClientFamily::Unknown,
+        request: airk_core::native_reads::NativeRead::UsageReport {
+            days: 1,
+            cursor: None,
+            max_bytes: 20 << 10,
+            format: airk_core::native_reads::ReportFormat::Json,
+            price: None,
+        },
+    };
+    let exact = serde_json::to_value(&method)?;
+    let mut calls = 0;
+    let response = crate::common::registry::settle(
+        method,
+        tokio::time::Instant::now() + Duration::from_secs(1),
+        |request| {
+            assert_eq!(serde_json::to_value(&request).unwrap(), exact);
+            calls += 1;
+            std::future::ready(Ok(if calls == 1 {
+                ControlResponse::Failure {
+                    code: "native_administrative_connection_rebind".into(),
+                }
+            } else {
+                ControlResponse::NativeRead {
+                    result: json!({"items": [], "cursor": null}),
+                }
+            }))
+        },
+    )
+    .await?;
+    assert!(matches!(response, ControlResponse::NativeRead { .. }));
+    assert_eq!(calls, 2);
+    Ok(())
+}
+
 async fn counters(f: &Fixture) -> Result<OperationSummary> {
     let mut cursor = None;
     let mut assembled = Value::Null;

@@ -12712,3 +12712,34 @@ human owner, four Cargo jobs and incremental compilation off.
 ### 11 December 2026: Windows PDF worker coverage moves to the local suite
 
 The owner decided to drop the Windows PDF worker step that `7f4b3f425` added to CI. On Windows, that test needs the private I4 installed pair: the test-i4-fixture feature and a companion airk client built only for it. That duplicates the full local Windows suite, which must pass before every CI run; the suite passed the exact step 13 of 13 at `7f4b3f425`. CI still runs pdf_worker on Linux (the all-features workspace tests) and on macOS (platform regressions). `pdf_worker.rs` keeps its Windows installed-pair path for local runs.
+
+### Hosted CI fixture repairs on 11 December 2026
+
+Run 48817691968 at 6e4fc9567 exposed three fixture contract gaps.
+
+- The Windows airkctl step received its protected TEMP and Cargo target and
+  still reported 47 failures. Ordinary IPC fixtures resolved the test
+  executable's directory on the agent drive. The pinned ancestor check
+  reached outside the protected target ACL. The Windows bootstrap now puts
+  protected scratch in the runner profile, and the fixture resolves that
+  root explicitly. The local airkctl selector passed 493 tests with 20
+  filtered, and IPC passed 41 with one filtered. A named Git fixture refused
+  a missing configured root and passed with the bootstrap's root.
+- The current container smoke used a retired catalog grant RPC. The hosted
+  traceback identified the call, and the native CLI rejected the retired
+  variant in a direct decoder check. The schema 4 smoke uses its named-index
+  selection and still compares the project, index and membership before and
+  after restart. RPC failures now show a bounded stderr tail. The Python
+  suite passed 1,363 with 19 skipped.
+- On macOS, FSEvents reported a wake in the fallback case and missed a
+  Unix socket publication in the hosted run. The fixture polls changed
+  entries on Darwin. The umask case seeds a non-default scorer setting so
+  the persisted file has a setting to inspect. The retention case exited
+  after a native administrative worker-grant refusal. The fixture reopens
+  the identical usage report within its existing observation deadline.
+
+Neo reproduced the fallback and umask failures at the base. The base
+socket case passed. The base retention case passed after moving scratch
+out of the home directory's ACL ancestry. With the patch, all four
+named cases and the exact usage-report replay test passed on Neo.
+SSH and console both reported UID 501.

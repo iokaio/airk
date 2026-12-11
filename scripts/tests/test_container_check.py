@@ -109,7 +109,9 @@ class NativeCatalog:
         if name == "catalog_detail":
             entity = fields["entity"]
             kind, identity = entity["kind"], entity["id"]
-            scope = next(s for s in self.scopes.values() if identity in (s["index"], s["project"], s["grant"]["id"]))
+            scope = next(s for s in self.scopes.values() if identity in (
+                s["index"], s["project"], (s["grant"] or {}).get("id")
+            ))
             value = {"index": {"id": scope["index"], "backing": scope["registration"]},
                      "project": {"id": scope["project"]}, "grant": scope["grant"]}[kind]
             return {"status": name, "detail": {"namespace": self.namespace, "revision": self.revision, "item": {"kind": kind, "value": deepcopy(value)}}}
@@ -194,6 +196,19 @@ class ContainerCheckTests(unittest.TestCase):
             with self.subTest(stage=stage), self.assertRaises((AssertionError, KeyError)):
                 smoke.reviewed_fixture(native, "project-a")
             self.assertEqual(sum(isinstance(call, dict) and stage in call for call in native.calls), 1)
+
+    def test_current_open_fixture_sets_up_membership_without_a_retired_grant(self):
+        native = NativeCatalog()
+        scope = smoke.reviewed_fixture(native, "project-a", open_read=True)
+
+        self.assertIs(scope["open_read"], True)
+        self.assertEqual(scope["selection"]["index_ids"], [scope["membership"]["index_id"]])
+        self.assertEqual(scope["selection"]["project_ids"], [scope["membership"]["project_id"]])
+        snapshot = smoke.catalog_snapshot(native, scope)
+        self.assertEqual(set(snapshot), {"index", "project", "memberships"})
+        self.assertEqual(snapshot["memberships"][0]["value"], scope["membership"])
+        self.assertFalse(any(isinstance(call, dict) and "catalog_grant_draft" in call
+                             for call in native.calls))
 
     def test_reviewed_fixture_rejects_crossed_setup_and_missing_fence_before_next_mutation(self):
         for mutation in ("setup_root", "setup_key", "fence", "receipt_key"):

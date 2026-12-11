@@ -319,21 +319,37 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
     until: Instant,
     mut request: impl FnMut(Method) -> Fut,
 ) -> Result<Response> {
+    let usage_report = matches!(
+        &method,
+        Method::NativeRead {
+            request: airk_core::native_reads::NativeRead::UsageReport { .. },
+            ..
+        }
+    );
+    // The read can lose its worker binding around an idle exit. Open a fresh
+    // connection for the same page under the original observation deadline.
+    let rebind = |response: &Response| {
+        usage_report
+            && matches!(response, Response::Failure { code } if code == "native_administrative_connection_rebind")
+    };
     let mut response = send(until, &mut request, method.clone()).await?;
-    if !unknown(&response) {
+    if !unknown(&response) && !rebind(&response) {
         return Ok(response);
     }
     let rule = settlement(&method);
     if observation(&method) || matches!(rule, Settlement::Keyed | Settlement::Idempotent) {
         while next_observation(until).await {
             response = send(until, &mut request, method.clone()).await?;
-            if !unknown(&response) {
+            if !unknown(&response) && !rebind(&response) {
                 return Ok(response);
             }
         }
     } else if rule == Settlement::Status
         && let Some(response) = Box::pin(settle_status(method, until, request)).await?
     {
+        return Ok(response);
+    }
+    if rebind(&response) {
         return Ok(response);
     }
     Err(OutcomeUnknown.into())
