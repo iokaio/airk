@@ -247,15 +247,21 @@ async function build() {
         'src/indexingCatalog.ts',
         'src/management/serviceRequestPage.ts',
         'src/publications.ts',
+        'src/savedSourceObservation.ts',
         'src/scoringPresentation.ts',
         'src/serviceLifecycle.ts',
         'src/uiPilotContract.ts',
         /^node_modules\/preact\//,
     ]);
+    const managementStyle = await esbuild.build({ ...common, entryPoints: ['../admin/src/management.css'], write: false });
+    checkInputs('Management stylesheet', managementStyle.metafile, ['../admin/src/management.css']);
     const managementHost = await esbuild.build({ ...common, entryPoints: ['src/management/webview.ts'], outfile: 'out/management/webview.js',
         platform: 'node', format: 'cjs', target: 'node20',
         external: ['../appearanceView', './contracts'],
-        define: { MANAGEMENT_PAGE_SCRIPT: JSON.stringify(checkedEditorAsset(management.outputFiles[0].text, true)) },
+        define: {
+            MANAGEMENT_PAGE_SCRIPT: JSON.stringify(checkedEditorAsset(management.outputFiles[0].text, true)),
+            MANAGEMENT_PAGE_STYLE: JSON.stringify(checkedEditorAsset(managementStyle.outputFiles[0].text, false)),
+        },
         banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
     checkInputs('Editor Management host HTML', managementHost.metafile, ['src/management/webview.ts']);
     const helpCss = await esbuild.build({ ...common, entryPoints: ['../admin/src/help.css'], write: false });

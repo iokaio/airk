@@ -82,10 +82,59 @@ function settingFacts(view: SettingView, value: unknown): SettingFact[] {
   }
 }
 
+const ruleCriteria = [
+  ['path', 'Path'], ['prefix', 'Folder'], ['path_prefix', 'Folder'], ['basename', 'File name'],
+  ['suffix', 'File ending'], ['configuration', 'Build configuration'], ['language', 'Language'],
+] as const;
+
+function ruleMatches(fields: Record<string, unknown> | undefined): string[] {
+  return ruleCriteria.flatMap(([key, label]) => {
+    const value = fields?.[key];
+    return typeof value === 'string' && value.length ? [label + ': ' + value] : [];
+  });
+}
+
+type RuleRow = { key: string; matches: string[]; action: string };
+function configuredRules(view: SettingView, document: unknown): RuleRow[] | undefined {
+  const doc = record(document), policy = record(doc?.policy);
+  if (view === 'extraction_policy' && Array.isArray(policy?.rules)) {
+    const adapters = Array.isArray(doc?.adapters) ? doc.adapters.map(adapter => record(record(adapter)?.profile)) : [];
+    return policy.rules.map((entry, index) => {
+      const rule = record(entry);
+      const selector = record(rule?.selector);
+      const matches = ruleMatches(selector);
+      if (selector?.kind === 'scoped' && matches.length === 0) matches.push('All folders in this index');
+      if (typeof rule?.case_sensitive === 'boolean') matches.push(rule.case_sensitive ? 'Case-sensitive match' : 'Case-insensitive match');
+      const profile = adapters.find(profile => typeof rule?.adapter_id === 'string' && profile?.adapter_id === rule.adapter_id);
+      const language = profile?.language;
+      const treatment = typeof language === 'string' ? language === 'cpp' ? 'C++' : language === 'c' ? 'C' : language : undefined;
+      return { key: String(index), matches, action: treatment ? 'Extract as ' + treatment : 'Use custom extraction' };
+    });
+  }
+  if (view === 'vector_selection' && Array.isArray(policy?.exclusions)) {
+    const groups = [
+      ['Exclude from semantic indexing', policy.exclusions],
+      ['Include in semantic indexing', Array.isArray(policy.inclusions) ? policy.inclusions : []],
+    ] as const;
+    return groups.flatMap(([action, rules]) => rules.map((value, index) => {
+      const rule = record(value);
+      const matches = ruleMatches(rule);
+      // Adapter-only rules remain identifiable without showing registry keys.
+      if (typeof rule?.adapter === 'string') {
+        const adapter = rule.adapter;
+        matches.push(adapter === 'cpp' ? 'C++ files' : adapter === 'c' ? 'C files' : 'Files using the ' + adapter.replaceAll('-', ' ') + ' reader');
+      }
+      return { key: action + index, matches, action };
+    }));
+  }
+  return undefined;
+}
+
 function ProjectSettingObservation({ project, name, view }: { project: string; name: string; view: SettingView }) {
   const [state, run, input] = useCatalogCall();
   const result = record(resultOf(state));
   const facts = result?.status === 'usage_document' ? settingFacts(view, result.document) : [];
+  const rules = result?.status === 'usage_document' ? configuredRules(view, result.document) : undefined;
   return <>
     <button type="button" disabled={state.phase === 'pending'} onClick={() => void run(OPS.usageDocument, projectSettingsBody(project, view))}>
       {state.phase === 'done' && state.result.kind !== 'ok' ? 'Check again' : 'Check settings'}
@@ -94,7 +143,16 @@ function ProjectSettingObservation({ project, name, view }: { project: string; n
     {state.phase === 'done' && <>
       {facts.length ? <section aria-label={views[view] + ' for ' + name}>
         <h4>{views[view]} for {name}</h4>
-        <dl class="summary">{facts.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>
+        <dl class="summary">{facts.filter(([, value]) => rules?.length !== 0 || value !== '0')
+          .map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>
+        {rules?.length ? ui.CompactTable({
+          label: 'Configured matching rules', rows: rules, key: row => row.key,
+          columns: [
+            { label: 'Applies to', cell: row => row.matches.length ? <ul>{row.matches.map(match => <li key={match}>{match}</li>)}</ul>
+              : 'Match criteria unavailable' },
+            { label: 'Action', cell: row => row.action },
+          ],
+        }) : rules?.length === 0 ? <p>No matching rules are configured.</p> : null}
       </section> : <p role="alert">AIRK could not read the selected settings for {name}.</p>}
       {ui.TechnicalDetails({ filename: 'airk-index-settings.json', value: { input, result: state.result } })}
     </>}

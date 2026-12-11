@@ -197,7 +197,8 @@ test('legacy index labels use their source folder in the list, filter and detail
       search.dispatchEvent(new Event('input', { bubbles: true })); }`);
     await openStatus(browser, READY, 'Field notes');
     assert.equal((await browser.evaluate(shown(READY))).item, 'Field notes');
-    assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify(nativeName) + ')'), false);
+    const visible = await browser.evaluate('document.querySelector("main").innerText');
+    assert.equal(visible.includes(nativeName), false, visible);
   });
 });
 

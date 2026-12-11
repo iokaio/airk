@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+table[aria-label="Index library"] :is(th, td):first-child { min-inline-size: 8ch; }
+table[aria-label="Index library"] :is(th, td):nth-child(3) { min-inline-size: 11ch; overflow-wrap: normal; }
+.airk-source-path { max-inline-size: 28ch; overflow-wrap: anywhere; }
+.airk-source-path > summary { cursor: pointer; }
+.airk-source-path > p { margin-block: var(--airk-gap); }

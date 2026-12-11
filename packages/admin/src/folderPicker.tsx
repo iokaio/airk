@@ -12,6 +12,7 @@ import { PageVisible } from './pageVisibility';
 import { currentSession } from './session';
 import { call, type CallResult } from './api';
 import { body, OPS } from './operations';
+import { presentError } from '../../ui/src/errorCatalog';
 
 export type FolderEntry = {
   name: string;
@@ -53,7 +54,10 @@ export function listingOf(result: CallResult): { listing: FolderListing } | { er
   }
   if (result.kind === 'failed') {
     const code = result.envelope.error.code;
-    return { error: FAILURES[code] ?? `The service refused the listing: ${code}.` };
+    if (FAILURES[code]) return { error: FAILURES[code] };
+    const diagnosis = presentError({ code, class: result.envelope.error.class, retryable: result.envelope.error.retryable },
+      { action: 'browsing for a folder', dispatch: 'read' });
+    return { error: [diagnosis.message, diagnosis.nextStep].filter(Boolean).join(' ') };
   }
   if (result.kind === 'no_session') return { error: 'Reload this view to browse folders.' };
   return { error: 'The service did not answer the listing.' };
@@ -61,6 +65,25 @@ export function listingOf(result: CallResult): { listing: FolderListing } | { er
 
 export async function browse(path: string | null, showHidden: boolean, after: string | null) {
   return listingOf(await call(OPS.filesBrowse, body.folderBrowse(path, showHidden, after)));
+}
+
+/** Show enough of a named folder to distinguish it from the other visible choices. */
+export function folderLabels(folders: readonly string[]): Map<string, string> {
+  const paths = [...new Set(folders)].map(path => ({ path, parts: path.split(/[\\/]+/).filter(Boolean) }));
+  return new Map(paths.map(({ path, parts }) => {
+    const name = parts.at(-1) ?? path;
+    let depth = 1;
+    while (depth < parts.length && paths.some(other => other.path !== path &&
+      other.parts.slice(-depth).join('/') === parts.slice(-depth).join('/'))) {
+      depth++;
+    }
+    return [path, depth === 1 ? name : name + ' — ' + parts.slice(-depth, -1).join('/')];
+  }));
+}
+
+export function readableFolderPath(path: string): string {
+  if (path.toUpperCase().startsWith('\\\\?\\UNC\\')) return '\\\\' + path.slice(8);
+  return path.startsWith('\\\\?\\') ? path.slice(4) : path;
 }
 
 /** `parent` + `name` with the parent's own separator. */

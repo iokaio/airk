@@ -3,6 +3,7 @@ import { appearanceAttribute, appearanceHeader, appearanceStyles, type Appearanc
 import { MANAGEMENT_SCREENS } from './contracts';
 
 declare const MANAGEMENT_PAGE_SCRIPT: string;
+declare const MANAGEMENT_PAGE_STYLE: string;
 
 const screens = JSON.stringify(MANAGEMENT_SCREENS).replace(/</g, '\\u003c');
 export function managementHtml(nonce: string, mode: AppearanceMode = 'dark'): string {
@@ -15,6 +16,7 @@ export function managementHtml(nonce: string, mode: AppearanceMode = 'dark'): st
 <title>AIRK Management</title>
 ${appearanceStyles(nonce, true)}
 <style nonce="${nonce}">
+${MANAGEMENT_PAGE_STYLE}
 .airk-management { font-size: var(--airk-body-size, 13px); }
 .airk-management .wk-main { min-width: 0; }
 .airk-management .wk-header { grid-template-columns: minmax(0, 1fr); }
@@ -24,13 +26,14 @@ ${appearanceStyles(nonce, true)}
 .airk-management .mgmt-nav-icon { display: none; flex: none; }
 @media (max-width: 850px) {
   .wk-shell.airk-management { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
-  .airk-management .wk-rail { position: sticky; top: 0; max-height: 100vh; height: auto; }
+  .airk-management .wk-rail { position: sticky; height: auto; }
   .airk-management .wk-rail nav section { display: block; }
   .airk-management .wk-rail nav button { justify-content: center; padding-inline: 0; }
   .airk-management :is(.wk-rail .wk-eyebrow, .mgmt-nav-label) { display: none; }
   .airk-management .mgmt-nav-icon { display: block; }
   .airk-management .wk-rail nav [aria-current="page"] { border-inline-start: 2px solid var(--wk-nav-marker); }
 }
+.airk-management .wk-rail { top: var(--wk-title-bar-height); max-height: calc(100dvh - var(--wk-title-bar-height)); }
 .airk-management .panel, .airk-management .airk-outcome, .airk-management .airk-empty-state {
   margin-block: var(--airk-gap, 6px); padding: var(--airk-gap, 6px);
   border: 1px solid var(--wk-edge); background: var(--wk-white);

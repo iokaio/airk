@@ -31,7 +31,7 @@ import {
   type ScopeAtom,
   type SourceMutationSelection,
 } from './operations';
-import { browse, FolderPicker, joinPath } from './folderPicker';
+import { browse, folderLabels, FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { ProgressPanel } from './progress';
 import { CatalogProjectSettings, ReindexAction } from './CatalogProjectSettings';
@@ -310,21 +310,25 @@ function IndexStatusFacts(props: { id: string; name: string; project: string; st
 // ---------------------------------------------------------------------------
 // Catalog pages with continuation.
 
-type IndexRow = { id: string; label: string; folder: string; retired: boolean; status: ReturnType<typeof indexStatusView> | null };
+type IndexRow = { id: string; label: string; folder?: string; retired: boolean; status: ReturnType<typeof indexStatusView> | null };
 function IndexTable({ items, statuses, open }: {
   items: readonly Item[]; statuses: IndexStatuses; open?(id: string): void;
 }): JSX.Element {
   const rows: IndexRow[] = items.map(item => {
     const { id, name, facts, retired } = describe(item);
     const entry = statuses.entries.get(id);
-    return { id, label: name, folder: facts[0] ?? '—', retired,
+    return { id, label: name, folder: facts[0] && readableFolderPath(facts[0]), retired,
       status: entry?.phase === 'done' ? indexStatusView(entry.result) : null };
   });
+  const folders = folderLabels(rows.flatMap(row => row.folder ? [row.folder] : []));
   return ui.CompactTable({
     label: 'Index library', rows, key: row => row.id,
     columns: [
       { label: 'Index', cell: row => <button type="button" class="link" onClick={() => open?.(row.id)}>{row.label}</button> },
-      { label: 'Source folder', cell: row => row.folder },
+      { label: 'Source folder', cell: row => row.folder ? <details class="airk-source-path">
+        <summary aria-label={'Show source folder for ' + row.label}>{folders.get(row.folder)}</summary>
+        <p>{row.folder}</p>
+      </details> : 'Folder unavailable' },
       { label: 'Status', cell: row => <span data-index-id={row.id} data-index-status={row.status?.readiness ?? 'pending'}>
         {row.retired ? 'Retired' : row.status?.reindexRequired ? 'Rebuild required' : row.status ? READINESS_LABEL[row.status.readiness] : 'Checking…'}
       </span> },
@@ -1020,7 +1024,13 @@ function SetupIndex(props: {
         <button type="button" class="secondary" onClick={() => void runModels('models.catalog', { model_catalog: {} })}>Read model catalog</button>
         <Outcome state={models} description={{
           title: 'Local models', pending: 'Checking local models…',
-          success: () => ({ title: 'Local model information is available', status: 'Open Local scoring status to review models used for scoring.' }),
+          success: value => {
+            const document = rec(rec(value)?.document);
+            const manifest = rec(rec(document?.bundled_model)?.manifest);
+            return { title: 'Local model information is available',
+              status: 'Open Local scoring status to review how AIRK uses scoring.',
+              facts: typeof manifest?.name === 'string' ? [{ label: 'Bundled model', value: manifest.name }] : undefined };
+          },
         }} />
       </details>
       {picking !== null ? (
