@@ -76,7 +76,6 @@ out/uninstallHook.js
 out/workbench/contracts.js
 out/workbench/evidencePanel.js
 out/workbench/evidenceReads.js
-out/workbench/evidenceWebview.js
 out/workbench/export.js
 out/workbench/index.js
 out/workbench/model.js

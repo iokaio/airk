@@ -176,7 +176,7 @@ async function build() {
     checkInputs('Editor browser', editor.metafile, EDITOR_INPUTS.browser);
     const asset = extension => checkedEditorAsset(editor.outputFiles.find(file => file.path.endsWith(extension)).text, extension === '.js');
     const editorHost = await esbuild.build({ ...common, entryPoints: ['src/workbench/webview.ts'], outfile: 'out/workbench/webview.js',
-        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', './evidenceWebview', '../appearanceView'],
+        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', '../appearanceView'],
         define: { EDITOR_SCRIPT: JSON.stringify(asset('.js')), EDITOR_STYLE: JSON.stringify(asset('.css')) },
         banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
     checkInputs('Editor host HTML', editorHost.metafile, EDITOR_INPUTS.host);
