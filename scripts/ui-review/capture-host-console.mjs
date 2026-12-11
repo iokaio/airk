@@ -91,8 +91,8 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         const widget = selector => 'Array.from(document.querySelectorAll(' + JSON.stringify(selector)
             + ')).filter(element => element.getBoundingClientRect().height > 0).map(element => element.innerText).join("\\n")';
         const waitText = (selector, text) => until(() => evaluate(widget(selector) + '.includes(' + JSON.stringify(text) + ')'), text);
-        async function key(code, vk, keyName = code) {
-            for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: keyName, windowsVirtualKeyCode: vk });
+        async function key(code, vk) {
+            for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: code, windowsVirtualKeyCode: vk });
         }
         async function choose(label) {
             await ui.quickPick(label, '');
@@ -241,8 +241,16 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await start('Recipes');
             await choose('Export saved searches and guides');
             await waitText(visible, 'Saved searches');
-            await key('Space', 32, ' ');
-            await until(() => evaluate('!!document.querySelector(".quick-input-widget [role=checkbox][aria-checked=true], .quick-input-widget input[type=checkbox]:checked")'), 'a selected bundle class');
+            const checkbox = `(() => {
+                const row = [...document.querySelectorAll('.quick-input-widget .monaco-list-row')]
+                    .find(item => item.innerText.trim() === 'Saved searches');
+                const toggle = row?.querySelector('[role=checkbox], input[type=checkbox], .monaco-custom-toggle');
+                const rect = toggle?.getBoundingClientRect();
+                return rect?.width ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
+            })()`;
+            const toggle = await until(() => evaluate(checkbox), 'the Saved searches checkbox');
+            await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...toggle, button: 'left', clickCount: 1 });
+            await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...toggle, button: 'left', clickCount: 1 });
             await key('Enter', 13);
             await shot('n27-save-recipe-bundle', visible, 'Save');
             await key('Escape', 27);
