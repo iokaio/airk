@@ -290,6 +290,9 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         const destination = scene.startsWith('project-run-activity') ? 'Run activity' : 'Evidence desk';
         assert.equal(await browser.evaluate(rail(destination) + '?.getAttribute("aria-current")'), 'page');
         assert.equal(await browser.evaluate('document.querySelector(".wk-header h1")?.innerText'), destination);
+        if (destination === 'Run activity') {
+          assert.match(await browser.evaluate('document.querySelector(".wk-header")?.innerText'), /See what happened during this run\./);
+        }
         const repeatedHeading = '[...' + area + '.querySelectorAll("h2")].some(heading => heading.textContent.trim() === ' + JSON.stringify(destination) + ')';
         assert.equal(await browser.evaluate(repeatedHeading), false);
         assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
@@ -380,7 +383,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         await browser.observed(sessionChoice + '?.getAttribute("aria-pressed") === "true"');
         await capture('project-run-activity-selected', sessionChoice);
         assert.equal(await browser.evaluate(area + '.querySelector("fieldset button").textContent.trim()'), 'Load activity');
-        await seen('See what happened during this run.');
+        assert.equal(await browser.evaluate(area + '.innerText.includes("See what happened during this run.")'), false);
         await run();
         await seen('2 recorded events in this view.');
         const timeline = area + '.querySelector(\'table[aria-label="Activity events"]\')';

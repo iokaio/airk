@@ -262,7 +262,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                     const value = MAP_FOCI.find(item => item === event.currentTarget.value);
                     if (value) setFocus(value);
                 }}>{MAP_FOCI.map(value => <option value={value} key={value}>{focusLabels[value]}</option>)}</select></label> : null}
-                {screen === 'trail' && <p>See what happened during this run.</p>}
+                {screen === 'trail' && (showHeading || initialScreen !== 'trail') && <p>See what happened during this run.</p>}
                 <button disabled={(!selected && !allMembers) || project.revision === null || (review && !source.trim()) || (screen === 'trail' && !sessionId)}>
                     {review ? 'Review changes' : screen === 'trail' ? 'Load activity' : 'Find evidence'}
                 </button>
