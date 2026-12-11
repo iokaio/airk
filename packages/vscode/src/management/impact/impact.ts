@@ -58,36 +58,17 @@ async function factRequest(action: 'map' | 'covering' | 'related') {
     const subject = await input(kind === 'Described change' ? 'Describe the change' : 'Target path, path:line or symbol');
     if (subject === undefined) return;
     const purpose = await vscode.window.showQuickPick([
-        { label: 'Estimate the effect of a change', value: 'change' },
-        { label: 'Trace how code is connected', value: 'trace' },
+        { label: 'Investigate a change', value: 'change' },
+        { label: 'Trace related code', value: 'trace' },
     ] as const, { title: 'What do you want to find out?' });
     if (!purpose) return;
-    const detail = await vscode.window.showQuickPick(['Standard location detail', 'Full location detail', 'Set a read time limit…'], {
+    const detail = await vscode.window.showQuickPick(['Standard location detail', 'Full location detail'], {
         title: 'Choose the related-code detail',
     });
-    if (!detail) return;
-    let deadline: number | undefined;
-    let full = detail === 'Full location detail';
-    if (detail === 'Set a read time limit…') {
-        const time = await vscode.window.showInputBox({
-            title: 'Maximum read time in seconds',
-            validateInput: value => /^(?:[0-9]+(?:\.[0-9]{1,3})?|\.[0-9]{1,3})$/.test(value)
-                && Number(value) >= 0.001 && Number(value) <= 30
-                ? undefined : 'Enter a time from 0.001 to 30 seconds.',
-        });
-        if (time === undefined) return;
-        deadline = Math.round(Number(time) * 1000);
-        const locations = await vscode.window.showQuickPick(['Standard location detail', 'Full location detail'], {
-            title: 'Choose the related-code detail',
-        });
-        if (!locations) return;
-        full = locations === 'Full location detail';
-    }
-    const request = agentFactRequest({
-        read: 'related', purpose: purpose.value, detail: full,
+    return detail ? agentFactRequest({
+        read: 'related', purpose: purpose.value, detail: detail === 'Full location detail',
         ...(kind === 'Described change' ? { change: subject } : { symbol: subject }),
-    });
-    return deadline === undefined ? request : { ...request, arguments: { ...request.arguments, deadline_ms: deadline } };
+    }) : undefined;
 }
 
 async function editorChanges(root: string) {

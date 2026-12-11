@@ -33,7 +33,30 @@ exports.activate = context => {
     let expired = false, entries = agents(root);
     const session = {
         hello: { serviceInstance: 'fictional' },
+        async control({ catalog_page: { request } }) {
+            assert.equal(request.kind, 'memberships');
+            assert.equal(request.index_id, index);
+            assert.equal(request.project_id, project);
+            return { status: 'catalog_page', page: { namespace: selection.window_scope_selection.namespace,
+                revision: selection.window_scope_selection.expected_catalog_revision, continuation: null, items: [
+                    { kind: 'membership', value: { index_id: index, project_id: project,
+                        scope: [{ kind: 'subtree', path: '', source_root_id: 'src_' + '77'.repeat(16) }] } },
+                ] } };
+        },
         async invoke(argv) {
+            if (argv[2] === 'read_work') {
+                const entries = [
+                    ['saved_query', 'Settlement exceptions'],
+                    ['reusable_read_plan', 'Trace payout changes'],
+                ];
+                const result = { project_id: project, index_id: index, next_cursor: null,
+                    records: entries.map(([type, title], i) => ({
+                        ref: { id: String(i + 1).repeat(32), class: type },
+                        record: { title, full_text: { saved_at_ms: 1796860800000 } },
+                    })) };
+                const body = { schema: 'airk.workbench.read-work-list/1', result };
+                return { class: 'success', stdout: JSON.stringify({ isError: false, structuredContent: body }) };
+            }
             const body = argv[2] === 'airk_session_map' ? {
                 schema: 'airk.agent.map/1', focus: 'components', files: 2,
                 text: 'The payout service places settlement events on the queue.',
@@ -81,6 +104,7 @@ exports.activate = context => {
     register('Connect', () => service.connectAgent());
     register('CopilotConnection', () => service.manageVscodeMcp());
     register('Recipes', () => manageWorkbenchRecipes(native, host, () => true));
+    register('ClearNotifications', () => vscode.commands.executeCommand('notifications.clearAll'));
     const ready = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 5);
     ready.text = 'Host review fixture ready';
     ready.show();

@@ -125,7 +125,7 @@ test('Impact cancels the next picker without reading or attaching results', asyn
 test('Impact Related uses only the exact active Project and index subset', async () => {
     const f = fixture('Read related code');
     f.state.selection = selection([first, second]);
-    f.choices.splice(1, 1, 'Indexed path or symbol', 'Trace how code is connected', 'Full location detail');
+    f.choices.splice(1, 1, 'Indexed path or symbol', 'Trace related code', 'Full location detail');
     await f.command();
     assert.equal(f.errors.length, 0);
     assert.deepEqual(f.reads, [{ name: 'airk_related_code', arguments: { target: 'wb_probe', purpose: 'trace', detail: true,

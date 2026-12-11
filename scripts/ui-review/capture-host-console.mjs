@@ -108,6 +108,13 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await waitText(visible, 'Review Fixture: ' + label);
             await key('Enter', 13);
         }
+        async function start(label) {
+            if (await evaluate(widget(notices))) {
+                await command('Clear Notifications');
+                await until(() => evaluate('!(' + widget(notices) + ')'), 'previous notifications to clear');
+            }
+            await command(label);
+        }
         async function shot(number, selector, marker) {
             await checkSignIn();
             await waitText(selector, marker);
@@ -140,33 +147,58 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         await shot('n05-related-target', visible, 'Target path, path:line or symbol');
         await call('Input.insertText', { text: 'payout' });
         await key('Enter', 13);
-        await shot('n06-related-purpose', visible, 'Trace how code is connected');
-        await choose('Trace how code is connected');
-        await shot('n07-related-detail', visible, 'Set a read time limit');
-        await choose('Set a read time limit');
-        await shot('n08-related-time', visible, 'Maximum read time in seconds');
+        await shot('n06-related-purpose', visible, 'Trace related code');
+        await choose('Trace related code');
+        await shot('n07-related-detail', visible, 'Full location detail');
         await key('Escape', 27);
 
-        await command('Expired Scope');
+        await start('Expired Scope');
         await choose('Read session map');
         await shot('n09-scope-error', notices, 'Review the scope');
-        await command('Reconnect');
+        await start('Reconnect');
         await shot('n10-reconnect-confirm', modal, 'Update agent connections?');
         await key('Escape', 27);
-        await command('Reconnect');
+        await start('Reconnect');
         await waitText(modal, 'Update connections');
         await ui.confirm('Update connections', ['Update agent connections?', 'Eligible for removal if unchanged: 2']);
         await shot('n11-reconnect-outcome', notices, 'Agent connections were repaired');
-        await command('Connect');
+        await start('Connect');
         await shot('n12-connect-client', visible, 'GitHub Copilot Chat');
         await key('Escape', 27);
-        await command('Copilot Connection');
+        await start('Copilot Connection');
         await shot('n13-copilot-choice', visible, 'Disable the AIRK connection for Copilot');
         await key('Escape', 27);
-        await command('Recipes');
+        await start('Recipes');
         await shot('n14-recipe-choices', visible, 'List saved searches and guides');
         await choose('Import saved searches and guides');
         await shot('n15-recipe-import-handoff', notices, 'Open browser Workbench');
+
+        await start('Impact');
+        await choose('Read related code');
+        await choose('Described change');
+        await shot('n16-related-change-description', visible, 'Describe the change');
+        await key('Escape', 27);
+        await start('Impact');
+        await choose('Read covering tests');
+        await shot('n17-covering-tests-source', visible, 'Indexed source path');
+        await call('Input.insertText', { text: 'src/payout.rs' });
+        await key('Enter', 13);
+        await shot('n18-covering-tests-symbol', visible, 'Leave blank to inspect the whole file.');
+        await key('Escape', 27);
+        await start('Recipes');
+        await choose('Preview a workflow guide');
+        await shot('n19-workflow-guide-choice', visible, 'Choose a workflow guide');
+        await choose('Investigate a bug');
+        await shot('n20-workflow-guide-folder', visible, 'Relative path prefix');
+        await key('Escape', 27);
+        await start('Recipes');
+        await choose('Export saved searches and guides');
+        await shot('n21-recipe-export-types', visible, 'Choose what to export');
+        await key('Escape', 27);
+        await start('Recipes');
+        await choose('Open a saved search or guide');
+        await shot('n22-saved-recipe-choice', visible, 'Settlement exceptions');
+        await key('Escape', 27);
     } finally {
         ui?.close();
         await job.drain(true);

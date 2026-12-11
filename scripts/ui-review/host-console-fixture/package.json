@@ -37,6 +37,10 @@
         "title": "Review Fixture: Copilot Connection"
       },
       {
+        "command": "airk.hostReview.ClearNotifications",
+        "title": "Review Fixture: Clear Notifications"
+      },
+      {
         "command": "airk.hostReview.Recipes",
         "title": "Review Fixture: Recipes"
       }
