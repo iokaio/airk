@@ -197,6 +197,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(record.input, 'health');
         assert.deepEqual(record.output.envelope.error, error);
         assert.equal(record.output.status, 503);
+        await capture('overview-service-technical-details');
       });
 
       service = 'healthy';
@@ -205,6 +206,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         const view = 'document.querySelector(".admin-usage")';
         const seen = value => browser.observed(view + '?.innerText.includes(' + JSON.stringify(value) + ')');
         await seen('Choose an index and date range');
+        await capture('usage-choose-index');
         const index = view + '.querySelector("select")';
         await browser.evaluate(`(() => { const select = ${index}; select.value = "${binding}"; select.dispatchEvent(new Event("change", { bubbles: true })); })()`);
         const show = '[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Show usage")';
@@ -226,6 +228,9 @@ test('Overview keeps observed states and full public replies in the real Browser
         const retained = await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent)');
         assert.deepEqual(retained.input, { usage_document: { project: binding, read: { report: { days: 7, format: 'json' } } } });
         assert.deepEqual(retained.output.envelope.result.document, usage);
+        await browser.evaluate(disclosure + '.querySelector("summary").click()');
+        await capture('usage-report-technical-details');
+        await browser.evaluate(disclosure + '.querySelector("summary").click()');
         if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
           const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'usage-partial' });
           paths.forEach(path => t.diagnostic(path));
@@ -245,16 +250,20 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.evaluate('[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Copy report as CSV").click()');
         await browser.observed('typeof window.copiedReport === "string"');
         assert.equal(await browser.evaluate('window.copiedReport'), csv);
+        await capture('usage-csv-export');
+        await browser.evaluate('document.querySelector(".admin-usage details.panel > summary").click()');
 
         usageMode = 'waiting';
         await browser.evaluate(show + '.click()');
         await seen('Reading usage report');
         await seen('Showing the previous report');
+        await capture('usage-report-loading');
         delayedUsage.resolve();
         await browser.observed(view + '?.querySelector("[role=alert]")');
         assert.equal(await browser.evaluate(index + '.value'), binding);
         assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(usageError.code) + ')'), false);
         await seen('Showing the previous report');
+        await capture('usage-report-read-failed');
       });
 
       await t.test('Search and evidence offers an explicit Workbench project', async () => {

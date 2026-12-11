@@ -182,6 +182,8 @@ test('project Management and Help keep named breadcrumbs while the project loads
           const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-unavailable' });
           paths.forEach(path => t.diagnostic(path));
         }
+        await browser.evaluate('document.querySelector(".wk-switch a").click()');
+        await browser.observed('location.pathname === ' + JSON.stringify(picker) + ' && !!document.querySelector("#console-navigation")');
       }
     } finally {
       ready.resolve();

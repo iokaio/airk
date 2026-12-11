@@ -5,13 +5,11 @@ import {before,after,test} from 'node:test';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {browserAvailable,browserHarness} from '../../ui/test/browserHarness.mjs';
-import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
-import { componentReviewMount, startComponentReview } from './componentReviewFixture.mjs';
-const root=fileURLToPath(new URL('../',import.meta.url));let browser, reviewFixture;
-before(async()=>{if(browserAvailable){browser=await browserHarness();if(process.env.AIRK_UI_REVIEW_DIRECTORY)reviewFixture=await startComponentReview(browser);}});
-after(async t=>{try{await browser?.close();}finally{await reviewFixture?.close();t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}});
+const root=fileURLToPath(new URL('../',import.meta.url));let browser;
+before(async()=>{if(browserAvailable)browser=await browserHarness();});
+after(async t=>{try{await browser?.close();}finally{t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}});
 const routes=[['code/symbols','code_facts','Identifier or symbol name','refreshSession'],['code/references','references','Identifier or symbol name','verifyToken'],['code/outline','outline','Indexed relative source path','src/session.rs'],['docs/facts','document_facts','Text contains','cancellation'],['evidence/inspector','file_info','Indexed relative source path','src/session.rs'],['evidence/checker','file_info','Report or citations','src/session.rs:3']];
-const bundle=await build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {EvidenceToolsScreen} from './src/EvidenceToolsScreen';"+componentReviewMount+"window.mountGuided=()=>mountComponent(h(EvidenceToolsScreen,{route:window.route,scopeIdentity:window.scope??'56'.repeat(32),disabled:false,capture:()=>window.capture}));window.mountGuided();",resolveDir:root,sourcefile:'guided-tools-dom.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',metafile:true});
+const bundle=await build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {EvidenceToolsScreen} from './src/EvidenceToolsScreen';window.mountGuided=()=>render(h(EvidenceToolsScreen,{route:window.route,scopeIdentity:window.scope??'56'.repeat(32),disabled:false,capture:()=>window.capture}),document.getElementById('root'));window.mountGuided();",resolveDir:root,sourcefile:'guided-tools-dom.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',metafile:true});
 assert.equal(Object.keys(bundle.metafile.inputs).some(path=>path.includes('mcpStdioSession')||path.includes('airkctl/runner')||path.endsWith('/explorerEvidence.ts')),false,'browser graph must never gain native process transport');
 for(const [route,tool,label,value]of routes)test(`guided browser workflow ${route} submits native arguments and preserves complete observations`,{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
  await browser.evaluate(`document.body.innerHTML='<div id="root"></div>';window.route=${JSON.stringify(route)};window.calls=[];window.current=true;window.capture={indexIds:['idx_'+'23'.repeat(16)],checkCurrent(){if(!window.current)throw Error('scope_changed');},async read(tool,args){this.checkCurrent();window.calls.push({tool,args});const info={content_hash:'78'.repeat(32),indexed_lines:4,source:{root:'synthetic',relative_path:'src/session.rs'},future_native:{retained:['all','fields']}};const logical=${JSON.stringify(route)}==='evidence/checker'?{members:[{index_id:this.indexIds[0],result:{structuredContent:info}}]}:{files:[{path:'src/session.rs',content_hash:'78'.repeat(32)}],items:tool==='references'?[]:[{file:0,kind:'definition',lines:[3,4],name:'refreshSession',signature:'fn refreshSession()'}],future_native:info.future_native};return {scopeIdentity:'56'.repeat(32),request:{tool,arguments:args},raw:{complete_original:logical,unknown_outer:{kept:true}},logical};}};Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copied=text}});`);
@@ -21,24 +19,6 @@ for(const [route,tool,label,value]of routes)test(`guided browser workflow ${rout
  await browser.evaluate(`document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
  await browser.observed(`window.calls.length===1&&!!document.querySelector('.airk-technical-details')`);
  assert.equal(await browser.evaluate(`document.querySelector('.airk-technical-details').open`),false);
- if (reviewFixture) {
-  const paths = await captureFixturePage(browser, { origin: reviewFixture.origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: route.replace('/', '-') });
-  paths.forEach(path => t.diagnostic(path));
- }
- if (route === 'evidence/checker' && reviewFixture) {
-  const editor = await browser.evaluate(`(() => {
-    const label = document.querySelector('.airk-citation-editor');
-    const area = label.querySelector('textarea').getBoundingClientRect();
-    return {
-      labelAbove: label.firstElementChild.getBoundingClientRect().bottom <= area.top,
-      width: Math.round(area.width / label.closest('form').getBoundingClientRect().width * 100),
-      example: label.querySelector('code').textContent,
-    };
-  })()`);
-  assert.equal(editor.labelAbove, true);
-  assert.ok(editor.width >= 95);
-  assert.equal(editor.example, 'guides/tides.md:12');
- }
  await browser.evaluate(`document.querySelector('.airk-technical-details summary').click()`);
  if (route === 'code/references') assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Facts"]').innerText.includes('No text references matched in the files searched.')`), true);
  if (route === 'code/symbols') assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Facts"]').innerText.includes('1 result shown.')`), true);

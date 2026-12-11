@@ -34,7 +34,7 @@ const screenshots = await captureFixturePage(browser, {
 });
 ```
 
-The helper returns four PNG paths. It selects Dark and Light through the page's appearance control and captures each at 1280 × 800 and 1520 × 1000. Use a fresh output folder or unique scene name for each capture. The helper restores the original appearance and clears its viewport override. The fixture owner closes the browser, checks its profile teardown and audits the output paths before sharing them. These screenshots show fixture renderings.
+The helper returns four PNG paths. It selects Dark and Light through the shared Dark switch and captures each at 1280 × 800 and 1520 × 1000. Capture the full page with its title bar, selected navigation and return controls visible. Use a fresh output folder or unique scene name for each capture. The helper restores the original appearance and clears its viewport override. The fixture owner closes the browser, checks its profile teardown and audits the output paths before sharing them. These screenshots show fixture renderings.
 
 ## Public display paths
 

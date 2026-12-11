@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-export async function startComponentReview(browser) {
+export async function startAdminReviewFixture(browser) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const style = await build({ absWorkingDir: root, entryPoints: ['src/browser.css'], bundle: true, write: false });
   const server = createServer((request, response) => {
@@ -13,7 +13,7 @@ export async function startComponentReview(browser) {
     }
     return response.writeHead(200, { 'Content-Type': 'text/html' }).end(
       '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/review.css"></head>' +
-      '<body class="airk-surface"><div id="root"></div></body></html>',
+      '<body class="airk-surface"><div id="app"></div></body></html>',
     );
   });
   server.listen(0, '127.0.0.1');
@@ -27,23 +27,10 @@ export async function startComponentReview(browser) {
   };
   try {
     await browser.call('Page.navigate', { url: origin });
-    await browser.observed("document.readyState === 'complete' && !!document.getElementById('root')");
+    await browser.observed("document.readyState === 'complete' && !!document.getElementById('app')");
     return { origin, close };
   } catch (error) {
     await close();
     throw error;
   }
 }
-
-// Loaded by esbuild alongside the real component under review.
-export const componentReviewMount = `
-  import { appearanceTitleBar, bindAppearanceControl, browserAppearancePreference } from '../ui/src/appearance';
-  function mountComponent(component) {
-    window.disposeReviewAppearance?.();
-    render([
-      appearanceTitleBar((tag, attrs, ...children) => h(tag, attrs, ...children), 'AIRK Management'),
-      h('div', { class: 'admin-console wk-theme' }, h('main', null, component)),
-    ], document.getElementById('root'));
-    window.disposeReviewAppearance = bindAppearanceControl(document.body, browserAppearancePreference(window));
-  }
-`;
