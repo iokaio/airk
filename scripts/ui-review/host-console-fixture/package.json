@@ -1,0 +1,45 @@
+{
+  "name": "airk-host-review-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "publisher": "airk-fixture",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./extension.cjs",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "airk.hostReview.Impact",
+        "title": "Review Fixture: Impact"
+      },
+      {
+        "command": "airk.hostReview.WorkbenchImpact",
+        "title": "Review Fixture: Workbench Impact"
+      },
+      {
+        "command": "airk.hostReview.ExpiredScope",
+        "title": "Review Fixture: Expired Scope"
+      },
+      {
+        "command": "airk.hostReview.Reconnect",
+        "title": "Review Fixture: Reconnect"
+      },
+      {
+        "command": "airk.hostReview.Connect",
+        "title": "Review Fixture: Connect"
+      },
+      {
+        "command": "airk.hostReview.CopilotConnection",
+        "title": "Review Fixture: Copilot Connection"
+      },
+      {
+        "command": "airk.hostReview.Recipes",
+        "title": "Review Fixture: Recipes"
+      }
+    ]
+  }
+}

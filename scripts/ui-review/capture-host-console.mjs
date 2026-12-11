@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import uiHelpers from '../editor-ui.cjs';
+import unattended from '../integrated-suite/unattended-editor.cjs';
+import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
+
+const [executable, directory] = process.argv.slice(2);
+assert.ok(executable && path.isAbsolute(executable) && directory);
+const code = await realpath(executable);
+assert.equal(path.basename(code).toLowerCase(), 'code.exe');
+const output = await realpath(directory);
+const temporary = await realpath('temp');
+const relative = path.relative(temporary, output);
+assert.match(relative, /^host-visible[a-z0-9-]*$/);
+assert.deepEqual(await readdir(output), []);
+const fixture = fileURLToPath(new URL('./host-console-fixture', import.meta.url));
+const workspace = path.join(output, 'Coastal Atlas');
+await mkdir(workspace);
+const observations = [];
+
+for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern']]) {
+    const parent = path.join(output, palette);
+    const profile = path.join(parent, 'profile');
+    const extensions = path.join(parent, 'extensions');
+    const shared = path.join(parent, 'shared');
+    await mkdir(parent);
+    await mkdir(profile);
+    await mkdir(extensions);
+    await mkdir(shared);
+    const user = path.join(profile, 'User');
+    await mkdir(user);
+    await writeFile(path.join(user, 'settings.json'), JSON.stringify({
+        ...unattended.trustSettings(), 'window.titleBarStyle': 'custom',
+        'workbench.colorTheme': theme, 'window.autoDetectColorScheme': false, 'airk.appearance': palette,
+        'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'extensions.autoCheckUpdates': false,
+        'extensions.autoUpdate': false, 'workbench.startupEditor': 'none', 'chat.disableAIFeatures': true,
+        'git.enabled': false, 'workbench.tips.enabled': false,
+    }), { flag: 'wx' });
+    const args = [...unattended.trustArguments(), '--new-window', '--user-data-dir', profile,
+        '--extensions-dir', extensions, '--shared-data-dir', shared,
+        '--extensionDevelopmentPath=' + fixture, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+        '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', workspace];
+    Object.assign(process.env, uiHelpers.privateEditorEnvironment(), { AIRK_HOST_REVIEW_WORKSPACE: workspace });
+    for (const key of Object.keys(process.env)) {
+        if (key.toUpperCase().startsWith('VSCODE_') || key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_COMPILE_CACHE') delete process.env[key];
+    }
+    const jobObservation = {};
+    const job = launchWindowsBrowserJob(code, args, jobObservation);
+    let ui;
+    const deadline = Date.now() + 90000;
+    async function until(check, label) {
+        const expires = Math.min(deadline, Date.now() + 9000);
+        while (Date.now() < expires) {
+            const result = await check();
+            if (result) return result;
+            await pause(100);
+        }
+        throw Error('Private editor did not show ' + label);
+    }
+    try {
+        const endpoint = await until(() => readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')
+            .catch(error => { if (error.code !== 'ENOENT') throw error; }), 'the loopback debugger');
+        const port = Number(endpoint.split(/\r?\n/)[0]);
+        assert.ok(Number.isSafeInteger(port) && port > 0 && port < 65536);
+        ui = await uiHelpers.editorUi(port, deadline);
+        const host = await until(() => ui.workbench('document.title'), 'the window shell');
+        const call = (method, args) => host.client.call(method, args);
+        const evaluate = async expression => (await ui.workbench(expression))?.value;
+        await until(() => evaluate('document.body.innerText.includes("Host review fixture ready")'), 'the compiled host fixture');
+        const visible = '.quick-input-widget';
+        const modal = '.monaco-dialog-box, [role=alertdialog]';
+        const notices = '.notifications-toasts';
+        const widget = selector => 'Array.from(document.querySelectorAll(' + JSON.stringify(selector)
+            + ')).filter(element => element.getBoundingClientRect().height > 0).map(element => element.innerText).join("\\n")';
+        const waitText = (selector, text) => until(() => evaluate(widget(selector) + '.includes(' + JSON.stringify(text) + ')'), text);
+        async function key(code, vk) {
+            for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: code, windowsVirtualKeyCode: vk });
+        }
+        async function choose(label) {
+            await waitText(visible, label);
+            await call('Input.insertText', { text: label });
+            await waitText(visible, label);
+            await key('Enter', 13);
+        }
+        async function command(label) {
+            await key('F1', 112);
+            await until(() => evaluate('!!document.querySelector(".quick-input-widget input:focus")'), 'the Command Palette');
+            await call('Input.insertText', { text: 'Review Fixture: ' + label });
+            await waitText(visible, 'Review Fixture: ' + label);
+            await key('Enter', 13);
+        }
+        async function shot(number, selector, marker) {
+            await waitText(selector, marker);
+            const content = await evaluate(widget(selector));
+            const files = [];
+            try {
+                for (const [size, width, height] of [['panel', 1280, 800], ['browser', 1520, 1000]]) {
+                    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+                    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+                    const png = await call('Page.captureScreenshot', { format: 'png' });
+                    const file = path.join(output, number + '-' + palette + '-' + size + '.png');
+                    await writeFile(file, Buffer.from(png.data, 'base64'), { flag: 'wx' });
+                    files.push(file);
+                }
+            } finally { await call('Emulation.clearDeviceMetricsOverride'); }
+            observations.push({ number, palette, content, files });
+        }
+        await command('Impact');
+        await shot('n01-impact-task', visible, 'Read session map');
+        await choose('Read session map');
+        await shot('n02-map-focus', visible, 'Component relationships');
+        await choose('Component relationships');
+        await shot('n03-map-follow-up', visible, 'Add current result to outgoing context');
+        await key('Escape', 27);
+
+        await command('Impact');
+        await choose('Read related code');
+        await shot('n04-related-input', visible, 'Indexed path or symbol');
+        await choose('Indexed path or symbol');
+        await shot('n05-related-target', visible, 'Target path, path:line or symbol');
+        await call('Input.insertText', { text: 'payout' });
+        await key('Enter', 13);
+        await shot('n06-related-purpose', visible, 'Trace how code is connected');
+        await choose('Trace how code is connected');
+        await shot('n07-related-detail', visible, 'Set a read time limit');
+        await choose('Set a read time limit');
+        await shot('n08-related-time', visible, 'Maximum read time in seconds');
+        await key('Escape', 27);
+
+        await command('Expired Scope');
+        await choose('Read session map');
+        await shot('n09-scope-error', notices, 'Review the scope');
+        await command('Reconnect');
+        await shot('n10-reconnect-confirm', modal, 'Update agent connections?');
+        await key('Escape', 27);
+        await command('Reconnect');
+        await waitText(modal, 'Update connections');
+        const update = 'Array.from(document.querySelectorAll(".monaco-dialog-box [role=button], .monaco-dialog-box button")).find(node => node.textContent.trim() === "Update connections")';
+        assert.ok(await evaluate('(() => { const button = ' + update + '; button?.click(); return !!button; })()'));
+        await shot('n11-reconnect-outcome', notices, 'Agent connections were repaired');
+        await command('Connect');
+        await shot('n12-connect-client', visible, 'GitHub Copilot Chat');
+        await key('Escape', 27);
+        await command('Copilot Connection');
+        await shot('n13-copilot-choice', visible, 'Disable the AIRK connection for Copilot');
+        await key('Escape', 27);
+        await command('Recipes');
+        await shot('n14-recipe-choices', visible, 'Import saved searches and workflow guides');
+        await choose('Import saved searches and workflow guides');
+        await shot('n15-recipe-import-handoff', notices, 'Open browser Workbench');
+    } finally {
+        ui?.close();
+        await job.drain(true);
+        observations.push({ palette, jobDrained: jobObservation.job_drained === true });
+        await writeFile(path.join(parent, 'receipt.json'), JSON.stringify(observations.filter(row => row.palette === palette), null, 2) + '\n', { flag: 'wx' });
+    }
+}
