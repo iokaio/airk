@@ -87,6 +87,9 @@ test('editor result panel presents loading, empty, success, error and closed tec
             };
             const title = 'Changed files';
             await navigation('Impact and activity', 'Back to Management');
+            assert.equal(await browser.evaluate('document.querySelector("button[data-destination=help]").textContent'), 'Help');
+            await browser.evaluate('document.querySelector("button[data-destination=help]").click()');
+            await observed('posts.some(post => post.type === "result.navigate" && post.destination === "help")');
             await browser.evaluate('document.querySelector("button[data-destination=main]").click()');
             await observed('posts.some(post => post.type === "result.navigate" && post.destination === "main")');
             const pending = 'Reading indexed evidence…';

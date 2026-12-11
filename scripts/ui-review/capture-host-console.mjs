@@ -78,7 +78,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
     }
     try {
         const endpoint = await until(() => readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')
-            .catch(error => { if (error.code !== 'ENOENT') throw error; }), 'the loopback debugger');
+            .catch(error => { if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error; }), 'the loopback debugger');
         const port = Number(endpoint.split(/\r?\n/)[0]);
         assert.ok(Number.isSafeInteger(port) && port > 0 && port < 65536);
         ui = await uiHelpers.editorUi(port, deadline);

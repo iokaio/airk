@@ -14,7 +14,10 @@ const managementRoutes = [
 ] as const;
 
 function managementHeading(page: string): string {
-    return page === 'impact' ? 'Impact and activity' : MANAGEMENT_SCREENS.find(screen => screen.id === page)?.title ?? 'Management';
+    if (page === 'impact') return 'Impact and activity';
+    if (page === 'agents') return 'Agent connect and repair';
+    if (page === 'help') return 'Help';
+    return MANAGEMENT_SCREENS.find(screen => screen.id === page)?.title ?? 'Management';
 }
 
 function managementRail(page: string): string {
