@@ -43,6 +43,24 @@ const usage = {
   future_native: { preserved: ['a new public field'] },
 };
 
+const supplemental = [{
+  day: Date.UTC(2026, 11, 8) / 86_400_000,
+  summaries: [
+    {
+      stratum: { client: 'codex', content_kind: 'code', provenance: 'client_reported',
+        baseline_kind: 'observed_alternative', session_model_revision_sha256: 'a'.repeat(64) },
+      measurements: 1, context_pairs: 1, returned_utf8_bytes: '400', baseline_utf8_bytes: '80',
+      sessions: { sessions: 1, requests: '2', input_measured_sessions: 1, input_tokens: '120',
+        output_measured_sessions: 1, output_tokens: '12' },
+    },
+    {
+      stratum: { client: 'claude_code', content_kind: 'markdown', provenance: 'user_supplied' },
+      measurements: 1, sessions: { sessions: 2, requests: '3', input_measured_sessions: 1, input_tokens: '60',
+        output_measured_sessions: 0, output_tokens: '0' },
+    },
+  ],
+}];
+
 test('Overview keeps observed states and full public replies in the real Browser Admin shell',
   { skip: !browserAvailable, timeout: 60_000 }, async t => {
     let populated = false;
@@ -102,7 +120,10 @@ test('Overview keeps observed states and full public replies in the real Browser
           return response.writeHead(503, { 'Content-Type': 'application/json' })
             .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: false, error: usageError }));
         } else {
-          const document = usageMode === 'ready' ? usage : {
+          const document = usageMode === 'ready' ? usage : usageMode.startsWith('additional') ? {
+            ...usage, supplemental,
+            health: { ...usage.health, complete_history: usageMode === 'additional' },
+          } : {
             status: usageMode,
             report: {
               start_unix_ms: usage.report.start_unix_ms,
@@ -220,6 +241,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         await seen('Some days or calls are missing');
         await seen('Measured activity');
         await seen('Estimated context savings');
+        await seen('1 · Codex');
         await seen('Window starts (UTC)');
         await seen('Window ends before (UTC)');
         for (const instant of [usage.report.start_unix_ms, usage.report.end_unix_ms_exclusive]) {
@@ -288,6 +310,53 @@ test('Overview keeps observed states and full public replies in the real Browser
           await seen(message);
           await capture('usage-' + mode);
         }
+      });
+
+      await t.test('Usage lists each returned daily measurement group with the native coverage and totals', async () => {
+        usageMode = 'additional';
+        await browser.call('Page.navigate', { url: origin + serviceRoot + 'usage' });
+        const frame = 'document.querySelector(".admin-usage")';
+        const select = frame + '?.querySelector("select")';
+        await browser.observed(select + '?.options.length > 1');
+        await browser.evaluate(`(() => {
+          const select = ${select};
+          select.value = "${binding}";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+        const run = '[...document.querySelectorAll(".admin-usage button")].find(button => button.textContent === "Show usage")';
+        await browser.observed(run + ' && !(' + run + ').disabled');
+        await browser.evaluate(run + '.click()');
+        const table = 'document.querySelector(\'[aria-label="Additional usage measurements"]\')';
+        await browser.observed(table + '?.querySelectorAll("tbody tr").length === 2');
+        assert.deepEqual(await browser.evaluate('[...' + table + '.tHead.rows[0].cells].map(cell => cell.textContent)'),
+          ['Day (UTC)', 'Client', 'Content', 'Source', 'Measurements']);
+        assert.deepEqual(await browser.evaluate(`[...${table}.tBodies[0].rows].map(row =>
+          [...row.cells].slice(0, 4).map(cell => cell.textContent))`),
+          [['2026-12-08', 'Codex', 'Code', 'Client report'], ['2026-12-08', 'Claude Code', 'Markdown', 'User supplied']]);
+        const data = table + '.tBodies[0].rows';
+        const metrics = row => browser.evaluate(`[...${data}[${row}].cells[4].querySelectorAll(":scope > div > div")].map(node => node.textContent)`);
+        assert.deepEqual(await metrics(0), [
+          '1 measurement', 'Versus an observed alternative', 'Returned context: 400 bytes · Baseline: 80 bytes',
+          'Supplied sessions: 1 · Client requests: 2', 'Input tokens: 120', 'Output tokens: 12',
+        ]);
+        assert.deepEqual(await metrics(1), [
+          '1 measurement', 'Supplied sessions: 2 · Client requests: 3',
+          'Input tokens: 60 (1 of 2 sessions)', 'Output tokens: Not reported',
+        ]);
+        assert.equal(await browser.evaluate(table + '.closest("section").querySelector("p").textContent'),
+          '2 measurement groups. These measurements are reported separately from recorded AIRK calls.');
+        assert.equal(await browser.evaluate(table + '.innerText.includes("' + 'a'.repeat(64) + '")'), false);
+        await capture('usage-additional-measurements', table + '.closest("section")');
+
+        usageMode = 'additional-partial';
+        await browser.evaluate(run + '.click()');
+        await browser.observed(frame + '?.innerText.includes("Some days or calls are missing") && ' + table);
+        assert.equal(await browser.evaluate(table + '.tBodies[0].rows.length'), 2);
+        const details = '[...document.querySelectorAll(".admin-usage .airk-technical-details")].find(node => node.textContent.includes("returned_utf8_bytes"))';
+        assert.equal(await browser.evaluate(details + '.open'), false);
+        const original = await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent)');
+        assert.deepEqual(original.output.envelope.result.document.supplemental, supplemental);
+        await capture('usage-additional-measurements-partial', table + '.closest("section")');
       });
 
       await t.test('Search and evidence offers an explicit Workbench project', async () => {

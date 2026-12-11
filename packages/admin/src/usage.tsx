@@ -8,11 +8,12 @@
 // available". Exports (Markdown/CSV) and settings documents are the same reads in
 // other formats. Every read keeps its complete native result in a collapsed JSON
 // block.
-import { Fragment, type ComponentChildren, type JSX } from 'preact';
+import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, isDigest, OPS, type UsageRead } from './operations';
 import { presentError } from '../../ui/src/errorCatalog';
 import { createNameResolver } from '../../ui/src/nameResolver';
+import { presentationComponents } from '../../ui/src/presentation';
 import type { UsageTab } from '../../ui/src/usagePresentation';
 import { browserPath } from './browserRoutes';
 import { CatalogObservation, useCatalogCall } from './CatalogObservation';
@@ -249,6 +250,13 @@ const CLIENT_NAMES: Record<string, string> = {
   vscode: 'VS Code',
   claude_code: 'Claude Code',
   codex: 'Codex',
+  cursor: 'Cursor',
+  gemini: 'Gemini',
+  cline: 'Cline',
+  roo: 'Roo',
+  junie: 'Junie',
+  kilo: 'Kilo',
+  windsurf: 'Windsurf',
   copilot_cli: 'Copilot CLI',
   open_code: 'OpenCode',
   amazon_q: 'Amazon Q',
@@ -565,6 +573,93 @@ function Health(props: { view: Obj; report: Obj }): JSX.Element {
   );
 }
 
+const supplementalSources: Record<string, string> = {
+  client_reported: 'Client report',
+  user_supplied: 'User supplied',
+  local_tokenizer: 'Local tokenizer',
+};
+
+const supplementalContent: Record<string, string> = {
+  code: 'Code',
+  structured_text: 'Structured text',
+  markdown: 'Markdown',
+  pdf: 'PDF',
+  docx: 'Word document',
+  xlsx: 'Excel workbook',
+  pptx: 'PowerPoint slides',
+  svg: 'SVG image',
+  plain_text: 'Plain text',
+  mixed: 'Mixed content',
+};
+
+function supplementalMeasurements(summary: Obj, baseline: string): string[] {
+  const amount = num(summary.measurements);
+  const lines = [amount === undefined ? 'Not reported' : `${count(amount)} ${amount === 1 ? 'measurement' : 'measurements'}`];
+  if ((num(summary.context_pairs) ?? 0) > 0) {
+    lines.push(baseline);
+    lines.push(`Returned context: ${count(summary.returned_utf8_bytes)} bytes · Baseline: ${count(summary.baseline_utf8_bytes)} bytes`);
+  }
+  if ((num(summary.tokenizer_pairs) ?? 0) > 0) {
+    lines.push(`Returned context: ${count(summary.returned_tokens)} tokens · Baseline: ${count(summary.baseline_tokens)} tokens`);
+  }
+  for (const [key, label] of [['sessions', 'Supplied sessions'], ['paired_with_airk', 'Paired sessions with AIRK'], ['paired_without_airk', 'Paired sessions without AIRK']]) {
+    const record = obj(summary[key]);
+    const sessions = num(record?.sessions) ?? 0;
+    if (!record || !sessions) continue;
+    lines.push(`${label}: ${count(sessions)} · Client requests: ${count(record.requests)}`);
+    for (const [field, title] of [['input', 'Input tokens'], ['output', 'Output tokens']]) {
+      const measured = num(record[`${field}_measured_sessions`]) ?? 0;
+      lines.push(`${title}: ${measured ? count(record[`${field}_tokens`]) : 'Not reported'}${measured && measured < sessions ? ` (${count(measured)} of ${count(sessions)} sessions)` : ''}`);
+    }
+  }
+  const quality = summary.paired_quality;
+  if (Array.isArray(quality)) {
+    const outcomes = ['passed both', 'passed only with AIRK', 'passed only without AIRK', 'failed both', 'outcome unknown'];
+    const observed = outcomes.flatMap((label, index) => (num(quality[index]) ?? 0) > 0
+      ? [`${count(quality[index])} ${label}`] : []);
+    if (observed.length) lines.push('Paired outcomes: ' + observed.join(' · '));
+  }
+  return lines;
+}
+
+function AdditionalMeasurements({ supplemental }: { supplemental: unknown }): JSX.Element | null {
+  if (!Array.isArray(supplemental)) return null;
+  const rows = supplemental.flatMap(value => {
+    const bucket = obj(value);
+    const time = (num(bucket?.day) ?? NaN) * 86_400_000;
+    const day = Number.isSafeInteger(time) && Math.abs(time) <= 8.64e15 ? utcDay(time) : 'Not reported';
+    return Array.isArray(bucket?.summaries) ? bucket.summaries.flatMap(value => {
+      const summary = obj(value);
+      if (!summary) return [];
+      const group = obj(summary.stratum);
+      return [{
+        day, client: CLIENT_NAMES[str(group?.client) ?? ''] ?? 'Not reported',
+        content: supplementalContent[str(group?.content_kind) ?? ''] ?? 'Not reported',
+        source: supplementalSources[str(group?.provenance) ?? ''] ?? 'Not reported',
+        measurements: supplementalMeasurements(summary, BASELINE_NAMES[str(group?.baseline_kind) ?? ''] ?? 'Baseline description unavailable'),
+      }];
+    }) : [];
+  });
+  if (!rows.length) return null;
+  const ui = presentationComponents<JSX.Element>(h);
+  return <section>
+    <h3>Additional usage measurements</h3>
+    <p>{count(rows.length)} {rows.length === 1 ? 'measurement group' : 'measurement groups'}. These measurements are reported separately from recorded AIRK calls.</p>
+    {ui.CompactTable({
+      label: 'Additional usage measurements',
+      rows: rows.map((row, index) => ({ ...row, index })),
+      key: row => String(row.index),
+      columns: [
+        { label: 'Day (UTC)', cell: row => row.day },
+        { label: 'Client', cell: row => row.client },
+        { label: 'Content', cell: row => row.content },
+        { label: 'Source', cell: row => row.source },
+        { label: 'Measurements', cell: row => <div>{row.measurements.map((line, index) => <div key={index}>{line}</div>)}</div> },
+      ],
+    })}
+  </section>;
+}
+
 function ReportView({ view, days, tab }: { view: Obj; days: number; tab: UsageTab }): JSX.Element {
   const report = obj(view.report);
   if (!report) return <p role="alert">AIRK couldn’t read the report summary. The original reply is in Technical details.</p>;
@@ -572,6 +667,7 @@ function ReportView({ view, days, tab }: { view: Obj; days: number; tab: UsageTa
   const coverage = history?.complete_history === true ? 'Complete for the selected period'
     : history?.complete_history === false ? 'Some days or calls are missing' : 'Coverage unavailable';
   const status = STATUS_TEXT[str(view.status) ?? ''];
+  const clientNames = entries(report.clients).map(([name]) => CLIENT_NAMES[name] ?? 'Unknown client');
   return <>
     <Facts rows={[
       ['Period', days === 1 ? 'Today (UTC)' : `Last ${days} UTC days`],
@@ -587,7 +683,8 @@ function ReportView({ view, days, tab }: { view: Obj; days: number; tab: UsageTa
         <Facts rows={[
           ['Recorded calls', count(report.calls)],
           ['Recorded failed calls', obj(report.operations) ? failedIn(report).toLocaleString() : 'not available'],
-          ['Clients observed', obj(report.clients) ? entries(report.clients).length.toLocaleString() : 'not available'],
+          ['Clients observed', obj(report.clients)
+            ? [count(clientNames.length), ...clientNames].join(' · ') : 'not available'],
           ['Calls retained since recording began', count(obj(view.lifetime)?.calls)],
         ]} />
       </section>
@@ -604,8 +701,7 @@ function ReportView({ view, days, tab }: { view: Obj; days: number; tab: UsageTa
       <OperationsTable operations={report.operations} />
     </>}
     {tab === 'recording' && <Health view={view} report={report} />}
-    {Array.isArray(view.supplemental) && view.supplemental.length > 0 &&
-      <p>Added session records in Technical details: {view.supplemental.length}.</p>}
+    <AdditionalMeasurements supplemental={view.supplemental} />
   </>;
 }
 
