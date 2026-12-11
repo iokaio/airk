@@ -224,8 +224,9 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Enter', 13);
             await shot('n23-workflow-confirmation', notices, 'Run reviewed guide');
             const save = `[...document.querySelectorAll('.notifications-toasts .monaco-button')].find(button => button.textContent.trim() === 'Save workflow guide')`;
-            await until(() => evaluate('!!(' + save + ')'), 'the reviewed guide save action');
-            await evaluate('(' + save + ').click()');
+            const editorShell = '!!document.querySelector(".monaco-workbench")';
+            await ui.dispatch(editorShell, '!!(' + save + ')',
+                '(() => { const button = ' + save + '; if (!button) return false; button.click(); return true; })()', 'page');
             await shot('n24-workflow-save-title', visible, 'Name this reusable read plan');
             await key('Escape', 27);
             await start('Workbench Impact');
