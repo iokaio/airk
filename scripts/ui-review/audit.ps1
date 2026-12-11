@@ -1,11 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
 # Windows PowerShell 5.1 provides the Windows.Media.Ocr runtime used here.
-param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards, [switch]$AdminDestinations, [switch]$Scoring, [switch]$ConsoleBoards)
+[CmdletBinding(DefaultParameterSetName = 'Batch')]
+param(
+    [Parameter(Mandatory = $true, ParameterSetName = 'Batch')][string]$CaptureDirectory,
+    [Parameter(ParameterSetName = 'Batch')][switch]$Boards,
+    [Parameter(ParameterSetName = 'Batch')][switch]$AdminDestinations,
+    [Parameter(ParameterSetName = 'Batch')][switch]$Scoring,
+    [Parameter(ParameterSetName = 'Batch')][switch]$ConsoleBoards,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Management')][string[]]$ManagementGallery
+)
 $ErrorActionPreference = 'Stop'
-$batch = (Resolve-Path -LiteralPath $CaptureDirectory).Path
-$images = @(Get-ChildItem -LiteralPath $batch -File -Filter '*.png')
-$frames = @(Get-ChildItem -LiteralPath $batch -File -Filter 'console-*.txt')
-if ($ConsoleBoards) {
+if ($ManagementGallery) {
+    $variants = @('dark_panel', 'light_panel', 'dark_browser', 'light_browser', 'dark_narrow', 'light_narrow')
+    $images = @(foreach ($manifest in $ManagementGallery) {
+        foreach ($row in (Import-Csv -LiteralPath $manifest)) {
+            foreach ($variant in $variants) {
+                if (!$row.$variant) { continue }
+                $image = Get-Item -LiteralPath $row.$variant
+                if ($image.PSIsContainer -or $image.Extension -ne '.png') { throw 'Expected a Management PNG' }
+                [PSCustomObject]@{ Name = "$($row.Number) $variant"; FullName = $image.FullName }
+            }
+        }
+    })
+    if (!$images.Count) { throw 'The Management gallery does not name any captures' }
+    $frames = @()
+} else {
+    $batch = (Resolve-Path -LiteralPath $CaptureDirectory).Path
+    $images = @(Get-ChildItem -LiteralPath $batch -File -Filter '*.png')
+    $frames = @(Get-ChildItem -LiteralPath $batch -File -Filter 'console-*.txt')
+}
+if ($ManagementGallery) {
+    # Gallery mode checks named screenshots and permits fictional paths.
+} elseif ($ConsoleBoards) {
     $frames = @(Get-ChildItem -LiteralPath $batch -File -Filter '*-console-*.txt')
     $names = @($images.BaseName | Sort-Object)
     if (!$names.Count -or (Compare-Object $names @($frames.BaseName | Sort-Object)) -or
@@ -59,6 +85,10 @@ function Test-Display([string]$Name, [string]$Text) {
         if ($Text -match $rule.Value) { throw "Public capture failed $($rule.Key) check in $Name" }
     }
 }
+$privateAtoms = @($account, [Environment]::MachineName, 'managementreview',
+    'wbuimgmt', 'workspacesairk', 'airkverifymanagement', 'airkprivatefixture') |
+    ForEach-Object { ($_ -replace '[^a-zA-Z0-9]', '').ToLowerInvariant() } | Where-Object Length -ge 4
+$review = 0
 foreach ($image in $images) {
     $file = Read-Operation ([Windows.Storage.StorageFile]::GetFileFromPathAsync($image.FullName)) ([Windows.Storage.StorageFile])
     $stream = Read-Operation ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
@@ -67,6 +97,17 @@ foreach ($image in $images) {
         $bitmap = Read-Operation ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
         try {
             $ocr = Read-Operation ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+            if ($ManagementGallery) {
+                $compact = ($ocr.Text -replace '[^a-zA-Z0-9]', '').ToLowerInvariant()
+                $findings = @($privateAtoms | Where-Object { $compact.Contains($_) })
+                if ([string]::IsNullOrWhiteSpace($ocr.Text) -or $findings.Count -or $ocr.Text -match '(?i)\bAppData\b|\bProgram\s+Files\b') {
+                    $review++
+                    Write-Output "REVIEW $($image.Name)"
+                } else {
+                    Write-Output "PASS $($image.Name)"
+                }
+                continue
+            }
             Test-Display $image.Name $ocr.Text
             $display = Join-Path (Join-Path $batch 'raw') ($image.BaseName + '-public-display.txt')
             if ($ConsoleBoards) { $display = Join-Path $batch ($image.BaseName + '.txt') }
@@ -74,6 +115,10 @@ foreach ($image in $images) {
             Write-Output "$($image.Name) checked by OCR and rendered text"
         } finally { $bitmap.Dispose() }
     } finally { $stream.Dispose() }
+}
+if ($ManagementGallery) {
+    Write-Output "Checked $($images.Count) Management images. Flagged $review for visual inspection."
+    return
 }
 foreach ($frame in $frames) {
     Test-Display $frame.Name ([IO.File]::ReadAllText($frame.FullName))
