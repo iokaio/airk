@@ -88,6 +88,12 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 | VS Code panels and console | – | – | – | – |
 | VS Code Management | – | – | – | – |
 
+## Found by the control check, awaiting owner review
+
+| Finding | Effect | Coordinator decision for 1.9 | Owner question |
+| --- | --- | --- | --- |
+| Browser Admin rows 22–80 and 86 ("Management bridge": Search, Code, Documents, Evidence and Review pages drawn inside Management) have no mounted route in the product, in the browser or in VS Code. The Investigate entries hand off to the matching scoped Workbench route instead, which the proposal allows. | The owner approved screenshots of pages that users cannot reach. Users reach the Workbench pages, which the owner also approved. | Keep the hand-off. Mark those rows as fixture only. Verify that every Investigate entry opens the right scoped Workbench route. Leave the unmounted bridge code in place for now. | Should the unreachable bridge pages be removed, or mounted as real Management pages, after 1.9? |
+
 ## Deferred, with owner approval
 
 | Item | Reason | Owner |
