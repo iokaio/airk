@@ -48,6 +48,21 @@ test('unknown or scoped diagnostics retain permitted recovery without displaying
     checkOriginalRequest: true,
   });
 });
+test('unavailable service status and internal read failures offer checks without mutation recovery', () => {
+  const read = { dispatch: 'read', action: 'the service check' };
+  const status = presentError({ code: 'service_health_unavailable', class: 'internal' }, read);
+  assert.equal(status.title, 'Service status unavailable');
+  assert.equal(status.message, 'Couldn’t check whether the service is running.');
+  assert.equal(status.nextStep, 'Check again or open Service and recovery.');
+  assert.equal(status.checkOriginalRequest, undefined);
+
+  for (const code of ['admin_internal', 'future_internal_failure']) {
+    const result = presentError({ code, class: 'internal' }, read);
+    assert.equal(result.nextStep, 'Check again or open Jobs and logs.');
+    assert.equal(result.checkOriginalRequest, undefined);
+  }
+});
+
 test('name resolution uses only supplied scope, preserving observed folders and times without identifier fallbacks', () => {
   const index = 'idx_' + 'a'.repeat(32);
   const job = 'b'.repeat(64);
