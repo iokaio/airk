@@ -6,6 +6,7 @@ import { Text } from '../render';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { agentFactRequest, agentFactView, AgentFactInputError, MAP_FOCI, RELATED_PURPOSES, type AgentFactRequest, type AgentToolRead, type MapFocus, type RelatedPurpose } from '../../../vscode/src/agentFacts';
 import type { ScreenOperation, WorkbenchExportPage } from '../../../contracts-gen/i3';
+import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
 import { callProject } from '../api';
 import { body } from '../operations';
 import { composerIndexes, projectSelection } from '../projectSpace';
@@ -17,6 +18,7 @@ import { WorkbenchExportControls } from '../WorkbenchExportControls';
 import { array, fields, string } from '../../../ui/src/workbench/search';
 import { returnedSearchScopeMatches } from '../SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../../ui/src/nativeMetadataCodec';
+import { renderTrailPage, trailReadStatus } from '../../../ui/src/workbench/runActivity';
 
 const modes = [
     ['changes', 'Changed files'], ['impact', 'Impact candidates'], ['tests', 'Test candidates'],
@@ -57,6 +59,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
     const [rejected, setRejected] = useState<{ request: unknown; reply: unknown }>();
     const [lastFact, setLastFact] = useState<{ request: AgentFactRequest; result: Record<string, unknown> }>();
     const [pages, setPages] = useState<WorkbenchExportPage[]>([]);
+    const [trailOutcome, setTrailOutcome] = useState<TrailQueryOutcome>();
     const [capture, setCapture] = useState<{ item: ContextItem; session: ReturnType<typeof currentSession> }>();
     const [attachment, setAttachment] = useState('');
     const serial = useRef(0);
@@ -88,6 +91,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
     useLayoutEffect(() => {
         serial.current++;
         setPages([]);
+        setTrailOutcome(undefined);
         setRejected(undefined);
         setLastFact(undefined);
         setCapture(undefined);
@@ -97,7 +101,9 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
         return () => { serial.current++; };
     }, [project, screen, index, format, source, changeKind, path, symbol, line, change, detail, focus, purpose, sessionId]);
 
-    async function run(offset?: number) {
+    async function run(continuation?: { offset: number } | { cursor: string }) {
+        const offset = continuation && 'offset' in continuation ? continuation.offset : undefined;
+        const cursor = continuation && 'cursor' in continuation ? continuation.cursor : undefined;
         if (busy) return;
         const ticket = ++serial.current;
         const session = currentSession();
@@ -123,7 +129,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                 };
             } else if (screen === 'trail') {
                 tool = 'trail_query';
-                args = { session: sessionId };
+                args = { session: sessionId, ...(cursor ? { cursor } : {}) };
             } else {
                 const read: AgentToolRead = covering ? 'tests' : screen === 'map' ? 'map' : 'related';
                 const request = agentFactRequest({ read, focus, path, symbol, change, detail, purpose, ...(line ? { line: Number(line) } : {}) });
@@ -162,7 +168,19 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
             }
             const binding = { scopeIdentity: readScope, catalogRevision: selection.expected_catalog_revision,
                 indexIds: selection.index_ids, projectIds: selection.project_ids };
-            if (result.schema === 'airk.combined-read/1') {
+            let trail: TrailQueryOutcome | undefined;
+            if (screen === 'trail') {
+                const observedTrail = fields(result.result);
+                if (result.schema !== 'airk.workbench.trail-query/1'
+                    || ('status' in observedTrail
+                        ? observedTrail.index_id !== selected || observedTrail.session_id !== sessionId
+                            || !Array.isArray(observedTrail.events) || !Array.isArray(observedTrail.gaps)
+                        : observedTrail.reason !== 'cursor_expired' && observedTrail.reason !== 'byte_limit')
+                    || await api.scopeIdentity(selection) !== readScope) {
+                    throw Error('The run activity did not match the selected scope.');
+                }
+                trail = result.result as TrailQueryOutcome;
+            } else if (result.schema === 'airk.combined-read/1') {
                 if (!returnedSearchScopeMatches(result, binding)) throw Error('The result did not match the selected scope.');
                 const restored = await createBrowserNativeMetadataCodec().materializeNativeMetadata(result, () => {
                     if (!current()) throw Error('The selected scope changed.');
@@ -179,15 +197,12 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                         return child.isError === true || matchesImpactScope(child.structuredContent, binding);
                     });
                 })) throw Error('The review result did not match the selected scope.');
-            } else if (screen === 'trail') {
-                const trail = fields(result.result);
-                if (trail.index_id !== selected || trail.session_id !== sessionId
-                    || await api.scopeIdentity(selection) !== readScope) throw Error('The run activity did not match the selected scope.');
             } else if (!matchesImpactScope(result, binding)) {
                 throw Error('The result did not match the selected scope.');
             }
             if (!current()) return;
-            setPages(prior => offset === undefined ? [{ request, response }] : [...prior, { request, response }]);
+            setPages(prior => continuation ? [...prior, { request, response }] : [{ request, response }]);
+            if (trail) setTrailOutcome(trail);
             if (fact) setLastFact({ request: fact, result: logical });
             if (scope && operation && fields(response).status === 'tool_result' && native.isError === false && native.structuredContent !== undefined) {
                 const text = JSON.stringify({ arguments: args, result: native.structuredContent }, null, 2);
@@ -247,13 +262,14 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                     const value = MAP_FOCI.find(item => item === event.currentTarget.value);
                     if (value) setFocus(value);
                 }}>{MAP_FOCI.map(value => <option value={value} key={value}>{focusLabels[value]}</option>)}</select></label> : null}
+                {screen === 'trail' && <p>See what happened during this run.</p>}
                 <button disabled={(!selected && !allMembers) || project.revision === null || (review && !source.trim()) || (screen === 'trail' && !sessionId)}>
-                    {review ? 'Review changes' : screen === 'trail' ? 'Read activity' : 'Find evidence'}
+                    {review ? 'Review changes' : screen === 'trail' ? 'Load activity' : 'Find evidence'}
                 </button>
             </fieldset>
         </form>
         {screen === 'trail' && trailPicker && <AgentTrailSessions {...trailPicker} />}
-        {busy ? ui.LoadingState({ message: 'Reading indexed evidence…' }) : null}
+        {busy ? ui.LoadingState({ message: screen === 'trail' ? 'Reading recorded activity…' : 'Reading indexed evidence…' }) : null}
         {problem ? <p role="alert">{problem}{pages.length ? ' Showing the last available results.' : ''}</p> : null}
         {pages.length ? <>
             {typeof observation.total === 'number' && <p>
@@ -275,16 +291,12 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
             {observation.read_errors === true && <p role="alert">
                 Some files could not be read in {selectedMember?.name ?? 'the selected index'}. Review the file observations and refresh if needed.
             </p>}
-            {screen === 'trail' && (() => {
-                const trail = fields(observation.result);
-                const events = array(trail.events);
-                return <>
-                    <h3>Recorded activity</h3>
-                    <p>{events.length ? `${events.length} recorded ${events.length === 1 ? 'event' : 'events'} in this view.` : 'No recorded events in this view.'}</p>
-                    {array(trail.gaps).length > 0 && <p>Some activity was not available.</p>}
-                    {trail.next_cursor != null && <p>More activity is available in the full project records.</p>}
-                </>;
-            })()}
+            {trailOutcome && <>
+                <h3>{trailReadStatus(trailOutcome)}</h3>
+                {'status' in trailOutcome && renderTrailPage<JSX.Element>(h, trailOutcome, {
+                    pending: busy, onMore: cursor => void run({ cursor }),
+                })}
+            </>}
             {factViews.map((view, index) => <section key={index} aria-label="Related evidence">
                 <h3><Text value={view.title} /></h3>
                 {view.facts?.error ? <p role="alert">AIRK couldn’t read this part of the selection. Check the selected folder and try again.</p>
@@ -307,7 +319,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, s
                     {view.facts.text && <pre><Text value={view.facts.text} /></pre>}
                 </> : <p role="status">AIRK couldn’t read this part of the selection.</p>}
             </section>)}
-            {next !== undefined && <button type="button" disabled={busy} onClick={() => void run(next)}>Load more changed files</button>}
+            {next !== undefined && <button type="button" disabled={busy} onClick={() => void run({ offset: next })}>Load more changed files</button>}
             {capture && capture.session === currentSession() && <button type="button" disabled={busy} onClick={() => {
                 if (capture.session !== currentSession()) return;
                 setAttachment(onContext?.(capture.item) ? 'Added to outgoing context.' : 'Remove an item before adding more context.');

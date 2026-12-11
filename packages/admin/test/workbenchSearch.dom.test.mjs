@@ -999,9 +999,10 @@ test('project records browse both indexes and bookmarks fetch one record only on
     unavailable: [{ sequence: 7, turn_id: session, reason: 'out_of_scope' }],
     gaps: [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
     events: [{ row: { sequence: cursor ? 2 : 1, id: session, observed_at_ms: 1796820000000, status: 'observed',
-      witness: { kind: 'typed_receipt' }, event: { kind: 'test_receipt', runner: 'cargo',
-        completion: 'finished_tests', capture_state: 'unknown', counts: { passed: 0, failed: 1, ignored: 0 },
-        failing_names: ['cases::fails'] } } }],
+      witness: { kind: 'typed_receipt' }, event: cursor
+        ? { kind: 'command_exit', termination: { kind: 'timeout' } }
+        : { kind: 'test_receipt', runner: 'cargo', completion: 'finished_tests', capture_state: 'unknown',
+          counts: { passed: 0, failed: 1, ignored: 0 }, failing_names: ['cases::fails'] } } }],
   } });
   let origin;
   const server = createServer(async (req, res) => {
@@ -1250,15 +1251,23 @@ test('project records browse both indexes and bookmarks fetch one record only on
   const sessionRow = activity + '?.querySelector(\'[aria-label="Recorded sessions"] button\')';
   await browser.observed(sessionRow + '?.textContent.includes("First recorded activity")');
   await browser.evaluate(sessionRow + '.click()');
-  await browser.observed(activity + '.textContent.includes("cases::fails")');
+  const eventRow = activity + '.querySelector(\'table[aria-label="Activity events"] tbody tr\')';
+  await browser.observed(eventRow + '?.textContent.includes("cases::fails")');
+  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
+    ['Test results', '0 passed, 1 failed, 0 ignored · cases::fails']);
+  assert.equal(await browser.evaluate(eventRow + '.querySelector("time").dateTime'), new Date(1796820000000).toISOString());
+  assert.equal(await browser.evaluate(sessionRow + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await browser.evaluate(activity + '.querySelector(".airk-technical-details").open'), false);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline' });
   await narrowLayout('Records run activity');
   const activityText = await browser.evaluate(activity + '.textContent');
   assert.match(activityText, /Some activity could not be recorded/);
   assert.match(activityText, /agent worked outside the indexed project/);
   assert.match(activityText, /One activity is unavailable/);
-  await click('Show more activity');
-  await browser.observed(activity + '.querySelector("ol li")?.textContent.startsWith("2 ·")');
+  await click('Load more activity');
+  await browser.observed(eventRow + '?.textContent.includes("Timed out")');
+  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
+    ['Command finished', 'Timed out']);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
   if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) await browser.call('Emulation.setEmulatedMedia', { features: [] });
   await captureReview(t, browser, origin, 'records-and-run-activity');

@@ -221,7 +221,19 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
       if (tool.tool === 'trail_query') return native({
         schema: 'airk.workbench.trail-query/1', result: {
           index_id: selection.index_ids[0], session_id: savedSession, status: 'found',
-          events: [{ row: { observed_at_ms: observedAt } }], next_cursor: null, gaps: [],
+          events: tool.arguments.cursor ? [{
+            row: { id: '73'.repeat(16), observed_at_ms: observedAt + 4000, status: 'observed',
+              event: { kind: 'mcp_read', outcome: { kind: 'completed' } } },
+          }] : [{
+            row: { id: '71'.repeat(16), observed_at_ms: observedAt, status: 'observed',
+              event: { kind: 'command_launch', command_text: null } },
+          }, {
+            row: { id: '72'.repeat(16), observed_at_ms: observedAt + 3000, status: 'observed',
+              event: { kind: 'test_receipt', completion: 'finished_tests', counts: { passed: 2, failed: 1, ignored: 0 },
+                failing_names: ['payout::quotes_csv_amount'] } },
+          }],
+          next_cursor: tool.arguments.cursor ? null : 'private-activity-continuation',
+          gaps: tool.arguments.cursor ? [] : [{ kind: 'completion_unknown', count: 1 }],
         },
       });
       if (tool.tool === 'review_changes') return native({
@@ -367,13 +379,31 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         await browser.evaluate(sessionChoice + '.click()');
         await browser.observed(sessionChoice + '?.getAttribute("aria-pressed") === "true"');
         await capture('project-run-activity-selected', sessionChoice);
+        assert.equal(await browser.evaluate(area + '.querySelector("fieldset button").textContent.trim()'), 'Load activity');
+        await seen('See what happened during this run.');
         await run();
-        await seen('1 recorded event in this view.');
+        await seen('2 recorded events in this view.');
+        const timeline = area + '.querySelector(\'table[aria-label="Activity events"]\')';
+        const rows = await browser.evaluate('[...' + timeline + '.tBodies[0].rows].map(row => ({ time: row.querySelector("time").dateTime, text: [...row.cells].slice(1).map(cell => cell.innerText) }))');
+        assert.deepEqual(rows, [
+          { time: new Date(observedAt).toISOString(), text: ['Command started', 'Outcome not recorded.'] },
+          { time: new Date(observedAt + 3000).toISOString(), text: ['Test results', '2 passed, 1 failed, 0 ignored · payout::quotes_csv_amount'] },
+        ]);
+        await seen('Some activity could not be recorded.');
+        assert.equal(await browser.evaluate(sessionChoice + '?.getAttribute("aria-pressed")'), 'true');
+        assert.equal(await browser.evaluate(details + '.open'), false);
         assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(savedSession) + ')'), false);
         const read = fixture.requests.findLast(frame => frame.body.method?.tools_call?.tool === 'trail_query');
         assert.deepEqual(read.body.selection.index_ids, [indexes[0].id]);
         assert.deepEqual(read.body.method.tools_call.arguments, { session: savedSession });
-        await capture('project-run-activity-result', area + '.querySelector(' + JSON.stringify('h3') + ')');
+        await capture('project-run-activity-result', timeline);
+        const more = '[...' + area + '.querySelectorAll("button")].find(button => button.textContent === "Load more activity")';
+        await browser.evaluate(more + '.click()');
+        await seen('Read completed');
+        const continued = fixture.requests.findLast(frame => frame.body.method?.tools_call?.tool === 'trail_query');
+        assert.deepEqual(continued.body.selection, read.body.selection);
+        assert.deepEqual(continued.body.method.tools_call.arguments, { session: savedSession, cursor: 'private-activity-continuation' });
+        assert.equal(await browser.evaluate('!!' + more), false);
       } else {
         assert.ok(!process.env.AIRK_UI_REVIEW_SCENES?.includes('project-run-activity-result'),
           'Join the named activity selector before capturing the selected activity');
