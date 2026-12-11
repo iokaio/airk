@@ -12,6 +12,7 @@ import { searchBody } from './SearchScreen';
 import { currentSession, onSessionChange } from './session';
 import { captureRecipeWindow, recipeReadMatchesScope, serializeRecipeResponse } from '../../vscode/src/workbenchRecipeScope';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
+import { WorkbenchGuideOutcome, type GuideOutcome } from './WorkbenchGuideOutcome';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { projectEvidenceRows, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
 
@@ -55,6 +56,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
   const [searchFolder, setSearchFolder] = useState('');
   const [omitFolder, setOmitFolder] = useState('');
   const [plan, setPlan] = useState<Record<string, unknown>>();
+  const [guideOutcome, setGuideOutcome] = useState<GuideOutcome & { source: 'preview' | 'saved' }>();
   const [preview, setPreview] = useState<WorkbenchExportPage>();
   const [receipt, setReceipt] = useState<WorkbenchExportPage>();
   const [records, setRecords] = useState<{ address: RecordAddress; title: string }[]>([]);
@@ -115,23 +117,16 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
   }
 
   async function prepare(request: Record<string, unknown>) {
-    setPlan(undefined);
-    setPreview(undefined);
+    edit();
     const result = await read('airk_parse', request);
     setPlan(preparedPlan(result.payload));
     setPreview(result.page);
   }
 
-  async function runGuide(reviewed: Record<string, unknown>) {
+  async function runGuide(reviewed: Record<string, unknown>, source: 'preview' | 'saved') {
+    setGuideOutcome(undefined);
     const { payload } = await read('airk_parse', executePrepared(reviewed));
-    const steps = array(payload.steps).map(fields);
-    if (payload.executed !== true || steps.length === 0) {
-      setNotice('No guide steps ran. Check the selected folder and preview the guide again.');
-      return;
-    }
-    const done = steps.filter(step => step.status === 'complete').length;
-    const count = 'Completed ' + done + ' of ' + steps.length + (steps.length === 1 ? ' guide step.' : ' guide steps.');
-    setNotice(count + (payload.truncated === true ? ' Only part of the results could be returned.' : ''));
+    setGuideOutcome({ plan: reviewed, result: payload, source });
   }
 
   async function mutate(request: RecipeMutation) {
@@ -257,7 +252,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
       : `Imported ${count} ${count === 1 ? 'item' : 'items'} from ${review.filename} into ${folderName}.`);
   }
 
-  function edit() { setPlan(undefined); setPreview(undefined); }
+  function edit() { setPlan(undefined); setPreview(undefined); setGuideOutcome(undefined); }
   const needsTerms = GUIDE_RECIPES.find(recipe => recipe.id === guide)?.needsTerms;
   const planFacts = plan && readPlanFacts(plan);
   const folderName = project.members.find(member => member.id === index)?.name ?? 'Unavailable folder';
@@ -268,17 +263,20 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
         <label>Guide<select value={guide} onChange={event => { edit(); setGuide(event.currentTarget.value); }}>
           {GUIDE_RECIPES.map(recipe => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}
         </select></label>
-        {needsTerms && <>
-          <label>Search words<input value={term} onInput={event => { edit(); setTerm(event.currentTarget.value); }} /></label>
-          <label>Symbol<input value={symbol} onInput={event => { edit(); setSymbol(event.currentTarget.value); }} /></label>
-        </>}
-        <label>Limit to a folder within the index<input value={path} onInput={event => { edit(); setPath(event.currentTarget.value); }} /></label>
+        <div class="wb-recipe-fields">
+          {needsTerms && <>
+            <label>Search words<input value={term} onInput={event => { edit(); setTerm(event.currentTarget.value); }} /></label>
+            <label>Symbol<input value={symbol} onInput={event => { edit(); setSymbol(event.currentTarget.value); }} /></label>
+          </>}
+          <label>Limit to a folder within the index<input value={path} onInput={event => { edit(); setPath(event.currentTarget.value); }} /></label>
+        </div>
         <button type="button" onClick={() => void act(() => prepare(prepareGuide(guide, term, symbol, path)))}>Preview workflow guide</button>
         {plan && planFacts && <section aria-label="Workflow guide preview">
           <p>Searches {folderName}{planFacts.folder ? ' / ' + planFacts.folder : ''}.</p>
           <ol>{planFacts.steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
           {planFacts.calls !== undefined && planFacts.seconds !== undefined && <p>Up to {planFacts.calls} reads in {planFacts.seconds} seconds{planFacts.output !== undefined ? ', with up to ' + (planFacts.output / 1024).toLocaleString() + ' KB of results' : ''}.</p>}
-          <button type="button" onClick={() => void act(() => runGuide(plan))}>Run reviewed plan</button>
+          <button type="button" onClick={() => void act(() => runGuide(plan, 'preview'))}>Run reviewed plan</button>
+          {guideOutcome?.source === 'preview' && <WorkbenchGuideOutcome {...guideOutcome} folder={folderName} />}
           <button type="button" disabled={!title.trim()} onClick={() => void act(async () => {
             const inputs = portablePlanInputs(plan);
             const result = await mutate({ operation: 'save_read_plan', id: id(), recipe: { title, capture: 'full_text', inputs } });
@@ -321,7 +319,9 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
               {results && (results.length ? <ul>{results.map((row, position) => <li key={position}>
                 <strong>{row.title}</strong> {row.location}<p>{row.text}</p></li>)}</ul> : <p>No matching passages returned.</p>)}
             </> : planFacts && <><ol>{planFacts.steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
-              <button type="button" onClick={() => plan && void act(() => runGuide(plan))}>Run reviewed guide</button></>}
+              <button type="button" onClick={() => plan && void act(() => runGuide(plan, 'saved'))}>Run reviewed guide</button>
+              {guideOutcome?.source === 'saved' && <WorkbenchGuideOutcome {...guideOutcome} folder={folderName} />}
+            </>}
             <button type="button" onClick={() => void act(async () => {
               setReview(undefined);
               const { address } = selected;

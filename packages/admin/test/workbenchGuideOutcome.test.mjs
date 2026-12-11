@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+
+const path = fileURLToPath(new URL('../src/WorkbenchGuideOutcome.tsx', import.meta.url));
+const bundle = await build({ entryPoints: [path], bundle: true, write: false,
+  platform: 'node', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' });
+const { WorkbenchGuideOutcome } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+
+function text(node) {
+  if (Array.isArray(node)) return node.map(text).filter(Boolean).join(' ');
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  return node?.props ? text(node.props.children) : '';
+}
+
+test('the guide shows actual outcomes and locations while keeping internal selectors out of the output', () => {
+  const plan = { steps: [
+    { id: 'internal_status', tool: 'status', args: {} },
+    { id: 'internal_search', tool: 'search', args: { query: 'harbor depth' } },
+    { id: 'internal_outline', tool: 'outline', args: { path: 'guide.md' } },
+    { id: 'internal_refs', tool: 'references', args: { name: 'Depth' } },
+  ] };
+  const result = { executed: true, truncated: true, steps: [
+    { id: 'internal_status', status: 'complete', result: { files: 12 } },
+    { id: 'internal_search', status: 'complete', result: { total: 3, hits: [
+      { title: 'Harbor depth', text: 'Depth is measured at low tide.', citation: { path: 'guide.md', start_line: 9 } },
+    ] } },
+    { id: 'internal_outline', status: 'failed', error: 'native_fixture_secret' },
+    { id: 'internal_refs', status: 'skipped' },
+  ] };
+  const output = text(WorkbenchGuideOutcome({ plan, result, folder: 'Harbor' })).replace(/\s+/g, ' ');
+  assert.match(output, /Completed 2 of 4 guide steps/);
+  assert.match(output, /Only part of the results could be returned/);
+  assert.match(output, /Check index status Completed · 12 indexed files/);
+  assert.match(output, /Search for matching passages · harbor depth Completed · 3 matching passages/);
+  assert.match(output, /guide\.md · line 9 Depth is measured at low tide/);
+  assert.match(output, /Show the file outline · guide\.md Could not complete Check the selected folder and preview the guide again/);
+  assert.match(output, /Find references · Depth Did not run Check the selected folder and preview the guide again/);
+  assert.doesNotMatch(output, /internal_|native_fixture_secret/);
+});
+
+test('the guide shows completion alone when a step supplies no result rows', () => {
+  const plan = { steps: [{ id: 'check', tool: 'capabilities', args: {} }] };
+  assert.match(text(WorkbenchGuideOutcome({ plan, folder: 'Harbor', result: { executed: true,
+    steps: [{ id: 'check', status: 'complete' }] } })), /Completed 1 of 1 guide step\. Check supported actions Completed/);
+});

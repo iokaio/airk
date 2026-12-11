@@ -441,13 +441,17 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       assert.ok(Array.isArray(result.steps) && result.steps.length > 0, 'The native guide should report its attempted steps');
       const completed = result.steps.filter(row => row.status === 'complete').length;
       const notice = 'Completed ' + completed + ' of ' + result.steps.length + (result.steps.length === 1 ? ' guide step.' : ' guide steps.');
-      await shown(element('[aria-label="Saved searches and workflow guides"]'), notice);
+      const outcome = element('[aria-label="Workflow guide outcome"]');
+      await shown(outcome, notice);
+      await shown(outcome, source);
+      assert.equal(await browser.evaluate(outcome + '?.querySelectorAll(":scope > ol > li").length'), result.steps.length,
+        'The visible guide should preserve each scoped native step');
       publicCase('Guide shows the completed step count from the native result', { completed, steps: result.steps.length });
       const capture = process.env.AIRK_WORKBENCH_GUIDE_CAPTURE_DIRECTORY;
       if (capture) {
-        await browser.evaluate(element('[aria-label="Saved searches and workflow guides"] [role=status]') +
+        await browser.evaluate(element('[aria-label="Workflow guide outcome"] [role=status]') +
           '?.scrollIntoView({ block: "nearest" })');
-        const captures = await captureFixturePage(browser, { origin: entry.origin, directory: capture, scene: 'wb06-guide-executed' });
+        const captures = await captureFixturePage(browser, { origin: entry.origin, directory: capture, scene: 'wb06a-guide-executed' });
         publicCase('Workflow guide completion review captures', { captures });
       }
       await nav('Search');
