@@ -517,15 +517,19 @@ test('update inventory admits only the four reviewed bootstrap modules',async()=
     } finally {await f.close();}
 });
 
-test('update inventory admits only the five reviewed Workbench host modules',async()=>{
+test('update inventory admits reviewed Workbench modules and refuses the retired evidence renderer',async()=>{
     const f=await diskFixture();
     try {
         for (const name of ['index','panel','contracts','model','webview']) f.files[`out/workbench/${name}.js`]='exports.reviewed=true;';
         await f.write();
         const accepted=await readUpdatePayload(f.root);
         for (const name of ['index','panel','contracts','model','webview']) assert.ok(accepted.files.has(`out/workbench/${name}.js`));
-        f.files['out/workbench/extra.js']='unreviewed';await f.write();
-        await assert.rejects(readUpdatePayload(f.root),/Invalid AIRK update inventory entry/);
+        for (const name of ['out/workbench/extra.js', 'out/workbench/evidenceWebview.js']) {
+            f.files[name] = 'unreviewed';
+            await f.write();
+            await assert.rejects(readUpdatePayload(f.root), /Invalid AIRK update inventory entry/, name);
+            delete f.files[name];
+        }
     } finally {await f.close();}
 });
 

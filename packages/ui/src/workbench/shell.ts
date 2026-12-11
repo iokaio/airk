@@ -43,7 +43,8 @@ export function workbenchComponents<N>(h: View<N>) {
   const badge = (text: string, tone = '') => h('span', { class: 'wk-badge ' + tone }, text);
   const icon = (id: Destination) => h('svg', { width: 17, height: 17, viewBox: '0 0 20 20', fill: 'none',
     stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
-    h('path', { d: iconPaths[id] }));
+    h('path', { d: iconPaths[id], class: id === 'Local records' ? 'wk-nav-wide-icon' : undefined }),
+    id === 'Local records' ? h('path', { class: 'wk-nav-compact-icon', d: 'M3 3h14v4H3z M4 7v10h12V7 M8 11h4' }) : null);
   function treeNode(node: TreeEntry): N {
     const name = h('span', { title: node.title ?? node.label }, node.shortLabel ?? node.label);
     const state = node.state ? badge(node.state==='intended folder'?'intended':node.state, node.state==='writable'||node.state==='intended folder'?'wk-write':'') : null;
@@ -53,7 +54,7 @@ export function workbenchComponents<N>(h: View<N>) {
       h('path', {d:path}));
     const notice = node.notice ? h('small', {class:'wk-tree-notice'}, node.notice) : null;
     const detail = !node.detail ? null : node.checkStatus
-      ? h('button', {type:'button', class:'wk-tree-status', onClick:node.checkStatus, title:node.title, 'aria-label':'Refresh index readiness · '+node.title}, node.detail)
+      ? h('button', {type:'button', class:'wk-tree-status', onClick:node.checkStatus, title:node.title, 'aria-label':'Check index status for '+node.label}, node.detail)
       : h('small', {class:'wk-tree-status', title:node.title}, node.detail);
     if (node.children || node.expand) return h('details', { class: node.fullName ? 'wk-tree-node wk-named-root' : 'wk-tree-node', key: node.id,
       onToggle: (event: Event) => { if ((event.currentTarget as HTMLDetailsElement).open) node.expand?.(); } },
@@ -65,21 +66,26 @@ export function workbenchComponents<N>(h: View<N>) {
     return h('div', { class: props.className ? 'wk-shell ' + props.className : 'wk-shell' },
       props.hostTitleBar ? null : appearanceTitleBar(h, props.brandTitle ?? 'AIRK Workbench'),
       h('aside', { class: 'wk-rail', 'aria-label': 'Workbench navigation' },
-        h('nav', { 'aria-label': 'Project navigation' }, ...WORKBENCH_NAVIGATION.map(([group, items]) =>
-          h('section', { key: group }, label(group), ...items.filter(item => !props.destinations || props.destinations.includes(item)).map(item => {
+        h('nav', { 'aria-label': 'Project navigation' }, ...WORKBENCH_NAVIGATION.flatMap(([group, items]) => {
+          const available = items.filter(item => !props.destinations || props.destinations.includes(item));
+          if (!available.length) return [];
+          return [h('section', { key: group }, label(group), ...available.map(item => {
             const href = props.link?.(item);
-            return h(href ? 'a' : 'button', { key: item, href, type: href ? undefined : 'button',
+            const name = item === 'Workbench Help' ? 'Help' : item;
+            return h(href ? 'a' : 'button', { key: item, href, type: href ? undefined : 'button', 'aria-label': name,
               'data-help-action': item === 'Workbench Help' ? 'help' : undefined,
               'aria-current': item === props.destination ? 'page' : undefined, onClick: (event: MouseEvent) => {
                 if (!props.onNavigate || href && (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
                 event.preventDefault(); props.onNavigate(item);
-              } }, icon(item), item === 'Workbench Help' ? 'Help' : item);
-          })))),
+              } }, icon(item), h('span', { class: 'wk-nav-label', 'aria-hidden': 'true' }, name));
+          }))];
+        })),
         h('section', { class: 'wk-project-tree', 'aria-label': 'Project, indexes, roots and files' },
           label('Active project'), h('strong', null, props.project), ...props.tree.map(treeNode),props.projectTools ? h('details',{class:'wk-project-actions'},h('summary',null,'Project actions'),props.projectTools) : null)),
       h('main', { class: 'wk-main', tabIndex: -1, ref: props.mainRef },
         h('header', { class: 'wk-header' },
-          h('div', { class: 'wk-breadcrumb' }, 'Workspace', h('span', { 'aria-hidden': 'true' }, '/'), h('strong', null, props.project)),
+          h('div', { class: 'wk-breadcrumb' }, 'Workspace', h('span', { 'aria-hidden': 'true' }, '/'), h('strong', null, props.project), props.destination ? h('span', { 'aria-hidden': 'true' }, '/') : null,
+            props.destination ? h('span', { 'aria-current': 'page' }, props.destination === 'Workbench Help' ? 'Help' : props.destination) : null),
           props.search ? h('div', { class: 'wk-global-search' }, icon('Search'), props.search, h('kbd', null, 'Ctrl+K')) : null,
           h('h1', null, props.title), h('div', { class: 'wk-switch' }, props.switchProject),
           props.subtitle ? h('p', null, props.subtitle) : null), props.notice ?? null,
@@ -94,12 +100,13 @@ export function workbenchComponents<N>(h: View<N>) {
       h('h2', null, title), detail, actions ?? null);
   }
   function Agent(options: { picker: N; boundaries: N; active: WorkbenchTab; select(tab: WorkbenchTab): void;
-    curate?: N; body: N; composer: N; status: N }): N {
+    curate?: N; permission?: N; body: N; composer: N; status: N }): N {
     return h('section', { class: 'wk-card wk-agent', 'aria-label': 'Agent conversation' },
       h('div', { class: 'wk-agent-heading' }, h('h2', null, 'Agent conversation'), options.picker), options.boundaries,
       h('div', { class: 'wk-agent-tabs', 'aria-label': 'Agent views' },
         ...(['Conversation', 'Context', 'Tool activity'] as const).map(tab => h('button', { type: 'button',
           'aria-pressed': options.active === tab, onClick: () => options.select(tab) }, tab)), options.curate ?? null),
+      options.permission ?? null,
       h('div', { class: 'wk-agent-body' }, options.body),
       h('div', { class: 'wk-composer' }, options.composer),
       h('footer', { class: 'wk-agent-status' }, options.status));

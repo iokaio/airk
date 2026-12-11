@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { searchCoverageReason } from './searchProjection';
+import { searchCoverageReason, type PassageIndex } from './searchProjection';
+import type { ErrorPresentation } from '../errorCatalog';
+import { workbenchName } from './searchProjection';
 import { publicationNotice } from './searchProjection';
 import { randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
@@ -193,10 +195,21 @@ export function evidenceFollowups(input: EvidenceRequest, raw: EvidenceInput, bi
     return result;
 }
 
-async function sourcePage(transport: ToolTransport, binding: Binding, project: string, index: string, cursor?: string): Promise<EvidenceInput> {
+const sourceListIncomplete: ErrorPresentation = {
+    title: 'Some source folders could not be listed',
+    message: 'The read stopped before listing every source folder.',
+    nextStep: 'Refresh the project tree or search a smaller selection.',
+};
+type SourcePage = { payload: EvidenceInput; problem?: ErrorPresentation };
+type SourceDiscovery = { indexes: PassageIndex[] } | { problem: ErrorPresentation };
+
+async function sourcePage(transport: ToolTransport, binding: Binding, project: string, index: string, cursor?: string): Promise<SourcePage> {
     const singleton = binding.window_scope_selection.index_ids.length === 1;
     const args = {view:'sources',project_id:project,index_id:index,limit:32,max_bytes:singleton ? 16384 : 32768,...(cursor && {cursor})};
-    if (!singleton) return (await readEditorEvidence(transport,{tool:'airk_query_scope',arguments:args},{})).payload;
+    if (!singleton) {
+        const { payload } = await readEditorEvidence(transport, { tool: 'airk_query_scope', arguments: args }, {});
+        return { payload, problem: payload.truncated === true && !continuationOf(payload) ? sourceListIncomplete : undefined };
+    }
 
     // Explicit plan selection reaches scoped discovery on a one-index window. The
     // direct call on that window is the frozen single-index configuration summary.
@@ -208,16 +221,17 @@ async function sourcePage(transport: ToolTransport, binding: Binding, project: s
     }},30000);
     const body = evidencePayload(result) ?? {}, plan = object(body.plan), selected = object(plan.query_scope);
     const steps = records(body.steps), step = steps[0], page = evidencePayload(step?.result);
+    const incomplete = page && (body.truncated === true || page.truncated === true) && !continuationOf(page);
     const only = (ids:unknown, id:string) => Array.isArray(ids) && ids.length === 1 && ids[0] === id;
     if (body.schema!=='airk.workbench.result/1' || body.executed!==true || steps.length!==1 ||
         step.id!=='sources' || step.tool!=='query_scope' || step.status!=='complete' || !only(selected.project_ids,project) ||
         !only(selected.index_ids,index) || selected.member_availability!=='report' || !page ||
         typeof plan.scope_identity!=='string' || page.scope_identity!==plan.scope_identity ||
-        (body.status!=='complete' && !(body.status==='partial' && page.truncated===true)) ||
-        (body.truncated===true && page.truncated!==true)) {
+        (body.status!=='complete' && !(body.status==='partial' && (page.truncated===true || incomplete))) ||
+        (body.truncated===true && page.truncated!==true && !incomplete)) {
         throw Error('The native source plan did not return its complete scoped page.');
     }
-    return page;
+    return { payload: page, problem: incomplete ? sourceListIncomplete : undefined };
 }
 
 export class WindowProjectTree {
@@ -255,7 +269,7 @@ export class WindowProjectTree {
             for (const project of selected.project_ids) {
                 const row = choices?.namespace === selected.namespace && choices.revision === selected.expected_catalog_revision
                     ? choices.projects.find(p => p.id === project) : undefined;
-                const node: TreeNode = {kind:'project', id:treeId(), label: row && typeof row.name==='string' && row.name ? row.name : project};
+                const node: TreeNode = {kind:'project', id:treeId(), label: workbenchName('project', project, row?.name)};
                 this.entries.set(node.id,{node,project});
                 this.projects.push(node);
             }
@@ -343,10 +357,10 @@ export class WindowProjectTree {
         if (projectName) {
             await Promise.allSettled(state.nodes.map(async node => {
                 const branch = this.entries.get(node.id);
-                if (!branch || node.label !== branch.project) return;
+                if (!branch || node.label !== workbenchName('project', branch.project, undefined)) return;
                 const name = await projectName(branch.project);
                 if (name && this.snapshot()?.binding === state.binding && this.entries.get(node.id) === branch) {
-                    node.label = name;
+                    node.label = workbenchName('project', branch.project, name);
                     this.deps.changed();
                 }
             }));
@@ -387,11 +401,11 @@ export class WindowProjectTree {
             const selection = {project_ids:[branch.project],index_ids:branch.index ? [branch.index] : scope.window_scope_selection.index_ids,member_availability:'report'};
             const cursor = more ? branch.cursor : undefined;
             const page = {limit:32,max_bytes:32768,...(cursor && {cursor})};
-            const payload = node.kind==='index' && branch.index
+            const { payload, problem } = node.kind==='index' && branch.index
                 ? await sourcePage(transport,scope,branch.project,branch.index,cursor)
-                : (await readEditorEvidence(transport,node.kind==='root'
+                : { payload: (await readEditorEvidence(transport,node.kind==='root'
                     ? {tool:'airk_list_files',arguments:{prefix:branch.prefix ?? '',...page}}
-                    : {tool:'airk_query_scope',arguments:{view:'indexes',project_id:branch.project,include_watch:true,...page}},selection)).payload;
+                    : {tool:'airk_query_scope',arguments:{view:'indexes',project_id:branch.project,include_watch:true,...page}},selection)).payload, problem: undefined };
             if (this.branch(id)!==branch) return;
             const stamp = object(object(payload.selection).selection);
             if (stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity || stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision)
@@ -431,7 +445,7 @@ export class WindowProjectTree {
                     if (node.kind==='project') {
                         const membership=object(object(row.membership).membership);
                         if (membership.project_id!==branch.project || membership.index_id!==index) throw Error('The index is outside the selected project.');
-                        next.push({node:{id:treeId(),kind:'index',label:String(row.name ?? index),watchLabel:indexWatchLabel(row.watch_state)},project:branch.project,index});
+                        next.push({node:{id:treeId(),kind:'index',label:workbenchName('index', index, row.name),watchLabel:indexWatchLabel(row.watch_state)},project:branch.project,index});
                     }
                     else {
                         const path=typeof row.original_root==='string' ? displayPath(row.original_root) : '';
@@ -451,10 +465,10 @@ export class WindowProjectTree {
             node.more=!!branch.cursor;
             const members=records(payload.members);
             const pages=[payload,...members.flatMap(member=>[member,object(object(member.result).structuredContent ?? member.result)])];
-            node.partial=members.some(member=>member.is_error===true || member.outcome!=='complete') || pages.some(page=>
+            node.partial=!!problem || members.some(member=>member.is_error===true || member.outcome!=='complete') || pages.some(page=>
                 page.partial===true || page.truncated===true || !!page.cutoff || page.cursor!=null || object(page.page).cursor!=null || !!page.continuation_unavailable);
             if (node.kind==='index') node.path=node.children.length===1 && !node.partial ? node.children[0].path : undefined;
-            node.status=branch.cursor?'Truncated · more available':node.partial?'Partial · continuation unavailable':node.kind==='root'?'Indexed files':
+            node.status=problem ? problem.message + ' ' + problem.nextStep : branch.cursor?'More items available':node.partial?'Some items aren\u2019t shown':node.kind==='root'?'Indexed files':
                 node.children.length+' '+(node.kind==='project'?(node.children.length===1?'index':'indexes'):(node.children.length===1?'root':'roots'));
         } catch (error) {
             if (this.entries.get(id)===branch) node.problem=error instanceof Error ? error.message : String(error);
@@ -466,12 +480,12 @@ export class WindowProjectTree {
 
     /** Search and tree discovery use the same scoped source identities at the current catalog revision. */
     async passageIndexes(transport: ToolTransport, indexes: readonly string[], projectsByIndex: ReadonlyMap<string, Set<string>>,
-        current: () => boolean): Promise<import('./searchProjection').PassageIndex[]> {
+        current: () => boolean): Promise<SourceDiscovery> {
         const bound = this.deps.scope(), choices = this.deps.names(), key = JSON.stringify(bound);
         if (!bound || !current() || choices?.revision !== bound.window_scope_selection.expected_catalog_revision) {
             throw Error('Refresh the workspace scope before searching.');
         }
-        const result: import('./searchProjection').PassageIndex[] = [];
+        const result: PassageIndex[] = [];
         let pages = 0;
         for (const id of indexes) {
             const index = choices?.indexes.find(row=>row.id===id);
@@ -491,18 +505,19 @@ export class WindowProjectTree {
                     do {
                         if (!current() || JSON.stringify(this.deps.scope())!==key) throw Error('The workspace changed during source discovery.');
                         if (++pages>64) throw Error('Source discovery reached its page limit. Narrow the selected indexes and search again.');
-                        const payload=await sourcePage(transport,bound,project,id,cursor);
+                        const { payload, problem } = await sourcePage(transport,bound,project,id,cursor);
                         const stamp=object(object(payload.selection).selection);
                         if (payload.schema!=='airk.query-scope/1' || payload.view!=='sources' || !current() || JSON.stringify(this.deps.scope())!==key || stamp.owner!=='window' || stamp.scope_identity!==bound.scope_identity ||
                             stamp.catalog_revision!==bound.window_scope_selection.expected_catalog_revision || !Array.isArray(payload.items)) {
                             throw Error('The source catalog no longer matches the selected window.');
                         }
+                        if (problem) return { problem };
                         for (const item of payload.items.map(object)) {
                             if (item.project_id!==project || item.index_id!==id) throw Error('The service returned a different source membership.');
                             rows.push(item);
                         }
                         cursor=continuationOf(payload);
-                        if (payload.truncated && !cursor || cursor && cursors.has(cursor)) throw Error('Source discovery was truncated. Refresh the tree or narrow the search.');
+                        if (cursor && cursors.has(cursor)) return { problem: sourceListIncomplete };
                         if(cursor)cursors.add(cursor);
                     } while(cursor);
                     if(this.sourcePages.size<128) this.sourcePages.set(cacheKey,rows);
@@ -511,7 +526,7 @@ export class WindowProjectTree {
             }
             result.push({id,name:typeof index?.name==='string'?index.name:id,root:displayPath(backing.root),collection:backing.collection,sources});
         }
-        return result;
+        return { indexes: result };
     }
 
     managementTarget(selector: {id:string} | {index:string}) {

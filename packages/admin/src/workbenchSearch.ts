@@ -13,7 +13,7 @@ import { body, isCatalogId, OPS } from './operations';
 import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
-  absoluteRoot, array, browseChild, citedText, directFolderPath, fields, passageTitle, projectCode, projectDocuments, projectPassages,
+  absoluteRoot, array, browseChild, citedText, directFolderPath, fields, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,
   relativePath, rootContains, rootKey, string, workerStartRefusal,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
@@ -243,6 +243,7 @@ export type WorkbenchSearchResult = {
   partial: boolean;
   notices: string[];
   titleReads?: NativePacket[];
+  outlineEntries?: ReturnType<typeof outlineHeadings>;
   native: NativePacket[];
   selection?: Selection;
   scoring?: WorkbenchSearchScoring;
@@ -442,7 +443,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           }
           citations.push({ ...hit, title: passageTitle(hit,facts) });
         }
-        return { ...result, citations, notices, titleReads };
+        return { ...result, citations, notices, titleReads, outlineEntries: outlineHeadings(outlines.values()) };
       }
       const input = kind === 'code' ? defaultCodeSearch(query)
         : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };

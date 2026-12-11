@@ -10,7 +10,9 @@ import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbe
 import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, type SelectionCoverage } from '../../ui/src/workbench/roleReview';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
-import { array, fields, publicationNotice, relativePath, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
+import { array, fields, indexedVersion, publicationNotice, relativePath, string, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
+import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
+import { workbenchPresentation } from './WorkbenchPresentation';
 import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type BrowserRoute } from './browserRoutes';
 import { projectDestinationPath } from './browserProjectNavigation';
 import { currentSession, onSessionChange } from './session';
@@ -30,10 +32,10 @@ import type { KnownSpace } from './recordBrowser';
 const titles = {
   'Workflow guide': ['Choose a role and a starting question', 'Search the scoped index for evidence to support the next decision.'],
   Search: ['Search the project', 'Find indexed code and documents, inspect a source and choose the evidence for the next message.'],
-  'Evidence desk': ['Inspect project evidence', 'Read the indexed publication and check its citation before using it.'],
+  'Evidence desk': ['Evidence desk', 'Read the indexed publication and check its citation before using it.'],
   Briefs: ['Prepare a brief', 'Review the sources pinned for the next handoff.'],
   Conflicts: ['Resolve conflicting claims', 'Compare the governing passage, the implementation and the recorded reproduction.'],
-  'Run activity': ['Review run activity', 'Inspect the witness, command and recorded result for the selected run.'],
+  'Run activity': ['Run activity', 'See what happened during this run.'],
   'Change reports': ['Review the change report', 'Compare the requested change with the recorded evidence.'],
   Assignments: ['Review assignments', 'Inspect the available agent sessions and the work they recorded.'],
   'Query records': ['Reopen project records', 'Use an indexed record reference to inspect its source and status.'],
@@ -92,7 +94,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const [watch,setWatch] = useState<Record<string,string>>({});
   const [watchError,setWatchError] = useState('');
   const treeProject=useRef(project);
-  const [source, setSource] = useState<{title:string; text:string}>();
+  const [source, setSource] = useState<{title:string; text:string; excerpt?:string; location?:string; technical?:unknown}>();
   const sequence = useRef(0), serial = useRef(0), mounted = useRef(false);
   const loads = useRef(new Set<string>());
   const pageKey = (indexId: string) => JSON.stringify([props.scopeKey,indexId]);
@@ -229,7 +231,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
           return member.outcome !== 'complete' || member.is_error || member.truncated || member.cutoff || member.continuation_unavailable
             || body?.truncated || body?.cursor != null || body?.continuation_unavailable || fields(body?.page).cursor != null;
         });
-      const status = cursor ? 'Truncated · more available' : partial ? 'Partial listing · continuation unavailable' : 'Indexed files';
+      const status = cursor ? 'More indexed files are available' : partial ? 'Only some indexed files could be listed' : 'Indexed files';
       setPages(prior=>({...prior,[key]:{files:[...files.values()],publication,cursor,status,partial:!!partial}}));
     } catch (cause) {
       try { check(); } catch { return; }
@@ -243,14 +245,22 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     const check = currentCheck(), ticket = ++sequence.current;
     try {
       const capture = await port.captureEvidence(check);
-      const {payload} = await capture.read({tool:'airk_file_info',arguments:{...originArgs(file.origin),path:file.indexedPath}},check,()=>{},true);
+      const {payload, observation} = await capture.read({tool:'airk_file_info',arguments:{...originArgs(file.origin),path:file.indexedPath,verification:'report'}},check,()=>{},true);
       check();
       if (payload.schema !== 'airk.combined-read/1') throw Error('Missing qualified file response.');
       const verified = originatingResult(payload,file.origin);
-      if (ticket === sequence.current) setSource({title:file.path,text:JSON.stringify(verified.payload,null,2)});
+      const state = nativeSavedSourceState(verified.payload, string(verified.payload.content_hash), verified.publication);
+      const excerpt = await port.treeExcerpt(file, check).catch(() => undefined);
+      check();
+      const folder = project.members.find(member => member.id === file.origin.index_id)?.roots.find(root => root.id === file.origin.source_root_id);
+      const status = state === 'matches_index' ? 'Original matches the indexed copy'
+        : state === 'changed_since_index' ? 'Original changed since indexing'
+        : state === 'missing' ? 'Original file is missing' : 'Original file could not be verified';
+      if (ticket === sequence.current) setSource({ title: file.path, text: status + ' · ' + indexedVersion(verified.publication),
+        excerpt: excerpt?.text, location: [folder?.path, file.path].filter(Boolean).join(' / '), technical: observation });
     } catch (cause) {
       try {check();} catch {return;}
-      if (ticket === sequence.current) setSource({title:file.path,text:cause instanceof Error ? cause.message : 'File unavailable'});
+      if (ticket === sequence.current) setSource({title:file.path,text:'The indexed file could not be opened. Refresh the project tree and try again.'});
     }
   }
   const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes, coverage);
@@ -299,7 +309,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   });
   const effective = route.view === 'records' && selected !== 'Query records' ? 'Local records'
     : route.view === 'compose' ? 'Conversation' : selected;
-  const [pageTitle,subtitle] = packet ? ['Review the evidence going to the agent','Inspect the frozen attachment and its digest before choosing Send.'] : titles[effective];
+  const [pageTitle,subtitle] = packet ? ['Review the evidence going to the agent','Review the outgoing message, evidence and destination before choosing Send.'] : titles[effective];
   const activeCase = caseOpen && !packet && !props.setup && route.view!=='compose';
   const activeRun = !activeCase && !packet && reviewVisible && runFlow && route.view==='search' && !props.setup ? runLabels[runFlow] : undefined;
   const activeReview = activeRun ?? (!activeCase && !packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined);
@@ -313,13 +323,13 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     {valid ? <>
       {packet?.outcome.status==='ready' && <>{workbench.Packet(packetView!.prompt,packet.outcome.attachment_utf8,packet.outcome.receipt.packet_sha256,
         packet.outcome.receipt.attachment_bytes,packet.outcome.receipt.attachment_budget_bytes,packet.outcome.receipt.included_item_ids.length,
-        (index,root)=>project.members.find(member=>member.id===index && member.roots.some(row=>row.id===root))?.name ?? root,
+        (index,root)=>project.members.find(member=>member.id===index && member.roots.some(row=>row.id===root))?.name ?? 'Unavailable folder',
         ()=>{setPacket(undefined);setEditSelection(n=>n+1);}, position => {
           const outcome = packet.outcome;
           if (outcome.status === 'ready') return packet.evidence_warnings?.find(warning => warning.item_id === outcome.receipt.included_item_ids[position])?.status;
-        })}
+        }, { destination: packet.binding.destination, folder: packet.binding.working_directory })}
         {contextScoringLines(packet.screen_context_scoring, id => props.items.find(item => item.evidence.id === id)?.title).map(line => <p key={line}>{line}</p>)}
-        <section class="wk-card wk-source" aria-label="Local omission record"><div class="wk-eyebrow">Local omission record</div>
+        <section class="wk-card wk-source" aria-label="Excluded from this message"><div class="wk-eyebrow">Excluded from this message</div>
           {packet.outcome.receipt.omissions.length===0 ? <p>No evidence was omitted.</p> : packet.outcome.receipt.omissions.map((omission,i)=>{
             const item=props.items.find(row=>row.evidence.id===omission.item_id);
             return <div key={i}><strong>{item ? rootLabel(item)+' · '+indexedSourceLabel(item) : 'Context item'}</strong>
@@ -336,7 +346,10 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <div hidden={activeCase || !!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeCase && !activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
           removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
-          onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} reportCoverage={setCoverage} onChatContext={props.onContext}/>
+          onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} reportCoverage={setCoverage}
+          reportActivity={activity => select(({ Search: 'Search', Evidence: 'Evidence desk', Context: 'Conversation',
+            Brief: 'Briefs', 'Run activity': 'Run activity', Records: 'Local records' } as const)[activity])}
+          onChatContext={props.onContext}/>
         {role==='Developer' && <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openRun('patch')}>Review exporter patch →</button>}
         {role==='QA' && <div class="wk-run-links"><button type="button" data-run-open="worksheet" onClick={()=>openRun('worksheet')}>Reopen earlier worksheet</button>
           <button type="button" data-run-open="hold" onClick={()=>openRun('hold')}>Review retest activity</button></div>}
@@ -368,7 +381,12 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         <button type="button" class="wk-review-launch" onClick={()=>setCaseOpen(true)}>Reopen a QA Decision →</button></>}
     </> : <section class="wk-card"><h2>Index setup</h2><p>This project has no readable index.</p>
       <button type="button" onClick={()=>props.showIndexes()}>Open Index Library</button></section>}
-    {source && workbench.Source(source.title,<details open><summary>Indexed file details</summary><pre>{source.text}</pre></details>,
+    {source && workbench.Source(source.title,<section aria-label="Indexed file details">
+      {source.location && <p>{source.location}</p>}
+      <p>{source.text}</p>
+      {source.excerpt !== undefined ? <><h3>First indexed line</h3><pre>{source.excerpt}</pre></> : null}
+      {source.technical !== undefined && workbenchPresentation.TechnicalDetails({ value: source.technical, filename: 'airk-indexed-file.json' })}
+    </section>,
       <button onClick={()=>setSource(undefined)}>Close source</button>)}
   </>;
   return <>{workbench.Shell({

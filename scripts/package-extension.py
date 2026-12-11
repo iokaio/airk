@@ -49,7 +49,7 @@ MODULES = (
     "explorerSource.js", "reviewGitChanges.js",
     "indexingCatalog.js", "workbench/index.js", "workbench/panel.js", "workbench/contracts.js",
     "workbench/model.js", "workbench/webview.js", "workbench/evidencePanel.js",
-    "workbench/evidenceReads.js", "workbench/evidenceWebview.js", "workbench/export.js",
+    "workbench/evidenceReads.js", "workbench/export.js",
     "workbench/releaseInstructions.js", "workbench/searchProjection.js",
     "workbench/reviewIntents.js", "workbench/reviewOperations.js", "management/impact/impact.js",
     "management/catalog.js", "management/index.js", "management/panel.js", "management/contracts.js",
@@ -66,7 +66,7 @@ MODEL_NOTICE_FILES = ("notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6
 HOST_MARKERS = ("class ServiceClient", "class NativeControlTransport", "class NativeSession", "class IntentJournal", "class PrivateIntentStore", "function probeMcp",
                 "class ServiceConsoleController", "class RuntimeHost")
 # The update loader's inventory name rule (extensionUpdateLoader.ts); every sealed name must match it.
-LOADER_NAME = re.compile(r"(?:package\.json|images/airk\.svg|out/help-manifest\.json|out/generated/readBudget\.js|out/workbench/(?:index|panel|contracts|model|webview|evidencePanel|evidenceReads|evidenceWebview|export|releaseInstructions|searchProjection|reviewIntents|reviewOperations)\.js|out/management/(?:catalog|index|panel|contracts|native|helpPanel|webview|serviceWebview|serviceRequestPage|impact/impact)\.js|out/airkctl/bootstrap/(?:controller|release|system|provenance)\.js|out/(?:airkctl/(?:(?:agents|features|status)/)?)?"
+LOADER_NAME = re.compile(r"(?:package\.json|images/airk\.svg|out/help-manifest\.json|out/generated/readBudget\.js|out/workbench/(?:index|panel|contracts|model|webview|evidencePanel|evidenceReads|export|releaseInstructions|searchProjection|reviewIntents|reviewOperations)\.js|out/management/(?:catalog|index|panel|contracts|native|helpPanel|webview|serviceWebview|serviceRequestPage|impact/impact)\.js|out/airkctl/bootstrap/(?:controller|release|system|provenance)\.js|out/(?:airkctl/(?:(?:agents|features|status)/)?)?"
                          r"[A-Za-z0-9_-]+\.(?:js|css)|node_modules/jsonc-parser/(?:package\.json|lib/umd/(?:main|impl/[A-Za-z-]+)\.js))")
 # Executable image signatures: PE, ELF, Mach-O (thin, both byte orders) and fat/universal.
 NATIVE_MAGIC = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",

@@ -12312,3 +12312,15 @@ complete native Help results captured at the network boundary.
   19 checks and skipped one installed transport case. Packaged editor
   Help and the repository checks passed. The design review approved the
   four replacement rows at `f88618a99`.
+
+### Workbench interface review on 10 December 2026
+
+- The Evidence draft test that asserted editable native JSON and Reset was
+  replaced because the approved task form removed both controls. The typed
+  request test still checks the exact task fields and rejects invalid values.
+  The editor DOM test verifies that drafts survive task switches, and the
+  host export test checks the exact retained request and response.
+- The packet test that asserted a shortened raw revision, full revision
+  tooltip and visible digest was replaced because the approved preview uses
+  an indexed version label and closed Technical details. The replacement
+  asserts the exact attachment, full revision and digest in the disclosure.
