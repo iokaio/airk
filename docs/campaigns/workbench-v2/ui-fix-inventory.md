@@ -96,6 +96,10 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 
 | Browser Management's Investigate → Review opened Workbench Search and told the user to go to the Evidence desk themselves. | Review didn't take the user where it promised. | Fix: Review lands directly on its Workbench destination with the project kept (Browser Admin, in progress). | None, technical fix |
 
+| The VS Code result panel's Help command opened Help but was labelled "Management", because the command moved outside the Management screen registry. | Wrong label | Technical fix by the host agent | None, technical fix |
+
+**Significant layout change for the owner to see later:** N10a, a new separate confirmation for removing agent connections. Design-approved at `de2ba2823`.
+
 ## Deferred, with owner approval
 
 | Item | Reason | Owner |
