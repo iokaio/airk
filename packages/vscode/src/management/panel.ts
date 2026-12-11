@@ -145,7 +145,7 @@ export class ManagementController implements vscode.Disposable {
     private async sharedAdmin(webview: vscode.Webview, request: AdminUiRequest): Promise<void> {
         const screen = this.state.screen, generation = this.generation;
         const current = () => !this.disposed && !this.focused && this.surfaces.has(webview)
-            && screen === this.state.screen && generation === this.generation;
+            && (request.type !== 'admin.call' || screen === this.state.screen && generation === this.generation);
         if (!current()) return;
         try {
             const result = await this.native.requestSharedAdmin(screen, request, current);

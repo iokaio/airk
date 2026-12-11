@@ -38,8 +38,12 @@ test('the editor retains the original lost retry through Refresh and navigation'
         native: { status: 'failure', code: 'registry_busy' },
     } };
     const identity = { serviceInstance: 'fixture-service' };
+    let finishGreeting!: () => void;
+    const greeting = new Promise<void>(resolve => { finishGreeting = resolve; });
+    let greeted = false;
     const session = {
-        hello: true,
+        get hello() { return greeted ? true : undefined; },
+        async control() { await greeting; greeted = true; return {}; },
         captureAdmin: () => identity,
         adminCurrent: (candidate: unknown) => candidate === identity,
         adminClose: async () => {},
@@ -104,8 +108,10 @@ test('the editor retains the original lost retry through Refresh and navigation'
 
     try {
         (controller as unknown as { attach(panel: WebviewPanel): void }).attach({ webview, onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as WebviewPanel);
+        const opening = rpc();
         await send({ type: 'screen', screen: 'jobs' }, onJobs);
-        assert.deepEqual(await rpc(), { epoch: 1, serviceInstance: identity.serviceInstance, pending: [] });
+        finishGreeting();
+        assert.deepEqual(await opening, { epoch: 1, serviceInstance: identity.serviceInstance, pending: [] });
         await rpc('jobs.get', { job: { id: job } });
         const refusal = state.observations.find(row => row.operation === 'jobs.get');
         assert.deepEqual(refusal?.output, retryDelayError);
