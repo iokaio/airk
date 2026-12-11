@@ -17,12 +17,15 @@
 //   binding); indexes.list gives each registered project's `paused` flag.
 import { createIndexRequests, createJobRequests, type IndexInfo, type JobTransition } from './activityRequests';
 export type { IndexInfo } from './activityRequests';
-import type { ComponentChildren, JSX } from 'preact';
+import { h, type ComponentChildren, type JSX } from 'preact';
+import { presentError } from '../../ui/src/errorCatalog';
+import { createNameResolver } from '../../ui/src/nameResolver';
+import { presentationComponents } from '../../ui/src/presentation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { preparationOf, type CallResult } from './api';
 import { savedRequestPage } from '../../vscode/src/management/serviceRequestPage';
 import { body, isDigest, OPS } from './operations';
-import { Confirm, Field, JsonBlock, Outcome, Panel, Text, useCall, type CallState } from './render';
+import { Confirm, Panel, Text, useCall, type CallState } from './render';
 import { currentSession } from './session';
 
 type Rec = Record<string, unknown>;
@@ -31,7 +34,7 @@ const rec = (value: unknown): Rec | null =>
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const arr = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const short = (id: string): string => id.slice(0, 12);
+const ui = presentationComponents<JSX.Element>(h);
 const okValue = (result: CallResult): Rec | null => (result.kind === 'ok' ? rec(result.envelope.result) : null);
 
 /** EventRegistry::events accepts 1..=32. */
@@ -54,12 +57,12 @@ const JOB_KIND: Record<string, string> = {
   recover: 'Recovery',
   maintain: 'Maintenance',
 };
-export const jobKind = (kind: unknown): string => JOB_KIND[str(kind) ?? ''] ?? str(kind) ?? 'Job';
+export const jobKind = (kind: unknown): string => JOB_KIND[str(kind) ?? ''] ?? 'Job';
 
 export const JOB_STATE: Record<string, { text: string; tone: string }> = {
-  pending: { text: 'Waiting', tone: 'warn' },
+  pending: { text: 'Queued', tone: 'warn' },
   running: { text: 'Running', tone: 'info' },
-  succeeded: { text: 'Succeeded', tone: 'ok' },
+  succeeded: { text: 'Completed', tone: 'ok' },
   failed: { text: 'Failed', tone: 'danger' },
   canceled: { text: 'Canceled', tone: 'muted' },
 };
@@ -93,27 +96,10 @@ function eventPhrase(event: Rec): { text: string; tone: string } {
     case 'watch_disabled':
       return { text: 'Watching for source changes turned off', tone: 'warn' };
     default:
-      return { text: str(event.kind)?.replace(/_/g, ' ') ?? 'Unknown event', tone: 'muted' };
+      return { text: 'Service event', tone: 'muted' };
   }
 }
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-
-/** Refusal codes of these operations (EventError, JobError, registry). */
-const FAILURES: Record<string, string> = {
-  event_cursor_expired: 'Those older events were removed from the retained log; load the latest events again.',
-  event_scope_changed: 'The service restarted or the filter changed; load the latest events again.',
-  invalid_event_cursor: 'The event position is no longer valid; load the latest events again.',
-  invalid_event_page_limit: 'The page size must be between 1 and 32.',
-  UnknownJob: 'The service has no job with that id. It may have been removed after it finished.',
-  NotRetryable: 'This job cannot be retried in its current state.',
-  KeyExpired: 'The retry request expired; try again.',
-  KeyConflict: 'Another request already used this request key.',
-  Capacity: 'The service job queue is full; try again later.',
-  StaleWorker: 'The job belongs to an earlier worker generation.',
-  registry_busy: 'The service registry is busy; try again in a moment.',
-  invalid_registry_request: 'The service refused the request (for example, an unknown index).',
-  data_root_scope_conflict: 'The index data folder belongs to a different scope.',
-};
 
 /** RequestProgress states (contracts-gen RequestState). */
 const REQUEST_STATE: Record<string, string> = {
@@ -124,51 +110,18 @@ const REQUEST_STATE: Record<string, string> = {
   unknown: 'outcome unknown. Check Saved requests before trying again.',
 };
 
-type Problem = { code: string; sentence: string };
-
-function problemOf(result: CallResult): Problem | null {
-  switch (result.kind) {
-    case 'ok':
-      return null;
-    case 'no_session':
-      return { code: 'no_session', sentence: 'No session. Open AIRK Admin again with airk open.' };
-    case 'transport':
-      return { code: 'transport', sentence: result.message };
-    case 'failed': {
-      // Non-snake native codes (JobError) arrive as `native_refusal`.
-      const code = str(rec(result.envelope.error.native)?.code) ?? result.envelope.error.code;
-      return { code, sentence: FAILURES[code] ?? 'The service refused the request.' };
-    }
-  }
+export function ProblemLine({ state }: { state: CallState }): JSX.Element | null {
+  if (state.phase !== 'done' || state.result.kind === 'ok') return null;
+  const error = state.result.kind === 'failed' ? state.result.envelope.error : undefined;
+  const code = str(rec(error?.native)?.code) ?? error?.code;
+  const problem = presentError({ code, class: error?.class, retryable: error?.retryable,
+    retry_after_ms: error?.retry_after_ms ?? undefined }, { action: 'checking this activity', dispatch: 'read' });
+  return <p class="error" role="alert">{problem.message} {problem.nextStep}</p>;
 }
 
-export function ProblemLine(props: { state: CallState }): JSX.Element | null {
-  if (props.state.phase !== 'done') return null;
-  const problem = problemOf(props.state.result);
-  if (problem === null) return null;
-  return (
-    <p class="error" role="alert">
-      <code>
-        <Text value={problem.code} />
-      </code>{' '}
-      <Text value={problem.sentence} />
-    </p>
-  );
-}
-
-/** The complete native result, collapsed (open on failure). */
-export function Complete(props: { state: CallState; label?: string }): JSX.Element | null {
-  if (props.state.phase !== 'done') return null;
-  return (
-    <details class="complete" open={props.state.result.kind !== 'ok'}>
-      <summary>{props.label ?? 'Complete result (JSON)'}</summary>
-      <Outcome state={props.state} />
-      <details>
-        <summary>Transport observation (JSON)</summary>
-        <JsonBlock name="airk-service-observation.json" value={props.state.result} />
-      </details>
-    </details>
-  );
+export function Complete({ state }: { state: CallState; label?: string }): JSX.Element | null {
+  if (state.phase !== 'done') return null;
+  return ui.TechnicalDetails({ filename: 'airk-job-observation.json', value: state });
 }
 
 export function Badge(props: { tone: string; children: ComponentChildren }): JSX.Element {
@@ -189,6 +142,8 @@ export function useIndexes(): {
   indexes: IndexInfo[];
   nameOf: (binding: string) => string;
   reload: () => Promise<void>;
+  more: () => Promise<void>;
+  canContinue: boolean;
   catalog: CallState;
   projects: CallState;
   partial: boolean;
@@ -208,12 +163,11 @@ export function useIndexes(): {
   const context = indexRequests.bind(currentSession());
   useLayoutEffect(() => () => indexRequests.dispose(), [indexRequests]);
   const reload = (): Promise<void> => indexRequests.reload(context);
-  const { indexes, partial, registryKnown, problem, catalogCurrent, projectsCurrent } = indexRequests.snapshot();
-  const nameOf = (binding: string): string => {
-    const found = indexes.find((i) => i.binding === binding);
-    return found?.name ?? `index ${short(binding)}`;
-  };
-  return { indexes, nameOf, reload, catalog: catalogCurrent ? catalog : { phase: 'idle' },
+  const more = (): Promise<void> => indexRequests.more(context);
+  const { indexes, partial, registryKnown, problem, canContinue, catalogCurrent, projectsCurrent } = indexRequests.snapshot();
+  const names = createNameResolver(indexes.map(row => ({ kind: 'index', id: row.binding, name: row.name ?? undefined })));
+  const nameOf = (binding: string): string => names.resolve('index', binding).label;
+  return { indexes, nameOf, reload, more, canContinue, catalog: catalogCurrent ? catalog : { phase: 'idle' },
     projects: projectsCurrent ? projects : { phase: 'idle' }, partial, registryKnown, problem };
 }
 
@@ -231,7 +185,7 @@ export function IndexSelect(props: {
         {props.allLabel !== undefined ? <option value="">{props.allLabel}</option> : <option value="">Choose an index…</option>}
         {props.indexes.map((index) => (
           <option key={index.binding} value={index.binding}>
-            {index.name ?? `Unnamed index ${short(index.binding)}`}
+            {index.name && index.name !== index.binding && !/^(?:idx_|prj_|[a-f0-9]{32,}$)/i.test(index.name) ? index.name : 'Unnamed index'}
             {index.retired ? ' (retired)' : ''}
             {index.paused === true ? ' (paused)' : ''}
           </option>
@@ -254,9 +208,9 @@ type Timeline = {
   events: Rec[]; // newest first
 };
 
-export type LogTarget = { job?: string; project?: string };
+export type LogTarget = { job?: string; project?: string; label?: string };
 
-export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.Element {
+export function Activity(props: { tab?: 'jobs' | 'events' | 'requests'; onLogs?(target: LogTarget): void } = {}): JSX.Element {
   const names = useIndexes();
   // Only registered, live indexes can filter events or be paused.
   const usable = names.indexes.filter((index) => index.registered && !index.retired);
@@ -273,7 +227,6 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
   const session = currentSession();
   const jobContext = useRef({ session, generation: 0 });
   if (jobContext.current.session !== session) jobContext.current = { session, generation: jobContext.current.generation + 1 };
-  const [typedJob, setTypedJob] = useState('');
   const [pauseIndex, setPauseIndex] = useState('');
 
   /** Reads `(after, through]` for the filter; null on failure. */
@@ -287,7 +240,6 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
   const timelineTicket = useRef(0);
   const loadLatest = async (project: string | null): Promise<void> => {
     const ticket = ++timelineTicket.current;
-    setTimeline(null);
     // A one-event probe from the start gives the namespace and retained range.
     const probe = rec(okValue(await runEvents(OPS.eventsPage, body.eventsPage(project, null, 1)))?.page);
     if (probe === null) return;
@@ -337,7 +289,7 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
   }, []);
 
   const pauseInfo = names.indexes.find((i) => i.binding === pauseIndex) ?? null;
-  const pauseName = pauseInfo?.name ?? short(pauseIndex);
+  const pauseName = names.nameOf(pauseIndex);
   const pausedNow = (() => {
     const project = rec(resultOk(pause)?.project);
     if (project !== null && str(rec(project.registration)?.binding) === pauseIndex) return project.paused === true;
@@ -346,7 +298,9 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
 
   return (
     <>
-      <Panel title="Recent activity">
+      {(props.tab === undefined || props.tab === 'jobs') && <RecentJobs timeline={timeline} names={names.nameOf}
+        loading={events.phase === 'pending'} onJob={openJob} refresh={() => void loadLatest(eventIndex || null)} />}
+      {(props.tab === undefined || props.tab === 'events') && <Panel title="Recent events">
         <div class="row">
           <IndexSelect
             label="Index"
@@ -370,7 +324,7 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
         {timeline !== null ? (
           <EventTable timeline={timeline} nameOf={names.nameOf} onJob={(id) => void openJob(id)} />
         ) : events.phase === 'pending' ? (
-          <p class="muted">Loading events…</p>
+          <p role="status">Checking recent events…</p>
         ) : null}
         {timeline !== null ? (
           <div class="row">
@@ -380,10 +334,10 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
               disabled={events.phase === 'pending' || timeline.windowAfter <= timeline.floor}
               onClick={() => void loadOlder()}
             >
-              Load older
+              Load more
             </button>
             <span class="muted small">
-              {timeline.events.length} shown · sequences {timeline.windowAfter + 1}–{timeline.newest}
+              {timeline.events.length} events shown
               {timeline.windowAfter <= timeline.floor
                 ? timeline.prefixLost
                   ? ' · the oldest events were rotated out of the retained log'
@@ -392,11 +346,11 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
             </span>
           </div>
         ) : null}
-        <Complete state={events} label="Last events page: complete result (JSON)" />
-      </Panel>
+        <Complete state={events} />
+      </Panel>}
 
-      {jobId !== '' ? (
-        <Panel title="Job">
+      {jobId !== '' && props.tab !== 'requests' ? (
+        <Panel title="Selected job">
           {props.onLogs && <button type="button" class="secondary" onClick={() => props.onLogs?.({ job: jobId })}>View job logs</button>}
           <JobDetail
             key={`${jobContext.current.generation}:${jobSelection.token}:${jobId}`}
@@ -414,7 +368,7 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
         </Panel>
       ) : null}
 
-      <Panel title="Saved requests">
+      {(props.tab === undefined || props.tab === 'requests') && <Panel title="Saved requests">
         <p class="muted small">
           Requests the service has journaled and not yet finished. If a change's outcome was unknown, check here before
           trying it again.
@@ -432,9 +386,9 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
         <ProblemLine state={requests} />
         <RequestTable state={requests} nameOf={names.nameOf} onLogs={props.onLogs} />
         <Complete state={requests} />
-      </Panel>
+      </Panel>}
 
-      <Panel title="Pause or resume an index">
+      {(props.tab === undefined || props.tab === 'jobs') && <Panel title="Pause or resume an index">
         <p class="muted small">
           Pausing stops new indexing work for the index; searches keep using its published data.
         </p>
@@ -450,7 +404,10 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
           </button>
         </div>
         {names.partial ? (
-          <p class="muted small">Only the first indexes are listed; the catalog has more than this page shows.</p>
+          names.canContinue
+            ? <button type="button" class="secondary" disabled={names.catalog.phase === 'pending' || names.projects.phase === 'pending'}
+                onClick={() => void names.more()}>Load more folders</button>
+            : <p class="muted small">Some folder names are unavailable. Check the index list again.</p>
         ) : null}
         <ProblemLine state={names.catalog} />
         <ProblemLine state={names.projects} />
@@ -493,31 +450,35 @@ export function Activity(props: { onLogs?(target: LogTarget): void } = {}): JSX.
           </>
         ) : null}
         <ProblemLine state={pause} />
-        <Complete state={pause} label="Last pause or resume: complete result (JSON)" />
-      </Panel>
+        <Complete state={pause} />
+      </Panel>}
 
-      <Panel title="Open a job by id">
-        <form
-          class="row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (isDigest(typedJob)) void openJob(typedJob);
-          }}
-        >
-          <Field
-            label="Job id (64 hex characters)"
-            wide
-            value={typedJob}
-            invalid={typedJob !== '' && !isDigest(typedJob)}
-            onInput={(value) => setTypedJob(value.trim())}
-          />
-          <button type="submit" disabled={!isDigest(typedJob)}>
-            Open job
-          </button>
-        </form>
-      </Panel>
     </>
   );
+}
+
+function RecentJobs({ timeline, names, loading, onJob, refresh }: {
+  timeline: Timeline | null; names(binding: string): string; loading: boolean; onJob(id: string): void; refresh(): void;
+}): JSX.Element {
+  const jobs = new Map<string, Rec>();
+  for (const event of timeline?.events ?? []) {
+    const id = str(event.job);
+    if (id && !jobs.has(id)) jobs.set(id, event);
+  }
+  const rows = [...jobs.entries()];
+  return <Panel title="Recent jobs">
+    <button type="button" class="secondary" disabled={loading} onClick={refresh}>Check again</button>
+    {loading && ui.LoadingState({ message: 'Checking recent jobs…' })}
+    {rows.length > 0 ? ui.CompactTable({
+      label: 'Recent jobs', rows, key: ([id]) => id,
+      columns: [
+        { label: 'Job', cell: ([id, event]) => <button type="button" class="link" onClick={() => onJob(id)}>{jobKind(event.job_kind)}</button> },
+        { label: 'Index', cell: ([, event]) => names(str(event.project) ?? '') },
+        { label: 'Activity', cell: ([, event]) => eventPhrase(event).text },
+        { label: 'Time', cell: ([, event]) => localTime(event.observed_unix_ms) },
+      ],
+    }) : timeline !== null && ui.EmptyState({ title: timeline.project ? 'No jobs for this folder' : 'No recent jobs', description: 'Jobs appear here when AIRK updates an index.' })}
+  </Panel>;
 }
 
 const resultOk = (state: CallState): Rec | null =>
@@ -525,9 +486,7 @@ const resultOk = (state: CallState): Rec | null =>
 
 function JobLink(props: { id: string; onJob: (id: string) => void }): JSX.Element {
   return (
-    <button type="button" class="link" title={props.id} onClick={() => props.onJob(props.id)}>
-      <code>{short(props.id)}</code>
-    </button>
+    <button type="button" class="link" onClick={() => props.onJob(props.id)}>View job</button>
   );
 }
 
@@ -537,7 +496,7 @@ function EventTable(props: { timeline: Timeline; nameOf: (binding: string) => st
   const needle = query.trim().toLowerCase();
   const shown = needle ? t.events.filter(event => {
     const project = str(event.project);
-    return [eventPhrase(event).text, str(event.job), str(event.code), project && props.nameOf(project)]
+    return [eventPhrase(event).text, project && props.nameOf(project)]
       .some(value => value?.toLowerCase().includes(needle));
   }) : t.events;
   if (t.events.length === 0) {
@@ -567,26 +526,17 @@ function EventTable(props: { timeline: Timeline; nameOf: (binding: string) => st
             const phrase = eventPhrase(event);
             const jobId = str(event.job);
             const attempts = num(event.attempts);
-            const code = str(event.code);
             const project = str(event.project) ?? '';
             return (
               <tr key={num(event.sequence) ?? 0}>
-                <td class="nowrap" title={`sequence ${num(event.sequence) ?? '?'}`}>
+                <td class="nowrap">
                   {localTime(event.observed_unix_ms)}
                 </td>
                 <td>
                   <Badge tone={phrase.tone}>{phrase.text}</Badge>
-                  {code !== null ? (
-                    <>
-                      {' '}
-                      <code>
-                        <Text value={code} />
-                      </code>
-                    </>
-                  ) : null}
                   {attempts !== null && attempts > 1 ? <span class="muted small"> · attempt {attempts}</span> : null}
                 </td>
-                <td title={project}>
+                <td>
                   <Text value={props.nameOf(project)} />
                 </td>
                 <td>{jobId !== null ? <JobLink id={jobId} onJob={props.onJob} /> : <span class="muted">—</span>}</td>
@@ -604,12 +554,11 @@ function RequestTable(props: { state: CallState; nameOf: (binding: string) => st
   const value = resultOk(props.state);
   if (value === null) return props.state.phase === 'pending' ? <p class="muted">Loading saved requests…</p> : null;
   const pending = arr(value.pending).map(rec).filter((r): r is Rec => r !== null);
-  const capacity = num(value.capacity);
   const page = savedRequestPage(pending, index);
   return (
     <>
       <p class="muted small">
-        {pending.length} saved{capacity !== null ? ` of ${capacity} the journal can hold` : ''}.
+        {pending.length} saved {pending.length === 1 ? 'request' : 'requests'}.
       </p>
       {pending.length === 0 ? (
         <p class="muted">No requests are waiting.</p>
@@ -618,7 +567,7 @@ function RequestTable(props: { state: CallState; nameOf: (binding: string) => st
           <table class="data">
             <thead>
               <tr>
-                <th scope="col">Request</th>
+                <th scope="col">Time</th>
                 <th scope="col">Work</th>
                 <th scope="col">Index</th>
                 <th scope="col">State</th>
@@ -630,14 +579,14 @@ function RequestTable(props: { state: CallState; nameOf: (binding: string) => st
                 return (
                   <tr key={str(request.nonce) ?? ''}>
                     <td>
-                      <code title={str(request.nonce) ?? ''}>{short(str(request.nonce) ?? '')}</code>
+                      {localTime(request.observed_unix_ms ?? request.submitted_unix_ms)}
                     </td>
                     <td>{jobKind(request.kind)}</td>
-                    <td title={project}>
+                    <td>
                       <Text value={props.nameOf(project)} />
                     </td>
                     <td>
-                      <Badge tone="warn">saved, not finished</Badge>
+                      <Badge tone="warn">Waiting for the result</Badge>
                       {props.onLogs && isDigest(project) && <button type="button" class="secondary" onClick={() => props.onLogs?.({ project })}>View index logs</button>}
                     </td>
                   </tr>
@@ -717,7 +666,7 @@ function JobCard(props: {
 }): JSX.Element {
   const r = props.record;
   const state = str(r?.state) ?? '';
-  const badge = JOB_STATE[state] ?? { text: state || 'unknown', tone: 'muted' };
+  const badge = JOB_STATE[state] ?? { text: 'Status unavailable', tone: 'muted' };
   const outcome = rec(r?.outcome);
   const project = str(r?.project) ?? '';
   // JobRecord has no timestamps; the loaded events for this job supply them.
@@ -728,12 +677,12 @@ function JobCard(props: {
   return (
     <div class="job-card">
       <div class="row">
-        <code title={props.id}>{props.id}</code>
+        {r && <h3>{jobKind(r.kind)} · {props.nameOf(project)}</h3>}
         <button type="button" class="small" disabled={props.state.phase === 'pending'} onClick={props.onReload}>
-          Reload
+          Check again
         </button>
       </div>
-      {props.state.phase === 'pending' ? <p class="muted">Loading the job…</p> : null}
+      {props.state.phase === 'pending' ? <p role="status">Checking the selected job…</p> : null}
       <ProblemLine state={props.state} />
       {r !== null ? (
         <dl class="summary">
@@ -744,33 +693,17 @@ function JobCard(props: {
             <Badge tone={badge.tone}>{badge.text}</Badge>
           </dd>
           <dt>Index</dt>
-          <dd title={project}>
+          <dd>
             <Text value={props.nameOf(project)} />
           </dd>
           <dt>Attempts</dt>
           <dd>{num(r.attempts) ?? '—'}</dd>
           <dt>Outcome</dt>
           <dd>
-            {outcome === null ? (
-              <span class="muted">not finished</span>
-            ) : outcome.state === 'failed' ? (
-              <>
-                Failed with <code><Text value={str(outcome.code) ?? 'unknown'} /></code>
-              </>
-            ) : outcome.state === 'succeeded' ? (
-              outcome.revision !== null && outcome.revision !== undefined ? (
-                <>
-                  Succeeded; published revision <code><Text value={JSON.stringify(outcome.revision)} /></code>
-                </>
-              ) : (
-                'Succeeded'
-              )
-            ) : (
-              'Canceled'
-            )}
+            {outcome === null ? 'Waiting for the result' : outcome.state === 'failed'
+              ? presentError({ code: str(outcome.code) ?? undefined }, { action: jobKind(r.kind).toLowerCase(), target: props.nameOf(project) }).message
+              : outcome.state === 'succeeded' ? (outcome.revision ? 'Published an updated index' : 'Completed') : 'Canceled'}
           </dd>
-          <dt>Worker generation</dt>
-          <dd>{num(r.fencing_generation) ?? '—'}</dd>
           <dt>Timeline</dt>
           <dd>
             {seen.length === 0 ? (
@@ -780,7 +713,6 @@ function JobCard(props: {
                 {seen.map((event) => (
                   <li key={num(event.sequence) ?? 0}>
                     {localTime(event.observed_unix_ms)} — {eventPhrase(event).text}
-                    {str(event.code) !== null ? ` (${str(event.code)})` : ''}
                   </li>
                 ))}
               </ul>
@@ -792,16 +724,16 @@ function JobCard(props: {
         <div class="actions">
           {active ? (
             <Confirm
-              phrase={`cancel ${short(props.id)}`}
-              action="Cancel job"
+              phrase={`cancel ${jobKind(r.kind).toLowerCase()}`}
+              action={`Cancel ${jobKind(r.kind).toLowerCase()}`}
               danger
               disabled={props.action.phase === 'pending'}
               onConfirm={() => props.onChange('cancel')}
             />
           ) : retryable ? (
             <Confirm
-              phrase={`retry ${short(props.id)}`}
-              action="Retry job"
+              phrase={`retry ${jobKind(r.kind).toLowerCase()}`}
+              action={`Retry ${jobKind(r.kind).toLowerCase()}`}
               disabled={props.action.phase === 'pending' || props.retryBlocked !== undefined}
               onConfirm={() => props.onChange('retry')}
             />
@@ -812,15 +744,15 @@ function JobCard(props: {
       ) : null}
       {props.retryBlocked === 'unknown' ? <p class="error" role="alert">The original retry outcome is unresolved. Another retry is blocked. Inspect saved requests and current jobs in Activity; the received outcome is retained below.</p>
         : props.retryBlocked === 'capacity' ? <p role="status">This session holds the limit of unresolved generated actions. Inspect saved requests before starting another retry.</p> : null}
-      {props.onRecover && <button type="button" onClick={props.onRecover}>Read original retry receipt</button>}
+      {props.onRecover && <button type="button" onClick={props.onRecover}>Check original request</button>}
       {request ? (
         <p class={`request request-${request.state}`}>
-          Request <code>{request.nonce}</code>: <Text value={REQUEST_STATE[request.state] ?? request.state} />
+          <Text value={REQUEST_STATE[request.state] ?? 'Request status is unavailable.'} />
         </p>
       ) : null}
       <ProblemLine state={props.action} />
       {props.actionOrigin !== undefined && props.actionOrigin !== props.id ? (
-        <p class="muted">Retry of <code><Text value={props.actionOrigin} /></code> returned job <code><Text value={props.id} /></code>. Its complete result is retained below.</p>
+        <p role="status">The retry started a new job. Details below show the original request.</p>
       ) : null}
       <Complete state={props.state} label="Job: complete result (JSON)" />
       <Complete state={props.action} label="Last retry or cancel: complete result (JSON)" />
