@@ -17,6 +17,11 @@ the reviewed removal. The fixture supplies fictional session receipts and
 refuses any attempt to apply a removal. Use `--management-activity` to
 capture only the activity-removal dialog.
 
+Pass `--workbench-full-access` to recapture Workbench 46 with a fictional
+display root. This uses the compiled Workbench controller and a native VS Code
+warning. It keeps the private profile and agent homes inside the capture folder
+and cancels without changing any permissions. No service or agent is started.
+
 ## Private live-service checks
 
 The I4 launcher can run the compiled host command handlers with a real service and CLI. The driver supplies editor selections and local picker responses through its test seam. It retains the exact private I2 and owner CLI replies, projected result states and command prompt arguments. The separate native capture run supplies editor chrome evidence.

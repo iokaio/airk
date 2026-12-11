@@ -18,6 +18,7 @@
       ]
     },
     "commands": [
+      { "command": "airk.hostReview.WorkbenchFullAccess", "title": "Review Fixture: Workbench Full Access" },
       { "command": "airk.hostReview.ActivityRemoval", "title": "Review Fixture: Activity Removal" },
       { "command": "airk.hostReview.InvalidManagementRequest", "title": "Review Fixture: Invalid Management Request" },
       { "command": "airk.hostReview.RecipeHandoffFailure", "title": "Review Fixture: Recipe Handoff Failure" },
