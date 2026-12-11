@@ -10,10 +10,7 @@ export type GuideOutcome = { plan: Record<string, unknown>; result: Record<strin
 
 function scopedCounts(result: Record<string, unknown>): string[] {
   const members = array(result.members).map(fields);
-  const responses = members.length ? members.map(member => {
-    const payload = fields(fields(member.result).structuredContent);
-    return Object.keys(payload).length ? payload : evidencePayload(member.result) ?? {};
-  }) : [result];
+  const responses = members.length ? members.map(member => evidencePayload(member.result) ?? {}) : [result];
   return responses.flatMap(response => {
     const references = referenceReadResult(response);
     if (references) {

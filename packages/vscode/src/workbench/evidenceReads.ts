@@ -95,6 +95,8 @@ export function selectedEvidenceIndexes(input: EvidenceRequest, admitted: readon
 
 /** Decode the native body without changing or discarding the response envelope. */
 export function evidencePayload(response: unknown): EvidenceInput | undefined {
+    const structured = object(object(response)?.structuredContent);
+    if (structured && Object.keys(structured).length) return structured;
     const body = readResultBody(response);
     if (body !== response || !Array.isArray(body.content)) return body;
     const text = object(body.content[0])?.text;

@@ -101,8 +101,7 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
     const projected = rows.flatMap<EvidenceRow>(member => {
         const index = string(member.index_id);
         const folder = index ? name(index) : '';
-        const nested = fields(fields(member.result).structuredContent);
-        const native = Object.keys(nested).length ? nested : evidencePayload(member.result) ?? {};
+        const native = evidencePayload(member.result) ?? {};
         const content = fields(native.content);
         const decoded = Object.keys(content).length ? { ...native, ...content } : native;
         const result = referenceReadResult(decoded) ?? decoded;

@@ -406,7 +406,12 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         const verification = info.source_verification;
         publicCase(label + ' outcome', { displayed: observation,
           source_status: verification?.sources?.map(row => row.state), verification_status: verification?.status,
-          member_fields: Object.keys(info), combined_fields: Object.keys(native) });
+          member_fields: Object.keys(info), wrapper_fields: Object.keys(member ?? {}), combined_fields: Object.keys(native),
+          publication: info.publication ?? info.read?.publication,
+          source_bound: verification?.sources?.some(row => row.original_root === info.source?.root
+            && row.source_relative_path === info.source?.relative_path && row.expected_hash === info.content_hash),
+          source_publication_bound: verification?.origins?.some(row => row.publication === info.publication?.token),
+          counts: verification?.counts });
         const verified = verification?.status === 'verified' && verification.requirements_satisfied
           && verification.sources?.some(row => row.state === 'matched' && row.source_relative_path === source);
         if (verified) assert.match(observation, /Verified against the original/);
