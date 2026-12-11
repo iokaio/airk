@@ -698,8 +698,32 @@ test('project Overview and Workbench project actions keep named missing folders 
         assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
         await browser.evaluate(path + '.querySelector("summary").click()');
         const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
-        if (directory && process.env.AIRK_UI_REVIEW_SCENES?.split(',').includes(scene)) {
-          for (const capture of await captureFixturePage(browser, { origin: fixture.origin, directory, scene })) console.log(capture);
+        const selected = process.env.AIRK_UI_REVIEW_SCENES?.split(',');
+        if (workbench) {
+          assert.equal(await browser.evaluate('getComputedStyle(' + path + '.querySelector("summary")).display'), 'list-item');
+        }
+        if (directory && selected?.includes(scene)) {
+          const scrolled = workbench ? {
+            ...browser,
+            async call(method, parameters) {
+              const result = await browser.call(method, parameters);
+              if (method === 'Emulation.setDeviceMetricsOverride') {
+                await browser.evaluate(`(() => {
+                  const rail = document.querySelector(".wk-rail");
+                  const bottom = (${path}).getBoundingClientRect().bottom;
+                  rail.scrollTop += Math.max(0, bottom - Math.min(rail.getBoundingClientRect().bottom, innerHeight) + 12);
+                })()`);
+                const placement = await browser.evaluate(`(() => {
+                  const {top, bottom} = (${path}).getBoundingClientRect();
+                  return { top, bottom, viewport: innerHeight, railScroll: document.querySelector(".wk-rail").scrollTop };
+                })()`);
+                assert.ok(placement.top >= 42 && placement.bottom <= placement.viewport, JSON.stringify(placement));
+                assert.equal(await browser.evaluate('!!document.querySelector(".wk-title-bar [role=switch]") && !!document.querySelector(".wk-switch a[href]")'), true);
+              }
+              return result;
+            },
+          } : browser;
+          for (const capture of await captureFixturePage(scrolled, { origin: fixture.origin, directory, scene })) console.log(capture);
         }
       }
     } finally {

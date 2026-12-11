@@ -4,3 +4,8 @@ table[aria-label="Index library"] :is(th, td):nth-child(3) { min-inline-size: 11
 .airk-source-path { max-inline-size: 28ch; overflow-wrap: anywhere; }
 .airk-source-path > summary { cursor: pointer; }
 .airk-source-path > p { margin-block: var(--airk-gap); }
+.wk-project-tree .wb-project-coverage ul { padding-inline-start: 0; list-style: none; }
+.wk-project-tree .wb-project-coverage details.airk-source-path > summary {
+  display: list-item;
+  overflow-wrap: normal;
+}
