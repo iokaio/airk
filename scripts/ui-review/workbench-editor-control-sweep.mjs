@@ -237,6 +237,56 @@ export async function verifyEditorControls(modes, ctx) {
       await showWorkbench();
     });
   }
+  if (modes.has('selectors')) {
+    await check('Editor folder selection routes Search and Evidence through the selected native source', async () => {
+      await showWorkbench();
+      await waitForEditorProject(observe, until);
+      await activate('Search');
+      const tree = element('.wk-project-tree');
+      const index = tree + '?.querySelector(":scope > details.wk-tree-node")';
+      await visible(index, 'selected project index');
+      if (!await observe('(' + index + ')?.open')) await click('(' + index + ')?.querySelector("summary")');
+      const root = index + '?.querySelector(":scope > details.wk-tree-node")';
+      await visible(root, 'selected native source');
+      if (!await observe('(' + root + ')?.open')) await click('(' + root + ')?.querySelector("summary")');
+      await click(named('.wk-project-tree button', 'Search within root'));
+      const input = element('input[aria-label="Search project indexes"]');
+      await fill(input, 'wb_probe');
+      await click(named('.wb-search button', 'Search'));
+      const result = element('.wb-results');
+      await visible(result + '?.innerText.includes("api/probe.rs")', 'native result from the selected tree folder');
+      const receipt = element('#searchReceipt details');
+      await click(receipt + '?.querySelector("summary")');
+      const observed = JSON.parse(await observe(receipt + '?.querySelector("pre")?.textContent'));
+      assert.equal(observed.request.name, 'airk_search');
+      assert.match(observed.request.arguments.source_root_id, /^src_[a-f0-9]{32}$/);
+      assert.equal(observed.request.arguments.index_ids.length, 1);
+      mark('Editor tree scope retains one source and one index in the native search request');
+      const options = element('.wk-search-options');
+      if (!await observe('(' + options + ')?.open')) await click(options + '?.querySelector("summary")');
+      await click(named('.wk-search-options button', 'Search the whole project'));
+      await visible(options + '?.querySelector("select")', 'unrestricted project search options');
+      mark('Editor clears the tree scope and restores whole-project Search');
+      await activate('Evidence desk');
+      const area = element('[aria-label="Project evidence"]');
+      const folder = area + '?.querySelector(\'[aria-label="Evidence folder"]\')';
+      const available = '!!(' + folder + ') && [...(' + folder + ').options].some(option => option.textContent === "combined2")';
+      await visible(available, 'admitted Evidence folder option');
+      await ui.dispatch(workbench, available, '(() => { const select = ' + folder + ';'
+        + 'select.value = [...select.options].find(option => option.textContent === "combined2").value;'
+        + 'select.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
+      const form = area + '?.querySelector("form")';
+      await fill(form + '?.querySelector("input")', 'wb_probe');
+      await click(form + '?.querySelector("button[type=submit]")');
+      await visible(area + '?.querySelector(\'[aria-label="Evidence results"]\')?.innerText.includes("api/probe.rs")',
+        'native Evidence from the selected folder');
+      const detail = area + '?.querySelector("details.airk-technical-details")';
+      await click(detail + '?.querySelector("summary")');
+      const calls = JSON.parse(await observe(detail + '?.querySelector("pre")?.textContent'));
+      assert.deepEqual(calls[0].request.arguments.index_ids, observed.request.arguments.index_ids);
+      mark('Editor Evidence folder picker uses the same native index as the scoped tree');
+    });
+  }
   if (modes.has('recipes')) {
     await check('Editor saved searches and workflow guides continue in the same native project', async () => {
       await showWorkbench();

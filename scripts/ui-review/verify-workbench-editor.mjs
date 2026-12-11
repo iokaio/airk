@@ -45,7 +45,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     assert.equal(await sha256(process.env.AIRK_VERIFY_RUNNER), process.env.AIRK_VERIFY_RUNNER_SHA256);
   }
   const modes = new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
-  for (const mode of modes) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence'].includes(mode));
+  for (const mode of modes) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence', 'selectors'].includes(mode));
   const seeded = modes.has('tree') || modes.has('evidence') ? await seedSweepFiles({ client, control, folder, project }) : undefined;
   let recipes;
   if (modes.has('recipes')) {
