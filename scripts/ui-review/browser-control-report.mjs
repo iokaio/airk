@@ -18,12 +18,14 @@ const privatePath = (value, label) => {
 
 const { values } = parseArgs({ options: {
   inventory: { type: 'string' }, output: { type: 'string' }, native: { type: 'string' },
-  'review-fix': { type: 'string' }, 'expiry-fix': { type: 'string' },
+  'review-fix': { type: 'string' }, 'expiry-fix': { type: 'string' }, activity: { type: 'string' },
 } });
 const inventory = privatePath(values.inventory, 'Inventory');
 const output = privatePath(values.output, 'Report');
 const nativePath = values.native ? privatePath(values.native, 'Real service receipt') : '';
 const native = nativePath && existsSync(nativePath) ? JSON.parse(readFileSync(nativePath, 'utf8')) : null;
+const activityPath = values.activity ? privatePath(values.activity, 'Recorded activity receipt') : '';
+const activity = activityPath ? JSON.parse(readFileSync(activityPath, 'utf8')) : null;
 const reviewFix = values['review-fix'];
 const expiryFix = values['expiry-fix'];
 for (const commit of [reviewFix, expiryFix].filter(Boolean)) assert.match(commit, /^[a-f0-9]{8,40}$/);
@@ -39,6 +41,7 @@ const tests = {
   gate: fixture + 'sessionGate.dom.test.mjs · the Management shell keeps the four session-end notices and their recovery links',
   bridge: fixture + 'browserAdminContext.dom.test.mjs · generic Management keeps its actual navigation in scoped Search, Review and Evidence states',
   impact: fixture + 'browserProjectShell.dom.test.mjs · project Evidence desk retains scoped results and the Workbench navigation',
+  activity: 'packages/ui/test/runActivity.test.mjs · saved activity presents individual observed outcomes and labels asserted results',
   help: 'packages/ui/test/generatedHelp.dom.test.mjs · actual generated Admin module offers installed guides after a failed native question search',
   details: fixture + 'foundation.dom.test.mjs · shared result states, full disclosure and appearance synchronization use the browser DOM',
   apply: fixture + 'guidedSearch.dom.test.mjs · browser guided Search chooses names without IDs, sends typed search options and retains cited output and copies exact complete native bytes',
@@ -159,9 +162,22 @@ function owner({ screen, surface, state, node }) {
       return guide('const run=async', 'Submit or present ' + bridgeOperations[screen] + ' within the admitted scope');
     }
   }
+  if (screen === 'Run activity') {
+    if (['Load activity', 'Load more activity'].includes(label)) {
+      return use(admin + 'impact/BrowserImpact.tsx', "tool = 'trail_query'",
+        'Read the selected native session activity and its continuation', tests.impact,
+        label === 'Load more activity' ? 'moreActivity' : 'runActivity');
+    }
+    if (['Time (local)', 'Event', 'Subject', 'Outcome'].includes(label)) {
+      return use(ui + 'workbench/runActivity.ts', 'export function renderTrailPage',
+        'Display the observed event time, order, subject and outcome', tests.activity, 'runActivity');
+    }
+    if (label === 'Index' && element === 'select') return use(admin + 'impact/BrowserImpact.tsx', 'setIndex(event.currentTarget.value)',
+      'Choose the indexed folder for the native saved-session read', tests.impact, 'runActivity');
+    if (label === 'Check saved sessions' || /session|\d{4}/i.test(label)) return use(admin + 'impact/BrowserImpact.tsx', '<AgentTrailSessions',
+      'Read and select a named saved session from the selected index', tests.impact, 'runActivity');
+  }
   if (surface.startsWith('Browser Workbench') && (region === 'Task inputs' || /files$|session|activity/i.test(label))) {
-    if (label === 'Load activity' || label === 'Load more activity') return impact("tool = 'trail_query'", 'Read the selected native session activity and its continuation');
-    if (screen === 'Run activity' && /session|\d{4}/i.test(label)) return impact('<AgentTrailSessions', 'Read and select a named saved session from the index');
     const named = { 'Changed files': 'changes', 'Impact candidates': 'impact', 'Test candidates': 'tests',
       'Related code': 'related', 'Session map': 'map', 'Covering tests': 'covering' }[screen];
     return use(admin + 'impact/BrowserImpact.tsx', 'const request = agentFactRequest',
@@ -233,6 +249,14 @@ function assessment(record, binding) {
     status: 'blocked: source and validation mapping incomplete',
   };
   const qualified = binding.qualified;
+  if (qualified === 'runActivity' || qualified === 'moreActivity') {
+    const result = activity?.inventory?.runActivity;
+    if (result?.passed && (qualified !== 'moreActivity' || result.pageContinued)) {
+      return { result: 'Matched the recorded session and native event page in ' + activityPath, status: 'works' };
+    }
+    return { result: result?.passed ? 'The deterministic event page returned no continuation in ' + activityPath : 'No recorded native session receipt',
+      status: 'blocked: this native activity state was not exercised' };
+  }
   const test = qualified?.startsWith('evidence.') ? native?.inventory?.evidence?.[qualified.split('.')[1]] : native?.inventory?.[qualified];
   if (test?.passed === true || (test && !qualified.startsWith('evidence.') && (qualified !== 'usage' || test.case === 'named index report and CSV'))) {
     const fixed = qualified === 'evidence.handoff' ? reviewFix : qualified === 'expiredSession' ? expiryFix : undefined;
@@ -273,12 +297,15 @@ const report = [
   '## Controls', '',
   '| Screen numbers | Control | Handler file and line | Native operation or local behaviour | Real-service result | Test name | Status |',
   '| --- | --- | --- | --- | --- | --- | --- |', ...table, '',
+  '## Shared editor handoff', '',
+  'Management owns the VS Code Back to Workbench button and the joined focused-return check. Its command dispatch and remaining focus verification are in [the Management control table](../../../../wb-ui-mgmt/temp/management-review/control-verification.md).', '',
   '## Validation', '',
   ...suite.map(run => '- Admin and shared UI run ' + run.run + ' elapsed ' + run.elapsed_s + ' s with ' +
     (run.stats.find(value => value.includes(' pass ')) ?? 'unknown passing count').replace('ℹ ', '') +
     ', ' + run.timeouts + ' timeouts. Receipt ' + run.log),
   '- Approved visual replacements for Browser Admin 13, 25–27, 29 and 106 plus new 107. The separate Workbench gallery updates Browser 05 and 36 and Editor 19 and 20.',
   '- Private native service receipt ' + (nativePath || 'pending'),
+  ...(activityPath ? ['- Recorded session and event receipt ' + activityPath] : []),
   ...(native?.frontend ? ['- Browser assets ' + native.frontend.revision + ', bundle SHA-256 ' + native.frontend.bundleSha256 + '. ' + native.frontend.delivery] : []),
   '',
 ];

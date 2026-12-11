@@ -2,6 +2,8 @@
 // Run the current Admin frontend against the authenticated private native service.
 import assert from 'node:assert/strict';
 import { once, EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, realpath, watch, writeFile } from 'node:fs/promises';
@@ -157,7 +159,7 @@ async function connect(origin, assets, frontend) {
 async function waitFor(operation, after = 0, matches = () => true) {
   const signal = AbortSignal.timeout(8000);
   for (;;) {
-    const read = observations.slice(after).find(row => row.operation === operation && matches(row));
+    const read = observations.slice(after).find(row => (!operation || row.operation === operation) && matches(row));
     if (read) return read;
     await once(receipts, 'response', { signal });
   }
@@ -495,18 +497,16 @@ async function expiredSession(browser, origin) {
   const service = area('Local service');
   const check = action(service, 'Check again');
   await browser.observed(check + ' && (' + service + ').innerText.includes("The service is running")');
+  const before = observations.length;
   const { cookies } = await browser.call('Network.getCookies', { urls: [origin + '/admin/'] });
   assert.ok(cookies.length, 'The private fixture browser has no admitted cookie');
   for (const { name, domain, path } of cookies) {
     assert.equal(domain, '127.0.0.1');
     await browser.call('Network.deleteCookies', { name, domain, path });
   }
-  await browser.observed(check);
-  const before = observations.length;
-  await browser.evaluate(check + '.click()');
-  const refused = await waitFor('service.health', before);
-  assert.equal(refused.status, 401);
-  assert.equal(refused.envelope.error.code, 'admin_session_invalid');
+  // The first authenticated request may be Overview's concurrent progress read.
+  await browser.evaluate('(' + check + ')?.click()');
+  await waitFor(undefined, before, row => row.status === 401 && row.envelope.error?.code === 'admin_session_invalid');
   const notice = 'document.querySelector(".admin-session-gate")';
   await browser.observed(notice + '?.innerText.includes("Your session expired")');
   const openHelp = action(notice, 'Read offline Help');
@@ -537,10 +537,152 @@ async function enableFixtureEvidenceTools(cli, fixture, control) {
   }
 }
 
-async function fixtureImages(cli, fixture, sums) {
+async function recordedActivity(browser, { client, control, folder, project, ownerSha256 }) {
+  const args = ['--exact', 'workbench::host::tests::scope_owner_subprocess', '--ignored', '--nocapture'];
+  const owner = spawn(client, args, {
+    cwd: folder, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, AIRK_TEST_SCOPE_BROWSER_CONTROL: control,
+      AIRK_TEST_SCOPE_BROWSER_PROJECT: project, AIRK_TEST_SCOPE_BROWSER_FOLDER: folder,
+      AIRK_TEST_UI_PARITY_PERMISSIONS: '1', AIRK_TEST_SCOPE_RECORD_ACTIVITY: '1',
+      TEMP: dirname(control), TMP: dirname(control) },
+  });
+  const closed = once(owner, 'close');
+  const diagnostics = createInterface({ input: owner.stderr });
+  const element = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const button = label => action('document', label);
+  const rail = label => element('.wk-rail nav [aria-label="' + label + '"]');
+  const act = async selector => {
+    await browser.observed(selector + ' && !(' + selector + ').disabled');
+    await browser.evaluate(selector + '.click()');
+  };
+  const choose = (selector, value) => browser.evaluate(`(() => {
+    const input = ${selector};
+    input.value = ${value};
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  try {
+    const until = AbortSignal.timeout(10000);
+    for (;;) {
+      const [line] = await Promise.race([once(diagnostics, 'line', { signal: until }), closed.then(() => [])]);
+      assert.ok(line, 'The isolated recorder exited before registration');
+      if (line === 'scope-browser-helper-ready') break;
+    }
+
+    await act(rail('Conversation'));
+    const beforeClients = observations.length;
+    await act(button('Choose or refresh clients'));
+    const capabilities = successful(await waitFor('workbench.capabilities', beforeClients), 'capabilities');
+    const recipient = capabilities.clients.find(candidate => candidate.adapter_id === 'claude');
+    assert.equal(recipient?.executable, client, 'The selected client must be the verified fixture companion');
+    assert.equal(recipient?.destination, 'local deterministic fixture');
+    const picker = element('select[data-help-action=client]');
+    await browser.observed(`${picker}?.querySelector('option[value=claude]')`);
+    await choose(picker, JSON.stringify('claude'));
+    const permissions = element('.wk-permissions');
+    if (await browser.evaluate(permissions + ' && !' + permissions + '.open')) {
+      await act(permissions + '.querySelector("summary")');
+    }
+    const edit = element('[data-help-action=permission-level], [data-help-action=edit-mode]');
+    await browser.observed(edit);
+    await choose(edit, JSON.stringify('ask_before_editing'));
+    const directory = element('[data-help-action=working-folder]');
+    await browser.observed(directory + '?.options.length > 1');
+    await choose(directory, directory + '.options[1].value');
+    const message = element('textarea[data-help-action=message]');
+    await browser.evaluate(`(() => {
+      const field = ${message};
+      field.focus();
+      field.value = 'Check the isolated fixture.';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    assert.equal(await browser.evaluate(message + '.value'), 'Check the isolated fixture.');
+    await act(element('[data-help-action=prepare-turn]'));
+    await act(element('[data-help-action=send-turn]'));
+    const turn = element('[aria-label="Current turn"]');
+    await browser.observed(turn + '?.innerText.includes("fixture cwd verified")');
+    const stop = element('[data-help-action=stop-turn]');
+    await act(stop);
+    await browser.observed(stop + '?.disabled');
+
+    await act(rail('Run activity'));
+    await browser.observed(rail('Run activity') + '?.getAttribute("aria-current") === "page"');
+    assert.equal(await browser.evaluate('location.pathname'), '/admin/spaces/' + project + '/workbench/search');
+    const index = element('.project-impact [aria-label="Task inputs"] label:nth-of-type(2) select');
+    await browser.observed(index + '?.options.length > 1');
+    const selected = await browser.evaluate(index + '.options[1].value');
+    await choose(index, JSON.stringify(selected));
+    const check = button('Check saved sessions');
+    const beforeList = observations.length;
+    await act(check);
+    const read = (tool, after, extra = () => true) => waitFor('search.call', after,
+      row => row.input?.method?.tools_call?.tool === tool && extra(row));
+    const list = await read('workbench_trail_sessions', beforeList);
+    assert.equal(list.envelope.ok, true);
+    const saved = body(list.envelope.result.result);
+    assert.equal(saved.index_id, selected);
+    assert.deepEqual(list.input.selection.project_ids, [project]);
+    assert.equal(saved.sessions.length, 1, 'One deterministic turn should record one visible session');
+    const session = saved.sessions[0];
+    const sessionButton = element('ul[aria-label^="Saved activity sessions"] button');
+    await act(sessionButton);
+    await browser.observed(sessionButton + '?.getAttribute("aria-pressed") === "true"');
+    const label = await browser.evaluate(sessionButton + '.textContent');
+    assert.ok(label.trim() && !label.includes(session), 'The picker must use the dated or named session label');
+    const beforeLoad = observations.length;
+    await act(button('Load activity'));
+    const activity = await read('trail_query', beforeLoad);
+    assert.equal(activity.envelope.ok, true);
+    assert.equal(activity.input.method.tools_call.arguments.session, session);
+    assert.deepEqual(activity.input.selection.index_ids, [selected]);
+    assert.deepEqual(activity.input.selection.project_ids, [project]);
+    const page = body(activity.envelope.result.result).result;
+    assert.equal(page.status, 'found');
+    assert.equal(page.session_id, session);
+    const table = element('table[aria-label="Activity events"]');
+    await browser.observed(table + '?.tBodies[0]?.rows.length === ' + page.events.length);
+    const displayed = await browser.evaluate(`[...${table}.tBodies[0].rows]
+      .map(row => [...row.cells].map(cell => cell.innerText))`);
+    const kinds = page.events.map(item => item.row.event.kind);
+    const primary = ['command_launch', 'agent_statement', 'command_exit'];
+    assert.deepEqual(kinds.filter(kind => primary.includes(kind)), primary);
+    assert.deepEqual(displayed.map(cells => Number(cells[1].split(' · ')[0])),
+      page.events.map(item => item.row.sequence));
+    const launch = kinds.indexOf('command_launch');
+    const statement = kinds.indexOf('agent_statement');
+    assert.equal(displayed[launch][2], page.events[launch].row.event.command_text ?? 'Command text unavailable');
+    assert.equal(displayed[statement][2], page.events[statement].row.event.statement_text ?? 'Statement text unavailable');
+    assert.equal(displayed[launch][3], 'Outcome not recorded.');
+    assert.equal(displayed[statement][3], 'Outcome not recorded.');
+    assert.doesNotMatch(displayed.flat().join(' '), /\\b(?:idx_|prj_)[a-f0-9]{16,}\\b/);
+    const more = button('Load more activity');
+    assert.equal(await browser.evaluate('Boolean(' + more + ')'), Boolean(page.next_cursor));
+    if (page.next_cursor) {
+      const beforeMore = observations.length;
+      await act(more);
+      const continuation = await read('trail_query', beforeMore);
+      assert.equal(continuation.input.method.tools_call.arguments.cursor, page.next_cursor);
+      assert.equal(continuation.input.method.tools_call.arguments.session, session);
+      assert.deepEqual(continuation.input.selection, activity.input.selection);
+    }
+    return { passed: true, command: [client, ...args], ownerSha256, sessionCount: saved.sessions.length,
+      pageContinued: Boolean(page.next_cursor), displayed, controls: await observeBrowserControls(browser) };
+  } finally {
+    diagnostics.close();
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill();
+    await closed;
+  }
+}
+
+async function imageDigest(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function fixtureImages(client, cli, fixture, sums, ownerSha256) {
   const paths = [
-    await privatePath(fixture, cli, 'Fixture client'),
-    await privatePath(fixture, join(dirname(cli), 'airksvc.exe'), 'Fixture service'),
+    await privatePath(fixture, client, 'Fixture client'),
+    await privatePath(fixture, join(dirname(client), 'airksvc.exe'), 'Fixture service'),
   ];
   const digest = Object.fromEntries((await readFile(sums, 'utf8')).trim().split(/\r?\n/).map(line => {
     const match = /^([a-f0-9]{64})  (airksvc\.exe|airk\.exe)$/.exec(line);
@@ -548,18 +690,19 @@ async function fixtureImages(cli, fixture, sums) {
     return [match[2], match[1]];
   }));
   for (const path of paths) {
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(path)) hash.update(chunk);
-    assert.equal(hash.digest('hex'), digest[basename(path)], 'Fixture image differs from the shared build');
+    const name = basename(path);
+    const expected = name === 'airk.exe' && ownerSha256 ? ownerSha256 : digest[name];
+    assert.equal(await imageDigest(path), expected, 'Fixture image differs from the shared build');
   }
-  return digest;
+  if (ownerSha256) assert.equal(await imageDigest(cli), digest['airk.exe'], 'The private CLI differs from the shared build');
+  return ownerSha256 ? { ...digest, recorder: ownerSha256 } : digest;
 }
 
-async function main({ entry, fixture, cli, control, output, build, sums, project }) {
+async function main({ entry, fixture, cli, control, output, build, sums, project, client = cli, folder, ownerSha256 }) {
   assert.ok(!within(fixture, output) && fixture !== output, 'Receipts must survive disposing the fixture');
   assert.match(build, /^[a-f0-9]{8,40}$/);
   const started = performance.now();
-  const hashes = await fixtureImages(cli, fixture, sums);
+  const hashes = await fixtureImages(client, cli, fixture, sums, ownerSha256);
   const args = ['--output', 'json', 'admin', 'url', '--runtime-dir', control, '--page', 'overview'];
   const result = await command(cli, args, fixture);
   assert.equal(result.code, 0, 'The private CLI could not read the native Management bookmark');
@@ -589,6 +732,7 @@ async function main({ entry, fixture, cli, control, output, build, sums, project
       await workbenchEvidence(browser, entry.origin, project, inventory.evidence);
       await enableFixtureEvidenceTools(cli, fixture, control);
       await workbenchEvidence(browser, entry.origin, project, inventory.evidence, true);
+      if (ownerSha256) inventory.runActivity = await recordedActivity(browser, { client, control, folder, project, ownerSha256 });
     }
     inventory.expiredSession = await expiredSession(browser, entry.origin);
     assert.deepEqual(errors, []);
@@ -634,9 +778,12 @@ export async function run({ entry, project, client, control: state, folder, cata
   assert.match(basename(lease), /^browser-admin-[a-z0-9-]+$/i);
   const fixture = await privatePath(lease, dirname(state), 'Owned native capture fixture');
   await privatePath(lease, catalogRoot, 'Source fixture owner');
-  await privatePath(lease, folder, 'Fictional source folder');
-  await main({ entry, fixture, project,
-    cli: await privatePath(fixture, client, 'Private CLI'),
+  const source = await privatePath(lease, folder, 'Fictional source folder');
+  const companion = await privatePath(fixture, client, 'Private fixture companion');
+  const ownerSha256 = process.env.AIRK_ADMIN_CONTROL_RECORDER_SHA256;
+  if (ownerSha256) assert.match(ownerSha256, /^[a-f0-9]{64}$/);
+  await main({ entry, fixture, project, client: companion, folder: source, ownerSha256,
+    cli: ownerSha256 ? await privatePath(temporary, process.env.AIRK_ADMIN_CONTROL_COMMAND_CLI, 'Shared CLI copy') : companion,
     control: await privatePath(fixture, state, 'Native control directory'),
     output: await privatePath(temporary, process.env.AIRK_ADMIN_CONTROL_RECEIPTS, 'Receipt directory'),
     sums: await privatePath(temporary, process.env.AIRK_ADMIN_CONTROL_SHA256SUMS, 'Shared binary verification'),

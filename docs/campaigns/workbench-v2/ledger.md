@@ -12328,3 +12328,35 @@ complete native Help results captured at the network boundary.
 ### Browser Admin review on 10 December 2026
 
 - The legacy `Signed` assertions in `r20Lifecycle.test.mjs` inspected a retired standalone component. The production Management shell now retains its rail and renders the session notice in the active page. A headless DOM regression checks the exact restart, stop, signed-out and expired instructions in that shell, then opens offline Help without sending any native change. The lifecycle tests still verify confirmation, request custody and exact native reads.
+
+### Browser Admin verification on 11 December 2026
+
+- Copilot approved the Search and Run activity corrections at `2a54bc643`.
+  Admin and shared UI ran at concurrency two in three consecutive full runs.
+  Each selected 587 tests, passed 583 and skipped four installed-fixture
+  cases, with zero timeouts. Elapsed times were 81.606, 92.646 and 94.087
+  seconds. The final runtime revision `2f106ff8b` passed Admin typecheck.
+  Its Admin and shared UI run selected 589, passed 585 and skipped four.
+  The editor run selected 507, passed 505 and skipped two. The standalone
+  shared UI run selected 256, passed 254 and skipped two, including two
+  passing activity projection checks. Repository checks passed.
+- The private service build at `ccbda15fe` confirmed the scoped Search
+  and Review handoffs, visible native Search evidence, six Evidence desk
+  tasks, Overview observations, Usage and exact CSV bytes, and the
+  authenticated-to-expired transition with the offline Help return.
+  A valid browser authentication refusal ends the current session. An
+  unreadable reply retains its transport status for the pending caller.
+- The recorded-activity run used the same private service and the verified
+  deterministic recorder, with browser assets from joined revision
+  `db81b241a`. The selector returned one session for the chosen folder.
+  The table matched four observed events and their order. Outline capture
+  withheld the command and statement text. The service supplied no
+  continuation. The renderer test covers the continuation and visible
+  subjects from retained fixtures. The two native runs took 24.214 and
+  28.020 seconds. Native receipts, test logs, the 107-row capture list
+  and the control-level evidence and gaps are under the private
+  `temp/ui-admin/` directory.
+- Browser Admin changed rows 13, 25–27, 29 and 106, and added row 107.
+  The Workbench gallery uses the approved replacements for Browser 05
+  and 36 and Editor 19 and 20. Shared Management retains responsibility
+  for qualifying the focused editor return to Workbench.
