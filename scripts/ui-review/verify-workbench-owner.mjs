@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { privateWorkbenchClientEnvironment } from './private-workbench-client.mjs';
 
 const require = createRequire(import.meta.url);
 const extension = fileURLToPath(new URL('../../packages/vscode/', import.meta.url));
@@ -50,11 +51,12 @@ export async function run({ entry, project, client, control, folder }) {
   let child, closed, failure, turn;
   const pending = [];
   const recordingDiagnostics = [];
+  const environment = await privateWorkbenchClientEnvironment(temporary);
   const session = new AirkctlSession({ clientVersion: version, label: 'Isolated Workbench owner reproduction',
     launch(binding) {
       assert.equal(binding.path, image);
       child = spawn(image, ['--exact', 'combined_reads::ui_parity::editor_role_session', '--ignored', '--nocapture'], {
-        env: { ...process.env, AIRK_TEST_UI_EDITOR_CONTROL: control, AIRK_TEST_WB_SCOPE_HOST_IMAGE: peer },
+        env: { ...environment, AIRK_TEST_UI_EDITOR_CONTROL: control, AIRK_TEST_WB_SCOPE_HOST_IMAGE: peer },
         cwd: folder, stdio: 'pipe', windowsHide: true, shell: false,
       });
       closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));

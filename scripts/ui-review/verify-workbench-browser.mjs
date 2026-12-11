@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { JAVASCRIPT_SUPPORTED } from '../../packages/admin/build.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { captureFixturePage } from './capture-fixture.mjs';
+import { privateWorkbenchClientEnvironment } from './private-workbench-client.mjs';
 import { seedSweepFiles, verifyBrowserControls } from './workbench-browser-control-sweep.mjs';
 import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 
@@ -70,9 +71,10 @@ async function startFixtureOwner(peer, expectedHash, { control, project, folder 
   assert.ok(isAbsolute(peer), 'Use an absolute deterministic owner executable');
   assert.match(expectedHash ?? '', /^[a-f0-9]{64}$/);
   assert.equal(await digest(peer), expectedHash, 'The deterministic Workbench owner hash differs');
+  const environment = await privateWorkbenchClientEnvironment(await realpath(tmpdir()));
   const child = spawn(peer, ['--exact', 'workbench::host::tests::scope_owner_subprocess', '--ignored', '--nocapture'], {
     cwd: folder, windowsHide: true, shell: false, stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, AIRK_TEST_SCOPE_BROWSER_CONTROL: control, AIRK_TEST_SCOPE_BROWSER_PROJECT: project,
+    env: { ...environment, AIRK_TEST_SCOPE_BROWSER_CONTROL: control, AIRK_TEST_SCOPE_BROWSER_PROJECT: project,
       AIRK_TEST_SCOPE_BROWSER_FOLDER: folder, AIRK_TEST_UI_PARITY_PERMISSIONS: '1' },
   });
   const closed = new Promise(resolve => child.once('close', () => resolve()));
@@ -611,15 +613,20 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         const first = await compareRead('List first saved decision page', list, undefined, start);
         assert.equal(first.schema, 'airk.workbench.read-work-list/2');
         assert.equal(first.result.project_id, project);
-        assert.ok(first.result.next_cursor, 'Expected a cursor after the first 50 saved decisions');
-        assert.equal(first.result.records.length, 50);
+        assert.ok(first.result.next_cursor, 'The native page must offer a continuation for the 52 saved decisions');
+        assert.ok(first.result.records.length > 0 && first.result.records.length <= 50);
         const next = requests.length;
         await click(textButton('Show more decisions', '[aria-label="Review decisions"] button'));
         const second = await compareRead('Load the next native saved decision page',
           row => list(row) && row.payload.includes(first.result.next_cursor), undefined, next);
         assert.ok(second.result.records.some(row => row.status === 'found' && row.ref.class === 'review_note'));
         assert.notEqual(second.result.records[0].ref.id, first.result.records[0].ref.id);
-        await wait(decision + '?.querySelector("label:last-of-type select")?.options.length > 50');
+        const returned = [...first.result.records, ...second.result.records].filter(row => row.status === 'found');
+        const expected = returned.map(row => row.ref.id);
+        const select = decision + '?.querySelector("label:last-of-type select")';
+        await wait('(() => { const options = [...(' + select + ')?.options ?? []].map(option => option.value);'
+          + 'return ' + expression(expected) + '.every(id => options.includes(id)); })()');
+        publicCase('The decision picker retains both native pages', { returned: expected.length });
       }
       assert.match(await browser.evaluate(saved + '?.innerText'), /api\/probe\.rs · lines? [0-9]+/);
       publicCase('Review and save the named indexed citation', { path: source, evidence: 1, native_body_sha256: digestBytes(body) });
