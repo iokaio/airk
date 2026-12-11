@@ -108,12 +108,17 @@ async function createFixtureIndex(c) {
 }
 
 async function removeFixtureSet(c, fixture) {
-    const byIndex = await c.cli(['library', 'list', '--kind', 'memberships', '--index', fixture.index]);
+    const byIndex = await c.cli(['library', 'list', '--kind', 'memberships', '--index', fixture.index, '--all']);
     const [link, extra] = catalogRows(byIndex, fixture.namespace, 'membership');
-    requireInput(link && !extra && /^prj_[a-f0-9]{32}$/.test(link.project_id) && link.index_id === fixture.index,
+    const revision = String((byIndex.status === 'catalog_list' ? byIndex.pages[0] : byIndex).page.revision);
+    if (!link) {
+        const projects = await c.cli(['library', 'list', '--kind', 'projects', '--revision', revision, '--all']);
+        requireInput(!catalogRows(projects, fixture.namespace, 'project').some(project => project.name === fixture.name),
+            'The private fixture set still exists with no membership');
+        return null;
+    }
+    requireInput(!extra && /^prj_[a-f0-9]{32}$/.test(link.project_id) && link.index_id === fixture.index,
         'Expected one native index-set membership for the private fixture');
-
-    const revision = String(byIndex.page.revision);
     const detail = await c.cli(['library', 'show', '--set', link.project_id, '--revision', revision]);
     const item = detail.detail?.item;
     const project = item?.value;

@@ -5,15 +5,15 @@ const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { EditorCase, CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
-const { exitControl, verifyExitRows } = require('./previous-exit.cjs');
+const { exitControl, exitNotice, verifyServiceExit, verifyLogExit } = require('./previous-exit.cjs');
 const { catalogRows, createFixtureIndex } = require('./extension-fixture.cjs');
-const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, transferFromEditor, reviewClass } =
+const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, reviewClass } =
     require('./records-cases.cjs');
 
 const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
 const MANAGEMENT = 'document.title === "AIRK Management" && document.visibilityState === "visible"';
 const HELP = 'document.title === "AIRK Help" && !!document.querySelector("#help")';
-const RECORDS = 'section[aria-label="Project dispositions"]';
+const RECORDS = 'section[aria-label="Review decisions"]';
 const SCORING = 'airk.workbench.search-scoring/1';
 
 function body(envelope) {
@@ -52,7 +52,7 @@ function observations(name) {
 }
 
 async function click(c, predicate, selector, text) {
-    const query = 'const matches=[...document.querySelectorAll(' + JSON.stringify(selector) + ')].filter(n=>!n.disabled' +
+    const query = 'const matches=[...document.querySelectorAll(' + JSON.stringify(selector) + ')].filter(n=>!n.disabled && n.getClientRects().length' +
         (text === undefined ? '' : ' && n.textContent.trim()===' + JSON.stringify(text)) + ');';
     const ready = '(()=>{' + query + 'return matches.length===1;})()';
     if (predicate === 'renderer') {
@@ -63,6 +63,20 @@ async function click(c, predicate, selector, text) {
     }
     await readView(c, predicate, ready, 'control ' + (text ?? selector));
     await c.ui.dispatch(predicate, ready, '(()=>{' + query + 'if(matches.length!==1)return false;matches[0].click();return true;})()');
+}
+
+async function renderedTechnicalDetails(c, title, label) {
+    const find = '[...document.querySelectorAll("section.panel")].find(panel=>panel.getClientRects().length && ' +
+        'panel.firstElementChild?.textContent===' + JSON.stringify(title) + ')' +
+        '?.querySelector(":scope > details.airk-technical-details")';
+    const opened = await readView(c, MANAGEMENT, '(' + find + ')?.open === undefined ? undefined : {open:(' + find + ').open}', label);
+    const closed = '(' + find + ')?.querySelector(":scope:not([open]) > summary")';
+    if (!opened.open) {
+        await c.ui.dispatch(MANAGEMENT, '!!' + closed,
+            '(()=>{const summary=' + closed + ';if(!summary)return false;summary.click();return true;})()');
+    }
+    return JSON.parse(await readView(c, MANAGEMENT,
+        '(' + find + ')?.querySelector(":scope[open] > pre")?.innerText || undefined', label));
 }
 
 async function setInput(c, predicate, selector, value) {
@@ -173,7 +187,7 @@ async function workbenchSearch(c, query, { selection = false, timeout = 30_000 }
 async function openRecords(c) {
     await c.command('airk.workbench2.open');
     await click(c, WORKBENCH, 'button', 'Local records');
-    await readView(c, WORKBENCH, '!!document.querySelector(' + JSON.stringify(RECORDS) + ')', 'project dispositions');
+    await readView(c, WORKBENCH, '!!document.querySelector(' + JSON.stringify(RECORDS) + ')', 'review decisions');
 }
 
 async function coveringWorkspace(c, createFixture = createFixtureIndex) {
@@ -232,11 +246,12 @@ async function saveNote(c, query) {
 
 async function reopenNote(c, saved) {
     await openRecords(c);
-    const recordId = RECORDS + ' > label > input';
+    const recordId = RECORDS + ' > label > select:has(option[value="' + saved.id + '"])';
+    await click(c, WORKBENCH, RECORDS + ' button', 'Find saved decisions');
     await setInput(c, WORKBENCH, recordId, saved.id);
     const present = (await c.ui.document(WORKBENCH, '!!' + observations('__airkSuiteRecords')))?.value;
     if (!present) await listen(c, WORKBENCH, 'review.result', '__airkSuiteRecords');
-    await click(c, WORKBENCH, RECORDS + ' button', 'Reopen disposition');
+    await click(c, WORKBENCH, RECORDS + ' button', 'Open saved decision');
     const reopen = await readView(c, WORKBENCH, observations('__airkSuiteRecords') +
         '?.findLast(e=>e.result?.status==="found" && e.result.id===' + JSON.stringify(saved.id) + ')', 'reopened native review');
     const citation = reopen.result.citations.find(item => item.status === 'available');
@@ -327,6 +342,17 @@ async function withEditorRecords(c, exercise, options) {
 }
 
 async function writeRetainedRecords(c, file) {
+    const picker = '.quick-input-widget';
+    const reviewNotes = picker + ' .monaco-list-row[role="checkbox"]';
+    const pick = '(()=>{const widget=document.querySelector(' + JSON.stringify(picker) + ');' +
+        'if(!widget?.getClientRects().length || !widget.innerText.includes("Choose the types of records to export"))return null;' +
+        'return [...document.querySelectorAll(' + JSON.stringify(reviewNotes) + ')].find(row=>row.innerText.trim()==="Review notes");})()';
+    const rendererOwner = '!!document.querySelector(".monaco-workbench")';
+    await c.ui.dispatch(rendererOwner, '!!' + pick,
+        '(()=>{const row=' + pick + ';if(!row || row.getAttribute("aria-checked")!=="false")return false;' +
+        '(row.querySelector(".monaco-checkbox") ?? row).click();return true;})()', 'page');
+    await renderer(c, pick + '?.getAttribute("aria-checked")==="true"', 'Review notes selected for export');
+    await click(c, 'renderer', picker + ' button', 'OK');
     await c.ui.quickPick('Complete retained result', 'Workbench export');
     await c.ui.quickPick('Save JSON', 'Copy or save Workbench export');
     const selector = '.quick-input-widget input';
@@ -343,50 +369,50 @@ async function writeRetainedRecords(c, file) {
     await target.client.call('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
 }
 
+async function selectRecordProject(c, fixture, eventName) {
+    const project = JSON.stringify(fixture.project);
+    const choices = 'section[aria-label="This window"] ul[aria-label="Available folders and index sets"] input';
+    const selector = choices + '[value="' + fixture.project + '"]';
+    await readView(c, MANAGEMENT, '!!document.querySelector(' + JSON.stringify(selector + ':not(:disabled)') + ')',
+        'available fixture index set');
+    const script = '(()=>{const controls=[...document.querySelectorAll(' + JSON.stringify(choices) + ')];' +
+        'for(const field of controls)if(field.checked!==(field.value===' + project + '))field.click();return true;})()';
+    await c.ui.dispatch(MANAGEMENT, '!!document.querySelector(' + JSON.stringify(selector) + ')', script);
+    const section = 'section[aria-label="This window"] button';
+    await click(c, MANAGEMENT, section, 'Review selection');
+    await click(c, MANAGEMENT, section, 'Apply to this window');
+    return readView(c, MANAGEMENT, observations(eventName) +
+        '?.at(-1)?.state.observations.find(row=>row.operation==="window.scope.apply" && row.ok && ' +
+        'row.input.project_ids.length===1 && row.input.project_ids[0]===' + project + ' && !row.input.index_ids.length)',
+    'native scope grant');
+}
+
 async function prepareRecordBrowse(c, fixture) {
     await c.command('airk.management2.workspace');
     await listen(c, MANAGEMENT, 'state', '__airkSuiteScope');
-    const project = JSON.stringify(fixture.project);
-    const match = 'document.querySelector(\'input[data-scope="set"][value="\'+' + project + '+\'"]\')';
-    await readView(c, MANAGEMENT, '!!' + match, 'select the fixture index set');
-    await c.ui.dispatch(MANAGEMENT, '!!' + match, '(()=>{for(const choice of document.querySelectorAll("input[data-scope]"))choice.checked=choice===' + match + ';return true;})()');
-    await click(c, MANAGEMENT, 'button', 'Review and apply workspace scope');
-    const selected = await readView(c, MANAGEMENT, observations('__airkSuiteScope') +
-        '?.at(-1)?.state.observations.find(row=>row.operation==="window.scope.apply" && row.ok && row.input.project_ids.includes(' + project + '))', 'native scope grant');
+    const selected = await selectRecordProject(c, fixture, '__airkSuiteScope');
     await c.record('records-window-selection', selected);
-    const args = { view: 'project_list', project_id: fixture.project, classes: [reviewClass] };
     const file = path.join(c.directory, 'retained-record-list.json');
-    const request = await c.record('browse-records-request', args);
-    await c.request('recordInput', { file: path.basename(request) });
-    return { args, file };
+    return { file };
 }
 
 async function browseEditorRecords(c, fixture, notes, prepared) {
-    const { args, file } = prepared ?? await prepareRecordBrowse(c, fixture);
+    const { file } = prepared ?? await prepareRecordBrowse(c, fixture);
     await Promise.all([c.command('airk.workbench2.exportRecords'), writeRetainedRecords(c, file)]);
     const result = JSON.parse(await fs.readFile(file, 'utf8'));
     expect(result.kind === 'records' && result.pages?.length === 1 && result.selection?.mode === 'complete',
         'Expected one complete retained Records page in the editor export');
-    const editor = browsePage(result.pages[0].response, fixture.project, 50, 'full_text');
-    const cli = browsePage(await c.cli(['records', 'list', '--project', fixture.project, '--class', 'review-note']),
-        fixture.project, 50, 'full_text');
+    expect(isDeepStrictEqual(result.pages[0].request.arguments,
+        { view: 'project_list', project_id: fixture.project, classes: [reviewClass], limit: 32 }),
+        'Editor export requested a different project, record class or page size');
+    const editor = browsePage(result.pages[0].response, fixture.project, 32, 'full_text');
+    const cli = browsePage(await c.cli(['records', 'list', '--project', fixture.project, '--class', 'review-note', '--limit', '32']),
+        fixture.project, 32, 'full_text');
     expect(editor.next_cursor === null && isDeepStrictEqual(editor, cli),
         'Editor and CLI returned different complete Records pages');
     assertBrowsedNotes(editor.records, notes);
     await c.record('records-cli', cli);
     await c.takeScreenshot('records-browsing');
-}
-
-async function editorRecordRequest(c, label, request) {
-    const file = await c.record(label + '-request', request);
-    await c.request('recordInput', { file: path.basename(file) });
-    await Promise.all([
-        c.command('airk.workbench2.runRecordRequest'),
-        c.ui.confirm('Run request', ['Run the Workbench record request in the active editor using your local AIRK installation?']),
-    ]);
-    const reply = await c.request('recordReply');
-    await c.record(label + '-editor', reply);
-    return reply;
 }
 
 const cases = {
@@ -464,10 +490,14 @@ const cases = {
             c.input.pointerBefore.replace(exactDigest, '"record_sha256":"' + '0'.repeat(64) + '"'), { flag: 'wx' });
         const before = await readProcessRoster(c);
         await boot(c, { fixtureHome });
-        const recovery = await prompt(c, 'install_record_digest');
+        const recovery = await prompt(c, 'AIRK Service could not be verified. Review the installation.');
+        await status(c, 'AIRK Service unverified');
+        const verification = await c.request('fixtureInstallVerification');
+        expect(verification.state === 'unverified' && verification.code === 'install_record_digest_mismatch',
+            'The installed verifier refused the fixture for a different reason');
         await c.takeScreenshot('unverified');
         const after = await readProcessRoster(c);
-        await c.record('recovery', { recovery, before, after });
+        await c.record('recovery', { recovery, verification, before, after });
         expect(!recovery.includes('Install AIRK Service'), 'Unverified-record recovery offers fresh installation');
         const prior = new Set(before.map(row => row.ProcessId));
         expect(!after.some(row => !prior.has(row.ProcessId) && /^(airk|claude|codex|copilot|grok|agy)\.exe$/i.test(row.Name)),
@@ -533,12 +563,17 @@ const cases = {
         expect(samePath(await first(), wrapper) && (await fs.readFile(wrapper)).length === 0,
             'The foreign empty command was changed');
         await c.close();
-        const launcher = path.join(process.env.LOCALAPPDATA, 'AIRK', 'launcher', 'airk-launcher.exe');
+        const { stdout } = await c.process('pwsh', ['-NoProfile', '-Command',
+            '[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)']);
+        const launcher = path.join(stdout.trim(), 'AIRK', 'launcher', 'airk-launcher.exe');
+        expect(path.isAbsolute(launcher), 'The legacy launcher needs the Windows known-folder path');
         await fs.writeFile(wrapper, '@echo off\r\n"' + launcher + '" %*\r\nexit /b %errorlevel%\r\n');
         expect(samePath(await first(), wrapper), 'Fixture wrapper is not first on PATH');
         await boot(c, { extraPath: search });
         await status(c, 'AIRK');
         const after = await c.ui.until(async () => {
+            try { await fs.lstat(wrapper); return false; }
+            catch (error) { if (error.code !== 'ENOENT') throw error; }
             const resolved = await first();
             return samePath(resolved, c.input.airk) && resolved;
         }, 'verified shim retirement', 30_000);
@@ -711,14 +746,14 @@ const cases = {
         let changed = false;
         async function toggle(enabled) {
             await c.command('airk.management2.scoring');
-            const button = enabled ? 'Enable Search reranking' : 'Turn off Search reranking';
-            const ready = '[...document.querySelectorAll("button")].some(b=>b.textContent.trim()===' + JSON.stringify(button) + '&&!b.disabled)';
-            await readView(c, MANAGEMENT, ready, button);
+            const choice = 'li:has(#scoring-search)';
+            const review = 'section[aria-label="Review Sort passage search results"]';
+            const checked = 'document.querySelector(' + JSON.stringify(choice + ' input[type="checkbox"]') + ')?.checked';
+            await readView(c, MANAGEMENT, checked + ' === ' + !enabled, 'original editor scoring setting');
+            await click(c, MANAGEMENT, choice + ' button', 'Review setting');
             changed = true;
-            await click(c, MANAGEMENT, 'button', button);
-            const settled = enabled ? 'Turn off Search reranking' : 'Enable Search reranking';
-            await readView(c, MANAGEMENT, '[...document.querySelectorAll("button")].some(b=>b.textContent.trim()===' +
-                JSON.stringify(settled) + '&&!b.disabled)', 'settled editor scoring setting');
+            await click(c, MANAGEMENT, review + ' button', enabled ? 'Turn on' : 'Turn off');
+            await readView(c, MANAGEMENT, checked + ' === ' + enabled, 'settled editor scoring setting');
             const actual = await c.cli(['scoring', 'status']);
             expect(actual.search_enabled === enabled, 'CLI scoring setting differs from the reviewed editor setting');
             await c.takeScreenshot(enabled ? 'enabled' : 'disabled');
@@ -769,12 +804,6 @@ const cases = {
     async '13.11'(c) {
         await withEditorRecords(c, (fixture, notes) => browseEditorRecords(c, fixture, notes));
     },
-    async '13.12'(c) {
-        await withEditorRecords(c, async (fixture, [note]) => {
-            await transferFromEditor(c, fixture, note, (label, request) => editorRecordRequest(c, label, request));
-            await c.takeScreenshot('records-transfer');
-        }, { persistent: true });
-    },
     async '13.13'(c) {
         const manifest = JSON.parse(await fs.readFile(path.join(c.installed,'package.json'),'utf8'));
         const {views,viewsContainers,commands} = manifest.contributes;
@@ -788,7 +817,7 @@ const cases = {
         expect(!commands.some(row => row.command.startsWith('airk.explorer.') || row.command === 'airk.workbench.focus'),
             'retired_view_command');
         await boot(c,{workspace:c.input.munarium});
-        await click(c,'renderer','.activitybar [role="tab"][aria-label^="AIRK"]');
+        await click(c,'renderer','.activitybar [aria-label^="AIRK"][role="tab"], .activitybar [aria-label^="AIRK"][role="button"]');
         await readView(c,WORKBENCH,'document.visibilityState === "visible"','main Workbench from the activity bar');
         await c.takeScreenshot('activity-bar-workbench');
     },
@@ -821,19 +850,24 @@ const cases = {
         await boot(c,{workspace:c.input.munarium});
         await c.command('airk.management2.service');
         await readView(c,MANAGEMENT,'(window.__airkSuitePanel = performance.timeOrigin)','Management panel identity');
-        for (const [action,label] of [['stop','Stop'],['restart','Stop for restart']]) {
+        for (const [action,label] of [['stop','Stop AIRK Service'],['restart','Stop for restart']]) {
             const before = (await c.cli(['service','health'])).observation;
             let stopped = false;
             try {
-                await click(c,MANAGEMENT,'button','Review ' + label);
-                const preparation = await readView(c,MANAGEMENT,'document.querySelector("[aria-label=\\"Service lifecycle\\"] pre")?.textContent',
-                    'prepared service operation');
-                expect(JSON.parse(preparation).service_instance === before.instance,'lifecycle_review_instance_mismatch');
-                await click(c,MANAGEMENT,'button','Apply reviewed action');
-                await click(c,'renderer','.monaco-dialog-box .monaco-button','Apply reviewed action');
+                const status = await renderedTechnicalDetails(c, 'Service status',
+                    'authenticated service observation');
+                expect(status.result?.envelope?.result?.observation?.instance === before.instance,
+                    'lifecycle_review_instance_mismatch');
+                await click(c, MANAGEMENT, 'button', 'Review ' + action);
+                const confirm = 'form.confirm';
+                const button = confirm + ' button[type="submit"]';
+                const phrase = action + ' service';
+                await readView(c, MANAGEMENT, 'document.querySelector(' + JSON.stringify(button) + ')?.disabled === true',
+                    'Lifecycle confirmation is required');
+                await setInput(c, MANAGEMENT, confirm + ' input', phrase);
                 stopped = true;
-                await readView(c,MANAGEMENT,'!document.querySelector("[aria-label=\\"Service lifecycle\\"] pre") && ' +
-                    'document.body.innerText.includes("Start AIRK Service")','service exit');
+                await click(c, MANAGEMENT, button, label);
+                await readView(c, MANAGEMENT, 'document.body.innerText.includes("Start AIRK Service")', 'service exit');
                 await c.ui.until(async () => (await c.cli(['service','status'])).service.state === 'not_running',
                     'previous service stopped',90_000);
                 await click(c,MANAGEMENT,'button','Start AIRK Service');
@@ -865,12 +899,8 @@ const cases = {
                 const windows = [await boot(c,{workspace}), await boot(reader,{workspace})];
                 expect(windows[0].pid !== windows[1].pid && !samePath(c.profile,reader.profile),'private_profiles_not_distinct');
                 await c.command('airk.management2.workspace');
-                const selector = 'input[data-scope="set"][value="' + fixture.project + '"]';
                 await listen(c,MANAGEMENT,'state','__scopePair');
-                await readView(c,MANAGEMENT,'!!document.querySelector(' + JSON.stringify(selector) + ')','fixture set in window scope');
-                await c.ui.dispatch(MANAGEMENT,'!!document.querySelector(' + JSON.stringify(selector) + ')','(()=>{for(const item of document.querySelectorAll("input[data-scope]"))item.checked=item.matches(' + JSON.stringify(selector) + ');return true;})()');
-                await click(c,MANAGEMENT,'button','Review and apply workspace scope');
-                await readView(c,MANAGEMENT,observations('__scopePair') + '?.at(-1)?.state.observations.find(o=>o.ok && o.operation==="window.scope.apply" && o.input.project_ids.includes(' + JSON.stringify(fixture.project) + '))','applied fixture set');
+                await selectRecordProject(c, fixture, '__scopePair');
                 const prepared = await prepareRecordBrowse(reader, fixture);
                 await c.command('airk.workbench2.open');
                 const outcomes = await Promise.allSettled([
@@ -908,16 +938,26 @@ const cases = {
         await boot(c);
         for (const screen of ['service','jobs']) {
             await c.command('airk.management2.' + screen);
-            const operation = screen === 'jobs' ? 'logs.recent' : 'service.health';
-            await listen(c,MANAGEMENT,'state','__exitState');
-            if (screen === 'service') await click(c,MANAGEMENT,'button','Refresh');
-            else await click(c,MANAGEMENT,'button','Read owner-wide service tail');
-            await readView(c,MANAGEMENT,observations('__exitState') + '?.at(-1)?.state.observations.find(r=>r.ok && r.operation===' + JSON.stringify(operation) + ')',
-                screen + ' received its native exit observation');
-            const expression = screen === 'service' ? '[document.body.innerText]' :
-                '[...document.querySelectorAll("p[role=status]")].filter(el=>el.getClientRects().length).map(el=>el.innerText)';
-            const notices = await readView(c,MANAGEMENT,expression,'previous exit text');
-            verifyExitRows(notices,control,screen);
+            const service = screen === 'service';
+            if (!service) {
+                await click(c, MANAGEMENT, '[aria-label="Jobs and logs views"] button', 'Logs');
+                await click(c, MANAGEMENT, 'button', 'Check recent service logs');
+            }
+            const title = service ? 'Service status' : 'Recent service logs';
+            const details = await renderedTechnicalDetails(c, title, screen + ' previous-exit details');
+            const result = details.result?.envelope?.result;
+            const notice = JSON.stringify(exitNotice);
+            if (service) {
+                verifyServiceExit(result.observation, control);
+                const count = await readView(c, MANAGEMENT, '[...document.querySelectorAll("[role=status]")]' +
+                    '.filter(row=>row.getClientRects().length && row.innerText.includes(' + notice + ')).length + 1', 'Service exit notice count');
+                expect(count - 1 === Number(control.forced), 'Service rendered the wrong previous-exit notice');
+            } else {
+                const position = verifyLogExit(result.page.records, control);
+                if (control.forced) await readView(c, MANAGEMENT,
+                    'document.querySelectorAll(\'table[aria-label="Log entries"] tbody tr\')[' + position + ']?.innerText.includes(' + notice + ')',
+                    'previous exit in the matching log row');
+            }
             await c.takeScreenshot(screen + '-previous-exit');
         }
         await c.record('exit-control',control);

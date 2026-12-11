@@ -64,6 +64,15 @@ export async function command(image, args, cwd, timeout = 45000) {
   }
 }
 
+export async function technicalDetails(scope) {
+  const details = scope.locator('details.airk-technical-details:visible');
+  await details.waitFor({state: 'visible'});
+  if (await details.getAttribute('open') === null) await details.locator(':scope > summary').click();
+  const json = details.locator(':scope > pre');
+  await json.waitFor({state: 'visible'});
+  return JSON.parse(await json.innerText());
+}
+
 export function body(value) {
   assert.ok(!value?.isError, 'Native read reported an error');
   if (value?.structuredContent) {

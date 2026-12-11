@@ -41,9 +41,9 @@ test('all editor cases use unattended trust settings and only 13.18 observes Res
 
 const currentSchema = 'airk-install-record/2';
 
-test('section 13 includes browsing and portable transfer in the installed editor', () => {
+test('section 13 keeps the automated editor cases and leaves N15 to the manual checklist', () => {
     assert.deepEqual(Object.keys(cases).filter(id => id.startsWith('13.')).sort(),
-        Array.from({ length: 18 }, (_, i) => '13.' + (i + 1)).sort());
+        Array.from({ length: 18 }, (_, i) => '13.' + (i + 1)).filter(id => id !== '13.12').sort());
 });
 
 test('a live version mismatch requires an explicit diagnostic override', () => {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { browserStep, catalogRows, exact, i3, visit } from './browser-common.mjs';
 import records from './records-cases.cjs';
 
-const { reviewClass, readBody, browsePage, assertBrowsedNotes, assertCompleteBundle, seedRecords } = records;
+const { reviewClass, readBody, browsePage, assertBrowsedNotes, assertCompleteBundle, seedRecords, transferWithNative } = records;
 
 async function projectCall(c, project, operation, request) {
   const response = await i3(c.page, operation, request, project);
@@ -176,7 +176,11 @@ async function consoleSetRead(c, fixture, phase, notes) {
 
 export const browserRecordCases = {
   '6.10': async (c, fixture) => browse(c, fixture, await seedRecords(c, fixture)),
-  '6.11': async (c, fixture) => download(c, fixture, (await seedRecords(c, fixture))[0]),
+  '6.11': async (c, fixture) => {
+    const [note] = await seedRecords(c, fixture);
+    await download(c, fixture, note);
+    await transferWithNative(c, fixture, note);
+  },
   '6.12': async (c, fixture) => {
     const notes = await seedRecords(c,fixture);
     await openRecords(c,fixture);

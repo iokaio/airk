@@ -12954,3 +12954,21 @@ map remain under the receipt directory, totaling 1,734,277,163 file bytes.
 
 The signed fixes are local to `fix/ci-linux`, based on `6e4fc9567`.
 Hosted verification remains pending on that branch.
+
+## 11 December 2026 — Installed 1.8.231 suite triage
+
+The worker classified all 79 failed or unreached selectors and updated the suite for the approved UI and current contracts. The work is on fix/integrated-suite-1.9 from onnx/integrate at 78e24f384. The report records the editor Records transfer gap in 13.12 and the expected reachable cases on 1.8.232. [Classification and product handoff](installed-suite-1.8.231-triage.md)
+
+Windows shell, default token owner and active Explorer matched TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP was unavailable. The 1.8.231 browser and CLI whole-set Search and native code-facts replies match under the corrected comparators. The unrelated catalog revision change still fails the retained Markdown comparison.
+
+Offline Python discovery selected 1,382 tests with 22 skips. Its three initial packaging errors came from absent compiled inputs. Offline locked Admin and VS Code dependencies and the VS Code compile succeeded. The affected compare-reads and packaging modules then passed 50 tests, including the three initially blocked cases. The integrated-suite Python selection passed 33 with the provisioned console dependencies. Node selected 90 tests, with 88 passes and two existing skips. Syntax checks selected 31 JavaScript and 14 PowerShell files. The focused Windows execution guard passed 57 checks, keep-data harness passed 35 and the binding and smoke-set cleanup controls passed. The unrelated AWS PowerShell unit check requires a source script absent from the baseline. The version-resource PowerShell script requires a native artifact and received syntax validation for this offline assignment.
+
+The logs are under the verified user temporary directory airk-suite-1.9-offline-task_d66443b57f34. The compiled extension and two locked dependency trees occupy 138,425,060 bytes in ignored workspace paths. No Cargo build or installed journey ran. The coordinator owns independent review and the signed 1.8.232 rerun.
+
+### 13.12 Records handoff for the 1.8.232 rerun
+
+The 10 December owner decision retired the editor request and response flow because exact native operations now belong to the CLI. Case 13.12 follows the manual N15 route in the coordinator's private desktop lane. After choosing Import saved searches and guides and Open browser Workbench, verify the exact fixture project's Local records page opens signed in. Browser 6.11 keeps the Local records download and runs the exact native v3 review, stale-scope refusal, narrow import, archive marker, reopen, re-export, duplicate import, removal and same-instance retirement checks. Case 13.11 retains its editor browse and export. [Owner decision](ui-fix-inventory.md#owner-decisions-on-the-interface) · [N15 steps and evidence](../../../scripts/integrated-suite/vscode-extension.md#1312-browser-import-handoff)
+
+The coordinator's 1.8.232 lane permits visible windows with private profiles, including the two simultaneous VS Code windows in 13.16 and the graphical installer journeys in 15.1 and 15.4-gui. The 1.8.231 verdicts still reflect the earlier window limit.
+
+The Windows token and default owner again matched TYAI\tdotn and SID S-1-5-21-3678370870-3858642417-826968105-1002. The focused browser and extension Node suites selected 43 tests, with 41 passes and two existing skips. Seven changed JavaScript files and the PowerShell launcher passed syntax checks. The PowerShell dry-run redirected an explicit 13.12 selection to N15 and preserved 13.11 and 13.16 selection. The repository check passed for 6,604 public files. The relocated transfer uses the same v3 assertions as the retired editor driver. Logs are under the verified user temporary directory airk-suite-n15-task_0996ac494105. The coordinator owns the installed 6.11, 13.12 and visible-window observations.

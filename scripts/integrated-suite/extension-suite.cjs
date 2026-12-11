@@ -29,8 +29,9 @@ async function native(input, args, cwd = input.run) {
     const { stdout } = await execute(input.airk, [...args, '--output', 'json'], { cwd, timeout: 45_000, windowsHide: true });
     return JSON.parse(stdout);
 }
-async function archive(file, digest) {
-    const { stdout } = await execute('python', ['-B', path.join(__dirname, 'extension-inventory.py'), file, digest], {
+async function archive(file, digest, predecessor = false) {
+    const { stdout } = await execute('python', ['-B', path.join(__dirname, 'extension-inventory.py'), file, digest,
+        ...(predecessor ? ['--predecessor'] : [])], {
         windowsHide: true, timeout: 25_000,
     });
     return JSON.parse(stdout);
@@ -89,7 +90,7 @@ async function resolveEditor(input) {
 
 async function preflight(input) {
     await resolveEditor(input);
-    if (input.cases.includes('12.6') && input.previousVsix) input.previous = await archive(input.previousVsix, input.previousVsixSha256);
+    if (input.cases.includes('12.6') && input.previousVsix) input.previous = await archive(input.previousVsix, input.previousVsixSha256, true);
     input.pointerBefore = await optionalRead(input.pointer);
     if (input.allowServiceRemoval) {
         requireInput(!input.pointerBefore, 'The no-service check requires an already empty disposable installation');
@@ -133,7 +134,7 @@ async function runCase(input, id, preflightIssue) {
         if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('missing input', 'empty_slot_transition_required');
         if (preflightIssue) throw preflightIssue;
         if (id === '12.6') verifyUpgradePair(input);
-        if (id.startsWith('13.') && !['13.6', '13.11', '13.12', '13.16', '13.17', restrictedCase].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
+        if (id.startsWith('13.') && !['13.6', '13.11', '13.16', '13.17', restrictedCase].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
         await write(path.join(c.profile, 'User', 'settings.json'), {
             ...EDITOR_SETTINGS, ...trustSettings(id === restrictedCase), ...(['13.11','13.16'].includes(id) ? { 'files.simpleDialog.enable': true } : {}),
         });

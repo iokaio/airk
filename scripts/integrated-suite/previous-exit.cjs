@@ -47,7 +47,27 @@ function verifyExitRows(rows, control, surface) {
         for (const row of rows) verifyExitText(row,control,surface);
     }
 }
-module.exports = {exitControl,verifyExitText,verifyExitRows};
+const exitNotice = 'The previous service session ended without a recorded stop';
+
+function verifyServiceExit(observation, control) {
+    assert.equal(observation.instance, control.replacement.instance);
+    assert.deepEqual(observation.previous_exit ?? null, control.replacement.previous_exit ?? null);
+}
+
+function verifyLogExit(records, control) {
+    assert.ok(Array.isArray(records), 'The log view has no native record inventory');
+    const matching = records.flatMap((row, position) => row.kind === 'previous_instance_ended_without_record' &&
+        row.previous_exit?.instance === control.prior.instance ? [position] : []);
+    assert.equal(matching.length, Number(control.forced), 'The logs misreported the prior service exit');
+    if (control.forced) {
+        const row = records[matching[0]];
+        assert.equal(row.instance, control.replacement.instance);
+        assert.deepEqual(row.previous_exit, control.replacement.previous_exit);
+    }
+    return matching[0];
+}
+
+module.exports = {exitControl,verifyExitText,verifyExitRows,exitNotice,verifyServiceExit,verifyLogExit};
 
 async function combinedExitSummary(directories) {
     assert.equal(directories.length,4,'exit_gate_inputs_missing: supply clean browser/editor and forced browser/editor runs');

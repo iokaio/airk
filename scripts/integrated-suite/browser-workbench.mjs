@@ -91,12 +91,12 @@ async function cite(c, query, suffix, prior) {
   const payload = body(packet);
   const revisions = new Set(payload.ranking.filter(row => row.origin.source_relative_path === query.path)
     .map(row => payload.publication_vector.members[row.origin.publication_ref.member].publication.token));
-  const summary = viewer.getByText('Indexed publication', {exact:true});
-  await summary.click();
-  const publication = summary.locator('..');
-  const revision = publication.locator(':scope > code');
-  await revision.waitFor({state:'visible'});
-  assert.ok(revisions.has(await revision.innerText()), 'Viewer did not render the cited indexed publication');
+  const disclosure = viewer.locator('details.airk-technical-details:visible');
+  await disclosure.locator(':scope > summary').click();
+  const publication = disclosure.locator(':scope > pre');
+  await publication.waitFor({state:'visible'});
+  const {revision} = JSON.parse(await publication.innerText());
+  assert.ok(revisions.has(revision), 'Viewer did not render the cited indexed publication');
   await c.capture('citation-' + suffix);
   return viewer;
 }
@@ -207,10 +207,12 @@ function dispositionResponse(page, action, interact) {
 }
 
 async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
-  const area = c.page.getByRole('region',{name:'Project dispositions'});
-  await area.getByRole('combobox',{name:'Record index',exact:true}).selectOption(fixture.index);
-  await area.getByLabel('Saved record ID',{exact:true}).fill(saved.id);
-  const opened = await dispositionResponse(c.page,'reopen',() => button(area,'Reopen disposition').click());
+  const area = c.page.getByRole('region',{name:'Review decisions',exact:true});
+  await area.getByRole('combobox',{name:'Folder',exact:true}).selectOption(fixture.index);
+  await button(area,'Find saved decisions').click();
+  const selection = area.getByRole('combobox',{name:'Saved decision',exact:true});
+  await selection.selectOption(saved.id);
+  const opened = await dispositionResponse(c.page,'reopen',() => button(area,'Open saved decision').click());
   assert.equal(opened.status,'found');
   assert.equal(opened.id,saved.id);
   assert.ok(opened.author.startsWith(fixtureNotePrefix));
@@ -357,9 +359,9 @@ async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
   await exact(c.page,'link','Local records').click();
   await c.page.waitForURL(c.origin + base + 'records');
   await c.capture('fixture-note-form');
-  const area = c.page.getByRole('region',{name:'Project dispositions'});
-  await area.getByRole('combobox',{name:'Record index',exact:true}).selectOption(fixture.index);
-  await area.getByText(/1 selected citations? from this project/i).waitFor();
+  const area = c.page.getByRole('region',{name:'Review decisions',exact:true});
+  await area.getByRole('combobox',{name:'Folder',exact:true}).selectOption(fixture.index);
+  await area.getByText('1 selected citation',{exact:true}).waitFor();
   await area.getByLabel('Reviewer',{exact:true}).fill(fixtureNotePrefix);
   await area.getByLabel('Review note',{exact:true}).fill(note);
   const saved = await dispositionResponse(c.page,'save',() => button(area,'Save recommendation').click());
@@ -516,7 +518,8 @@ export const workbenchCases = {
     }
   },
   '6.8': async c => {
-    await openView(c,'search');
+    const base = boundProject(c);
+    await openView(c,'search',base);
     await search(c,c.queries[0],{suffix:'baseline',compare:false});
     const {page} = c;
     const query = c.queries[1];
@@ -527,21 +530,36 @@ export const workbenchCases = {
     try {
       await input.press('Enter');
       // Only the in-flight search may lose its connection while stopped.
-      outageEnded = c.expectOutage([new URL((await requested).url()).pathname]);
+      const pending = await requested;
+      outageEnded = c.expectOutage([new URL(pending.url()).pathname]);
       stopping = c.cli(['service','stop'], {name:'stop'});
       await stopping;
-      // A typed retryable native refusal, or the transport state Admin shows
-      // when the service stops answering (packages/admin/src/api.ts NOT_RUNNING).
-      await page.getByRole('alert')
-        .filter({hasText:/retry|unavailable|interrupted|^The service did not answer\. If it is stopped, start it with airk service start/i})
-        .first().waitFor();
+      const failure = page.getByRole('alert').filter({hasText:/Couldn’t search the selected folders\. Check your folders in Search options, then select Search again\.|retry|unavailable|interrupted|^The service did not answer\. If it is stopped, start it with airk service start/i});
+      await failure.first().waitFor();
+      const response = await pending.response();
+      const transport = pending.failure();
+      if (response) {
+        const packet = await response.json();
+        assert.equal(packet.ok, false, 'The interrupted search completed before stop');
+        assert.equal(packet.error?.retryable, true, 'The interrupted search did not return a retryable refusal');
+        await c.record('interrupted-search', packet);
+      } else {
+        assert.match(transport?.errorText ?? '', /^net::ERR_(CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE)$/);
+        await c.record('interrupted-search', transport);
+      }
       await c.capture('interrupted');
     } finally {
-      if (stopping) await c.restore(() => c.cli(['service','start'], {name:'start'}));
+      try {
+        if (stopping) await c.restore(() => c.cli(['service','start'], {name:'start'}));
+      } finally {
+        outageEnded();
+      }
     }
-    outageEnded();
+    const ticket = await c.mint('admin');
+    await navigateEntry(page,ticket.entry,c.origin);
+    await openView(c,'search',base);
     await search(c,query,{suffix:'recovered'});
-    assert.ok(!(await page.getByRole('alert').filter({hasText:/retry|interrupted|The service did not answer/i}).count()));
+    assert.equal(await page.getByRole('alert').filter({hasText:/Couldn’t search the selected folders|retry|interrupted|The service did not answer/i}).count(),0);
   },
   '6.9': async c => {
     const base = boundProject(c);
@@ -549,7 +567,7 @@ export const workbenchCases = {
     await queryInput(c.page).waitFor();
     await c.capture('search');
     await openView(c,'records',base);
-    await c.page.getByRole('region',{name:'Project dispositions'}).waitFor();
+    await c.page.getByRole('region',{name:'Review decisions',exact:true}).waitFor();
     await c.capture('record-note');
     await openView(c,'compose',base);
     await c.page.locator('[data-help-action=message]:visible').first().waitFor();

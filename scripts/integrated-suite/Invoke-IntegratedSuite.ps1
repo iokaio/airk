@@ -765,7 +765,11 @@ function Index-Munarium {
         $data = $d.inventory.locations | Where-Object kind -eq 'data'
         Require ($data.bytes -gt 0 -and $data.complete -eq $true) 'The inventory did not observe a complete nonzero data size.'
     } | Out-Null
-    Air '3.4-files' @('files') $repo { param($d) Require ($d.paths.Count -gt 0 -or $d.items.Count -gt 0) 'No indexed paths.' } | Out-Null
+    Air '3.4-files' @('files') $repo {
+        param($d)
+        $members = @(Read-PublishedMembers $d)
+        Require ($members.Count -eq 1 -and ($members[0].body.paths.Count -gt 0 -or $members[0].body.items.Count -gt 0)) 'No indexed paths for the selected index.'
+    } | Out-Null
     $map = Air '3.4-map' @('map') $repo -RefusalCode 'tool_disabled'
     if ($map.data.error.code -eq 'tool_disabled') {
         Record-Conditional '3.4-map-evidence' $map.data.error.message
@@ -774,6 +778,9 @@ function Index-Munarium {
         $file = $cases.files[$kind]
         Air "3.4-info-$kind" @('info',$file.path) $repo {
             param($d)
+            $members = @(Read-PublishedMembers $d)
+            Require ($members.Count -eq 1) 'Expected one published file-info result.'
+            $d = $members[0].body
             Require ($d.path -eq $file.path -and $d.parse_status -and $d.extraction_method -and $d.source_bytes -gt 0) "Incomplete file metadata for $($file.path)."
             if ($file.language) { Require ($d.language -ieq $file.language) "Unexpected language for $($file.path)." }
         } | Out-Null
@@ -781,10 +788,20 @@ function Index-Munarium {
     $imagePath = $cases.files.binary.path
     Air '3.4-info-binary' @('info',$imagePath) $repo {
         param($d)
-        Require ($d.read.requested_path -ceq $imagePath -and $d.read.status -eq 'unknown' -and
-            $d.read.reason -eq 'path is absent from the current index' -and
-            $null -eq $d.read.resolved_path -and $d.read.historical -eq $false -and
-            $d.publication.token -match '^airk-r1:') "Expected current index absence evidence for $imagePath."
+        $members = @(Read-PublishedMembers $d)
+        Require ($members.Count -eq 1) 'Expected one published binary-absence result.'
+        $member = $members[0]
+        $read = $member.body.read
+        Require ($read.requested_path -ceq $imagePath -and $read.status -eq 'unknown' -and
+            $read.reason -eq 'path is absent from the current index' -and
+            $null -eq $read.resolved_path -and $read.historical -eq $false) "Expected current index absence evidence for $imagePath."
+        if ($d.schema -ceq 'airk.combined-read/1') {
+            Require ($read.publication.Contains('member') -and $read.current_publication.Contains('member') -and
+                $read.publication.member -eq $member.position -and $read.current_publication.member -eq $member.position -and
+                $member.publication.token -match '^airk-r1:') 'Binary absence references a different published member.'
+        } else {
+            Require ($member.publication.token -match '^airk-r1:') 'Binary absence has no publication token.'
+        }
     } | Out-Null
     Observe '3.5-scratch' 'Write a copy of the selected source inside the isolated, unindexed watch-scratch directory' {
         Make-Directory $watchScratch $temp
@@ -915,6 +932,7 @@ function Search-Cases([string]$Id, [string]$Scoring = '') {
     $limit = if ($Scoring) { '12' } else { '8' }
     foreach ($query in $cases.search) {
         $arguments = @('search', $query.query, '--limit', $limit)
+        if ($Scoring) { $arguments += @('--verification-max-sources', $limit) }
         if ($query.id -eq 'nonsense' -or $query.id -eq 'markdown') { $arguments += @('--mode','lexical') }
         $label = "$Id-$($query.id)"
         $result = Comparable-Read $label $arguments {
@@ -983,16 +1001,16 @@ function Remove-SmokeSet([string]$Name, [string[]]$Indexes, [string]$Prefix = '4
         return
     }
     $project = $found.data.project
-    $id = if ($WhatIf) { '<run-owned set ID>' } else { $project.id }
+    $ownedSetId = if ($WhatIf) { '<run-owned set ID>' } else { $project.id }
     $revision = if ($WhatIf) { '<catalog revision>' } else { [string]$found.data.revision }
     Need-Pass (Run-Native "$Prefix-members" $cli @('library','list','--kind','memberships',
-        '--set',$id,'--revision',$revision,'--all','--output','json') $empty {
+        '--set',$ownedSetId,'--revision',$revision,'--all','--output','json') $empty {
         param($s)
         $pages = @(Read-CatalogPages $s)
         Require (@($pages.page.items | Where-Object { $_.kind -ne 'membership' -or
-            $_.value.project_id -ne $id -or $_.value.index_id -notin $Indexes }).Count -eq 0) 'Fixture set has unexpected members.'
+            $_.value.project_id -ne $ownedSetId -or $_.value.index_id -notin $Indexes }).Count -eq 0) 'Fixture set has unexpected members.'
     })
-    $operation = @{ operation = 'delete_project'; id = $id; expected_definition_revision = $project.definition_revision
+    $operation = @{ operation = 'delete_project'; id = $ownedSetId; expected_definition_revision = $project.definition_revision
         expected_scope_revision = $project.scope_revision; expected_defaults_revision = $project.defaults_revision }
     Run-Native "$Prefix-delete" $cli @('library','change','--operation',
         (ConvertTo-Json -InputObject $operation -Compress),'--yes','--confirm',$Name,'--output','json') $empty | Out-Null
@@ -1000,7 +1018,7 @@ function Remove-SmokeSet([string]$Name, [string[]]$Indexes, [string]$Prefix = '4
         param($s)
         $pages = @(Read-CatalogPages $s)
         Require (@($pages.page.items | Where-Object { $_.kind -eq 'project' -and
-            ($_.value.id -eq $id -or $_.value.name -ceq $Name) }).Count -eq 0) 'The run-owned set still exists.'
+            ($_.value.id -eq $ownedSetId -or $_.value.name -ceq $Name) }).Count -eq 0) 'The run-owned set still exists.'
     })
 }
 
@@ -1083,7 +1101,9 @@ function Read-Parity {
     Need-Pass $endpointHealth
     $params = [ordered]@{ query = $cases.symbols[1].name; response_mode = 'full' }
     $arguments = ConvertTo-Json $params -Compress
-    Run-Native '4.8-cli' $cli @('tools','call','airk_find_code','--index','munarium','--args',$arguments,'--output','json') $repo | Out-Null
+    $projectId = if ($WhatIf) { '<munarium project ID>' } else { (Read-Json $admin.stdout).project_id }
+    if (!$WhatIf) { Require ($projectId -cmatch '^prj_[a-f0-9]{32}$') 'The I3 parity request omitted the project identity.' }
+    Need-Pass (Run-Native '4.8-cli' $cli @('tools','call','airk_find_code','--set',$projectId,'--args',$arguments,'--output','json') $repo)
     Run-Native '4.8-mcp-and-compare' 'python' @('-B',(Join-Path $PSScriptRoot 'compare-reads.py'),'parity',
         $control,(Join-Path $receipt '4.8-health.stdout.txt'),(Join-Path $receipt '4.8-cli.stdout.txt'),
         (Join-Path $receipt '4.8-i3.stdout.txt')) $empty | Out-Null
@@ -1183,10 +1203,12 @@ function Read-Munarium {
         param($d)
         $lines = [IO.File]::ReadAllLines((Join-Path $repo $source.path))
         $expected = $lines[($source.start - 1)..($source.end - 1)] -join [char]10
-        $first = @($d.hits)[0]
+        $members = @(Read-PublishedMembers $d)
+        Require ($members.Count -eq 1) 'Expected one published source read.'
+        $first = @($members[0].body.hits)[0]
         Require ($first.citation.path -eq $source.path -and $first.citation.start_line -eq $source.start -and
             $first.citation.end_line -eq $source.end -and
-            ($d.publication.revision -or $d.publication.token -match '^airk-r1:')) 'Read returned the wrong citation.'
+            ($members[0].publication.revision -or $members[0].publication.token -match '^airk-r1:')) 'Read returned the wrong citation.'
         Require (($first.text -replace '\r\n', [char]10).TrimEnd([char]10) -ceq $expected) 'Indexed lines differ from disk.'
     } | Out-Null
     Comparable-Read '4.3-markdown' @('read-document',$markdown.path,'--phrase',$markdown.phrase) {
@@ -1204,7 +1226,13 @@ function Read-Munarium {
             param($d) Require ((ConvertTo-Json $d -Depth 100 -Compress).Contains($relative)) 'The Office/PDF reply lacks its original file location.'
         } | Out-Null
     } else { Record-Conditional '4.3-office' 'The selected corpus contains no Office or PDF source.' }
-    Comparable-Read '4.3-outline' @('outline',$source.path) { param($d) Require ($d.symbols -or $d.items -or $d.outline) 'No source outline.' } | Out-Null
+    Comparable-Read '4.3-outline' @('outline',$source.path) {
+        param($d)
+        $members = @(Read-PublishedMembers $d)
+        Require ($members.Count -eq 1) 'Expected one published source outline.'
+        $outline = $members[0].body
+        Require ($outline.symbols -or $outline.items -or $outline.outline) 'No source outline.'
+    } | Out-Null
     $checks = @(
         @('imports',$source.path),
         @('facts',$markdown.path),

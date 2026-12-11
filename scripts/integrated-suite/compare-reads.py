@@ -9,6 +9,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from combined_evidence import HEADER_REFERENCE, HEADER_SCHEMA, header_templates, member_result  # noqa: E402
 from http_fixture import (  # noqa: E402
     McpClient,
     parity_envelope,
@@ -83,11 +84,51 @@ def normalize_cli_member(value, allocation=None):
         owner_digest(value.get("delivery_observation", {}).get("receipt", {}), "scope_identity")
 
 
+def normalize_combined_cursor(value):
+    cursor = value.get("cursor")
+    if not isinstance(cursor, str) or not cursor.startswith("airk-cq1:"):
+        return
+    decoded = json.loads(cursor.removeprefix("airk-cq1:"))
+    vector = decoded["vector"]
+    if (decoded["schema"] != 1 or vector["authority"] != decoded["scope_identity"]
+            or vector["authority"] != value["publication_vector"]["authority"]
+            or vector["members"] != value["publication_vector"]["members"]
+            or not set(decoded["children"]) <= {row["index_id"] for row in value["members"]}):
+        raise ValueError("Combined continuation does not identify its source selection.")
+    owner_digest(decoded, "scope_identity")
+    owner_digest(vector, "authority")
+    owner_digest(decoded, "checksum")
+    for index, child in decoded["children"].items():
+        if not isinstance(child, str) or not child.startswith("airk-d1:"):
+            continue
+        native_cursor = json.loads(child.removeprefix("airk-d1:"))
+        owner_digest(native_cursor, "binding")
+        owner_digest(native_cursor, "checksum")
+        decoded["children"][index] = {"kind": "airk-d1", **native_cursor}
+    value["cursor"] = {"kind": "airk-cq1", **decoded}
+
+
+def materialize_headers(value):
+    table = value.get("shared_values")
+    if not isinstance(table, dict) or table.get("schema") != HEADER_SCHEMA:
+        return
+    templates = header_templates(table)
+    used = {member["result"][HEADER_REFERENCE]["id"] for member in value["members"]
+            if isinstance(member.get("result"), dict) and HEADER_REFERENCE in member["result"]}
+    if used != set(templates):
+        raise ValueError("The combined reply contains unused native headers.")
+    for member in value["members"]:
+        member["result"] = member_result(value, member["index_id"])
+    del value["shared_values"]
+
+
 def cli_comparison_copy(raw):
     # mirrors the documented owner-bound exceptions in the native management
     # parity check. The existing HTTP normalizer handles timing and delivery.
     value = deepcopy(raw)
     if value.get("schema") == "airk.combined-read/1":
+        materialize_headers(value)
+        normalize_combined_cursor(value)
         owner_digest(value["publication_vector"], "authority")
         owner_digest(value.get("delivery_observation", {}).get("receipt", {}), "scope_identity")
         for member in value["members"]:
@@ -273,7 +314,7 @@ def workbench_search_copy(envelope, owner):
     payload = body(envelope)
     if envelope.get("isError") or payload.get("schema") != "airk.combined-read/1":
         raise ValueError("Search did not return a successful combined page.")
-    value = deepcopy(envelope)
+    value = json.loads(json.dumps(envelope))
     selection = payload["selection"]["selection"]
     if selection["owner"] != owner:
         raise ValueError(f"Search did not use its expected {owner} selection.")
@@ -292,11 +333,16 @@ def workbench_search_copy(envelope, owner):
             raise ValueError("Browser scoring omitted its ordinary retrieval reason.")
         if not meta:
             value.pop("_meta")
-    value = parity_envelope(value)
-    bodies = [block["text"] for block in value["content"] if block.get("type") == "text"]
+    bodies = []
+    for block in value["content"]:
+        if block.get("type") == "text":
+            block["text"] = json.loads(block["text"])
+            bodies.append(block["text"])
     if "structuredContent" in value:
         bodies.append(value["structuredContent"])
     for raw in bodies:
+        materialize_headers(raw)
+        normalize_combined_cursor(raw)
         combined = raw["selection"]
         combined["selection"]["owner"] = "<read-owner-plane>"
         owner_digest(combined["selection"], "scope_identity")
@@ -313,7 +359,7 @@ def workbench_search_copy(envelope, owner):
         normalized = cli_comparison_copy(raw)
         raw.clear()
         raw.update(normalized)
-    return value
+    return parity_value(value)
 
 
 def check_workbench_search(paths):

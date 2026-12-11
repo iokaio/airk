@@ -22,8 +22,8 @@ function readBody(reply) {
 
 async function catalog(c, kind, ...args) {
     const reply = await c.cli(['library', 'list', '--kind', kind, ...args, '--all']);
-    return { revision: reply.pages?.[0]?.page.revision,
-        rows: catalogRows(reply, c.input.health.observation.catalog_clock.namespace, kind.slice(0, -1)) };
+    const rows = catalogRows(reply, c.input.health.observation.catalog_clock.namespace, kind.slice(0, -1));
+    return { revision: (reply.status === 'catalog_list' ? reply.pages[0] : reply).page.revision, rows };
 }
 
 async function deleteSet(c, name, ids) {
@@ -48,13 +48,12 @@ async function deleteSet(c, name, ids) {
         'The disposable Records set still exists');
 }
 
-async function withRecordProject(c, dirs, exercise) {
+async function withRecordProject(c, dirs, exercise, { verifyTransferRetirement = false } = {}) {
     const contexts = [];
     const name = 'records-suite-' + incarnation();
     const indexes = [];
     let setSubmitted = false;
-    const watchRetirement = c.id === '13.12';
-    const instance = watchRetirement ? (await c.cli(['service','health'])).observation : null;
+    const instance = verifyTransferRetirement ? (await c.cli(['service','health'])).observation : null;
     try {
         for (const { slot, fixtureName, directory } of dirs) {
             const fixtureCase = { directory, fixtureName, input: c.input,
@@ -217,7 +216,8 @@ function transferRequest(fixture, request, selection = fixture.selection) {
     return { action: 'project_transfer', scope: { project: fixture.project, selection }, request };
 }
 
-async function transferFromEditor(c, fixture, note, run) {
+async function transferWithNative(c, fixture, note) {
+    const run = (label, request) => ownerRequest(c, label, request);
     const narrow = { ...fixture.selection, index_ids: [note.index_id] };
     const preview = await run('preview-export', transferRequest(fixture, { operation: 'preview_export', class: reviewClass }));
     const reviewed = preview.items.find(row => row.id === note.id && row.index_id === note.index_id);
@@ -249,7 +249,7 @@ async function transferFromEditor(c, fixture, note, run) {
         assert.equal(roots.length,1,'archive_state_ambiguous');
         const archive = path.join(roots[0].path,'workbench-records','imports.sqlite3');
         const args = ['-B',path.join(__dirname,'private-archive.py'),'--read',archive];
-        const check = c.process ? await c.process('python',args,{timeout:10_000}) : await c.run(c.input.python,args,{timeout:10_000});
+        const check = await c.run(c.input.python,args,{timeout:10_000});
         assert.equal(check.code,0,'archive_version_probe_failed');
         assert.deepEqual(JSON.parse(check.stdout),[[1,'airk.workbench.import-store/4']]);
         await c.record('private-import-marker',{archive,marker:JSON.parse(check.stdout)});
@@ -276,4 +276,4 @@ async function transferFromEditor(c, fixture, note, run) {
 }
 
 module.exports = { reviewClass, readBody, withRecordProject, ownerRequest, seedRecords,
-    browsePage, assertBrowsedNotes, assertCompleteBundle, transferFromEditor };
+    browsePage, assertBrowsedNotes, assertCompleteBundle, transferWithNative };
