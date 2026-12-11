@@ -107,6 +107,7 @@ async function capture(origin, scene) {
     ...browser,
     async call(method, parameters) {
       if (method !== 'Page.captureScreenshot') return browser.call(method, parameters);
+      await browser.evaluate('window.scrollTo(0, 0); new Promise(resolve => requestAnimationFrame(resolve))');
       const { cssContentSize } = await browser.call('Page.getLayoutMetrics');
       // Chrome's document width can exclude the viewport scrollbar gutter.
       const width = Math.max(cssContentSize.width, await browser.evaluate('window.innerWidth'));
@@ -461,6 +462,7 @@ for (const host of ['browser', 'editor']) {
     await awaitRequest(7);
     await hostReply(undefined, { class: 'unavailable', code: 'workbench_help_read_only_unavailable', retryable: false });
     await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("search the release guides")');
+    assert.equal(await browser.evaluate('document.querySelector(".help-empty, .help-results") === null'), true);
     await show('search-error');
     await click('Search again');
     await awaitRequest(8);
@@ -502,6 +504,7 @@ for (const host of ['browser', 'editor']) {
       await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("installed guides couldn’t be opened")');
       await show('missing-installed-library');
     } else {
+      await click('Help home');
       await click('Report a problem');
       await hostWait('#help-report-draft li a');
       await show('report-project-picker');

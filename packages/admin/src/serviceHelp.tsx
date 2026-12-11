@@ -131,6 +131,8 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
     const question = value.trim();
     if (!question) return;
     reset();
+    setSearch(undefined);
+    selectedResult.current = undefined;
     setInstalled(false);
     setBrowsing(false);
     if (new TextEncoder().encode(question).length > 500) { setProblem({ kind: 'question' }); return; }
@@ -249,14 +251,16 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
   const action = guide && GUIDE_ACTIONS[guide.id];
   const version = guide?.version ?? (installed ? manifest?.productVersion : search?.version ?? manifest?.productVersion);
   const opening = installed && manifest === undefined;
-  const page = guide?.title ?? (showResults ? hits.length || search?.truncated ? 'Search results' : 'No matching guides' : 'Help home');
+  const searchPage = showResults || pending === 'search' || problem?.kind === 'search' || problem?.kind === 'question';
+  const page = guide?.title ?? (showResults ? hits.length || search?.truncated ? 'Search results' : 'No matching guides'
+    : searchPage ? 'Search guides' : 'Help home');
 
   return <section class="help-screen" aria-label="Help">
     <nav class="help-rail" aria-label="Help navigation">
       <h2>Help</h2>
-      <button type="button" aria-current={!guide && !showResults ? 'page' : undefined} onClick={() => home()}>Help home</button>
+      <button type="button" aria-current={!guide && !searchPage ? 'page' : undefined} onClick={() => home()}>Help home</button>
       <button type="button" aria-current={guide ? 'page' : undefined} onClick={() => open(HELP_STARTING_TASKS[0][0])}>Getting started</button>
-      <button type="button" aria-current={!guide && showResults ? 'page' : undefined} onClick={() => {
+      <button type="button" aria-current={!guide && searchPage ? 'page' : undefined} onClick={() => {
         if (guide) back();
         searchInput.current?.focus();
       }}>Search guides</button>

@@ -12252,7 +12252,10 @@ complete native Help results captured at the network boundary.
 - Merged Foundation at `a75b89e53`. The Admin feedback integration test now
   follows the shared reader’s Report a problem action through project
   selection and into the existing feedback form. Its checks still require
-  the exact draft, public preview and reviewed native request.
+  the exact draft, public preview and reviewed native request. Reviewing
+  the captures exposed a stale empty result beneath a later search error.
+  A new search clears the prior results before loading, and both host
+  checks cover the failure after an earlier empty result.
 - Admin passed 297 tests and skipped two installed-runtime cases. VS Code
   passed 499 tests, including all three slider regressions, and skipped two
   installed-runtime cases. Help UI passed 18 tests with one installed
@@ -12263,6 +12266,7 @@ complete native Help results captured at the network boundary.
   image in both palettes at the panel and browser widths. The captures
   use controlled loopback replies and the actual reader and slider.
   Private evidence is under
-  `temp/help-implementation/help-recheck/full-page`. Browser Admin will
-  capture the session gate on the integrated branch. The sealed Admin
-  asset checks remain part of integration.
+  `temp/help-implementation/help-recheck/gallery`. Browser Admin also
+  captured the expired-session reader at signed join `a4e490e1f`, where
+  the Management rail remains visible and returns to Overview. The sealed
+  Admin asset checks remain part of integration.
