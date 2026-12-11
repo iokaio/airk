@@ -160,7 +160,8 @@ export async function verifyEditorControls(modes, ctx) {
       await click(index + '.querySelector("summary")');
       const readiness = named('.wk-project-tree button', 'Check index status for combined2');
       await click(readiness);
-      await visible('(' + readiness + ')?.innerText.includes("Index status:")', 'native index readiness');
+      await visible('(' + readiness + ')?.innerText.includes("Index status")', 'qualified native index readiness');
+      mark('Editor native index status completed', { status: await observe('(' + readiness + ')?.innerText') });
       const root = index + '?.querySelector(":scope > details.wk-tree-node")';
       await click(root + '?.querySelector("summary")');
       const more = named('.wk-project-tree button', 'Load more files');
@@ -193,6 +194,7 @@ export async function verifyEditorControls(modes, ctx) {
       const results = element('[aria-label="Evidence results"]');
       await visible(results + '?.innerText.includes("Partial evidence") && ' + results + '?.innerText.includes("Indexed version")',
         'partial Evidence with confirmed publication');
+      mark('Editor displays partial Evidence and its index version');
       const count = await observe(results + '.querySelectorAll(":scope > li").length');
       await click(named('.wk-work button', 'Load more evidence'));
       await visible(results + '?.querySelectorAll(":scope > li").length > ' + count, 'retained and additional Evidence rows');
@@ -235,6 +237,21 @@ export async function verifyEditorControls(modes, ctx) {
       await click(summary);
       await visible('(' + summary + ')?.parentElement.innerText.includes("combined2")', 'human-readable scoped folder status');
       mark('Editor search switch, Developer role and scoped coverage');
+      const ordinary = named('.wk-work button', 'Show ordinary order');
+      await click(ordinary);
+      const scored = named('.wk-work button', 'Show scored order');
+      await visible(scored, 'ordinary order from the same scored read');
+      await click(scored);
+      await visible(ordinary, 'restored native scoring order');
+      const cite = element('.wb-results [data-help-action=open-citation]');
+      await click(cite);
+      await visible('document.querySelector(".wk-source")?.innerText.includes("wb_probe")', 'verified cited source');
+      await click(named('.wk-source button', 'Open file'));
+      await until(async () => (await ui.workbench('[...document.querySelectorAll(".tabs-container [role=tab]")].some(tab => '
+        + '(tab.getAttribute("aria-label") ?? tab.innerText).includes("probe.rs") && tab.getAttribute("aria-selected") === "true")'))?.value,
+      'original searched file in private Code', 12000);
+      mark('Editor search opens the verified original and restores native scoring order');
+      await showWorkbench();
     });
   }
 }

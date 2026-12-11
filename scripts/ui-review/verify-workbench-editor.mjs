@@ -126,11 +126,16 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     const panel = 'document.title === "AIRK Workbench" && !!document.querySelector(".wk-shell")';
     const observe = async expression => (await ui.document(panel, expression))?.value;
     const visible = (expression, label) => until(() => observe(expression), label, 15000);
-    const click = target => ui.dispatch(panel, '!!(' + target + ') && !(' + target + ').disabled',
-      '(' + target + ').click(); true');
-    const fill = (target, value) => ui.dispatch(panel, '!!(' + target + ') && !(' + target + ').disabled',
-      '(() => { const input = ' + target + '; input.value = ' + q(value) +
-      '; input.dispatchEvent(new Event("input", { bubbles: true })); return true; })()');
+    const ready = target => '!!(' + target + ') && !(' + target + ').disabled';
+    const click = async target => {
+      await visible(ready(target), 'enabled Workbench control ' + target);
+      return ui.dispatch(panel, ready(target), '(' + target + ').click(); true');
+    };
+    const fill = async (target, value) => {
+      await visible(ready(target), 'editable Workbench field ' + target);
+      return ui.dispatch(panel, ready(target), '(() => { const input = ' + target + '; input.value = ' + q(value) +
+        '; input.dispatchEvent(new Event("input", { bubbles: true })); return true; })()');
+    };
     const outside = expression => async () => (await ui.workbench(expression))?.value;
     await until(async () => {
       const status = await readFile(process.env.AIRK_VERIFY_ACTIVATION, 'utf8').catch(error => {
@@ -143,7 +148,12 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const check = async (name, execute) => {
         step = name;
         try { await execute(); }
-        catch (cause) { checks.push({ control: name, error: cause.message.slice(0, 1000) }); }
+        catch (cause) {
+          const workbench = await observe('document.body.innerText.slice(0, 4000)').catch(() => undefined);
+          const management = await ui.management('document.body.innerText.slice(0, 2500)').catch(() => undefined);
+          const native = await ui.workbench('document.querySelector(".quick-input-widget")?.innerText.slice(0, 1400)').catch(() => undefined);
+          checks.push({ control: name, error: cause.message.slice(0, 1000), workbench, management: management?.value, native: native?.value });
+        }
       };
       await verifyEditorControls(modes, { ui, observe, click, fill, visible, until, check, receipt: checks });
       if (checks.some(check => check.error)) throw Error('The Code Workbench control sweep recorded failed operations.');
