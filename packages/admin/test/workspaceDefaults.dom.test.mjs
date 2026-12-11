@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -56,17 +56,28 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await browserHarness();
+  const transitions = new EventEmitter();
+  const browser = await browserHarness((method, params) => {
+    if (method === 'Page.frameNavigated' && !params.frame.parentId) {
+      const committed = new URL(params.frame.url);
+      if (params.frame.urlFragment) committed.hash = params.frame.urlFragment;
+      transitions.emit(committed.href);
+    }
+  });
   t.after(async () => {
     try { await browser.close(); }
     finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
   });
-  const url = 'http://127.0.0.1:' + server.address().port + bookmark;
+  const url = 'http://127.0.0.1:' + server.address().port + bookmark + '#agents?view=workspaces';
   const panel = 'document.querySelector("[aria-labelledby=workspace-defaults-heading]")';
   const button = label => '[...' + panel + '.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(label) + ')';
   const formValues = panel + '?[...'+ panel + '.querySelectorAll("textarea")].map(input=>input.value):[]';
   async function reopen(indexes) {
-    await browser.call('Page.navigate', { url });
+    const alreadyOpen = await browser.evaluate('location.href === ' + JSON.stringify(url));
+    await Promise.all([
+      once(transitions, url, { signal: AbortSignal.timeout(5_000) }),
+      alreadyOpen ? browser.call('Page.reload') : browser.call('Page.navigate', { url }),
+    ]);
     await browser.observed(panel + '?.textContent.includes(' + JSON.stringify(folder) + ')');
     await browser.evaluate(button('Edit ' + folder) + '.click()');
     const fields = [folder, indexes.join('\n'), setIds.join('\n')];

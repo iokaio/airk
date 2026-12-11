@@ -138,7 +138,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
     };
     const toLibrary = async () => {
       await browser.call('Page.navigate', { url: indexPath });
-      await browser.observed('document.querySelector("main h1")?.textContent === "Index library" && '
+      await browser.observed('document.querySelector("main h1")?.textContent === "Indexes and sources" && '
         + overview + '?.checkVisibility() && document.querySelector("main")?.innerText.includes("No indexes yet.")');
     };
     const captureState = async (scene, target) => {
@@ -156,7 +156,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
       await browser.observed('location.pathname.endsWith("/manage/overview") && ' + overview + '?.getAttribute("aria-current") === "page"');
     };
     const resumeSetup = async () => {
-      await browser.evaluate('document.querySelector("nav button[aria-label=Indexes]").click()');
+      await browser.evaluate('document.querySelector(\'nav button[aria-label="Indexes and sources"]\').click()');
       await browser.observed('location.pathname.endsWith("/manage/index-library")');
     };
 

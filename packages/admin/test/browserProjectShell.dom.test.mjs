@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -137,14 +138,24 @@ test('every installation-wide Admin page uses the Management shell',
     const views = ['overview', 'index-library', 'activity', 'agents', 'agent-settings', 'storage', 'recovery',
       'service', 'logs', 'usage', 'search', 'help', 'records', 'scoring'];
     const fixture = await projectShellFixture(files);
+    const transitions = new EventEmitter();
     let browser;
     try {
-      browser = await browserHarness();
+      browser = await browserHarness((method, params) => {
+        if (method === 'Page.frameNavigated' && !params.frame.parentId) transitions.emit(params.frame.url);
+      });
       for (const view of views) {
         const url = '/admin/spaces/service/manage/' + view;
-        await browser.call('Page.navigate', { url: fixture.origin + url });
-        await browser.observed('document.querySelector(".admin-console .wk-navigation") && document.querySelector(".admin-console main")');
-        assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand").textContent'), view === 'help' ? 'AIRK Help' : 'AIRK Management');
+        const target = fixture.origin + url;
+        await Promise.all([
+          once(transitions, target, { signal: AbortSignal.timeout(5_000) }),
+          browser.call('Page.navigate', { url: target }),
+        ]);
+        const brand = view === 'help' ? 'AIRK Help' : 'AIRK Management';
+        await browser.observed('location.pathname === ' + JSON.stringify(url)
+          + ' && document.querySelector(".admin-console .wk-navigation") && document.querySelector(".admin-console main")'
+          + ' && document.querySelector(".wk-title-bar .wk-brand")?.textContent === ' + JSON.stringify(brand));
+        assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand").textContent'), brand);
         assert.equal(await browser.evaluate('location.pathname'), url);
       }
     } finally {
