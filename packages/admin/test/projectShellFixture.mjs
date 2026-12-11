@@ -11,7 +11,7 @@ export const projectRoot = 'C:\\Users\\demo\\payout';
 export const projectBase = '/admin/spaces/' + project;
 export const picker = '/admin/spaces/service/manage/index-library';
 
-export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe, scopedResult } = {}) {
+export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe, scopedResult, exchange } = {}) {
   const index = indexes[0];
   const response = {
     'project.describe': state === 'not_found' ? { state, project_id: project }
@@ -42,12 +42,15 @@ export async function projectShellFixture(files, { state = 'catalogued', beforeD
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString());
-      requests.push({ path, operation, body });
+      const call = { path, operation, body };
+      requests.push(call);
       if (operation === 'project.describe') await beforeDescribe?.();
-      const fixtureResult = await scopedResult?.({ path, operation, body });
-      const result = fixtureResult ?? response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {});
-      return reply.writeHead(200, Object.fromEntries(csp.kinds.api))
-        .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: true, result }));
+      const custom = await exchange?.(call);
+      const envelope = custom?.envelope ?? {
+        result: await scopedResult?.(call) ?? response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {}),
+      };
+      return reply.writeHead(custom?.status ?? 200, Object.fromEntries(csp.kinds.api))
+        .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: true, ...envelope }));
     }
     reply.writeHead(404).end();
   });
