@@ -109,3 +109,53 @@ The installed reconnect and publication test keeps its command transcript in the
 The ignored `console_send_after_delayed_post_claim_observation` diagnostic exercises the same scenario and keeps the same success assertion. The Rust fixture passes the PID of its owned I4 service to the Python observer. The observer verifies its executable and state root, pauses the service during the post-claim status read and resumes it as soon as the broker finishes that read. The resulting turn must launch with a “could not verify” warning and the exact frozen bytes. The observer writes the timing to `controlled-read.json`. Run this selector explicitly with its matching debug I4 example.
 
 For the light terminal comparison, select console board T03 alone and set `AIRK_UI_REVIEW_LIGHT_PREVIEW=1`. The driver verifies black text on a bright white background in its private ConPTY before starting AIRK. The observer checks the light canvas, panel and active tab in the emitted colors at each width. Board T05 starts with child admission off. Its explicitly confirmed local turn then starts two fixture children, selects the one waiting for approval, and denies its proposed edit after capturing the roster.
+
+## Workbench control verification
+
+The ignored `combined_reads::ui_review::capture_ui_review` case owns a live I4
+service, seeded project and one-time Admin entry. Use the hash-verified debug
+runner and private client copy. Supply an approved disposable source-scratch
+directory as `TEMP`, `TMP` and `AIRK_PRIVATE_CENSUS_BASE`. Use the
+fixture hook as a Node preload and set these variables for the runner:
+
+- `AIRK_TEST_UI_NODE` and `AIRK_TEST_I4_AIRKCTL` identify the verified executables.
+- `AIRK_UI_REVIEW_DRIVER` identifies the absolute path to
+  `verify-workbench-browser.mjs` or `verify-workbench-editor.mjs`.
+- `AIRK_VERIFY_CLIENT_SHA256` and `AIRK_VERIFY_SERVICE_SHA256` identify the
+  independently verified native pair.
+- `AIRK_WORKBENCH_BROWSER_RECEIPT` or `AIRK_WORKBENCH_EDITOR_RECEIPT`
+  identifies a fresh checked JSON output outside the disposable fixture.
+- `AIRK_VERIFY_CODE` identifies the Code executable for the editor driver.
+
+Run the test executable with
+`--exact combined_reads::ui_review::capture_ui_review --ignored --nocapture`.
+The browser driver operates a headless Chromium profile and compares rendered
+values with the real responses captured by DevTools. The editor driver starts
+a private Code profile and loads the compiled Workbench in an isolated
+development extension. It binds to the fixture's native CLI, publishes the
+admitted scope to the renderer and drives the editor's own export dialogs.
+The editor driver cancels delivery so the run leaves the desktop clipboard
+unchanged. Close and verify the process trees and remove the disposable
+source-scratch child after each runner exits.
+
+The browser verifier supplies freshly built branch assets at the service
+origin through DevTools. It substitutes only the HTML shell and its exact
+script and stylesheet URLs. The original Content Security Policy and
+session cookie flow stay in place. All API responses come directly from the
+private service. Set `AIRK_VERIFY_ASSET_COMMIT` to the clean product source
+revision. The receipt records that revision, each asset hash, and the
+SHA-256 of the sorted JSON asset-hash inventory. To include full-page
+captures of the live Workflow guide outcome, set
+`AIRK_WORKBENCH_GUIDE_CAPTURE_DIRECTORY` to a new checked directory.
+
+For deterministic agent verification, set `AIRK_VERIFY_OWNER_PEER` and
+`AIRK_VERIFY_OWNER_SHA256` to the verified matching
+`cargo test -p airkctl --lib --no-run --features test-support` binary.
+The editor also needs `AIRK_VERIFY_RUNNER` and
+`AIRK_VERIFY_RUNNER_SHA256` for the matching `combined_reads` executable.
+The peer implements the local test client and starts no real agent CLI.
+Use `verify-workbench-owner.mjs` with `AIRK_WORKBENCH_OWNER_RECEIPT` for the
+headless editor-owner reproduction. The fixture frame adapter removes only
+the runner's native recording diagnostic from its shared stderr stream and
+preserves the bytes of every frame. Exercise it with
+`node --test scripts/ui-review/verify-workbench-fixture-frames.test.mjs`.

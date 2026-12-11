@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0
+// Execute the live Workbench extension against only the native fixture supplied by the I4 runner.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
+import helpers from '../editor-ui.cjs';
+
+const repo = fileURLToPath(new URL('../../', import.meta.url));
+const q = JSON.stringify;
+const one = selector => 'document.querySelector(' + q(selector) + ')';
+const exact = (selector, text) => '[...document.querySelectorAll(' + q(selector) + ')].find(node => ' +
+  'node.getClientRects().length && (node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + q(text) + ')';
+
+async function sha256(path) {
+  const hash = createHash('sha256');
+  for await (const bytes of createReadStream(path)) hash.update(bytes);
+  return hash.digest('hex');
+}
+
+export async function run({ entry, project, client, control, folder }) {
+  const started = performance.now();
+  const scratch = await realpath(tmpdir());
+  for (const path of [client, control, folder]) {
+    const inventory = relative(scratch, await realpath(path));
+    assert.ok(inventory && !isAbsolute(inventory) && !inventory.startsWith('..' + sep));
+  }
+  assert.equal(await realpath(client), join(dirname(await realpath(control)), 'program', 'runtime', 'airk.exe'));
+  assert.equal(await sha256(client), process.env.AIRK_VERIFY_CLIENT_SHA256);
+  const service = join(dirname(client), 'airksvc.exe');
+  assert.equal(await sha256(service), process.env.AIRK_VERIFY_SERVICE_SHA256);
+  const output = process.env.AIRK_WORKBENCH_EDITOR_RECEIPT;
+  assert.ok(output && isAbsolute(output), 'Use a checked, absolute private receipt path');
+  const peer = process.env.AIRK_VERIFY_OWNER_PEER;
+  if (peer) {
+    assert.ok(isAbsolute(peer) && isAbsolute(process.env.AIRK_VERIFY_RUNNER));
+    assert.equal(await sha256(peer), process.env.AIRK_VERIFY_OWNER_SHA256);
+    assert.equal(await sha256(process.env.AIRK_VERIFY_RUNNER), process.env.AIRK_VERIFY_RUNNER_SHA256);
+  }
+  const executable = await realpath(process.env.AIRK_VERIFY_CODE);
+  const batch = await mkdtemp(join(scratch, 'workbench-editor-'));
+  const profile = join(batch, 'userdata');
+  const user = join(profile, 'User');
+  const extensions = join(batch, 'extensions');
+  const development = join(batch, 'extension');
+  await mkdir(user, { recursive: true });
+  await mkdir(extensions);
+  await mkdir(development);
+  await writeFile(join(user, 'settings.json'), q({
+    'window.dialogStyle': 'custom',
+    'workbench.enableExperiments': false,
+    'telemetry.telemetryLevel': 'off',
+    'extensions.autoUpdate': false,
+    'extensions.autoCheckUpdates': false,
+    'update.mode': 'none',
+    'github.gitAuthentication': false,
+    'git.enabled': false,
+    'chat.disableAIFeatures': true,
+  }), { flag: 'wx' });
+  const vscode = join(repo, 'packages', 'vscode');
+  const manifest = JSON.parse(await readFile(join(vscode, 'package.json'), 'utf8'));
+  await cp(join(vscode, 'out'), join(development, 'out'), { recursive: true, errorOnExist: true, force: false });
+  await cp(join(vscode, 'images'), join(development, 'images'), { recursive: true, errorOnExist: true, force: false });
+  for (const file of manifest.files.filter(file => file.startsWith('node_modules/'))) {
+    assert.ok(file.split('/').every(part => /^[a-z0-9_.@-]+$/i.test(part) && part !== '.' && part !== '..'));
+    const destination = join(development, file);
+    await mkdir(dirname(destination), { recursive: true });
+    await cp(join(vscode, file), destination, { errorOnExist: true, force: false });
+  }
+  await cp(join(repo, 'scripts/ui-review/verify-workbench-extension.cjs'), join(development, 'extension.cjs'));
+  await cp(join(repo, 'scripts/ui-review/verify-workbench-fixture-frames.cjs'), join(development, 'verify-workbench-fixture-frames.cjs'));
+  await writeFile(join(development, 'package.json'), q({
+    name: 'airk-control-verification', publisher: 'iokaio', version: manifest.version,
+    engines: manifest.engines, activationEvents: ['onStartupFinished'], main: './extension.cjs',
+    contributes: { configuration: manifest.contributes.configuration },
+  }), { flag: 'wx' });
+
+  const environment = helpers.privateClientEnvironment(helpers.privateEditorEnvironment(), join(batch, 'client-home'));
+  delete environment.NODE_OPTIONS;
+  delete environment.AIRK_UI_REVIEW_ENTRY;
+  Object.assign(process.env, environment, {
+    AIRK_VERIFY_CLIENT: client, AIRK_VERIFY_CONTROL: control, AIRK_VERIFY_PROJECT: project, AIRK_VERIFY_FOLDER: folder,
+    AIRK_VERIFY_ACTIVATION: join(batch, 'activation.txt'),
+  });
+  delete process.env.NODE_OPTIONS;
+  delete process.env.AIRK_UI_REVIEW_ENTRY;
+  const args = ['--disable-workspace-trust', '--new-window', '--user-data-dir', profile,
+    '--extensions-dir', extensions, '--shared-data-dir', join(batch, 'shared'),
+    '--extensionDevelopmentPath=' + development, '--disable-extensions', '--disable-updates', '--disable-telemetry',
+    '--skip-welcome', '--skip-release-notes', '--remote-debugging-port=0',
+    '--remote-debugging-address=127.0.0.1', folder];
+  const jobObservation = {};
+  const job = launchWindowsBrowserJob(executable, args, jobObservation);
+  const checks = [];
+  const deadline = Date.now() + 90000;
+  const { until } = helpers;
+  let ui, error;
+  let step = 'Open private Code';
+  try {
+    const debugPath = join(profile, 'DevToolsActivePort');
+    const endpoint = await until(() => readFile(debugPath, 'utf8').catch(cause => {
+      if (cause.code !== 'ENOENT') throw cause;
+    }), 'private Code debugger', 25000);
+    const port = Number(endpoint.split(/\r?\n/)[0]);
+    assert.ok(Number.isSafeInteger(port) && port > 0 && port <= 65535);
+    ui = await helpers.editorUi(port, deadline);
+    const panel = '!!document.querySelector(".wk-shell")';
+    const observe = async expression => (await ui.document(panel, expression))?.value;
+    const visible = (expression, label) => until(() => observe(expression), label, 15000);
+    const click = target => ui.dispatch(panel, '!!(' + target + ') && !(' + target + ').disabled',
+      '(' + target + ').click(); true');
+    const fill = (target, value) => ui.dispatch(panel, '!!(' + target + ') && !(' + target + ').disabled',
+      '(() => { const input = ' + target + '; input.value = ' + q(value) +
+      '; input.dispatchEvent(new Event("input", { bubbles: true })); return true; })()');
+    const outside = expression => async () => (await ui.workbench(expression))?.value;
+    await until(async () => {
+      const status = await readFile(process.env.AIRK_VERIFY_ACTIVATION, 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (status?.includes('Activation failed')) throw Error(status);
+      return status?.includes('Workbench opened');
+    }, 'fixture extension activation', 30000);
+    const palette = one('button.airk-appearance-toggle[role=switch]');
+    step = 'Change the Workbench palette';
+    await visible(palette, 'Workbench appearance control');
+    await click(palette);
+    await visible('document.body.dataset.airkAppearance === "light"', 'light Workbench palette');
+    await click(palette);
+    await visible('document.body.dataset.airkAppearance === "dark"', 'dark Workbench palette');
+    checks.push(step);
+    const query = one('.wk-main .wb-form input[type=search]');
+    const hasProject = one('.wk-breadcrumb strong') + '?.textContent';
+    await visible(hasProject + ' && ' + hasProject + ' !== "Select a workspace"', 'admitted project');
+    step = 'Search the selected project for the seeded passage';
+    await fill(query, 'wb_probe');
+    await click(one('.wk-main .wb-form button[type=submit]'));
+    const fixturePath = 'api/probe.rs';
+    await visible(one('.wb-results') + '?.innerText.includes(' + q(fixturePath) + ')', 'fixture result');
+    await click(one('#searchReceipt details summary'));
+    const searchReceipt = await observe(one('#searchReceipt pre') + '?.textContent');
+    assert.ok(searchReceipt?.includes(fixturePath), 'Retained native receipt omitted the displayed path');
+    checks.push(step, { search_response_sha256: createHash('sha256').update(searchReceipt).digest('hex') });
+    await click(one('#searchReceipt details summary'));
+    step = 'Inspect the indexed search passage';
+    await click(one('.wb-results [data-help-action=open-citation]'));
+    await visible(one('.wk-source') + '?.innerText.includes("wb_probe")', 'the indexed passage');
+    checks.push(step);
+    const addPassage = one('.wb-results .wk-result-add');
+    await click(addPassage);
+    await visible(addPassage + '?.getAttribute("aria-pressed") === "true"', 'retained indexed passage');
+    checks.push('Add the verified search passage to the draft');
+
+    step = 'Export the scoped retained result and select rows';
+    await click(exact('.wk-work button', 'Export search results'));
+    await until(outside('!!(' + exact('.quick-input-widget [role=option]', 'Select rows') + ')'), 'native export scope', 10000);
+    await ui.quickPick('Select rows', 'Workbench export');
+    await until(outside(one('.quick-input-widget .quick-input-title') + '?.textContent.includes("Choose the loaded rows")'), 'native export rows', 12000);
+    checks.push(step);
+    const nativeWidget = await ui.workbench('document.title');
+    await nativeWidget.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await nativeWidget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(outside(one('.quick-input-widget .quick-input-title') + '?.textContent.includes("Filter selected rows")'), 'native export text filter', 12000);
+    checks.push('Native export filter InputBox');
+    await nativeWidget.client.call('Input.insertText', { text: 'wb_probe' });
+    await nativeWidget.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await nativeWidget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(outside('!!(' + exact('.quick-input-widget [role=option]', 'Save JSON') + ')'), 'native export delivery choices', 12000);
+    checks.push('Native export delivery QuickPick');
+    await nativeWidget.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await nativeWidget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await until(outside('!document.querySelector(".quick-input-widget input:focus")'), 'return to Workbench after export cancellation', 8000);
+    checks.push('Cancel export returns to Workbench without delivering bytes');
+    step = 'Read Evidence desk in the current window scope';
+    const rail = label => exact('.wk-rail nav button, .wk-rail nav a', label);
+    await click(rail('Evidence desk'));
+    await visible(one('.wk-rail [aria-current=page][aria-label="Evidence desk"]'), 'active Evidence desk');
+    const evidenceForm = one('.wk-work form:has(select):has(input)');
+    await fill(evidenceForm + '.querySelector("input")', 'wb_probe');
+    await click(evidenceForm + '.querySelector("button[type=submit]")');
+    await visible(one('.wk-work') + '?.innerText.includes(' + q(fixturePath) + ')', 'scoped Evidence result');
+    checks.push(step);
+    await click(rail('Local records'));
+    await visible(one('.wk-rail [aria-current=page][aria-label="Local records"]'), 'active Local records');
+    checks.push('Local records opens under its own route');
+
+    step = 'Confirm and reopen an actual saved review';
+    const review = one('[aria-label="Review decisions"]');
+    const note = 'Harbor survey confirms the indexed probe.';
+    const noteEditor = review + '?.querySelector("textarea")';
+    await fill(review + '?.querySelector("input")', 'Harbor QA');
+    await fill(noteEditor, note);
+    const submitReview = review + '?.querySelector("form button")';
+    await click(submitReview);
+    await ui.confirm('Cancel', ['Harbor QA']);
+    await visible(submitReview + ' && !' + submitReview + '.disabled', 'cancelled save leaves the review editable');
+    checks.push('Cancel review confirmation leaves the draft intact');
+    assert.equal(await observe(noteEditor + '.value'), note);
+    await click(submitReview);
+    await ui.confirm('Confirm save', ['Harbor QA']);
+    await visible(review + '?.innerText.includes("Decision saved with 1 citations")', 'native saved review result');
+    checks.push('Confirm save persists the exact review and its selected citation');
+    await click(exact('[aria-label="Review decisions"] button', 'Find saved decisions'));
+    const decision = review + '?.querySelector("label:last-of-type select")';
+    await visible(decision + '?.selectedOptions[0]?.textContent.includes(' + q(note) + ')', 'readable saved decision title');
+    await click(exact('[aria-label="Review decisions"] button', 'Open saved decision'));
+    const noteDisclosure = '[...document.querySelectorAll("[aria-label=\\\"Review decisions\\\"] label")].find(node => ' +
+      'node.textContent.trim() === "Show note text")?.querySelector("input")';
+    await click(noteDisclosure);
+    await visible(review + '?.innerText.includes(' + q(note) + ')', 'native saved review text');
+    checks.push('List and reopen the saved decision with exact note text');
+    await click(rail('Search'));
+
+    if (peer) {
+      step = 'Preview and send to the deterministic editor peer';
+      await click(rail('Conversation'));
+      await click(exact('summary', 'Client, folder and instructions'));
+      await click(one('[data-action="composer.clients"]'));
+      const chooser = one('#client');
+      await visible(chooser + '?.options.length > 1', 'deterministic editor picker');
+      const choose = (target, value) => ui.dispatch(panel, '!!(' + target + ') && !(' + target + ').disabled',
+        '(() => { const field = ' + target + '; field.value = ' + q(value) +
+        '; field.dispatchEvent(new Event("change", { bubbles: true })); return true; })()');
+      await choose(chooser, 'claude');
+      const permission = one('.wk-permissions');
+      if (!await observe(permission + '?.open')) await click(permission + '.querySelector("summary")');
+      await visible(one('#permissionLevel') + '?.getClientRects().length', 'native editing policy selector');
+      await choose(one('#permissionLevel'), 'ask_before_editing');
+      await visible(permission + '?.innerText.includes("Ask before editing")', 'reviewed Ask before editing policy');
+      await choose(one('#prompt'), 'Check the isolated fixture.');
+      await visible(one('#send') + '?.disabled', 'Send remains disabled before a verified preview');
+      await click(one('#previewOutgoing'));
+      await visible(one('.wk-packet') + '?.innerText.includes("Check the isolated fixture.") && !' + one('#send') + '.disabled',
+        'frozen outgoing prompt');
+      checks.push('Preview shows the frozen message for the deterministic recipient');
+      await click(one('#send'));
+      await visible(one('.wk-agent') + '?.innerText.includes("fixture cwd verified")', 'deterministic native reply');
+      checks.push('Send reaches only the deterministic peer in the reviewed folder');
+      await click(one('#stop'));
+      await visible(one('#stop') + '?.disabled', 'settled deterministic turn');
+      checks.push('Stop settles the addressed deterministic turn');
+
+      step = 'Full access confirmation and acknowledgement';
+      if (!await observe(permission + '?.open')) await click(permission + '.querySelector("summary")');
+      await choose(one('#permissionLevel'), 'full_access');
+      await click(one('#ackFull'));
+      const warning = 'Full access lets the agent edit files';
+      await until(outside(one('.monaco-dialog-box') + '?.innerText.includes(' + q(warning) + ')'), 'trusted Full access modal', 10000);
+      await ui.confirm('Cancel', [warning]);
+      await visible('!' + one('#ackFull') + '.hidden', 'cancel retains the unacknowledged policy');
+      checks.push('Cancel leaves Full access unacknowledged');
+      await click(one('#ackFull'));
+      await ui.confirm('Acknowledge Full access', [warning]);
+      await visible('!' + one('#revokeFull') + '.hidden', 'accepted Full access policy');
+      checks.push('Confirm acknowledges Full access in the private native policy');
+      await click(one('#revokeFull'));
+      await visible('!' + one('#ackFull') + '.hidden', 'revoked Full access policy');
+      checks.push('Revoke removes Full access acknowledgement');
+    }
+  } catch (cause) {
+    const visible = await ui?.document('!!document.querySelector(".wk-shell")',
+      'document.querySelector(".wk-shell")?.innerText.slice(0, 6000)').catch(() => undefined);
+    error = { step, message: cause.message.slice(0, 1000), visible: visible?.value };
+  } finally {
+    ui?.close();
+    await job.drain(true);
+    await writeFile(output, q({
+      schema: 1, surface: 'VS Code Workbench', checks, failure: error, job: jobObservation,
+      fixture: { control, service, port: Number(entry.port), profile }, elapsed_ms: Math.round(performance.now() - started),
+    }, null, 2) + '\n', { flag: 'wx' });
+  }
+  if (error) throw Error(error.step + '. ' + error.message);
+}

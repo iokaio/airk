@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JAVASCRIPT_SUPPORTED } from '../../packages/admin/build.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { captureFixturePage } from './capture-fixture.mjs';
 import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 
 const expression = value => JSON.stringify(value);
@@ -442,6 +443,13 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const notice = 'Completed ' + completed + ' of ' + result.steps.length + (result.steps.length === 1 ? ' guide step.' : ' guide steps.');
       await shown(element('[aria-label="Saved searches and workflow guides"]'), notice);
       publicCase('Guide shows the completed step count from the native result', { completed, steps: result.steps.length });
+      const capture = process.env.AIRK_WORKBENCH_GUIDE_CAPTURE_DIRECTORY;
+      if (capture) {
+        await browser.evaluate(element('[aria-label="Saved searches and workflow guides"] [role=status]') +
+          '?.scrollIntoView({ block: "nearest" })');
+        const captures = await captureFixturePage(browser, { origin: entry.origin, directory: capture, scene: 'wb06-guide-executed' });
+        publicCase('Workflow guide completion review captures', { captures });
+      }
       await nav('Search');
     });
     if (owner) await check('Deterministic browser turn and access policy', async () => {
