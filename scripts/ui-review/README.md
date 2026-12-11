@@ -170,6 +170,12 @@ For VS Code role captures, use the same `capture_graphical_role_boards` I4 fixtu
 
 For editor boards that send a deterministic fixture turn, set `AIRK_TEST_UI_EDITOR_RECORDING=1` in the isolated capture process. Both the framed session and the Workbench owner run from the installed I4 helper under the test temporary directory. The capture checks the installed helper against its original libtest binary. `installed_editor_records_the_live_window_and_refuses_foreign_peers` exercises the native Window recording and its peer, image, state and scope checks. After building `airk` with `cargo build --release -p airkctl --features test-support --bin airk`, run `node scripts/ui-review/check-editor-recording-release.mjs <debug-libtest.exe> <target/release/airk.exe>` to check the fixture entry point and its identifying strings.
 
+## Management public screenshot check
+
+Run the native Management capture in a scheduled private Code slot. Compile the pinned application revision, then run `node packages/vscode/scripts/management-native-capture.cjs <Code.exe> <private-capture-directory>` with `AIRK_MANAGEMENT_VISIBLE_CAPTURE=1`. The folder must be empty and directly under the worktree's Management review output. The real Save picker gets a fictional example destination and is canceled after capture.
+
+Use Windows PowerShell to run `scripts/ui-review/audit.ps1 -ManagementGallery <numbered-manifest.csv>` against Management PNGs. Review the flagged frames in context. The checks look for local account, host and workspace markers. Fictional folder paths can remain visible.
+
 ## Management controls against a private service
 
 Compile the VS Code extension and use the native `combined_reads::ui_review::capture_ui_review` runner with the matching verified service and CLI images. Set `AIRK_UI_REVIEW_DRIVER` to the absolute path of `management-service-journey.mjs` and load `fixture-hook.mjs` through `NODE_OPTIONS`. Set `AIRK_MANAGEMENT_LIVE_CLI_SHA256`, `AIRK_MANAGEMENT_LIVE_SERVICE_SHA256` and `AIRK_MANAGEMENT_LIVE_NATIVE_REVISION` to identify the copies. The runner supplies the private catalog, folder, control path and authenticated browser entry. Set `AIRK_MANAGEMENT_LIVE_RECEIPT` to a new JSON path under the checkout's `temp/management-review` directory.

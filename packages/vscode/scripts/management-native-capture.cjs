@@ -344,6 +344,7 @@ async function launch() {
             'extensions.autoCheckUpdates': false, 'github.gitAuthentication': false, 'git.enabled': false, 'chat.disableAIFeatures': true,
         }), { flag: 'wx' });
         const environment = helpers.privateClientEnvironment(helpers.privateEditorEnvironment(process.env), path.join(profile, 'client'));
+        environment.COPILOT_HOME = path.join(profile, 'client', '.copilot');
         for (const key of Object.keys(environment)) if (key.startsWith('ORCA_')) delete environment[key];
         delete environment.NODE_OPTIONS;
         const processEnvironment = process.env;
@@ -420,9 +421,27 @@ async function launch() {
                     throw Error(scene.name + ' did not open its expected editor control: ' + JSON.stringify(visible), { cause: error });
                 }
                 await checkSignIn();
+                const saveInput = 'document.querySelector(".quick-input-widget input:focus")';
+                const exampleDestination = 'C:\\Projects\\Coastal Atlas\\exports\\airk-management-observations.json';
+                if (scene.name === 'save-observations') {
+                    const dialog = await helpers.until(async () => {
+                        const result = await ui.workbench('!!(' + saveInput + ')');
+                        return result?.value ? result : undefined;
+                    }, 'focused native save destination', 8000);
+                    await dialog.client.evaluate(dialog.context, '(' + saveInput + ').select()');
+                    await dialog.client.call('Input.insertText', { text: exampleDestination });
+                    await helpers.until(() => windowRead(saveInput + '?.value === ' + JSON.stringify(exampleDestination)),
+                        'fictional native save destination', 8000);
+                }
                 for (const [size, width, height] of sizes) {
                     await workbench.client.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
                     await windowRead('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+                    if (scene.name === 'save-observations') {
+                        assert.equal(await windowRead(saveInput + '?.value'), exampleDestination);
+                        const suggestions = await windowRead('document.querySelector(".quick-input-widget")?.innerText');
+                        assert.doesNotMatch(suggestions, /(?:\bUsers[\\/]|\bAppData\b|\bmanagement-review\b|\bwb-ui-)/i,
+                            'The save dialog must settle without suggestions from the local capture path');
+                    }
                     const shot = await workbench.client.call('Page.captureScreenshot', { format: 'png' });
                     const file = path.join(directory, 'editor-native-' + scene.name + '-' + mode + '-' + size + '.png');
                     await fs.writeFile(file, Buffer.from(shot.data, 'base64'), { flag: 'wx' });
