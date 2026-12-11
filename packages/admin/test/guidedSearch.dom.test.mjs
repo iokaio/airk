@@ -42,7 +42,8 @@ test('browser guided Search chooses names without IDs, sends typed search option
  assert.equal(await browser.evaluate('window.untrusted'),undefined);
  const reads=await browser.evaluate('window.reads');assert.equal(reads.length,1);assert.deepEqual(reads[0].tools_call.arguments,{limit_per_index:2,verification:'require',verification_max_sources:3,query:'owner cancellation',mode:'lexical',limit:10});
  const selection=await browser.evaluate(`window.calls.find(call=>call.operation==='search.select_scope').request`);assert.deepEqual(selection,{admin_scope_grant:{selection:{namespace:ns,expected_catalog_revision:7,index_ids:[index],project_ids:[project]}}});
- assert.ok(await browser.evaluate(`document.querySelector('[aria-label="Search results"]').innerText.includes('Some results or folders are missing')`));
+ assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Selected member evidence"] > li').textContent`),
+  '日本語 library · Indexed version unavailable · Couldn’t confirm whether the index is up to date · Partly searched · Some results omitted · Text verification unavailable · 1 warning · bounded source evidence');
  assert.equal(await browser.evaluate(`document.querySelector('form').querySelector('textarea') !== null`), false);
  assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Search results"] .airk-technical-details').open`), false);
  await browser.evaluate(`document.querySelector('[aria-label="Search results"] .airk-technical-details summary').click()`);
