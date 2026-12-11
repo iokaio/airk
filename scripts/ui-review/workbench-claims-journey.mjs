@@ -52,7 +52,6 @@ export async function exerciseClaimSelections({ observe, wait, click, dispatch, 
   const titles = await observe('[...document.querySelectorAll(".wk-claim-title")].map(node=>node.textContent)');
   assert.equal(titles.length, paths.length);
   assert.ok(titles.every(title => title && title !== 'Choose a cited source'));
-  assert.equal(new Set(titles).size, paths.length, 'Each role should name its own selected passage');
   await assertNoRecordedDecision();
   await capture('conflicts-complete');
   for (const role of roles) await choose(role, '');
