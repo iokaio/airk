@@ -98,7 +98,7 @@ async function bundle() {
   return { js: Buffer.from(js.outputFiles[0].contents), css: Buffer.from(css.outputFiles[0].contents) };
 }
 
-export async function buildAdminAssets(target) {
+export async function buildAdminAssets() {
   checkOperations();
   checkSinks();
   const { js, css } = await bundle();
@@ -128,6 +128,11 @@ export async function buildAdminAssets(target) {
   const manifest = { files: manifestFiles, schema: 'airk-admin-assets/1' };
   files.set('manifest.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8'));
 
+  return files;
+}
+
+async function build(target) {
+  const files = await buildAdminAssets();
   mkdirSync(target, { recursive: true });
   for (const entry of readdirSync(target)) {
     if (!files.has(entry)) rmSync(join(target, entry), { recursive: true, force: true });
@@ -153,7 +158,7 @@ async function main() {
   if (check) {
     const temp = mkdtempSync(join(tmpdir(), 'airk-admin-'));
     try {
-      const rebuilt = await buildAdminAssets(temp);
+      const rebuilt = await build(temp);
       const problems = compare(rebuilt, outDir);
       if (problems.length > 0) {
         console.error(`admin assets in ${outDir} are stale; run \`npm run build\` in packages/admin:`);
@@ -166,7 +171,7 @@ async function main() {
       rmSync(temp, { recursive: true, force: true });
     }
   } else {
-    const files = await buildAdminAssets(outDir);
+    const files = await build(outDir);
     for (const [name, bytes] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
       console.log(`${name}\t${bytes.length} bytes`);
     }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { realpath, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildAdminAssets } from '../../packages/admin/build.mjs';
@@ -68,7 +68,9 @@ export async function run({ entry, project, client: companion, control, folder: 
   let browserAssets;
   if (mode === 'headless') {
     const staticAssets = path.join(receipts, 'browser-assets');
-    const assets = await buildAdminAssets(staticAssets);
+    const assets = await buildAdminAssets();
+    await mkdir(staticAssets);
+    await Promise.all([...assets].map(([name, bytes]) => writeFile(path.join(staticAssets, name), bytes, { flag: 'wx' })));
     env.AIRK_HELP_BROWSER_ASSETS = staticAssets;
     browserAssets = { sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim(),
       served: 'CDP substitutes branch index and SRI-checked static assets at the service origin',

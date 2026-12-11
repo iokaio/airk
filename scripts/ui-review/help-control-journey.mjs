@@ -45,11 +45,17 @@ test('browser Help controls use the isolated service and installed guides', {
     assert.equal(staticFiles.size, 2);
   }
   let staticFailure;
+  let expireBeforeOverviewHealth = false;
+  const overview = '/admin/spaces/service/manage/overview';
   const serve = async ({ requestId, request, responseStatusCode, responseHeaders }) => {
     const url = new URL(request.url);
     assert.equal(url.origin, entry.origin);
     if (url.pathname.startsWith('/admin/spaces/') && responseStatusCode === 200 &&
         responseHeaders.some(header => header.name.toLowerCase() === 'content-type' && header.value.startsWith('text/html'))) {
+      if (url.pathname === overview && expireBeforeOverviewHealth) {
+        expireBeforeOverviewHealth = false;
+        await browser.call('Network.clearBrowserCookies');
+      }
       await browser.call('Fetch.fulfillRequest', { requestId, responseCode: 200,
         responseHeaders: responseHeaders.filter(header => !['content-length', 'content-encoding', 'etag'].includes(header.name.toLowerCase())),
         body: assetIndex.toString('base64') });
@@ -126,8 +132,8 @@ test('browser Help controls use the isolated service and installed guides', {
 
   if (process.env.AIRK_HELP_SESSION_GATE === '1') {
     await t.test('expired browser session keeps Management and reads installed guides', async () => {
-      await browser.call('Network.clearBrowserCookies');
-      const overview = '/admin/spaces/service/manage/overview';
+      assert.ok(assetIndex, 'The gate case needs branch static assets to expire between the document and health call');
+      expireBeforeOverviewHealth = true;
       await browser.call('Page.navigate', { url: entry.origin + overview });
       await click('button', 'Read offline Help');
       const denied = await reply(last('service.health'));
