@@ -710,7 +710,9 @@ test('source policy resume is available only for unfinished work in a retryable 
       ['failed', { physical_cleanup_pending: false }, false],
     ]) {
       const tree = await observePolicy(f, props, operationId, { state, application });
-      assert.equal(Boolean(generatingControl(tree)), available, state + ' with ' + JSON.stringify(application));
+      const choice = nodes(tree).find(node => node?.type === 'button' && text(node.props.children).trim() === 'Resume policy change');
+      assert.equal(choice !== undefined, available, state + ' with ' + JSON.stringify(application));
+      if (choice) assert.equal(choice.props.disabled, false);
     }
   } finally { f.close(); }
 });
