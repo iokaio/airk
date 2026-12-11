@@ -246,7 +246,10 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
                     { title: 'Choose a workflow guide' });
                 if (!picked) return;
                 const guide = picked.value;
-                const path = await vscode.window.showInputBox({ prompt: 'Relative path prefix, or leave empty for the admitted index' });
+                const path = await vscode.window.showInputBox({
+                    title: 'Folder within this index (optional)',
+                    prompt: 'Leave blank to use the whole selected index.',
+                });
                 if (path === undefined) return;
                 let id: string = guide;
                 const parameters: Record<string, string> = {};

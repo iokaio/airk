@@ -87,8 +87,13 @@ test('Management previews the nine native recipes on the reviewed window selecti
         window: {
             showQuickPick: async (options: (string | { value: string })[]) => options.includes('Preview a workflow guide')
                 ? 'Preview a workflow guide' : options.find(option => typeof option === 'object' && option.value === chosen),
-            showInputBox: async ({ prompt }: { prompt: string }) => prompt.startsWith('Relative path') ? 'lib/'
-                : prompt === 'Search words' ? 'queue text' : 'Queue',
+            showInputBox: async ({ title, prompt }: { title?: string; prompt: string }) => {
+                if (title === 'Folder within this index (optional)') {
+                    assert.equal(prompt, 'Leave blank to use the whole selected index.');
+                    return 'lib/';
+                }
+                return prompt === 'Search words' ? 'queue text' : 'Queue';
+            },
             showTextDocument: async () => { assert.fail('Workflow review must never open an exact-data document.'); },
             showInformationMessage: async () => undefined,
         },
