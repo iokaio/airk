@@ -606,13 +606,17 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         const start = requests.length;
         await click(textButton('Find saved decisions', '[aria-label="Review decisions"] button'));
         const list = row => row.payload.includes('"view":"project_list"') && row.payload.includes('"classes":["review_note"]');
-        const first = await compareRead('List first saved decision page', list, 'Private paged review', start);
-        assert.ok(first.result.next_cursor);
+        const first = await compareRead('List first saved decision page', list, undefined, start);
+        assert.equal(first.schema, 'airk.workbench.read-work-list/2');
+        assert.equal(first.result.project_id, project);
+        assert.ok(first.result.next_cursor, 'Expected a cursor after the first 50 saved decisions');
+        assert.equal(first.result.records.length, 50);
         const next = requests.length;
         await click(textButton('Show more decisions', '[aria-label="Review decisions"] button'));
         const second = await compareRead('Load the next native saved decision page',
-          row => list(row) && row.payload.includes(first.result.next_cursor), 'Private paged review', next);
-        assert.ok(second.result.records.length);
+          row => list(row) && row.payload.includes(first.result.next_cursor), undefined, next);
+        assert.ok(second.result.records.some(row => row.status === 'found' && row.ref.class === 'review_note'));
+        assert.notEqual(second.result.records[0].ref.id, first.result.records[0].ref.id);
         await wait(decision + '?.querySelector("label:last-of-type select")?.options.length > 50');
       }
       assert.match(await browser.evaluate(saved + '?.innerText'), /api\/probe\.rs · lines? [0-9]+/);
@@ -722,19 +726,20 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         select.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       if (finalControls) {
-        await shown(settings, 'Effective: Ask before editing.');
+        await wait(settings + '?.textContent.includes("Effective: Ask before editing.")');
+        if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
         await click(textButton('Save for this agent', '.wk-permissions button'));
         const clear = textButton('Clear saved level', '.wk-permissions button');
+        await wait(settings + '?.textContent.includes("Clear saved level")');
         if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
-        await wait(clear);
         publicCase('Save this editing level into the deterministic client native policy');
         await click(clear);
-        await wait('!' + clear);
+        await wait('!' + settings + '?.textContent.includes("Clear saved level")');
         publicCase('Clear the stored editing level from the deterministic client native policy');
         if (!await browser.evaluate(settings + '?.open')) await click(settings + '?.querySelector("summary")');
         await browser.evaluate('(() => { const field = ' + editPolicy + '; field.value = "ask_before_editing";'
           + 'field.dispatchEvent(new Event("change",{bubbles:true})); })()');
-        await shown(settings, 'Effective: Ask before editing.');
+        await wait(settings + '?.textContent.includes("Effective: Ask before editing.")');
         publicCase('Native editing level picker applies Ask before editing');
       }
       await fill(element('textarea[data-help-action=message]'), 'Check the isolated fixture.');
