@@ -25,18 +25,43 @@ function deferred() {
 function fixture(action: string) {
     let command!: () => Promise<void>;
     const state = { selection: selection() as ReturnType<typeof selection> | undefined, workspace: root, git: 0,
-        beforeChoices: async () => {}, beforeRead: async () => {}, beforeAttach: async () => {}, rootMatch: true, canonicalPath: root };
+        beforeChoices: async () => {}, beforeRead: async () => {}, beforeAttach: async () => {}, rootMatch: true, canonicalPath: root,
+        toolResult: (_tool: string, _args: Record<string, unknown>): object | undefined => undefined };
     const errors: string[] = [], reads: { name: string; arguments: unknown }[] = [], opened: import('../management/impact/resultData').ResultState[] = [], attached: unknown[] = [];
     const prompts: { options: (string | { label: string })[]; selected: string | undefined }[] = [];
     const exports: unknown[] = [], clipboard: string[] = [];
     const choices = [action, 'Component relationships', 'Add current result to outgoing context'];
     const answers = ['wb_probe', ''];
+    const sessionSelections: (string | undefined)[] = [];
+    const sessionPrompts: { title: string; placeholder: string; labels: string[] }[] = [];
+    type SessionItem = { label: string; description?: string };
     const stub = {
         env: { clipboard: { writeText: async (value: string) => { clipboard.push(value); } } },
         workspace: { isTrusted: true, get workspaceFolders() { return [{ uri: { fsPath: state.workspace, scheme: 'file' } }]; },
             textDocuments: [{ uri: { fsPath: path.join(root, 'probe.rs'), scheme: 'file' }, isDirty: true }],
             openTextDocument: async (value: unknown) => value },
         window: {
+            createQuickPick: () => {
+                let onAccept = () => {}, onHide = () => {};
+                const disposable = { dispose() {} };
+                return {
+                    title: '', placeholder: '', items: [] as SessionItem[], activeItems: [] as SessionItem[], selectedItems: [] as SessionItem[],
+                    onDidAccept: (listener: () => void) => { onAccept = listener; return disposable; },
+                    onDidHide: (listener: () => void) => { onHide = listener; return disposable; },
+                    onDidChangeActive: () => disposable,
+                    hide: () => onHide(), dispose() {},
+                    show() {
+                        setImmediate(() => {
+                            sessionPrompts.push({ title: this.title, placeholder: this.placeholder,
+                                labels: this.items.map(item => [item.label, item.description].filter(Boolean).join(' · ')) });
+                            const choice = sessionSelections.shift();
+                            this.selectedItems = this.items.filter(item => choice !== undefined && item.label.includes(choice));
+                            if (this.selectedItems.length) onAccept();
+                            else onHide();
+                        });
+                    },
+                };
+            },
             showQuickPick: async (options: (string | { label: string })[]) => {
                 const label = choices.shift();
                 prompts.push({ options, selected: label });
@@ -81,10 +106,10 @@ function fixture(action: string) {
         invoke: async (argv: string[]) => {
             reads.push({ name: argv[2], arguments: JSON.parse(argv[4]) });
             await state.beforeRead();
-            const body = argv[2] === 'index_status' ? { scope_observation: {
+            const body = state.toolResult(argv[2], JSON.parse(argv[4])) ?? (argv[2] === 'index_status' ? { scope_observation: {
                 selection: { owner: 'window', scope_identity: identity, catalog_revision: revision },
                 members: [{ index_id: first, source_root_ids: [source] }],
-            } } : argv[2] === 'airk_session_map' ? mapBody : { status: 'complete', files: [] };
+            } } : argv[2] === 'airk_session_map' ? mapBody : { status: 'complete', files: [] });
             return { class: 'success', stdout: JSON.stringify({ isError: false, structuredContent: body }) };
         },
         control: async () => ({ status: 'catalog_page', page: { namespace, revision, items: [{ kind: 'source',
@@ -92,7 +117,7 @@ function fixture(action: string) {
                 owner: true, enabled: true, aliases: [] } }] } }),
     } };
     register({ windowScope: scope } as never, airkctl as never, async (...item) => { attached.push(item); });
-    return { command, state, choices, reads, errors, opened, attached, exports, clipboard, prompts };
+    return { command, state, choices, reads, errors, opened, attached, exports, clipboard, prompts, sessionSelections, sessionPrompts };
 }
 
 test('Impact uses the current WindowScope and attaches the exact native read', async t => {
@@ -205,4 +230,61 @@ test('session-map exports use the complete retained request and response', async
     assert.equal(captured.request.pages.length, 1);
     assert.deepEqual(captured.request.pages[0].response, { isError: false, structuredContent: mapBody });
     assert.deepEqual(captured.request.pages[0].request, { name: 'airk_session_map', arguments: { focus: 'components', response_mode: 'full' } });
+});
+
+
+test('Run activity keeps partial coverage visible while paging across named sessions', async () => {
+    const firstSession = 'a'.repeat(32), secondSession = 'b'.repeat(32);
+    const f = fixture('Read activity from a recorded session');
+    f.sessionSelections.push('Load more sessions', 'Recorded session 2');
+    f.state.toolResult = (tool, args) => {
+        if (tool === 'workbench_trail_sessions') return args.after === firstSession
+            ? { schema: 'airk.workbench.trail-sessions/1', index_id: first, sessions: [secondSession], scan_limited: false }
+            : { schema: 'airk.workbench.trail-sessions/1', index_id: first, sessions: [firstSession], next_after: firstSession, scan_limited: true };
+        if (tool === 'trail_query') return { result: { session_id: args.session, index_id: first, events: [{ row: {
+            session_id: args.session, observed_at_ms: 1_700_000_000_000, witness: { client: 'codex' }, event: { kind: 'command_exit' },
+        } }] } };
+    };
+    await f.command();
+    assert.deepEqual(f.reads.filter(read => read.name === 'workbench_trail_sessions'), [
+        { name: 'workbench_trail_sessions', arguments: {} }, { name: 'workbench_trail_sessions', arguments: { after: firstSession } },
+    ]);
+    assert.deepEqual(f.reads.at(-1), { name: 'trail_query', arguments: { session: secondSession } });
+    assert.deepEqual(f.sessionPrompts.map(prompt => prompt.title), [
+        'Choose a recorded session · Partial scan', 'Choose a recorded session · Partial scan',
+    ]);
+    assert.match(f.sessionPrompts[1].labels[0], /Codex.*Recorded session 2.*First recorded activity/);
+    assert.doesNotMatch(JSON.stringify(f.sessionPrompts), /[ab]{32}|idx_/);
+    const opened = f.opened[0];
+    assert.equal(opened.phase, 'success');
+    assert.equal(opened.summary?.tables?.[0].rows[0][2], 'Command finished');
+});
+
+test('canceling the Run activity picker makes no full trail read', async () => {
+    const f = fixture('Tracked agent sessions');
+    const session = 'a'.repeat(32);
+    f.state.toolResult = tool => tool === 'workbench_trail_sessions'
+        ? { schema: 'airk.workbench.trail-sessions/1', index_id: first, sessions: [session] } : undefined;
+    await f.command();
+    assert.deepEqual(f.reads, [
+        { name: 'workbench_trail_sessions', arguments: {} },
+        { name: 'trail_query', arguments: { session, capture: 'outline', limit: 1 } },
+    ]);
+    assert.match(f.sessionPrompts[0].labels[0], /Recorded session 1.*Date unavailable/);
+    assert.deepEqual([f.opened, f.attached, f.errors], [[], [], []]);
+});
+
+test('Impact explains which changed-file evidence read failed and how to retry', async () => {
+    const f = fixture('Map impact candidates');
+    f.state.toolResult = tool => tool === 'review_changes' ? { status: 'complete', files: [{
+        path: 'probe.rs', change: { change: 'modified' }, reads: [{ request: { tool: 'covering_tests' },
+            response: { isError: true, structuredContent: { error: { code: 'window_scope_not_granted' } } } }],
+    }] } : undefined;
+    await f.command();
+    assert.equal(f.opened[0].phase, 'success');
+    const table = f.opened[0].summary?.tables?.find(item => item.label === 'Evidence reads to retry');
+    assert.deepEqual(table?.rows[0].slice(0, 2), ['probe.rs', 'Covering tests']);
+    assert.equal(table?.rows[0][2], 'This item is outside the selected folders.');
+    assert.equal(table?.rows[0][3], 'Review the workspace selection, then choose a source inside it.');
+    assert.doesNotMatch(JSON.stringify(table), /window_scope_not_granted/);
 });

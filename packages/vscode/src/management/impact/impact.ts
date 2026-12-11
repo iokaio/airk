@@ -8,6 +8,7 @@ import type { AirkctlExplorerHost } from '../../airkctl/features/explorerHost';
 import { AirkctlToolSession, ToolCallError } from '../../airkctl/tools';
 import { agentFactRequest, agentFactView, nativeRefusal, type AgentFactRequest } from '../../agentFacts';
 import { errorOf } from '../../airkctl/index';
+import { presentError } from '../../errorCatalog';
 import { HostResultPanel } from './resultPanel';
 import type { ResultPage, ResultState, ResultSummary, ResultTable } from './resultData';
 import { changedPaths } from '../../reviewGitChanges';
@@ -133,6 +134,7 @@ type SessionChoice = vscode.QuickPickItem & { session?: string; more?: string };
 async function chooseSession(read: ReadPage, index: string, current: () => boolean): Promise<string | undefined> {
     let after: string | undefined;
     let listed = 0;
+    let partial = false;
     do {
         const page = sessions(await read('workbench_trail_sessions', after ? { after } : {}, false), index);
         if (!current()) return;
@@ -142,7 +144,9 @@ async function chooseSession(read: ReadPage, index: string, current: () => boole
             return;
         }
         const picker = vscode.window.createQuickPick<SessionChoice>();
-        picker.title = 'Choose a recorded session';
+        partial ||= page.limited;
+        picker.title = partial ? 'Choose a recorded session · Partial scan' : 'Choose a recorded session';
+        if (partial) picker.placeholder = 'Some recorded sessions may not be listed.';
         picker.matchOnDescription = true;
         const choices: SessionChoice[] = page.ids.map((session, offset) => ({
             label: 'Recorded session ' + (listed + offset + 1), description: 'First recorded activity not checked', session,
@@ -238,20 +242,38 @@ function impactSummary(action: typeof actions[number], pages: WorkbenchExportPag
     const tables: ResultTable[] = [{ label: 'Changed files', columns: ['Path', 'Change', 'Test candidate'],
         rows: files.map(file => [text(file.path), changeNames[text(record(file.change).change)] ?? 'Changed',
             file.test_candidate === true ? 'Candidate' : '']) }];
+    const failures: (string | number)[][] = [];
     for (const file of files) {
         for (const observation of records(file.reads)) {
             const request = record(observation.request), response = record(observation.response);
             const tool = request.tool;
             if (tool !== 'related_code' && tool !== 'covering_tests') continue;
+            const payload = record(response.structuredContent);
+            const refusal = nativeRefusal(payload);
+            if (response.isError === true || response.status === 'failure' || refusal) {
+                const diagnostic = record(payload.error ?? response.error);
+                const read = tool === 'related_code' ? 'Related code' : 'Covering tests';
+                const guidance = presentError({ code: refusal?.code ?? text(diagnostic.code), class: text(diagnostic.class),
+                    retryable: diagnostic.retryable === true,
+                    retry_after_ms: typeof diagnostic.retry_after_ms === 'number' ? diagnostic.retry_after_ms : undefined },
+                { action: 'reading ' + read.toLowerCase() + ' evidence', dispatch: 'read' });
+                const wait = guidance.retryAfterSeconds === undefined ? '' : ' Try again after ' + guidance.retryAfterSeconds + ' seconds.';
+                failures.push([text(file.path), read, guidance.message, guidance.nextStep + wait]);
+                continue;
+            }
             const candidate = agentFactRequest({ read: tool === 'related_code' ? 'related' : 'tests', path: text(file.path) });
-            const summary = factTables(candidate, record(response.structuredContent));
+            const summary = factTables(candidate, payload);
             tables.push(...(summary.tables ?? []).map(table => ({ ...table, label: text(file.path) + ' · ' + table.label })));
         }
     }
+    if (failures.length) tables.push({ label: 'Evidence reads to retry', columns: ['Path', 'Read', 'Problem', 'Next step'], rows: failures });
+    else if (pages.some(page => body(page).read_errors === true)) {
+        const guidance = presentError({}, { action: 'reading changed-file evidence', dispatch: 'read' });
+        tables.push({ label: 'Evidence reads to retry', columns: ['Problem', 'Next step'], rows: [[guidance.message, guidance.nextStep]] });
+    }
     return {
         status: [files.length ? 'Changed files and available evidence are listed below.' : 'No changed files were observed.',
-            latest.next_offset !== null && latest.next_offset !== undefined ? 'More changed files are available.' : '',
-            pages.some(page => body(page).read_errors === true) ? 'Some evidence reads could not finish.' : ''].filter(Boolean).join(' '),
+            latest.next_offset !== null && latest.next_offset !== undefined ? 'More changed files are available.' : ''].filter(Boolean).join(' '),
         facts, tables,
     };
 }

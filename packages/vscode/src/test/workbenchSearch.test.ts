@@ -1394,7 +1394,7 @@ test('Records reports a transport failure without a native error line or a dismi
         assert.equal(settled, true, 'the command waited for notification dismissal');
         await pending;
         assert.equal(messages.length, 1);
-        assert.match(messages[0], /couldn.t finish read the selected records/i);
+        assert.match(messages[0], /couldn.t finish reading the selected records/i);
         assert.ok(!messages[0].includes(transportMessage));
     } finally {
         dismiss();

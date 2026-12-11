@@ -89,8 +89,46 @@ function draw(state: ResultState): void {
     </>, root);
 }
 
+function object(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function scalar(value: unknown): value is string | number {
+    return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function strings(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every(item => typeof item === 'string');
+}
+
+function resultState(value: unknown): value is ResultState {
+    if (!object(value) || typeof value.title !== 'string' || typeof value.pending !== 'string') return false;
+    const { phase, technical } = value;
+    if (technical !== undefined && (!object(technical) || !Object.hasOwn(technical, 'value')
+        || typeof technical.filename !== 'string')) return false;
+    if (phase === 'loading') return technical === undefined;
+    if (phase === 'empty') return typeof value.status === 'string';
+    if (phase === 'error') {
+        const { diagnostic, dispatch } = value;
+        return (dispatch === 'read' || dispatch === 'not-sent' || dispatch === 'unknown') && object(diagnostic)
+            && (diagnostic.code === undefined || typeof diagnostic.code === 'string')
+            && (diagnostic.class === undefined || typeof diagnostic.class === 'string')
+            && (diagnostic.retryable === undefined || typeof diagnostic.retryable === 'boolean')
+            && (diagnostic.retry_after_ms == null || (typeof diagnostic.retry_after_ms === 'number' && Number.isFinite(diagnostic.retry_after_ms)));
+    }
+    if (phase !== 'success' || !object(value.summary) || typeof value.summary.status !== 'string') return false;
+    const { facts, tables, workflow } = value.summary;
+    return (facts === undefined || (Array.isArray(facts) && facts.every(
+        fact => object(fact) && typeof fact.label === 'string' && scalar(fact.value),
+    ))) && (tables === undefined || (Array.isArray(tables) && tables.every(
+        table => object(table) && typeof table.label === 'string' && strings(table.columns)
+            && Array.isArray(table.rows) && table.rows.every(row => Array.isArray(row) && row.every(scalar)),
+    ))) && (workflow === undefined || (object(workflow) && object(workflow.plan)
+        && (workflow.results === undefined || strings(workflow.results))));
+}
+
 window.addEventListener('message', ({ data }) => {
-    if (data?.type === 'result.state') draw(data.state as ResultState);
+    if (data?.type === 'result.state' && resultState(data.state)) draw(data.state);
     else if (data?.type === 'result.copy.reply') {
         const reply = copyReply;
         copyReply = undefined;

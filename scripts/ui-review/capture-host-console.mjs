@@ -12,7 +12,7 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || ['--follow-up', '--save-only'].includes(selection));
+assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only'].includes(selection));
 if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
@@ -149,6 +149,14 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             } finally { await call('Emulation.clearDeviceMetricsOverride'); }
             observations.push({ number, palette, content, files });
         }
+        async function reconnectScreens() {
+            await start('Reconnect');
+            await shot('n10-reconnect-confirm', modal, 'Repair agent connections?');
+            await ui.confirm('Repair connections', ['Repair agent connections?', 'Connections to repair: 1']);
+            await shot('n10a-remove-retired-confirm', modal, 'Remove retired agent connections?');
+            await ui.confirm('Remove entries', ['Remove retired agent connections?', 'Keep entries', 'Connections to remove if unchanged: 2']);
+            await shot('n11-reconnect-outcome', notices, 'Removed 2 retired connections.');
+        }
         async function originalScreens() {
             await command('Impact');
             await shot('n01-impact-task', visible, 'Read session map');
@@ -173,13 +181,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await start('Expired Scope');
             await choose('Read session map');
             await shot('n09-scope-error', notices, 'Review the scope');
-            await start('Reconnect');
-            await shot('n10-reconnect-confirm', modal, 'Update agent connections?');
-            await key('Escape', 27);
-            await start('Reconnect');
-            await waitText(modal, 'Update connections');
-            await ui.confirm('Update connections', ['Update agent connections?', 'Eligible for removal if unchanged: 2']);
-            await shot('n11-reconnect-outcome', notices, 'Agent connections were repaired');
+            await reconnectScreens();
             await start('Connect');
             await shot('n12-connect-client', visible, 'GitHub Copilot Chat');
             await key('Escape', 27);
@@ -220,6 +222,14 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Escape', 27);
         }
         if (!selection) await originalScreens();
+        if (selection === '--reconnect-only') {
+            await start('Impact');
+            await choose('Read session map');
+            await choose('Component relationships');
+            await waitText(visible, 'Add current result to outgoing context');
+            await key('Escape', 27);
+            await reconnectScreens();
+        }
         const editorShell = '!!document.querySelector(".monaco-workbench")';
         if (selection === '--follow-up') {
             await start('Impact');
@@ -255,7 +265,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await until(() => evaluate('!(' + widget(visible) + ') && document.body.innerText.includes("Saved searches and workflow guides")'),
                 'the compiled Local records editor tab');
         }
-        if (selection) {
+        if (selection === '--follow-up' || selection === '--save-only') {
             await start('Recipes');
             await choose('Export saved searches and guides');
             await waitText(visible, 'Saved searches');

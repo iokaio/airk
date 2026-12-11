@@ -12324,3 +12324,10 @@ complete native Help results captured at the network boundary.
   tooltip and visible digest was replaced because the approved preview uses
   an indexed version label and closed Technical details. The replacement
   asserts the exact attachment, full revision and digest in the disclosure.
+- The owner ruled on 10 December that exact native operations stay in the
+  CLI. The editor removed the runRecordRequest raw JSON editor and the
+  file import and reopen flow. Records opens retained work by name and
+  browser Workbench owns reviewed bundle import. The related-code input
+  also dropped the service deadline setting because Project Evidence uses
+  the ordinary service deadline on both graphical surfaces. The CLI keeps
+  its explicit deadline option.

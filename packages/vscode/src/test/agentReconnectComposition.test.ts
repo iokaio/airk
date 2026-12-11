@@ -62,10 +62,6 @@ function mixed(): Entry[] {
     ]);
 }
 
-function removable(row: Entry): boolean {
-    return row.status === 'https_unknown_connection' || row.status === 'stdio_retired' || row.status === 'stdio_missing_command';
-}
-
 function fixture(initial: Entry[], options: {
     capabilities?: string[]; confirmation?: () => void; repairErrors?: boolean; removalError?: string; malformedAfter?: boolean; cancel?: boolean;
 } = {}) {
@@ -87,7 +83,8 @@ function fixture(initial: Entry[], options: {
                 };
             }
             if (argv[1] === 'repair') {
-                current = current.map(row => row.status === 'https_endpoint_mismatch' ? { ...row, status: 'ok' } : row);
+                current = current.map(row => row.status === 'https_endpoint_mismatch' || row.status === 'https_unknown_connection'
+                    ? { ...row, status: 'ok' } : row);
                 return { schema: 1, blockers: [], actions: options.repairErrors ? [{ file: '/reviewed/repair.config', serverKey: 'airk-repair', changed: null, error: 'repair refused' }] : [] };
             }
             if (argv[1] === 'remove') {
@@ -108,11 +105,12 @@ function fixture(initial: Entry[], options: {
     const show = async (message: string) => { messages.push(message); return undefined; };
     const vscode = { window: {
         showInformationMessage: show, showErrorMessage: show,
-        showWarningMessage: async (message: string, detail: unknown, action: string) => {
+        showWarningMessage: async (message: string, detail: unknown, action: string | { title: string }, keep?: unknown) => {
             messages.push(message);
-            const selected = !options.cancel && action === 'Update connections' ? action : undefined;
-            prompts.push({ message, detail, action, selected });
-            if (selected) { options.confirmation?.(); }
+            const title = typeof action === 'string' ? action : action.title;
+            const selected = options.cancel ? undefined : action;
+            prompts.push({ message, detail, action: title, selected: selected ? title : undefined, keep });
+            if (selected && title === 'Remove entries') options.confirmation?.();
             return selected;
         },
     } };
@@ -129,29 +127,32 @@ function fixture(initial: Entry[], options: {
     };
 }
 
-test('actual Reconnect sends only reviewed orphan and retired entries, preserving healthy and repaired entries across clients', async t => {
+test('actual Reconnect repairs orphaned HTTPS entries and removes only reviewed retired entries across clients', async t => {
     const initial = mixed();
     const f = fixture(initial);
     await f.run();
-    const selected = [initial[2], initial[3], initial[6], initial[7], initial[10], initial[11]];
+    const selected = [initial[3], initial[7], initial[11]];
     assert.deepEqual(f.calls.filter(argv => argv[1] === 'remove'), [[
         'agents', 'remove', '--project-folder', '/reviewed', '--no-user',
         ...selected.flatMap(row => ['--entry', JSON.stringify(row)]),
     ]]);
-    assert.deepEqual([...f.survivors.keys()].sort(), initial.filter(row => !removable(row)).map(row => row.serverKey).sort());
+    assert.deepEqual([...f.survivors.keys()].sort(), initial.filter(row => !selected.includes(row)).map(row => row.serverKey).sort());
     for (const row of initial.filter(row => row.status === 'ok')) {
         assert.equal(f.survivors.get(row.serverKey), JSON.stringify(row), 'unselected bytes');
     }
-    assert.match(JSON.stringify(f.prompts), /"action":"Update connections","selected":"Update connections"/);
-    const [prompt] = f.prompts as [{ detail: { detail: string } }];
-    const [repairCount, removalCount, ...groups] = prompt.detail.detail.split('\n');
-    assert.equal(repairCount, 'Connections to repair: 3');
-    assert.equal(removalCount, 'Eligible for removal if unchanged: 6');
-    assert.deepEqual(groups.filter(row => row.includes('Remove if unchanged')), [
-        'Claude Code · /reviewed/claude.config · Remove if unchanged · 2 connections',
-        'Codex · /reviewed/codex.config · Remove if unchanged · 2 connections',
-        'Copilot · /reviewed/copilot.config · Remove if unchanged · 2 connections',
+    const [repair, removal] = f.prompts as { action: string; detail: { detail: string }; keep?: unknown }[];
+    assert.equal(repair.action, 'Repair connections');
+    assert.match(repair.detail.detail, /^Connections to repair: 6\n/);
+    assert.doesNotMatch(repair.detail.detail, /-retired/);
+    assert.equal(removal.action, 'Remove entries');
+    assert.deepEqual(removal.keep, { title: 'Keep entries', isCloseAffordance: true });
+    assert.deepEqual(removal.detail.detail.split('\n'), [
+        'Connections to remove if unchanged: 3',
+        'Claude Code · airk-claude-retired · /reviewed/claude.config',
+        'Codex · airk-codex-retired · /reviewed/codex.config',
+        'Copilot · airk-copilot-retired · /reviewed/copilot.config',
     ]);
+    assert.match(f.messages.at(-1) ?? '', /Repaired 6 agent connections.*Removed 3 retired connections/);
     t.diagnostic(JSON.stringify({ prompts: f.prompts, completed: f.messages.at(-1) }));
 });
 
@@ -165,8 +166,8 @@ test('actual Reconnect cancels before modifying any agent entries', async t => {
 });
 
 test('actual Reconnect does not delete targets introduced or changed during confirmation', async () => {
-    const reviewed = entry('claude', 'airk-reviewed', 'https_unknown_connection', '1'.repeat(32));
-    const replacement = { ...reviewed, connectionId: '2'.repeat(32) };
+    const reviewed = entry('claude', 'airk-reviewed', 'stdio_retired');
+    const replacement = { ...reviewed, command: 'changed-command' };
     let f: ReturnType<typeof fixture>;
     f = fixture([reviewed], { confirmation: () => f.replace([replacement, entry('codex', 'airk-new', 'stdio_retired')]) });
     await assert.rejects(f.run(), /changed|review/i);
@@ -183,7 +184,7 @@ test('actual Reconnect refuses selected removal when the verified CLI lacks its 
 
 for (const kind of ['repair', 'removal'] as const) {
     test(`actual Reconnect preserves per-action ${kind} errors instead of reporting overall success`, async t => {
-        const f = fixture(mixed(), kind === 'repair' ? { repairErrors: true } : { removalError: 'airk-claude-orphan' });
+        const f = fixture(mixed(), kind === 'repair' ? { repairErrors: true } : { removalError: 'airk-claude-retired' });
         let refusal: unknown;
         try { await f.run(); } catch (error) { refusal = error; }
         assert.ok(!f.messages.some(message => message.includes('agent entries were repaired.')), 'partial errors are not success');

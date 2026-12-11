@@ -21,7 +21,7 @@ import { ADMIN_PAGES, type AdminPage } from './explorerContracts';
 import { ACTION_LABELS, guidance } from './airkctl/status/guidance';
 import {
     agentEndpoint, connectAgent, connectionUrl, listAgents, repairAgents,
-    agentEntries, agentActionErrors, removableAgentEntry, sameAgentEntry, requireEntryRemoval, removeAgentEntries,
+    agentEntries, agentActionErrors, sameAgentEntry, removeAgentEntries, requireEntryRemoval,
     retiredStdioWithoutIndex, sweepWithoutService, type Client, type RemovedEntry,
 } from './airkctl/agents/index';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
@@ -303,8 +303,7 @@ export class SplitExtension implements vscode.Disposable {
         return this.stdioRetired;
     }
 
-    /** "Reconnect Coding Agents…" (U28): one confirmation rewrites stale entries
-     * to their live connection; entries with no live connection are removed and recorded. */
+    /** "Reconnect Coding Agents…" (U28): confirm repairs and retirement of stale entries separately. */
     async reconnectAgents(): Promise<void> {
         await this.requireReady();
         const projects = this.folders();
@@ -318,7 +317,8 @@ export class SplitExtension implements vscode.Disposable {
             }, report);
             throw Object.assign(error instanceof Error ? error : new Error(String(error)), { alreadyNotified: true });
         }
-        const reviewed = before.filter(removableAgentEntry);
+        const retired = (entry: typeof before[number]) => entry.status === 'stdio_retired' || entry.status === 'stdio_missing_command';
+        const reviewed = before.filter(retired);
         const findings = Array.isArray(report.findings) ? report.findings as Record<string, unknown>[] : [];
         if (!findings.length) {
             if (before.some(entry => entry.status === null) || (report.blockers as unknown[]).length) {
@@ -327,24 +327,24 @@ export class SplitExtension implements vscode.Disposable {
             void vscode.window.showInformationMessage('AIRK: every recognized agent entry is current.'); return;
         }
         const affected = before.filter(entry => entry.status && entry.status !== 'ok');
-        const groups = new Map<string, number>();
-        for (const entry of affected) {
-            const action = removableAgentEntry(entry) ? 'Remove if unchanged' : 'Repair';
-            const label = (agentLabels[entry.agent] ?? 'Agent') + ' · ' + entry.file + ' · ' + action;
-            groups.set(label, (groups.get(label) ?? 0) + 1);
+        const repairable = affected.filter(entry => ['claude', 'codex', 'copilot'].includes(entry.agent)
+            && ['https_endpoint_mismatch', 'https_unknown_connection', 'https_helper_missing'].some(status => status === entry.status));
+        const describe = (entry: typeof before[number]) => `${agentLabels[entry.agent] ?? 'Agent'} · ${entry.serverKey} · ${entry.file}`;
+        let repaired: unknown;
+        if (repairable.length) {
+            const choice = await vscode.window.showWarningMessage(
+                'Repair agent connections?',
+                { modal: true, detail: [`Connections to repair: ${repairable.length}`, ...repairable.map(describe),
+                    ...(before.some(entry => entry.agent === 'codex' && entry.status === 'ok')
+                        ? ['AIRK also updates short Codex timeouts in this workspace.'] : [])].join('\n') },
+                'Repair connections',
+            );
+            if (choice !== 'Repair connections') return;
+            repaired = await repairAgents(this.airkctl, projects);
         }
-        const files = [...groups].map(([label, count]) => label + ' · ' + count + (count === 1 ? ' connection' : ' connections'));
-        const summary = `Connections to repair: ${affected.length - reviewed.length}\nEligible for removal if unchanged: ${reviewed.length}`;
-        const choice = await vscode.window.showWarningMessage(
-            'Update agent connections?',
-            { modal: true, detail: [summary, ...files].join('\n') }, 'Update connections',
-        );
-        if (choice !== 'Update connections') { return; }
-        if (reviewed.length) { requireEntryRemoval(this.airkctl); }
-        const repaired = await repairAgents(this.airkctl, projects);
 
-        const errors = agentActionErrors(repaired);
-        const after = await listAgents(this.airkctl, projects, false) as Record<string, unknown>;
+        const errors = repaired === undefined ? [] : agentActionErrors(repaired);
+        const after = repaired === undefined ? report : await listAgents(this.airkctl, projects, false) as Record<string, unknown>;
 
         let remaining;
         try { remaining = agentEntries(after); }
@@ -357,29 +357,69 @@ export class SplitExtension implements vscode.Disposable {
         if ((after.blockers as unknown[]).length || remaining.some(entry => entry.status === null)) {
             errors.push('AIRK could not check all agent configuration files.');
         }
-        const selected = reviewed.filter(entry => remaining.some(current => removableAgentEntry(current) && sameAgentEntry(entry, current)));
+        const selected = reviewed.filter(entry => remaining.some(current => retired(current) && sameAgentEntry(entry, current)));
         if (selected.length !== reviewed.length) { errors.push('Some reviewed removal targets changed or disappeared; review the current entries again.'); }
         for (const entry of remaining.filter(entry => entry.status !== null && entry.status !== 'ok'
             && !selected.some(selectedEntry => sameAgentEntry(entry, selectedEntry)))) {
             errors.push(`${entry.file} / ${entry.serverKey} remains ${entry.status}; review it again.`);
         }
-        let removed: unknown;
+        let removed: unknown, removalCheck: unknown, removalError = '';
+        const kept = { title: 'Keep entries', isCloseAffordance: true };
+        const remove = { title: 'Remove entries' };
         if (selected.length) {
-            removed = await removeAgentEntries(this.airkctl, projects, selected);
-            errors.push(...agentActionErrors(removed));
+            const choice = await vscode.window.showWarningMessage(
+                'Remove retired agent connections?',
+                { modal: true, detail: [`Connections to remove if unchanged: ${selected.length}`, ...selected.map(describe)].join('\n') },
+                remove, kept,
+            );
+            if (choice === remove) {
+                try {
+                    requireEntryRemoval(this.airkctl);
+                } catch {
+                    removalError = 'Update AIRK Service to remove reviewed connections.';
+                    errors.push(removalError);
+                }
+                if (!removalError) {
+                    try {
+                        removalCheck = await listAgents(this.airkctl, projects, false);
+                        const fresh = agentEntries(removalCheck);
+                        const stable = selected.filter(entry => fresh.some(current => retired(current) && sameAgentEntry(entry, current)));
+                        if (stable.length !== selected.length) errors.push('Some removal targets changed while awaiting confirmation.');
+                        if (stable.length) {
+                            removed = await removeAgentEntries(this.airkctl, projects, stable);
+                            errors.push(...agentActionErrors(removed));
+                        }
+                    } catch (error) {
+                        errors.push(error instanceof Error ? error.message : String(error));
+                        removalError = 'AIRK could not confirm removal. Review the current agent connections.';
+                    }
+                }
+            } else if (repaired === undefined && !errors.length) {
+                return;
+            }
         }
-        const status = errors.length ? 'Agent repair is incomplete. Review the remaining connections.'
-            : 'Agent connections were repaired. Restart running agents to reconnect.';
-        const selectedForRemoval = new Set(selected);
+        const nowCurrent = (entry: typeof before[number]) => remaining.some(row => row.agent === entry.agent
+            && row.file === entry.file && row.serverKey === entry.serverKey && row.status === 'ok'
+            && row.containerPath.join('\0') === entry.containerPath.join('\0'));
+        const repairedRows = repairable.filter(nowCurrent);
+        const clients = [...new Set(repairedRows.map(entry => agentLabels[entry.agent] ?? 'Agent'))].join(', ');
+        const removedActions = removed && typeof removed === 'object' && 'actions' in removed && Array.isArray(removed.actions)
+            ? removed.actions.filter(action => action?.changed === true && action.error === null) : [];
+        const isRemoved = (entry: typeof before[number]) => removedActions.some(action => action.file === entry.file && action.serverKey === entry.serverKey);
+        const status = [
+            repairedRows.length ? `Repaired ${repairedRows.length} agent ${repairedRows.length === 1 ? 'connection' : 'connections'} (${clients}).` : '',
+            removedActions.length ? `Removed ${removedActions.length} retired ${removedActions.length === 1 ? 'connection' : 'connections'}.` : '',
+            selected.length && removedActions.length < selected.length ? 'Some retired connections are still in place.' : '',
+            repairedRows.length ? 'Restart running agents to reconnect.' : '',
+            removalError || (errors.length ? 'Agent connection review is incomplete. Review the remaining connections.' : ''),
+        ].filter(Boolean).join(' ') || 'No agent connections changed.';
         this.agentReport(errors.length ? 'warning' : 'info', 'Agent connection repair', {
             status,
             facts: [{ label: 'Unresolved checks', value: errors.length }],
-            tables: [{ label: 'Reviewed connections', columns: ['Client', 'Configuration file', 'Observation'],
-                rows: affected.map(entry => [agentLabels[entry.agent] ?? 'Agent', entry.file,
-                    selectedForRemoval.has(entry) ? errors.length ? 'Removal reviewed' : 'Retired connection removed'
-                        : remaining.some(row => row.file === entry.file && row.serverKey === entry.serverKey && row.status === 'ok')
-                            ? 'Connection current' : 'Review needed']) }],
-        }, { before: report, repaired, after, removed, unresolved: errors });
+            tables: [{ label: 'Reviewed connections', columns: ['Client', 'Connection', 'Configuration file', 'Observation'],
+                rows: affected.map(entry => [agentLabels[entry.agent] ?? 'Agent', entry.serverKey, entry.file,
+                    isRemoved(entry) ? 'Retired connection removed' : nowCurrent(entry) ? 'Connection current' : 'Review needed']) }],
+        }, { before: report, repaired, after, removalCheck, removed, unresolved: errors });
         if (errors.length) throw Object.assign(new Error(status), { alreadyNotified: true });
     }
 

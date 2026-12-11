@@ -27,7 +27,7 @@ const recordClasses = [
 function reportRecordsRefusal(code: string, retryable: boolean, retryAfterMs?: number | null): void {
     const scopeChanged = ['scoped_read_unavailable', 'window_scope_not_granted', 'catalog_revision_changed'].includes(code);
     const presentation = presentError({ code, retryable, retry_after_ms: retryAfterMs },
-        { action: 'read the selected records', dispatch: 'read' });
+        { action: 'reading the selected records', dispatch: 'read' });
     const delay = presentation.retryAfterSeconds === undefined ? ''
         : ' Try again after ' + presentation.retryAfterSeconds + ' seconds.';
     const action = scopeChanged ? 'Choose folders' : 'Open Records';

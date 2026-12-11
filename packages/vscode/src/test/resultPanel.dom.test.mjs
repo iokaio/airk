@@ -81,6 +81,14 @@ test('editor result panel presents loading, empty, success, error and closed tec
                 ] }],
             } });
             await observed('document.querySelectorAll("#result tbody tr").length === 2');
+            for (const state of [null, { phase: 'unknown', title, pending },
+                { phase: 'success', title, pending, summary: { status: 'Invalid result', tables: [{ label: 'broken', columns: ['Path'], rows: [null] }] } },
+                { phase: 'error', title, pending, dispatch: 'read', diagnostic: 'not a diagnostic' }]) {
+                await show(state);
+            }
+            await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            assert.equal(await browser.evaluate('document.querySelectorAll("#result tbody tr").length'), 2);
+            assert.equal(await browser.evaluate('document.querySelector("#result").innerText.includes("Invalid result")'), false);
             assert.equal(await browser.evaluate('document.querySelector("#result details").open'), false);
             assert.equal(await browser.evaluate('document.querySelector("#result").innerText.includes(' + JSON.stringify(digest) + ')'), false);
             await capture('editor-impact-results');
@@ -114,10 +122,12 @@ test('editor result panel presents loading, empty, success, error and closed tec
             await navigation('Agents', 'Back to Management');
             assert.equal(await browser.evaluate('document.querySelector("main h1").textContent'), 'Agent connect and repair');
             await show({ phase: 'success', title: 'Agent connection repair', pending, technical, summary: {
-                status: 'Agent connections were repaired. Restart running agents to reconnect.',
+                status: 'Repaired 1 agent connection (Codex). Removed 2 retired connections. Restart running agents to reconnect.',
                 facts: [{ label: 'Unresolved checks', value: 0 }],
-                tables: [{ label: 'Reviewed connections', columns: ['Client', 'Configuration file', 'Observation'],
-                    rows: [['Codex', 'Coastal Atlas/.codex/config.toml', 'Connection current']] }],
+                tables: [{ label: 'Reviewed connections', columns: ['Client', 'Connection', 'Configuration file', 'Observation'],
+                    rows: [['Codex', 'airk-project', 'Coastal Atlas/.codex/config.toml', 'Connection current'],
+                        ['Codex', 'airk-old', 'Coastal Atlas/.codex/config.toml', 'Retired connection removed'],
+                        ['Codex', 'airk-retired', 'Coastal Atlas/.codex/config.toml', 'Retired connection removed']] }],
             } });
             await observed('document.querySelector("#result tbody")?.innerText.includes("Connection current")');
             await capture('editor-agents-result');
