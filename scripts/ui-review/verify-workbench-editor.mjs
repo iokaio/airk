@@ -93,7 +93,15 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     contributes: { configuration: manifest.contributes.configuration },
   }), { flag: 'wx' });
 
-  const environment = helpers.privateClientEnvironment(helpers.privateEditorEnvironment(), join(batch, 'client-home'));
+  const clientHome = join(batch, 'client-home');
+  const environment = helpers.privateClientEnvironment(helpers.privateEditorEnvironment(), clientHome);
+  environment.COPILOT_HOME = join(clientHome, '.copilot');
+  const privateBatch = await realpath(batch);
+  for (const key of ['HOME', 'USERPROFILE', 'COPILOT_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) {
+    await mkdir(environment[key], { recursive: true });
+    const child = relative(privateBatch, await realpath(environment[key]));
+    assert.ok(child && !isAbsolute(child) && !child.startsWith('..' + sep), key + ' must resolve inside private Code scratch');
+  }
   delete environment.NODE_OPTIONS;
   delete environment.AIRK_UI_REVIEW_ENTRY;
   Object.assign(process.env, environment, {
