@@ -61,6 +61,16 @@ const failedCode = (state: CallState): string | null =>
   state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : null;
 const text = (value: unknown): string => typeof value === 'string' && value.trim() ? value : 'Name unavailable';
 
+function historicalReply(state: CallState) {
+  if (state.phase !== 'done') return undefined;
+  const { operation, result, publicInput, at } = state;
+  if (result.kind === 'ok' || result.kind === 'failed') {
+    const { review: _token, ...envelope } = result.envelope;
+    return { operation, input: publicInput, observedAt: new Date(at).toISOString(), response: { ...result, envelope } };
+  }
+  return { operation, input: publicInput, observedAt: new Date(at).toISOString(), response: result };
+}
+
 /** Same rule as airk's `collection_from`: lowercase letters, digits and dashes. */
 export function collectionFrom(name: string): string {
   let out = '';
@@ -499,25 +509,26 @@ function catalogReview(staged: Staged, label: string, target?: string): CatalogR
 function catalogChangeResult(result: unknown, review: CatalogReview, original: boolean) {
   const value = rec(result);
   const title = (original ? 'Original request · ' : '') + review.title;
+  const facts = review.folder ? [{ label: 'Path', value: review.folder }] : [];
   const fence = rec(value?.fence);
   if (value?.status === 'catalog_receipt_unprepared') {
-    return { title, status: 'AIRK found the review but found no recorded apply request.' };
+    return { title, facts, status: 'AIRK found the review but found no recorded apply request.' };
   }
   if (fence?.state === 'pending') {
     const unknown = rec(fence.value)?.stage === 'fence_unknown';
-    return { title, status: unknown ? 'AIRK recorded the request but could not confirm the change. Check the original request again.'
+    return { title, facts, status: unknown ? 'AIRK recorded the request but could not confirm the change. Check the original request again.'
       : 'AIRK recorded the request. The change is still pending.' };
   }
   if (!rec(value?.receipt)) {
-    return { title, status: 'AIRK found no receipt that confirms this change.' };
+    return { title, facts, status: 'AIRK found no receipt that confirms this change.' };
   }
   if (review.pendingEffect === 'source') {
-    return { title, status: 'AIRK recorded the source change. Check the original source change to confirm the folder update.' };
+    return { title, facts, status: 'AIRK recorded the source change. Check the original source change to confirm the folder update.' };
   }
   if (review.pendingEffect === 'policy') {
-    return { title, status: 'AIRK saved the source policy change. Check Source policy to see whether it has been applied.' };
+    return { title, facts, status: 'AIRK saved the source policy change. Check Source policy to see whether it has been applied.' };
   }
-  return { title, status: 'AIRK confirmed the catalog change.', facts: review.folder ? [{ label: 'Path', value: review.folder }] : [] };
+  return { title, facts, status: 'AIRK confirmed the catalog change.' };
 }
 
 /** A failed reviewed call: what to do next (contracts §4.3b codes). */
@@ -695,6 +706,7 @@ function ApplyCatalog(props: {
   onApplied?: (result: Rec) => void;
   onReviewAgain: () => void;
   review?: CatalogReview;
+  resolvedSource?: string;
 }): JSX.Element {
   const review = props.review ?? catalogReview(props.staged, props.label);
   const [apply, runApply] = useCall();
@@ -705,6 +717,9 @@ function ApplyCatalog(props: {
     if (result.kind === 'ok') props.onApplied?.(rec(result.envelope.result) ?? {});
   };
   const applied = apply.phase === 'done' && apply.result.kind === 'ok';
+  const previous = props.resolvedSource !== undefined && props.resolvedSource === rec(okResult(apply)?.receipt)?.operation_id;
+  if (previous) return <>{ui.TechnicalDetails({ filename: 'airk-source-request-history.json',
+    description: 'Earlier source change responses.', value: { apply: historicalReply(apply), receipt: historicalReply(receipt) } })}</>;
   return (
     <div class="apply">
       {props.confirm !== null ? (
@@ -756,31 +771,35 @@ function ReviewedChange(props: {
   confirm: string | null;
   applyLabel: string;
   target?: string;
+  resolvedSource?: string;
   danger?: boolean;
   onApplied?: (result: Rec) => void;
 }): JSX.Element {
   const [draft, runDraft] = useCall();
-  const [sent, setSent] = useState<{ method: unknown; target?: string }>();
+  const [sent, setSent] = useState<{ method: unknown; target?: string; resolvedSource?: string }>();
   const review = async (): Promise<void> => {
     const method = props.makeDraft();
     if (method === null) return;
-    setSent({ method, target: props.target });
+    setSent({ method, target: props.target, resolvedSource: props.resolvedSource });
     await runDraft(props.draftOperation, method, { publicInput: method });
   };
   const token = reviewIn(draft);
   const result = okResult(draft);
   const staged = result !== null && token !== null && sent ? props.extract(result, sent.method) : null;
   const summary = staged && catalogReview(staged, props.applyLabel, sent?.target);
+  const historical = staged !== null && props.resolvedSource !== undefined && props.resolvedSource !== sent?.resolvedSource;
   return (
     <div class="reviewed">
       <button type="button" class="secondary" disabled={props.disabled ?? false} onClick={() => void review()}>
         {props.reviewLabel}
       </button>
-      <Outcome state={draft} description={{
-        title: 'Prepare a catalog change', pending: 'Preparing the review…',
-        success: () => ({ title: summary?.title ?? props.reviewLabel, status: summary?.impact ?? '' }),
-      }} />
-      {summary && (summary.folder || summary.before || summary.after) && <dl class="summary">
+      {historical ? ui.TechnicalDetails({ filename: 'airk-source-review-history.json',
+        description: 'Earlier source change review.', value: historicalReply(draft) }) :
+        <Outcome state={draft} description={{
+          title: 'Prepare a catalog change', pending: 'Preparing the review…',
+          success: () => ({ title: summary?.title ?? props.reviewLabel, status: summary?.impact ?? '' }),
+        }} />}
+      {!historical && summary && (summary.folder || summary.before || summary.after) && <dl class="summary">
         {summary.folder && <><dt>Path</dt><dd>{summary.folder}</dd></>}
         {summary.before && <><dt>Current</dt><dd>{summary.before}</dd></>}
         {summary.after && <><dt>Proposed</dt><dd>{summary.after}</dd></>}
@@ -797,6 +816,7 @@ function ReviewedChange(props: {
           token={token}
           staged={staged}
           review={summary ?? undefined}
+          resolvedSource={props.resolvedSource}
           confirm={props.confirm}
           label={props.applyLabel}
           danger={props.danger ?? props.confirm !== null}
@@ -897,11 +917,13 @@ function ApplySetup(props: {
   useLayoutEffect(() => confirmButton.current?.focus(), []);
   const applied = okResult(apply);
   const refusal = setupFailure(apply);
-  const unresolved = unknownIn(apply) && okResult(receipt) === null;
+  const saved = rec(okResult(receipt)?.receipt);
+  const originalConfirmed = saved?.stage === 'ready' && isCatalogId('idx_', str(saved.index_id) ?? '');
+  const unresolved = unknownIn(apply) && !originalConfirmed;
   const request = rec(props.draft.request);
   const submittedDraft = body.indexSetupApply(props.draft);
   const name = str(request?.name) ?? 'The folder';
-  const indexId = str(applied?.index_id) ?? str(rec(applied?.receipt)?.index_id);
+  const indexId = str(applied?.index_id) ?? str(rec(applied?.receipt)?.index_id) ?? (originalConfirmed ? str(saved.index_id) : null);
   const checkOriginal = () => void runReceipt(OPS.catalogIndexSetupReceipt,
     reviewedCall(body.indexSetupReceipt(), props.token), { publicInput: { folder: rec(request?.registration)?.root } });
   const setupResult = (result: unknown, original: boolean) => {
@@ -935,14 +957,19 @@ function ApplySetup(props: {
             { publicInput: submittedDraft })
         }>Add folder</button>
         <button type="button" class="secondary" onClick={props.onCancel} disabled={apply.phase === 'pending' || unresolved}>
-          {applied !== null || okResult(receipt) !== null ? 'Back to folder setup' : 'Cancel'}
+          {applied !== null || originalConfirmed ? 'Back to folder setup' : 'Cancel'}
         </button>
       </div>
       {refusal !== undefined && <p class="error" role="alert">{refusal}</p>}
-      <Outcome state={apply} description={resultDescription} checkOriginalRequest={{ label: 'Check original request', run: checkOriginal }} />
-      <ReviewHint state={apply} confirm={null} onReviewAgain={props.onReviewAgain} />
-      {applied !== null && <div class="actions">
-        <button type="button" class="secondary" onClick={checkOriginal}>Check original request</button>
+      {originalConfirmed && unknownIn(apply) ? ui.TechnicalDetails({
+        filename: 'airk-earlier-folder-response.json', description: 'Earlier response before the original receipt confirmed setup.',
+        value: historicalReply(apply),
+      }) : <>
+        <Outcome state={apply} description={resultDescription} checkOriginalRequest={{ label: 'Check original request', run: checkOriginal }} />
+        <ReviewHint state={apply} confirm={null} onReviewAgain={props.onReviewAgain} />
+      </>}
+      {(applied !== null || originalConfirmed) && <div class="actions">
+        {!originalConfirmed && <button type="button" class="secondary" onClick={checkOriginal}>Check original request</button>}
         <button type="button" class="secondary" onClick={props.onRefresh}>Check index library</button>
         {indexId !== null && isCatalogId('idx_', indexId) && <button type="button" onClick={() => props.onIndex(indexId)}>View index details</button>}
         <button type="button" class="secondary" onClick={() => props.onActivity()}>Open Jobs and logs</button>
@@ -1374,7 +1401,9 @@ function SetDetail(props: {
           <ItemView item={item} />
         </ul>
       ) : null}
-      <Outcome state={detail} />
+      {project !== null && detail.phase === 'done' && detail.result.kind === 'ok'
+        ? ui.TechnicalDetails({ filename: 'airk-index-set.json', description: 'Details for ' + name, value: historicalReply(detail) })
+        : <Outcome state={detail} />}
       {project !== null && revision !== null ? (
         <>
           <h3>Member indexes</h3>
@@ -1828,7 +1857,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
 // ---------------------------------------------------------------------------
 // Index detail: rename, sources, retire, policy.
 
-function SourceChange(props: { index: Rec; revision: number; sources: readonly Item[]; policy: Rec | null; onApplied: (result: Rec) => void }): JSX.Element {
+function SourceChange(props: { index: Rec; revision: number; sources: readonly Item[]; policy: Rec | null; resolvedSource?: string; onApplied: (result: Rec) => void }): JSX.Element {
   const [mode, setMode] = useState<'add_root' | 'remove_root' | 'trim_path' | 'unblock_path'>('add_root');
   const [alias, setAlias] = useState('');
   const [path, setPath] = useState('');
@@ -1929,6 +1958,7 @@ function SourceChange(props: { index: Rec; revision: number; sources: readonly I
         confirm={indexName(props.index)}
         applyLabel="Apply source change"
         target={indexName(props.index)}
+        resolvedSource={props.resolvedSource}
         onApplied={props.onApplied}
       />
     </>
@@ -1949,58 +1979,55 @@ function sourceChangeObservation(value: unknown, name: string) {
   return { title, status, facts: review?.folder ? [{ label: 'Source folder', value: review.folder }] : [] };
 }
 
-function PendingSource(props: { indexId: string; name: string; original?: string }): JSX.Element {
+function PendingSource(props: { indexId: string; name: string; original?: string; onResolved(id: string): void }): JSX.Element {
   const [pending, runPending] = useCall();
   const [observation, runObservation] = useCall();
   const [resolve, runResolve] = useCall();
-  const pendingOperation = str(rec(rec(rec(okResult(pending)?.observation)?.begin)?.metadata)?.operation_id);
-  const checkOriginal = (operation: string) => void runObservation(OPS.catalogSourceObservation, body.sourceObservation(operation));
-  const resolveNative = resolve.phase === 'done' && resolve.result.kind === 'failed' ? rec(resolve.result.envelope.error.native) : null;
-  const begin = pendingOperation ?? props.original ?? '';
+  const valueOf = (state: CallState) => rec(okResult(state)?.observation ??
+    (state.phase === 'done' && state.result.kind === 'failed' ? rec(state.result.envelope.error.native)?.observation : null));
+  const operationOf = (value: Rec | null) => str(rec(rec(value?.begin)?.metadata)?.operation_id);
+  const calls = [resolve, observation, pending];
+  const finished = calls.flatMap(call => call.phase === 'done' ? [call] : []).sort((a, b) => b.at - a.at);
+  const inFlight = calls.find(call => call.phase === 'pending');
+  const current = inFlight ?? finished.at(0) ?? pending;
+  const latest = valueOf(current);
+  const begin = operationOf(latest) ?? operationOf(valueOf(pending)) ?? props.original ?? operationOf(valueOf(resolve)) ?? '';
   const valid = isIncarnation(begin);
+  const completed = finished.some(call => {
+    const value = valueOf(call);
+    return operationOf(value) === begin && rec(value?.completion) !== null;
+  });
+  useLayoutEffect(() => {
+    if (valid && completed) props.onResolved(begin);
+  }, [begin, valid, completed]);
+  const checkOriginal = () => void runObservation(OPS.catalogSourceObservation, body.sourceObservation(begin));
+  const history = finished.filter(call => call !== current).map(historicalReply);
+  const operation = current.phase === 'idle' ? undefined : current.operation;
+  const title = operation === OPS.catalogSourceResolve ? 'Resolve the source change for ' + props.name :
+    operation === OPS.catalogSourceObservation ? 'Check the original source change for ' + props.name
+      : 'Check pending source changes for ' + props.name;
   return (
     <>
       <div class="row">
-        <button
-          type="button"
-          class="secondary"
-          onClick={() => void runPending(OPS.catalogPendingSource, body.pendingSource(props.indexId))}
-        >
+        <button type="button" class="secondary" disabled={inFlight !== undefined}
+          onClick={() => void runPending(OPS.catalogPendingSource, body.pendingSource(props.indexId))}>
           Check for a pending source change
         </button>
-      </div>
-      <Outcome state={pending} description={{
-        title: 'Check pending source changes for ' + props.name, pending: 'Checking pending source changes…',
-        success: result => sourceChangeObservation(rec(result)?.observation, props.name),
-      }} />
-      <div class="row">
-        <button
-          type="button"
-          class="secondary"
-          disabled={!valid}
-          onClick={() => checkOriginal(begin)}
-        >
+        <button type="button" class="secondary" disabled={!valid || inFlight !== undefined} onClick={checkOriginal}>
           Check original source change
         </button>
-        <button
-          type="button"
-          disabled={!valid || resolve.phase === 'pending'}
-          onClick={() => void runResolve(OPS.catalogSourceResolve, body.sourceResolve(begin))}
-        >
-          Resolve
-        </button>
+        {!completed && <button type="button" disabled={!valid || inFlight !== undefined}
+          onClick={() => void runResolve(OPS.catalogSourceResolve, body.sourceResolve(begin))}>Resolve</button>}
       </div>
-      <Outcome state={observation} description={{
-        title: 'Check the original source change for ' + props.name, pending: 'Checking the original source change…',
-        success: result => sourceChangeObservation(rec(result)?.observation, props.name),
-      }} />
-      {resolveNative?.observation != null && <p>
-        Last observed for {props.name}. {sourceChangeObservation(resolveNative.observation, props.name).status}
+      {current === resolve && resolve.phase === 'done' && resolve.result.kind === 'failed' && latest !== null && <p>
+        Last observed for {props.name}. {sourceChangeObservation(latest, props.name).status}
       </p>}
-      <Outcome state={resolve} description={{
-        title: 'Resolve the source change for ' + props.name, pending: 'Resolving the source change…',
+      <Outcome state={current} description={{
+        title, pending: title + '…',
         success: result => sourceChangeObservation(rec(result)?.observation, props.name),
-      }} checkOriginalRequest={valid ? { label: 'Check original source change', run: () => checkOriginal(begin) } : undefined} />
+      }} checkOriginalRequest={valid ? { label: 'Check original source change', run: checkOriginal } : undefined} />
+      {history.length > 0 && ui.TechnicalDetails({ filename: 'airk-source-observation-history.json',
+        description: 'Earlier observations for this source change.', value: history })}
     </>
   );
 }
@@ -2114,6 +2141,13 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
   const retainedReceipt = generated.receiptState.phase === 'idle' ? receipt : generated.receiptState;
   const shownReceipt: CallState = generated.visibleReceipt || retainedReceipt.phase === 'pending' ? retainedReceipt : { phase: 'idle' };
   const shownResume = generated.result.phase === 'idle' ? resume : generated.result;
+  const originalScope = rec(rec(original)?.catalog_policy_resume);
+  const observedReceipt = okResult(shownReceipt);
+  const originalReceipt = observedReceipt?.status === 'catalog_policy_resume_receipt' && observedReceipt.expired === false &&
+    observedReceipt.index_id === props.indexId && observedReceipt.operation_id === originalScope?.operation_id
+    ? rec(observedReceipt.receipt) : null;
+  const savedJob = rec(originalReceipt?.job);
+  const previous = savedJob !== null;
   return (
     <section aria-label="Source policy actions">
       <div class="row">
@@ -2126,11 +2160,13 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
         </button>
       </div>
       {policy && <PolicyScope policy={policy} />}
-      <Outcome state={status} description={{
-        title: 'Check source policy for ' + name, pending: 'Checking source policy…',
-        success: result => ({ title: 'Source policy for ' + name, status: snapshot
-          ? policyStage(rec(result)?.job, snapshot.application) : 'No source policy change was reported.' }),
-      }} />
+      {previous && status.phase === 'done' && status.result.kind === 'ok'
+        ? ui.TechnicalDetails({ filename: 'airk-previous-source-policy-check.json', description: 'Earlier source policy check.', value: historicalReply(status) })
+        : <Outcome state={status} description={{
+          title: 'Check source policy for ' + name, pending: 'Checking source policy…',
+          success: result => ({ title: 'Source policy for ' + name, status: snapshot
+            ? policyStage(rec(result)?.job, snapshot.application) : 'No source policy change was reported.' }),
+        }} />}
       {valid && !dismissed && <p>Review resuming the saved source policy change for {name}.</p>}
       <div class="row">
         <button
@@ -2151,8 +2187,9 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
         {valid && !dismissed && !generated.locked && <button type="button" class="secondary" onClick={() => setDismissed(true)}>Cancel</button>}
       </div>
       {original ? <p class="muted">Original source policy request for {name}. {generated.held?.unresolved ? 'Check this request before making another change.' : ''}</p> : null}
-      {original !== undefined && ui.TechnicalDetails({ filename: 'airk-original-source-policy-request.json', value: original })}
-      <Outcome state={shownResume} description={{
+      {original !== undefined && ui.TechnicalDetails({ filename: 'airk-original-source-policy-request.json',
+        value: { input: original, earlierResponse: previous ? historicalReply(shownResume) : undefined } })}
+      {!previous && <Outcome state={shownResume} description={{
         title: 'Resume the source policy change for ' + name, pending: 'Requesting a policy resume…',
         submitted: () => ({ title: 'Policy resume sent for ' + name, status: 'AIRK has yet to confirm the request.' }),
         accepted: () => ({ title: 'Policy resume accepted for ' + name, status: 'Check the original request for progress.' }),
@@ -2164,16 +2201,19 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
             : { title: 'Policy resume for ' + name, status: 'Check the original request for the recorded job status.' };
         },
       }} checkOriginalRequest={generated.held?.review != null || generated.held?.prepared
-        ? { label: 'Check original request', run: () => void generated.receipt() } : undefined} />
+        ? { label: 'Check original request', run: () => void generated.receipt() } : undefined} />}
       <Outcome state={shownReceipt} receiptOnly description={{
         title: 'Check the original policy request for ' + name, pending: 'Checking the policy request…',
         success: result => {
           const value = rec(result);
-          const saved = rec(value?.receipt);
-          return { title: 'Original policy request for ' + name, status: saved
-            ? policyStage(saved.job, rec(saved.result)?.application)
+          const report = rec(originalReceipt?.result);
+          const application = typeof report?.no_index === 'boolean' && typeof report?.physical_cleanup_pending === 'boolean' ? report : null;
+          return { title: 'Original policy request for ' + name, status: savedJob
+            ? savedJob.state === 'failed' ? 'The resumed policy job failed. Check the current source policy before trying again.'
+              : policyStage(savedJob, application)
             : value?.expired === true ? 'The original record has expired. Check the current source policy before trying again.'
               : 'No saved result was found for the original request.' };
+
         },
       }} />
       <ReceiptHint state={shownReceipt} />
@@ -2203,6 +2243,7 @@ function IndexDetail(props: {
   const [sourceItems, setSourceItems] = useState<Item[]>([]);
   const [sourcePolicy, setSourcePolicy] = useState<Rec | null>(null);
   const [sourceChange, setSourceChange] = useState<string>();
+  const [resolvedSource, setResolvedSource] = useState<string>();
   const requestedReload = useRef(props.reload);
   const load = (): void => {
     requestedReload.current = props.reload;
@@ -2324,13 +2365,13 @@ function IndexDetail(props: {
               </section>
               <section hidden={section !== 'sources'}>
                 <h3>Change sources</h3>
-                <SourceChange index={index} revision={revision} sources={sourceItems} policy={sourcePolicy} onApplied={result => {
+                <SourceChange index={index} revision={revision} sources={sourceItems} policy={sourcePolicy} resolvedSource={resolvedSource} onApplied={result => {
                   const id = str(rec(result.receipt)?.operation_id);
                   if (id !== null && isIncarnation(id)) setSourceChange(id);
                   props.onChanged();
                 }} />
                 <h4>Pending source change</h4>
-                <PendingSource indexId={props.id} name={name ?? 'the selected index'} original={sourceChange} />
+                <PendingSource indexId={props.id} name={name ?? 'the selected index'} original={sourceChange} onResolved={setResolvedSource} />
                 <h3>Source policy</h3>
                 <PolicyPanel indexId={props.id} name={name ?? undefined} onSnapshot={setSourcePolicy} />
               </section>

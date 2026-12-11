@@ -321,7 +321,7 @@ test('Management mounts shared pages using scoped fixture responses and named co
     }, job: { state: 'failed' } },
     'catalog.policy_resume': { status: 'catalog_policy_resumed', index_id: index, accepted_job_id: '64'.repeat(32),
       job: { id: '64'.repeat(32), state: 'pending' }, snapshot: { application: null } },
-    'catalog.policy_resume_receipt': { status: 'catalog_policy_resume_receipt', index_id: index,
+    'catalog.policy_resume_receipt': { status: 'catalog_policy_resume_receipt', index_id: index, operation_id: operationId,
       receipt: { job: { id: '64'.repeat(32), state: 'failed' }, result: null }, expired: false },
     'catalog.retirement_evidence': { status: 'catalog_index_retirement_evidence', index_id: index, evidence: null },
     'catalog.source_draft': { status: 'catalog_source_mutation_draft', draft: { request,
@@ -615,6 +615,7 @@ window.adminReply = function(message) {
   const exposure = 'document.querySelector(\'ul[aria-label="Folders this index set can search"]\')';
   await browser.observed(exposure);
   assert.deepEqual(await browser.evaluate('[...(' + exposure + ').children].map(node => node.innerText)'), [folder]);
+  assert.ok(!(await browser.evaluate(panel + '.innerText')).includes('Result available\u000aMember indexes'));
   await capture('editor-audit-member-folders', false, 'lets Field guides search');
   await click('Close index set details');
   await click('Indexes', '[aria-label="Index library views"] button');
@@ -670,6 +671,7 @@ window.adminReply = function(message) {
       await click('Check original request');
       await contains('Original request · Add a source folder in Coastal Atlas');
       await contains('The change is still pending.');
+      assert.equal(await browser.evaluate('[...document.querySelectorAll(".airk-outcome")].some(node => node.innerText.includes("Original request · Add a source folder in Coastal Atlas") && node.innerText.includes("C:/Field Archive"))'), true);
       await capture('editor-audit-catalog-receipt', false, 'Original request · Add a source folder');
       await click('Check for a pending source change');
       await contains('Configuration job: Running.');
@@ -677,6 +679,8 @@ window.adminReply = function(message) {
       await contains('The configuration job finished. The folder update has yet to be confirmed.');
       await click('Resolve');
       await contains('AIRK confirmed the folder update.');
+      await browser.observed('![...document.querySelectorAll("button")].some(node => node.textContent.trim() === "Resolve" || node.textContent.trim() === "Apply source change")');
+      assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Configuration job: Running|has yet to be confirmed|The change is still pending/);
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.source_resolve").payload.body'),
         { catalog_source_change_resolve: { begin_operation: operationId } });
       await capture('editor-audit-source-resolution', false, 'AIRK confirmed the folder update.');
@@ -691,8 +695,17 @@ window.adminReply = function(message) {
       await contains('Policy resume for Coastal Atlas');
       await contains('Policy job: Queued.');
       await click('Check original request', '#shared-management [aria-label="Source policy actions"] .row button');
-      await browser.observed('[...document.querySelectorAll(".airk-outcome")].some(node => node.innerText.includes("Original policy request for Coastal Atlas") && node.innerText.includes("Policy job: Failed."))');
+      await contains('The resumed policy job failed. Check the current source policy before trying again.');
+      assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Policy job: Queued/);
       await capture('editor-audit-policy-receipt', false, 'Original policy request for Coastal Atlas');
+      await browser.evaluate(`{
+        const receipt = window.managementFixture.replies['catalog.policy_resume_receipt'].receipt;
+        receipt.job.state = 'succeeded';
+        receipt.result = { no_index: false, physical_cleanup_pending: true, removed_artifacts: 2, observed_unix_ms: ${timestamp} };
+      }`);
+      await click('Check original request', '#shared-management [aria-label="Source policy actions"] .row button');
+      await contains('The policy was applied. Storage cleanup is still pending.');
+      assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /publication was not reported|The resumed policy job failed/);
     }
     if (label === 'Maintenance') {
       await click('Check what will change');
@@ -1182,6 +1195,8 @@ window.adminReply = function(message) {
       await click('Check original request', outcome + ' button');
       await contains('Original folder request for');
       await contains('was added. Follow indexing in Jobs and logs.');
+      assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Change could not be confirmed|may have taken effect/);
+      await contains('View index details');
       await capture('editor-audit-setup-receipt', false, 'Original folder request for');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.index_setup_receipt").payload.body'),
         { method: { catalog_index_setup_receipt: {} }, review: '42'.repeat(16) });
