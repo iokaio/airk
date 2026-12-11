@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+import { indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { logBinding, picker, projectBase, projectName, projectRoot, projectShellFixture } from './projectShellFixture.mjs';
@@ -187,6 +188,145 @@ test('project Management and Help keep named breadcrumbs while the project loads
       }
     } finally {
       ready.resolve();
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('project Evidence desk retains scoped results and the Workbench navigation',
+  { skip: !browserAvailable, timeout: 80_000 }, async t => {
+    let hold, crossed = false;
+    const sourcePath = 'src/csv.rs';
+    const testPath = 'tests/payout.rs';
+    const scope = selection => ({ owner: 'admin', scope_identity: scopeIdentity, catalog_revision: selection.expected_catalog_revision });
+    const fixture = await projectShellFixture(files, { scopedResult: async ({ operation, body }) => {
+      if (operation === 'workbench.scope') return { ...body, identity: '78'.repeat(32), selection: scope(body) };
+      const tool = body.method?.tools_call;
+      if (operation !== 'search.call' || !tool) return undefined;
+      if (hold) {
+        const current = hold;
+        hold = undefined;
+        await current.promise;
+      }
+      const selection = body.selection;
+      const observation = { selection: scope(selection), members: [{
+        index_id: crossed ? indexes[1].id : selection.index_ids[0], memberships: selection.project_ids.map(project_id => ({ project_id })),
+      }] };
+      const native = value => ({ status: 'tool_result', result: { isError: false, structuredContent: value } });
+      if (tool.tool === 'review_changes') return native({
+        files: [{ path: sourcePath, change: { change: 'modified' }, reads: [
+          { response: { isError: false, structuredContent: { scope_observation: observation } } },
+          { response: { isError: true, structuredContent: { error: { code: 'fixture_file_read_failed' } } } },
+        ] }, { path: testPath, change: { change: 'modified' }, test_candidate: true, reads: [
+          { response: { isError: false, structuredContent: { scope_observation: observation } } },
+        ] }],
+        total: 2, read_errors: true, candidate_basis: 'static_candidates',
+      });
+      if (tool.tool === 'airk_related_code') return native({
+        scope_observation: observation, schema: 'airk.agent.related/1', purpose: tool.arguments.purpose, limit_reached: 'time',
+        target: { path: sourcePath, range: { start: 88, end: 90 }, name: 'write_payout_row' },
+        locations: [{ path: sourcePath, name: 'write_payout_row', range: { start: 88, end: 90 }, why: 'Indexed definition of the requested symbol.' }],
+      });
+      if (tool.tool === 'airk_session_map') return native({
+        scope_observation: observation, schema: 'airk.agent.map/1', focus: tool.arguments.focus,
+        publication: indexes[0].publication.token, files: 12, budget_tokens: 1000, approximate_tokens: 32,
+        cuts: ['test folders'], text: 'Main components\nPayout export writes CSV rows.\nTests cover the expected payout columns.',
+      });
+      if (tool.tool === 'airk_covering_tests') return native({
+        scope_observation: observation, schema: 'airk.agent.tests/1', target: { path: sourcePath },
+        links: [{ path: testPath, tests: ['reads_v1_payout'], uses: ['write_payout_row'] }], examination_truncated: true,
+      });
+      return undefined;
+    } });
+    const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+    const area = 'document.querySelector(\'[aria-label="Workbench impact and agent facts"]\')';
+    const activity = name => '[...document.querySelectorAll(".wb-activities button")].find(button => button.textContent.trim() === ' + JSON.stringify(name) + ')';
+    let browser, pending;
+    try {
+      browser = await browserHarness();
+      await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/workbench/search' });
+      await browser.observed(activity('Evidence'));
+      await browser.evaluate(activity('Evidence') + '.click()');
+      const impactButton = '[...document.querySelectorAll(".wb-search button")].find(button => button.textContent.trim() === "Impact and agent facts")';
+      await browser.observed(impactButton);
+      await browser.evaluate(impactButton + '.click()');
+      await browser.observed(area);
+      const capture = async scene => {
+        assert.equal(await browser.evaluate('document.querySelector(".wk-title-bar .wk-brand")?.textContent'), 'AIRK Workbench');
+        assert.equal(await browser.evaluate('!!document.querySelector(".wk-rail [aria-current=page]")'), true);
+        if (!directory) return;
+        const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene });
+        paths.forEach(path => t.diagnostic(path));
+      };
+      const enter = (selector, value, event) => browser.evaluate(`(() => {
+        const field = ${area}.querySelector(${JSON.stringify(selector)});
+        field.value = ${JSON.stringify(value)};
+        field.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
+      })()`);
+      const select = (order, value) => enter('fieldset > label:nth-of-type(' + order + ') select', value, 'change');
+      const seen = value => browser.observed(area + '?.innerText.includes(' + JSON.stringify(value) + ')');
+      const run = () => browser.evaluate(area + '.querySelector("fieldset button").click()');
+      const details = area + '.querySelector(".airk-technical-details")';
+      for (const [mode, title, toolName, expected] of [
+        ['changes', 'Changed files', 'review_changes', 'Some checks unavailable'],
+        ['impact', 'Impact candidates', 'review_changes', 'Some checks unavailable'],
+        ['tests', 'Test candidates', 'review_changes', 'Test candidate · Not run'],
+        ['related', 'Related code', 'airk_related_code', 'Indexed definition of the requested symbol.'],
+        ['map', 'Session map', 'airk_session_map', 'Payout export writes CSV rows.'],
+        ['covering', 'Covering tests', 'airk_covering_tests', 'reads_v1_payout'],
+      ]) {
+        await select(1, mode);
+        await browser.observed(area + '.querySelector("select").selectedOptions[0].textContent === ' + JSON.stringify(title));
+        await capture('project-evidence-' + mode + '-ready');
+        await select(2, indexes[0].id);
+        if (toolName === 'review_changes') await enter('textarea', [sourcePath, testPath].join('\n'), 'input');
+        if (mode === 'related' || mode === 'covering') await enter('input', sourcePath, 'input');
+        if (mode === 'related') {
+          assert.equal(await browser.evaluate(area + '.innerText.includes("Deadline in milliseconds")'), false);
+          assert.equal(await browser.evaluate(area + '.innerText.includes("Investigate a change")'), true);
+        }
+        if (mode === 'map') assert.equal(await browser.evaluate(area + '.innerText.includes("All observed relationships")'), true);
+        if (mode === 'changes') {
+          pending = hold = Promise.withResolvers();
+          await run();
+          await seen('Reading indexed evidence');
+          await capture('project-evidence-changes-loading');
+          pending.resolve();
+        } else {
+          await run();
+        }
+        await seen(expected);
+        await seen('Payout export');
+        assert.equal(await browser.evaluate(details + '.open'), false);
+        const read = fixture.requests.findLast(frame => frame.operation === 'search.call' && frame.body.method.tools_call.tool === toolName);
+        assert.deepEqual(read.body.selection.index_ids, [indexes[0].id]);
+        assert.equal(Object.hasOwn(read.body.method.tools_call.arguments, 'deadline_ms'), false);
+        if (toolName === 'review_changes') assert.deepEqual(read.body.method.tools_call.arguments.input, {
+          format: 'paths', text: [sourcePath, testPath].join('\n'), change: 'modified',
+        });
+        await capture('project-evidence-' + mode + '-partial');
+        if (mode === 'changes' || mode === 'related' || mode === 'map') {
+          await browser.evaluate(details + '.querySelector("summary").click()');
+          await capture('project-evidence-' + mode + '-technical-details');
+          await browser.evaluate(details + '.querySelector("summary").click()');
+        }
+      }
+      await select(1, 'changes');
+      await select(2, indexes[0].id);
+      await enter('textarea', sourcePath, 'input');
+      crossed = true;
+      await run();
+      await seen('AIRK couldn’t finish the review');
+      assert.equal(await browser.evaluate(area + '.querySelector(' + JSON.stringify('[aria-label="Changed files"]') + ') === null'), true);
+      assert.equal(await browser.evaluate(details + '.open'), false);
+      assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(indexes[1].id) + ')'), false);
+      await capture('project-evidence-changes-error');
+      await browser.evaluate(activity('Run activity') + '.click()');
+      await seen('Run activity');
+      await capture('project-run-activity-ready');
+      await browser.evaluate(activity('Search') + '.click()');
+      await browser.observed('!!document.querySelector("#wb-query")');
+    } finally {
+      pending?.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
     }
   });

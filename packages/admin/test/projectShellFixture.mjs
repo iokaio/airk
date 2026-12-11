@@ -11,7 +11,7 @@ export const projectRoot = 'C:\\Users\\demo\\payout';
 export const projectBase = '/admin/spaces/' + project;
 export const picker = '/admin/spaces/service/manage/index-library';
 
-export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe } = {}) {
+export async function projectShellFixture(files, { state = 'catalogued', beforeDescribe, scopedResult } = {}) {
   const index = indexes[0];
   const response = {
     'project.describe': state === 'not_found' ? { state, project_id: project }
@@ -44,7 +44,8 @@ export async function projectShellFixture(files, { state = 'catalogued', beforeD
       const body = JSON.parse(Buffer.concat(chunks).toString());
       requests.push({ path, operation, body });
       if (operation === 'project.describe') await beforeDescribe?.();
-      const result = response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {});
+      const fixtureResult = await scopedResult?.({ path, operation, body });
+      const result = fixtureResult ?? response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {});
       return reply.writeHead(200, Object.fromEntries(csp.kinds.api))
         .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: true, result }));
     }

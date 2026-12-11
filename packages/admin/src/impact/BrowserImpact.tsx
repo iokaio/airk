@@ -25,6 +25,12 @@ const modes = [
 type Screen = (typeof modes)[number][0];
 
 const ui = presentationComponents<JSX.Element>(h);
+const purposeLabels: Record<RelatedPurpose, string> = {
+    change: 'Investigate a change', trace: 'Trace related code',
+};
+const focusLabels: Record<MapFocus, string> = {
+    full: 'All observed relationships', components: 'Component relationships', testing: 'Test relationships',
+};
 const changeNames: Record<string, string> = {
     modified: 'Modified', added: 'Added', deleted: 'Deleted', renamed: 'Renamed',
     untracked: 'Untracked', conflicted: 'Conflict',
@@ -45,7 +51,6 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
     const [detail, setDetail] = useState(false);
     const [focus, setFocus] = useState<MapFocus>('full');
     const [purpose, setPurpose] = useState<RelatedPurpose>('change');
-    const [deadline, setDeadline] = useState('');
     const [sessionId, setSessionId] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
@@ -90,7 +95,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
         setProblem('');
         setBusy(false);
         return () => { serial.current++; };
-    }, [project, screen, index, format, source, changeKind, path, symbol, line, change, detail, focus, purpose, deadline, sessionId]);
+    }, [project, screen, index, format, source, changeKind, path, symbol, line, change, detail, focus, purpose, sessionId]);
 
     async function run(offset?: number) {
         if (busy) return;
@@ -124,7 +129,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                 const request = agentFactRequest({ read, focus, path, symbol, change, detail, purpose, ...(line ? { line: Number(line) } : {}) });
                 fact = request;
                 tool = request.tool;
-                args = { ...request.arguments, ...(related && deadline ? { deadline_ms: Number(deadline) } : {}) };
+                args = { ...request.arguments };
                 if (related && !selected) {
                     args = { ...args, project_ids: [project.id], index_ids: ids, member_availability: 'report' };
                 }
@@ -236,14 +241,13 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                     <label>Purpose <select value={purpose} onChange={event => {
                         const value = RELATED_PURPOSES.find(item => item === event.currentTarget.value);
                         if (value) setPurpose(value);
-                    }}>{RELATED_PURPOSES.map(value => <option value={value} key={value}>{value}</option>)}</select></label>
-                    <label>Deadline in milliseconds <input type="number" min={1} max={30000} value={deadline} onInput={event => setDeadline(event.currentTarget.value)} /></label>
+                    }}>{RELATED_PURPOSES.map(value => <option value={value} key={value}>{purposeLabels[value]}</option>)}</select></label>
                     <label><input type="checkbox" checked={detail} onChange={event => setDetail(event.currentTarget.checked)} /> Include detail</label>
                 </> : null}
                 {screen === 'map' ? <label>Focus <select value={focus} onChange={event => {
                     const value = MAP_FOCI.find(item => item === event.currentTarget.value);
                     if (value) setFocus(value);
-                }}>{MAP_FOCI.map(value => <option value={value} key={value}>{value}</option>)}</select></label> : null}
+                }}>{MAP_FOCI.map(value => <option value={value} key={value}>{focusLabels[value]}</option>)}</select></label> : null}
                 <button disabled={(!selected && !allMembers) || project.revision === null || (review && !source.trim()) || (screen === 'trail' && !sessionId)}>
                     {review ? 'Review changes' : screen === 'trail' ? 'Read activity' : 'Find evidence'}
                 </button>
@@ -284,9 +288,10 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
             })()}
             {factViews.map((view, index) => <section key={index} aria-label="Related evidence">
                 <h3><Text value={view.title} /></h3>
-                {view.facts ? <>
-                    <p><Text value={view.facts.headline} /></p>
-                    {view.facts.cuts.map((cut, number) => <p key={number}><Text value={cut} /></p>)}
+                {view.facts?.error ? <p role="alert">AIRK couldn’t read this part of the selection. Check the selected folder and try again.</p>
+                    : view.facts ? <>
+                    <p><Text value={screen === 'map' ? focusLabels[focus] : view.facts.headline} /></p>
+                    {view.facts.cuts.length > 0 && <p role="status">Some evidence was omitted or could not be checked. See Technical details for the limits of this result.</p>}
                     {view.facts.sections.map(section => <section key={section.title}>
                         <h4>{section.title}</h4>
                         {section.rows.length ? ui.CompactTable({
