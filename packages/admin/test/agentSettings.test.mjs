@@ -110,7 +110,7 @@ test('opening names the settings file and keeps exact diagnostics within Technic
  for(const expected of ['fedcba9876543210','0123456789abcdef','[profile:small]','hooks.deadlineMs.start','invalid_value','must be from 50 to 60000'])assert.ok(text(details).includes(expected),expected);
  const alert=text(all(tree,node=>node.props?.role==='alert'));
  assert.match(alert,/AIRK could not use 2 saved settings/);
- assert.match(alert,/Session or sub-agent start deadline.*Profile small.*outside the allowed range.*50 to 60000/);
+ assert.match(alert,/Session or sub-agent start deadline.*Profile small.*outside the allowed range.*50–60,000 ms/);
  assert.match(alert,/Answer the session-start event.*Repository C:\/Reports.*Choose On or Off/);
  assert.doesNotMatch(alert,/hooks\.deadlineMs|invalid_value/);
  assert.deepEqual(w.service.calls.filter(call=>call.operation!=='agents.settings'),[]);
@@ -127,7 +127,7 @@ test('every kind renders an input suited to it, groups keep document order, and 
  const choice=control(tree,'model.order');assert.equal(choice.tag,'select');assert.deepEqual(all(choice,node=>node.tag==='option').map(node=>node.props.value),['replace','blend']);assert.equal(choice.props.value,'replace');
  const free=control(tree,'trace.label');assert.equal(free.props.type,'text');assert.equal(free.props.maxLength,128);
  const words=control(tree,'map.entryNames');assert.equal(words.props.type,'text');assert.equal(words.props.value,'main, lib');
- assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Default: 5000'));assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Changed'));
+ assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Default: 5,000 ms'));assert.ok(text(row(tree,'hooks.deadlineMs.start')).includes('Changed'));
  assert.ok(!text(row(tree,'model.order')).includes('Changed'),'a key at its default carries no marker');
  assert.ok(text(row(tree,'map.entryNames')).includes('Default: main, lib'));
  assert.equal(button(row(tree,'hooks.deadlineMs.start'),'Restore Default').props.disabled,false);

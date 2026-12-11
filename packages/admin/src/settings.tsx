@@ -10,7 +10,6 @@ import { JsonBlock, Panel, Text, type CallState } from './render';
 import {
   checkDraft,
   createSettingsWorkspace,
-  defaultText,
   draftOf,
   lockedIn,
   type Draft,
@@ -99,10 +98,33 @@ function SettingInput(props: {
   }
 }
 
+const settingsNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 });
+
+function settingsUnit(entry: SettingEntry): string {
+  if (entry.key.startsWith('hooks.deadlineMs.') || entry.key === 'related.maxDeadlineMs') return ' ms';
+  if (entry.key.startsWith('hooks.timeoutSeconds.')) return ' seconds';
+  return '';
+}
+
+function settingValue(entry: SettingEntry, value: unknown): string {
+  if (typeof value === 'number') return settingsNumber.format(value) + settingsUnit(entry);
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  const display = String(draftOf(entry, value));
+  return display || (entry.kind === 'words' ? 'None' : 'Empty');
+}
+
 function limitsText(entry: SettingEntry): string | null {
   switch (entry.kind) {
     case 'integer':
-    case 'number': return `From ${entry.minimum ?? 'any'} to ${entry.maximum ?? 'any'}.`;
+    case 'number': {
+      const min = entry.minimum, max = entry.maximum;
+      if (typeof min === 'number' && typeof max === 'number') {
+        return `Enter ${settingsNumber.format(min)}–${settingsNumber.format(max)}${settingsUnit(entry)}.`;
+      }
+      if (typeof min === 'number') return `Enter at least ${settingValue(entry, min)}.`;
+      if (typeof max === 'number') return `Enter at most ${settingValue(entry, max)}.`;
+      return null;
+    }
     case 'words': return `Comma-separated; at most ${entry.max_items ?? 'a limited number of'} words of at most ${entry.max_length ?? 'a limited number of'} bytes, no spaces.`;
     case 'text': return `At most ${entry.max_length ?? 'a limited number of'} bytes.`;
     default: return null;
@@ -173,7 +195,7 @@ function Row(props: { entry: SettingEntry; view: SettingsView; owner: SettingsWo
 
       <div class="row">
         <SettingInput entry={entry} draft={draft} disabled={locked || busy} invalid={error !== null} onEdit={next => owner.edit(entry.key, next)} />
-        <span class="muted">Default: <code><Text value={defaultText(entry)} /></code></span>
+        <span class="muted">Default: <code><Text value={settingValue(entry, entry.default)} /></code></span>
         <button type="button" class="small secondary" disabled={!entry.stored || locked || busy} onClick={() => void owner.restoreDefault(entry.key)}>
           Restore Default
         </button>
@@ -355,7 +377,7 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
     {document ? groupsOf(document.entries).map(group => <Panel key={group.group} title={group.group}>
       <dl>{group.entries.map(entry => <div class="au-setting" key={entry.key}>
         <dt>{entry.description}</dt>
-        <dd><output>{String(draftOf(entry))}</output></dd>
+        <dd><output>{settingValue(entry, entry.value)}</output></dd>
       </div>)}</dl>
     </Panel>) : null}
   </>;

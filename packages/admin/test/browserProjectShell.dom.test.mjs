@@ -27,7 +27,7 @@ const files = {
   'test.css': { bytes: style, type: 'text/css' },
 };
 
-test('browser policy locates ignored settings and keeps the observed defaults and exact diagnostics', { skip: !browserAvailable }, async () => {
+test('browser policy locates ignored settings and keeps the observed defaults and exact diagnostics', { skip: !browserAvailable }, async t => {
   const problems = [
     { section: '[profile:small]', key: 'hooks.deadlineMs.start', code: 'invalid_value', detail: 'must be from 50 to 60000' },
     { section: '[repository:C:/Reports]', key: 'hooks.events.sessionStart', code: 'global_only', detail: 'setting applies globally' },
@@ -48,17 +48,22 @@ test('browser policy locates ignored settings and keeps the observed defaults an
     const alert = 'document.querySelector(".au-problems")';
     await browser.observed(alert + '?.innerText.includes("Profile small")');
     const visible = await browser.evaluate(alert + '.innerText');
-    assert.match(visible, /Session start deadline.*Profile small.*outside the allowed range.*50 to 60000/);
+    assert.match(visible, /Session start deadline.*Profile small.*outside the allowed range.*50–60,000 ms/);
     assert.match(visible, /Record session start.*Repository C:\/Reports.*applies to the whole service/);
     assert.doesNotMatch(visible, /hooks\.deadlineMs|invalid_value|global_only/);
     const card = alert + '.parentElement';
     const details = card + '.querySelector("details.airk-technical-details")';
     assert.equal(await browser.evaluate(details + '.open'), false);
+    const directory = process.env.AIRK_MANAGEMENT_BROWSER_AUDIT_CAPTURE;
+    if (directory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, {
+      origin: fixture.origin, directory, scene: 'browser-audit-ignored-policy',
+    }) }));
     await browser.evaluate(details + '.querySelector("summary").click()');
     for (const problem of problems) assert.ok((await browser.evaluate(details + '.innerText')).includes(problem.code));
     const scope = fixture.requests.find(call => call.operation === 'agents.settings');
     assert.deepEqual(scope.body, { agent_settings: { section: '' } });
-    assert.ok((await browser.evaluate(card + '.innerText')).includes('5000'));
+    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".au-setting output")].map(node => node.textContent)'),
+      ['5,000 ms', 'On']);
   } finally {
     await browser?.close();
     await fixture.close();
