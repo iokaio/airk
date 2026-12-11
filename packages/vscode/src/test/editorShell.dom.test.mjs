@@ -300,6 +300,13 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       assert.ok(!(await browser.evaluate(visible)).includes('workbench_search_unavailable'));
       assert.ok(await browser.evaluate('document.getElementById("send").disabled'));
       await capture('outgoing-error');
+      const turn = { phase: 'streaming', stop_status: 'running', terminal_kind: null,
+        receipt: { adapter_id: 'claude', click_id: '11'.repeat(16), conversation_id: '22'.repeat(16) } };
+      await present({ ...composer, turn });
+      await browser.observed('!document.getElementById("stop").disabled');
+      await present({ ...composer, turn: { ...turn, phase: 'terminal', terminal_kind: 'cancelled', stop_status: 'stopping' } });
+      await browser.observed('document.getElementById("stop").disabled');
+      await browser.observed('document.querySelector(".wk-agent").innerText.includes("Stopped")');
     } finally { await browser.close(); }
   });
 

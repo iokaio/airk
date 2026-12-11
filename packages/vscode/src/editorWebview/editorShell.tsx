@@ -57,6 +57,13 @@ export function previewRecipientProblem(composer: ComposerState): string | undef
   }
 }
 
+export function canStopComposerTurn({ turn, submission }: ComposerState): boolean {
+  if (!turn) return !!submission;
+  if (!turn.agent_failure) return turn.phase !== 'terminal';
+  const settled = turn.phase === 'terminal' || turn.phase === 'uncertain';
+  return !settled || turn.stop_status !== 'stopped' && turn.stop_status !== 'not_started';
+}
+
 export function workbenchErrorText(error: string, action: string) {
   const diagnosis = presentError({ code: /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error)?.[1] }, { action, dispatch: 'read' });
   return diagnosis.message + ' ' + diagnosis.nextStep;
