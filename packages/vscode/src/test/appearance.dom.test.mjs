@@ -122,7 +122,8 @@ for (const [name, title, render] of rows) {
         assert.deepEqual(await inspect(), light);
         assert.deepEqual(await inspectTitleBar(), { ...darkTitle, backgroundColor: 'rgb(24, 39, 58)' });
         await browser.evaluate('originalHeader.focus(); true');
-        await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        assert.equal(await browser.evaluate('document.activeElement === originalHeader'), true);
+        await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
         await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         assert.deepEqual(await browser.evaluate('posts.findLast(message=>message?.type==="appearance.set")'), { type: 'appearance.set', mode: 'dark' });
         if (managementView) assert.equal(await browser.evaluate(inactiveRail), 'rgba(0, 0, 0, 0)');
