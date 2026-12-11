@@ -98,6 +98,21 @@ These controls passed in two halves: against the real service and in their own U
 | 44 | Usage retry delay | If the service refuses a Usage read and asks you to wait, read the message. | It says how long to wait before trying again, in plain words. | |
 | 45 | Review scope changed | Start a review in browser Workbench, then change the selected folders before it finishes. | The review is refused with a plain explanation that the scope changed, and nothing is saved. | |
 
+## Workbench controls the private fixture couldn't produce
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 46 | Search edge states | In Workbench, search a folder that isn't indexed yet, search with no matches, and search while one folder is unavailable. | A loading notice, "no matches" and an error each read plainly. Skipped folders are listed with the reason. | |
+| 47 | Copy to clipboard | Use Copy, Copy JSON and Copy Markdown on search results and exports, then paste into Notepad. | The pasted text matches what's shown, with no internal IDs in the Markdown. | |
+| 48 | Agent profiles and skills | Open Manage agent profiles and skills. Add a skill with a name and text, then choose activity instructions and Use selected instructions. | The skill is saved and appears for that agent. The chosen instructions apply to the next turn. | |
+| 49 | Editing level in VS Code | In VS Code Workbench, save a preferred editing level for an agent, reload, then clear it. | The level is kept after reloading and removed after clearing. | |
+| 50 | Permission requests | Send a turn that makes Codex or Claude ask permission to edit. Allow once, then on a second turn Deny. | The request text reads plainly. Allow lets that one edit happen. Deny stops it, and the turn says so. | |
+| 51 | Context limits and Preview again | Attach several large files to a message and preview it. | The preview says what was left out and why. Preview again refreshes it. | |
+| 52 | Retry a failed agent turn | Make a turn fail (for example by stopping the agent CLI), then Retry. | A plain failure message appears, and Retry sends the same turn again. | |
+| 53 | Reload project and record activity | Use Reload project, then open a query record's activity. | The project reloads with the same scope, and the record's activity is listed readably. | |
+| 54 | Import conflicts | Import a records file that conflicts with existing records. | The source, the proposed count and each conflict are listed by name, and nothing is imported until you confirm. | |
+| 55 | Save confirmations with citations | Save an editorial review and a run evidence review that have citations, including an omitted one. | The confirmation lists each citation, and any omitted citation with the reason. | |
+| 56 | Refusals | Read a source outside the selected scope, and export evidence you aren't allowed to export. | A plain refusal with guidance appears. Technical details holds the rest. | |
 ## Upgrade and uninstall
 
 | # | Check | How | Expected | Result |
