@@ -12403,3 +12403,14 @@ covering-test links with a truncated examination. The separate
 browser trail text probe confirmed that the admitted browser response
 still excludes command and statement text. The private report and native
 receipts are under `temp/ui-admin/`.
+## 10 December 2026 · interface proposal for owner review
+
+Phase 1 on `ui/redesign-proposal` started from `6d7714e02`. The [proposal](ui-redesign-proposal.md) records the current screen inventory, 604 individual findings, 15 priorities, service error messages and next actions. The static sample uses the title bar from `dd099df22`. The coordinator identified `5aba71367` as the post-approval implementation base and `a4eacaa05` as the native Help search work to integrate. Owner input during review established IDE density across both appearances.
+
+Verified effective user, interactive Explorer SID and default owner as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were unavailable in this worker. The audit used checked local source. The [capture sources](../../../scripts/ui-review/proposal/README.md) produced 68 proposed images and one reconstructed baseline. `pwsh -NoProfile -File scripts/ui-review/proposal/render.ps1` used the private headless Edge harness and fictional data. It confirmed profile cleanup and an empty scratch directory. The 69 PNGs use 3,720,814 bytes under `temp/ui-proposal/`. The C: volume had 432,259,391,488 bytes free before capture. The gallery and PNG manifest remain private.
+
+Source and visual self-review covered all 17 scenes. The file and dimension audit confirmed 69 unique filenames and 604 file/line references in 69 files. The two Node scripts passed syntax checks. The repository check passed with 4 existing pending Help mappings and 0 mapping errors. This is static proposal validation. Runtime behavior and installed browser/editor parity belong to the later implementation phase. The next action is owner review of the gallery and proposal.
+
+## 10 December 2026 · approved appearance and implementation design review
+
+The owner approved the [redesign](ui-redesign-proposal.md) with a default-dark AIRK Light/Dark control and a VS Code high-contrast override. The private Edge capture produced all 68 variant images and the historical comparison. The switch, both AIRK palettes, simulated high-contrast dark/light signals, recovery of the saved choice, dimensions, compact rows and private profile cleanup passed the mock harness. The six implementation plans and follow-up answers are recorded under Design decisions. Screen approval and the post-merge inventory scan remain open. This design work uses the previously verified human account and SID and changes proposal material only.
