@@ -97,6 +97,7 @@ async function checkNarrowManagement(t, browser, scene, origin) {
   const toggle = 'document.querySelector(".wk-title-bar [role=switch]")';
   const appearance = 'document.body.dataset.airkAppearance';
   const initial = await browser.evaluate(appearance);
+  assert.equal(await browser.evaluate('document.querySelector("#management-bootstrap")'), null);
   const observations = [];
   const paths = [];
   async function setMode(mode) {
@@ -125,6 +126,36 @@ async function checkNarrowManagement(t, browser, scene, origin) {
   t.diagnostic(JSON.stringify({ narrowScene: scene, observations, screenshots: paths }));
   return observations.flatMap(row => row.failures.map(failure => scene + ' / ' + row.mode + ' / ' + failure));
 }
+
+test('Opening Management clears on direct entry and refresh in every editor destination', {
+  skip: browserAvailable ? false : 'The private headless browser is unavailable',
+}, async t => {
+  const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  for (const [screen, title] of [
+    ['indexes', 'Indexes and sources'], ['jobs', 'Jobs and logs'], ['service', 'Service and recovery'],
+    ['agents', 'Agents'], ['workspace', 'Workspace switching'], ['records', 'Record settings'], ['scoring', 'Local scoring status'],
+  ]) {
+    await browser.call('Page.navigate', { url: origin + '/' + screen });
+    await browser.observed('location.pathname === ' + JSON.stringify('/' + screen)
+      + ' && window.fixtureMessages?.some(message => message.type === "ready")');
+    assert.equal(await browser.evaluate('document.querySelector("#management-bootstrap")?.textContent'), 'Opening Management…');
+    const state = { screen, busy: false, ready: { trusted: true, nativeEnabled: true, service: 'stopped' },
+      observations: [], workspaceChoices: [], workspaceFolders: [] };
+    for (const busy of [false, true, false]) {
+      const update = JSON.stringify({ type: 'state', state: { ...state, busy } });
+      await browser.evaluate('window.dispatchEvent(new MessageEvent("message", { data: ' + update + ' }))');
+      assert.equal(await browser.evaluate('document.querySelector("#title").textContent'), title);
+      assert.equal(await browser.evaluate('document.querySelector("#management-bootstrap")'), null);
+      assert.equal(await browser.evaluate('document.querySelector("#shared-management").innerText.includes("Opening Management")'), false);
+    }
+  }
+});
 
 test('Management scoring exposes loading, unavailable, ready, and error states with closed technical details', {
   skip: browserAvailable ? false : 'The private headless browser is unavailable',
@@ -520,6 +551,23 @@ window.adminReply = function(message) {
   await contains('Remove the matching AIRK connections');
   await capture('editor-agents-disconnect-review');
   await click('Cancel');
+
+  const atlasA = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'North\\Coastal Atlas';
+  const atlasB = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'South\\Coastal Atlas';
+  const unique = 'C:\\' + 'Fictional long fixture parent\\'.repeat(8) + 'River Notes';
+  await show('agents', { workspaceFolders: [atlasA, atlasB, unique] });
+  const workspaceSelect = 'document.querySelector("#shared-management .agent-workspace-folder select")';
+  await browser.observed(workspaceSelect + '?.options.length === 3');
+  assert.deepEqual(await browser.evaluate('[...' + workspaceSelect + '.options].map(node => [node.text, node.value, node.title])'), [
+    ['Coastal Atlas — North', atlasA, atlasA], ['Coastal Atlas — South', atlasB, atlasB], ['River Notes', unique, unique],
+  ]);
+  await browser.evaluate('{const select = ' + workspaceSelect + '; select.selectedIndex = 1; select.dispatchEvent(new Event("change", {bubbles:true}));}');
+  assert.equal(await browser.evaluate(workspaceSelect + '.title'), atlasB);
+  await capture('editor-agents-long-folder');
+  await browser.evaluate(workspaceSelect + '.closest(".agent-workspace-folder").querySelector("summary").click()');
+  await contains(atlasB);
+  await capture('editor-agents-long-folder-path');
+
   await show('workspace', { workspaceChoices: [
     { kind: 'index', id: index, name: 'Coastal Atlas', folder, selected: true },
     { kind: 'set', id: set, name: 'Field guides', selected: false, memberNames: [folder] },

@@ -45,6 +45,9 @@ ${appearanceStyles(nonce, true)}
 .airk-management :is(input,select,textarea) { color: var(--wk-ink); background: var(--wk-white); border: 1px solid var(--wk-edge); font: inherit; max-width: 100%; }
 .airk-management input[type="checkbox"] { accent-color: var(--wk-action); }
 .airk-management .field { display: grid; gap: .2rem; }
+.airk-management .agent-workspace-folder { min-width: 0; max-width: 100%; }
+.airk-management .agent-workspace-folder select { min-width: 0; width: 100%; }
+.airk-management .agent-workspace-folder p { overflow-wrap: anywhere; }
 .airk-management table { width: 100%; border-collapse: collapse; }
 .airk-management :is(th,td) { text-align: start; padding: 2px var(--airk-gap, 6px); border-bottom: 1px solid var(--wk-edge); height: var(--airk-row-height, 26px); overflow-wrap: anywhere; }
 .airk-management .airk-compact-list { list-style: none; padding: 0; }
@@ -67,7 +70,7 @@ ${appearanceHeader(nonce, 'AIRK Management', mode)}
   <aside class="wk-rail"><nav id="navigation" aria-label="AIRK management screens"></nav></aside>
   <main class="wk-main" id="main" tabindex="-1">
     <header class="wk-header"><h1 id="title">Indexes and sources</h1><p id="description">Manage the folders AIRK can search.</p></header>
-    <div id="shared-management" aria-live="polite"><p role="status">Opening Management…</p></div>
+    <div id="shared-management" aria-live="polite"><p id="management-bootstrap" role="status">Opening Management…</p></div>
     <details id="management-export" hidden>
       <summary>Copy or save observations</summary>
       <p>Copy or save the public observations for this page.</p>
@@ -192,6 +195,7 @@ window.addEventListener('message', ({data}) => {
     const state = data.state;
     const definition = definitions.find(screen => screen.id === state.screen);
     if (!definition) return;
+    document.getElementById('management-bootstrap')?.remove();
     const focused = Boolean(state.focusedIndex);
     if (activePage !== state.screen || previousFocus !== focused) {
         if (activePage) EditorManagement.unmount(root);

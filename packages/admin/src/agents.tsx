@@ -326,6 +326,28 @@ export type AgentConnectionView = {
   disconnect(): void;
 };
 
+function WorkspaceFolderSelect({ folders, selected, onSelect }: {
+  folders: readonly string[]; selected: string; onSelect(path: string): void;
+}): JSX.Element {
+  const paths = [...new Set(folders)].map(path => ({ path, parts: path.split(/[\\/]+/).filter(Boolean) }));
+  const selectedName = paths.find(entry => entry.path === selected);
+  const labelFor = ({ path, parts }: (typeof paths)[number]): string => {
+    const name = parts.at(-1) ?? path;
+    let depth = 1;
+    while (depth < parts.length && paths.some(other => other.path !== path &&
+      other.parts.slice(-depth).join('/') === parts.slice(-depth).join('/'))) {
+      depth++;
+    }
+    return depth === 1 ? name : name + ' — ' + parts.slice(-depth, -1).join('/');
+  };
+  return <div class="agent-workspace-folder">
+    <label class="field">Workspace folder <select value={selected} title={selected} onChange={event => onSelect(event.currentTarget.value)}>
+      {paths.map(entry => <option key={entry.path} value={entry.path} title={entry.path}>{labelFor(entry)}</option>)}
+    </select></label>
+    {selectedName && <details><summary>Show folder path</summary><p>{selectedName.path}</p></details>}
+  </div>;
+}
+
 function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element {
   const [state, run] = useNamedCall<typeof CLIENT_INVENTORY_OPERATION>(observeBrowserClientInventory);
   const [checkedInstalled, setCheckedInstalled] = useState(false);
@@ -378,9 +400,7 @@ function Connections({ editor }: { editor?: AgentConnectionView }): JSX.Element 
         <label class="field">Client <select value={client} onChange={event => setClient(event.currentTarget.value as typeof client)}>
           <option value="claude">Claude Code</option><option value="codex">Codex</option><option value="vscode">GitHub Copilot</option>
         </select></label>
-        <label class="field">Workspace folder <select value={currentFolder} onChange={event => setFolder(event.currentTarget.value)}>
-          {editor.folders.map(path => <option key={path} value={path}>{path}</option>)}
-        </select></label>
+        <WorkspaceFolderSelect folders={editor.folders} selected={currentFolder} onSelect={setFolder} />
       </div>
       <div class="actions">{(Object.entries(reviewLabels) as [keyof typeof reviewLabels, string][]).map(([action, label]) =>
         <button key={action} type="button" class="secondary" disabled={!editor.ready} onClick={event => {
@@ -459,9 +479,7 @@ export function AgentActivityHooks({ owner }: { owner: AgentActivityOwner }): JS
     <div class="actions">{routes.slice(0, 3).map(([id, label]) => <button key={id} type="button" class="secondary" disabled={!owner.ready}
       onClick={event => { trigger.current = event.currentTarget; setReview(id); }}>{label}…</button>)}</div>
     {currentFolder && <div class="row">
-      <label class="field">Workspace folder <select value={currentFolder} onChange={event => { setFolder(event.currentTarget.value); close(); }}>
-        {owner.folders.map(path => <option value={path} key={path}>{path}</option>)}
-      </select></label>
+      <WorkspaceFolderSelect folders={owner.folders} selected={currentFolder} onSelect={path => { setFolder(path); close(); }} />
       <button type="button" class="secondary" disabled={!owner.ready} onClick={() => owner.changeFolder('list')}>Check paused folders</button>
       {routes.slice(3).map(([id, label]) => <button key={id} type="button" class="secondary" disabled={!owner.ready}
         onClick={event => { trigger.current = event.currentTarget; setReview(id); }}>{label}…</button>)}
