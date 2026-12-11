@@ -309,7 +309,7 @@ export function searchMemberSummary(folder: string, member: Fields, packet: Fiel
   const count = positive(total) && typeof returned === 'number' && Number.isSafeInteger(returned) && returned >= 0 && returned < total
     ? 'Showing ' + returned + ' of ' + total + ' passages' : '';
   const page = [count, more ? 'More passages available' : ''].filter(Boolean).join(' · ');
-  const omittedWarning = warningMessages.some(message => /\b(?:omit|exclud|limit|cut off|left out|miss)\w*\b/i.test(message));
+  const omittedWarning = warningMessages.some(message => /\b(?:(?:omit|exclud|limit|miss)\w*|cut off|left out|outside (?:this|the) page)\b/i.test(message));
   const completenessText = [...new Set([
     ...notes.filter(note => note !== 'Some results omitted' || (!page && !omittedWarning)),
     ...(!more && !page && !omittedWarning && (packet.truncated === true || member.truncated === true) ? ['Some results omitted'] : []),

@@ -360,7 +360,7 @@ test('shipped editor cards follow native scores across indexes and restore ordin
       const state = { ...initialState(), tree: { label: 'Coastal Atlas', binding: 'search-fixture', nodes: [] } };
       const row = (id, name, indexId) => ({
         id, name, indexId, indexName:indexId === 'first' ? 'Survey guides' : 'Harbor handbook', relative:name+'.rs', role:'Evidence', sourceState:'current', coverage:'complete',
-        text:'Full '+name, startLine:1, endLine:1, origin:{index_id:indexId,source_relative_path:name+'.rs', publication:indexes[0].publication},
+        text:'Full '+name, startLine:1, endLine:1, origin:{index_id:indexId,source_relative_path:name+'.rs', publication:indexes[indexId === 'first' ? 0 : 1].publication},
       });
       const results = [row('a','Alpha','first'),row('b','Beta','second'),row('c','Gamma','first')];
       const coverage = ['Survey guides', 'Harbor handbook'].map((name, position) => ({
@@ -381,7 +381,7 @@ test('shipped editor cards follow native scores across indexes and restore ordin
         await browser.observed('document.querySelectorAll(".wb-results .wk-result-title").length === 3');
         assert.deepEqual(await browser.evaluate('[...' + summaries + '].map(el=>el.innerText.trim())'), [
           'Survey guides · Indexed version 1 · Up to date · Searched · Text not checked',
-          'Harbor handbook · Indexed version 1 · Up to date · Searched · Text not checked',
+          'Harbor handbook · Indexed version 2 · Up to date · Searched · Text not checked',
         ]);
         assert.equal(await browser.evaluate('!!(' + summaries + '[0].compareDocumentPosition(document.querySelector(".wb-results")) & Node.DOCUMENT_POSITION_FOLLOWING)'), true);
         const titles = () => browser.evaluate('[...document.querySelectorAll(".wb-results .wk-result-title")].map(el=>el.textContent)');

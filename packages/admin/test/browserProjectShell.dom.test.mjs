@@ -264,7 +264,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
               event: { kind: 'mcp_read', outcome: { kind: 'completed' } } },
           }] : [{
             row: { id: '71'.repeat(16), sequence: 1, observed_at_ms: observedAt, status: 'observed',
-              event: { kind: 'command_launch', command_text: null } },
+              event: { kind: 'command_launch', execution_id: 'exec_' + '73'.repeat(16), command_text: 'cargo test payout::quotes_csv_amount' } },
           }, {
             row: { id: '72'.repeat(16), sequence: 2, observed_at_ms: observedAt + 3000, status: 'observed',
               event: { kind: 'test_receipt', runner: 'cargo', completion: 'finished_tests', counts: { passed: 2, failed: 1, ignored: 0 },
@@ -427,7 +427,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         const timeline = area + '.querySelector(\'table[aria-label="Activity events"]\')';
         const rows = await browser.evaluate('[...' + timeline + '.tBodies[0].rows].map(row => ({ time: row.querySelector("time").dateTime, text: [...row.cells].slice(1).map(cell => cell.innerText) }))');
         assert.deepEqual(rows, [
-          { time: new Date(observedAt).toISOString(), text: ['1 · Command started', 'Command text unavailable', 'Outcome not recorded.'] },
+          { time: new Date(observedAt).toISOString(), text: ['1 · Command started', 'cargo test payout::quotes_csv_amount', 'Outcome not recorded.'] },
           { time: new Date(observedAt + 3000).toISOString(), text: ['2 · Test results', 'Cargo', '2 passed, 1 failed, 0 ignored · payout::quotes_csv_amount'] },
         ]);
         await seen('Some activity could not be recorded.');

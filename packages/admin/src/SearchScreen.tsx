@@ -321,7 +321,7 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
       : member.outcome === 'unqueried' ? 'unqueried' : 'complete', hasMore);
     const publication = rec(root.publication_vector).members;
     const indexed = Array.isArray(publication) ? publication.map(rec).find(row => row.index_id === member.index_id) : undefined;
-    return { member, packet, failed, state, summary: searchMemberSummary(memberLabel(member), member, packet, indexed,
+    return { member, packet, failed, state, hasMore, summary: searchMemberSummary(memberLabel(member), member, packet, indexed,
       { state, more: hasMore, returned: readHits(packet).length, total: typeof packet.total === 'number' ? packet.total : undefined }) };
   });
   return <section aria-label="Search results">
@@ -331,7 +331,7 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
     {verifiedScope && cursor && more && <button type="button" onClick={() => more(cursor)}>Load more matches</button>}
     {metadataError && <p role="alert">AIRK couldn’t restore the source details for these results. Apply the selection and search again.</p>}
     {scoringError && <p role="alert">AIRK couldn’t verify local scoring. Showing the ordinary order.</p>}
-    {verifiedScope && logicalBody && (root.partial === true || root.truncated === true) &&
+    {verifiedScope && logicalBody && (root.partial === true || root.truncated === true) && observations.every(row => row.state === 'complete' && !row.hasMore) &&
       <p role="status">Some results or folders are missing from this page.</p>}
     {verifiedScope && logicalBody && observations.length > 0 &&
       <ul aria-label="Selected member evidence">{observations.map(({ summary }, position) => <li key={position}><Text value={summary} /></li>)}</ul>}
@@ -352,16 +352,19 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
     </section>}
     {verifiedScope && logicalBody && observations.map(({ member, packet, failed, state }, memberNumber) => {
       const hits = readHits(packet);
+      const showMatches = rated.length === 0 && hits.length > 0;
+      const empty = hits.length === 0 && state === 'complete';
+      if (!failed && !showMatches && !empty) return null;
       return <section key={memberNumber} aria-label={memberLabel(member)}>
         {failed && <p role="alert">{presentError(rec(packet.error), { action: 'search', target: memberLabel(member), dispatch: 'read' }).message}</p>}
-        {rated.length === 0 && hits.map((hit, number) => {
+        {showMatches && hits.map((hit, number) => {
           const citation = rec(hit.citation);
           return <article key={number}>
             <h5><Text value={[label(citation.path), locator(citation)].filter(Boolean).join(' · ')} /></h5>
             <pre><Text value={label(hit.text)} /></pre>
           </article>;
         })}
-        {!hits.length && state === 'complete' && <p>{Array.isArray(packet.hits) ? 'No matches in the files searched.' : 'No passages were returned.'}</p>}
+        {empty && <p>{Array.isArray(packet.hits) ? 'No matches in the files searched.' : 'No passages were returned.'}</p>}
       </section>;
     })}
     {ui.TechnicalDetails(details)}

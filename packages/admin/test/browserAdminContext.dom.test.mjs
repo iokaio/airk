@@ -177,12 +177,12 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
         await browser.observed('typeof window.completeRead === "function"');
       };
       const release = () => evaluate('window.completeRead()');
-      const showDetails = async (selector, scene) => {
+      const showDetails = async (selector, scene, focus) => {
         const details = visible(selector + ' .airk-technical-details');
         assert.equal(await evaluate(details + '.open'), false);
         await evaluate(details + '.querySelector("summary").click()');
         await browser.observed(details + '?.open');
-        await capture(scene);
+        await capture(scene, focus);
         await evaluate(details + '.querySelector("summary").click()');
       };
 
@@ -201,9 +201,9 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
       await seen('Searching…');
       await capture('bridge-search-loading');
       await release();
-      await seen('Some results or folders are missing');
+      await seen('Partly searched (result limit reached)');
       await capture('bridge-search-partial');
-      await showDetails('[aria-label="Search results"]', 'bridge-search-technical-details');
+      await showDetails('[aria-label="Search results"]', 'bridge-search-technical-details', visible('[aria-label="Search results"]'));
       await evaluate(action('Evidence tools') + '.click()');
       await browser.observed('!!' + visible('[aria-label="Evidence tools hub"]'));
       await capture('bridge-evidence-tool-list');
