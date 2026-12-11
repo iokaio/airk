@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The admin shell: session gate, navigation and the end-of-session screens.
 import { h, type ComponentChildren, type JSX } from 'preact';
+import { appearanceTitleBar } from '../../ui/src/appearance';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { isDigest } from './operations';
 import { IndexLibrary } from './indexLibrary';
@@ -286,22 +287,23 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
     void logout();
   };
 
+  const titleBar = browser ? appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management') : null;
   if (session === null) {
     return (
-      <div class="gate">
-        <h1>AIRK Admin</h1>
+      <>{titleBar}<div class="gate">
+        {!browser && <h1>AIRK Admin</h1>}
         <Signed gate={gate} />
         {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
         {page === 'help' ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp} />
           : <button type="button" class="secondary" onClick={() => setPage('help')}>Read offline Help</button>}
-      </div>
+      </div></>
     );
   }
 
   return (
-    <div class="layout admin-console wk-theme">
+    <>{titleBar}<div class="layout admin-console wk-theme">
       <header>
-        <span class="brand wk-brand"><i aria-hidden="true" />{page === 'help' ? 'AIRK Help' : 'AIRK Admin'}</span>
+        {!browser && <span class="brand wk-brand"><i aria-hidden="true" />{page === 'help' ? 'AIRK Help' : 'AIRK Admin'}</span>}
         <span class="muted instance">Local service</span>
         {browser ? <a class="admin-action secondary" href={PICKER}>Project spaces</a> : null}
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
@@ -383,6 +385,6 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects purpose="feedback" /> : null}</details> : null}
           {browser ? <><BrowserServiceHelp /><BundledHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />}</>)}
       </main>
-    </div>
+    </div></>
   );
 }

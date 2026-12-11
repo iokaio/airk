@@ -6,7 +6,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 
 **Current source version: 1.9.0.** The release notes track publication and qualification. [1.9.0 release notes](releases/release-1.9.0.md)
 
-Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The 1.9 service registry uses SQLite WAL. Workbench supports Claude Code, Codex, GitHub Copilot, Grok and Antigravity. In VS Code, **Themed** switches Workbench, Management and Help between AIRK style and the editor theme. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
+Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The 1.9 service registry uses SQLite WAL. Workbench supports Claude Code, Codex, GitHub Copilot, Grok and Antigravity. The **Dark** switch in Workbench, Management and Help selects the Dark or Light palette. Both hosts default to Dark and remember their own choice. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
 
 For AIRK 1.8.7, the publication record covers the GitHub and Marketplace releases. The developer workflow record explains the build reuse and Darwin diagnostics that shipped with it. [1.8.7 publication](releases/release-1.8.7.md#publication-2026-11-02) · [CI history](development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
 

@@ -13,7 +13,7 @@ const original = Module._load;
 const commands = {};
 const eventSubscription = () => ({ dispose() {} });
 const vscode = { Uri: { joinPath: (_, ...parts) => parts.at(-1) }, commands, window: {},
-    workspace: { isTrusted: true, workspaceFolders: [], onDidChangeConfiguration: eventSubscription, getConfiguration: () => ({ inspect: () => undefined }) },
+    workspace: { isTrusted: true, workspaceFolders: [], onDidChangeConfiguration: eventSubscription, getConfiguration: () => ({ inspect: () => undefined, get: () => undefined }) },
     Disposable: { from: (...items) => ({ dispose: () => items.forEach(item => item.dispose()) }) } };
 Module._load = function (name, ...args) {
     if (name === 'vscode') return vscode;
@@ -32,11 +32,11 @@ const { AirkctlSession, FrameReader } = require('./out/airkctl/session.js');
 const nonce = 'appearance-fixture';
 const asset = name => readFileSync(new URL('../../out/' + name, import.meta.url), 'utf8');
 const withScript = (html, name) => html.replace(' src="' + name + '"></script>', () => '>' + asset(name) + '</script>');
-const management = () => managementHtml(nonce);
+const management = mode => managementHtml(nonce, mode);
 const rows = [
-    ['Workbench editor', 'AIRK Workbench', () => workbenchHtml(nonce)],
+    ['Workbench editor', 'AIRK Workbench', mode => workbenchHtml(nonce, mode)],
     ['Management view and editor', 'AIRK Management', management],
-    ['Help', 'AIRK Help', () => withScript(workbenchHelpHtml(nonce, 'workbenchHelpWebview.js'), 'workbenchHelpWebview.js')],
+    ['Help', 'AIRK Help', mode => withScript(workbenchHelpHtml(nonce, 'workbenchHelpWebview.js', mode), 'workbenchHelpWebview.js')],
 ];
 
 let browser;
@@ -57,7 +57,18 @@ async function load(render) {
 }
 
 for (const [name, title, render] of rows) {
-    test(name + ' changes both directions in its existing document and keeps both high-contrast palettes', { skip: !browserAvailable }, async () => {
+    test(name + ' starts in saved Light before the first host reply', { skip: !browserAvailable }, async () => {
+        assert.match(render('light'), /<body[^>]*data-airk-appearance="light"/);
+        assert.match(render('light'), /role="switch" aria-label="Dark appearance" aria-checked="false"/);
+        await load(() => render('light'));
+        assert.deepEqual(await browser.evaluate(`({
+            mode: document.body.dataset.airkAppearance,
+            checked: document.querySelector('.airk-appearance-toggle').getAttribute('aria-checked'),
+            background: getComputedStyle(document.body).backgroundColor,
+        })`), { mode: 'light', checked: 'false', background: 'rgb(242, 244, 248)' });
+    });
+
+    test(name + ' applies both AIRK palettes live, then restores the saved mode after high contrast', { skip: !browserAvailable }, async () => {
         await load(render);
         if (name === 'Workbench editor') await emit({ type: 'state', state: initialState() });
         const managementView = name === 'Management view and editor';
@@ -70,55 +81,75 @@ for (const [name, title, render] of rows) {
             rails: document.querySelectorAll('.wk-rail .wk-brand').length,
             bars: document.querySelectorAll('.wk-title-bar').length,
         })`), { title, logo: 'true', rails: 0, bars: 1 });
+        const inspect = () => browser.evaluate(`({
+            mode: document.body.dataset.airkAppearance,
+            checked: document.querySelector('.airk-appearance-toggle').getAttribute('aria-checked'),
+            enabled: !document.querySelector('.airk-appearance-toggle').disabled,
+            background: getComputedStyle(document.body).backgroundColor,
+            foreground: getComputedStyle(document.body).color,
+        })`);
         const inspectTitleBar = () => browser.evaluate(`(() => {
             const bar = document.querySelector('.wk-title-bar');
             const { backgroundColor, color } = getComputedStyle(bar);
             const bounds = bar.getBoundingClientRect();
             const mark = bar.querySelector('.wk-brand').getBoundingClientRect();
-            const button = bar.querySelector('button').getBoundingClientRect();
+            const choice = bar.querySelector('button[role="switch"]').getBoundingClientRect();
             return { backgroundColor, color, height: bounds.height, fillsWidth: bounds.width === document.documentElement.clientWidth,
-                inline: mark.right <= button.left && button.right <= bounds.right };
+                inline: mark.right <= choice.left && choice.right <= bounds.right };
         })()`);
         const inactiveRail = 'getComputedStyle([...document.querySelectorAll("#navigation button")].find(button=>button.textContent==="Jobs and logs")).backgroundColor';
-        assert.equal(await browser.evaluate(switchControl + '.textContent.trim()'), 'Themed');
-        assert.equal(await browser.evaluate(switchControl + '.disabled'), true);
-        await emit({ type: 'appearance.state', mode: 'airk' });
-        const inspect = () => browser.evaluate('({background:getComputedStyle(document.body).backgroundColor,foreground:getComputedStyle(document.body).color,pressed:' + switchControl + '.getAttribute("aria-pressed")})');
-        assert.deepEqual(await inspect(), { background: 'rgb(242, 244, 248)', foreground: 'rgb(32, 43, 61)', pressed: 'true' });
+        const dark = { mode: 'dark', checked: 'true', enabled: true, background: 'rgb(23, 34, 52)', foreground: 'rgb(237, 241, 250)' };
+        const light = { mode: 'light', checked: 'false', enabled: true, background: 'rgb(242, 244, 248)', foreground: 'rgb(32, 43, 61)' };
+        const darkTitle = { backgroundColor: 'rgb(17, 26, 40)', color: 'rgb(255, 255, 255)', height: 42, fillsWidth: true, inline: true };
+        assert.deepEqual(await inspect(), { ...dark, enabled: false });
+        assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll(".wk-title-bar [role=switch]")]
+            .map(node => [node.textContent, node.getAttribute("aria-label")])`), [['Dark', 'Dark appearance']]);
+        await emit({ type: 'appearance.state', mode: 'dark' });
+        assert.deepEqual(await inspect(), dark);
+        assert.deepEqual(await inspectTitleBar(), darkTitle);
         if (managementView) assert.equal(await browser.evaluate(inactiveRail), 'rgba(0, 0, 0, 0)');
-        assert.deepEqual(await inspectTitleBar(), { backgroundColor: 'rgb(24, 39, 58)', color: 'rgb(255, 255, 255)', height: 42, fillsWidth: true, inline: true });
-        await browser.evaluate('window.originalHeader=' + switchControl + '; originalHeader.click(); originalHeader.click(); true');
+
+        await browser.evaluate('window.originalHeader=' + switchControl + '; originalHeader.focus(); true');
+        assert.equal(await browser.evaluate('document.activeElement === originalHeader'), true);
+        assert.equal(await browser.evaluate('getComputedStyle(originalHeader).outlineStyle'), 'solid');
+        await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+        await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+        await browser.observed('posts.some(message=>message?.type==="appearance.set" && message.mode==="light")');
         assert.equal(await browser.evaluate('originalHeader.getAttribute("aria-busy")'), 'true');
-        assert.equal(await browser.evaluate('posts.filter(message=>message?.type==="appearance.set").length'), 1);
-        assert.deepEqual(await browser.evaluate('posts.findLast(message=>message?.type==="appearance.set")'), { type: 'appearance.set', mode: 'vscode' });
-        await emit({ type: 'appearance.state', mode: 'vscode' });
-        assert.deepEqual(await inspect(), { background: 'rgb(17, 34, 51)', foreground: 'rgb(254, 220, 186)', pressed: 'false' });
-        if (managementView) assert.equal(await browser.evaluate(inactiveRail), 'rgba(0, 0, 0, 0)');
-        assert.equal(await browser.evaluate('originalHeader.hasAttribute("aria-busy")'), false);
-        assert.deepEqual(await inspectTitleBar(), { backgroundColor: 'rgb(33, 50, 67)', color: 'rgb(225, 210, 195)', height: 42, fillsWidth: true, inline: true });
         await browser.evaluate('originalHeader.click(); true');
-        assert.deepEqual(await browser.evaluate('posts.findLast(message=>message?.type==="appearance.set")'), { type: 'appearance.set', mode: 'airk' });
+        assert.equal(await browser.evaluate('posts.filter(message=>message?.type==="appearance.set").length'), 1);
+        await emit({ type: 'appearance.state', mode: 'light' });
+        assert.deepEqual(await inspect(), light);
+        assert.deepEqual(await inspectTitleBar(), { ...darkTitle, backgroundColor: 'rgb(24, 39, 58)' });
+        await browser.evaluate('originalHeader.focus(); true');
+        assert.equal(await browser.evaluate('document.activeElement === originalHeader'), true);
+        await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
+        await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        assert.deepEqual(await browser.evaluate('posts.findLast(message=>message?.type==="appearance.set")'), { type: 'appearance.set', mode: 'dark' });
+        if (managementView) assert.equal(await browser.evaluate(inactiveRail), 'rgba(0, 0, 0, 0)');
+
         for (const theme of ['vscode-high-contrast', 'vscode-high-contrast-light']) {
-            await browser.evaluate('document.body.className += " ' + theme + '"; true');
-            await emit({ type: 'appearance.state', mode: 'airk' });
-            assert.deepEqual(await inspect(), { background: 'rgb(17, 34, 51)', foreground: 'rgb(254, 220, 186)', pressed: 'true' });
+            await browser.evaluate('document.body.classList.add("' + theme + '"); true');
+            await emit({ type: 'appearance.state', mode: 'light' });
+            await browser.observed('originalHeader.disabled && !originalHeader.parentElement.querySelector(".airk-high-contrast-label").hidden');
+            assert.deepEqual(await inspect(), { ...light, enabled: false, background: 'rgb(17, 34, 51)', foreground: 'rgb(254, 220, 186)' });
             assert.equal((await inspectTitleBar()).backgroundColor, 'rgb(33, 50, 67)');
-            await emit({ type: 'appearance.state', mode: 'vscode' });
-            assert.deepEqual(await inspect(), { background: 'rgb(17, 34, 51)', foreground: 'rgb(254, 220, 186)', pressed: 'false' });
+            assert.equal(await browser.evaluate('originalHeader.getAttribute("aria-describedby")'), 'airk-high-contrast-note');
+            assert.equal(await browser.evaluate('originalHeader.parentElement.querySelector(".airk-high-contrast-label").innerText'), 'High contrast from VS Code');
             await browser.evaluate('document.body.classList.remove("' + theme + '"); true');
+            await browser.observed('!originalHeader.disabled');
+            assert.deepEqual(await inspect(), light);
         }
-        await emit({ type: 'appearance.state', mode: 'airk' });
         assert.equal(await browser.evaluate('originalHeader===' + switchControl + ' && originalHeader.isConnected'), true);
         await browser.call('Emulation.setDeviceMetricsOverride', { width: 320, height: 720, deviceScaleFactor: 1, mobile: false });
         try {
-            assert.deepEqual(await inspectTitleBar(), { backgroundColor: 'rgb(24, 39, 58)', color: 'rgb(255, 255, 255)', height: 42, fillsWidth: true, inline: true });
-            await emit({ type: 'appearance.state', mode: 'vscode' });
-            assert.deepEqual(await inspectTitleBar(), { backgroundColor: 'rgb(33, 50, 67)', color: 'rgb(225, 210, 195)', height: 42, fillsWidth: true, inline: true });
-            await emit({ type: 'appearance.state', mode: 'airk' });
+            assert.deepEqual(await inspectTitleBar(), { ...darkTitle, backgroundColor: 'rgb(24, 39, 58)' });
+            await emit({ type: 'appearance.state', mode: 'dark' });
+            assert.deepEqual(await inspectTitleBar(), darkTitle);
         } finally {
             await browser.call('Emulation.clearDeviceMetricsOverride');
         }
-        assert.deepEqual(await inspect(), { background: 'rgb(242, 244, 248)', foreground: 'rgb(32, 43, 61)', pressed: 'true' });
+        assert.deepEqual(await inspect(), dark);
     });
 }
 

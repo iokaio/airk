@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Builds the Workbench editor, release Help, and the standalone uninstall hook.
 const esbuild = require('esbuild');
+const ts = require('typescript');
 const fs = require('node:fs');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -69,7 +71,7 @@ const EDITOR_INPUTS = {
     instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
     projection: ['src/editorWebview/searchProjection.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
         '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
-    browser: ['src/editorWebview/editorShell.tsx', 'src/scoringPresentation.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css',
+    browser: ['src/editorWebview/editorShell.tsx', 'src/scoringPresentation.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/appearance.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css',
         '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
         '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/editorWebview/editorReviews.tsx',
         ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']
@@ -93,6 +95,20 @@ function checkInputs(name, metafile, allowed) {
     }
 }
 
+function errorCatalogDeclaration() {
+    const source = path.resolve(root, '../ui/src/errorCatalog.ts');
+    const program = ts.createProgram([source], {
+        target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true, types: [],
+        declaration: true, emitDeclarationOnly: true, noEmitOnError: true, newLine: ts.NewLineKind.LineFeed,
+    });
+    let declaration;
+    const emitted = program.emit(undefined, (name, text) => {
+        if (path.basename(name) === 'errorCatalog.d.ts') declaration = text;
+    });
+    if (emitted.emitSkipped || !declaration) throw new Error('The shared error catalog declaration could not be generated.');
+    return '// SPDX-License-Identifier: Apache-2.0\n// Emitted from packages/ui/src/errorCatalog.ts by scripts/build-explorer.cjs.\n' + declaration;
+}
+
 async function build() {
     const native = nativeHelpContent();
     const catalog = helpCatalog(native);
@@ -108,13 +124,40 @@ async function build() {
         plugins: [] };
     const appearanceAssets = {};
     for (const [name, source, inputs] of [
-        ['appearanceStyle', 'src/appearance.css', ['src/appearance.css', '../ui/src/workbench/palette.css']],
-        ['workbenchStyle', '../ui/src/workbench/shell.css', ['../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css']],
+        ['appearanceStyle', 'src/appearance.css', ['src/appearance.css', '../ui/src/workbench/palette.css', '../ui/src/density.css']],
+        ['workbenchStyle', '../ui/src/workbench/shell.css', ['../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css']],
     ]) {
         const style = await esbuild.build({ ...common, entryPoints: [source], write: false });
         checkInputs(name, style.metafile, inputs);
         appearanceAssets[name] = checkedEditorAsset(style.outputFiles[0].text, false);
     }
+    if (read('src/errorCatalog.d.ts').replaceAll('\r\n', '\n') !== errorCatalogDeclaration()) {
+        throw new Error('Shared error catalog declaration is stale. Run build-explorer.cjs --write-error-catalog-declaration.');
+    }
+    const errorSource = '../ui/src/errorCatalog.ts';
+    const errors = await esbuild.build({
+        ...common, entryPoints: [errorSource], outfile: 'out/errorCatalog.js', write: false,
+        platform: 'node', format: 'cjs', target: 'node20', banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' },
+    });
+    checkInputs('Error catalog', errors.metafile, [errorSource, '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts']);
+    fs.writeFileSync(path.join(root, 'out/errorCatalog.js'), errors.outputFiles[0].contents);
+    const appearanceSource = '../ui/src/appearance.ts';
+    const appearance = await esbuild.build({
+        ...common, entryPoints: [appearanceSource], write: false, format: 'iife', globalName: 'AirkAppearance',
+        platform: 'browser', target: 'es2022',
+    });
+    checkInputs('Appearance runtime', appearance.metafile, [appearanceSource]);
+    appearanceAssets.appearanceScript = checkedEditorAsset(appearance.outputFiles[0].text, false);
+    const { appearanceTitleBar } = runInNewContext(appearanceAssets.appearanceScript + '\nAirkAppearance;');
+    const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    function titleElement(tag, attributes, ...children) {
+        const attrs = Object.entries(attributes ?? {}).map(([key, value]) =>
+            typeof value === 'boolean' ? value ? ' ' + key : '' : ' ' + key + '="' + escapeText(value) + '"').join('');
+        return '<' + tag + attrs + '>' + (tag === 'input' ? '' : children.join('') + '</' + tag + '>');
+    }
+    appearanceAssets.appearanceTitles = Object.fromEntries(['AIRK Workbench', 'AIRK Management', 'AIRK Help']
+        .map(title => [title, Object.fromEntries(['dark', 'light'].map(mode =>
+            [mode, appearanceTitleBar(titleElement, title, mode)]))]));
     fs.writeFileSync(path.join(root, 'out/appearanceAssets.js'),
         `// SPDX-License-Identifier: Apache-2.0\nmodule.exports = ${JSON.stringify(appearanceAssets)};\n`);
     const instructions = await esbuild.build({ ...common, entryPoints: ['../ui/src/workbench/instructions.ts'], outfile: 'out/workbench/releaseInstructions.js',
@@ -152,7 +195,9 @@ async function build() {
 }
 
 module.exports = { helpCatalog, engineGuides, nativeHelpContent, sharedHelpManifest, JAVASCRIPT_SUPPORTED,
-    checkInputs, checkedEditorAsset, EDITOR_INPUTS, HELP_INPUTS };
-if (require.main === module) {
+    checkInputs, checkedEditorAsset, EDITOR_INPUTS, HELP_INPUTS, errorCatalogDeclaration };
+if (require.main === module && process.argv.includes('--write-error-catalog-declaration')) {
+    fs.writeFileSync(path.join(root, 'src/errorCatalog.d.ts'), errorCatalogDeclaration());
+} else if (require.main === module) {
     build().catch(error => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; });
 }

@@ -185,7 +185,7 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /@media \(forced-colors: active\)/);
     assert.match(html, /aria-live="polite"/);
     assert.match(html, /Copy or save…/);
-    assert.match(html, /<header class="wk-title-bar">[\s\S]*?AIRK Management[\s\S]*?class="airk-appearance-toggle"[\s\S]*?Themed<\/button>\s*<\/header>/);
+    assert.match(html, /<header class="wk-title-bar">[\s\S]*?AIRK Management[\s\S]*?class="airk-appearance-toggle" type="button" role="switch" aria-label="Dark appearance" aria-checked="true"[\s\S]*?Dark<\/button>[\s\S]*?<\/header>/);
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);
@@ -196,7 +196,7 @@ test('management HTML is an accessible, self-contained IDE view', () => {
 
 test('Management applies the confirmed narrowing, clear and external WindowScope change to the choices it sends to the webview', async () => {
     const subscription = () => ({ dispose() {} });
-    const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined }),
+    const vscode = { workspace: { isTrusted: true, workspaceFolders: [], getConfiguration: () => ({ inspect: () => undefined, get: () => undefined }),
         onDidChangeConfiguration: subscription }, Disposable: { from: (...items: ReturnType<typeof subscription>[]) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
         window: { showErrorMessage: (message: string) => assert.fail(message) } };
     const moduleLoader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };

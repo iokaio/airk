@@ -143,6 +143,21 @@ function text(value) {
   return nodes(value).map(node => typeof node === 'string' || typeof node === 'number' ? String(node)
     : node.type?.name === 'Text' ? node.props.value : '').join(' ');
 }
+function resultText(tree) {
+  return nodes(tree).filter(node => node?.props?.role === 'alert' || node?.props?.role === 'status')
+    .map(text).join(' ');
+}
+function withoutReview(body) {
+  const copy = { ...body };
+  delete copy.review;
+  return copy;
+}
+function technical(tree) {
+  const disclosure = nodes(tree).find(node => node?.type === 'details');
+  assert.equal(disclosure.props.open, undefined);
+  assert.equal(nodes(disclosure).find(node => node?.type === 'summary').props.children, 'Technical details');
+  return JSON.parse(nodes(disclosure).find(node => node?.type === 'pre').props.children);
+}
 function button(tree, label) {
   const found = nodes(tree).find(node => node?.type === 'button' && text(node.props.children).trim() === label);
   assert.ok(found, `actual button ${label}`);
@@ -213,10 +228,14 @@ test('Admin Jobs preserves a supplied retry delay and the complete native refusa
     assert.deepEqual(f.calls, [{ operation: 'logs.recent', body: input }]);
     assert.equal(result.kind, 'failed');
     assert.deepEqual(result.envelope, reply.body);
-    const outcome = actual.Outcome({ state: done('logs.recent', result) });
-    assert.match(text(outcome), /retryable\s+after 275 ms/);
-    assert.deepEqual(nodes(outcome).find(node => node?.type?.name === 'JsonBlock')?.props.value,
-      reply.body.error.native);
+    const outcome = actual.Outcome({ state: { ...done('logs.recent', result), publicInput: input } });
+    assert.match(resultText(outcome), /AIRK is already handling other work/);
+    assert.match(resultText(outcome), /Wait at least 1 second/);
+    assert.doesNotMatch(resultText(outcome), /registry_busy|logs\.recent|275 ms/);
+    assert.deepEqual(technical(outcome), {
+      operation: 'logs.recent', observedAt: new Date(0).toISOString(), input,
+      response: { kind: 'failed', status: reply.status, envelope: reply.body },
+    });
   } finally { f.close(); }
 });
 
@@ -234,13 +253,36 @@ test('Admin project log reads preserve every Rust-emitted request and result', a
       assert.deepEqual(result, { kind: entry.envelope.ok ? 'ok' : 'failed',
         status: entry.status, envelope: entry.envelope }, entry.name);
       if (entry.name === 'registry_busy') {
-        const outcome = actual.Outcome({ state: done(operation, result) });
-        assert.match(text(outcome), /retryable\s+after 100 ms/);
-        assert.deepEqual(nodes(outcome).find(node => node?.type?.name === 'JsonBlock')?.props.value,
-          { status: 'retry', code: 'registry_busy', retry_after_ms: 100 });
+        const outcome = actual.Outcome({ state: { ...done(operation, result), publicInput: entry.body } });
+        assert.match(resultText(outcome), /Wait at least 1 second/);
+        assert.doesNotMatch(resultText(outcome), /registry_busy|logs\.project_recent|100 ms/);
+        assert.deepEqual(technical(outcome), {
+          operation, observedAt: new Date(0).toISOString(), input: entry.body,
+          response: { kind: 'failed', status: entry.status, envelope: entry.envelope },
+        });
       }
     }
   } finally { f.close(); }
+});
+
+test('Outcome treats an unrecognised receipt state as unconfirmed before calling any success projection', () => {
+  const operation = 'catalog.apply';
+  const reply = succeeded(operation, { count: 2 });
+  reply.body.request = { state: 'finishing', nonce: token };
+  const tree = actual.Outcome({
+    state: done(operation, observed(reply)),
+    description: { title: 'Apply change', pending: 'Applying…', success() { assert.fail('unrecognised receipt state reached success'); } },
+  });
+  assert.match(resultText(tree), /Change could not be confirmed/);
+  assert.doesNotMatch(resultText(tree), /finishing|completed/i);
+  assert.deepEqual(technical(tree).response, { kind: 'ok', status: reply.status, envelope: reply.body });
+});
+
+test('Outcome retains the bounded transport diagnostic only in Technical details', () => {
+  const result = { kind: 'transport', status: 502, message: 'HTTP 502 without an admin envelope.' };
+  const tree = actual.Outcome({ state: done('logs.recent', result) });
+  assert.doesNotMatch(resultText(tree), /502|admin envelope/);
+  assert.deepEqual(technical(tree).response, result);
 });
 
 test('actual Outcome explains unknown recovery without completed progress and retains complete native evidence', () => {
@@ -248,11 +290,14 @@ test('actual Outcome explains unknown recovery without completed progress and re
   try {
     const reply = failed('catalog_apply_outcome_unknown', { handle: true });
     const tree = actual.Outcome({ state: done('catalog.policy_resume', observed(reply)) });
-    assert.match(text(tree), /unknown/i);
-    assert.match(text(tree), /receipt|saved requests/i, 'actionable unknown guidance');
-    assert.doesNotMatch(text(tree), /Request .*completed|Completed\./);
-    const evidence = nodes(tree).find(node => node?.type?.name === 'JsonBlock');
-    assert.deepEqual(evidence?.props.value, reply.body.error.native);
+    assert.match(resultText(tree), /Change could not be confirmed/);
+    assert.match(resultText(tree), /Check the original request/, 'actionable unknown guidance');
+    assert.doesNotMatch(resultText(tree), /Request .*completed|Completed\.|catalog_apply_outcome_unknown/);
+    assert.deepEqual(technical(tree).response, { kind: 'failed', status: reply.status, envelope: withoutReview(reply.body) });
+    assert.deepEqual(technical(tree).omittedFields, ['response.envelope.review']);
+    const disclosure = nodes(tree).find(node => node?.type === 'details');
+    assert.match(text(disclosure), /Session review tokens are excluded/);
+    assert.ok(!text(disclosure).includes(token));
   } finally { f.close(); }
 });
 
@@ -463,7 +508,7 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
     const capacityOutcome = nodes(tree).find(node => node?.type?.name === 'Outcome'
       && node.props.state?.result?.envelope?.error?.code === 'admin_review_capacity');
     assert.ok(capacityOutcome, 'capacity refusal remains visible');
-    const capacityText = text(capacityOutcome.type(capacityOutcome.props));
+    const capacityText = resultText(capacityOutcome.type(capacityOutcome.props));
     assert.match(capacityText, /not sent|no (new )?operation/i);
     assert.match(capacityText, /receipt/i);
     assert.doesNotMatch(capacityText, /new session|log.?out|sign.?out/i, 'custody is not discarded as a retry shortcut');
@@ -690,9 +735,11 @@ test('R17 actual Outcome distinguishes retained READY storage refusal from unkno
     assert.equal(f.calls.length, 1, 'the generated mutation was never submitted');
     assert.equal(actual.isUnknownOutcome(result), true, 'retained preparation still blocks regeneration');
     const tree = actual.Outcome({ state: done(operation, result) });
-    assert.match(text(tree), /This attempt was not submitted/);
-    assert.doesNotMatch(text(tree), /If this request changes state, its outcome is unknown/);
-    assert.ok(nodes(tree).some(node => JSON.stringify(node?.props?.value) === JSON.stringify(actual.parseEnvelope(200, JSON.stringify(acknowledgment.body)))), 'complete native preparation acknowledgment stays visible');
+    assert.match(resultText(tree), /This attempt was not submitted/);
+    assert.match(resultText(tree), /earlier unresolved request/);
+    assert.doesNotMatch(resultText(tree), /Change could not be confirmed|5f5f5f5f|catalog\.policy_resume/);
+    assert.deepEqual(technical(tree).preparation, actual.parseEnvelope(200, JSON.stringify(acknowledgment.body)),
+      'complete native preparation acknowledgment is retained in the collapsed disclosure');
   } finally { storage.setItem = originalSet; f.close(); }
 });
 async function waitForCalls(f, count) {

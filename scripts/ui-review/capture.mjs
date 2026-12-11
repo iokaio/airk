@@ -46,6 +46,17 @@ async function visit(route, name, ready) {
   await capture(name, ready);
 }
 
+async function chooseAppearance(mode) {
+  const control = 'document.querySelector("button.airk-appearance-toggle[role=switch]")';
+  const checked = JSON.stringify(String(mode === 'dark'));
+  await browser.observed(control + ' && !' + control + '.disabled');
+  const changed = await browser.evaluate('(() => { const button = ' + control +
+    '; if (button.getAttribute("aria-checked") === ' + checked + ') return false; button.click(); return true; })()');
+  await browser.observed(control + '?.getAttribute("aria-checked") === ' + checked +
+    ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode) +
+    (changed ? ' && localStorage.getItem("airk.appearance") === ' + JSON.stringify(mode) : ''));
+}
+
 async function captureAdminDestinations() {
   const base = '/admin/spaces/' + project + '/workbench/';
   const projectLink = target => 'document.querySelector(' + JSON.stringify('a[href="' + base + target + '"]') + ')';
@@ -60,14 +71,15 @@ async function captureAdminDestinations() {
     });
     return colors;
   })()`);
+  await chooseAppearance('light');
   const light = await surface();
   try {
-    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await chooseAppearance('dark');
     const dark = await surface();
-    assert.notEqual(dark[0][1], light[0][1], 'The project card follows the system theme');
+    assert.notEqual(dark[0][1], light[0][1], 'The project card follows the saved AIRK appearance');
     for (const [text, background] of [...light, ...dark]) assert.notEqual(text, background, 'Text and surface colors must differ');
   } finally {
-    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await chooseAppearance('light');
   }
   const options = projectLink('search#local-scoring');
   await visit('/admin/spaces/service/manage/scoring', 'admin-local-scoring',
@@ -151,7 +163,7 @@ try {
       throw error;
     }
   } else if (adminOnly) {
-    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await chooseAppearance('light');
     await captureAdminLibraryAndHelp();
     await captureAdminDestinations();
   } else await captureBrowserReview();
