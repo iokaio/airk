@@ -17,31 +17,34 @@ import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp } from './browserServiceHelp';
 import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
 import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceRoutes';
+import { isBrowserReviewRoute } from './ReviewScreen';
 import { PreparedActions } from './preparedActions';
 import { observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, serviceInstanceOf, type CallResult } from './api';
 import { endsSession } from './envelope';
-import { JsonBlock, Outcome } from './render';
+import { presentationComponents } from '../../ui/src/presentation';
 import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
 import { WorkspaceDefaults } from './workspaceDefaults';
 import { browserPath, parseBrowserPath, PICKER, type ManageView } from './browserRoutes';
 
+const ui = presentationComponents<JSX.Element>(h);
+
 const PAGES = [
   ['overview', 'Overview'],
-  ['index-library', 'Index library'],
-  ['activity', 'Activity'],
+  ['index-library', 'Indexes and sources'],
+  ['activity', 'Jobs and logs'],
   ['agents', 'Agents'],
   ['agent-settings', 'Agent settings'],
   ['storage', 'Storage'],
   ['recovery', 'Recovery'],
-  ['service', 'Service'],
+  ['service', 'Service and recovery'],
   ['logs', 'Logs'],
   ['usage', 'Usage'],
   ['search', 'Search'],
   ['help', 'Help'],
 ] as const;
 
-const servicePages = { records: 'Records', scoring: 'Local scoring' } as const;
+const servicePages = { records: 'Record settings', scoring: 'Local scoring status' } as const;
 export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
 
 /**
@@ -74,6 +77,11 @@ function parseRoute(text: string, seq: number): Route | null {
   const entry = PAGES.find(([page]) => page === id);
   if (entry === undefined) return null;
   return { page: entry[0], params: new URLSearchParams(mark < 0 ? '' : fragment.slice(mark + 1)), seq };
+}
+
+function browserPageRoute(page: PageId, seq: number): Route {
+  const fragment = parseRoute(window.location.hash, seq);
+  return fragment?.page === page ? fragment : { page, seq, params: new URLSearchParams() };
 }
 
 /** Why the shell has no session. */
@@ -159,10 +167,11 @@ function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle
   const prepared = preparationOf(observation.result);
   return <section class="panel" aria-label="Service lifecycle">
     <p role="status">{original} {service}</p>
-    <details><summary>Original {action.toLowerCase()} response</summary>
-      <Outcome state={{ phase: 'done', operation: 'service.' + observation.action, result: observation.result, at: observation.at }} />
-      {prepared ? <JsonBlock name="airk-original-preparation.json" value={{ input: prepared.body, acknowledgment: prepared.acknowledgment }} /> : null}
-    </details>
+    {ui.TechnicalDetails({
+      filename: 'airk-service-change.json',
+      value: { operation: 'service.' + observation.action, input: prepared?.body,
+        acknowledgment: prepared?.acknowledgment, output: observation.result, observedAt: observation.at },
+    })}
   </section>;
 }
 
@@ -209,13 +218,15 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const content = useRef<HTMLElement>(null);
   const browser = props.browserView !== undefined;
   const [route, setRoute] = useState<Route>(() => {
-    if (props.browserView) return { page: props.browserView, params: new URLSearchParams(), seq: 1 };
+    if (props.browserView) return browserPageRoute(props.browserView, 1);
     const initial = window.location.hash;
     return parseRoute(initial, 1) ?? { page: 'overview', params: new URLSearchParams(), seq: 0 };
   });
   const page = route.page;
+  const guidedTool = route.params.get('tool');
   const pageTitle = page === 'records' || page === 'scoring' ? servicePages[page]
-    : page === 'search' && !browser ? null : PAGES.find(([id]) => id === page)?.[1];
+    : page === 'search' ? (browser ? isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence' : null)
+    : PAGES.find(([id]) => id === page)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
   if (retained.current.generation !== sessionOwner.current.generation) retained.current = { generation: sessionOwner.current.generation, routes: new Map() };
   if (session !== null) retained.current.routes.set(page, route);
@@ -229,13 +240,19 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const destination = (id: PageId, fallback: string): string => browser ? browserPath({ space: 'service', area: 'manage', view: id }) : fallback;
   const setPage = (id: PageId): void => {
     setRoute((current) => ({ page: id, params: new URLSearchParams(), seq: current.seq + 1 }));
-    if (id !== page) window.history.pushState(null, '', destination(id, `#${id}`));
+    const path = destination(id, `#${id}`);
+    if ((browser ? window.location.pathname + window.location.hash : window.location.hash) !== path) {
+      window.history.pushState(null, '', path);
+    }
   };
   const navigateSearch = (tools:boolean,tool?:string):void => {
     const params=new URLSearchParams(tools?{view:'tools',...(isBrowserEvidenceRoute(tool)?{tool}:{})}:{});
     setRoute(current=>({page:'search',params,seq:current.seq+1}));
-    const destination = isBrowserEvidenceRoute(tool) && tools ? `#${tool}` : `#search${params.size ? '?' + params : ''}`;
-    if (window.location.hash !== destination) window.history.pushState(null, '', destination);
+    const fragment = isBrowserEvidenceRoute(tool) && tools ? `#${tool}` : `#search${params.size ? '?' + params : ''}`;
+    const path = browser ? browserPath({ space: 'service', area: 'manage', view: 'search' }) + (tools ? fragment : '') : fragment;
+    if ((browser ? window.location.pathname + window.location.hash : window.location.hash) !== path) {
+      window.history.pushState(null, '', path);
+    }
   };
   const navigateLogs = (target: LogTarget): void => {
     const params = new URLSearchParams();
@@ -262,7 +279,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       if (browser) {
         const parsed = parseBrowserPath(window.location.pathname);
         if (parsed?.space === 'service' && parsed.area === 'manage') {
-          setRoute(current => ({ page: parsed.view, params: new URLSearchParams(), seq: current.seq + 1 }));
+          setRoute(current => browserPageRoute(parsed.view, current.seq + 1));
         }
       } else setRoute(current => parseRoute(window.location.hash, current.seq + 1) ?? current);
     };
@@ -301,39 +318,46 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   }
 
   return (
-    <>{titleBar}<div class="layout admin-console wk-theme">
-      <header>
-        {!browser && <span class="brand wk-brand"><i aria-hidden="true" />{page === 'help' ? 'AIRK Help' : 'AIRK Admin'}</span>}
-        <span class="muted instance">Local service</span>
-        {browser ? <a class="admin-action secondary" href={PICKER}>Project spaces</a> : null}
+    <>{titleBar}<div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
+      <header class={browser ? 'admin-mobile-menu' : undefined}>
+        {!browser && <>
+          <span class="brand wk-brand"><i aria-hidden="true" />{page === 'help' ? 'AIRK Help' : 'AIRK Admin'}</span>
+          <span class="muted instance">Local service</span>
+        </>}
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
         {!browser ? <button type="button" class="small secondary" onClick={() => endWith({ kind: 'logged_out' })}>Close connection</button> : null}
       </header>
       <nav id="console-navigation" class={'wk-navigation' + (menuOpen ? ' menu-open' : '')} aria-label="AIRK main navigation">
         {[
-          { title: 'Manage', destinations: ['overview', 'indexes', 'activity', 'agents', 'service'] },
-          { title: 'Investigate', destinations: ['search', 'code', 'docs', 'evidence', 'review'] },
-          { title: 'Help', destinations: ['help'] },
+          { title: 'Manage', destinations: ['overview', 'indexes', 'activity', 'service', 'agents'] },
+          { title: 'Investigate', destinations: browser ? ['search', 'review'] : ['search', 'code', 'docs', 'evidence', 'review'] },
+          { title: browser ? 'Open' : 'Help', destinations: ['help'] },
         ].map(group => <section class="console-nav-group" key={group.title} aria-label={group.title}>
           <h2>{group.title}</h2>
-          {MAIN_DESTINATIONS.filter(entry => group.destinations.includes(entry.id)).map(({ id, title, browser: target }) => (
+          {group.destinations.flatMap(id => MAIN_DESTINATIONS.filter(entry => entry.id === id)).map(({ id, title, browser: target }) => {
+            const label = id === 'indexes' || id === 'activity' || id === 'service'
+              ? PAGES.find(([key]) => key === target)![1]
+              : browser && id === 'search' ? 'Search and evidence' : title;
+            return (
           <button
             key={id}
             type="button"
-            title={title} aria-label={title}
+            title={label} aria-label={label}
             class={`nav${id === (page === 'search' && route.params.get('tool') ? evidenceDestination(route.params.get('tool')!) : destinationOf(page)) ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
             aria-current={id === (page === 'search' && route.params.get('tool') ? evidenceDestination(route.params.get('tool')!) : destinationOf(page)) ? 'page' : undefined}
             onClick={() => {
               const tool = EVIDENCE_TOOLS.find(group => group.title === title)?.entries[0][0];
-              if (!browser && tool) navigateSearch(true, tool);
+              if (tool) navigateSearch(true, tool);
               else setPage(target);
               setMenuOpen(false);
               content.current?.focus();
             }}
           >
-            <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id]} /></svg><span class="nav-label">{title}</span>
+            <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id]} /></svg><span class="nav-label">{label}</span>
           </button>
-          ))}
+            );
+          })}
+          {browser && group.title === 'Open' && <a href={PICKER}>Project spaces</a>}
           {browser && group.title === 'Manage' && (['records', 'scoring'] as const).map(id => (
             <button key={id} type="button" title={servicePages[id]} aria-label={servicePages[id]}
               class={'nav' + (id === page ? ' current' : '')} aria-current={id === page ? 'page' : undefined}
@@ -346,6 +370,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         </section>)}
       </nav>
       <main ref={content} tabIndex={-1} aria-label="Admin workspace" key={sessionOwner.current.generation}>
+        {pageTitle && page !== 'help' ? <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p> : null}
         {pageTitle ? <h1>{pageTitle}</h1> : null}
         {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
         <PreparedActions />
@@ -355,7 +380,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {destinationOf(page) === 'service' ? <div class="actions" aria-label="Service views">{(['service', 'storage', 'recovery'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
-        {view('overview', <Overview />)}
+        {view('overview', <Overview onIndexes={() => setPage('index-library')} onActivity={() => setPage('activity')}
+          onService={() => setPage('service')} />)}
         {view('index-library', <>
           {browser && page === 'index-library' ? <BrowserProjects /> : null}
           <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
@@ -379,7 +405,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         {view('usage', <Usage />)}
         {browser && page === 'records' && <BrowserProjects purpose="records" />}
         {browser && page === 'scoring' && <><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></>}
-        {view('search', browser ? <p><a href={PICKER}>Choose a project space to search its indexes.</a></p>
+        {view('search', browser ? <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'} />
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
         {view('help', <>{browser && page === 'help' ? <details class="panel" onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
           <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects purpose="feedback" /> : null}</details> : null}

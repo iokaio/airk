@@ -1,116 +1,171 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { JSX } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
-import { IndexSelect, useIndexes } from './activity';
+import { h, type JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { createNameResolver } from '../../ui/src/nameResolver';
+import { presentationComponents } from '../../ui/src/presentation';
+import { presentResult } from '../../ui/src/resultPresenter';
+import { array, fields, string } from '../../ui/src/workbench/search';
+import { observedInstance } from './api';
+import { useIndexes } from './activity';
+import { CatalogObservation, useCatalogCall } from './CatalogObservation';
 import { body, isDigest, MAX_INDEX_LIST_LIMIT, OPS } from './operations';
 import { ProgressPanel } from './progress';
-import { bindingsIn, Field, list, NumberField, Outcome, Panel, resultOf, useCall } from './render';
+import { Panel, resultOf, Text } from './render';
 
-/** U103: live progress of one registered index, chosen from the catalog names. */
-function OverviewProgress(): JSX.Element {
-  const names = useIndexes();
-  const usable = names.indexes.filter((index) => index.registered && !index.retired);
-  const [binding, setBinding] = useState('');
+const ui = presentationComponents<JSX.Element>(h);
+
+function ServiceStatus(props: { onService?: () => void }): JSX.Element {
+  const [state, run, input] = useCatalogCall();
+  const [lastObserved, setLastObserved] = useState<number>();
+  const check = () => void run(OPS.health, body.health());
+  const running = state.phase === 'done' && observedInstance(state.result) !== null;
+  const busy = state.phase === 'pending';
+  useEffect(check, []);
   useEffect(() => {
-    void names.reload();
-  }, []);
-  const chosen = usable.some((index) => index.binding === binding) ? binding : (usable[0]?.binding ?? '');
-  const loading = names.catalog.phase === 'pending' || names.projects.phase === 'pending';
-  return (
-    <Panel title="Indexing progress">
-      <div class="row">
-        <IndexSelect label="Index" indexes={usable} value={chosen} onChange={setBinding} />
-        <button type="button" class="secondary" disabled={loading} onClick={() => void names.reload()}>
-          Reload index list
-        </button>
-      </div>
-      {names.partial ? (
-        <p class="muted">Not every index could be listed; the list may be incomplete.</p>
-      ) : null}
-      {chosen === '' ? (
-        <p class="muted">{loading ? 'Loading indexes…' : 'No registered index to show.'}</p>
-      ) : (
-        <ProgressPanel binding={chosen} />
-      )}
-    </Panel>
-  );
+    if (running && state.phase === 'done') setLastObserved(state.at);
+  }, [state, running]);
+
+  const error = state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error : undefined;
+  const presentation = presentResult(state.phase === 'idle' ? { phase: 'empty' }
+    : busy ? { phase: 'loading' }
+    : running ? { phase: 'success', value: state.at }
+    : { phase: 'error', diagnostic: { ...error, retry_after_ms: error?.retry_after_ms ?? undefined },
+        context: { action: 'the service check', dispatch: 'read' } }, {
+    title: 'The service hasn’t been checked',
+    pending: 'Checking the service…',
+    success: at => ({ title: 'The service is running', status: `Checked ${new Date(at).toLocaleString()}.` }),
+  });
+
+  return <Panel title="Local service">
+    {ui.Outcome(presentation)}
+    {!running && lastObserved !== undefined && <p class="muted">Last seen running {new Date(lastObserved).toLocaleString()}.</p>}
+    {ui.Toolbar({ label: 'Service actions', items: [
+      <button type="button" disabled={busy} onClick={check}>Check again</button>,
+      ...(props.onService ? [<button type="button" class="link" onClick={props.onService}>Service and recovery</button>] : []),
+    ] })}
+    <CatalogObservation state={state} input={input} label="Service check" />
+  </Panel>;
 }
 
-export function Overview(): JSX.Element {
-  const [health, runHealth] = useCall();
-  const [indexes, runIndexes] = useCall();
-  const [workers, runWorkers] = useCall();
-  const [after, setAfter] = useState('');
-  const [limit, setLimit] = useState(MAX_INDEX_LIST_LIMIT);
-  const [projects, setProjects] = useState('');
-  useEffect(() => {
-    void runHealth(OPS.health, body.health());
-    void runIndexes(OPS.indexesList, body.indexesList(null, MAX_INDEX_LIST_LIMIT));
-  }, []);
-  const projectList = list(projects);
-  const projectsValid = projectList.every(isDigest);
-  return (
-    <>
-      <Panel title="Service health">
-        <button type="button" onClick={() => void runHealth(OPS.health, body.health())}>
-          Refresh
-        </button>
-        <Outcome state={health} />
-      </Panel>
-      <OverviewProgress />
-      <Panel title="Indexes">
-        <div class="row">
-          <Field
-            label="After binding (optional)"
-            value={after}
-            invalid={after !== '' && !isDigest(after)}
-            onInput={setAfter}
-          />
-          <NumberField label="Limit" value={limit} min={1} max={MAX_INDEX_LIST_LIMIT} onInput={setLimit} />
-          <button
-            type="button"
-            disabled={after !== '' && !isDigest(after)}
-            onClick={() => {
-              // A continuation must name the revision of the page it continues.
-              const page = (resultOf(indexes) as { page?: { revision?: number } } | undefined)?.page;
-              void runIndexes(
-                OPS.indexesList,
-                body.indexesList(after === '' ? null : after, limit, after === '' ? null : page?.revision ?? null),
-              );
-            }}
-          >
-            Load
-          </button>
+function workerState(value: unknown): string {
+  const worker = fields(value);
+  if (worker.restarting === true) return 'Restarting';
+  if (worker.automatic_start_blocked === true) return 'Starting is blocked';
+  if (worker.waiting != null) return 'Waiting for resources';
+  if (worker.identity === null) return 'No worker observed';
+  return worker.identity ? 'Running' : 'Status unavailable';
+}
+
+export function Overview(props: {
+  onIndexes?: () => void;
+  onActivity?: () => void;
+  onService?: () => void;
+}): JSX.Element {
+  const names = useIndexes();
+  const [indexes, runIndexes, indexesInput] = useCatalogCall();
+  const [workers, runWorkers, workersInput] = useCatalogCall();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [progress, setProgress] = useState('');
+  const lastPage = useRef<ReturnType<typeof fields>>();
+  const workerNames = useRef(createNameResolver([]));
+  const indexResult = fields(resultOf(indexes));
+  const page = fields(indexResult.page);
+  const indexObserved = indexResult.status === 'projects' && Array.isArray(page.projects);
+  if (indexObserved) lastPage.current = page;
+  const rows = array(lastPage.current?.projects).flatMap(value => {
+    const registered = fields(value);
+    const registration = fields(registered.registration);
+    const binding = string(registration.binding);
+    return isDigest(binding) ? [{ binding, folder: string(registration.root), collection: string(registration.collection), paused: registered.paused }] : [];
+  });
+  const namesForPage = createNameResolver(rows.map(row => ({
+    kind: 'index', id: row.binding, folder: row.folder,
+    name: names.indexes.find(index => index.binding === row.binding)?.name ?? row.collection,
+  })));
+  const indexLabel = (binding: string) => namesForPage.resolve('index', binding).label;
+  const selectFromPage = selected.filter(binding => rows.some(row => row.binding === binding));
+  const currentProgress = rows.some(row => row.binding === progress) ? progress : (rows[0]?.binding ?? '');
+  const cursor = string(lastPage.current?.after);
+  const revision = lastPage.current?.revision;
+  const indexesBusy = indexes.phase === 'pending';
+  const indexFailed = indexes.phase === 'done' && !indexObserved;
+  const load = (after: string | null = null) => {
+    if (after !== null && (typeof revision !== 'number' || !Number.isSafeInteger(revision))) return;
+    void runIndexes(OPS.indexesList, body.indexesList(after, MAX_INDEX_LIST_LIMIT, after !== null && typeof revision === 'number' ? revision : null));
+  };
+  const refresh = () => {
+    load();
+    void names.reload();
+  };
+  useEffect(refresh, []);
+  const checkWorkers = () => {
+    workerNames.current = namesForPage;
+    void runWorkers(OPS.workers, body.workers(selectFromPage));
+  };
+  const workerResult = fields(resultOf(workers));
+  return <div class="admin-overview">
+    <ServiceStatus onService={props.onService} />
+    <Panel title="Indexes">
+      {ui.Toolbar({ label: 'Index list actions', items: [
+        <button type="button" class="secondary" disabled={indexesBusy} onClick={refresh}>Check indexes again</button>,
+        ...(props.onIndexes ? [<button type="button" class="link" onClick={props.onIndexes}>Indexes and sources</button>] : []),
+      ] })}
+      {indexesBusy && ui.LoadingState({ message: rows.length ? 'Checking indexes… Showing the last page read.' : 'Checking indexes…' })}
+      {indexFailed && <p role="alert">AIRK couldn’t read the index list.{rows.length ? ' Showing the last page read.' : ''}</p>}
+      {rows.length > 0 && ui.CompactTable({ label: 'Registered indexes', rows, key: row => row.binding, columns: [
+        { label: 'Index', cell: row => <Text value={indexLabel(row.binding)} /> },
+        { label: 'Source folder', cell: row => <Text value={row.folder || 'Folder unavailable'} /> },
+        { label: 'Indexing', cell: row => row.paused === true ? 'Paused' : row.paused === false ? 'Enabled' : 'Status unavailable' },
+      ] })}
+      {indexes.phase === 'done' && !indexFailed && !rows.length && ui.EmptyState({
+        title: 'No registered indexes',
+        action: props.onIndexes ? { label: 'Open Indexes and sources', run: props.onIndexes } : undefined,
+      })}
+      {isDigest(cursor) && <button type="button" class="secondary" disabled={indexesBusy} onClick={() => load(cursor)}>Load more indexes</button>}
+      <CatalogObservation state={indexes} input={indexesInput} label="Index list" />
+    </Panel>
+    <Panel title="Indexing activity">
+      {props.onActivity && <button type="button" class="link" onClick={props.onActivity}>Jobs and logs</button>}
+      {currentProgress ? <>
+        <label class="field">Index
+          <select value={currentProgress} onChange={event => setProgress(event.currentTarget.value)}>
+            {rows.map(row => <option key={row.binding} value={row.binding}>{indexLabel(row.binding)}</option>)}
+          </select>
+        </label>
+        <ProgressPanel binding={currentProgress} />
+      </> : <p>{indexesBusy ? 'Checking for indexes to follow…' : indexFailed ? 'Indexing activity is unavailable.' : 'Add an index to follow its activity.'}</p>}
+    </Panel>
+    {(rows.length > 0 || workers.phase !== 'idle') && <details class="panel">
+      <summary>Check index workers</summary>
+      {rows.length > 0 && <>
+        <fieldset>
+          <legend>Folders to check</legend>
+          {ui.CompactList({ label: 'Folders', items: rows.map(row => ({
+            key: row.binding,
+            content: <label>
+              <input type="checkbox" checked={selectFromPage.includes(row.binding)} onChange={event => {
+                const checked = event.currentTarget.checked;
+                setSelected(current => checked ? [...current, row.binding] : current.filter(value => value !== row.binding));
+              }} />
+              <Text value={indexLabel(row.binding)} />{row.folder && <span class="muted"> · <Text value={row.folder} /></span>}
+            </label>,
+          })) })}
+        </fieldset>
+        <div class="actions">
+          <button type="button" class="secondary" onClick={() => setSelected(rows.map(row => row.binding))}>Select all shown</button>
+          <button type="button" disabled={!selectFromPage.length || workers.phase === 'pending'} onClick={checkWorkers}>Check workers</button>
         </div>
-        <Outcome state={indexes} />
-      </Panel>
-      <Panel title="Workers">
-        <div class="row">
-          <Field
-            label="Project bindings"
-            wide
-            value={projects}
-            invalid={!projectsValid}
-            onInput={setProjects}
-          />
-          <button
-            type="button"
-            class="secondary"
-            disabled={resultOf(indexes) === undefined}
-            onClick={() => setProjects(bindingsIn(resultOf(indexes)).join(' '))}
-          >
-            Use listed indexes
-          </button>
-          <button
-            type="button"
-            disabled={!projectsValid}
-            onClick={() => void runWorkers(OPS.workers, body.workers(projectList))}
-          >
-            Load
-          </button>
-        </div>
-        <Outcome state={workers} />
-      </Panel>
-    </>
-  );
+      </>}
+      {workers.phase === 'pending' && ui.LoadingState({ message: 'Checking index workers…' })}
+      {workers.phase === 'done' && !Array.isArray(workerResult.observations) && <p role="alert">AIRK couldn’t check the selected workers.</p>}
+      {Array.isArray(workerResult.observations) && ui.CompactTable({
+        label: 'Observed workers', rows: workerResult.observations, key: row => string(fields(row).project),
+        columns: [
+          { label: 'Index', cell: row => <Text value={workerNames.current.resolve('index', string(fields(row).project)).label} /> },
+          { label: 'Status', cell: workerState },
+        ],
+      })}
+      <CatalogObservation state={workers} input={workersInput} label="Worker check" />
+    </details>}
+  </div>;
 }

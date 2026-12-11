@@ -443,13 +443,14 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await click('Evidence');
   await click('Impact and agent facts');
   const impact = 'document.querySelector(\x27[aria-label="Workbench impact and agent facts"]\x27)';
-  await browser.observed(impact + '?.textContent.includes("Browser Admin cannot observe Git staging")');
+  await browser.observed(impact + '?.innerText.includes("Supply changed paths or a Git unified diff")');
   await browser.evaluate('{const select=' + impact + '.querySelectorAll("select")[1];select.value='
     + JSON.stringify(indexes[0].id) + ';select.dispatchEvent(new Event("change",{bubbles:true}));}');
   await browser.evaluate('{const input=' + impact + '.querySelector("textarea");input.value="src/probe.rs";input.dispatchEvent(new Event("input",{bubbles:true}));}');
   await browser.observed('!' + impact + '.querySelector("button").disabled');
   await browser.evaluate(impact + '.querySelector("button").click()');
-  await browser.observed(impact + '?.textContent.includes("Original requests and complete native results")');
+  await browser.observed(impact + '?.querySelector(".airk-technical-details")');
+  assert.equal(await browser.evaluate(impact + '.querySelector(".airk-technical-details").open'), false);
   const review = calls.at(-1);
   assert.equal(review.operation, 'search.call');
   assert.deepEqual(review.request.method.tools_call, {

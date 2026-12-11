@@ -2,6 +2,7 @@
 import { h, render, type ComponentChildren } from 'preact';
 import { appearanceTitleBar, bindAppearanceControl, browserAppearancePreference } from '../../ui/src/appearance';
 import { App } from './app';
+import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER } from './browserRoutes';
 import { observeBrowserHealth, observedInstance } from './api';
@@ -26,7 +27,10 @@ async function start(): Promise<void> {
     render(<>{managementTitle()}<div class="gate"><h1>Choose a project space</h1><a href={PICKER}>Open project picker</a></div></>, root);
     return;
   }
-  const anchor = route.area === 'workbench' && route.view === 'search' && hash === LOCAL_SCORING_ANCHOR ? hash : '';
+  const searchAnchor = route.area === 'workbench' && route.view === 'search' && hash === LOCAL_SCORING_ANCHOR;
+  const evidenceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'search'
+    && isBrowserEvidenceRoute(hash.slice(1));
+  const anchor = searchAnchor || evidenceAnchor ? hash : '';
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();

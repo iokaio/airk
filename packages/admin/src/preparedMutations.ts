@@ -19,10 +19,10 @@ const PREPARED_OPERATIONS = new Set<Operation>([
 export const preparesMutation = (operation: Operation): boolean => PREPARED_OPERATIONS.has(operation);
 export type PreparationState = 'ready' | 'unknown' | 'known';
 type Entry = { operation: Operation; body: unknown; acknowledgment: ApiResult; preparation: MutationPreparation;
-  state: PreparationState; result: ApiResult; pending: boolean; restored: boolean; scope?: object };
+  state: PreparationState; result: ApiResult; pending: boolean; restored: boolean; preparedAt?: number; scope?: object };
 type JournalEntry = Pick<Entry, 'operation' | 'body' | 'acknowledgment' | 'preparation'>;
 export type PreparationView = Readonly<{ operation: Operation; body: unknown; acknowledgment: ApiResult; preparation: MutationPreparation;
-  state: PreparationState; result: ApiResult; pending: boolean; restored: boolean }>;
+  state: PreparationState; result: ApiResult; pending: boolean; restored: boolean; preparedAt?: number }>;
 const metadata = new WeakMap<object, { owner: ReturnType<typeof createPreparedMutations>; entry: Entry }>();
 // Local concurrency identity only. It carries no native authority/key and is
 // deliberately absent from persisted records, results and transport bodies.
@@ -30,7 +30,7 @@ const scopes = new WeakMap<object, object>();
 export function bindPreparationScope(body: unknown, scope: object): void { if (body && typeof body === 'object') scopes.set(body, scope); }
 export function preparationScope(body: unknown): object | undefined { return body && typeof body === 'object' ? scopes.get(body) : undefined; }
 const view = (entry: Entry): PreparationView => ({ operation: entry.operation, body: entry.body, acknowledgment: entry.acknowledgment,
-  preparation: entry.preparation, state: entry.state, result: entry.result, pending: entry.pending, restored: entry.restored });
+  preparation: entry.preparation, state: entry.state, result: entry.result, pending: entry.pending, restored: entry.restored, preparedAt: entry.preparedAt });
 const admissionRefusals = new WeakSet<object>();
 const failure = (message: string): ApiResult => {
   const result: ApiResult = { kind: 'transport', status: null, message };
@@ -153,7 +153,7 @@ export function createPreparedMutations(options: {
         if (!observedPreparation || acknowledgment.kind !== 'ok' || acknowledgment.envelope.operation !== operation) return acknowledgment;
         const preparation = Object.freeze({ ...observedPreparation });
         const entry: Entry = { operation, body: immutableBody, acknowledgment, preparation, state: 'ready',
-          result: acknowledgment, pending: false, restored: false, scope };
+          result: acknowledgment, pending: false, restored: false, preparedAt: Date.now(), scope };
         entries.set(preparation.preparation, entry);
         preparing.delete(admission);
         remember(entry, acknowledgment);

@@ -1,32 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { JSX } from 'preact';
+import { h, type JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { acknowledgePreparation, onPreparationChange, pendingPreparations, recoverPreparation, type CallResult } from './api';
+import { presentError } from '../../ui/src/errorCatalog';
+import { presentationComponents } from '../../ui/src/presentation';
+import {
+  acknowledgePreparation, isUnknownOutcome, onPreparationChange, pendingPreparations,
+  recoverPreparation, type CallResult,
+} from './api';
+import type { Operation } from './operations';
+import type { PreparationView } from './preparedMutations';
 import { currentSession } from './session';
-import { JsonBlock, Text } from './render';
 
-/** Restored actions expose recovery only. Opening this panel does not read a
- * receipt, submit an action, acknowledge a result, or generate a native key. */
+const ui = presentationComponents<JSX.Element>(h);
+const labels: Partial<Record<Operation, string>> = {
+  'jobs.retry': 'Retry indexing job',
+  'catalog.policy_resume': 'Resume a source change',
+  'recovery.plan_create': 'Prepare an index verification',
+  'service.stop': 'Stop the local service',
+  'service.restart': 'Stop the local service for restart',
+};
+
+const titleOf = (entry: PreparationView) => labels[entry.operation] ?? 'Previous change';
+const states = {
+  ready: 'Prepared. Waiting to be sent.',
+  known: 'The original result is available. Confirm that you received it.',
+  unknown: 'AIRK couldn’t confirm the original outcome.',
+} as const;
+
+/** Opening previous changes only displays observations already retained for this session. */
 export function PreparedActions(): JSX.Element | null {
   const session = currentSession();
   const [, changed] = useState(0);
-  const [observed, setObserved] = useState<{ handle: string; result: CallResult } | null>(null);
+  const [observed, setObserved] = useState<{ entry: PreparationView; result: CallResult; at: number } | null>(null);
   useEffect(() => onPreparationChange(() => changed(value => value + 1)), [session]);
   const entries = pendingPreparations();
   if (!entries.length && !observed) return null;
-  return <section class="panel" aria-label="Prepared action recovery">
-    <h2>Original prepared actions</h2>
-    <p>Read the original outcome before starting another action. Recovery never resubmits it. A preparation that is still ready has not been submitted; a fresh session is needed to abandon it.</p>
+  const recover = async (entry: PreparationView) => {
+    const handle = entry.preparation.preparation;
+    const result = entry.state === 'known' ? await acknowledgePreparation(handle) : await recoverPreparation(handle);
+    if (currentSession() === session) setObserved({ entry, result, at: Date.now() });
+  };
+  const outcome = observed?.result;
+  const diagnostic = outcome?.kind === 'failed' ? outcome.envelope.error : undefined;
+  const problem = observed && outcome && (outcome.kind !== 'ok' || isUnknownOutcome(outcome))
+    ? presentError({ ...diagnostic, retry_after_ms: diagnostic?.retry_after_ms ?? undefined },
+      { action: titleOf(observed.entry).toLowerCase(), dispatch: isUnknownOutcome(outcome) ? 'unknown' : 'read' })
+    : undefined;
+  return <section class="panel" aria-label="Previous changes">
+    <h2>Previous changes</h2>
     {entries.map(entry => <article key={entry.preparation.preparation}>
-      <h3><Text value={entry.operation} /></h3>
-      <p>{entry.pending ? 'Reading or submitting the original action…' : entry.state === 'known' ? 'Complete result retained; native acknowledgment was not confirmed.'
-        : entry.state === 'ready' ? 'Prepared only; no mutation submitted.' : 'Original outcome unresolved.'}</p>
-      <button type="button" disabled={entry.pending} onClick={() => void (entry.state === 'known'
-        ? acknowledgePreparation(entry.preparation.preparation) : recoverPreparation(entry.preparation.preparation)).then(result => {
-        if (currentSession() === session) setObserved({ handle: entry.preparation.preparation, result });
-      })}>{entry.state === 'known' ? 'Retry outcome acknowledgment' : 'Read original outcome'}</button>
-      <details><summary>Original public input and acknowledgment</summary><JsonBlock name="prepared-action.json" value={{ operation: entry.operation, body: entry.body, acknowledgment: entry.acknowledgment }} /></details>
+      <h3>{titleOf(entry)}</h3>
+      {entry.preparedAt !== undefined && <p>Prepared {new Date(entry.preparedAt).toLocaleString()}.</p>}
+      <p role="status">{entry.pending ? 'Waiting for the service…' : states[entry.state]}</p>
+      {entry.state === 'ready' && <p>Open a fresh connection to discard this preparation.</p>}
+      <button type="button" disabled={entry.pending} onClick={() => void recover(entry)}>
+        {entry.state === 'known' ? 'Retry receipt confirmation' : 'Check original request'}
+      </button>
+      {ui.TechnicalDetails({
+        filename: 'prepared-action.json',
+        value: { operation: entry.operation, input: entry.body, acknowledgment: entry.acknowledgment, preparedAt: entry.preparedAt },
+      })}
     </article>)}
-    {observed ? <JsonBlock name="prepared-action-outcome.json" value={observed.result} /> : null}
+    {observed && <article>
+      <h3>{titleOf(observed.entry)}</h3>
+      {problem ? <p role="alert">{problem.message} {problem.nextStep}</p>
+        : <p role="status">Original result read {new Date(observed.at).toLocaleString()}.</p>}
+      {ui.TechnicalDetails({
+        filename: 'prepared-action-outcome.json',
+        value: { operation: observed.entry.operation, input: observed.entry.body, acknowledgment: observed.entry.acknowledgment,
+          output: observed.result, observedAt: observed.at },
+      })}
+    </article>}
   </section>;
 }

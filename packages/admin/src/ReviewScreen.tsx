@@ -1,54 +1,245 @@
 // SPDX-License-Identifier: Apache-2.0
-// Explicit browser change inputs over the same bounded Review algorithm as the editor.
+// Explicit browser change inputs over the same bounded Review owner as the editor.
+import { h, type JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { READ_TRANSPORT_DEADLINE_MS } from '../../vscode/src/generated/readBudget';
-import {useEffect,useRef,useState} from 'preact/hooks';
-import {createReviewOperations,DEFAULT_TEST_PATTERN,type ReviewPage,type ChangeKind} from '../../ui/src/review';
-import {FactHandles} from '../../vscode/src/explorerFacts';
-import {RefRegistry} from '../../vscode/src/explorerSearch';
-import {EvidenceFailure,type EvidenceReadPort} from '../../ui/src/evidenceCore';
-import {browserSha256,capturedSingleIndexResult,boundedWorkflowRead} from './reviewRead';
-import type {ScopedReadCapture,ScopedReadObservation} from './SearchScreen';
-import {manualReviewChanges} from './browserReview';
-import {completeEvidenceMarkdown} from './evidenceExports';
-import {Text} from './render';
-export const BROWSER_REVIEW_ROUTES=['review/changes','review/impact','review/tests'] as const;
-export type BrowserReviewRoute=typeof BROWSER_REVIEW_ROUTES[number];
-export const isBrowserReviewRoute=(v:unknown):v is BrowserReviewRoute=>typeof v==='string'&&(BROWSER_REVIEW_ROUTES as readonly string[]).includes(v);
-type Rec=Record<string,unknown>;
-type Report={scope:string;input:string;format:'paths'|'patch';kind:ChangeKind;result:unknown;reads:ScopedReadObservation[];pendingReads:number;historical?:boolean};
-const names:Record<BrowserReviewRoute,string>={'review/changes':'Supplied changes','review/impact':'Impact candidates','review/tests':'Test candidates'};
-const object=(v:unknown):Rec=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Rec:{};
-export function BrowserReviewScreen(props:{route:BrowserReviewRoute;scopeIdentity?:string;disabled:boolean;capture():ScopedReadCapture;active?:boolean}){
- const [text,setText]=useState(''),[format,setFormat]=useState<'paths'|'patch'>('paths'),[kind,setKind]=useState<ChangeKind>('modified'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[reports,setReports]=useState<Partial<Record<BrowserReviewRoute,Report>>>({});
- const generation=useRef(0),active=useRef(props.active!==false),presentation=useRef({route:props.route,active:props.active!==false,epoch:0});active.current=props.active!==false;if(presentation.current.route!==props.route||presentation.current.active!==active.current)presentation.current={route:props.route,active:active.current,epoch:presentation.current.epoch+1};
- useEffect(()=>{if(props.active===false)generation.current++;},[props.active]);useEffect(()=>()=>{generation.current++;},[]);
- const report=reports[props.route],historical=!!report&&(report.scope!==props.scopeIdentity||report.input!==text||report.format!==format||report.kind!==kind||report.historical===true);
- const run=async(page?:ReviewPage)=>{if(busy||props.disabled)return;setBusy(true);setError('');const owner=++generation.current,viewEpoch=presentation.current.epoch,route=props.route,input=text,sourceFormat=format,sourceKind=kind,reads=page&&report?[...report.reads]:[];let pendingReads=0;
-  try{
-   const changes=manualReviewChanges(input,sourceFormat,sourceKind),capture=props.capture();
-   if(capture.indexIds.length!==1||!capture.backingBinding)throw Error('Review needs one explicit originating index with native backing metadata. Narrow the named scope above and apply it.');
-   const current=()=>{try{capture.checkCurrent();if(!active.current||generation.current!==owner||presentation.current.epoch!==viewEpoch||presentation.current.route!==route)throw Error('The Review view changed.');}catch{throw new EvidenceFailure({code:'STALE_BINDING',message:'The captured Review scope or input was replaced; no further reads were sent.'});}};
-   const port:EvidenceReadPort={call:async(tool,args,options)=>{current();pendingReads++;const original=capture.read(tool.replace(/^airk_/,''),args);original.then(()=>{pendingReads--;},()=>{pendingReads--;});const reply=await boundedWorkflowRead(original,options?.timeout??READ_TRANSPORT_DEADLINE_MS).catch(failure=>{current();throw failure;});current();reads.push(reply);return capturedSingleIndexResult(capture,reply);}};
-   const operations=createReviewOperations({sourceKind:'manual',changedPaths:async()=>({git:'unavailable',changes}),dirty:()=>false,testPattern:()=>new RegExp(DEFAULT_TEST_PATTERN),sha256:browserSha256});
-   const context={session:port,handles:new FactHandles(new RefRegistry()),project:capture.backingBinding,root:'explicit-browser-input'};
-   const result=route==='review/changes'?await operations.reviewChanges(context,page):route==='review/impact'?await operations.reviewImpact(context):await operations.reviewTests(context);
-   current();setReports(prior=>({...prior,[route]:{scope:props.scopeIdentity!,input,format:sourceFormat,kind:sourceKind,result,reads,pendingReads}}));
-  }catch(failure){const stillCurrent=active.current&&generation.current===owner&&presentation.current.epoch===viewEpoch&&presentation.current.route===route;if(stillCurrent)setError(failure instanceof Error?failure.message:String(failure));if(reads.length||pendingReads)setReports(prior=>({...prior,[route]:{scope:props.scopeIdentity??'',input,format:sourceFormat,kind:sourceKind,result:{analysis:'unavailable',error:failure instanceof Error?failure.message:String(failure)},reads,pendingReads,...(!stillCurrent?{historical:true}:{})}}));}
-  finally{setBusy(false);}
- };
- const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);}catch(failure){setError(`Clipboard failed; select or export the complete retained result. ${String(failure)}`);}};
- const save=(markdown=false)=>{if(!report)return;try{const value=markdown?completeEvidenceMarkdown(report,{input:report.input,format:report.format,kind:report.kind}):JSON.stringify(report,null,2),url=URL.createObjectURL(new Blob([value],{type:markdown?'text/markdown':'application/json'})),a=document.createElement('a');a.href=url;a.download=markdown?'airk-review.md':'airk-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),0);}catch(failure){setError(`Export failed; the complete result remains below. ${String(failure)}`);}};
- const body=object(report?.result),rows=Array.isArray(body.files)?body.files:Array.isArray(body.items)?body.items:Array.isArray(body.candidates)?body.candidates:[];
- return <section aria-label="Browser Review"><h2>{names[props.route]}</h2><p>The browser cannot inspect your Git repository, staged/worktree state or unsaved editor buffers. Supply exact relative changed paths or a diff. Native reads inspect only the currently selected published index. Impact and test rows are bounded textual candidates, never executed tests or complete semantic impact.</p>
-  <form onSubmit={event=>{event.preventDefault();void run();}}><label>Input format<select disabled={busy} value={format} onChange={e=>setFormat(e.currentTarget.value as 'paths'|'patch')}><option value="paths">One exact relative indexed path per line</option><option value="patch">Git unified diff sections (binary, standalone and quoted paths require Paths mode)</option></select></label>
-   {format==='paths'&&<label>Supplied change kind<select disabled={busy} value={kind} onChange={e=>setKind(e.currentTarget.value as ChangeKind)}>{['added','modified','deleted','renamed','untracked','conflicted'].map(value=><option value={value}>{value}</option>)}</select></label>}
-   <label>Changed paths or patch<textarea disabled={busy} value={text} maxLength={65536} rows={8} onInput={e=>setText(e.currentTarget.value)}/></label><button disabled={busy||props.disabled||!text.trim()}>{busy?'Reading…':`Review ${names[props.route]}`}</button></form>
-  {error&&<p role="alert"><Text value={error}/></p>}
-  {report&&<section>{report.pendingReads>0&&<p role="alert">A native read may still be running after the original wait ended. No reply, completed work or replay is inferred.</p>}<p>Input source: explicitly supplied by the user. Git and unsaved-buffer observation: unavailable.</p>{historical&&<p role="alert">Historical scope or input. Run the current review before continuing this report.</p>}
-   {body.analysis!==undefined&&<p>Candidate analysis: <Text value={String(body.analysis)}/></p>}{typeof body.analysisError==='string'&&<p role="alert"><Text value={body.analysisError}/></p>}{Number.isSafeInteger(body.total)&&<p>{rows.length} supplied paths shown of {String(body.total)} · offset {String(body.offset??0)}</p>}{Array.isArray(body.notes)&&body.notes.map(note=><p><Text value={String(note)}/></p>)}{body.truncated===true&&<p role="alert">This review is bounded or partial. Omitted candidates are not evidence of no impact or no tests.</p>}
-   {rows.map(row=>{const value=object(row);return <article><h3><Text value={String(value.path??value.name??'Candidate')}/></h3><pre><Text value={JSON.stringify(value,null,2)}/></pre><button onClick={()=>void copy(JSON.stringify(value,null,2))}>Copy complete candidate</button></article>;})}
-   {props.route==='review/changes'&&Number.isSafeInteger(body.offset)&&Number.isSafeInteger(body.limit)&&<div><button disabled={busy||props.disabled||historical||Number(body.offset)===0} onClick={()=>void run({offset:Math.max(0,Number(body.offset)-Number(body.limit)),snapshot:String(body.snapshot),publication:typeof body.publication==='string'?body.publication:undefined})}>Previous supplied paths</button><button disabled={busy||props.disabled||historical||body.truncated!==true} onClick={()=>void run({offset:Number(body.offset)+Number(body.limit),snapshot:String(body.snapshot),publication:typeof body.publication==='string'?body.publication:undefined})}>Next supplied paths</button></div>}
-   <button onClick={()=>void copy(JSON.stringify(report,null,2))}>Copy complete Review JSON</button><button onClick={()=>void copy(completeEvidenceMarkdown(report,{input:report.input,format:report.format}))}>Copy complete Review Markdown</button><button onClick={()=>save(false)}>Export complete Review JSON</button><button onClick={()=>save(true)}>Export complete Review Markdown</button><details><summary>Complete Review result, original inputs and all native read receipts</summary><pre><Text value={JSON.stringify(report,null,2)}/></pre></details>
-  </section>}
- </section>;
+import { FactHandles } from '../../vscode/src/explorerFacts';
+import { RefRegistry } from '../../vscode/src/explorerSearch';
+import { EvidenceFailure, type EvidenceReadPort } from '../../ui/src/evidenceCore';
+import { presentationComponents } from '../../ui/src/presentation';
+import {
+  createReviewOperations, DEFAULT_TEST_PATTERN, type ChangeKind, type ChangesReview,
+  type ImpactReview, type ReviewPage, type TestsReview,
+} from '../../ui/src/review';
+import { browserSha256, capturedSingleIndexResult, boundedWorkflowRead } from './reviewRead';
+import { manualReviewChanges } from './browserReview';
+import { completeEvidenceMarkdown } from './evidenceExports';
+import type { ScopedReadCapture, ScopedReadObservation } from './SearchScreen';
+import { Text } from './render';
+
+export const BROWSER_REVIEW_ROUTES = ['review/changes', 'review/impact', 'review/tests'] as const;
+export type BrowserReviewRoute = typeof BROWSER_REVIEW_ROUTES[number];
+export const isBrowserReviewRoute = (value: unknown): value is BrowserReviewRoute =>
+  typeof value === 'string' && (BROWSER_REVIEW_ROUTES as readonly string[]).includes(value);
+
+type Report = {
+  scope: string;
+  input: string;
+  format: 'paths' | 'patch';
+  kind: ChangeKind;
+  result: ChangesReview | ImpactReview | TestsReview | { analysis: 'unavailable'; error: string };
+  reads: ScopedReadObservation[];
+  pendingReads: number;
+  historical?: boolean;
+};
+const names: Record<BrowserReviewRoute, string> = {
+  'review/changes': 'Supplied changes',
+  'review/impact': 'Impact candidates',
+  'review/tests': 'Test candidates',
+};
+const changes: Record<ChangeKind, string> = {
+  added: 'Added',
+  modified: 'Modified',
+  deleted: 'Deleted',
+  renamed: 'Renamed',
+  untracked: 'Untracked',
+  conflicted: 'Conflict',
+};
+const ui = presentationComponents<JSX.Element>(h);
+
+type ReviewRow = { path: string; status: string; reason: string; detail: string; original: unknown };
+
+function rowsOf(result: Report['result']): ReviewRow[] {
+  if ('snapshot' in result) return result.files.map(file => ({
+    path: file.path,
+    status: changes[file.change],
+    reason: file.indexed ? 'Found in the indexed version' : 'File unavailable in the indexed version',
+    detail: file.originalPath ? 'Previous path: ' + file.originalPath
+      : file.live === 'changed_since_index' ? 'Saved file changed since indexing'
+      : file.live === 'matches_index' ? 'Saved file matches the indexed version' : 'Saved file comparison unavailable',
+    original: file,
+  }));
+  if ('items' in result) return result.items.map(item => ({
+    path: item.path,
+    status: 'Candidate',
+    reason: `${item.references} text references · ${item.testReferences} in test files`,
+    detail: [item.name, item.line && `line ${item.line}`, ...item.referenceFiles].filter(Boolean).join(' · '),
+    original: item,
+  }));
+  if ('candidates' in result) return result.candidates.map(item => ({
+    path: item.path,
+    status: 'Not run',
+    reason: item.reason === 'changed_test_file' ? 'Supplied change is a test file'
+      : item.mentions ? `Refers to ${item.mentions}` : 'Suggested by the indexed changes',
+    detail: [item.line && `Line ${item.line}`, item.text].filter(Boolean).join(' · '),
+    original: item,
+  }));
+  return [];
+}
+
+export function BrowserReviewScreen(props: {
+  route: BrowserReviewRoute;
+  scopeIdentity?: string;
+  disabled: boolean;
+  capture(): ScopedReadCapture;
+  active?: boolean;
+}) {
+  const [text, setText] = useState('');
+  const [format, setFormat] = useState<'paths' | 'patch'>('paths');
+  const [kind, setKind] = useState<ChangeKind>('modified');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [selected, setSelected] = useState(0);
+  const [reports, setReports] = useState<Partial<Record<BrowserReviewRoute, Report>>>({});
+  const generation = useRef(0);
+  const view = useRef({ route: props.route, active: props.active !== false, epoch: 0 });
+  const active = props.active !== false;
+  if (view.current.active !== active || view.current.route !== props.route) {
+    view.current = { route: props.route, active, epoch: view.current.epoch + 1 };
+  }
+  useEffect(() => () => { generation.current++; }, []);
+  const report = reports[props.route];
+  const historical = !!report && (report.scope !== props.scopeIdentity || report.input !== text ||
+    report.format !== format || report.kind !== kind || report.historical === true);
+
+  const run = async (page?: ReviewPage) => {
+    if (busy || props.disabled || !view.current.active) return;
+    const request = { scope: props.scopeIdentity ?? '', input: text, format, kind };
+    let changedPaths;
+    try {
+      changedPaths = manualReviewChanges(text, format, kind);
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : 'Check the supplied relative paths.');
+      return;
+    }
+    setBusy(true);
+    setProblem('');
+    const owner = ++generation.current;
+    const opened = view.current;
+    const route = opened.route;
+    const reads = page && report ? [...report.reads] : [];
+    let pendingReads = 0;
+    const viewCurrent = () => view.current === opened && generation.current === owner;
+    try {
+      const capture = props.capture();
+      if (capture.indexIds.length !== 1 || !capture.backingBinding) {
+        setProblem('Choose one available index and apply the selection before reviewing changes.');
+        return;
+      }
+      const current = () => {
+        capture.checkCurrent();
+        if (!viewCurrent()) throw new EvidenceFailure({
+          code: 'STALE_BINDING', message: 'The captured Review scope or input was replaced; no further reads were sent.',
+        });
+      };
+      const port: EvidenceReadPort = { call: async (tool, args, options) => {
+        current();
+        pendingReads++;
+        const original = capture.read(tool.replace(/^airk_/, ''), args);
+        original.then(() => { pendingReads--; }, () => { pendingReads--; });
+        const reply = await boundedWorkflowRead(original, options?.timeout ?? READ_TRANSPORT_DEADLINE_MS)
+          .catch(failure => { current(); throw failure; });
+        current();
+        reads.push(reply);
+        return capturedSingleIndexResult(capture, reply);
+      } };
+      const operations = createReviewOperations({
+        sourceKind: 'manual', changedPaths: async () => ({ git: 'unavailable', changes: changedPaths }),
+        dirty: () => false, testPattern: () => new RegExp(DEFAULT_TEST_PATTERN), sha256: browserSha256,
+      });
+      const context = { session: port, handles: new FactHandles(new RefRegistry()), project: capture.backingBinding, root: 'explicit-browser-input' };
+      const result = route === 'review/changes' ? await operations.reviewChanges(context, page)
+        : route === 'review/impact' ? await operations.reviewImpact(context) : await operations.reviewTests(context);
+      current();
+      setSelected(0);
+      setReports(prior => ({ ...prior, [route]: { ...request, result, reads, pendingReads } }));
+    } catch (failure) {
+      if (viewCurrent()) setProblem('AIRK couldn’t complete the review. Check the selected folder and try again.');
+      if (reads.length || pendingReads || viewCurrent()) {
+        const result = { analysis: 'unavailable' as const, error: failure instanceof Error ? failure.message : String(failure) };
+        setReports(prior => ({ ...prior, [route]: { ...request, result, reads, pendingReads, historical: !viewCurrent() } }));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async (value: string) => {
+    try { await navigator.clipboard.writeText(value); }
+    catch { setProblem('Couldn’t copy the review. Export it to save a copy.'); }
+  };
+  const saveMarkdown = (markdown: string) => {
+    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'airk-review.md';
+    anchor.rel = 'noopener noreferrer';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+  const rows = report ? rowsOf(report.result) : [];
+  const row = rows[selected] ?? rows[0];
+  const changed = report && 'snapshot' in report.result ? report.result : undefined;
+  const analysis = report && 'analysis' in report.result ? report.result.analysis : undefined;
+  const partial = report && ('truncated' in report.result && report.result.truncated || analysis === 'partial');
+  const page = (offset: number) => {
+    if (changed) void run({ offset, snapshot: changed.snapshot, publication: changed.publication });
+  };
+  return <section class="admin-review" aria-label="Review">
+    <h2>{names[props.route]}</h2>
+    <p>Supply changed paths or a Git diff. The browser reviews the indexed version of the selected folder.</p>
+    <form onSubmit={event => { event.preventDefault(); void run(); }}>
+      <div class="row">
+        <label class="field">Input format
+          <select disabled={busy} value={format} onChange={event => setFormat(event.currentTarget.value === 'patch' ? 'patch' : 'paths')}>
+            <option value="paths">Relative paths, one per line</option>
+            <option value="patch">Git unified diff</option>
+          </select>
+        </label>
+        {format === 'paths' && <label class="field">Change
+          <select disabled={busy} value={kind} onChange={event => setKind(event.currentTarget.value as ChangeKind)}>
+            {Object.entries(changes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>}
+      </div>
+      <label class="field">Changed paths or patch
+        <textarea disabled={busy} value={text} maxLength={65536} rows={4} onInput={event => setText(event.currentTarget.value)} />
+      </label>
+      <button type="submit" disabled={busy || props.disabled || !text.trim()}>Review changes</button>
+    </form>
+    {busy && ui.LoadingState({ message: 'Reviewing the selected files…' })}
+    {props.disabled && <p>Choose and apply an index to review its files.</p>}
+    {problem && <p role="alert"><Text value={problem} /></p>}
+    {report && <section aria-label="Review results">
+      {report.pendingReads > 0 && <p role="alert">Some source reads were still pending when the review stopped.</p>}
+      {historical && <p role="alert">Showing an earlier review. Review the current files before continuing.</p>}
+      {analysis === 'unavailable' && <p role="status">Analysis unavailable. Any listed test is a candidate from the supplied paths.</p>}
+      {partial && <p role="status">Only part of the requested evidence was read. Further files or candidates may exist.</p>}
+      {changed && <p>Showing {changed.offset + 1}–{changed.offset + rows.length} of {changed.total} supplied files.</p>}
+      {rows.length ? ui.CompactTable({ label: names[props.route], rows, key: item => item.path + ':' + rows.indexOf(item), columns: [
+        { label: 'File', cell: item => <button type="button" class="link" aria-pressed={row === item} onClick={() => setSelected(rows.indexOf(item))}><Text value={item.path} /></button> },
+        { label: 'Status', cell: item => item.status },
+        { label: 'Observation', cell: item => <Text value={item.reason} /> },
+      ] }) : analysis !== 'unavailable' && ui.EmptyState({ title: 'No rows in this review', description: partial ? 'The available evidence is incomplete.' : undefined })}
+      {row && <section aria-label="Selected file">
+        <h3><Text value={row.path} /></h3>
+        <p><Text value={row.detail || row.reason} /></p>
+      </section>}
+      {changed && <div class="actions">
+        <button type="button" disabled={busy || props.disabled || historical || changed.offset === 0}
+          onClick={() => page(Math.max(0, changed.offset - changed.limit))}>Previous files</button>
+        <button type="button" disabled={busy || props.disabled || historical || !changed.truncated}
+          onClick={() => page(changed.offset + changed.limit)}>More files</button>
+      </div>}
+      {(() => {
+        const markdown = () => completeEvidenceMarkdown(report, { input: report.input, format: report.format, kind: report.kind });
+        const details = { filename: 'airk-review.json', value: report, extraActions: <>
+          <button type="button" onClick={() => void copy(markdown())}>Copy complete Review Markdown</button>
+          <button type="button" onClick={() => saveMarkdown(markdown())}>Export complete Review Markdown</button>
+          {row && <button type="button" onClick={() => void copy(JSON.stringify(row.original, null, 2))}>Copy selected row JSON</button>}
+        </> };
+        return ui.TechnicalDetails(details);
+      })()}
+    </section>}
+  </section>;
 }

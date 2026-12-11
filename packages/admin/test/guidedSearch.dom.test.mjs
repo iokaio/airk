@@ -5,13 +5,15 @@ import {before,after,test} from 'node:test';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {browserAvailable,browserHarness} from '../../ui/test/browserHarness.mjs';
-const root=fileURLToPath(new URL('../',import.meta.url));let browser;
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+import { componentReviewMount, startComponentReview } from './componentReviewFixture.mjs';
+const root=fileURLToPath(new URL('../',import.meta.url));let browser, reviewFixture;
 // Match the session owner subscription semantics.
 const fixtureSession='export const currentSession=()=>window.session;export const onSessionChange=listener=>{window.sessionListeners.add(listener);return()=>window.sessionListeners.delete(listener);};';
-const searchBundle=()=>build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {Search} from './src/SearchScreen';render(h(Search,{}),document.getElementById('root'));",resolveDir:root,sourcefile:'guided-search-browser.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'synthetic-i3',setup(plugin){plugin.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'search-fixture'}));plugin.onLoad({filter:/.*/,namespace:'search-fixture'},()=>({contents:'export const call=(...args)=>window.testRun(...args);export const isUnknownOutcome=()=>false;export const preparationAdmissionRefused=()=>false;export const preparationOf=()=>null;export const reviewOf=()=>null;'}));plugin.onResolve({filter:/^\.\/session$/},()=>({path:'session',namespace:'search-session'}));plugin.onLoad({filter:/.*/,namespace:'search-session'},()=>({contents:fixtureSession}));}}]});
-before(async()=>{if(browserAvailable)browser=await browserHarness();});
-after(async t=>{try{await browser?.close();}finally{t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}});
-test('browser guided Search chooses names without IDs, retains full advanced fields and cited output and copies exact complete native bytes',{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
+const searchBundle=()=>build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {Search} from './src/SearchScreen';"+componentReviewMount+"mountComponent(h(Search,{}));",resolveDir:root,sourcefile:'guided-search-browser.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',plugins:[{name:'synthetic-i3',setup(plugin){plugin.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'search-fixture'}));plugin.onLoad({filter:/.*/,namespace:'search-fixture'},()=>({contents:'export const call=(...args)=>window.testRun(...args);export const isUnknownOutcome=()=>false;export const preparationAdmissionRefused=()=>false;export const preparationOf=()=>null;export const reviewOf=()=>null;'}));plugin.onResolve({filter:/^\.\/session$/},()=>({path:'session',namespace:'search-session'}));plugin.onLoad({filter:/.*/,namespace:'search-session'},()=>({contents:fixtureSession}));}}]});
+before(async()=>{if(browserAvailable){browser=await browserHarness();if(process.env.AIRK_UI_REVIEW_DIRECTORY)reviewFixture=await startComponentReview(browser);}});
+after(async t=>{try{await browser?.close();}finally{await reviewFixture?.close();t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}});
+test('browser guided Search chooses names without IDs, sends typed search options and retains cited output and copies exact complete native bytes',{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
  let stage='prepare-browser-fixture';
  try {
  const ns='12'.repeat(16),index='idx_'+'23'.repeat(16),project='prj_'+'34'.repeat(16),source='src_'+'45'.repeat(16);
@@ -26,23 +28,30 @@ test('browser guided Search chooses names without IDs, retains full advanced fie
  await browser.observed(`document.body.textContent.includes('Application sources')`);
  assert.equal(await browser.evaluate(`document.querySelector('input[placeholder="idx_…"]')!==null`),false);
  const modes=await browser.evaluate("Array.from(document.querySelectorAll('form select option')).filter(option=>option.closest('label').textContent.startsWith('Retrieval mode')).map(option=>[option.value,option.textContent])");
- assert.deepEqual(modes,[['lexical','Text'],['hybrid','Hybrid'],['vector','Semantic']]);
+ assert.deepEqual(modes,[['lexical','Text'],['hybrid','Hybrid'],['vector','Semantic'],['','Use default']]);
  assert.equal(await browser.evaluate("document.querySelector('form').textContent.includes('Gather cited context')"),false);
  stage='named-selection';
  await browser.evaluate(`(()=>{const label=[...document.querySelectorAll('label')].find(node=>node.textContent==='Application sources');label.querySelector('input').click();})()`);
  await browser.observed(`!([...document.querySelectorAll('button')].find(node=>node.textContent==='Use selected sources').disabled)`);
  await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Use selected sources').click()`);
  await browser.observed(`document.body.textContent.includes('Applied scope: Application sources')`);
- await browser.evaluate(`(()=>{const input=[...document.querySelectorAll('label')].find(node=>node.textContent.startsWith('Query')).querySelector('input');input.value='owner cancellation';input.dispatchEvent(new Event('input',{bubbles:true}));const area=document.querySelector('textarea');area.value=JSON.stringify({limit_per_index:2,verification:'require',verification_max_sources:3,future_request:{kept:true}});area.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+ await browser.evaluate(`(()=>{const input=[...document.querySelectorAll('label')].find(node=>node.textContent.startsWith('Query')).querySelector('input');input.value='owner cancellation';input.dispatchEvent(new Event('input',{bubbles:true}));for(const [label,value] of [['Results per folder','2'],['Saved source checks','require'],['Files to check','3']]){const field=[...document.querySelectorAll('label')].find(node=>node.textContent.trim().startsWith(label)).querySelector('input,select');field.value=value;field.dispatchEvent(new Event(field.tagName==='SELECT'?'change':'input',{bubbles:true}));}})()`);
  await browser.observed(`!document.querySelector('form button[type="submit"]').disabled`);
  stage='submit-native-search';
  await browser.evaluate(`document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
  await browser.observed(`document.body.textContent.includes('api/é-日本語.rs')`);
  assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Search results"] h3')?.textContent`),'Indexed evidence','synthetic lexical packet must pass scope admission, not merely appear in raw JSON');
  assert.equal(await browser.evaluate('window.untrusted'),undefined);
- const reads=await browser.evaluate('window.reads');assert.equal(reads.length,1);assert.deepEqual(reads[0].tools_call.arguments,{limit_per_index:2,verification:'require',verification_max_sources:3,future_request:{kept:true},query:'owner cancellation',mode:'lexical',limit:10});
+ const reads=await browser.evaluate('window.reads');assert.equal(reads.length,1);assert.deepEqual(reads[0].tools_call.arguments,{limit_per_index:2,verification:'require',verification_max_sources:3,query:'owner cancellation',mode:'lexical',limit:10});
  const selection=await browser.evaluate(`window.calls.find(call=>call.operation==='search.select_scope').request`);assert.deepEqual(selection,{admin_scope_grant:{selection:{namespace:ns,expected_catalog_revision:7,index_ids:[index],project_ids:[project]}}});
- assert.ok(await browser.evaluate(`document.body.textContent.includes('bounded source evidence')&&document.body.textContent.includes('truncated')`));
+ assert.ok(await browser.evaluate(`document.querySelector('[aria-label="Search results"]').innerText.includes('Some results or folders are missing')`));
+ assert.equal(await browser.evaluate(`document.querySelector('form').querySelector('textarea') !== null`), false);
+ assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Search results"] .airk-technical-details').open`), false);
+ if (reviewFixture) {
+  const paths = await captureFixturePage(browser, { origin: reviewFixture.origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'search-partial-results' });
+  paths.forEach(path => t.diagnostic(path));
+ }
+ await browser.evaluate(`document.querySelector('[aria-label="Search results"] .airk-technical-details summary').click()`);
  await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete JSON').click()`);await browser.observed('window.copied!==undefined');assert.deepEqual(JSON.parse(await browser.evaluate('window.copied')),raw);
  await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete Markdown').click()`);await browser.observed(`window.copied.startsWith('# AIRK indexed evidence')`);assert.ok((await browser.evaluate('window.copied')).includes(JSON.stringify(raw,null,2)));
  } catch(error) { t.diagnostic(JSON.stringify({stage,browser_ownership:browser?.observation}));throw error; }
@@ -99,16 +108,19 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
   const verifyMembers = async () => {
     const details = await members();
     assert.equal(details.length, 3);
-    for (const wanted of ['Primary library · complete', 'publication', 'freshness confirmed', 'saved source verified', 'bounded primary coverage', 'primary member warning', 'truncated']) assert.ok(details[0].includes(wanted), wanted);
-    assert.match(details[1], /Failed library · failed.*fixture_member_error/);
-    assert.match(details[2], /Unqueried library · unqueried.*fixture_budget_stop/);
+    assert.match(details[0], /Primary library · Read complete.*Coverage is incomplete.*Saved-source verification unavailable/);
+    assert.match(details[1], /Failed library · Couldn’t search/);
+    assert.match(details[2], /Unqueried library · Search did not reach this folder/);
+    assert.ok(details.every(text => !text.includes('idx_') && !text.includes('fixture_member_error') && !text.includes('fixture_budget_stop')));
+    const retained = await browser.evaluate('JSON.parse(document.querySelector(\'[aria-label="Search results"] .airk-technical-details pre\').textContent)');
+    assert.deepEqual(retained.output.envelope.result.result.structuredContent, combined);
   };
 
   await submit();
   await browser.observed('document.querySelector(\'[aria-label="Passage order"] [role="status"]\')?.textContent.includes("unverified")');
   assert.deepEqual(await shown(), ['Second original passage', 'First original passage']);
   assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Passage order"] li h4\').textContent'), 'handbook.pdf · page 5');
-  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Passage order"] li p\').textContent'), 'Primary library · ' + ids[0]);
+  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Passage order"] li p\').textContent'), 'Primary library');
   await verifyMembers();
   await browser.evaluate('[...document.querySelectorAll("button")].find(button => button.textContent === "Show ordinary order").click()');
   assert.deepEqual(await shown(), ['First original passage', 'Second original passage']);
@@ -117,7 +129,7 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
   const ordinary = { state: 'ordinary', scope: selection, reason: 'insufficient_host_memory' };
   await browser.evaluate('window.nativeResult = ' + JSON.stringify(wrap(ordinary)));
   await submit();
-  await browser.observed('document.querySelector(\'[aria-label="Passage order"] [role="status"]\')?.textContent.includes("insufficient_host_memory")');
+  await browser.observed('document.querySelector(\'[aria-label="Passage order"] [role="status"]\')?.textContent.includes("needs more system memory")');
   assert.deepEqual(await shown(), ['First original passage', 'Second original passage']);
   await verifyMembers();
 
@@ -126,7 +138,7 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
   crossed.members[0].result.structuredContent.scope_observation.selection.catalog_revision = 8;
   await browser.evaluate('window.nativeResult = ' + JSON.stringify(wrap({ ...scored, scope: crossed.selection.selection }, crossed)));
   await submit();
-  await browser.observed('document.querySelector(\'[aria-label="Search results"] h3\')?.textContent.includes("scope not verified")');
+  await browser.observed('document.querySelector(\'[aria-label="Search results"] h3\')?.textContent.includes("scope could not be confirmed")');
   assert.deepEqual(await shown(), []);
   assert.deepEqual(await members(), []);
 });

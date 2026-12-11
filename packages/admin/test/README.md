@@ -8,6 +8,8 @@ For the live bookmark comparison, set `AIRK_TEST_NATIVE_BOOKMARK_BROWSER=1` in t
 
 The project shell cases serve the production browser entry point with fictional project data. They check sidebar groups, active routes, picker links, headings, representative controls and bookmark history. The shared shell moves these checks to the Workbench rail and main content. The route, request and content assertions still exercise the browser entry point.
 
+The Overview fixture opens the production browser entry point to exercise service status, index and worker summaries, Usage coverage and exports, and the named Workbench handoffs. Run it with `node --test packages/admin/test/overview.dom.test.mjs`. To save Dark and Light captures at both view sizes, set `AIRK_UI_REVIEW_DIRECTORY` to a fresh, checked private directory. The guided Search, evidence and Review DOM suites also use that directory to save their production components with the shared appearance controls and fictional read replies.
+
 The browser management recovery cases use the production Admin shell and a
 disposable loopback fixture. They compare installed client rows and simulate a
 dropped Stop reply followed by a replacement service at the same address.
