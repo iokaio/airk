@@ -115,38 +115,6 @@ export async function verifyEditorControls(modes, ctx) {
       await visible(breadcrumbs + '?.innerText === ' + q(startingProject), 'restored native project scope');
     });
   }
-  if (modes.has('recipes')) {
-    await check('Editor saved searches and workflow guides continue in the same native project', async () => {
-      await showWorkbench();
-      await click(named('.wk-header button', 'Switch project'));
-      const folder = '[...document.querySelectorAll("input[data-scope=index]")].find(input => input.parentElement.innerText.trim() === "combined2")';
-      const apply = named('button', 'Review and apply workspace scope');
-      const workspace = readPanel(management, '!!(' + folder + ') && !!(' + apply + ')');
-      await until(workspace, 'native recipe folder selection', 10000);
-      await ui.dispatch(management, '!!(' + folder + ') && !!(' + apply + ')', '(() => { (' + folder + ').checked = true;'
-        + '(' + apply + ').click(); return true; })()');
-      await until(readPanel(management, '(' + folder + ')?.checked === true'), 'selected folder for native recipes', 10000);
-      await showWorkbench();
-      await click(rail('Query records'));
-      const button = named('button', 'Saved searches and workflow guides');
-      await ui.dispatch(management, '!!(' + button + ')', '(' + button + ').click(); true');
-      await ui.quickPick('List saved recipes', 'Saved searches and workflow guides');
-      const native = expression => async () => (await ui.workbench(expression))?.value;
-      await until(native('document.querySelector(".quick-input-widget")?.innerText.includes("Saved recipes · page 1")'),
-        'first native saved-recipe page', 12000);
-      await ui.quickPick('Load more saved recipes', 'Saved recipes · page 1');
-      await until(native('document.querySelector(".quick-input-widget")?.innerText.includes("Saved recipes · page 2")'),
-        'second native saved-recipe page', 12000);
-      await ui.quickPick('Previous page', 'Saved recipes · page 2');
-      await until(native('document.querySelector(".quick-input-widget")?.innerText.includes("Saved recipes · page 1")'),
-        'restored first native saved-recipe page', 12000);
-      const widget = await ui.workbench('!!document.querySelector(".quick-input-widget input:focus")');
-      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      mark('Editor traverses both native saved-query and workflow-guide pages');
-      await showWorkbench();
-    });
-  }
   if (modes.has('tree')) {
     await check('Editor project tree and original file', async () => {
       await showWorkbench();
@@ -251,6 +219,53 @@ export async function verifyEditorControls(modes, ctx) {
         + '(tab.getAttribute("aria-label") ?? tab.innerText).includes("probe.rs") && tab.getAttribute("aria-selected") === "true")'))?.value,
       'original searched file in private Code', 12000);
       mark('Editor search opens the verified original and restores native scoring order');
+      await showWorkbench();
+    });
+  }
+  if (modes.has('recipes')) {
+    await check('Editor saved searches and workflow guides continue in the same native project', async () => {
+      await showWorkbench();
+      const project = await waitForEditorProject(observe, until);
+      assert.equal(project, 'Fictional Project 2');
+      await click(named('.wk-header button', 'Switch project'));
+      const choice = (kind, name) => '[...document.querySelectorAll("input[data-scope=' + kind
+        + ']")].find(input => input.parentElement.innerText.trim() === ' + q(name) + ')';
+      const folder = choice('index', 'combined2');
+      const set = choice('set', project);
+      const apply = named('button', 'Review and apply workspace scope');
+      const eligible = '!!(' + folder + ') && (' + set + ')?.checked === true && !!(' + apply + ')'
+        + ' && !document.querySelector("#controls")?.innerText.includes("Reading exact native results")';
+      await until(readPanel(management, eligible), 'native workspace choices with their current project', 10000);
+      await ui.dispatch(management, eligible, '(() => { if (!(' + folder + ').checked) (' + folder + ').click();'
+        + '(' + apply + ').click(); return true; })()');
+      const applied = 'document.querySelector("#observations")?.innerText.includes("window.scope.apply — complete")';
+      await until(readPanel(management, applied + ' && (' + folder + ')?.checked && (' + set + ')?.checked'),
+        'native scope apply with the project and selected guide folder', 12000);
+      await showWorkbench();
+      assert.equal(await waitForEditorProject(observe, until), project);
+      mark('Editor selects a guide folder and retains its native project', { project, folder: 'combined2' });
+      await click(rail('Query records'));
+      const button = named('button', 'Saved searches and workflow guides');
+      const records = 'document.querySelector("#title")?.innerText === "Record settings" && !!(' + button + ')'
+        + ' && document.querySelector("#observations")?.innerText.includes("workbench.records.settings — complete")';
+      await until(readPanel(management, records), 'native record settings ready for recipe actions', 12000);
+      await ui.dispatch(management, records, '(' + button + ').click(); true');
+      const native = expression => async () => (await ui.workbench(expression))?.value;
+      const pickerHas = (title, label) => native('(() => { const menu = document.querySelector(".quick-input-widget");'
+        + 'return !!menu?.getBoundingClientRect().height && menu.innerText.includes(' + q(title) + ')'
+        + ' && [...menu.querySelectorAll(".monaco-list-row")].some(row => row.innerText.includes(' + q(label) + ')); })()');
+      const pick = async (label, title) => {
+        await until(pickerHas(title, label), title + ' contains ' + label, 12000);
+        await ui.quickPick(label, title);
+      };
+      await pick('List saved recipes', 'Saved searches and workflow guides');
+      await pick('Load more saved recipes', 'Saved recipes · page 1');
+      await pick('Previous page', 'Saved recipes · page 2');
+      await until(pickerHas('Saved recipes · page 1', 'Load more saved recipes'), 'restored first native saved-recipe page', 12000);
+      const widget = await ui.workbench('!!document.querySelector(".quick-input-widget input:focus")');
+      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      mark('Editor traverses both native saved-query and workflow-guide pages');
       await showWorkbench();
     });
   }

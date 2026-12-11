@@ -17,7 +17,7 @@ const { AirkctlSession } = require(join(extension, 'out/airkctl/session.js'));
 const { AirkctlToolSession } = require(join(extension, 'out/airkctl/tools.js'));
 const { libraryCommands, WindowScope } = require(join(extension, 'out/airkctl/features/windowScope.js'));
 const { captureRecipeWindow } = require(join(extension, 'out/workbenchRecipeScope.js'));
-const { readEditorEvidence } = require(join(extension, 'out/workbench/evidencePanel.js'));
+const { readEditorEvidence, WindowProjectTree } = require(join(extension, 'out/workbench/evidencePanel.js'));
 
 async function verify(image, expected) {
   const hash = createHash('sha256');
@@ -57,6 +57,12 @@ export async function run({ project, client, control, folder }) {
     const index = choices.indexes.find(item => item.name === 'combined2')?.id;
     assert.ok(index);
     const reviewed = { namespace: choices.namespace, revision: choices.revision };
+    const transportFor = selection => new AirkctlToolSession(session, { window: true, requireWindowScope: selection },
+      { windowReadScope: () => scope.retryScope(), windowReadFailed: code => scope.refused(code) });
+    const tree = new WindowProjectTree({
+      scope: () => scope.retryScope(), names: () => scope.searchScopeChoices(),
+      transport: transportFor, changed: () => {},
+    });
     for (const [name, selection] of [
       ['project only', { project_ids: [project], index_ids: [] }],
       ['selected project and guide folder', { project_ids: [project], index_ids: [index] }],
@@ -71,25 +77,28 @@ export async function run({ project, client, control, folder }) {
       assert.deepEqual(chosen.project_ids, selection.project_ids);
       assert.deepEqual(chosen.index_ids, selection.index_ids);
       assert.equal(chosen.active, true);
-      if (selection.project_ids.length) {
-        assert.equal(recipe?.project, project, 'Adding the selected folder must retain the project');
-        const effective = scope.managementSelection();
-        assert.ok(effective);
-        const transport = new AirkctlToolSession(session, { window: true, requireWindowScope: effective },
-          { windowReadScope: () => scope.retryScope() });
-        try {
-          const file = await readEditorEvidence(transport, { tool: 'airk_read_file',
-            arguments: { path: 'api/probe.rs', start_line: 2, end_line: 2 } },
-            { project_ids: [project], index_ids: [index], member_availability: 'report' });
-          assert.ok(JSON.stringify(file.payload).includes('wb_probe'));
-          observations.push({ name, source: 'api/probe.rs', native_read_confirmed: true });
-        } finally { transport.close(); }
-      }
+      assert.equal(recipe?.project, project, 'Adding the selected folder must retain the project');
+      const effective = scope.managementSelection();
+      assert.ok(effective);
+      const transport = transportFor(effective);
+      try {
+        await tree.prepareOverview();
+        const rendered = tree.snapshot();
+        assert.equal(rendered?.label, 'Fictional Project 2');
+        const folder = rendered.nodes[0].children.find(row => row.label === 'combined2');
+        assert.ok(folder?.children.length, 'The native tree retains the selected index and its source folders');
+        const file = await readEditorEvidence(transport, { tool: 'airk_read_file',
+          arguments: { path: 'api/probe.rs', start_line: 2, end_line: 2 } },
+          { project_ids: [project], index_ids: [index], member_availability: 'report' });
+        assert.ok(JSON.stringify(file.payload).includes('wb_probe'));
+        observations.push({ name, source: 'api/probe.rs', native_read_confirmed: true,
+          tree: { project: rendered.label, index: folder.label, sources: folder.children.length } });
+      } finally { transport.close(); }
     }
   } catch (error) {
     failure = { name: error.name, message: error.message };
   } finally {
-    scope.dispose();
+    // Disposing the framed session closes the native owner and its scope lease.
     session.dispose();
     const child = await closed;
     await writeFile(output, JSON.stringify({ observations, failure, child }, null, 2) + '\n', { flag: 'wx' });
