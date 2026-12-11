@@ -12373,3 +12373,33 @@ complete native Help results captured at the network boundary.
   private control report identifies the count-only defect and its proof.
   Management’s private editor receipt confirmed the full and focused
   Workbench returns preserve the native scope, folder and index.
+
+### Browser Admin reachable-control verification on 11 December 2026
+
+The grouped verification used the signed shared service at `ccbda15fe`,
+the current browser assets and the verified deterministic recorder. Native
+responses stayed on the admitted original service transport. The reachable
+table counts 343 controls or fields, with 336 live passes including nine
+rows with recorded fixes. It lists seven transient or continuation cases
+for manual verification. The 60 fixture-only screens contribute 321 controls
+and are excluded from the reachable table. All nine previous gaps in
+handler and validation mappings are closed.
+
+The private service exposed a Review defect when an accepted file-info
+response reported a missing path. The table called it indexed evidence.
+Commit `5bd2393df` now presents that conditional read as unavailable and
+identifies the affected folder. The exact native response shape has a DOM
+regression. The approved Review illustrations already show the same
+unavailable-check wording. No section moved and no owner gallery number
+changed.
+
+Admin typecheck passed. Admin and shared UI selected 590 tests, passed 586
+and skipped four, with zero failures in 100.825 seconds. The live evidence
+run exercised the recorded trail, empty Indexes destination, all three
+Usage recording states, both export formats, and the scoped Help,
+Review and evidence journeys. Deliberately bounded native evidence
+returned an incomplete map, unchecked related-code locations and eight
+covering-test links with a truncated examination. The separate
+browser trail text probe confirmed that the admitted browser response
+still excludes command and statement text. The private report and native
+receipts are under `temp/ui-admin/`.

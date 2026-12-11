@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readFile, realpath, watch, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, watch, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { body, command } from '../integrated-suite/browser-common.mjs';
 import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 import { observeBrowserControls } from './browser-control-inventory.mjs';
+import { managementJourneys, workbenchContextJourney, workbenchRailJourney } from './browser-management-journeys.mjs';
 
 const receipts = new EventEmitter();
 const observations = [];
@@ -180,7 +181,7 @@ function successful(reading, result) {
   return reading.envelope.result;
 }
 
-async function overview(browser) {
+async function overview(browser, output, checks) {
   await browser.observed("!!document.querySelector('.admin-overview')");
   const health = await waitFor('service.health');
   assert.match(successful(health, 'health').observation.instance, /^[0-9a-f]{32}$/);
@@ -199,6 +200,27 @@ async function overview(browser) {
   await browser.evaluate(disclosure + '.querySelector("summary").click()');
   const raw = await browser.evaluate('JSON.parse(' + disclosure + '.querySelector("pre").textContent)');
   assert.deepEqual(raw.output.envelope, refreshed.envelope);
+  if (checks) {
+    await browser.evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedOverview = value; } } })");
+    await browser.evaluate(action(disclosure, 'Copy JSON') + '.click()');
+    await browser.observed('typeof window.copiedOverview === "string"');
+    const retained = await browser.evaluate('window.copiedOverview');
+    assert.deepEqual(JSON.parse(retained), raw);
+    assert.equal(await waitForDownload(browser, action(disclosure, 'Download JSON'), output, 'airk-service.health.json'), retained);
+    await browser.evaluate('delete window.copiedOverview');
+    for (const label of ['Technical details', 'Copy JSON', 'Download JSON']) checks.push({ scope: 'Public response disclosure', label,
+      witness: 'Opened the common disclosure and compared the copied and downloaded bytes with the live health result' });
+    await browser.evaluate(action(disclosure, 'Copy Markdown') + '.click()');
+    await browser.observed('typeof window.copiedOverview === "string"');
+    const copied = await browser.evaluate('window.copiedOverview');
+    assert.match(copied, /Complete original native response/);
+    const json = [...copied.matchAll(/`{3,}json\n([\s\S]*?)\n`{3,}/g)].map(match => JSON.parse(match[1]));
+    assert.deepEqual(json[0], refreshed.input);
+    assert.deepEqual(json[1].output.envelope, refreshed.envelope);
+    const downloaded = await waitForDownload(browser, action(disclosure, 'Export Markdown'), output, 'airk-service.health.md');
+    assert.equal(downloaded, copied);
+    for (const label of ['Copy Markdown', 'Export Markdown']) checks.push({ scope: 'Local service', label, witness: 'Retained exact live health request and response in the exported Markdown' });
+  }
   await browser.evaluate(disclosure + '.querySelector("summary").click()');
 
   const indexes = area('Indexes');
@@ -218,6 +240,13 @@ async function overview(browser) {
 
     const progress = area('Indexing activity');
     const binding = updated.projects[0].registration.binding;
+    const selectedIndex = '(' + progress + ').querySelector("select")';
+    await browser.observed(selectedIndex + '?.options.length');
+    assert.equal(await browser.evaluate(selectedIndex + '.value'), binding);
+    if (checks) {
+      await browser.evaluate(selectedIndex + '.dispatchEvent(new Event("change", { bubbles: true }))');
+      checks.push({ scope: 'Indexing activity', label: 'Index', witness: 'Matched the selected named folder to the native progress binding' });
+    }
     const checkProgress = action(progress, 'Check progress');
     await browser.observed(checkProgress);
     const startProgress = observations.length;
@@ -226,6 +255,10 @@ async function overview(browser) {
     assert.equal(progressReply.status, 200);
     const progressDetail = '(' + progress + ').querySelector(".airk-technical-details")';
     await browser.observed(progressDetail + ' && ' + checkProgress);
+    if (checks && await browser.evaluate('(' + progress + ').innerText.includes("No job is running or waiting.")')) {
+      assert.ok(!progressReply.envelope.result.pending_job || progressReply.envelope.result.project_paused === true);
+      checks.push({ scope: 'Overview', label: 'No job is running or waiting.', witness: 'The selected index has no running or admissible waiting job in native progress' });
+    }
     await browser.evaluate(progressDetail + '.querySelector("summary").click()');
     const retainedProgress = await browser.evaluate('JSON.parse(' + progressDetail + '.querySelector("pre").textContent)');
     assert.deepEqual(retainedProgress.output.envelope, progressReply.envelope);
@@ -245,8 +278,33 @@ async function overview(browser) {
     if (readWorkers.observations.length === 1) {
       assert.equal(await browser.evaluate(workerTable + '.rows[0].cells[0].innerText'), registered[0][0]);
     }
+    if (checks) {
+      await browser.evaluate(action(workers, 'Select all shown') + '.click()');
+      assert.equal(await browser.evaluate(workers + '.querySelectorAll("input:checked").length'), updated.projects.length);
+      const all = observations.length;
+      await browser.evaluate(checkWorkers + '.click()');
+      const allWorkers = await waitFor('service.workers', all);
+      assert.deepEqual(allWorkers.input.workers.projects, updated.projects.map(row => row.registration.binding));
+      for (const label of ['Check index workers', 'Select all shown', 'Check workers', 'Status', 'Index']) {
+        checks.push({ scope: 'Overview', label, witness: 'Expanded the worker picker and verified the live request for all named folders and its returned worker rows' });
+      }
+    }
   }
 
+  if (checks) {
+    const network = offline => browser.call('Network.emulateNetworkConditions',
+      { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await network(true);
+    try {
+      await browser.evaluate(check + '.click()');
+      await browser.observed('(' + service + ').innerText.includes("Service status unavailable")');
+      checks.push({ scope: 'Overview', label: 'Service status unavailable Couldn’t check whether the service is running.',
+        witness: 'The private browser lost transport and retained its last observed service status' });
+    } finally { await network(false); }
+    const restored = observations.length;
+    await browser.evaluate(check + '.click()');
+    assert.equal((await waitFor('service.health', restored)).status, 200);
+  }
   const toggle = 'document.querySelector("button.airk-appearance-toggle[role=switch]")';
   assert.equal(await browser.evaluate(toggle + '.getAttribute("aria-checked")'), 'true');
   await browser.evaluate(toggle + '.click()');
@@ -346,7 +404,8 @@ async function seedUsageMeasurements({ cli, fixture, control, selected }) {
   }
 }
 
-async function usage(browser, output, native) {
+async function usage(browser, output, native, checks) {
+  const prove = (label, witness) => checks?.push({ scope: 'Usage', label, witness });
   await browser.observed(nav('Jobs and logs'));
   await browser.evaluate(nav('Jobs and logs') + '.click()');
   const button = action('document.querySelector("main")', 'Usage');
@@ -388,6 +447,55 @@ async function usage(browser, output, native) {
   assert.equal(await browser.evaluate(displayedFact('Period')), 'Last 14 UTC days');
   const localizedCalls = await browser.evaluate(`(${JSON.stringify(report.report.calls)}).toLocaleString()`);
   assert.equal(await browser.evaluate(displayedFact('Recorded calls')), localizedCalls);
+  const decimal = value => value == null ? 'not available' : browser.evaluate('Number(' + JSON.stringify(value) + ').toLocaleString()');
+  const date = (value, utc = true) => value == null ? 'not available' : browser.evaluate('new Date(' + JSON.stringify(value) +
+    ').toLocaleString(undefined,' + (utc ? '{timeZone:"UTC"}' : '{}') + ')');
+  const size = async value => {
+    if (value == null) return 'not available';
+    const units = ['bytes', 'KiB', 'MiB', 'GiB', 'TiB'];
+    let amount = Number(value);
+    let unit = 0;
+    for (; Math.abs(amount) >= 1024 && unit < units.length - 1; unit++) amount /= 1024;
+    return (unit ? amount.toFixed(1) : await decimal(amount)) + ' ' + units[unit];
+  };
+  if (checks) {
+    const facts = [
+      ['Period', 'Last 14 UTC days'], ['Recorded calls', localizedCalls],
+      ['Window starts (UTC)', await date(report.report.start_unix_ms)],
+      ['Window ends before (UTC)', await date(report.report.end_unix_ms_exclusive)],
+      ['Calls outside the selected folder or window', await decimal(report.report.outside_scope_or_window)],
+      ['Recorded failed calls', await decimal(Object.values(report.report.operations ?? {}).reduce((sum, row) => sum + Number(row.failed ?? 0), 0))],
+      ['Calls retained since recording began', await decimal(report.lifetime?.calls)],
+      ['Recording coverage', report.health?.complete_history === true ? 'Complete for the selected period'
+        : report.health?.complete_history === false ? 'Some days or calls are missing' : 'Coverage unavailable'],
+    ];
+    for (const [key, value] of facts) {
+      assert.equal(await browser.evaluate(displayedFact(key)), value);
+      prove(key, 'Matched the selected native Usage report');
+    }
+    if (report.report.calls > 0) {
+      for (const [key, field] of [
+        ['Calls that returned source evidence', 'eligible_evidence_calls'],
+        ['Calls without a baseline', 'missing_baseline_calls'],
+        ['Calls with a mismatched baseline', 'mismatched_baseline_calls'],
+        ['Calls excluded from estimates', 'excluded_from_estimation_calls'],
+      ]) {
+        assert.equal(await browser.evaluate(displayedFact(key)), await decimal(report.report[field]));
+        prove(key, 'Matched the native Usage estimates input');
+      }
+      assert.equal(await browser.evaluate(displayedFact('Provider token usage observed')),
+        report.report.provider_token_usage_observed === true ? 'Yes' : report.report.provider_token_usage_observed === false ? 'Unavailable' : 'Unknown');
+      prove('Provider token usage observed', 'Matched the native indicator for observed provider tokens');
+      assert.equal(await browser.evaluate(displayedFact('Estimated bill savings')), report.report.estimated_bill_savings ?? 'Not available. AIRK does not see provider bills.');
+      prove('Estimated bill savings', 'Matched the estimate or its documented absence');
+      const assumption = report.report.heuristic;
+      assert.equal(await browser.evaluate(displayedFact('Bytes per token assumed')), assumption ?
+        (await decimal(assumption.nominal_bytes_per_token)) + ' (range ' + (await decimal(assumption.minimum_bytes_per_token)) + '–' + (await decimal(assumption.maximum_bytes_per_token)) + ')'
+        : 'not available');
+      prove('Bytes per token assumed', 'Matched the reported token approximation and range');
+    }
+    for (const key of ['Index and source folder', 'Date range', 'Show usage']) prove(key, 'Submitted the verified named index and requested 14-day interval');
+  }
   let additionalMeasurements;
   if (usageImportCommands.length) {
     assert.ok(Number(report.report.clients.unknown) > 0, 'The service must retain the preceding scoped browser read');
@@ -412,6 +520,56 @@ async function usage(browser, output, native) {
     const target = action(controls, tab);
     await browser.evaluate(target + '.click()');
     await browser.observed(target + '.getAttribute("aria-pressed")==="true"');
+    prove(tab, 'Selected this view of the retained native Usage report');
+    if (checks && tab === 'Breakdown' && Object.keys(report.report.clients ?? {}).length === 1 && Object.hasOwn(report.report.clients, 'unknown')) {
+      const byClient = '[...document.querySelectorAll(".admin-usage table")].find(node => node.caption?.textContent==="Calls by client")';
+      const cells = await browser.evaluate('[...(' + byClient + ').tBodies[0].rows[0].cells].map(cell=>cell.textContent.trim())');
+      assert.deepEqual(cells, ['Unknown client', await decimal(report.report.clients.unknown),
+        Math.round(Number(report.report.clients.unknown) / Number(report.report.calls) * 100) + '%']);
+      for (const label of ['Client', 'Share']) prove(label, 'Matched the native client total and its share of recorded calls');
+    }
+    if (checks && tab === 'Breakdown' && Object.keys(report.report.operations ?? {}).length) {
+      const table = '[...document.querySelectorAll(".admin-usage table")].find(node => node.caption?.textContent.startsWith("Calls by operation"))';
+      await browser.observed(table);
+      const rows = await browser.evaluate('[...(' + table + ').tBodies[0].rows].map(row=>[...row.cells].map(cell=>cell.textContent.trim()))');
+      const labels = ['Operation', 'Calls', 'Succeeded', 'Empty', 'Failed', 'Not ready', 'Cancelled', 'Over capacity', 'Truncated', 'Average time', 'Returned'];
+      const counts = ['calls', 'successful', 'empty', 'failed', 'not_ready', 'cancelled', 'capacity_limited', 'truncated'];
+      assert.equal(rows.length, Object.keys(report.report.operations).length);
+      for (const [operation, value] of Object.entries(report.report.operations)) {
+        const cells = rows.find(row => row[0] === operation.replaceAll('_', ' '));
+        assert.ok(cells, 'Missing native operation from Usage breakdown: ' + operation);
+        const fields = await Promise.all(counts.map(name => value[name] == null ? '—' : decimal(value[name])));
+        const average = Number(value.calls) > 0 && value.total_elapsed_us != null ? Number(value.total_elapsed_us) / Number(value.calls) / 1000 : undefined;
+        assert.deepEqual(cells.slice(1), [...fields, average === undefined ? '—' : average.toFixed(average < 10 ? 1 : 0) + ' ms',
+          Number(value.measured_responses) > 0 ? await size(value.returned_utf8_bytes) : '—']);
+      }
+      for (const label of labels) prove(label, 'The table matched each native operation and all its counters and measurements');
+    }
+    if (checks && tab === 'Recording') {
+      const policy = (await waitFor('usage.document', after, row => row.input?.usage_document.read === 'policy')).envelope.result.document;
+      for (const [key, value] of [
+        ['Feedback', (await Promise.all([['useful_feedback', 'useful'], ['partly_useful_feedback', 'partly useful'],
+          ['not_useful_feedback', 'not useful']].filter(([field]) => report.health?.[field] != null).map(async ([field, name]) =>
+          (await decimal(report.health[field])) + ' ' + name))).join(', ') || 'Feedback counts unavailable'],
+        ['Days on record', await decimal(report.health?.retained_days)],
+        ['Lost in this service process', await decimal(report.process_dropped_observations)],
+        ['Duplicate observations ignored', await decimal(report.health?.duplicate_observations)],
+        ['Duplicate supplemental observations', await decimal(report.health?.supplemental_duplicate_observations)],
+        ['Calls outside scope or window', await decimal(report.report.outside_scope_or_window)],
+        ['Oldest recorded day', await date(report.health?.earliest_retained_unix_ms, false)],
+        ['Newest recorded day', await date(report.health?.latest_retained_unix_ms, false)],
+        ['History complete', report.health?.complete_history === true ? 'yes' : report.health?.complete_history === false ? 'no' : 'not available'],
+        ['Usage database size', await size(report.health?.database_bytes)],
+        ['Lost observations', report.health?.dropped_observations == null ? 'Unknown' : await decimal(report.health.dropped_observations)],
+        ['Daily totals kept for', (await decimal(policy.aggregate_retention_days)) + ' days'],
+        ['Diagnostic events kept for', (await decimal(policy.diagnostic_retention_hours)) + ' hours'],
+        ['Size limit for this index', await size(policy.max_collection_bytes)],
+        ['Size limit for its data folder', await size(policy.max_data_root_bytes)],
+      ]) {
+        assert.equal(await browser.evaluate(displayedFact(key)), value);
+        prove(key, 'Matched the native recording health counter');
+      }
+    }
   }
   const exports = `[...${controls}.querySelectorAll('details > summary')].find(node=>node.textContent==='Exports and index settings')`;
   await browser.evaluate(exports + '.click()');
@@ -423,17 +581,101 @@ async function usage(browser, output, native) {
   assert.ok(csv.trim(), 'The native CSV report was empty');
   const download = action(controls, 'Download CSV');
   await browser.observed(download + ' && ' + controls + '.innerText.includes("CSV report ready to export.")');
+  prove('CSV report ready to export.', 'Matched the completed notice to the native export returned for the selected folder');
   const csvBytes = await waitForDownload(browser, download, output, 'airk-usage.csv');
   assert.equal(csvBytes, csv, 'The installed service report and downloaded CSV differ');
+  if (checks) {
+    await browser.evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedUsage = value; } } })");
+    await browser.evaluate(action(controls, 'Copy CSV') + '.click()');
+    await browser.observed('typeof window.copiedUsage === "string"');
+    assert.equal(await browser.evaluate('window.copiedUsage'), csv);
+    for (const key of ['Copy CSV', 'Download CSV', 'Report format', 'Prepare export', 'Exports and index settings']) {
+      prove(key, 'Rendered native CSV completion and matched both copied and downloaded bytes');
+    }
+    await select('Index settings', 'vector_status');
+  }
+  if (checks) {
+    const reportDisclosure = '([...document.querySelectorAll(".admin-usage .airk-technical-details")].find(node => node.querySelector("pre")?.textContent.includes("\\\"observation\\\": \\\"Usage report\\\"")))';
+    await browser.observed(reportDisclosure);
+    await browser.evaluate(reportDisclosure + '.querySelector("summary").click()');
+    const retained = await browser.evaluate('JSON.parse(' + reportDisclosure + '.querySelector("pre").textContent)');
+    assert.deepEqual(retained.output.envelope.result.document, report);
+    await browser.evaluate('delete window.copiedUsage');
+    await browser.evaluate(action(reportDisclosure, 'Copy Markdown') + '.click()');
+    await browser.observed('typeof window.copiedUsage === "string"');
+    const markdown = await browser.evaluate('window.copiedUsage');
+    const documents = [...markdown.matchAll(/`{3}json\n([\s\S]*?)\n`{3}/g)].map(match => JSON.parse(match[1]));
+    assert.deepEqual(documents[0], retained.input);
+    assert.deepEqual(documents[1].output.envelope, retained.output.envelope);
+    assert.equal(await waitForDownload(browser, action(reportDisclosure, 'Export Markdown'), output, 'airk-usage.document.md'), markdown);
+    await browser.evaluate(reportDisclosure + '.querySelector("summary").click()');
+    for (const key of ['Copy Markdown', 'Export Markdown']) prove(key, 'Compared the copied and downloaded Markdown with the exact retained native Usage report');
+  }
   const settings = action(controls, 'Read settings');
   await browser.observed(settings);
   const beforeSettings = observations.length;
   await browser.evaluate(settings + '.click()');
   const settingReply = await waitFor('usage.document', beforeSettings);
   assert.equal(settingReply.status, 200);
-  assert.equal(settingReply.input.usage_document.read.settings.view, 'roots');
+  assert.equal(settingReply.input.usage_document.read.settings.view, checks ? 'vector_status' : 'roots');
   await browser.observed(controls + '.innerText.includes("Index settings are available in Technical details.")');
-  return { case: 'named index report and CSV', additionalMeasurements, controls: await observeBrowserControls(browser) };
+  const observed = await observeBrowserControls(browser);
+  if (checks) {
+    for (const key of ['Index settings', 'Read settings']) prove(key, 'Selected semantic search status and confirmed the same view in the native request');
+    await browser.evaluate(action(controls, 'Recording') + '.click()');
+    const help = '[...document.querySelectorAll(".admin-usage a")].find(node => node.textContent==="Open Help for usage reporting")';
+    await browser.observed(help);
+    await browser.evaluate(help + '.click()');
+    await browser.observed('location.pathname.endsWith("/help") && document.querySelector(".help-screen")');
+    prove('Open Help for usage reporting', 'Opened Browser Help from this live index’s recording policy');
+  }
+  return { case: 'named index report and CSV', additionalMeasurements, controls: observed };
+}
+
+async function quietUsage(browser, origin, { cli, fixture, control, binding }, checks) {
+  assert.match(binding, /^[a-f0-9]{64}$/);
+  const scope = ['--output', 'json', '--service-runtime-dir', control, '--service-project', binding];
+  const execute = async args => {
+    const result = await command(cli, [...scope, ...args], fixture, 5000);
+    usageImportCommands.push({ command: [cli, ...scope, ...args], exit: result.code,
+      elapsedMs: result.elapsed_ms, response: result.stdout, diagnostic: result.stderr });
+    assert.equal(result.code, 0, 'Private usage command failed: ' + args.join(' ') + ' ' + result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const apply = async args => {
+    const accepted = await execute(args);
+    let job = accepted.job;
+    if (!job) return;
+    const id = job.id;
+    const deadline = AbortSignal.timeout(12000);
+    while (job.state === 'pending' || job.state === 'running') {
+      deadline.throwIfAborted();
+      job = (await execute(['jobs', 'get', id])).job;
+      assert.equal(job.id, id);
+      assert.equal(job.project, binding);
+    }
+    assert.equal(job.state, 'succeeded');
+  };
+  for (const [args, status, label] of [
+    [['usage', 'clear'], 'empty', 'Recording is on, but no calls were recorded in this window.'],
+    [['usage', 'configure', '--mode', 'disabled'], 'disabled', 'Recording is off for this index, so there is nothing new to report.'],
+  ]) {
+    await apply(args);
+    await browser.call('Page.navigate', { url: origin + adminRoot + 'usage' });
+    const picker = 'document.querySelector(".admin-usage select")';
+    await browser.observed(picker + '?.options.length > 1');
+    await browser.evaluate('(() => {const select=' + picker + '; select.value=' + JSON.stringify(binding) + '; select.dispatchEvent(new Event("change", { bubbles:true }));})()');
+    const show = action('document.querySelector(".admin-usage")', 'Show usage');
+    await browser.observed(show);
+    const start = observations.length;
+    await browser.evaluate(show + '.click()');
+    const reply = await waitFor('usage.document', start, row => row.input?.usage_document?.read?.report?.format === 'json');
+    const report = successful(reply, 'usage_document').document;
+    assert.equal(report.status, status);
+    assert.equal(report.report.calls, 0);
+    await browser.observed('document.querySelector(".admin-usage")?.innerText.includes(' + JSON.stringify(label) + ')');
+    checks.push({ scope: 'Usage', label, witness: 'Matched the explicit native ' + status + ' report and its zero observed calls' });
+  }
 }
 
 async function workbenchSearch(browser, project) {
@@ -477,7 +719,7 @@ async function workbenchSearch(browser, project) {
   return observeBrowserControls(browser);
 }
 
-async function workbenchEvidence(browser, origin, project, statuses, toolsEnabled = false) {
+async function workbenchEvidence(browser, origin, project, statuses, toolsEnabled = false, checks) {
   const rail = name => 'document.querySelector(' + JSON.stringify('.wk-rail nav [aria-label="' + name + '"]') + ')';
   await browser.call('Page.navigate', { url: origin + adminRoot + 'search#review/changes' });
   const bookmark = '/admin/spaces/' + project + '/workbench/search#review/changes';
@@ -491,6 +733,15 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
   assert.equal(await browser.evaluate(rail('Search') + '.getAttribute("aria-current")'), null);
   const describe = await waitFor('project.describe', beforeProject);
   assert.equal(describe.envelope.result.project_id, project);
+  if (checks) {
+    const impact = action('document.querySelector("main")', 'Impact and agent facts');
+    await browser.observed(impact + '?.getAttribute("aria-pressed")==="true"');
+    await browser.evaluate(impact + '.click()');
+    await browser.observed(impact + '?.getAttribute("aria-pressed")==="false" && !' + panel);
+    await browser.evaluate(impact + '.click()');
+    await browser.observed(panel);
+    checks.push({ scope: 'Workbench shell', label: 'Impact and agent facts', witness: 'Switched between the project’s evidence and impact tools' });
+  }
   statuses.handoff = { passed: true, operation: 'project.describe', controls: await observeBrowserControls(browser) };
   const formField = (label, selector) => `[...${panel}.querySelectorAll('fieldset label')]
     .find(node=>node.firstChild?.textContent.trim()===${JSON.stringify(label)})?.querySelector(${JSON.stringify(selector)})`;
@@ -510,7 +761,8 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
     ['map', 'airk_session_map', 'Find evidence', { focus: 'components' }],
     ['covering', 'airk_covering_tests', 'Find evidence', { path, symbol: 'wb_probe' }],
   ];
-  for (const [mode, tool, submit, expected] of cases.filter(([, tool]) => !toolsEnabled || tool !== 'review_changes')) {
+  for (const [mode, tool, submit, initial] of cases.filter(([, tool]) => !toolsEnabled || tool !== 'review_changes')) {
+    const expected = structuredClone(initial);
     const disabled = !toolsEnabled && tool !== 'review_changes';
     const key = disabled ? mode + '-disabled' : mode;
     try {
@@ -522,9 +774,10 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
       const selected = await browser.evaluate(indexField + '.options[1].value');
       await choice('Index', selected);
       if (tool === 'review_changes') {
+        if (checks) expected.input.text += '\napi/missing-review-file.rs';
         await choice('Input format', 'paths');
         await choice('Change kind', 'modified');
-        await input('Changed paths or diff', 'textarea', path);
+        await input('Changed paths or diff', 'textarea', expected.input.text);
       } else if (mode === 'related') {
         await input('Symbol', 'input', 'wb_probe');
         await choice('Purpose', 'trace');
@@ -568,10 +821,118 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
       const original = await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent)');
       assert.deepEqual(original.pages[0].response, reading.envelope.result);
       await browser.evaluate(details + '.querySelector("summary").click()');
-      statuses[key] = { passed: true, operation: tool, controls: await observeBrowserControls(browser) };
+      let attached = false;
+      if (checks) {
+        if (mode === 'covering' && response.links?.length) {
+          const table = panel + '.querySelector(\'[aria-label="Test files"] tbody\')';
+          await browser.observed(table + '?.rows.length === ' + response.links.length);
+          const shown = await browser.evaluate('[...(' + table + ').rows].map(row => [...row.cells].map(cell => cell.innerText))');
+          assert.deepEqual(shown, response.links.map(link => [link.path, link.path,
+            [link.uses?.length ? 'uses ' + link.uses.join(', ') : '', link.tests?.length ? 'tests ' + link.tests.join(', ') : ''].filter(Boolean).join(' · ')]));
+          for (const label of ['Result', 'Location', 'Observation']) checks.push({ scope: 'Evidence task covering', label,
+            witness: 'Matched the native covering test paths and each supplied call and test name' });
+        }
+        const partial = mode === 'related' ? response.more > 0 || response.dropped > 0 || response.limit_reached || response.locations?.some(row => row.live === 'unchecked')
+          : mode === 'map' ? response.cuts?.length > 0 : mode === 'covering' ? response.examination_truncated || response.more_links > 0 : false;
+        if (partial) {
+          const label = 'Some evidence was omitted or could not be checked. See Technical details for the limits of this result.';
+          await browser.observed(panel + '?.innerText.includes(' + JSON.stringify(label) + ')');
+          checks.push({ scope: 'Evidence task ' + mode, label, witness: 'Matched the visible coverage warning to the native narrowed evidence' });
+        }
+        if (mode === 'related') {
+          const table = panel + '.querySelector(\'[aria-label="Call path, in order"] tbody\')';
+          await browser.observed(table + '?.rows.length === ' + response.locations.length);
+          const shown = await browser.evaluate('[...(' + table + ').rows].map(row => [...row.cells].map(cell => cell.innerText))');
+          assert.deepEqual(shown, response.locations.map(item => {
+            const range = item.range && (item.range.start === item.range.end ? String(item.range.start) : item.range.start + '–' + item.range.end);
+            return [item.name ?? item.path, item.path + (range ? ':' + range : ''), item.why ?? ''];
+          }));
+          for (const label of ['Result', 'Location', 'Observation']) checks.push({ scope: 'Evidence task related', label,
+            witness: 'Matched every displayed name, source line and explanation with the scoped Related code response' });
+        }
+        const add = action(panel, 'Add current result to context');
+        if (await browser.evaluate('Boolean(' + add + ')')) {
+          await browser.evaluate(add + '.click()');
+          await browser.observed(panel + '?.innerText.includes("Added to outgoing context.")');
+          attached = true;
+          checks.push({ scope: 'Evidence task ' + key, label: 'Add current result to context',
+            witness: 'Attached the current matched native evidence rather than a previous result' });
+        }
+        if (tool === 'review_changes') {
+          const shown = await browser.evaluate(`[...${panel}.querySelectorAll('table[aria-label="Changed files"] tbody tr')].map(row => [...row.cells].map(cell => cell.innerText))`);
+          const missing = 'api/missing-review-file.rs';
+          const missingRead = response.files.find(file => file.path === missing)?.reads[0].response;
+          assert.equal(missingRead.isError, false);
+          assert.equal(missingRead.structuredContent.read.status, 'unknown');
+          assert.deepEqual(shown, response.files.map(file => [file.path, 'Modified', file.test_candidate === true ? 'Test candidate · Not run'
+            : file.path === missing || file.reads.some(read => read.response.isError === true) ? 'Some checks unavailable' : 'Indexed evidence read']));
+          for (const label of ['File', 'Change', 'Observation']) checks.push({ scope: 'Evidence task ' + key, label,
+            witness: 'Matched each changed path, supplied change and actual disposition to the native review' });
+          {
+            const warning = await browser.evaluate(panel + '?.querySelector("[role=alert]")?.innerText');
+            assert.match(warning, /^Some files could not be read in .+\. Review the file observations and refresh if needed\.$/);
+            checks.push({ scope: 'Evidence task ' + key, label: 'Part of the review could not be read',
+              witness: 'The native receipt reported the submitted path unavailable, and the page showed the named coverage warning' });
+          }
+          if (mode === 'changes') {
+            await browser.evaluate(details + '.querySelector("summary").click()');
+            const exporter = details + '.querySelector(".wb-export")';
+            await browser.evaluate(exporter + '.querySelector("summary").click()');
+            await browser.observed(exporter + '?.open');
+            const beforeExport = observations.length;
+            await browser.evaluate(action(exporter, 'Select rows') + '.click()');
+            const exported = await waitFor('workbench.result.export', beforeExport);
+            assert.equal(exported.status, 200);
+            assert.equal(exported.envelope.ok, true);
+            assert.deepEqual(exported.input.pages[0].response, reading.envelope.result);
+            const exportedRows = JSON.parse(exported.envelope.result.document).pages.flatMap(page => page.rows);
+            await browser.observed(exporter + '?.querySelectorAll("fieldset input[type=checkbox]").length === ' + exportedRows.length);
+            assert.deepEqual(await browser.evaluate('[...(' + exporter + ').querySelectorAll("fieldset input[type=checkbox]")].map(input => input.labels[0].innerText.trim())'),
+              exportedRows.map(row => row.label));
+            checks.push({ scope: 'Evidence task ' + key, label: 'Export evidence', witness: 'Opened export, requested the full public page and matched every returned selection row' });
+            await browser.evaluate(details + '.querySelector("summary").click()');
+          }
+        }
+      }
+      statuses[key] = { passed: true, operation: tool, attached, controls: await observeBrowserControls(browser) };
     } catch (error) {
       statuses[key] = { passed: false, operation: tool, error: withoutEntry(error.message),
         controls: await observeBrowserControls(browser).catch(() => undefined) };
+    }
+  }
+  if (checks && toolsEnabled) {
+    try {
+      await choice('Task', 'related');
+      const indexField = formField('Index', 'select');
+      const selected = await browser.evaluate(indexField + '.options[1].value');
+      await choice('Index', selected);
+      await choice('Purpose', 'trace');
+      await input('Symbol', 'input', '');
+      await input('Indexed path', 'input', path);
+      await input('Line', 'input', '2');
+      const detail = panel + '.querySelector("fieldset input[type=checkbox]")';
+      assert.equal(await browser.evaluate(detail + '.checked'), false);
+      await browser.evaluate(detail + '.click()');
+      const submit = action(panel, 'Find evidence');
+      const start = observations.length;
+      await browser.evaluate(submit + '.click()');
+      const read = await waitFor('search.call', start, row => row.input?.method?.tools_call?.tool === 'airk_related_code');
+      assert.deepEqual(read.input.method.tools_call.arguments, { target: path + ':2', purpose: 'trace', detail: true });
+      assert.deepEqual(read.input.selection.index_ids, [selected]);
+      for (const label of ['Line', 'Include detail']) checks.push({ scope: 'Evidence task related', label,
+        witness: 'The live scoped Related code request retained the selected line and detail option' });
+      await input('Indexed path', 'input', '');
+      await input('Line', 'input', '');
+      await input('Described change', 'input', 'Adjust wb_probe for the next local build');
+      await choice('Purpose', 'change');
+      const described = observations.length;
+      await browser.evaluate(submit + '.click()');
+      const reply = await waitFor('search.call', described, row => row.input?.method?.tools_call?.tool === 'airk_related_code');
+      assert.deepEqual(reply.input.method.tools_call.arguments, { change: 'Adjust wb_probe for the next local build', purpose: 'change', detail: true });
+      assert.equal(reply.envelope.ok, true);
+      checks.push({ scope: 'Evidence task related', label: 'Described change', witness: 'The service received the exact described change without a conflicting target' });
+    } catch (error) {
+      statuses['related-controls'] = { passed: false, operation: 'airk_related_code', error: withoutEntry(error.message) };
     }
   }
   await browser.observed(rail('Search'));
@@ -579,7 +940,83 @@ async function workbenchEvidence(browser, origin, project, statuses, toolsEnable
   await browser.observed(rail('Search') + '?.getAttribute("aria-current")==="page" && !!document.querySelector("#wb-query")');
 }
 
-async function expiredSession(browser, origin) {
+async function reconnectSession(browser, origin, checks) {
+  const gate = 'document.querySelector(".admin-session-gate")';
+  const healthPath = origin + '/admin/api/v1/call/service.health';
+  await browser.call('Network.emulateNetworkConditionsByRule', {
+    offline: false, matchedNetworkConditions: [{ urlPattern: healthPath, latency: 7000, downloadThroughput: -1, uploadThroughput: -1 }],
+  });
+  try {
+    await browser.call('Page.navigate', { url: origin + adminRoot + 'overview' });
+    await browser.observed(gate + '?.innerText.includes("Opening AIRK Management") && document.querySelector("#console-navigation")');
+    checks.push({ scope: 'Session gates', label: 'Checking the local service and session.', witness: 'Observed the opening notice with the live service health transport delayed' });
+    await browser.observed(gate + '?.innerText.includes("Cannot reach AIRK Service")');
+    const help = action(gate, 'Read offline Help');
+    await browser.evaluate(help + '.click()');
+    await browser.observed('document.querySelector(".help-screen") && document.querySelector("#console-navigation")');
+    checks.push({ scope: 'Unreachable session', label: 'Read offline Help', witness: 'Opened the installed guides while the service health transport was unavailable' });
+    const back = action('document.querySelector(".help-rail")', 'Management');
+    await browser.observed(back);
+    await browser.evaluate(back + '.click()');
+    await browser.observed(gate + '?.innerText.includes("Cannot reach AIRK Service")');
+  } finally {
+    await browser.call('Network.emulateNetworkConditionsByRule', { offline: false, matchedNetworkConditions: [] });
+  }
+  const before = observations.length;
+  await browser.evaluate(action(gate, 'Check again') + '.click()');
+  await waitFor('service.health', before, row => row.envelope.ok);
+  await browser.observed('document.querySelector(".admin-overview")');
+  checks.push({ scope: 'Unreachable session', label: 'Check again', witness: 'Restored the transport and retried, then matched live health and the Overview landing' });
+  const init = await browser.call('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'if (location.hash === "#fixture-recovery") history.replaceState = () => { throw Error("Browser startup fixture"); };',
+  });
+  try {
+    await browser.call('Page.navigate', { url: origin + adminRoot + 'help' });
+    await browser.observed('document.querySelector(".help-screen")');
+    await browser.call('Page.navigate', { url: origin + adminRoot + 'overview#fixture-recovery' });
+    await browser.observed(gate + '?.innerText.includes("Could not open this page")');
+    const beforeRetry = observations.length;
+    await browser.evaluate(action(gate, 'Check again') + '.click()');
+    await waitFor('service.health', beforeRetry, row => row.envelope.ok);
+    await browser.observed('document.querySelector(".admin-overview")');
+    checks.push({ scope: 'Startup failure', label: 'Check again', witness: 'Triggered the renderer’s browser-startup failure, then retried successfully using the original live service' });
+  } finally {
+    await browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: init.identifier });
+  }
+}
+
+async function emptyIndexJourney(browser, origin, { cli, fixture, control }, checks) {
+  const seen = observations.findLast(row => row.operation === 'catalog.page' && row.input?.catalog_page?.request?.kind === 'indexes');
+  const page = seen?.envelope?.result?.page;
+  assert.ok(page?.items?.length && !page.continuation, 'Retirement needs a complete private catalog page');
+  const scratch = await realpath(tmpdir());
+  assert.ok(within(scratch, await realpath(fixture)));
+  const entries = page.items.filter(row => row.kind === 'index' && row.value.tombstone === false);
+  assert.ok(entries.length);
+  for (const { value: entry } of entries) {
+    assert.match(entry.id, /^idx_[a-f0-9]{32}$/);
+    assert.match(entry.name, /^combined[0-9]+$/);
+    assert.ok(within(scratch, await realpath(entry.backing.root)));
+    assert.ok(within(scratch, await realpath(entry.backing.data_root)));
+  }
+  for (const { value: entry } of entries) {
+    const args = ['--output', 'json', '--service-runtime-dir', control, 'library', 'retire', '--index', entry.id, '--yes', '--confirm', entry.name];
+    const reply = await command(cli, args, fixture);
+    settingsCommands.push({ command: [cli, ...args], exit: reply.code, elapsedMs: reply.elapsed_ms });
+    assert.equal(reply.code, 0, 'The private native owner refused retirement for ' + entry.name);
+  }
+  const before = observations.length;
+  await browser.call('Page.navigate', { url: origin + adminRoot + 'overview' });
+  const listed = successful(await waitFor('indexes.list', before), 'projects');
+  assert.deepEqual(listed.page.projects, []);
+  const target = action(area('Indexes'), 'Open Indexes and sources');
+  await browser.observed(target);
+  await browser.evaluate(target + '.click()');
+  await browser.observed('location.pathname.endsWith("/index-library") && document.querySelector("#browser-projects")');
+  checks.push({ scope: 'Overview', label: 'Open Indexes and sources', witness: 'Activated the empty-state action after retiring all explicitly named indexes in the private catalog' });
+}
+
+async function expiredSession(browser, origin, checks) {
   await browser.call('Page.navigate', { url: origin + adminRoot + 'overview' });
   const service = area('Local service');
   const check = action(service, 'Check again');
@@ -599,6 +1036,42 @@ async function expiredSession(browser, origin) {
   const openHelp = action(notice, 'Read offline Help');
   await browser.evaluate(openHelp + '.click()');
   await browser.observed('document.querySelector(".help-screen") && document.querySelector("#console-navigation [aria-current=page]")?.getAttribute("aria-label")==="Help"');
+  if (checks) {
+    const localSearch = 'document.querySelector("input[aria-label=\\"Search installed guides\\"]")';
+    await browser.observed(localSearch);
+    await browser.evaluate('(() => {const input=' + localSearch + '; input.value="index"; input.dispatchEvent(new Event("input", { bubbles:true }));})()');
+    await browser.observed('document.querySelector(".help-body button[data-guide]")');
+    checks.push({ scope: 'Offline Help', label: 'Search installed guides', witness: 'Search opened named installed-guide results after actual native authentication loss' });
+    const home = action('document.querySelector(".help-rail")', 'Help home');
+    for (const label of [
+      'Agent connections', 'Jobs and recovery', 'Saved records and access',
+      'Create your first index Make a folder searchable.', 'Find a passage Search files and check a source.',
+      'Connect an agent Choose which files it can read.', 'AIRK cannot connect to the service',
+      'A folder is missing from search', 'An indexing job stopped', 'An index needs rebuilding', 'My agent cannot read a folder',
+    ]) {
+      await browser.evaluate(home + '.click()');
+      const query = '[...document.querySelectorAll(".help-body button")].find(button => button.getClientRects().length && button.innerText.replace(/\\s+/g," ").trim()===' + JSON.stringify(label) + ')';
+      await browser.observed(query);
+      await browser.evaluate(query + '.click()');
+      await browser.observed('document.querySelector(".help-article h1")?.textContent.trim().length');
+      checks.push({ scope: 'Offline Help', label, witness: 'Opened the selected installed guide after actual session expiry' });
+    }
+    await browser.evaluate(home + '.click()');
+    const all = '[...document.querySelectorAll(".help-body summary")].find(summary => summary.innerText === "All guides")';
+    await browser.observed(all);
+    await browser.evaluate(all + '.click()');
+    await browser.observed(all + '?.parentElement.open && ' + all + '?.parentElement.querySelector("button")');
+    checks.push({ scope: 'Offline Help', label: 'All guides', witness: 'Expanded the installed guide list after native authentication loss' });
+    for (const region of ['.help-rail', '.help-body']) {
+      for (const label of ['Indexes and sources', 'Search and evidence', 'Agent connections']) {
+        await browser.evaluate(home + '.click()');
+        await browser.observed(action('document.querySelector(' + JSON.stringify(region) + ')', label));
+        await browser.evaluate(action('document.querySelector(' + JSON.stringify(region) + ')', label) + '.click()');
+        await browser.observed('document.querySelector(".help-article h1")?.textContent.trim().length');
+        checks.push({ scope: 'Offline Help', label, witness: 'Read the selected installed article in the actual expired session' });
+      }
+    }
+  }
   const back = '[...document.querySelectorAll("main nav button")].find(button => button.textContent.trim() === "Management")';
   await browser.observed(back);
   await browser.evaluate(back + '.click()');
@@ -624,7 +1097,73 @@ async function enableFixtureEvidenceTools(cli, fixture, control) {
   }
 }
 
-async function recordedActivity(browser, { client, control, folder, project, ownerSha256 }) {
+async function auditCoverageFixture(root, workspace) {
+  const sid = process.env.AIRK_UI_REVIEW_EXPECTED_SID;
+  assert.match(sid ?? '', /^S-1-5-21-(?:\d+-){3}\d+$/);
+  const source = "$ErrorActionPreference='Stop'; . ./scripts/dev/assert-human-execution.ps1; " +
+    "$sid=$args[0]; $scratch=$args[1]; $root=$args[2]; $workspace=$args[3]; " +
+    "$null=Assert-AirkHumanExecution -ExpectedSid $sid; " +
+    "if(!$workspace){$null=Assert-AirkOutputParent -Path (Join-Path $root 'fictional-coverage') -Root $scratch -ExpectedSid $sid; exit}; " +
+    "$null=Assert-AirkCreatedOutput -Path $workspace -Root $scratch -ExpectedSid $sid; " +
+    "foreach($entry in (Get-ChildItem -LiteralPath $workspace -Recurse -Force)){ " +
+    "if($entry.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected link in coverage fixture'}; " +
+    "if((Get-Acl -LiteralPath $entry.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw 'Coverage fixture output has a foreign owner'} }";
+  const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-CommandWithArgs', source, sid, await realpath(tmpdir()), root, workspace ?? ''];
+  const checked = await command('pwsh', args, fileURLToPath(new URL('../../', import.meta.url)), 20000);
+  assert.equal(checked.code, 0, 'The isolated coverage source failed its identity or output audit: ' + checked.stderr);
+}
+
+async function seedCoverageFixture({ cli, fixture, control, folder, binding }) {
+  const root = await realpath(folder);
+  assert.ok(within(await realpath(tmpdir()), root), 'Refuse to extend a folder outside the private fixture');
+  assert.match(binding, /^[a-f0-9]{64}$/);
+  await auditCoverageFixture(root);
+  const workspace = await mkdtemp(join(root, 'fictional-coverage-'));
+  const target = basename(workspace);
+  const data = [...Array(18)].flatMap((_, index) => [
+    [join(workspace, 'tests', 'probe_' + index + '.rs'), '#[test]\nfn verifies_probe_' + index + '() { assert_eq!(fictional::wb_probe(), 20); }\n'],
+    [join(workspace, 'component_reporting_area_' + index, 'mod.rs'), 'pub fn report_' + index + '() -> usize { ' + index + ' }\n'],
+  ]);
+  for (const [path, bytes] of data) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, bytes, { flag: 'wx' });
+  }
+  await auditCoverageFixture(root, workspace);
+  const base = ['--output', 'json', '--service-runtime-dir', control];
+  const show = await command(cli, [...base, 'settings', 'show'], fixture);
+  assert.equal(show.code, 0);
+  const changes = [['tools.liveCheck', 'off'], ['map.budget.under500', 100], ['covering.maxExamined', 10]];
+  const input = { expected_revision: JSON.parse(show.stdout).revision, changes: changes.map(([key, value]) => ({ key, value })) };
+  const child = spawn(cli, [...base, 'settings', 'apply'], { cwd: fixture, windowsHide: true, signal: AbortSignal.timeout(10000), stdio: ['pipe', 'pipe', 'pipe'] });
+  const chunks = [];
+  child.stdout.on('data', chunk => chunks.push(chunk));
+  child.stderr.resume();
+  const closed = once(child, 'close');
+  child.stdin.end(JSON.stringify(input));
+  assert.equal((await closed)[0], 0, 'The isolated native settings owner refused bounded test settings');
+  const settings = JSON.parse(Buffer.concat(chunks));
+  for (const [key, value] of changes) assert.equal(settings.entries.find(entry => entry.key === key)?.value, value);
+  settingsCommands.push({ command: [cli, ...base, 'settings', 'apply'], input, exit: 0 });
+  const scope = [...base, '--service-project', binding];
+  const queued = await command(cli, [...scope, 'index'], fixture);
+  assert.equal(queued.code, 0, 'Could not queue the private fixture scan: ' + queued.stderr);
+  let job = JSON.parse(queued.stdout).job;
+  const id = job.id;
+  const deadline = AbortSignal.timeout(18000);
+  const get = [...scope, 'jobs', 'get', id];
+  while (job.state === 'pending' || job.state === 'running') {
+    deadline.throwIfAborted();
+    const polled = await command(cli, get, fixture, 3000);
+    assert.equal(polled.code, 0);
+    job = JSON.parse(polled.stdout).job;
+    assert.equal(job.id, id);
+    assert.equal(job.project, binding);
+  }
+  assert.equal(job.state, 'succeeded');
+  settingsCommands.push({ command: [cli, ...scope, 'index'], exit: 0, job: id, source: target });
+}
+
+async function recordedActivity(browser, { client, control, folder, project, ownerSha256, checks }) {
   const args = ['--exact', 'workbench::host::tests::scope_owner_subprocess', '--ignored', '--nocapture'];
   const owner = spawn(client, args, {
     cwd: folder, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
@@ -683,7 +1222,18 @@ async function recordedActivity(browser, { client, control, folder, project, own
       field.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     assert.equal(await browser.evaluate(message + '.value'), 'Check the isolated fixture.');
+    const beforePrepare = observations.length;
     await act(element('[data-help-action=prepare-turn]'));
+    if (checks) {
+      const preview = (await waitFor('workbench.prepare_turn', beforePrepare, row => row.envelope.ok)).envelope.result;
+      assert.equal(await realpath(preview.binding.working_directory), await realpath(folder));
+      assert.equal(await realpath(preview.binding.intended_write_folder), await realpath(folder));
+      const tree = 'document.querySelector(".wk-project-tree")';
+      const summary = '[...(' + tree + ').querySelectorAll("summary")].find(node => node.querySelector(".wk-badge.wk-write")?.textContent === "intended")';
+      await browser.observed(summary);
+      assert.equal(await browser.evaluate('(() => {const summary=' + summary + '; const node=summary.parentElement; const before=node.open; summary.click(); return node.open!==before;})()'), true);
+      checks.push({ scope: 'Export folder tree', label: 'Intended folder', witness: 'Checked the exact native work and intended-write folder, then toggled its named tree section' });
+    }
     await act(element('[data-help-action=send-turn]'));
     const turn = element('[aria-label="Current turn"]');
     await browser.observed(turn + '?.innerText.includes("fixture cwd verified")');
@@ -811,7 +1361,9 @@ async function main({ entry, fixture, cli, control, output, build, sums, project
     if (await browser.evaluate('location.pathname') !== bookmark.pathname) {
       await browser.call('Page.navigate', { url: bookmark.href });
     }
-    inventory.overview = await overview(browser);
+    const qualify = process.env.AIRK_ADMIN_CONTROL_REACHABLE === '1';
+    if (qualify) inventory.reachable = { checks: [], failures: [] };
+    inventory.overview = await overview(browser, output, inventory.reachable?.checks);
     let binding;
     if (project && process.env.AIRK_ADMIN_CONTROL_USAGE_MEASUREMENTS === '1') {
       const indexPage = successful(await waitFor('indexes.list'), 'projects').page;
@@ -819,20 +1371,51 @@ async function main({ entry, fixture, cli, control, output, build, sums, project
       binding = indexPage.projects.find(({ registration }) => locator(registration.root) === locator(folder))?.registration.binding;
       assert.ok(binding, 'The fixture workbench folder needs an exact native usage binding');
       inventory.workbenchSearch = await workbenchSearch(browser, project);
+      if (qualify) await workbenchContextJourney({ browser, ...inventory.reachable });
       await browser.call('Page.navigate', { url: bookmark.href });
     }
-    inventory.usage = await usage(browser, output, { cli, fixture, control, binding });
-    if (project) {
-      inventory.workbenchSearch ??= await workbenchSearch(browser, project);
-      inventory.evidence = {};
-      await workbenchEvidence(browser, entry.origin, project, inventory.evidence);
-      await enableFixtureEvidenceTools(cli, fixture, control);
-      await workbenchEvidence(browser, entry.origin, project, inventory.evidence, true);
-      if (ownerSha256) inventory.runActivity = await recordedActivity(browser, { client, control, folder, project, ownerSha256 });
+    inventory.usage = await usage(browser, output, { cli, fixture, control, binding }, inventory.reachable?.checks);
+    if (qualify && binding) {
+      try { await quietUsage(browser, entry.origin, { cli, fixture, control, binding }, inventory.reachable.checks); }
+      catch (error) { inventory.reachable.failures.push({ name: 'Usage with no activity and with recording off', message: error.message }); }
     }
-    inventory.expiredSession = await expiredSession(browser, entry.origin);
+    if (project) {
+      if (!inventory.workbenchSearch) {
+        inventory.workbenchSearch = await workbenchSearch(browser, project);
+        if (qualify) await workbenchContextJourney({ browser, ...inventory.reachable });
+      }
+      inventory.evidence = {};
+      await workbenchEvidence(browser, entry.origin, project, inventory.evidence, false, inventory.reachable?.checks);
+      await enableFixtureEvidenceTools(cli, fixture, control);
+      if (qualify && binding && process.env.AIRK_ADMIN_CONTROL_COVERAGE_FIXTURE === '1') {
+        try { await seedCoverageFixture({ cli, fixture, control, folder, binding }); }
+        catch (error) { inventory.reachable.failures.push({ name: 'Populated and bounded evidence corpus', message: error.message }); }
+      }
+      await workbenchEvidence(browser, entry.origin, project, inventory.evidence, true, inventory.reachable?.checks);
+      if (ownerSha256) {
+        await browser.call('Page.navigate', { url: entry.origin + '/admin/spaces/' + project + '/workbench/search' });
+        await browser.observed('document.querySelector("#wb-query")');
+        inventory.runActivity = await recordedActivity(browser, { client, control, folder, project, ownerSha256, checks: inventory.reachable?.checks });
+      }
+    }
+    if (project && qualify) {
+      const { checks, failures } = inventory.reachable;
+      const context = { browser, origin: entry.origin, project, observations, waitFor, checks, failures };
+      await managementJourneys(context);
+      await workbenchRailJourney(context);
+    }
+    if (qualify) {
+      try { await reconnectSession(browser, entry.origin, inventory.reachable.checks); }
+      catch (error) { inventory.reachable.failures.push({ name: 'Unreachable session and retry', message: error.message }); }
+    }
+    if (qualify && process.env.AIRK_ADMIN_CONTROL_EMPTY_INDEXES === '1') {
+      try { await emptyIndexJourney(browser, entry.origin, { cli, fixture, control }, inventory.reachable.checks); }
+      catch (error) { inventory.reachable.failures.push({ name: 'Overview after fixture index retirement', message: error.message }); }
+    }
+    inventory.expiredSession = await expiredSession(browser, entry.origin, inventory.reachable?.checks);
     assert.deepEqual(errors, []);
     assert.ok(Object.values(inventory.evidence ?? {}).every(test => test.passed), 'One or more native Evidence desk checks failed');
+    assert.deepEqual(inventory.reachable?.failures ?? [], [], 'One or more reachable-control journeys failed');
     complete = true;
   } catch (error) {
     failedPage = await observeBrowserControls(browser).catch(() => undefined);
