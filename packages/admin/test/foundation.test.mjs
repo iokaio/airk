@@ -84,6 +84,22 @@ test('name resolution uses only supplied scope, preserving observed folders and 
     assert.equal(names.resolve(entry.kind, entry.id).label, entry.name);
   }
 });
+test('names can be numeric or short hex-letter words while identity-shaped values are hidden', () => {
+  const examples = [
+    ['2026001', '2026001'],
+    ['deadbeef', 'deadbeef'],
+    ['a123bcd', 'Unavailable project (refresh)'],
+    ['51c283dd-f839-4c72-9df5-7859e021b680', 'Unavailable project (refresh)'],
+    ['1234567890123456', 'Unavailable project (refresh)'],
+    ['deadbeefdeadbeef', 'Unavailable project (refresh)'],
+    ['prj_0123abcd', 'Unavailable project (refresh)'],
+  ];
+  const names = createNameResolver(examples.map(([name], i) => ({ kind: 'project', id: 'internal-' + i, name })));
+  for (const [index, [name, label]] of examples.entries()) {
+    assert.equal(names.resolve('project', 'internal-' + index).label, label, name);
+  }
+});
+
 test('a typed success, pending read and delayed read refusal keep their distinct states and permitted actions', () => {
   const action = { label: 'View indexing job', href: '/jobs' };
   const description = {
