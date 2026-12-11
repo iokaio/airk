@@ -21,7 +21,7 @@ import { browserReviewAction, isBrowserReviewRoute } from './ReviewScreen';
 import { guidedEvidenceAction } from './EvidenceToolsScreen';
 import { isGuidedEvidenceRoute } from './guidedEvidence';
 import { PreparedActions } from './preparedActions';
-import { observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, serviceInstanceOf, type CallResult } from './api';
+import { browserServiceUnreachable, observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, serviceInstanceOf, type CallResult } from './api';
 import { endsSession } from './envelope';
 import { presentationComponents } from '../../ui/src/presentation';
 import { PageVisible } from './pageVisibility';
@@ -107,6 +107,7 @@ export type Gate =
   | { kind: 'opening' }
   | { kind: 'invalid-page' }
   | { kind: 'startup-error' }
+  | { kind: 'service-unreachable' }
   | { kind: 'none' }
   | { kind: 'expired' }
   | { kind: 'logged_out' }
@@ -124,6 +125,10 @@ function SessionNotice({ gate, browser, service, onHelp, onRetry }: {
     opening: { title: 'Opening AIRK Management', instruction: <p role="status">Checking the local service and session.</p> },
     'invalid-page': { title: 'Page unavailable', instruction: <p>Open Overview to return to Management.</p> },
     'startup-error': { title: 'Could not open this page', instruction: <p>AIRK couldn’t restore the requested page.</p> },
+    'service-unreachable': {
+      title: 'Cannot reach AIRK Service',
+      instruction: <p>Check that the local service is running, then check this connection again.</p>,
+    },
     none: { title: 'Open AIRK Management', instruction: <p>Run <code>airk open</code> in a terminal to open a new session.</p> },
     expired: {
       title: 'Your session expired',
@@ -141,7 +146,7 @@ function SessionNotice({ gate, browser, service, onHelp, onRetry }: {
     <h1>{observed ?? message.title}</h1>
     <div class="admin-session-actions">
       {message.instruction}
-      {gate.kind === 'startup-error' && <button type="button" onClick={onRetry}>Check again</button>}
+      {(gate.kind === 'startup-error' || gate.kind === 'service-unreachable') && <button type="button" onClick={onRetry}>Check again</button>}
       {gate.kind !== 'opening' && <button type="button" class="secondary" onClick={onHelp}>Read offline Help</button>}
     </div>
   </>;
@@ -203,13 +208,13 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       if (lifetime.signal.aborted || currentSession() !== lifecycleSession) return;
       if (result.kind !== 'no_session' && endsSession(result)) {
         update('sign_in');
-        dropSession();
+        dropSession('expired');
         return;
       }
       const nextInstance = observedInstance(result);
       if (nextInstance && nextInstance !== previousInstance) {
         update(previousInstance ? 'restarted' : 'sign_in');
-        dropSession();
+        dropSession('expired');
         return;
       }
       update(nextInstance ? 'original' : result.kind === 'transport' ? 'unavailable' : 'checking');
@@ -307,14 +312,29 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
 
   // Observe session revocation before mounted controls can issue a request.
   // A passive listener can miss an immediate native auth-ended notification.
-  useLayoutEffect(
-    () =>
-      onSessionChange((next) => {
-        setSession(next);
-        if (next === null) setGate(previous => previous ?? { kind: 'expired' });
-      }),
-    [browser],
-  );
+  useLayoutEffect(() => {
+    let checking: AbortController | undefined;
+    const unsubscribe = onSessionChange((next, end) => {
+      setSession(next);
+      checking?.abort();
+      if (next !== null) return;
+      if (end || !browser) {
+        setGate(previous => previous ?? { kind: end ?? 'expired' });
+        return;
+      }
+      // A dropped browser session without a reason must not imply an expired credential.
+      setGate(previous => previous ?? { kind: 'opening' });
+      const probe = new AbortController();
+      checking = probe;
+      void observeBrowserHealth(AbortSignal.any([probe.signal, AbortSignal.timeout(5_000)])).then(result => {
+        if (probe.signal.aborted || currentSession() !== null) return;
+        const kind = browserServiceUnreachable(result) ? 'service-unreachable'
+          : result.kind !== 'no_session' && endsSession(result) ? 'expired' : 'none';
+        setGate(previous => previous?.kind === 'opening' ? { kind } : previous);
+      });
+    });
+    return () => { checking?.abort(); unsubscribe(); };
+  }, [browser]);
 
   const endWith = (next: Gate): void => {
     setGate(next);
@@ -382,7 +402,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           : <>
             {pageTitle && <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p>}
             <section class="panel gate admin-session-gate" aria-label="AIRK session">
-              <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} onRetry={() => setPage('overview')} />
+              <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} onRetry={() => gate.kind === 'service-unreachable' ? window.location.reload() : setPage('overview')} />
             </section>
             {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
           </>

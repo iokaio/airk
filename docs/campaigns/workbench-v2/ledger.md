@@ -12324,3 +12324,7 @@ complete native Help results captured at the network boundary.
   tooltip and visible digest was replaced because the approved preview uses
   an indexed version label and closed Technical details. The replacement
   asserts the exact attachment, full revision and digest in the disclosure.
+
+### Browser Admin review on 10 December 2026
+
+- The legacy `Signed` assertions in `r20Lifecycle.test.mjs` inspected a retired standalone component. The production Management shell now retains its rail and renders the session notice in the active page. A headless DOM regression checks the exact restart, stop, signed-out and expired instructions in that shell, then opens offline Help without sending any native change. The lifecycle tests still verify confirmation, request custody and exact native reads.

@@ -5,7 +5,7 @@ import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
-import { observeBrowserHealth, observedInstance } from './api';
+import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, dropSession } from './session';
 import { endsSession } from './envelope';
 import type { PreviousServiceExit } from '../../contracts-gen/i3';
@@ -14,8 +14,6 @@ import type { PreviousServiceExit } from '../../contracts-gen/i3';
 async function start(): Promise<void> {
   const root = document.getElementById('app');
   if (root === null) return;
-  document.body.classList.add('airk-surface');
-  bindAppearanceControl(document.body, browserAppearancePreference(window));
   const { pathname, hash, search } = window.location;
   // The root redirect carries the old fragment to the project picker.
   const legacyHelp = hash === '#help' && (pathname === '/admin' || pathname === '/admin/' || pathname === PICKER);
@@ -39,24 +37,41 @@ async function start(): Promise<void> {
   document.title = route.view === 'help' ? 'Help' : route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Management';
   if (route.space === 'service' && route.area === 'manage') {
     if (route.view !== 'help') render(<App initialGate={{ kind: 'opening' }} browserView={route.view} />, root);
-    const health = route.view === 'help' ? null : await observeBrowserHealth();
+    const health = route.view === 'help' ? null : await observeBrowserHealth(AbortSignal.timeout(5_000));
     const instance = health ? observedInstance(health) : null;
     const previous = health?.kind === 'ok'
       ? (health.envelope.result as { observation?: { previous_exit?: PreviousServiceExit } } | undefined)?.observation?.previous_exit
       : undefined;
     const expired = health !== null && health.kind !== 'no_session' && endsSession(health);
-    if (!expired) adoptBrowserSpace(route.space, instance, previous);
-    render(<App initialGate={{ kind: expired ? 'expired' : 'none' }} browserView={route.view} />, root);
+    const unreachable = health !== null && browserServiceUnreachable(health);
+    const kind = expired ? 'expired' : unreachable ? 'service-unreachable' : 'none';
+    if (kind === 'none') adoptBrowserSpace(route.space, instance, previous);
+    else dropSession(kind);
+    render(<App initialGate={{ kind }} browserView={route.view} />, root);
   } else {
     adoptBrowserSpace(route.space, null);
     render(<BrowserProjectPage route={route} />, root);
   }
 }
 
-void start().catch(() => {
-  const root = document.getElementById('app');
-  if (root === null) return;
-  root.className = '';
-  dropSession();
-  render(<App key="startup-error" initialGate={{ kind: 'startup-error' }} browserView="overview" />, root);
-});
+function mount(): void {
+  void start().catch(() => {
+    const root = document.getElementById('app');
+    if (root === null) return;
+    root.className = '';
+    dropSession();
+    render(<App key="startup-error" initialGate={{ kind: 'startup-error' }} browserView="overview" />, root);
+  });
+}
+
+function initializeAppearance(): void {
+  document.body.classList.add('airk-surface');
+  bindAppearanceControl(document.body, browserAppearancePreference(window));
+}
+
+// The CSP-authorized script runs before the opening shell is parsed.
+if (document.body) initializeAppearance();
+else document.addEventListener('DOMContentLoaded', initializeAppearance, { once: true });
+if (document.readyState === 'loading' && !document.getElementById('app')) {
+  document.addEventListener('DOMContentLoaded', mount, { once: true });
+} else mount();

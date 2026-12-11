@@ -6,11 +6,14 @@
 <meta name="referrer" content="no-referrer">
 <title>AIRK Management</title>
 <link rel="stylesheet" href="{{APP_CSS}}" integrity="{{APP_CSS_SRI}}">
-<script type="module" src="{{APP_JS}}" integrity="{{APP_JS_SRI}}"></script>
 </head>
-<body class="airk-surface" data-airk-appearance="dark">
+<body class="airk-surface">
+<script src="{{APP_JS}}" integrity="{{APP_JS_SRI}}"></script>
 <div id="app">
-<header class="wk-title-bar"><div class="wk-brand"><i aria-hidden="true"></i><span>AIRK Management</span></div></header>
+<header class="wk-title-bar">
+<div class="wk-brand"><i aria-hidden="true"></i><span>AIRK Management</span></div>
+<div class="airk-appearance"><button class="airk-appearance-toggle" type="button" role="switch" aria-label="Dark appearance" aria-checked="true" disabled><span class="airk-appearance-track" aria-hidden="true"></span>Dark</button></div>
+</header>
 <div class="layout admin-console wk-theme browser-management">
 <nav class="wk-navigation" aria-label="AIRK main navigation">
 <a href="/admin/spaces/service/manage/overview">Overview</a>

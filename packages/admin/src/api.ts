@@ -165,7 +165,7 @@ async function send(session: Session, operation: Operation, body: unknown, ackno
     const owner = nativeLifetimeOf(session);
     if (!owner) return { kind: 'no_session' };
     const result = await owner.call(operation, body);
-    if (result.kind !== 'no_session' && endsSession(result) && currentSession() === session) dropSession();
+    if (result.kind !== 'no_session' && endsSession(result) && currentSession() === session) dropSession('expired');
     return result;
   }
   const lifecycle = operation === 'service.stop' || operation === 'service.restart';
@@ -181,6 +181,10 @@ function ownerSettingsOnly(): CallResult {
 export function observedInstance(reply: CallResult): string | null {
   const instance = reply.kind === 'ok' ? record(record(reply.envelope.result)?.observation)?.instance : undefined;
   return typeof instance === 'string' && /^[0-9a-f]{32}$/.test(instance) ? instance : null;
+}
+
+export function browserServiceUnreachable(result: CallResult): boolean {
+  return result.kind === 'transport' && (result.status === null || result.status >= 500);
 }
 
 export function observeBrowserHealth(signal?: AbortSignal): Promise<CallResult> {

@@ -67,6 +67,7 @@ test('Overview keeps observed states and full public replies in the real Browser
       let result;
       if (operation === 'service.health') {
         if (service === 'startup') await startup.promise;
+        if (service === 'unreachable') return response.writeHead(503).end();
         if (service === 'expired') {
           return response.writeHead(401, { 'Content-Type': 'application/json' })
             .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: false,
@@ -312,6 +313,21 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify(project) + ')'), false);
         await capture('review-project-selection');
       });
+      await t.test('an unreachable service offers a retry without treating the session as expired', async () => {
+        service = 'unreachable';
+        const start = requests.length;
+        await browser.call('Page.navigate', { url: origin + route });
+        await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Cannot reach AIRK Service"');
+        assert.deepEqual(requests.slice(start).map(({ operation }) => operation), ['service.health']);
+        assert.equal(await browser.evaluate(navigation('Help') + '.disabled'), false);
+        assert.equal(await browser.evaluate(navigation('Indexes and sources') + '.disabled'), true);
+        await capture('session-service-unreachable');
+        service = 'healthy';
+        await browser.evaluate('[...document.querySelectorAll(".admin-session-gate button")].find(button => button.textContent === "Check again").click()');
+        await browser.observed('document.querySelector(".admin-overview")?.innerText.includes("The service is running")');
+        assert.equal(await browser.evaluate('location.pathname'), route);
+      });
+
       await t.test('an expired session offers a local reopening instruction and offline Help', async () => {
         service = 'expired';
         const start = requests.length;
