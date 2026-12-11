@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,8 @@ import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const bookmark = '/admin/spaces/service/manage/agents';
+const route = '/admin/spaces/service/manage/agents';
+const bookmark = route + '#agents?view=workspaces';
 const folder = 'C:/Fixture workspace';
 const indexIds = ['idx_' + 'bb'.repeat(16), 'idx_' + 'aa'.repeat(16)];
 const setIds = ['prj_' + 'dd'.repeat(16), 'prj_' + 'cc'.repeat(16)];
@@ -24,9 +25,10 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
   });
   let entries = [saved];
   const calls = [];
+  const requests = new EventEmitter();
   const server = createServer(async (request, response) => {
     if (request.method === 'GET') {
-      if (request.url === bookmark) {
+      if (request.url === route) {
         response.writeHead(200, { 'Content-Type': 'text/html' })
           .end('<!doctype html><div id="app"></div><script type="module" src="/app.js"></script>');
       } else if (request.url === '/app.js') {
@@ -41,6 +43,7 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     let result = {};
     if (operation === 'scope.default' || operation === 'scope.defaults') {
       calls.push({ operation, body });
+      requests.emit(operation);
       if (operation === 'scope.default') {
         const { folders, index_ids, index_set_ids } = body.workspace_scope_default;
         entries = index_ids.length || index_set_ids.length
@@ -77,8 +80,13 @@ test('Browser Admin reopens stored defaults in order and submits only whole-inde
     await browser.observed(button(label) + ' && !' + button(label) + '.disabled');
     await browser.evaluate(button(label) + '.click()');
   }
+  let opened = false;
   async function reopen() {
-    await browser.call('Page.navigate', { url });
+    const read = once(requests, 'scope.defaults', { signal: AbortSignal.timeout(10_000) });
+    if (opened) await browser.call('Page.reload', { ignoreCache: true });
+    else await browser.call('Page.navigate', { url });
+    opened = true;
+    await read;
     await browser.observed(panel + '?.innerText.includes("Recorded reports")');
     await click('Edit ' + folder);
     await browser.observed(selected + '.length === 4');
