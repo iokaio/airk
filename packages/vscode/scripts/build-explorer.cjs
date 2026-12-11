@@ -188,6 +188,7 @@ async function build() {
     checkInputs('Editor Management browser', management.metafile, [
         '../admin/src/AgentProfiles.tsx',
         '../admin/src/projectSpace.ts',
+        '../admin/src/WorkbenchPresentation.ts',
         '../admin/src/CatalogObservation.tsx',
         '../admin/src/CatalogProjectSettings.tsx',
         '../admin/src/WorkbenchExportControls.tsx',
