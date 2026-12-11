@@ -168,7 +168,7 @@ Three full-workspace Windows runs on unchanged inputs each passed 6,083 active t
 
 When a scoped index status read reaches its deadline during the service startup window, AIRK reports **Service starting** (decision 84). Index readiness and counts are unknown until the service supplies an observation. After the startup window, a read that reaches its deadline reports the timeout.
 
-AIRK applies the resident-project cap when admitting a new project. The available memory budget can lower the limit further. Balanced and Responsive cap resident projects at 1 below 15 GiB of detected RAM, 2 from 15 to below 30 GiB, 4 from 30 to below 60 GiB, and 8 at 60 GiB or more. Throughput doubles those caps. An explicit memory override uses the computed limit from its configured budget. The default Balanced preset keeps at most one project resident on an 8 GiB machine. [Resident-project caps](../campaigns/workbench-v2/ledger.md#6-december-2026--resident-project-caps-user-decision-prepmemory-reservation)
+AIRK offers at least two resident project slots, including on a one- or two-CPU machine. The default Balanced preset offers two slots on 8 GiB and 16 GiB machines. Each worker still needs memory admission, and queued work waits for memory when the next worker cannot fit. Service resources shows the effective slot count. [Decision 98](../campaigns/workbench-v2/decisions.md#workbench-v2-decisions) · [Service resource limits](../architecture/service/service-resources.md)
 
 ### Contributor guidance
 
