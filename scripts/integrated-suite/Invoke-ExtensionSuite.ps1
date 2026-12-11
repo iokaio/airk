@@ -19,7 +19,10 @@ param(
     [switch]$AllowServiceRemoval
 )
 $ErrorActionPreference = 'Stop'
-$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..18 | ForEach-Object {"13.$_"}))
+if ('13.12' -in $Case) {
+    throw 'Case 13.12 is the manual N15 browser handoff. See vscode-extension.md in scripts/integrated-suite.'
+}
+$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..18 | Where-Object { $_ -ne 12 } | ForEach-Object {"13.$_"}))
 if ($PSBoundParameters.ContainsKey('Case')) {
     if (!$Case.Count) { throw 'empty_case_selection: select at least one editor case.' }
     foreach ($id in $Case) {
@@ -95,7 +98,7 @@ foreach ($id in $cases) {
             Add-OwnedDirectory (Join-Path $folder $relative)
         }
     }
-    if ($id -in '13.11','13.12','13.16') {
+    if ($id -in '13.11','13.16') {
         $slots = @('records-a','records-b')
         if ($id -eq '13.16') {
             $slots = @('records-a')
@@ -176,7 +179,7 @@ if ('13.1' -in $cases) {
     }
 }
 $recordFixtureCleanup = @{}
-foreach ($id in $cases | Where-Object { $_ -in '13.11','13.12','13.16' }) {
+foreach ($id in $cases | Where-Object { $_ -in '13.11','13.16' }) {
     $cleanupReceipt = Join-Path $run "$id/records-fixture-cleanup.json"
     $paths = @($recordFixtures[$id] | ForEach-Object { Get-AirkCheckedPath (Join-Path $run "$id/$($_.slot)") $run })
     $removable = if (Test-Path -LiteralPath $cleanupReceipt -PathType Leaf) {

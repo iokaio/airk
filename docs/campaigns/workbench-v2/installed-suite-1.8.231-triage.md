@@ -53,7 +53,7 @@ For cases with multiple findings, the class identifies the primary reason the re
 | 13.9 | c | Baseline Search timed out before any service interruption. |
 | 13.10 | c | The covering-index search timed out before the native member and displayed-name checks. |
 | 13.11 | a | Workspaces uses named checkboxes under This window and a separate reviewed Apply. Export Records now asks for classes before exporting. The suite selects the exact fixture set, exports Review notes, and compares the complete page with the same native limit. |
-| 13.12 | b | The VS Code command that formerly dispatched the exact portable Records request now only opens Record settings. The retained editor timed out waiting for the former reviewed mutation. The browser and native transfer journeys provide separate coverage. The editor requirement needs an owner decision and product work. |
+| 13.12 | a | The retained editor timed out waiting for the retired exact portable Records request. The 10 December owner decision keeps exact operations in the CLI. The case now points to the manual N15 handoff, which opens the exact project's Local records signed in. The browser download and native v3 round trip run in 6.11. [Owner decision](ui-fix-inventory.md#owner-decisions-on-the-interface) · [N15 steps](../../../scripts/integrated-suite/vscode-extension.md#1312-browser-import-handoff) |
 | 13.13 | e | The manifest assertions passed, and 13.1 opened the Workbench via the contributed activity-bar command. The rendered driver searched only for one ARIA role, and no click dispatched. It now checks the AIRK-labeled tab or button in the actual activity bar and still requires Workbench to open. |
 | 13.15 | a | Management uses the shared Service controls with two separate Review buttons and typed confirmation. The case opens authenticated Service status details to bind the starting instance, then checks stop, Start and the same panel's reconnection. |
 | 13.17 | a | Current Service has Check again and current Jobs and logs has the Logs tab and Check recent service logs. The case checks exact native exit identity in the disclosures and warning visibility in the corresponding Service notice or Logs row. |
@@ -73,13 +73,11 @@ For cases with multiple findings, the class identifies the primary reason the re
 | 10.1, 10.2, 10.3, 10.4, 10.5 | e | There was no verified pre-WAL predecessor. The available signed 1.8.230 was post-WAL. All five still require the pre-WAL input. |
 | 11 | f | The incomplete 5.1, 5.12 and 6.9 captures blocked the full comparison. Those input captures should be reachable. The owner still performs the final comparison. |
 | 12.4 | f | The exact seed-release callback exited 1 before the empty-slot editor could launch. Expected reachable with corrected seed removal. |
-| 13.16 | e | The two-window case needs simultaneous visible windows. The run authorized one window at a time. |
-| 15.1, 15.4-gui | e | Both graphical installer journeys were outside the authorized headless/one-window selection. |
+| 13.16 | e | The 1.8.231 run authorized one visible window at a time. The coordinator's 1.8.232 lane now permits two simultaneous private VS Code windows, so the case is selectable. |
+| 15.1, 15.4-gui | e | Both graphical installer journeys were outside the 1.8.231 window authorization. The coordinator's 1.8.232 lane permits them once the disposable fixture prerequisites pass. |
 | 15.3, 15.4-silent, 15.5, 15.6, 15.7, 15.8, 15.9, 15.10-inno, 15.10-portable | f | All nine were behind the default-keep seed-release gate. Expected reachable with corrected removal, clean fixture registration and the reviewed candidate inputs. |
 
-## Product handoff
-
-- **13.12 · VS Code Workbench and Records owners.** The command registration and implementation at [workbench/index.ts](../../../packages/vscode/src/workbench/index.ts#L64) and [its command binding](../../../packages/vscode/src/workbench/index.ts#L132) point to Management Record settings. [The shared editor view](../../../packages/vscode/src/editorWebview/management.tsx#L69) shows access, retention and activity. Neither path reaches the case's reviewed v3 mutation and reply. Confirm the approved host for the installed editor acceptance requirement. If the editor owns the journey, give it explicit review, apply, stale/duplicate refusal and result controls bound to the existing v3 Records owner. If the approved route hands off to the browser, expose and qualify that signed-in handoff with the same exact target, operation and receipt checks. The suite retains its failure until that mapping is confirmed.
+## Follow-up
 - **3.4 and 4.3 · combined reads and native qualification owners.** These are known comparability hazards when another fixture writes catalog state. The combined frontend explicitly refuses expired scope, and 4.3's raw replies differ in catalog revision and scope identity. Neither observation proves that a stable scoped read is defective. The 1.8.232 run should retain equivalent-input receipts from the stable lane and use 4.9 for concurrent traffic. [Native refusal](../../../crates/airk-frontend/src/combined_frontend/invocation.rs#L199)
 
 ## Offline evidence

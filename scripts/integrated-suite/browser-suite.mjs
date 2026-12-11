@@ -158,7 +158,7 @@ async function runCase(id, fixture) {
       const dirs = input.recordFixtures[id].filter(f => f.slot !== 'load-writer').map(({slot,fixtureName}) => ({
         slot, fixtureName, directory: join(input.tmp,id,slot),
       }));
-      await records.withRecordProject(c, dirs, owned => journeys[id](c,owned));
+      await records.withRecordProject(c, dirs, owned => journeys[id](c,owned), {verifyTransferRetirement: id === '6.11'});
     } else if (id === '6.4' && !fixture) {
       await withOwnedFixture(c, async owned => {
         const page = await c.newPage();

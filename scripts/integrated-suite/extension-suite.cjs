@@ -134,7 +134,7 @@ async function runCase(input, id, preflightIssue) {
         if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('missing input', 'empty_slot_transition_required');
         if (preflightIssue) throw preflightIssue;
         if (id === '12.6') verifyUpgradePair(input);
-        if (id.startsWith('13.') && !['13.6', '13.11', '13.12', '13.16', '13.17', restrictedCase].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
+        if (id.startsWith('13.') && !['13.6', '13.11', '13.16', '13.17', restrictedCase].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
         await write(path.join(c.profile, 'User', 'settings.json'), {
             ...EDITOR_SETTINGS, ...trustSettings(id === restrictedCase), ...(['13.11','13.16'].includes(id) ? { 'files.simpleDialog.enable': true } : {}),
         });

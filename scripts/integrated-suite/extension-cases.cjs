@@ -7,7 +7,7 @@ const { createReadStream } = require('node:fs');
 const { EditorCase, CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
 const { exitControl, exitNotice, verifyServiceExit, verifyLogExit } = require('./previous-exit.cjs');
 const { catalogRows, createFixtureIndex } = require('./extension-fixture.cjs');
-const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, transferFromEditor, reviewClass } =
+const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, reviewClass } =
     require('./records-cases.cjs');
 
 const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
@@ -415,18 +415,6 @@ async function browseEditorRecords(c, fixture, notes, prepared) {
     await c.takeScreenshot('records-browsing');
 }
 
-async function editorRecordRequest(c, label, request) {
-    const file = await c.record(label + '-request', request);
-    await c.request('recordInput', { file: path.basename(file) });
-    await Promise.all([
-        c.command('airk.workbench2.runRecordRequest'),
-        c.ui.confirm('Run request', ['Run the Workbench record request in the active editor using your local AIRK installation?']),
-    ]);
-    const reply = await c.request('recordReply');
-    await c.record(label + '-editor', reply);
-    return reply;
-}
-
 const cases = {
     async '12.1'(c) {
         const check = await c.process('python', ['-B', path.join(__dirname, 'extension-inventory.py'),
@@ -815,12 +803,6 @@ const cases = {
     },
     async '13.11'(c) {
         await withEditorRecords(c, (fixture, notes) => browseEditorRecords(c, fixture, notes));
-    },
-    async '13.12'(c) {
-        await withEditorRecords(c, async (fixture, [note]) => {
-            await transferFromEditor(c, fixture, note, (label, request) => editorRecordRequest(c, label, request));
-            await c.takeScreenshot('records-transfer');
-        }, { persistent: true });
     },
     async '13.13'(c) {
         const manifest = JSON.parse(await fs.readFile(path.join(c.installed,'package.json'),'utf8'));
