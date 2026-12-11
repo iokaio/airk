@@ -8280,10 +8280,8 @@ fn retained_scoring_seed_is_private_under_unix_umask_022() -> Result<()> {
         let bytes =
             airk_ipc::private_record::read_private(&control, SETTINGS_FILE, MAX_FILE_BYTES)?
                 .context("missing retained settings")?;
-        ensure!(
-            std::str::from_utf8(&bytes)?.contains(SEARCH_KEY),
-            "missing scorer setting"
-        );
+        let settings: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(settings[SEARCH_KEY], false);
         return Ok(());
     }
     let mut child = Command::new(std::env::current_exe()?);

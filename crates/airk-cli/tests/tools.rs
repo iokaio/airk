@@ -2358,6 +2358,10 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
     parity.substitute_path(state.path(), "<STATE>");
     parity.service(&service);
     parity.mask_json_fields(CLOCK_FIELDS);
+    // The old transcript records Windows verbatim paths. Match the fixture's
+    // exact registered paths on hosts where that form does not exist.
+    let registered_root = parity.canonical(&serde_json::to_string(&service.project.root)?);
+    let registered_state = parity.canonical(&serde_json::to_string(&service.project.data_root)?);
     for command in [
         vec!["pause"],
         vec!["resume"],
@@ -2397,12 +2401,19 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
             &mut io,
             Some(service.fixture_discovery()),
         );
+        let expected = if cfg!(windows) {
+            old.stdout
+        } else {
+            old.stdout
+                .replace(r#""<ROOT_CANONICAL:json>""#, &registered_root)
+                .replace(r#""<STATE_CANONICAL:json>""#, &registered_state)
+        };
         assert_eq!(
             (
                 Some(i32::from(code)),
                 parity.canonical(&String::from_utf8(stdout)?)
             ),
-            (old.code, old.stdout),
+            (old.code, expected),
             "{command:?}: {}",
             String::from_utf8_lossy(&stderr)
         );
@@ -3135,6 +3146,22 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
     parity.substitute_path(other_data.path(), "<OTHER_DATA>");
     parity.service(&service);
     parity.mask_json_fields(CLOCK_FIELDS);
+    // The retained transcript was captured on Windows. Unix canonical paths
+    // have no verbatim prefix, escaping or backslash separators.
+    let registration_stdout = |stdout: String| {
+        if cfg!(windows) {
+            stdout
+        } else {
+            stdout
+                .replace("<SOURCE_CANONICAL:json>", "<SOURCE>")
+                .replace("<DATA_CANONICAL:json>", "<DATA>")
+                .replace("<FRESH_CANONICAL:json>", "<FRESH>")
+                .replace(
+                    r"<FRESH_PARENT_CANONICAL:json>\\planned",
+                    "<FRESH_PARENT>/planned",
+                )
+        }
+    };
 
     // The reviewed service admits the project's first worker (fencing
     // generation 1) asynchronously after it starts, and `init` answers the
@@ -3189,7 +3216,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
     };
     assert_eq!(
         parity.canonical(&(serde_json::to_string(&project)? + "\n")),
-        initialized.stdout
+        registration_stdout(initialized.stdout)
     );
     assert_eq!(project.registration, service.project);
 
@@ -3250,7 +3277,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
         .concat());
         assert_eq!(
             (code == 0, parity.canonical(&stdout)),
-            (before.success, before.stdout),
+            (before.success, registration_stdout(before.stdout)),
             "{arguments:?}"
         );
         if code != 0 {
@@ -3285,7 +3312,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
     let (code, stdout, stderr) = ctl(&register);
     assert_eq!(
         (code == 0, parity.canonical(&stdout)),
-        (before.success, before.stdout),
+        (before.success, registration_stdout(before.stdout)),
         "{}",
         String::from_utf8_lossy(&stderr)
     );
@@ -3320,7 +3347,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
         let (code, stdout, stderr) = ctl(&current_arguments);
         assert_eq!(
             (code == 0, parity.canonical(&stdout)),
-            (before.success, before.stdout),
+            (before.success, registration_stdout(before.stdout)),
             "{binding}"
         );
         if code != 0 {

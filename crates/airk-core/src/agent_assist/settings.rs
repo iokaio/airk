@@ -2622,7 +2622,12 @@ mod tests {
             "global only in a section is ignored"
         );
         let repo = store.resolve(Some(""), Some("D:/Work/Repo/sub")).settings;
-        assert_eq!(repo.find_default_limit, if cfg!(windows) { 6 } else { 4 });
+        assert_eq!(repo.find_default_limit, 6);
+        let different_case = store.resolve(Some(""), Some("D:/work/Repo/sub")).settings;
+        assert_eq!(
+            different_case.find_default_limit,
+            if cfg!(windows) { 6 } else { 4 }
+        );
         let codes: Vec<_> = store
             .document("")
             .problems

@@ -50,15 +50,20 @@ fn me() -> String {
     crate::local_ipc::current_user().unwrap()
 }
 
+fn mock_powershell() -> Result<PathBuf> {
+    Ok(PathBuf::from("powershell.exe"))
+}
+
 #[test]
 fn an_installed_receipt_removes_its_exact_ca_then_the_tls_files() -> Result<()> {
     let (_owner, control) = old_install("installed", &me(), "CurrentUser/Root")?;
     let mut scripts = Vec::new();
-    let mut run = |_: &Path, args: &[String]| {
+    let mut run = |program: &Path, args: &[String]| {
+        assert_eq!(program, Path::new("powershell.exe"));
         scripts.push(args.last().unwrap().clone());
         Ok((true, r#"{"outcome":"removed"}"#.to_owned()))
     };
-    let report = retire_with(&control, Host::Windows, &mut run)?;
+    let report = retire_with_resolver(&control, Host::Windows, mock_powershell, &mut run)?;
     assert_eq!(scripts.len(), 1);
     assert!(scripts[0].ends_with(&format!("'{CA}'")));
     assert_eq!(report.certificate, Some((CA.to_owned(), "removed")));
@@ -108,10 +113,11 @@ fn another_users_receipt_a_failed_removal_and_another_store_keep_the_trust_files
     assert!(names(&control.join("http-1")).contains(&"ca.pem".to_owned()));
 
     let (_owner, control) = old_install("installed", &me(), "CurrentUser/Root")?;
-    let failed = retire_with(&control, Host::Windows, &mut |_, _| {
+    let failed = retire_with_resolver(&control, Host::Windows, mock_powershell, &mut |_, _| {
         Ok((false, "denied".to_owned()))
-    });
-    assert!(failed.is_err());
+    })
+    .unwrap_err();
+    assert!(format!("{failed:#}").contains("user trust command failed: denied"));
     let left = names(&control.join("http-1"));
     assert!(left.contains(&"ca.pem".to_owned()) && left.contains(&RECEIPT.to_owned()));
 

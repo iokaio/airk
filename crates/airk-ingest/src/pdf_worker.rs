@@ -93,7 +93,11 @@ fn extract_inner(bytes: &[u8]) -> Result<Vec<String>> {
         )?;
         #[cfg(test)]
         let _live = tests::LiveParser::enter();
-        crate::provider_process::run_limited(&spec, directory.path(), &[], 65_536, Some(LIMITS))
+        #[cfg(target_os = "linux")]
+        let limits = launch_limits(&spec.program)?;
+        #[cfg(not(target_os = "linux"))]
+        let limits = LIMITS;
+        crate::provider_process::run_limited(&spec, directory.path(), &[], 65_536, Some(limits))
             .context("isolated PDF extraction failed or exceeded its resource budget")?;
     }
     let output = crate::provider_process::read_capped(
@@ -107,6 +111,21 @@ fn extract_inner(bytes: &[u8]) -> Result<Vec<String>> {
     let pages = reply.pages.context("PDF worker omitted pages")?;
     validate_pages(&pages)?;
     Ok(pages)
+}
+
+#[cfg(target_os = "linux")]
+fn launch_limits(program: &std::path::Path) -> Result<crate::provider_process::ProcessLimits> {
+    // The trusted executable contains read-only model weights. Give exec a
+    // finite image allowance, then measure startup mappings in the child.
+    let image_bytes = usize::try_from(std::fs::metadata(program)?.len())?;
+    let memory_bytes = LIMITS
+        .memory_bytes
+        .checked_add(image_bytes)
+        .context("PDF worker launch memory limit overflow")?;
+    Ok(crate::provider_process::ProcessLimits {
+        memory_bytes,
+        ..LIMITS
+    })
 }
 
 #[cfg(not(test))]
@@ -365,8 +384,52 @@ fn arm_parent_exit(_parent: libc::pid_t) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// Apply the PDF allocation budget before opening the untrusted input.
+#[cfg(target_os = "linux")]
+fn limit_parser_address_space() -> Result<()> {
+    let mut statm = String::new();
+    File::open("/proc/self/statm")?
+        .take(256)
+        .read_to_string(&mut statm)?;
+    let pages = statm
+        .split_ascii_whitespace()
+        .next()
+        .context("PDF worker address-space observation unavailable")?
+        .parse::<libc::rlim_t>()?;
+    // SAFETY: read-only scalar query, with no pointers or process mutation.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    ensure!(
+        pages > 0 && page_size > 0,
+        "invalid PDF worker startup memory"
+    );
+    let ceiling = pages
+        .checked_mul(page_size as libc::rlim_t)
+        .and_then(|startup| startup.checked_add(LIMITS.memory_bytes as libc::rlim_t))
+        .context("PDF worker address-space limit overflow")?;
+    let mut inherited = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the kernel writes the current limit into this initialized record.
+    if unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut inherited) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("observe PDF worker address limit");
+    }
+    let ceiling = ceiling.min(inherited.rlim_cur);
+    let limit = libc::rlimit {
+        rlim_cur: ceiling,
+        rlim_max: ceiling,
+    };
+    // SAFETY: this changes only our process, lowering the inherited limits.
+    if unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("cap PDF worker address space");
+    }
+    Ok(())
+}
+
 fn worker() -> Result<()> {
     exit_with_parent();
+    #[cfg(target_os = "linux")]
+    limit_parser_address_space()?;
     let mut bytes = Vec::new();
     File::open("input.pdf")?
         .take((crate::MAX_FILE_BYTES + 1) as u64)

@@ -112,6 +112,15 @@ fn delete(root: &Path, name: &'static str, deleted: &mut Vec<&'static str>) -> R
 
 /// `retire` with the host and the trust command runner supplied (tests).
 pub fn retire_with(control: &Path, host: Host, run: &mut Runner<'_>) -> Result<LegacyTrust> {
+    retire_with_resolver(control, host, powershell, run)
+}
+
+fn retire_with_resolver(
+    control: &Path,
+    host: Host,
+    powershell: fn() -> Result<PathBuf>,
+    run: &mut Runner<'_>,
+) -> Result<LegacyTrust> {
     let root = control.join("http-1");
     let mut report = LegacyTrust::default();
     match std::fs::symlink_metadata(&root) {

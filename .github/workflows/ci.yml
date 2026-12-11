@@ -218,6 +218,13 @@ jobs:
         if: ${{ runner.os == 'Windows' && steps.resume.outputs.restored != 'true' }}
         shell: pwsh
         run: ./scripts/ci-windows-test-paths.ps1
+      - name: Prepare private Linux native test paths
+        if: ${{ matrix.os == 'ubuntu-24.04' && steps.resume.outputs.restored != 'true' }}
+        shell: bash
+        run: |
+          # Source fixtures reject shared, sticky parents such as /tmp.
+          scratch="$(mktemp -d "$HOME/.airk-test-XXXXXX")"
+          printf 'TMPDIR=%s\nAIRK_PRIVATE_CENSUS_BASE=%s\n' "$scratch" "$scratch" >> "$GITHUB_ENV"
       - name: Install pinned compiler and checks
         if: steps.resume.outputs.restored != 'true'
         run: rustup show

@@ -217,14 +217,14 @@ fn browser_entry(
     launch::url(control, endpoint, path)
 }
 
-/// Exercise the normal CLI launch request while the fixture owns navigation.
+/// Exercise the CLI launch proof and HTTP admission with a fixture-owned client.
 #[cfg(feature = "test-support")]
 pub fn browser_entry_for_fixture(
     control: &Path,
     version: &str,
     path: &str,
 ) -> Result<String, ErrorLine> {
-    browser_entry(control, &endpoint(control, version)?, path)
+    launch::url(control, &endpoint(control, version)?, path)
 }
 
 pub(crate) fn describe_project(

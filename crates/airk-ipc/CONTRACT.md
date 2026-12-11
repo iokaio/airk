@@ -171,8 +171,9 @@ Only the direct owner-authenticated control listener admits
 `agent_hook_receipt`. It binds the request to the instance accepting that
 connection and checks any supplied `expected_instance` with the existing
 fence. The installed adapter has no prior instance observation for this
-method, so it omits the field. The listener verifies its executable hash and
-Windows Claude Code receipt capability before dispatch. A different image
+method, so it omits the field. The listener checks the executable hash and
+the Claude Code receipt shape before dispatch on Windows, Linux and macOS.
+A different image
 returns `agent_hook_service_image_changed` before hook admission. When the
 global receipt switch is off, it admits the original hook as an ordinary event
 on the same request. The canonical hook handler owns event validation, scope,
