@@ -23,6 +23,34 @@
   max-width: 100%;
 }
 
+.wb-records :is(form, .wb-actions, .wb-lookup) { gap: var(--airk-gap); }
+.wb-records :is(form, .wb-actions, .wb-lookup) > label { display: inline-grid; gap: 2px; }
+.wb-records :is(input, select) { min-height: var(--airk-control-height); }
+
+.wb-records > h2 { font-size: var(--airk-panel-heading-size); }
+.wb-recipe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: var(--airk-gap); }
+.wb-recipe-fields label, .wb-recipe-folder { display: grid; gap: 2px; }
+.wb-recipe-folder { width: fit-content; max-width: 100%; }
+.wb-recipe-fields input { min-width: 0; width: 100%; }
+.wb-transfer-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--airk-gap); }
+.wb-transfer-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+.wb-list-detail {
+  display: grid;
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 2fr);
+  gap: var(--airk-gap);
+}
+
+.wb-list-detail > section {
+  min-width: 0;
+  border: 1px solid var(--airk-border);
+  padding: var(--airk-gap);
+}
+
+@media (max-width: 42rem) {
+  .wb-list-detail { grid-template-columns: minmax(0, 1fr); }
+}
+
 .wb-disclosure {
   display: inline-flex;
   align-items: center;
@@ -37,10 +65,8 @@
 .wb-search {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
-  max-width: 72rem;
+  gap: var(--airk-gap);
   min-width: 0;
-  margin-inline: auto;
   overflow-wrap: anywhere;
 }
 
@@ -60,7 +86,7 @@
 
 .wb-search h2,
 .wb-search h3 {
-  font-size: 1.05rem;
+  font-size: var(--airk-panel-heading-size);
 }
 
 .wb-agent-command {
@@ -121,14 +147,13 @@
 .wb-search .wb-viewer {
   background: var(--airk-surface);
   border: 1px solid var(--airk-border);
-  border-radius: 0.45rem;
-  padding: 0.85rem;
+  padding: var(--airk-gap);
 }
 
 .wb-guides ul,
 .wb-citations {
   display: grid;
-  gap: 0.75rem;
+  gap: var(--airk-gap);
   padding-inline: 0;
   list-style: none;
 }

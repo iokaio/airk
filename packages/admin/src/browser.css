@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 @import './app.css';
 @import '../../ui/src/workbench/shell.css';
+@import './help.css';
 
 /* Browser management uses the shared palette and editor density. */
 .wk-theme {

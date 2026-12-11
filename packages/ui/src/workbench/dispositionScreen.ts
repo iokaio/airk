@@ -3,6 +3,11 @@ import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest 
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { saveProjectReview, type ReviewHost } from './reviewHost';
+import { indexedVersion } from './search';
+import { presentationComponents } from '../presentation';
+
+type DecisionChoice = { id: string; title: string };
+type ChoicePage = { rows: DecisionChoice[]; next: string | null; omitted?: number; technical?: unknown };
 type Summary = Extract<ProjectDispositionOutcome, {
     status: 'found';
 }>;
@@ -13,6 +18,7 @@ export function createProjectDispositions<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
     const { h, fragment, component, composerIndexes, projectSelection, projectDisposition } = host;
+    const ui = presentationComponents<N>((tag, attrs, ...children) => h(tag as keyof HTMLElementTagNameMap, attrs, ...children));
     const { useLayoutEffect, useRef, useState } = host.hooks;
     function CitationDetail({ id, label, read }: {
         id: string;
@@ -70,9 +76,10 @@ export function createProjectDispositions<N, Project extends {
             visible && h("p", null, text),
             visible && notice && h("span", { role: "status" }, notice));
     }
-    function ProjectDispositions({ project, items }: {
+    function ProjectDispositions({ project, items, list }: {
         project: Project;
         items: readonly ContextItem[];
+        list?(index: string, cursor?: string): Promise<ChoicePage>;
     }): N {
         const members = composerIndexes(project);
         const [index, setIndex] = useState(members[0]?.id ?? '');
@@ -80,6 +87,10 @@ export function createProjectDispositions<N, Project extends {
         const [author, setAuthor] = useState('');
         const [note, setNote] = useState('');
         const [record, setRecord] = useState('');
+        const [choiceList, setChoiceList] = useState<DecisionChoice[]>([]);
+        const [saved, setSaved] = useState<{ index: string; id: string; title: string }>();
+        const [cursor, setCursor] = useState<string>();
+        const [listPages, setListPages] = useState<ChoicePage[]>([]);
         const [busy, setBusy] = useState(false);
         const [message, setMessage] = useState('');
         const [summary, setSummary] = useState<Summary>();
@@ -120,7 +131,7 @@ export function createProjectDispositions<N, Project extends {
                 }
                 else {
                     if (!recordId(record))
-                        throw Error('Enter the saved record ID.');
+                        throw Error('Choose a saved decision.');
                     result = await submit(record, { action });
                 }
                 if (ticket !== generation.current)
@@ -128,7 +139,8 @@ export function createProjectDispositions<N, Project extends {
                 switch (result.status) {
                     case 'saved':
                         setRecord(result.id);
-                        setMessage(`Saved ${result.id} with ${result.evidence.length} citations.${result.evidence_omitted ? ' Recording policy omitted selected evidence.' : ''}`);
+                        setSaved({ index, id: result.id, title: note.trim().split('\n')[0].slice(0, 80) });
+                        setMessage(`Decision saved with ${result.evidence.length} citations.${result.evidence_omitted ? ' Recording settings omitted selected evidence.' : ''}`);
                         break;
                     case 'found':
                         setSummary(result);
@@ -151,12 +163,30 @@ export function createProjectDispositions<N, Project extends {
                     setBusy(false);
             }
         }
+        async function load(next?: string) {
+            if (!list || busy || !index) return;
+            const ticket = ++generation.current;
+            setBusy(true); setMessage('');
+            try {
+                const page = await list(index, next);
+                if (ticket !== generation.current) return;
+                setChoiceList(prior => next ? [...prior, ...page.rows] : page.rows);
+                setCursor(page.next ?? undefined);
+                setListPages(prior => next ? [...prior, page] : [page]);
+                if (!page.rows.length) setMessage('No saved decisions on this page.');
+            } catch {
+                if (ticket === generation.current) setMessage('Could not list saved decisions. Check the folder and try again.');
+            } finally {
+                if (ticket === generation.current) setBusy(false);
+            }
+        }
+        const choices = saved?.index === index ? [saved, ...choiceList.filter(row => row.id !== saved.id)] : choiceList;
         const read = (id: string) => submit(record, { action: 'read_detail', record_id: id });
-        return h("section", { "aria-label": "Project dispositions" },
-            h("h2", null, "Project dispositions"),
+        return h("section", { class: "wk-decision-records", "aria-label": "Review decisions" },
+            h("h2", null, "Review decisions"),
             h("label", null,
-                "Record index ",
-                h("select", { value: index, onChange: event => { clear(); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
+                "Folder ",
+                h("select", { value: index, onChange: event => { clear(); setRecord(''); setChoiceList([]); setListPages([]); setCursor(undefined); setIndex(event.currentTarget.value); } }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
             h("form", { onSubmit: event => { event.preventDefault(); void invoke('save'); } },
                 h("label", null,
                     "Disposition ",
@@ -171,10 +201,18 @@ export function createProjectDispositions<N, Project extends {
                     items.filter(item => !item.evidence.removed).length,
                     " selected citations from this project"),
                 h("button", { disabled: busy || !index || !note.trim() || !author.trim() }, dispositionLabels[kind])),
-            h("label", null,
-                "Saved record ID ",
-                h("input", { value: record, onInput: event => { clear(); setRecord(event.currentTarget.value); } })),
-            h("button", { type: "button", disabled: busy || !index || !recordId(record), onClick: () => void invoke('reopen') }, "Reopen disposition"),
+            list && h("button", { type: "button", disabled: busy || !index, onClick: () => void load() }, "Find saved decisions"),
+            cursor && h("button", { type: "button", disabled: busy, onClick: () => void load(cursor) }, "Show more decisions"),
+            choices.length > 0 && h("label", null, "Saved decision",
+                h("select", { value: record, onChange: event => { clear(); setRecord(event.currentTarget.value); } },
+                    h("option", { value: "" }, "Choose a saved decision"),
+                    choices.map(row => h("option", { key: row.id, value: row.id }, row.title)))),
+            choices.length > 0 && h("button", { type: "button", disabled: busy || !recordId(record),
+                onClick: () => void invoke('reopen') }, "Open saved decision"),
+            listPages.some(page => page.omitted) && h("p", null, "Some records are outside the selected folders or could not be verified."),
+            listPages.some(page => page.technical) && ui.TechnicalDetails({
+                value: listPages.map(page => page.technical), filename: "airk-saved-decisions.json",
+            }),
             summary && h("div", null,
                 h("h3", null,
                     dispositionLabels[summary.disposition],
@@ -184,7 +222,7 @@ export function createProjectDispositions<N, Project extends {
                 h("ul", null, summary.citations.map(citation => h("li", { key: citation.id }, citation.status === 'available'
                     ? fragment(citation.locator.source_relative_path,
                         " \u00B7 ",
-                        citation.locator.publication,
+                        indexedVersion(citation.locator.publication),
                         snapshotNotice(citation.snapshot_status) && h("span", { role: "status" }, snapshotNotice(citation.snapshot_status)),
                         component(CitationDetail, { id: citation.id, label: "Show citation details", read: read }),
                         host.openCitation && h("button", { type: "button", onClick: () => {
@@ -193,8 +231,7 @@ export function createProjectDispositions<N, Project extends {
                                 if (ticket === generation.current) setMessage(problem(error));
                             });
                         } }, "Open source"))
-                    : fragment("Unavailable citation \u00B7 ",
-                        citation.reason.replaceAll('_', ' ')))))),
+                    : fragment("Citation unavailable in the current folder."))))),
             message && h("p", { role: "status" }, message));
     }
     return ProjectDispositions;

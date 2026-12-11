@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReusableReadPlanInputs } from '../../../contracts-gen/workbench_reads';
-import { fields } from './search';
+import { array, fields, string } from './search';
 
 export const GUIDE_RECIPES = [
   { id: 'airk.core/bug', title: 'Investigate a bug', needsTerms: true },
@@ -40,6 +40,29 @@ export function portablePlanInputs(plan: Record<string, unknown>): ReusableReadP
     verification, verification_max_sources, verification_max_bytes, verification_deadline_ms } = plan;
   return { tier, path_prefix, steps, budgets, output, verification_scope,
     verification, verification_max_sources, verification_max_bytes, verification_deadline_ms } as ReusableReadPlanInputs;
+}
+
+const stepLabels: Readonly<Record<string, string>> = {
+  search: 'Search for matching passages', symbols: 'Find symbols', references: 'Find references',
+  read_file: 'Read indexed lines', outline: 'Show the file outline', list_files: 'Find indexed files',
+  file_info: 'Check the original file', imports: 'List imported modules', code_facts: 'Find code facts',
+  document_facts: 'Find document facts', context: 'Read around a line', relationships: 'Find related symbols',
+  status: 'Check index status', diagnostics: 'Check indexing problems', capabilities: 'Check supported actions',
+  query_scope: 'Check searched folders', help: 'Read a guide',
+};
+
+export function readPlanFacts(plan: Record<string, unknown>) {
+  const inputs = portablePlanInputs(plan);
+  const steps = array(inputs.steps).map(fields).map(step => {
+    const label = stepLabels[string(step.tool)] ?? 'Read evidence';
+    const args = fields(step.args);
+    const term = [args.query, args.name, args.symbol, args.path].find(value => typeof value === 'string' && value);
+    return typeof term === 'string' ? label + ' · ' + term : label;
+  });
+  const budgets = fields(inputs.budgets), output = fields(inputs.output);
+  return { steps, folder: string(inputs.path_prefix), calls: typeof budgets.calls === 'number' ? budgets.calls : undefined,
+    seconds: typeof budgets.seconds === 'number' ? budgets.seconds : undefined,
+    output: typeof output.max_bytes === 'number' ? output.max_bytes : undefined };
 }
 
 export function executePrepared(plan: Record<string, unknown>): Record<string, unknown> {

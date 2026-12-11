@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { snapshotNotice } from './disposition';
+import { presentationComponents } from '../presentation';
 import type { ContextItem } from './composeDraft';
-import { fields, searchCoverageReason, string, type SearchCitation, type SearchCoverage } from './search';
+import { fields, indexedVersion, searchCoverageReason, searchFolderStatus, string, type SearchCitation, type SearchCoverage } from './search';
 import { evidenceText } from './composeDraft';
 
 export const CLAIM_ROLES = [
@@ -52,15 +53,15 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
     const rows: {title: string; source: string; text: string; revision?: string}[] = [];
     for (const entry of decoded.items) {
       const {origin: raw, lines: span, text} = fields(entry);
-      const origin = fields(raw), screen = fields(origin.screen_context), lines = fields(span);
+      const origin = fields(raw), lines = fields(span);
       if (typeof text !== 'string') return;
       const path = string(origin.source_relative_path);
       const location = span ? ':' + String(lines.first) + '–' + String(lines.last) : '';
       const revision = string(fields(origin.publication).token);
       const source = origin.screen_context
-        ? [string(screen.operation), string(screen.read_scope_id)]
+        ? ['From this screen']
         : [rootName(string(origin.index_id), string(origin.source_root_id)), path + location];
-      const title = origin.screen_context ? string(screen.operation).replaceAll('_', ' ') : path.split('/').at(-1);
+      const title = origin.screen_context ? 'Screen context' : path.split('/').at(-1);
       if (!title || !source.every(Boolean) || (!origin.screen_context && !revision)) return;
       rows.push({title, source: source.join(' · '), text, revision: origin.screen_context ? undefined : revision});
     }
@@ -69,6 +70,7 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
 }
 
 export function roleReviewComponents<N>(h: View<N>) {
+  const { TechnicalDetails } = presentationComponents(h);
   function Claims(options: { items: readonly ContextItem[]; roles: ClaimSelection; statements: Partial<Record<ClaimRole,string>>;
     origin(item: ContextItem): string; inspect(role: ClaimRole): void; selected: ClaimRole }): N {
     return h('div', { class:'wk-claims' }, ...selectedClaims(options.items,options.roles).map(({role,item}) =>
@@ -90,22 +92,22 @@ export function roleReviewComponents<N>(h: View<N>) {
   }
   function Packet(title: string, attachment: string, digest: string, bytes: number, budget: number, included: number,
       rootName: (index: string, root: string)=>string, edit: () => void,
-      snapshotStatus?: (position: number)=>string | undefined): N {
+      snapshotStatus?: (position: number)=>string | undefined, destination?: { destination: string; folder?: string }): N {
     const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map((row, position) => {
       const notice = snapshotNotice(snapshotStatus?.(position));
-      const prefix = row.revision?.match(/:([0-9a-f]{4})[0-9a-f]{60}$/)?.[1];
-      const label = row.revision ? h('span',{title:row.revision,tabIndex:0},prefix ? 'r-'+prefix : row.revision) : null;
-      return h('div',null,h('code',null,row.source,label ? ' · ' : null,label),
+      return h('div',{key:position},h('p',null,row.source,row.revision ? ' · ' + indexedVersion(row.revision) : null),
         notice ? h('span',{class:'wk-badge wk-pending'},notice) : null,h('pre',{class:'wk-packet-text'},row.text));
     });
     return h('section',{class:'wk-card wk-task wk-packet','aria-label':'Exact evidence attachment'},
-      h('div',{class:'wk-eyebrow'},'Next turn'),h('h2',null,title),
+      h('div',{class:'wk-eyebrow'},'Outgoing message'),h('h2',null,title),
+      destination ? h('dl',{class:'wk-packet-destination'},
+        h('dt',null,'Recipient'),h('dd',null,destination.destination),
+        h('dt',null,'Working folder'),h('dd',null,destination.folder || 'Folder unavailable')) : null,
       h('div',{class:'wk-packet-meta'},h('h3',null,'Exact evidence attachment'),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
-      ...readable, !attachment ? h('p',null,'Empty attachment') : null,
-      h('details',{class:'wk-packet-exact',open:attachment && !readable.length ? true : undefined},h('summary',null,'Exact bytes'),
-        h('pre',{class:'wk-packet-text',tabIndex:0},attachment)),
-      h('p',{class:'wk-packet-digest'},'SHA-256 · ',h('code',null,digest)),h('div',{class:'wk-source-actions'},
-        h('button',{type:'button',class:'wk-primary',onClick:edit},'Edit selection'),h('span',{class:'wk-badge'},included+' items kept')));
+      ...readable, !attachment ? h('p',null,'No evidence will be attached.') : !readable.length ? h('p',null,'The attachment is available in Technical details.') : null,
+      TechnicalDetails({ value: { attachment, sha256: digest }, filename: 'airk-outgoing-evidence.json' }),
+      h('div',{class:'wk-source-actions'},
+        h('button',{type:'button',class:'wk-primary',onClick:edit},'Edit selection'),h('span',{class:'wk-badge'},included === 1 ? '1 item kept' : included+' items kept')));
   }
   function Selection(options: { observation:SelectionCoverage; project:string; search():void; open(key:string):void; setup(id:string):void; busy:boolean }) {
     const {observation: view} = options;
@@ -117,7 +119,7 @@ export function roleReviewComponents<N>(h: View<N>) {
         h('small',null,'The query stays available during index setup.')),
       h('ul',{class:'wk-selection-members'},...view.members.map(row=>
         h('li',{key:row.id},h('strong',null,row.name),row.hit ? h('button',{type:'button',class:'wk-link',disabled:options.busy,onClick:()=>options.open(row.hit!)},row.detail) : h('span',null,row.detail),
-          h('span',{class:'wk-badge '+(row.searched?'wk-write':'wk-pending')},row.searched?'Indexed':row.state==='unqueried'?'Not searched':'Unavailable')))),
+          h('span',{class:'wk-badge '+(row.searched?'wk-write':'wk-pending')},searchFolderStatus(row.state))))),
       h('div',{class:'wk-source-actions'},...view.members.filter(row=>!row.searched).map(row=>
         h('button',{key:row.id,type:'button',class:'wk-primary',onClick:()=>options.setup(row.id)},'Index setup · '+row.name)),
         h('span',{class:'wk-badge'},count)));

@@ -263,7 +263,12 @@ operation and moves general commands to the top-level client tree.
 These adapters retain the complete native result and display its version,
 selector, continuation and any refusal. The VSIX supplies the sole packaged
 Help manifest to the standalone editor panel so guides are readable before
-native execution or a project is available. The bundled view identifies its
-release and uses a local text filter. Workbench Management Help offers guides
-and exact lookups. The separate Help chat qualification governs any future
-agent launch on this screen.
+native execution or a project is available. The browser and stand-alone editor share a Help reader with native question
+search and an explicitly labeled installed-guide filter. The editor can read
+its bundled release before native execution or project setup. The console
+Help command submits the same unselected question and opens a guide by the
+number assigned to its ranked result. The reader uses topic identities
+internally, displays the release and bounded continuation, and renders only
+guidance and recovery actions. Exact topic, tool and command selectors remain
+available through native interfaces. The separate Help chat qualification
+governs the user-started Help chat entry.

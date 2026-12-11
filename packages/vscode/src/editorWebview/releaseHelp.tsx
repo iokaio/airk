@@ -2,11 +2,18 @@
 import { render } from 'preact';
 import { useLayoutEffect, useState } from 'preact/hooks';
 import type manifestData from '../../../ui/generated/help-manifest.json';
-import { BundledHelpView } from '../../../admin/src/bundledHelpView';
-import { ServiceHelp, type HelpObservation, type HelpReader } from '../../../admin/src/serviceHelp';
+import type { HelpAction } from '../../../ui/src/helpRoute';
+import { ServiceHelp, type HelpNavigationProps, type HelpObservation, type HelpReader } from '../../../admin/src/serviceHelp';
 
 declare function acquireVsCodeApi(): { postMessage(value: unknown): void };
 declare function initializeAirkAppearance(api: { postMessage(value: unknown): void }): void;
+declare const AIRK_HELP_STYLE: string;
+
+const style = document.createElement('style');
+style.nonce = (document.currentScript as HTMLScriptElement | null)?.nonce ?? '';
+style.textContent = AIRK_HELP_STYLE;
+document.head.append(style);
+
 const host = acquireVsCodeApi();
 initializeAirkAppearance(host);
 let next = 0;
@@ -16,25 +23,39 @@ const read: HelpReader = args => new Promise(resolve => {
     pending.set(id, resolve);
     host.postMessage({ type: 'read', id, arguments: args });
 });
+
+function destination(action: HelpAction) {
+    return { open: () => host.postMessage({ type: 'navigate', action }) };
+}
+
+const destinations: HelpNavigationProps['destinations'] = {
+    indexes: destination('indexes'), workbench: destination('workbench'), agents: destination('agents'),
+    jobs: destination('jobs'), service: destination('service'), workspace: destination('workspace'),
+    records: destination('records'), management: destination('management'), trust: destination('trust'),
+    report: destination('report'),
+};
+
 function Help() {
-    const [manifest, setManifest] = useState<typeof manifestData | null>();
+    const [bundle, setBundle] = useState<{ manifest: typeof manifestData | null; nativeAvailable: boolean }>();
+    const [page, setPage] = useState(0);
     useLayoutEffect(() => {
-        window.addEventListener('message', event => {
+        const receive = (event: MessageEvent): void => {
             const message = event.data;
-            if (message?.type === 'manifest') setManifest(message.manifest);
-            else if (message?.type === 'manifest-unavailable') setManifest(null);
+            if (message?.type === 'manifest' || message?.type === 'manifest-unavailable') {
+                setBundle({ manifest: message.manifest ?? null, nativeAvailable: message.nativeAvailable === true });
+            } else if (message?.type === 'home') setPage(current => current + 1);
             else if (message?.type === 'reply') {
                 const resolve = pending.get(message.id);
                 pending.delete(message.id);
                 resolve?.(message.result);
             }
-        });
+        };
+        window.addEventListener('message', receive);
         host.postMessage('ready');
+        return () => window.removeEventListener('message', receive);
     }, []);
-    return <><h1>Help</h1>
-        <p>Use <strong>Themed</strong> at the right of the AIRK title bar to switch between AIRK style and VS Code colors across open AIRK views. High-contrast themes always use VS Code colors.</p>
-        <ServiceHelp read={read} />
-        {manifest ? <BundledHelpView manifest={manifest} /> : manifest === null
-            ? <p role="alert">Bundled Help is unavailable in this installation.</p> : <p role="status">Opening bundled Help…</p>}</>;
+    return <ServiceHelp key={bundle ? page : 'opening'} read={bundle?.nativeAvailable ? read : undefined}
+        manifest={bundle?.manifest} destinations={destinations} />;
 }
+
 render(<Help />, document.getElementById('help')!);

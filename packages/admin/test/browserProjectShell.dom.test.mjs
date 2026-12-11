@@ -32,7 +32,7 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
       ['manage/agents', 'Agents', 'List trail sessions'],
       ['manage/logs', 'Jobs and logs', 'Load project logs'],
       ['manage/agent-settings', 'Policy settings', 'Refresh policy'],
-      ['manage/help', 'Help', 'Feedback and issue reporting'],
+      ['manage/help', 'Help', 'Report a problem'],
       ['manage/index-library', null, 'Open the installation-wide index library page'],
       ['manage/activity', null, 'Open the installation-wide activity page'],
       ['manage/storage', null, 'Open the installation-wide storage page'],

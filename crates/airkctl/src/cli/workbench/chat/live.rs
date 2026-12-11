@@ -4,6 +4,7 @@
 mod activity;
 mod cases;
 mod decisions;
+mod help;
 mod index_setup;
 mod link;
 mod permissions;
@@ -101,7 +102,7 @@ const COMMANDS: &str = concat!(
     "/mode [full|auto|ask|inherit|read-only]   Inspect or change the draft permission\n",
     "/mode save|clear|revoke   Save the selected level, clear it, or revoke Full access acknowledgement\n",
     "/mode acknowledge <revision>   Acknowledge the warning shown by /mode\n",
-    "/help [topic]       Open canonical Workbench Help\n",
+    "/help <question>    Search Help guides\n",
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
     "/scoring [on|off|screen on|screen off]  Inspect or change local scoring\n",
@@ -222,6 +223,7 @@ struct Chat {
     turn_activity: Option<activity::TurnActivity>,
     decision: decisions::DecisionReview,
     search: search::SearchPage,
+    help: help::Help,
     unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     screen: Option<EvidenceDraft>,
     working_directory: String,
@@ -343,6 +345,7 @@ impl Chat {
             turn_activity: None,
             decision: Default::default(),
             search: search::SearchPage::default(),
+            help: help::Help::default(),
             unverified: Default::default(),
             screen: None,
             working_directory,
@@ -1060,7 +1063,7 @@ impl Chat {
                 };
                 self.read_screen(cx, operation, arg)
             }
-            "/help" if !arg.is_empty() => self.read_tool(cx, "airk_help", "topic", arg),
+            "/help" => self.help.run(cx, &self.scope, arg),
             "/help-chat" if !arg.trim().is_empty() => {
                 set_help_question(&mut self.draft, arg);
                 self.edits = DraftEdits::default();
@@ -1070,7 +1073,6 @@ impl Chat {
                 "usage",
                 "Enter /help-chat followed by the question.",
             )),
-            "/help" => console_write(writeln!(cx.io.stderr, "{COMMANDS}\n{}", draft::COMMANDS)),
             "/evidence" => self.evidence(cx, arg),
             "/skills" => {
                 use airk_core::agent_assist::settings::workbench_permissions::AgentCli;

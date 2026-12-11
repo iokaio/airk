@@ -109,7 +109,9 @@ for (const [name, title, render] of rows) {
         assert.deepEqual(await inspectTitleBar(), darkTitle);
         if (managementView) assert.equal(await browser.evaluate(inactiveRail), 'rgba(0, 0, 0, 0)');
 
-        await browser.evaluate('window.originalHeader=' + switchControl + '; originalHeader.focus(); true');
+        await browser.evaluate('window.originalHeader=' + switchControl + '; document.body.tabIndex = -1; document.body.focus(); true');
+        await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+        await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
         assert.equal(await browser.evaluate('document.activeElement === originalHeader'), true);
         assert.equal(await browser.evaluate('getComputedStyle(originalHeader).outlineStyle'), 'solid');
         await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });

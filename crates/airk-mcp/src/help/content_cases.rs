@@ -1,6 +1,221 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Build-time export of the exact native documentation owners.
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn plain_preview(source: &str, topic_keys: &BTreeSet<&str>) -> Option<String> {
+    static STOP: OnceLock<regex::Regex> = OnceLock::new();
+    static SENTENCE: OnceLock<regex::Regex> = OnceLock::new();
+    static NON_PROSE: OnceLock<regex::Regex> = OnceLock::new();
+    let technical = STOP.get_or_init(|| regex::Regex::new(
+        r"[`{}<>\[\]*_|]|--[A-Za-z]|\b[A-Fa-f0-9]{16,}\b|\bX-AIRK-[A-Za-z]+\b|\b(?:FOLDER|INDEX|NAME|PATH|TOKEN|PROJECT|ROOT|FILE)\b|\b(?:file|https?):|\bairk(?:ctl|svc)?\s+[a-z][a-z-]+|(?:^|\s)/[a-z][a-z-]*"
+    ).unwrap());
+    let sentences = SENTENCE.get_or_init(|| regex::Regex::new(r"[.!?](?:\s|$)").unwrap());
+    let mark = NON_PROSE.get_or_init(|| {
+        regex::Regex::new(r"^(?:\s{4}|\s*(?:#|[-*+]\s|[0-9]+[.)]\s|[|>]))").unwrap()
+    });
+    let mut fenced = false;
+    let mut paragraph = String::new();
+    // Segment only authored prose paragraphs. Flush at Markdown structure and blank lines.
+    for line in source.lines().chain(std::iter::once("")) {
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            fenced = !fenced;
+        } else if !fenced && !line.trim().is_empty() && !mark.is_match(line) {
+            if !paragraph.is_empty() {
+                paragraph.push(' ');
+            }
+            paragraph.push_str(line.trim());
+            continue;
+        }
+        if !paragraph.is_empty() {
+            let mut start = 0;
+            for end in sentences.find_iter(&paragraph) {
+                let candidate = paragraph[start..end.end()].replace("**", "");
+                start = end.end();
+                let normalized = candidate.split_whitespace().collect::<Vec<_>>().join(" ");
+                if (24..=180).contains(&normalized.chars().count())
+                    && !technical.is_match(&normalized)
+                    && !normalized
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                        .any(|word| {
+                            word.contains('-')
+                                && topic_keys.contains(word.to_ascii_lowercase().as_str())
+                        })
+                {
+                    return Some(normalized);
+                }
+            }
+            paragraph.clear();
+        }
+    }
+    None
+}
+
+fn presentation(topics: &[Topic]) -> Value {
+    let keys: BTreeSet<_> = topics.iter().map(|topic| topic.id).collect();
+    let previews: BTreeMap<_, _> = topics
+        .iter()
+        .filter_map(|topic| plain_preview(topic.text, &keys).map(|preview| (topic.id, preview)))
+        .collect();
+    let cases = [
+        ("mixed", "See workbench-agent-feedback for next steps. A read-only guide explains what you can review.", Some("A read-only guide explains what you can review.")),
+        ("raw", "The response includes scope_required, idx_0123 and prj_4567.", None),
+        ("commands", "```text\nairk service start\n```\n\n- Select the name of the folder you want to review.", None),
+        ("authored", "Choose a folder on this computer so AIRK can find passages in its files.", Some("Choose a folder on this computer so AIRK can find passages in its files.")),
+        ("flags", "Run airk library setup --name NAME for your new index.", None),
+        ("marked", "Select **Jobs and logs** to check when indexing will finish.", Some("Select Jobs and logs to check when indexing will finish.")),
+    ].into_iter().map(|(id, text, expected)| {
+        let preview = plain_preview(text, &keys);
+        assert_eq!(preview.as_deref(), expected, "Help preview case {id}");
+        json!({ "id": id, "text": text, "expected": expected, "preview": preview })
+    }).collect::<Vec<_>>();
+    let aliases: BTreeMap<_, _> = docs::docs()
+        .iter()
+        .map(|doc| (doc.topic.id, &doc.words))
+        .collect();
+    json!({
+        "previews": previews,
+        "previewCases": cases,
+        "search": {
+            "stopWords": docs::STOP,
+            "stemSuffixes": docs::STEM_SUFFIXES,
+            "minimumStemBytes": docs::MIN_STEM_BYTES,
+            "aliases": aliases
+        }
+    })
+}
+
+// Only these guides explain actual tool names that an agent can see.
+const TOOL_REFERENCE_GUIDES: &[&str] = &[
+    "cli",
+    "mcp",
+    "tools",
+    "what-agents-get",
+    "three-agent-tools",
+    "workbench-read-document",
+    "old-tools-gone",
+    "related-tracing-hook",
+    "find-code-what",
+    "find-code-args",
+    "find-cli",
+    "related-code-what",
+    "related-code-args",
+    "related-cli",
+    "reply-limits",
+    "help-airk-help",
+    "ts-agent-no-tools",
+    "workbench-read-record",
+    "workbench-mcp",
+];
+const PUBLIC_TOOLS: &[&str] = &[
+    "find_code",
+    "related_code",
+    "airk_help",
+    "trail_query",
+    "read_work",
+    "read_document",
+];
+// These guides cover terminal commands or named agent tools and their CLI equivalents.
+const CLI_REFERENCE_GUIDES: &[&str] = &[
+    "cli",
+    "tools",
+    "what-is-airk",
+    "service-what",
+    "workbench-read-document",
+    "old-tools-gone",
+    "three-agent-tools",
+    "install-silent",
+    "verify-install",
+    "upgrade-airk",
+    "uninstall-airk",
+    "portable-setup",
+    "service-check",
+    "service-start-stop",
+    "service-login",
+    "service-logs",
+    "scope-default",
+    "connect-repair",
+    "agent-endpoint",
+    "map-cli",
+    "tests-cli",
+    "tests-no-link",
+    "find-cli",
+    "related-cli",
+    "help-cli",
+    "hooks-what",
+    "hooks-install",
+    "hooks-status",
+    "hooks-repair",
+    "hooks-remove",
+    "hooks-silence",
+    "hooks-other-clients",
+    "settings-admin",
+    "model-enable",
+    "admin-what",
+    "cli-overview",
+    "cli-read-commands",
+    "usage-report",
+    "privacy-written",
+    "ts-agent-no-tools",
+    "workbench-child-control",
+    "workbench-local-scoring",
+    "workbench-cli",
+    "workbench-terminal-chat",
+];
+
+#[test]
+fn help_guides_have_no_internal_fields_codes_ids_or_raw_payloads() {
+    let identifiers = regex::Regex::new(r"\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*\b").unwrap();
+    let raw = regex::Regex::new(
+        r#"(?mi)\b[0-9a-f]{16,}\b|\b(?:index|project|job|binding|review|recording|run|session|fixture|case) ID\b|\x60{3}json|\{\s*"|\[\s*\{\s*"|\b(?:hooks|find|related|watch|trace|map|profile|tools)\.[a-z][a-zA-Z]*(?:\.[a-zA-Z][a-zA-Z]*)?\b"#
+    ).unwrap();
+    let command = regex::Regex::new(r"\bairk\s+(?:--)?[a-z][a-z0-9_-]*").unwrap();
+    assert!(command.is_match("airk\tfuture-subcommand"));
+    assert!(command.is_match("airk future_subcommand"));
+    let topics = all_topics();
+    for &id in TOOL_REFERENCE_GUIDES.iter().chain(CLI_REFERENCE_GUIDES) {
+        assert!(
+            topics.iter().any(|topic| topic.id == id),
+            "unknown Help reference {id}"
+        );
+    }
+    for topic in &topics {
+        assert!(
+            raw.find(topic.text).is_none(),
+            "{}: {:?}",
+            topic.id,
+            raw.find(topic.text)
+        );
+        for token in identifiers.find_iter(topic.title) {
+            assert!(
+                TOOL_REFERENCE_GUIDES.contains(&topic.id) && PUBLIC_TOOLS.contains(&token.as_str()),
+                "{} title: {}",
+                topic.id,
+                token.as_str()
+            );
+        }
+        for (offset, part) in topic.text.split('`').enumerate() {
+            for token in identifiers.find_iter(part) {
+                assert!(
+                    offset % 2 == 1
+                        && TOOL_REFERENCE_GUIDES.contains(&topic.id)
+                        && PUBLIC_TOOLS.contains(&token.as_str()),
+                    "{}: {}",
+                    topic.id,
+                    token.as_str()
+                );
+            }
+            if let Some(invocation) = command.find(part) {
+                assert!(
+                    offset % 2 == 1 && CLI_REFERENCE_GUIDES.contains(&topic.id),
+                    "{}: {}",
+                    topic.id,
+                    invocation.as_str()
+                );
+            }
+        }
+    }
+}
 
 #[test]
 fn help_content_manifest_matches_native_owners() {
@@ -81,7 +296,7 @@ fn help_content_manifest_matches_native_owners() {
         );
     }
     let value = json!({"schema":"airk.help.native-content/1","version":env!("CARGO_PKG_VERSION"),
-        "topics":topics,"cliCommands":commands,"helpRequestSchema":rmcp::schemars::schema_for!(HelpArgs),"tools":tools,
+        "topics":topics,"presentation":presentation(&every),"cliCommands":commands,"helpRequestSchema":rmcp::schemars::schema_for!(HelpArgs),"tools":tools,
         // Every native operation under its native name: Admin and Workbench read
         // their schemas here, whatever the public MCP catalog advertises.
         "nativeTools":crate::local::tools()});
@@ -102,7 +317,31 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
     // Each task's terms, in the help documents that now hold them (the old topics were split into
     // documents on 28 November 2026; `list_scopes` left with the MCP surface, question 22).
     for (topic, required) in [
-        ("install-airk", vec!["Windows", "exit 11"]),
+        (
+            "install-airk",
+            vec![
+                "Open a new terminal",
+                "If setup reports a failure",
+                "How do I check that AIRK installed correctly?",
+            ],
+        ),
+        (
+            "verify-install",
+            vec![
+                "### Command line",
+                "On Windows, exit 11",
+                "keep those files",
+            ],
+        ),
+        (
+            "search-modes",
+            vec![
+                "Search by words",
+                "Search by meaning",
+                "### Command line",
+                "`--mode lexical`",
+            ],
+        ),
         (
             "install-silent",
             vec![
@@ -132,12 +371,21 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "127.0.0.1",
                 "no certificate to trust",
                 "no token",
-                "scope_required",
+                "workspace default",
             ],
         ),
         ("scope-default", vec!["airk scope default --workspace"]),
         ("connect-repair", vec!["agents repair"]),
-        ("scope-which-index", vec!["scope_required", "MCP roots"]),
+        (
+            "scope-which-index",
+            vec![
+                "neither choice is available",
+                "folder chosen by the agent client",
+                "nearest saved workspace default",
+                "### Connection reference",
+                "MCP roots",
+            ],
+        ),
         (
             "request-recovery",
             vec!["unknown outcome", "original", "identity"],
@@ -215,7 +463,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         (
             "index-health",
             vec![
-                "not readable: no index set",
+                "An index without an index set can be unavailable to search.",
                 "memberships",
                 "Publication identity",
             ],
@@ -297,7 +545,7 @@ fn workbench_help_states_the_current_record_disclosure() {
         "Private CLI and VS Code reads can return admitted full text independently of the loopback setting.",
         "Expand one record's details to request that record's text or excerpts.",
         "The browser makes no details request before expansion and cannot change disclosure policy.",
-        "Every read_work surface excludes conversation prompts, replies, attachments and hashes.",
+        "Every `read_work` surface excludes conversation prompts, replies, attachments and hashes.",
     ] {
         assert!(body.contains(text), "missing record disclosure: {text}");
     }

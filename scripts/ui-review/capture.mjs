@@ -93,7 +93,7 @@ async function captureAdminDestinations() {
 
 async function captureAdminLibraryAndHelp() {
   await capture('admin-index-library', "document.querySelector('a[href*=\"/workbench/search\"]')");
-  await visit('/admin/spaces/service/manage/help', 'admin-help', 'document.querySelector(".service-help input[type=search]")');
+  await visit('/admin/spaces/service/manage/help', 'admin-help', 'document.querySelector(".help-search input[type=search]")');
 }
 
 async function searchFixture(query = 'wb_probe') {
