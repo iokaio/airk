@@ -438,6 +438,46 @@ mod tests {
     }
 
     #[test]
+    fn search_labels_the_folder_and_selected_passage_with_indexed_versions() {
+        let page = super::super::tests::passages::search_fixture();
+        assert!(
+            page.binding
+                .as_ref()
+                .unwrap()
+                .coverage()
+                .contains(" · Indexed version 1")
+        );
+        let panels = super::super::views::Panels::search(&page, &Default::default());
+        let body = panels.list(0);
+        let mut screen = panels.screen("Search", "Coastal Atlas", &body, 0);
+        screen.results = Some((&page, 0));
+
+        for columns in [80, 120] {
+            let (frame, _, _) = layout::frame(
+                &screen,
+                "settlement date",
+                0,
+                columns,
+                36,
+                false,
+                Some(Theme::Dark),
+            );
+            assert!(
+                frame.contains("Selected indexed version 1"),
+                "{columns} columns"
+            );
+            assert!(
+                frame.contains("Indexed version 1 · Code"),
+                "{columns} columns"
+            );
+            assert!(
+                !frame.to_ascii_lowercase().contains("generation"),
+                "{columns} columns"
+            );
+        }
+    }
+
+    #[test]
     fn preview_displays_both_snapshot_warning_chips_with_their_own_locators() {
         use super::super::views::PanelLine;
         let lines = [

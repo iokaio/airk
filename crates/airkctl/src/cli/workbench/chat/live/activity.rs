@@ -281,7 +281,7 @@ impl TurnActivity {
                 Observation::WorkspaceCoverage(coverage) => coverage.summary(),
             };
             let summary = match row.publication {
-                Some(revision) => format!("{event} · Indexed generation {}", revision.generation),
+                Some(revision) => format!("{event} · Indexed version {}", revision.generation),
                 None => {
                     missing_revision = true;
                     event

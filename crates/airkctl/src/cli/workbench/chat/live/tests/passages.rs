@@ -73,8 +73,7 @@ fn observation(change: Change) -> Value {
         "cursor":"fixture-continuation"})
 }
 
-#[cfg(windows)]
-pub(super) fn search_fixture() -> search::SearchPage {
+pub(in super::super) fn search_fixture() -> search::SearchPage {
     search::SearchPage::read("settlement date", &observation(Change::None)).unwrap()
 }
 

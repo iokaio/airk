@@ -1075,11 +1075,7 @@ impl Chat {
                 self.draft.evidence.len()
             );
             if let airk_core::workbench_packet::EvidenceOrigin::Source(source) = &item.origin {
-                let _ = write!(
-                    out,
-                    " · Indexed generation {}",
-                    source.publication.generation
-                );
+                let _ = write!(out, " · Indexed version {}", source.publication.generation);
             }
         }
         if view == "Search" && self.search.binding.is_some() {
@@ -1104,7 +1100,7 @@ impl Chat {
             if let Some(item) = page.passages.get(selected) {
                 let _ = write!(
                     out,
-                    " · Selected generation {}",
+                    " · Selected indexed version {}",
                     item.origin.publication.generation
                 );
                 if item.hit.truncated {

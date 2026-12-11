@@ -842,7 +842,7 @@ fn workbench_console_prints_copilot_trust_steps_from_the_shared_cases() {
     }
 }
 
-mod passages;
+pub(super) mod passages;
 
 #[test]
 fn workbench_window_refuses_index_mutations_before_contacting_the_service() {

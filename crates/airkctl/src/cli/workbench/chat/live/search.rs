@@ -123,7 +123,7 @@ impl SearchBinding {
                 let describe = |member: &airk_core::combined_reads::MemberPublication| {
                     member.publication.as_ref().map_or_else(
                         || "unpublished".to_owned(),
-                        |p| format!("generation {}", p.generation),
+                        |p| format!("indexed version {}", p.generation),
                     )
                 };
                 let name = self.name(previous.index_id);
@@ -219,7 +219,7 @@ impl SearchBinding {
                     .filter(|_| rich)
                     .map(String::as_str)
                     .unwrap_or(&rev.collection);
-                let _ = writeln!(out, "{name} · Generation {}", rev.generation);
+                let _ = writeln!(out, "{name} · Indexed version {}", rev.generation);
             } else {
                 let name = self
                     .names
@@ -392,7 +392,7 @@ impl SearchPage {
                 })
                 .and_then(|published| published.current())
                 .filter(|_| rich)
-                .map(|publication| format!(" · Generation {}", publication.generation))
+                .map(|publication| format!(" · Indexed version {}", publication.generation))
                 .unwrap_or_default();
             let start = coverage.len();
             let _ = writeln!(coverage, "{name}{rev} · {}", state.replace('_', " "));

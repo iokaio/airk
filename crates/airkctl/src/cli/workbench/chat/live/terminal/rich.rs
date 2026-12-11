@@ -323,7 +323,7 @@ fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> V
         let x = meta.put(
             4,
             &format!(
-                "Indexed generation {} · {kind}",
+                "Indexed version {} · {kind}",
                 p.origin.publication.generation
             ),
             Ink(MUTED, bg, 0),
@@ -489,7 +489,7 @@ fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
         if let Some(p) = page.passages.get(selected) {
             let _ = write!(
                 text,
-                " · Selected generation {}",
+                " · Selected indexed version {}",
                 p.origin.publication.generation
             );
             if p.hit.truncated {

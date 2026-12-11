@@ -192,7 +192,7 @@ impl Chat {
             }
             let _ = writeln!(
                 sources,
-                "{} · Indexed generation {}",
+                "{} · Indexed version {}",
                 source.source_relative_path, source.publication.generation
             );
             evidence.push(DispositionEvidence {
@@ -315,7 +315,7 @@ impl Chat {
         self.decision = DecisionReview {
             body: body.clone(),
             side: format!(
-                "{} · Indexed generation {}\nOnly the selected output passages were inspected.{}",
+                "{} · Indexed version {}\nOnly the selected output passages were inspected.{}",
                 left.source_relative_path,
                 left.publication.generation,
                 if scope_note.is_empty() {
