@@ -210,6 +210,14 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
       await submit();
       await seen('The session refreshes once after credentials change.');
       await capture('bridge-search-success');
+      await evaluate('window.location.hash = "#code/symbols"');
+      await browser.observed(nav('Code') + '?.getAttribute("aria-current") === "page"');
+      const previousRead = '[...document.querySelectorAll("main summary")].find(node => node.textContent === "Previous source read")';
+      await browser.observed('!!' + previousRead);
+      assert.equal(await evaluate(previousRead + '.parentElement.open'), false);
+      await evaluate(previousRead + '.click()');
+      await seen('Results for credentials change');
+      await evaluate(action('Query') + '.click()');
       await evaluate('window.refuseNextRead = true');
       await submit();
       await browser.observed('!!' + visible('main [role="alert"]'));
@@ -236,6 +244,7 @@ test('generic Management keeps its actual navigation in scoped Search, Review an
           await browser.observed(nav(group) + '?.getAttribute("aria-current") === "page"');
           await browser.observed('!!' + visible('main form button[type="submit"]'));
           if (review) assert.equal(await evaluate('!!' + visible('.admin-review [role="alert"]')), false);
+          assert.equal(await evaluate('!!' + previousRead), false);
           await capture(scene + '-ready');
           await field(label, input);
           await hold();
