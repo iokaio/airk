@@ -263,11 +263,11 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
             row: { id: '73'.repeat(16), observed_at_ms: observedAt + 4000, status: 'observed',
               event: { kind: 'mcp_read', outcome: { kind: 'completed' } } },
           }] : [{
-            row: { id: '71'.repeat(16), observed_at_ms: observedAt, status: 'observed',
+            row: { id: '71'.repeat(16), sequence: 1, observed_at_ms: observedAt, status: 'observed',
               event: { kind: 'command_launch', command_text: null } },
           }, {
-            row: { id: '72'.repeat(16), observed_at_ms: observedAt + 3000, status: 'observed',
-              event: { kind: 'test_receipt', completion: 'finished_tests', counts: { passed: 2, failed: 1, ignored: 0 },
+            row: { id: '72'.repeat(16), sequence: 2, observed_at_ms: observedAt + 3000, status: 'observed',
+              event: { kind: 'test_receipt', runner: 'cargo', completion: 'finished_tests', counts: { passed: 2, failed: 1, ignored: 0 },
                 failing_names: ['payout::quotes_csv_amount'] } },
           }],
           next_cursor: tool.arguments.cursor ? null : 'private-activity-continuation',
@@ -427,8 +427,8 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         const timeline = area + '.querySelector(\'table[aria-label="Activity events"]\')';
         const rows = await browser.evaluate('[...' + timeline + '.tBodies[0].rows].map(row => ({ time: row.querySelector("time").dateTime, text: [...row.cells].slice(1).map(cell => cell.innerText) }))');
         assert.deepEqual(rows, [
-          { time: new Date(observedAt).toISOString(), text: ['Command started', 'Outcome not recorded.'] },
-          { time: new Date(observedAt + 3000).toISOString(), text: ['Test results', '2 passed, 1 failed, 0 ignored · payout::quotes_csv_amount'] },
+          { time: new Date(observedAt).toISOString(), text: ['1 · Command started', 'Command text unavailable', 'Outcome not recorded.'] },
+          { time: new Date(observedAt + 3000).toISOString(), text: ['2 · Test results', 'Cargo', '2 passed, 1 failed, 0 ignored · payout::quotes_csv_amount'] },
         ]);
         await seen('Some activity could not be recorded.');
         assert.equal(await browser.evaluate(sessionChoice + '?.getAttribute("aria-pressed")'), 'true');

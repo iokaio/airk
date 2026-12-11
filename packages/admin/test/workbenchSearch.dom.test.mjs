@@ -1260,7 +1260,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   const eventRow = activity + '.querySelector(\'table[aria-label="Activity events"] tbody tr\')';
   await browser.observed(eventRow + '?.textContent.includes("cases::fails")');
   assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
-    ['Test results', '0 passed, 1 failed, 0 ignored · cases::fails']);
+    ['1 · Test results', 'Cargo', '0 passed, 1 failed, 0 ignored · cases::fails']);
   assert.equal(await browser.evaluate(eventRow + '.querySelector("time").dateTime'), new Date(1796820000000).toISOString());
   assert.equal(await browser.evaluate(sessionRow + '.getAttribute("aria-pressed")'), 'true');
   assert.equal(await browser.evaluate(activity + '.querySelector(".airk-technical-details").open'), false);
@@ -1273,7 +1273,7 @@ test('project records browse both indexes and bookmarks fetch one record only on
   await click('Load more activity');
   await browser.observed(eventRow + '?.textContent.includes("Timed out")');
   assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
-    ['Command finished', 'Timed out']);
+    ['2 · Command finished', 'Command text unavailable', 'Timed out']);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
   if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) await browser.call('Emulation.setEmulatedMedia', { features: [] });
   await captureReview(t, browser, origin, 'records-and-run-activity');

@@ -17,28 +17,30 @@ const find = (node, tag) => typeof node === 'string' ? [] : [
 ];
 const text = node => typeof node === 'string' ? node : node.children.map(text).join('');
 const time = 1796659200000;
-const event = (id, kind, fields = {}, status = 'observed', snapshot_status) => ({
-  row: { id, observed_at_ms: time, event: { kind, ...fields }, status }, snapshot_status,
+const event = (id, sequence, kind, fields = {}, status = 'observed', snapshot_status) => ({
+  row: { id, sequence, observed_at_ms: time, event: { kind, ...fields }, status }, snapshot_status,
 });
 const page = (events, extra = {}) => ({ status: 'found', events, gaps: [], next_cursor: null, ...extra });
 
 test('saved activity presents individual observed outcomes and labels asserted results', () => {
   const report = renderTrailPage(h, page([
-    event('command-id', 'command_launch'),
-    event('exit-id', 'command_exit', { termination: { kind: 'exit', code: 5 } }),
-    event('check-id', 'output_assertion', { outcome: 'passed' }, 'asserted', 'could_not_verify'),
-    event('test-id', 'test_receipt', { completion: 'interrupted', counts: null, failing_names: [] }),
+    event('command-id', 7, 'command_launch', { execution_id: 'test-run', command_text: 'cargo test' }),
+    event('exit-id', 8, 'command_exit', { execution_id: 'test-run', termination: { kind: 'exit', code: 5 } }),
+    event('check-id', 9, 'output_assertion', { outcome: 'passed', output: { source_relative_path: 'tests/results.log' } }, 'asserted', 'could_not_verify'),
+    event('test-id', 11, 'test_receipt', { runner: 'cargo', completion: 'interrupted', counts: null, failing_names: [] }),
+    event('statement-id', 12, 'agent_statement', { statement_text: 'Checked the payout export in idx_' + '12'.repeat(16) + '.' }, 'asserted'),
   ]), { pending: false, onMore: assert.fail });
   const table = find(report, 'table')[0];
-  assert.deepEqual(find(table, 'th').map(text), ['Time (local)', 'Event', 'Outcome']);
+  assert.deepEqual(find(table, 'th').map(text), ['Time (local)', 'Event', 'Subject', 'Outcome']);
   assert.deepEqual(find(find(table, 'tbody')[0], 'tr').map(row => find(row, 'td').slice(1).map(text)), [
-    ['Command started', 'Outcome not recorded.'],
-    ['Command finished', 'Exited with status 5'],
-    ['Output checked', 'Reported: Output check passed May be out of date · Could not verify'],
-    ['Test results', 'Interrupted · Test counts unavailable'],
+    ['7 · Command started', 'cargo test', 'Outcome not recorded.'],
+    ['8 · Command finished', 'cargo test', 'Exited with status 5'],
+    ['9 · Output checked', 'tests/results.log', 'Reported: Output check passed May be out of date · Could not verify'],
+    ['11 · Test results', 'Cargo', 'Interrupted · Test counts unavailable'],
+    ['12 · Agent statement', 'Checked the payout export in [identifier].', 'Outcome not recorded.'],
   ]);
-  assert.deepEqual(find(table, 'time').map(node => node.attrs.dateTime), Array(4).fill('2026-12-07T16:00:00.000Z'));
-  assert.doesNotMatch(text(report), /command-id|exit-id|check-id|test-id/);
+  assert.deepEqual(find(table, 'time').map(node => node.attrs.dateTime), Array(5).fill('2026-12-07T16:00:00.000Z'));
+  assert.doesNotMatch(text(report), /command-id|exit-id|check-id|test-id|statement-id|idx_/);
 });
 
 test('recording omissions stay visible and an empty page can retain its exact continuation', () => {
