@@ -177,6 +177,7 @@ fn console_with_active_turn(
         turn_activity: None,
         decision: Default::default(),
         search: search::SearchPage::default(),
+        help: help::Help::default(),
         unverified: Default::default(),
         screen: None,
         working_directory: root.display().to_string(),

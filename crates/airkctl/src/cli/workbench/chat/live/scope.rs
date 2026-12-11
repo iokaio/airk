@@ -260,6 +260,20 @@ impl Scope {
         })
     }
 
+    pub(super) fn release_help(
+        &self,
+        arguments: Map<String, Value>,
+    ) -> Result<ControlResponse, ErrorLine> {
+        self.request(ControlMethod::ToolsCall {
+            tool: "airk_help".into(),
+            arguments,
+            selection: ToolSelection::Unselected,
+            response_mode: ToolResponseMode::Full,
+            usage_client: ClientFamily::Cli,
+            read_attempt: None,
+        })
+    }
+
     pub fn search(
         &self,
         query: &str,

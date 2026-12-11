@@ -12079,3 +12079,236 @@ checks passed. The remaining integration action is to review the signed
 local branch commit.
 The checks above cover the source and staged UI, with no installed qualification
 or publication.
+
+### 10 December 2026 — Help search WIP for the UI redesign
+
+The worker branched `fix/help-search-190` from `6d7714e02` in the new Orca
+worktree `wb-help-search`. The native WIP raises title weight, computes inverse document
+frequency weights once per query and prioritizes a complete authored alias.
+The source includes a VS Code Workspace Trust guide and a ten-question
+regression with independent expected top guides.
+
+MCP exposes public `help` over the native `airk_help` handler. Browser Admin
+and browser Workbench open the service Help route, which submits unselected
+I3 `search.call` with a `question`. Project Management Help uses the same
+adapter. The standalone VS Code Help panel sends `question` through
+unselected I2 `tools/call`. Both browser and standalone currently also
+display independent bundled filters and exact selectors. Management's Help
+card sends a topic over I2 and links to the standalone panel for bundled
+guides. The CLI accepts `question` through `airk help --args`; the console
+`/help` selector takes a topic. Both use the native Help owner. Public MCP
+tools were unavailable in this worker session, so the routing observations
+come from source.
+
+Windows verified both token SIDs and the active Explorer SID as
+`S-1-5-21-3678370870-3858642417-826968105-1002` for `TYAI\tdotn`.
+Baseline `npm run compile --prefix packages/vscode` passed. Native
+`cargo clippy -p airk-mcp --lib --tests --no-default-features --locked --offline
+--timings -- -D warnings` passed in 86 seconds with incremental compilation
+on and the worktree-local `target`. Timing receipt:
+`target/cargo-timings/cargo-timing-20261211T002830117Z-e2af5c06da686a7d.html`.
+The reservation was 50 GiB with 435,147,624,448 free bytes at launch and a
+150 GiB floor. The owner paused the task for the UI redesign before Nextest,
+the ten measured rankings, emitters, screenshot capture or UI test runs.
+The CLI and shared Help UI drafts remain unstaged in this worktree.
+Regenerate the Help assets and exercise native Help before adopting the WIP.
+
+## 10 December 2026 · Shared Help reader
+
+Browser Management, browser project Help and the standalone editor use the
+same reader. Live questions use unselected native Help. Installed guides
+filter whole words and retain the question when switching libraries. The
+reader keeps the native order, opens ranked guides by title and restores
+focus to the result on Back. A continuation has to match the open release,
+guide and line range. Search previews use readable sentences and omit
+operations, identifiers, errors and topic keys. The first index guide leads
+with three graphical steps and keeps the supported terminal examples below
+them. The console accepts questions, numbers guide choices, and keeps its
+explicit machine-output stream separate from the visible reader.
+
+The Help branch starts at `5aba71367`. It carries the signed native ranking
+cherry-pick `f962f3e24`, the shared headless capture cherry-pick
+`31f0a616f` and signed merges of foundation `2823657144`, `1a2ca0ac8`
+and `18e02eeed`. The native emitter regenerated the release catalog and
+retained UI-pilot fixture. The extension Help emitter regenerated the shared
+manifest. The coordinator owns the sealed Admin asset regeneration.
+
+### Help inventory disposition
+
+The file and line references identify the original review rows at
+`6d7714e02`.
+
+| Surface | Closed elements |
+| --- | --- |
+| Browser Admin | Live Help tool catalog result, tool help result, problem alert, tool documentation, parameter reference, topic tooltip, tool directory, topic metadata and section JSON in `packages/admin/src/help.tsx:390,412,84,161,195,353,380,443,461`. |
+| Browser Admin | Offline tool catalog in `packages/admin/src/bundledHelpView.tsx:57`. Lookup selector, exact-name field, limited results, article metadata, related documents and history in `packages/admin/src/serviceHelp.tsx:75,81,93,99,113,120`. The search failure in `packages/admin/src/browserServiceHelp.tsx:14` now offers named recovery. |
+| Browser Admin | Oversized page heading, capped release search and duplicate bundled search fields in `packages/admin/src/browser.css:34,95,96`. The old Help call to the shared preview was removed. |
+| Browser Workbench | Lookup mode, article metadata, related documents and raw history in `packages/admin/src/serviceHelp.tsx:75,99,113,120`. |
+| Shared UI | Schema description and complete tool definition in `packages/ui/src/helpToolPresentation.ts:12,17` are outside Help. The shared Help route no longer reaches the preview article or its transport and result disclosures in `packages/ui/src/pilotPresentation.ts:13,32,38,43`. |
+| VS Code Help | Standalone heading and missing bundle in `packages/vscode/src/editorWebview/releaseHelp.tsx:34,38`. Lookup mode, article metadata, related documents and raw history in `packages/admin/src/serviceHelp.tsx:75,99,113,120`. Full-width reader shell in `packages/vscode/src/appearance.css:94`. |
+| Console | Help lookup in `crates/airkctl/src/cli/workbench/chat/live.rs:104`. |
+
+Browser Feedback outcome, problem text and absent helper in
+`packages/admin/src/BrowserFeedback.tsx:154,157,158` belong to the Workbench
+owner. The remaining Usage preview and `packages/admin/src/pilotPane.tsx:36`
+belong to Browser Admin. The Management implementer owns the replacement of
+the editor Management card's exact Help selector in
+`packages/vscode/src/management/webview.ts:243–246`. The exact schema
+presenter retains its separate Search caller during integration.
+
+### Evidence and qualification
+
+Windows verified the effective account, default owner and active Explorer as
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable in the worker session. Repository navigation
+used local source and the tracked proposal. Headless Edge ran in owned,
+disposable profiles and reported drained jobs and profile removal.
+
+The old mock-hook tests for the removed Help pane moved to the actual DOM
+reader. They still assert bounded progress, retained text after a failure
+and an offline first guide. The old graphical tool-definition assertions
+were replaced with assertions that Help exposes no diagnostic controls.
+The exact tool-schema contract remains covered by the native Help tests and
+the installed-suite CLI probe. The live Admin declaration still compares
+complete native Help results captured at the network boundary.
+
+- Native generation used `AIRK_WRITE_HELP_CONTENT=1` and
+  `AIRK_WRITE_UI_PILOT_HELP=1` with
+  `cargo test -p airk-mcp --lib --no-default-features --locked --offline --timings help`.
+  It passed 27 tests and filtered 182. The final emitter took 11.5 seconds.
+  Native Help Nextest used profile `ci` and `test(/help/)` with the same
+  crate, feature and offline selectors. It passed 27 and filtered 182.
+- `cargo clippy -p airk-mcp -p airkctl --lib --tests --no-default-features --locked --offline --timings -- -D warnings`
+  passed both crates. The final native-authoring change also passed focused
+  MCP Clippy. Console Nextest selected
+  `test(console_help_lists_numbered_titles_and_keeps_selectors_out_of_output)`
+  with `--profile ci -p airkctl --lib --offline --locked --timings`.
+  One passed and 461 were filtered.
+- Cargo used `temp/help-implementation/cargo-target` with four jobs and
+  incremental compilation on. The first build started with 430,755,835,904
+  free bytes on C:, with a 50 GiB reservation and a 200 GiB stop threshold.
+  Native timing files under `cargo-timings` include
+  `cargo-timing-20261211T021008834Z-c66644eaa76b40cf.html` for the final Help
+  tests and `cargo-timing-20261211T020424251Z-c66644eaa76b40cf.html` for the
+  console build. Console Nextest took 92.7 seconds including the build.
+- Headless Help captures and tests ran through a disposable loopback fixture.
+  `temp/help-implementation/review-1` holds the home, article, no-match and
+  search-error views in both palettes and sizes. The revised live results
+  are under `review-2` and the revised installed results under `review-3`
+  within the same private directory. The design lead approved the revised
+  Help reader after reviewing the installed panel and the focused check for
+  bare topic keys. The combined Help DOM and Node batch passed 21 of 22
+  selected checks. The installed browser transport check was skipped.
+  The repository check passed for 4,872 public files with 364 Help mappings
+  and four pre-existing pending coverage items.
+- Admin TypeScript, the extension compile and its source/output fingerprint
+  check passed. The compiled editor Help DOM case passed after synchronizing
+  initial bookmark state before the first input event. The editor integration
+  unit check `node --test --test-name-pattern 13.6 scripts/integrated-suite/extension-suite.test.cjs`
+  passed. The headless project-shell bookmark check also passed after the
+  Help case started looking for the footer's Report a problem action.
+  The installed browser and editor cases remain for the integrated candidate. The sealed-browser Help test and full live browser transport
+  case depend on that candidate. No installer or visible browser was opened.
+- Automatic command review rejected both attempts to remove the owned Cargo
+  incremental directory before the shell ran either command. The verified
+  directory contains 3,009 files and 3,791,934,944 logical bytes. The C:
+  volume had 422,961,319,936 free bytes after validation. No owned compiler
+  was running when checked. The incremental files remain in
+  `temp/help-implementation/cargo-target/debug/incremental`.
+
+#### 10 December 2026 · Help review corrections
+
+- The native catalog now publishes approved prose excerpts and the search
+  vocabulary for installed guides. The console and graphical readers show
+  an excerpt only for matching text from the same release. The Help guides
+  explain scope, recovery and evidence in plain language and keep exact user
+  commands in the listed command and tool references.
+- Browser Help preserves the service's retry delay for a read. The editor
+  answers rejected read requests and keeps Help navigation available while
+  the library is opening. The private headless fixture drove the browser
+  entry and compiled editor Help through the same reader states.
+- Scoped offline Clippy and the native Help emitter passed for the relevant
+  packages. The Nextest `ci` profile passed 39 tests with the `test(/help/)`
+  filter on `airk-mcp` and `airkctl`, four jobs and incremental compilation
+  in `temp/help-implementation/cargo-target`. Run ID
+  `fae096f8-505a-4443-8e21-8b90ecb84abc`. Clippy, the emitter and Nextest
+  took 12.2, 15.4 and 91.6 seconds respectively. C: had 415,363,682,304
+  free bytes when the Cargo output and cache audit finished.
+- Admin TypeScript and the VS Code compile passed. Help UI passed 18 tests
+  and skipped one installed transport case. The full Admin run passed 295,
+  failed one earlier report-entry selector and skipped two installed cases.
+  VS Code passed 496, failed three shared appearance tests after the slider
+  change and skipped two cases. Repository checks passed for 4,875 public
+  files. The sealed Admin assets are reserved for the coordinator's
+  integration build and packaged Help checks.
+- Reboot pause. Resume with the owner-approved Foundation revision and
+  the two broad-suite findings, then run the single-switch headless capture
+  pass and return the screen list to design review. Browser Admin will
+  capture offline gate row 17 after the shared Help and Admin shell land
+  together. No visible capture window was opened in this pass.
+
+#### 10 December 2026 · Help post-reboot validation
+
+- Merged Foundation at `a75b89e53`. The Admin feedback integration test now
+  follows the shared reader’s Report a problem action through project
+  selection and into the existing feedback form. Its checks still require
+  the exact draft, public preview and reviewed native request. Reviewing
+  the captures exposed a stale empty result beneath a later search error.
+  A new search clears the prior results before loading, and both host
+  checks cover the failure after an earlier empty result.
+- Admin passed 297 tests and skipped two installed-runtime cases. VS Code
+  passed 499 tests, including all three slider regressions, and skipped two
+  installed-runtime cases. Help UI passed 18 tests with one installed
+  transport case skipped. The repository check passed for 4,873 public
+  files and 364 Help mappings, with four existing pending coverage items.
+- The headless capture fixture drove 42 states through the browser Help
+  route and the compiled editor Help entry. Each state has a full-page
+  image in both palettes at the panel and browser widths. The captures
+  use controlled loopback replies and the actual reader and slider.
+  Private evidence is under
+  `temp/help-implementation/help-recheck/gallery`. Browser Admin also
+  captured the expired-session reader at signed join `a4e490e1f`, where
+  the Management rail remains visible and returns to Overview. The sealed
+  Admin asset checks remain part of integration.
+
+#### 10 December 2026 · Help gallery review corrections
+
+- Replaced the flagged gallery views with exact 1280×800 and 1520×1000
+  captures and retained the full-document images. The copied-question case
+  still crosses the 500-byte boundary. The report picker now takes focus
+  within the Help reader, keeps Help navigation visible, and uses
+  **Continue with this project** for the draft handoff.
+- Revised the guides for search modes, agent folders, and installation.
+  The main instructions explain the choice or recovery step. The search
+  flags and installer exit diagnostics are in command-line sections.
+- Offline Clippy finished in 17 seconds. Native Help generation passed 28
+  tests after a 16-second test build. The four-job Nextest run
+  `5302abfe-002f-4762-9a3f-14a0669fd92c` passed all 39 selected tests on
+  the same private target with incremental compilation. Cargo audited
+  its outputs and cache after the run. Admin passed 297, VS Code passed
+  499, Help UI passed 18, and the repository check reported 364 Help
+  mappings with four existing pending coverage items.
+- The final private screen list is
+  `temp/help-implementation/help-recheck/screen-list.md`. It links the
+  exact-size views and the full-document evidence, including the approved
+  expired-session capture from Browser Admin.
+- The design reviewer approved all 43 rows and independently checked the
+  dimensions of the 172 primary PNGs. A later VS Code run exposed a focus
+  test that used programmatic focus after a mouse action from the preceding
+  case. The test now uses Tab to reach the switch and retains the focus-ring,
+  activation, and high-contrast assertions. The capture sources and
+  appearance behavior are the same.
+
+- The owner gallery spot-check found that the collapsed section list looked
+  empty even when a guide had a heading. Help now opens the list when
+  headings are available and keeps it out of guides without headings. The
+  browser and editor article rows 10, 16, 31, and 37 were recaptured. The
+  earlier `help-installed-guides` capture scene is still available for the
+  focused fallback check alongside the host-specific gallery scenes.
+- The native Help content check now detects any lowercase AIRK command
+  invocation in guide text, including subcommands added in later releases.
+  The focused native check passed under Nextest run
+  `591fc1a4-9117-4dd0-971d-90618f9906d7` with four jobs. Help UI passed
+  19 checks and skipped one installed transport case. Packaged editor
+  Help and the repository checks passed. The design review approved the
+  four replacement rows at `f88618a99`.

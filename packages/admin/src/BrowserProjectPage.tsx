@@ -13,8 +13,7 @@ import { WorkbenchSearchScreen } from './WorkbenchSearchScreen';
 import { AgentSettings } from './settings';
 import { AgentProfiles } from './AgentProfiles';
 import { AgentTrailSessions } from './AgentTrailSessions';
-import { BundledHelp } from './bundledHelp';
-import { BrowserServiceHelp } from './browserServiceHelp';
+import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
 import { IndexLibrary } from './indexLibrary';
 import { Logs } from './pages';
 import { PageVisible } from './pageVisibility';
@@ -44,6 +43,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   const [changed, setChanged] = useState(false);
   const [reload, setReload] = useState(0);
   const [help, setHelp] = useState({ params: new URLSearchParams(), seq: 0 });
+  const [report, setReport] = useState(false);
   const sequence = useRef(0);
   const lastScope = useRef<string>();
   useEffect(() => onSessionChange(() => {
@@ -181,14 +181,25 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     switchProject: <><a href={PICKER}>Project picker</a>{' '}
       <a data-help-action="help" href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Help</a></>,
     content: <>
-      {observation?.state === 'not_found' ? <section class="wk-card">
+      {route.view === 'help' ? <BrowserServiceHelp params={help.params} seq={help.seq}
+        onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))}
+        destinations={{ ...browserHelpDestinations(space), report: project ? { open: () => {
+          setReport(true);
+          requestAnimationFrame(() => document.getElementById('project-help-report')?.focus());
+        } } : {
+          label: 'Report a problem', instruction: 'Choose a project space, then open Help and select Report a problem to prepare a draft.',
+        } }}
+        reportPanel={report && project ? <div id="project-help-report" tabIndex={-1}>
+          <BrowserFeedback key={space} project={space} />
+        </div> : undefined} /> : null}
+      {route.view !== 'help' && observation?.state === 'not_found' ? <section class="wk-card">
         <p><a href={PICKER}>Choose a project space</a></p>
       </section> : null}
-      {problem ? <p role="alert">{problem}</p> : !observation ? <p role="status">Loading project…</p> : null}
-      {problem ? <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload project</button> : null}
+      {route.view !== 'help' ? problem ? <p role="alert">{problem}</p> : !observation ? <p role="status">Loading project…</p> : null : null}
+      {route.view !== 'help' && problem ? <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload project</button> : null}
       {project ? <>
-        {projectCoverage}
-        {setupView}
+        {route.view !== 'help' ? projectCoverage : null}
+        {route.view !== 'help' ? setupView : null}
         {visitedSearch.current && !noScope ? <div hidden={!showSearch || !!setup}><PageVisible.Provider value={showSearch && !setup}>
           <WorkbenchSearchScreen project={project} onIndexFolder={chooseIndex} onIndexLibrary={chooseIndex} onChatContext={keepExcerpt} />
         </PageVisible.Provider></div> : null}
@@ -202,9 +213,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         {route.view === 'logs' && !setup ? <Logs key={space} space={space} /> : null}
         {route.view === 'agents' && !setup ? <AgentTrailSessions project={project} /> : null}
         {route.view === 'agent-settings' && !setup ? <><AgentProfiles project={space} /><AgentSettings readOnly /></> : null}
-        {route.view === 'help' ? <BrowserFeedback key={space} project={space} /> : null}
-        {route.view === 'help' ? <><BrowserServiceHelp /><BundledHelp params={help.params} seq={help.seq}
-          onNavigate={params => setHelp(previous => ({ params, seq: previous.seq + 1 }))} /></> : null}
         {route.area === 'manage' && !['overview', 'search', 'agents', 'agent-settings', 'help', 'logs'].includes(route.view) ? <p>
           <a href={browserPath({ space: 'service', area: 'manage', view: route.view })}>Open the installation-wide {route.view.replaceAll('-', ' ')} page</a>
         </p> : null}
