@@ -350,7 +350,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
           </section> : <p>Select a saved search or guide to review its inputs.</p>}
         </div>}
         {allowTransfer && <><fieldset>
-          <legend>Transfer classes</legend>
+          <legend>What to export</legend>
           {classes.map(kind => <label key={kind}><input type="checkbox" checked={transferClasses.includes(kind)}
             onChange={event => {
               const checked = event.currentTarget.checked;
@@ -360,7 +360,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
           <button type="button" disabled={!transferClasses.length} onClick={() => void act(async () => {
             const result = await mutate({ operation: 'export_classes', classes: [...transferClasses] });
             download(result, 'airk-recipe-classes');
-          })}>Export selected recipe classes</button>
+          })}>Export selected types</button>
         </fieldset>
         <p>This importer accepts saved searches and workflow guides.</p>
         <label>Import saved search or guide<input type="file" accept=".json,application/json" disabled={!transferClasses.length} onChange={event => {
@@ -389,7 +389,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
             && <button type="button" onClick={() => void act(async () => {
               if (item.class === 'saved_query') await read('airk_search', item.inputs);
               else await prepare(prepareReusable(item.inputs as unknown as ReusableReadPlanInputs));
-            })}>Use imported recipe {item.title}</button>}
+            })}>{item.class === 'saved_query' ? 'Run saved search' : 'Review workflow guide'}</button>}
         </li>)}</ul>}</>}
         {!allowTransfer && <p>To import, open Local records from the Workbench navigation.</p>}
         {cursor && <button type="button" onClick={() => void act(() => list(cursor))}>More saved recipes</button>}

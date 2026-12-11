@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { dispositionEvidence, evidenceText, type ContextItem } from './composeDraft';
+import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
+import { savedDecisionOutcome } from './dispositionScreen';
 import { blankReview, reviewLabels, reviewNote, reviewStatus, type ReviewDraft, type ReviewFlow, type ReviewStep } from './editorialReview';
 import { indexedSourceLabel } from './roleReview';
 import { saveProjectReview, type ReviewHost, type SaveAttempt } from './reviewHost';
@@ -28,6 +30,7 @@ export function createEditorialReview<N, Project extends {
             draft: ReviewDraft;
             index: string;
             items: readonly ContextItem[];
+            receipt: Extract<ProjectDispositionOutcome, { status: 'saved' }>;
         }>();
         const members = composerIndexes(project);
         const [index, setIndex] = useState(members[0]?.id ?? '');
@@ -64,9 +67,7 @@ export function createEditorialReview<N, Project extends {
                 if (ticket !== version.current)
                     return;
                 if (result.status === 'saved') {
-                    setSaved({ draft, index, items: props.items });
-                    setMessage('Saved ' + result.id + ' with ' + result.evidence.length + ' citations.' +
-                        (result.evidence_omitted ? ' Recording policy omitted selected evidence.' : ''));
+                    setSaved({ draft, index, items: props.items, receipt: result });
                 }
                 else
                     setMessage(result.status === 'recording_off' ? 'Recording is off for review notes.' : 'Save was not confirmed.');
@@ -111,12 +112,14 @@ export function createEditorialReview<N, Project extends {
                 "Save in index",
                 h("select", { value: index, onChange: e => { setIndex(e.currentTarget.value); setMessage(''); } }, members.map(member => h("option", { value: member.id, key: member.id }, member.name)))),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing")) : null;
-        const status = reviewStatus(flow, step, ready && !!draft.author.trim() && !!index, !!saved && saved.draft === draft && saved.index === index && saved.items === props.items);
+        const confirmed = saved && saved.draft === draft && saved.index === index && saved.items === props.items ? saved.receipt : undefined;
+        const status = reviewStatus(flow, step, ready && !!draft.author.trim() && !!index, !!confirmed);
         return fragment(workbench.Review({ flow, step, draft, status, editor: settings, action: fragment(redline &&
                         h("button", { type: "button", disabled: !governing, onClick: () => inspect(inspection === 'governing' ? undefined : 'governing') }, "Inspect cited revision"),
                     h("button", { type: "button", class: "wk-primary", "data-review-action": step, disabled: busy || (step === 'decision' && (!ready || !draft.author.trim() || !index)), onClick: () => step === 'draft' ? props.next() : void save() }, labels.action)),
                 feedback: fragment(editor,
                     message && h("p", { role: "status" }, message),
+                    confirmed && savedDecisionOutcome(h, confirmed),
                     step === 'decision' && !ready && h("p", null, "Choose a governing source and complete the review before saving.")) }),
             workbench.Source(source?.title ?? (redline ? 'Choose the guide passage' : 'Choose a governing source'), source
                 ? h("p", null,

@@ -125,7 +125,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
   const checks = [];
   const downloads = await mkdtemp(join(temporary, 'workbench-downloads-'));
   async function downloaded(name, action) {
-    assert.match(name, /^airk-[a-z0-9-]+\.json$/);
+    assert.match(name, /^airk-[a-z0-9-]+\.(?:json|md)$/);
     const path = join(downloads, name);
     const events = watch(downloads);
     const signal = AbortSignal.timeout(9000);
@@ -185,9 +185,9 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     }
     const endpoint = entry.origin + '/admin/api/v1/spaces/' + project + '/call/';
     if (event === 'Network.requestWillBeSent' &&
-        ['search.call', 'workbench.record.recipe'].some(operation => data.request.url === endpoint + operation)) {
+        ['search.call', 'workbench.record.recipe', 'workbench.record.disposition', 'workbench.result.export'].some(operation => data.request.url === endpoint + operation)) {
       if (typeof data.request.postData === 'string') {
-        const row = { id: data.requestId, payload: data.request.postData };
+        const row = { id: data.requestId, operation: data.request.url.slice(endpoint.length), payload: data.request.postData };
         requests.push(row);
         matches.set(row.id, row);
       }
@@ -327,8 +327,33 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await click(technical + '.querySelector("summary")');
       await wait(technical + '.open');
       await click(technical + '.querySelector("summary")');
+      const exports = element('.wk-work details.wb-export');
+      await click(exports + '?.querySelector("summary")');
+      await click(textButton('Select rows', '.wk-work details.wb-export button'));
+      const checked = exports + '?.querySelector("fieldset input[type=checkbox]:checked")';
+      await wait(checked);
+      await fill(exports + '?.querySelector("input[type=search]")', 'wb_probe');
+      await browser.evaluate(`(() => {
+        const format = ${exports}.querySelector('select');
+        format.value = 'markdown';
+        format.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      const document = await downloaded('airk-workbench-evidence.md',
+        () => click(textButton('Save selected export', '.wk-work details.wb-export button')));
+      const native = requests.findLast(row => row.ready && row.operation === 'workbench.result.export');
+      assert.ok(native, 'A selected export requires a native export result');
+      const request = JSON.parse(native.payload);
+      assert.equal(request.format, 'markdown');
+      assert.equal(request.selection.mode, 'subset');
+      assert.equal(request.selection.filter, 'wb_probe');
+      assert.ok(request.selection.rows.length > 0);
+      const { body } = await browser.call('Network.getResponseBody', { requestId: native.id });
+      assert.equal(document.bytes.toString('utf8'), JSON.parse(body).result?.document);
+      assert.ok(document.bytes.includes(source));
+      publicCase('Download a filtered native Markdown evidence export', { sha256: digestBytes(document.bytes) });
+      await click(textButton('Use complete result', '.wk-work details.wb-export button'));
+      await wait('!(' + checked + ')');
       await nav('Search');
-
     });
     await check('Local records and saved searches', async () => {
       await nav('Local records');
@@ -386,7 +411,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       });
 
       await check('Reviewed import', async () => {
-        const file = await downloaded('airk-recipe-classes.json', () => click(textButton('Export selected recipe classes')));
+        const file = await downloaded('airk-recipe-classes.json', () => click(textButton('Export selected types')));
         const { root } = await browser.call('DOM.getDocument');
         const { nodeId } = await browser.call('DOM.querySelector', {
           nodeId: root.nodeId, selector: '[aria-label="Saved searches and workflow guides"] input[type=file]',
@@ -411,8 +436,11 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         const accepted = reply.result.result.items.filter(item => item.outcome === 'imported');
         assert.equal(accepted.length, 1, 'The single fresh recipe should be accepted');
         assert.ok(text.includes('Imported 1 item from airk-recipe-classes.json into combined2.'));
-        await shown(element('[aria-label="Import outcomes"]'), 'Harbor API review · Imported');
+        const outcomes = element('[aria-label="Import outcomes"]');
+        await shown(outcomes, 'Harbor API review · Imported');
         publicCase('Apply the reviewed recipe bundle', { imported_records: 1, native_body_sha256: digestBytes(body) });
+        await click(textButton('Run saved search', '[aria-label="Import outcomes"] button'));
+        await compareRead('Run the accepted named search', '"query":"' + needle + '"', source);
       });
       await nav('Search');
     });
@@ -435,8 +463,12 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       const saved = element('[aria-label="Saved decision outcome"]');
       await shown(saved, 'Decision saved with 1 citation.');
       await shown(saved, source + ' · line');
-      const native = requests.findLast(row => row.ready && row.payload.includes('"action":"save"'));
+      const native = requests.findLast(row => row.ready && row.operation === 'workbench.record.disposition' && row.payload.includes('"action":"save"'));
       assert.ok(native, 'A saved decision requires a completed native disposition receipt');
+      assert.equal(native.http_status, 200);
+      const request = JSON.parse(native.payload).request;
+      assert.equal(request.author, 'Harbor QA');
+      assert.equal(request.text, 'Retain the probe source before changing the survey.');
       const { body } = await browser.call('Network.getResponseBody', { requestId: native.id });
       const receipt = JSON.parse(body).result;
       assert.equal(receipt?.status, 'saved');

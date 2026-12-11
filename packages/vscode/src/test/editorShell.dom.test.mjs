@@ -523,6 +523,51 @@ test('editor saved decisions show the scoped titles returned by the host', { ski
   } finally { await browser.close(); }
 });
 
+test('editor review shows each planned and confirmed citation by indexed source rather than record ID', { skip: !browserAvailable }, async t => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser, t);
+    const initial = initialState(), index = indexes[0], binding = '9e'.repeat(32);
+    const nativeId = '6a'.repeat(16), publication = index.publication;
+    const item = { id: 'included-citation', nativeId, label: 'Survey guide',
+      origin: { source_relative_path: 'survey.md', index_id: index.id, source_root_id: index.rootId,
+        project_ids: [project], publication },
+      lines: { first: 12, last: 13 }, edit: 'original', originalText: 'Record the tide.', text: 'Record the tide.',
+      pinned: false, removed: false };
+    const fixture = { ...initial, tree: { label: 'Coastal Atlas', binding, nodes: [] },
+      composer: { ...initial.composer, items: [item] }, reviewProjects: [{
+        id: project, name: 'Coastal Atlas', binding, namespace: '5a'.repeat(16), revision: 7,
+        members: [{ id: index.id, name: 'Survey guides', roots: [{ id: index.rootId, path: index.root, missing: false }] }],
+      }] };
+    const emit = data => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify(data) + '})); true');
+    await emit({ type: 'state', state: fixture });
+    const button = '[...document.querySelectorAll("button")].find(el=>el.textContent==="Local records")';
+    await browser.observed(button);
+    await browser.evaluate(button + '.click()');
+    const area = 'document.querySelector(\'[aria-label="Review decisions"]\')';
+    await browser.observed(area);
+    assert.match(await browser.evaluate(area + '.innerText'), /1 selected citation\s+survey\.md · lines 12–13 · Survey guides/);
+    await browser.evaluate(`for(const [query,value] of [['form input','Harbor QA'],['form textarea','Retain the tide measurement']]){
+      const field=${area}.querySelector(query);field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));
+    }`);
+    await browser.evaluate(area + '.querySelector("form").requestSubmit()');
+    const sent = await browser.evaluate('posts.find(message=>message.type==="review.call")');
+    assert.deepEqual(sent.intent.items, [nativeId]);
+    assert.equal(sent.intent.text, 'Retain the tide measurement');
+    await emit({ type: 'review.result', scope: binding, ticket: sent.ticket, result: {
+      status: 'saved', id: sent.id, evidence_omitted: false, evidence: [{ id: nativeId, class: 'selected_evidence', locator: {
+        index_id: index.id, source_root_id: index.rootId, source_relative_path: 'survey.md',
+        lines: { first: 12, last: 13 }, publication: publication.token, content_sha256: null,
+      } }],
+    } });
+    const outcome = area + '.querySelector(\'[aria-label="Saved decision outcome"]\')';
+    await browser.observed(outcome);
+    const visible = await browser.evaluate(outcome + '.innerText');
+    assert.match(visible, /Decision saved with 1 citation\.\s+survey\.md · lines 12–13/);
+    assert.ok(!visible.includes(nativeId) && !visible.includes(sent.id));
+  } finally { await browser.close(); }
+});
+
 test('editor keeps first-use and covering-test locations from both selected indexes', () => {
   const {projectSearch} = require('../../out/workbench/model.js');
   const source = packet('find_code', indexes.slice(0,2));

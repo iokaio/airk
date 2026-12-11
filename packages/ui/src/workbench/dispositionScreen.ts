@@ -14,9 +14,23 @@ type Summary = Extract<ProjectDispositionOutcome, {
 function problem(error: unknown): string {
     return dispositionMessage(error instanceof Error ? error.message : 'The request was not confirmed.');
 }
+type SavedDecision = Extract<ProjectDispositionOutcome, { status: 'saved' }>;
+
 function citationLocation(path: string, lines: SourceLocator['lines']): string {
     if (!lines) return path;
     return path + (lines.first === lines.last ? ' · line ' + lines.first : ' · lines ' + lines.first + '–' + lines.last);
+}
+
+export function savedDecisionOutcome<N>(h: ReviewHost<N, { id: string }>['h'], receipt: SavedDecision): N {
+    return h("section", { "aria-label": "Saved decision outcome" },
+        h("p", { role: "status" }, receipt.evidence.length === 0 ? "Decision saved."
+            : "Decision saved with " + receipt.evidence.length + (receipt.evidence.length === 1 ? " citation." : " citations."),
+            receipt.evidence_omitted ? " Recording settings omitted the selected citations." : ""),
+        receipt.evidence.length > 0 && h("ul", null, receipt.evidence.map(({ id, locator }) => {
+            if (!locator) return h("li", { key: id }, "Saved citation · Source location unavailable");
+            return h("li", { key: id }, citationLocation(locator.source_relative_path, locator.lines),
+                " · ", indexedVersion(locator.publication));
+        })));
 }
 
 export function createProjectDispositions<N, Project extends {
@@ -99,7 +113,7 @@ export function createProjectDispositions<N, Project extends {
         const [busy, setBusy] = useState(false);
         const [message, setMessage] = useState('');
         const [summary, setSummary] = useState<Summary>();
-        const [savedEvidence, setSavedEvidence] = useState<Extract<ProjectDispositionOutcome, { status: 'saved' }>>();
+        const [savedEvidence, setSavedEvidence] = useState<SavedDecision>();
         const activeItems = items.filter(item => !item.evidence.removed);
         const attempt = useRef<{
             content: string;
@@ -216,15 +230,7 @@ export function createProjectDispositions<N, Project extends {
                             " · " + folder + " · ", indexedVersion(origin.publication.token));
                     }))) : h("p", null, "0 selected citations from this project"),
                 h("button", { disabled: busy || !index || !note.trim() || !author.trim() }, dispositionLabels[kind])),
-            savedEvidence && h("section", { "aria-label": "Saved decision outcome" },
-                h("p", { role: "status" }, savedEvidence.evidence.length === 0 ? "Decision saved."
-                    : "Decision saved with " + savedEvidence.evidence.length + (savedEvidence.evidence.length === 1 ? " citation." : " citations."),
-                    savedEvidence.evidence_omitted ? " Recording settings omitted the selected citations." : ""),
-                savedEvidence.evidence.length > 0 && h("ul", null, savedEvidence.evidence.map(({ id, locator }) => {
-                    if (!locator) return h("li", { key: id }, "Saved citation · Source location unavailable");
-                    return h("li", { key: id }, citationLocation(locator.source_relative_path, locator.lines),
-                        " · ", indexedVersion(locator.publication));
-                }))),
+            savedEvidence && savedDecisionOutcome(h, savedEvidence),
             list && h("button", { type: "button", disabled: busy || !index, onClick: () => void load() }, "Find saved decisions"),
             cursor && h("button", { type: "button", disabled: busy, onClick: () => void load(cursor) }, "Show more decisions"),
             choices.length > 0 && h("label", null, "Saved decision",

@@ -189,7 +189,9 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   await browser.evaluate(importReview + '.scrollIntoView({block:"center"})');
   await captureReview(t, browser, origin, 'import-review');
   await browser.evaluate(importReview + '.querySelector("button").click()');
-  await browser.observed(area + '.innerText.includes("Use imported recipe Bank posting date")');
+  const outcomes = area + '.querySelector(\'[aria-label="Import outcomes"]\')';
+  await browser.observed(outcomes + '?.innerText.includes("Bank posting date · Imported")');
+  assert.equal(await browser.evaluate(outcomes + '.querySelector("button").innerText'), 'Run saved search');
   assert.equal(await browser.evaluate(recipes + '.querySelector("[role=status]")?.innerText'),
     'Imported 1 item from Payout queries.json into Exporter.');
   assert.deepEqual(operations, ['preview_bundle', 'apply_bundle']);
@@ -336,7 +338,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
   skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
 }, async t => {
-  let indexed = false, impactRevision = revision, crossedImpact = false, refuseCitedRead = false;
+  let indexed = false, impactRevision = revision, crossedImpact = false, refuseCitedRead = false, refuseExport = false;
   let heldImpact;
   const path = '/admin/spaces/' + project + '/workbench/search';
   const calls = [];
@@ -416,6 +418,11 @@ test('browser Workbench retains search through explicit indexing, opens the inde
           })),
         } },
       });
+    }
+    if (refuseExport && operation === 'workbench.result.export') {
+      return res.writeHead(500, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({
+        schema: 'airk-admin/1', ok: false, error: { class: 'internal', code: 'admin_internal', retryable: false },
+      }));
     }
     const data = operation === 'workbench.result.export'
       ? { document: request.selection.mode === 'complete' ? completeExport : selectedExport }
@@ -521,6 +528,12 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   const retained = calls.filter(call => call.operation === 'search.call').map(call =>
     JSON.parse(JSON.stringify({ request: call.request, response: respond(call.operation, call.request, indexed) })));
   assert.deepEqual(saved.request.pages, retained);
+  refuseExport = true;
+  await click('Save selected export');
+  const exportProblem = 'document.querySelector(".wb-export [role=status]")';
+  await browser.observed(exportProblem + '?.textContent.includes("Check again or open Jobs and logs.")');
+  assert.doesNotMatch(await browser.evaluate(exportProblem + '.textContent'), /admin_internal/);
+  refuseExport = false;
 
   await click('Index this folder');
   await browser.observed('[...document.querySelectorAll("label")].some(l=>l.textContent.includes("Primary root (the folder to index)")&&l.querySelector("input")?.value===' + JSON.stringify(indexes[2].root) + ')');
