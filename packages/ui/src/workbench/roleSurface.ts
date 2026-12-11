@@ -3,7 +3,7 @@
 import type { TurnRequest } from '../../../contracts-gen/workbench_packet';
 import type { ContextItem } from './composeDraft';
 import { indexedSourceLabel } from './roleReview';
-import { fields, nativeRoot, rootKey, rootWriteAccess, type WriteAccess } from './search';
+import { fields, nativeRoot, rootKey, rootWriteAccess, type OutlineHeading, type WriteAccess } from './search';
 
 export type RoleRoot = { id: string; name: string; path: string };
 export function agentDisplayName(id: string): string {
@@ -32,6 +32,9 @@ export function roleSurfaceComponents<N>(h: View<N>) {
       options.client && !access.readOnly && !access.enforced ? h('p',{class:'wk-write-note'},'This client can write elsewhere.') : null);
   }
   function Summary(agent:string,skill:string,context:string,attachment:string,waiting:boolean) {
+    if (waiting && !agent) return h('div', { class: 'wk-context-summary' },
+      h('h3', null, 'Start a conversation'),
+      h('p', null, 'Choose an agent and review the message and excerpts before sending.'));
     return h('div',{class:'wk-context-summary'},h('h3',null,'Current screen context'),
       h('p',null,agent?'Prepared locally from the index for '+agent+'. Preview the turn before sending.':'Prepared locally from the index. Select a client to preview the turn.'),
       h('dl',null,...[['Screen skill',skill||'None selected'],['Screen context',context],['Agent client',agent||'No client selected'],['Attachment',attachment]]
@@ -47,17 +50,25 @@ export function roleSurfaceComponents<N>(h: View<N>) {
   }
   function SearchForm(options:{input:N; scored:boolean; busy:boolean; submit():void}) {
     return h('form',{class:'wb-form',onSubmit:(event:Event)=>{event.preventDefault();options.submit();}},
-      h('div',{class:'wb-search-input'},options.input,badge(options.scored?'Locally scored':'Index order'),
+      h('div',{class:'wb-search-input'},options.input,options.scored ? badge('Locally scored') : null,
         h('button',{type:'submit','data-help-action':'search','aria-disabled':options.busy||undefined},options.busy?'Searching…':'Search')));
   }
   function SearchResult(row:{id:string;title:string;fileKind:string;locator:string;excerpt:string;collected:boolean;disabled:boolean;
-    score?:string;open():void;context():void}) {
+    selected?:boolean;score?:string;open():void;context():void}) {
     return h('li',{key:row.id,'data-result-id':row.id,class:'wb-citation wk-result'+(row.collected?' wk-in-context':'')},
       h('span',{class:'wk-file-kind'},row.fileKind==='DOCX'?'DOC':row.fileKind),
-      h('button',{type:'button',class:'wk-result-title','data-help-action':'open-citation',disabled:row.disabled,onClick:row.open},row.title),
-      row.score?h('span',{class:'wk-badge wk-score'},row.score):null,h('code',{class:'wb-locator'},row.locator),
+      h('button',{type:'button',class:'wk-result-title','data-help-action':'open-citation','aria-current':row.selected?'true':undefined,disabled:row.disabled,onClick:row.open},row.title),
+      h('div',{class:'wk-result-tools'},
+        row.score ? h('span',{class:'wk-badge wk-score',title:row.score,tabIndex:0},row.score.split(' · ')[0]) : null,
+        h('button',{type:'button',class:'wk-result-inspect',disabled:row.disabled,onClick:row.open},'Inspect passage')),
+      h('code',{class:'wb-locator'},row.locator),
       h('button',{type:'button',class:'wk-result-add','aria-pressed':row.collected,disabled:row.disabled,onClick:row.context},
         row.collected?'✓ In context':'+ Add to context'),h('span',{class:'wk-result-excerpt',title:row.excerpt},row.excerpt));
+  }
+  function Outlines(rows: readonly OutlineHeading[]) {
+    return h('details', null, h('summary', null, 'Indexed source outlines'),
+      h('ul', null, ...rows.map((row, position) => h('li', { key: position },
+        h('strong', null, row.title), ' · ' + row.index + ' · ' + row.file + ' · ' + row.location))));
   }
   function PacketSummary(request: TurnRequest, agent: string, billing?: string) {
     return h('section',{class:'wk-context-summary wk-packet-summary','aria-label':'Outgoing turn'},
@@ -82,5 +93,5 @@ export function roleSurfaceComponents<N>(h: View<N>) {
             item?.evidence.removed && entry.reason==='user_removed' ? h('button',{type:'button',onClick:()=>restore(item)},'Restore removed item') : null);
         })));
   }
-  return { Boundaries, Summary, Composer, SearchForm, SearchResult, OmissionRecord, PacketSummary };
+  return { Boundaries, Summary, Composer, SearchForm, SearchResult, OmissionRecord, PacketSummary, Outlines };
 }

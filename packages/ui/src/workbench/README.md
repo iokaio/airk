@@ -2,11 +2,11 @@
 
 Open a project from the Admin picker. Its Workbench URL identifies the project and screen. Search reads the project's admitted indexes. To check for missing indexes, choose a workspace folder before searching. **Index this folder** opens Index Library with that folder filled in. Return to the project and run the retained query after indexing completes.
 
-**Run activity** shows a retained Workbench trail by exact session and index. The view shows observed and asserted events, recording gaps, and typed test receipts. Read the next page with the service continuation, or expand the complete native input and output.
+**Run activity** lists recorded sessions in a selected folder. The date comes from the first event still available in that session. Select a session to read events, recording gaps and test results. Use **Show more activity** to continue and **Technical details** to inspect the complete public receipt.
 
 **Open citation** reads the indexed revision in the browser viewer. Context and Brief keep selected citations in the page. Add or pin an opened excerpt to bring it into Agent chat. The composer lets you inspect and edit the excerpt, remove it, restore it, or turn off the attachment. The base instruction and selected activity skill are visible and can be omitted independently. Preview shows what the registered helper prepared. Send submits the reviewed turn. If the agent requests permission, review the action and target, then choose one of the options the helper offers. Closing or reloading the tab disconnects the live view. Use Stop to stop the original turn.
 
-**Records** lists saved records across the project's admitted indexes. Filter by class or retention and use **Next page** to continue. A notice gives the reason for each withheld record. Expand an individual record to request its saved text. You can also reopen a recently opened record or look up a known ID.
+**Records** lists saved records across the project's admitted indexes. Filter by class, retention or a title on the current page. A notice gives the reason for each withheld record. Select a record to bookmark it, or expand it to request its saved text. Record transfer reviews one portable download at a time, with the source folder and omitted citations shown before download.
 
 **Saved searches and plans** uses one selected index. Save a search with its
 filters or save the portable inputs from a reviewed guide. Export one saved
@@ -19,7 +19,7 @@ This directory projects scoped I3 code and document evidence into citations, cov
 
 The graphical shell, recursive project tree, cards and agent panel share the renderer in shell.ts and the styles in shell.css. roleReview.ts renders cited claims, selected context and the frozen packet view. Host adapters supply the current scope, native observations and action handlers.
 
-**Project dispositions** saves a recommendation, patch offer, hold decision or wording approval with its selected source locations. Choose the owning index, enter the reviewer and note, and keep the record ID from the receipt. Reopen the ID within its project to check citation availability. Select the individual note or citation to read its details. The console and editor use the same scoped record operation. A note may cite several indexes in its project. Portable v2 transfer handles one index per bundle. [Known issue](../../../../docs/campaigns/workbench-v2/known-issues.md)
+**Review decisions** saves a recommendation, patch offer, hold decision or wording approval with its selected source locations. Choose the owning folder, enter the reviewer and note, then select **Open saved decision** to check citation availability. Select the individual note or citation to read its details. The console and editor use the same scoped record operation. A note may cite several indexes in its project. Portable v2 transfer handles one index per bundle. [Known issue](../../../../docs/campaigns/workbench-v2/known-issues.md)
 
 `editorialScreen.ts`, `dispositionScreen.ts`, `runEvidenceScreen.ts` and `caseScreen.ts` render the four role views through the host’s `h()` and hooks. The browser adapter lives in `packages/admin/src/reviewHost.ts`. `confirmedDisposition` checks that each native outcome belongs to the requested operation and record.
 

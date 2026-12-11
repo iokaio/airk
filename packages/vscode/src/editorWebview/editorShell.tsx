@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { contextScoringLines, searchScoreLabel } from '../scoringPresentation';
+import { contextScoringLines, searchScoringSummary, searchScoreLabel } from '../scoringPresentation';
 import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { workbenchComponents, type Destination, type WorkbenchTab } from '../../../ui/src/workbench/shell';
@@ -9,21 +9,33 @@ import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
 import { confirmedContext, contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
-import { searchCounts } from '../../../ui/src/searchCounts';
+import { indexedVersion, searchFolderStatus, searchSummary } from '../../../ui/src/workbench/search';
+import { createNameResolver } from '../../../ui/src/nameResolver';
+import { presentError } from '../../../ui/src/errorCatalog';
+import { presentationComponents } from '../../../ui/src/presentation';
+import { evidencePayload, evidenceTaskRequest } from '../workbench/evidenceReads';
+import { evidenceDeskComponents, initialEvidenceDraft, projectEvidenceRows, sourceVerificationLabel } from './evidenceDesk';
 import { ROLE_GUIDES, searchResultOrder } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
-import { evidenceText, type ContextItem } from '../../../ui/src/workbench/composeDraft';
+import { evidenceText, textBytes, trimSelection, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import type { ContextDraft, SearchState } from '../workbench/contracts';
 import '../../../ui/src/workbench/shell.css';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
 const { ConversationMessage } = editorialComponents<ComponentChildren>(element);
+const ui = presentationComponents<ComponentChildren>(element);
+const desk = evidenceDeskComponents<ComponentChildren>(element);
 const { Shell, Card, Source, Agent } = workbenchComponents<ComponentChildren>(element);
-const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord, PacketSummary } = roleSurfaceComponents<ComponentChildren>(element);
+const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord, PacketSummary, Outlines } = roleSurfaceComponents<ComponentChildren>(element);
 const { ContextItems, Claims, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;
-export { agentDisplayName, searchScoreLabel };
+export { agentDisplayName, searchFolderStatus, searchScoreLabel };
+
+export function workbenchErrorText(error: string, action: string) {
+  const diagnosis = presentError({ code: /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error)?.[1] }, { action, dispatch: 'read' });
+  return diagnosis.message + ' ' + diagnosis.nextStep;
+}
 const leaf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 type Send = (message: Record<string, unknown>) => void;
 const commandScreens: Partial<Record<Destination, string>> = {
@@ -44,6 +56,89 @@ function Controls({ ids }: { ids: string }) {
     };
   }, [ids]);
   return <div ref={slot} />;
+}
+
+function EvidenceDesk({ state, send }: { state: SearchState; send: Send }) {
+  const [draft, setDraft] = useState(initialEvidenceDraft);
+  const [problem, setProblem] = useState('');
+  const names = createNameResolver([...state.roots.map(row => ({ kind: 'index' as const, id: row.id, name: row.name, folder: row.root })),
+    ...(state.reviewProjects ?? []).flatMap(project => project.members.map(row => ({
+      kind: 'index' as const, id: row.id, name: row.name, folder: row.roots[0]?.path,
+    })))]);
+  const name = (id: string) => names.resolve('index', id).label;
+  const scope = state.scope?.index_ids ?? state.roots.map(row => row.id);
+  const evidence = state.evidence;
+  const error = evidence?.error && presentError({ code: evidence.error }, { action: 'reading evidence', dispatch: 'read' });
+  const receipts = evidence?.observations ?? [];
+  const rows = receipts.flatMap(value => {
+    const body = evidencePayload(value.response);
+    return body ? projectEvidenceRows(body, name) : [];
+  });
+  return <section aria-label="Project evidence">
+    <button type="button" onClick={() => send({ type: 'impact.open' })}>Impact and agent facts</button>
+    {desk.Form({ draft, change: setDraft, indexes: scope.map(id => ({ id, name: name(id) })), disabled: !!evidence?.busy || !scope.length,
+      passages: state.results.map(row => ({ key: row.id, title: row.name, path: row.relative, start: row.startLine,
+        end: row.endLine, index: row.indexId, revision: row.origin.publication.token, hash: row.contentHash })),
+      request: evidenceTaskRequest, invalid: setProblem,
+      read: input => { setProblem(''); send({ type: 'evidence.read', ...input }); },
+      check: (source, indexId) => { setProblem(''); send({ type: 'evidence.check', source, ...(indexId && { indexId }) }); },
+    })}
+    {evidence?.busy ? ui.LoadingState({ message: 'Reading evidence…' }) : null}
+    {problem || error ? <p role="alert">{problem || (error && error.message + ' ' + error.nextStep)}</p> : null}
+    {!evidence?.busy && !error ? desk.Results({ rows, batch: evidence?.batch, observed: !!receipts.length, name }) : null}
+    {evidence?.hasNext && <button type="button" onClick={() => send({ type: 'evidence.next' })}>Load more evidence</button>}
+    {evidence?.followups?.map(({ id, label }) => <button type="button" key={id} onClick={() => send({ type: 'evidence.follow', id })}>{label}</button>)}
+    {!!evidence?.omittedFollowups && <p>Some related actions did not fit in this view.</p>}
+    {!!receipts.length && <>
+      {ui.TechnicalDetails({ value: receipts, filename: 'airk-evidence.json', allowDownload: false })}
+      <button type="button" onClick={() => send({ type: 'evidence.export', target: 'evidence' })}>Export evidence</button>
+    </>}
+  </section>;
+}
+
+function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: string; send: Send }) {
+  const [mode, setMode] = useState<'trim' | 'edit'>();
+  const [draft, setDraft] = useState('');
+  const [problem, setProblem] = useState('');
+  const selection = useRef<HTMLTextAreaElement>(null);
+  const action = (value: string, fields: Record<string, unknown> = {}) => {
+    setProblem(''); setMode(undefined);
+    send({ type: 'composer.item', id: item.id, action: value, ...fields });
+  };
+  return <details class="wb-citation">
+    <summary>{item.label} · {item.removed ? 'Removed' : item.edit === 'trimmed' ? 'Trimmed' : item.edit === 'edited' ? 'Edited' : 'Original'}{item.pinned ? ' · Pinned' : ''}</summary>
+    {'screen_context' in item.origin ? <p>From this screen</p> : <p>{folder} · {item.origin.source_relative_path}
+      {item.lines ? ' · lines ' + item.lines.first + '–' + item.lines.last : ''} · {indexedVersion(item.origin.publication.token)}</p>}
+    <pre class="wb-compose-text">{item.text}</pre>
+    <div class="wb-actions">
+      <button type="button" onClick={() => action(item.removed ? 'restore' : 'remove')}>{item.removed ? 'Restore item' : 'Remove item'}</button>
+      {!item.removed && <>
+        <button type="button" onClick={() => action('pin')}>{item.pinned ? 'Unpin item' : 'Pin item'}</button>
+        <button type="button" onClick={() => { setMode('trim'); setProblem(''); }}>Trim excerpt</button>
+        <button type="button" onClick={() => { setDraft(item.text); setMode('edit'); setProblem(''); }}>Edit excerpt</button>
+        {item.edit !== 'original' && <button type="button" onClick={() => action('original')}>Restore original excerpt</button>}
+      </>}
+    </div>
+    {!item.removed && mode === 'trim' && <>
+      <label>Select the text to keep<textarea readOnly ref={selection} rows={5} value={item.originalText} /></label>
+      <button type="button" onClick={() => {
+        const area = selection.current;
+        const selectionEdit = area && trimSelection(item.originalText, area.selectionStart, area.selectionEnd);
+        if (!selectionEdit) { setProblem('Select text in the original excerpt.'); area?.focus(); return; }
+        action('trim', selectionEdit.trim);
+      }}>Keep selection</button>
+      <button type="button" onClick={() => { setMode(undefined); setProblem(''); }}>Cancel</button>
+    </>}
+    {!item.removed && mode === 'edit' && <>
+      <label>Edited excerpt<textarea rows={5} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
+      <button type="button" onClick={() => {
+        if (textBytes(draft) > 65536) { setProblem('Shorten the edited excerpt to 64 KB.'); return; }
+        action('edit', { text: draft });
+      }}>Save excerpt</button>
+      <button type="button" onClick={() => { setMode(undefined); setProblem(''); }}>Cancel</button>
+    </>}
+    {problem ? <p role="alert">{problem}</p> : null}
+  </details>;
 }
 
 function asItem(item: ContextDraft): ContextItem {
@@ -123,7 +218,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const indexName = (id: string) => state.roots.find(root => root.id === id)?.name;
   const rootName = (item: ContextItem) => {
     const origin = item.evidence.origin;
-    return 'screen_context' in origin ? 'From this screen' : indexName(origin.index_id) ?? origin.index_id;
+    return 'screen_context' in origin ? 'From this screen' : indexName(origin.index_id) ?? 'Unavailable folder';
   };
   function go(next: Destination) {
     if (next==='Change reports') {openReview({page:'run',flow:'patch'});return;}
@@ -171,8 +266,9 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const previewIds = (c.preview?.receipt as {included_item_ids?:string[]})?.included_item_ids ?? [];
   const task = packet ? Packet(packet.prompt,packet.attachment_utf8,packet.packet_sha256,new TextEncoder().encode(packet.attachment_utf8).length,
     packet.attachment_budget_bytes,previewIds.length,
-    (index,root)=>indexName(index) ?? root,()=>{showPreview(false);setTab('Context');},
-    position=>c.preview?.evidenceWarnings?.find(warning=>warning.item_id===previewIds[position])?.status)
+    index=>indexName(index) ?? 'Unavailable folder',()=>{showPreview(false);setTab('Context');},
+    position=>c.preview?.evidenceWarnings?.find(warning=>warning.item_id===previewIds[position])?.status,
+    { destination: packet.destination, folder: c.preview?.binding?.working_directory ?? client?.workingDirectory })
     : selection ? <>{Selection({observation:selection,project:state.tree?.label ?? 'Project',busy:state.busy,
       search:()=>search(state.query,true),open:id=>send({type:'open',id,target:'source'}),
       setup:index=>send({type:'index.setup',indexId:index})})}
@@ -181,7 +277,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     : destination === 'Conflicts' ? Card((state.tree?.label ?? 'Project')+' / unresolved claims',Claims({items, roles:claims, statements, origin:item=>rootName(item)+' · '+indexedSourceLabel(item), selected:claimRole,inspect}))
     : destination === 'Workflow guide' ? Card('Choose a role',<div>{ROLE_GUIDES.map(row=><section key={row.role}><h3>{row.role}</h3><p>{row.question}</p>
       <button onClick={()=>{setRole(row.role);navigate(row.role==='Architect'?'Conflicts':'Search');setTerm(row.query);send({type:'search',kind:'passages',query:row.query});}}>Use {row.role} search</button></section>)}</div>)
-    : destination === 'Evidence desk' ? Card('Evidence',<Controls ids="evidenceDesk" />)
+    : destination === 'Evidence desk' ? Card('Evidence desk',<EvidenceDesk key={state.tree?.binding} state={state} send={send} />)
     : destination === 'Briefs' ? Card('Pinned evidence',ContextItems(items.filter(row=>row.evidence.pinned),row=>send({type:'open',id:row.key}),rootName))
     : Card(guide ? ({QA:'QA · find what the retest must show',Developer:'Developer · find the code to change',Writer:'Writer · find what the guide may claim',Architect:'Architect · find the governing requirement'}[guide.role]) : 'Search the indexed project',
       <section class="wb-search">{SearchForm({input:<input aria-label="Search project indexes" type="search" autocomplete="off" placeholder="Search the index" value={term}
@@ -194,11 +290,16 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
             setRole(guide?.role ?? '');if(guide)setTerm(guide.query);}}><option value="">Choose a role</option>
             {ROLE_GUIDES.map(g=><option value={g.role}>{g.role}</option>)}</select></label>
         </details>
-        {state.initialized && !state.busy && <p class="wb-status" role="status" data-query={state.query}>{state.resultStale?'Out of date · ':''}{state.partial?'Partial coverage':'Complete coverage'} · {searchCounts(state.results.length, new Set(state.results.map(row=>row.origin.source_root_id)).size)} for “{state.query}”</p>}
+        <p class="wb-status" role="status" data-query={state.query}>{searchSummary({ busy: state.busy, completed: state.initialized,
+          failed: !!state.error, partial: state.partial, stale: state.resultStale, matches: state.results.length,
+          folders: state.coverage.map(row => ({ id: row.indexId, state: row.coverage })) })}</p>
         {state.searchLimitNote && !state.busy && <p>{state.searchLimitNote}</p>}
         {state.scoringWithheld && !state.busy && <p>{state.scoringWithheld}</p>}
-        {state.coverage.length>0 && <details><summary>Coverage by index</summary><ul>{state.coverage.map(row=><li key={row.indexId}>{row.name} · {row.coverage}{row.reasons.length?' · '+row.reasons.join(', '):''}</li>)}</ul>
+        {state.coverage.length>0 && <details><summary>Searched and skipped folders</summary><ul>{state.coverage.map(row=><li key={row.indexId}>
+          {row.name} · {searchFolderStatus(row.coverage)}
+          {row.coverage !== 'complete' && row.reasons[0] ? ' · ' + workbenchErrorText(row.reasons[0], 'searching this folder') : ''}</li>)}</ul>
           {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}</details>}
+        {state.codeScoring && !state.busy && <p role="status">{searchScoringSummary(state.codeScoring)}</p>}
         <Controls ids="missing scoringControl scoringProgress codeScoring codeOrder"/>
         <ul class="wb-citations wb-results" aria-label="Search results" tabindex={0}>{order.ordered.map(row=>{
           const position = order.scores.get(row.id);
@@ -206,13 +307,16 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
           const extension=leaf(row.relative).split('.').at(-1)?.toUpperCase();
           return SearchResult({id:row.id,title:row.name,fileKind:extension ?? row.role,
             locator:row.indexName+' · '+row.origin.source_relative_path+' · '+(row.locator ?? ('Lines '+row.startLine+'–'+row.endLine)),
-            excerpt:row.text||row.role,collected,disabled:state.busy,
+            excerpt:row.text||row.role,collected,selected:source?.id===row.id,disabled:state.busy,
             score:position && searchScoreLabel(position, 2),
             open:()=>{inspectContext(undefined);send({type:'open',id:row.id,target:'source'});},
             context:()=>send({type:'context',id:row.id})});})}</ul>
-        <Controls ids="searchReceipt"/>
-        {!!state.titleReads?.length && <details><summary>Indexed source outlines</summary><pre>{JSON.stringify(state.titleReads,null,2)}</pre></details>}
-        {state.initialized && !state.busy && !state.results.length && <p>No results for this search.</p>}
+        {state.searchRead && <div id="searchReceipt">
+          {ui.TechnicalDetails({ value: state.searchRead, filename: 'airk-search-evidence.json', allowDownload: false })}
+          {state.exportReady && <button type="button" onClick={() => send({ type: 'export' })}>Export search results</button>}
+        </div>}
+        {!!state.outlineEntries?.length && Outlines(state.outlineEntries)}
+        {!!state.titleReads?.length && ui.TechnicalDetails({ value: state.titleReads, filename: 'airk-outline-evidence.json', allowDownload: false })}
         <details><summary>Result order and pin controls</summary><Controls ids="results"/></details></section>);
   const current = packet ? OmissionRecord((c.preview?.receipt as {omissions?:unknown})?.omissions,items,rootName,
     row=>send({type:'composer.item',id:row.key,action:'restore'})) : destination === 'Conflicts' ? Source(activeClaim?.title ?? 'Select a supporting source',
@@ -239,7 +343,13 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     {source ? <><p class="wb-locator">{source.indexName} · {source.origin.source_relative_path}:{source.startLine}–{source.endLine}</p><p class="wk-current-excerpt">{source.text}</p></>
       : item && !('screen_context' in item.origin) ? <><p class="wb-locator">{item.origin.source_relative_path}</p><p class="wk-current-excerpt">{item.text}</p></>
       : <p>Open a cited file or select a passage from the indexed project.</p>}
-    <Controls ids="sourceReceipt" /></>, source ? <div class="wk-source-actions"><button onClick={()=>send({type:'context',id:source.id})}>{state.context.includes(source.id)?'Remove from context':'Add to context'}</button><button onClick={()=>send({type:'open',id:source.id})}>Open file</button></div> : null,source?.sourceState);
+    {state.sourceOpen && <section aria-label="Original file verification">
+      <p>{indexedVersion(state.sourceOpen.citation.origin.publication.token)} · {sourceVerificationLabel(
+        state.sourceOpen.verification ?? (state.sourceOpen.citation.sourceState === 'current' ? 'matches_index' : 'unchecked'))}</p>
+      {state.sourceOpen.dirty && <p>The editor contains unsaved changes.</p>}
+      {ui.TechnicalDetails({ value: state.sourceOpen.observation, filename: 'airk-source-verification.json', allowDownload: false })}
+      <button type="button" onClick={() => send({ type: 'evidence.export', target: 'source' })}>Export source verification</button>
+    </section>}</>, source ? <div class="wk-source-actions"><button onClick={()=>send({type:'context',id:source.id})}>{state.context.includes(source.id)?'Remove from context':'Add to context'}</button><button onClick={()=>send({type:'open',id:source.id})}>Open file</button></div> : null,source?.indexName);
   const included=items.filter(row=>!row.evidence.removed);
   const measured=new TextEncoder();
   const bytes=c.preview?.request ? measured.encode(c.preview.request.attachment_utf8).length.toLocaleString()+' bytes'
@@ -268,7 +378,11 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const permission=<details class="wk-permissions"><summary>{level}</summary><Controls ids="permissionSettings askMode" /></details>;
   const instructions=<details><summary>Client, folder and instructions</summary><Controls ids="clientTools instructions" /></details>;
   const contextView=<><h3>Context for the next message</h3><p>{included.length} items added from search · {bytes}</p>{context}
-    <details><summary>Edit context and history</summary><Controls ids="composerContext" /></details></>;
+    <details><summary>Edit context and history</summary>
+      <Controls ids="composerContext" />
+      {c.items.map(item => <EditExcerpt key={item.id} item={item} send={send} folder={
+        'screen_context' in item.origin ? '' : indexName(item.origin.index_id) ?? 'Unavailable folder'} />)}
+    </details></>;
   const agent = Agent({picker:<div class="wb-compose-controls wk-client-picker"><Controls ids="client" /></div>,
     boundaries:Boundaries({permission,access,roots,client:!!client,help:c.helpChat}),
     active:tab, select:next=>{setTab(next);showPreview(false);},curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,
@@ -280,18 +394,18 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
       instructions,folder:<div class="wk-composer-scope"><span>{c.helpChat?'Read only':access.enforced?'Edits go to':'Intended folder'} · <strong title={access.folder}>{writeName||'Choose a folder'}</strong></span>
       <label title="Sub-agents are off for editor turns"><input type="checkbox" disabled/> Allow sub-agents</label></div>,
       permission:level,boundary:client && !c.helpChat && !access.enforced?'This client can write elsewhere.':'',actions:<Controls ids="turnActions"/>}),
-    status:<span>Native CLI permissions · {turn?(turn.recording_address?'Recorded activity':'Recording unavailable')+' · '+turnState(turn): 'Recording starts with Send · No turn recorded'}</span>});
+    status:<span>Agent access · {turn?(turn.recording_address?'Recorded activity':'Recording unavailable')+' · '+turnState(turn): 'Recording starts with Send · No turn recorded'}</span>});
   const reviewScreen=review && project && <div class="wk-review-work" hidden={!activeReview}>
     {projects.length>1 && <label>Project <select value={project.id} onChange={event=>{selectProject(event.currentTarget.value);setCaseActivity(undefined);}}>
-      {projects.map(row=><option value={row.id}>{row.name || row.id}</option>)}</select></label>}
+      {projects.map(row=><option value={row.id}>{row.name || 'Unnamed workspace'}</option>)}</select></label>}
     <EditorReview key={project.binding+project.id+review.page+(review.page==='editorial'||review.page==='run'?review.flow:'')} view={review}
       project={project} items={items} report={report || undefined} send={message=>send({...message})} search={()=>go('Search')}
       owner={setReviewOwner} activity={setCaseActivity} next={()=>{if(review.page==='editorial')openReview({...review,step:'decision'});}}
       add={item=>{if(!items.some(row=>row.key===item.key && !row.evidence.removed))return false;setTab('Context');return true;}}
       update={item=>send({type:'composer.item',id:item.key,action:item.evidence.removed?'remove':'pin'})}/>
   </div>;
-  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination,title:packet?'Review the evidence going to the agent':reviewLabels?reviewLabels.page+(activeReview?.page==='editorial' && activeReview.flow==='architecture' && activeReview.step==='decision' && reviewOwner?' for '+reviewOwner.split(' · ')[0]:''):selection?'Find the definition behind the code':title,
-    subtitle:packet?'Inspect the frozen attachment and its digest before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
+  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination:packet?'Conversation':destination,title:packet?'Review the evidence going to the agent':reviewLabels?reviewLabels.page+(activeReview?.page==='editorial' && activeReview.flow==='architecture' && activeReview.step==='decision' && reviewOwner?' for '+reviewOwner.split(' · ')[0]:''):selection?'Find the definition behind the code':title,
+    subtitle:packet?'Review the outgoing message, evidence and destination before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
     tree,projectTools:tools,onNavigate:go,hostTitleBar:true,switchProject:<button onClick={()=>go('Workspaces')}>Switch project</button>,
     search:<input ref={query} aria-label={node?'Search within selected node':'Global project search'} placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
       if(e.key==='Enter') search(e.currentTarget.value,true);
@@ -300,14 +414,34 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
       {c.previewError && <p role="alert">{c.previewError}</p>}
       {!!c.preview?.snapshotWarnings?.length && <p role="status">{snapshotWarningText(c.preview.snapshotWarnings, indexName)}</p>}
       {live && !!admissionWarnings?.length && <p role="status">{snapshotWarningText(admissionWarnings, indexName)}</p>}
-      {c.preview?.blocked && <div role="alert">Send blocked · {c.preview.blocked.reason.replaceAll('_',' ')}
-        {c.preview.blocked.requiredBytes!==undefined && <p>{c.preview.blocked.requiredBytes} bytes required · {c.preview.blocked.budget??'unknown'} byte budget</p>}
-        {!!c.preview.blocked.pinIds.length && <p>Pinned items · {c.preview.blocked.pinIds.join(', ')}</p>}
+      {c.preview?.blocked && <div role="alert">
+        <strong>{c.preview.blocked.reason === 'oversized_pins'
+          ? 'Pinned items exceed the attachment budget. Trim or unpin an item to prepare again.'
+          : 'The draft could not be prepared. Check the selected sources and preview again.'}</strong>
+        {c.preview.blocked.requiredBytes!==undefined && <p>{c.preview.blocked.requiredBytes.toLocaleString()} bytes required · {c.preview.blocked.budget?.toLocaleString() ?? 'Unknown'} byte budget</p>}
+        {!!c.preview.blocked.pinIds.length && <p>Pinned excerpts · {c.preview.blocked.pinIds.map(id =>
+          c.items.find(item => item.id === id || item.nativeId === id)?.label ?? 'Unavailable excerpt').join(', ')}</p>}
+        {ui.TechnicalDetails({ value: c.preview.receipt, filename: 'airk-outgoing-preview.json', allowDownload: false })}
         {OmissionRecord((c.preview.receipt as {omissions?:unknown})?.omissions,items,rootName,row=>send({type:'composer.item',id:row.key,action:'restore'}))}</div>}{state.tree?.problem && <p role="status">{state.tree.problem}</p>}</>,
     content:<>{reviewScreen}{activeReview ? !project && <p role="status">Choose a project in the current window scope.</p> :
       <>{task}{!packet && !selection && destination==='Search' && reviewControls}{current}
       {!packet && destination==='Conflicts' && <button class="wk-review-launch" onClick={()=>openReview({page:'editorial',flow:'architecture',step:'draft'})}>Compare remedies →</button>}</>}</>,conversation:agent,footer:null})}
   </>;
+}
+
+export function presentLoading(send: Send) {
+  const workspaces = () => send({ type: 'management.open', screen: 'workspace' });
+  render(Shell({
+    project: 'Select a workspace', destination: 'Search', destinations: ['Search', 'Workspaces', 'Workbench Help'],
+    title: 'Search the project', tree: [], hostTitleBar: true,
+    onNavigate: destination => {
+      if (destination === 'Workbench Help') send({ type: 'help' });
+      else if (destination === 'Workspaces') workspaces();
+      else send({ type: 'ready' });
+    },
+    content: ui.LoadingState({ message: 'Connecting to the Workbench…' }),
+    switchProject: <button type="button" onClick={workspaces}>Switch project</button>,
+  }), lookup('editorShell'));
 }
 
 export function present(state:SearchState, send:Send, order:ReturnType<typeof resultOrder>) {

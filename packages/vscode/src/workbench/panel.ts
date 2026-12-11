@@ -15,7 +15,7 @@ import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { projectEditorPassages, turnActivityPage, workerStartRefusal } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
-import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
+import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
@@ -27,7 +27,9 @@ import { indexedRelativePath, parseWebviewMessage, type ComposerState, type Cont
 
 import { evidencePayload } from './evidenceReads';
 import { ScopedReviewOperations } from './reviewOperations';
+import type { ReviewListMessage, ReviewListResult } from './reviewIntents';
 import { freshNonce, workbenchHtml } from './webview';
+import { searchScoringSummary } from '../scoringPresentation';
 
 const MAX_SELECTION = 32;
 const openCombinedScope = { project_ids: [], member_availability: 'report' } as const;
@@ -199,7 +201,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = ++this.generation;
 
         this.cancelPreview();
-        this.state = { ...withQuery(this.state, query, true), generation, results: [], coverage: [], partial: false, initialized: false, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, titleReads: undefined, outlineNotes: undefined, searchLimitNote: undefined, scoringWithheld: undefined, resultStale: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
+        this.state = { ...withQuery(this.state, query, true), generation, results: [], coverage: [], partial: false, initialized: false, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, titleReads: undefined, outlineEntries: undefined, outlineNotes: undefined, searchLimitNote: undefined, scoringWithheld: undefined, resultStale: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
         try {
             const owner = this.deps.host.windowScope;
@@ -291,7 +293,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = ++this.generation, binding = JSON.stringify(owner.retryScope());
         this.cancelPreview();
         this.state = {...this.state, generation, query, busy:true, results:[], coverage:[], error:undefined, sourceOpen:undefined,
-            searchRead:undefined, titleReads:undefined, outlineNotes:undefined, searchLimitNote:undefined, scoringWithheld:undefined, resultStale:undefined,
+            searchRead:undefined, titleReads:undefined, outlineEntries:undefined, outlineNotes:undefined, searchLimitNote:undefined, scoringWithheld:undefined, resultStale:undefined,
             codeScoring:undefined, scoredCodeIds:undefined,
             composer:{...this.state.composer, revision:this.state.composer.revision+1, preview:undefined, previewError:undefined}};
         this.send();
@@ -495,7 +497,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }, hash, result.origin.publication.token);
         const selected = { ...result, contentHash: hash, text: typeof hit.text === 'string' ? hit.text : result.text,
             sourceState: savedState === 'matches_index' ? 'current' as const : result.sourceState };
-        this.state = { ...this.state, sourceOpen: { citation: selected, observation: observed.observation, dirty: false } };
+        this.state = { ...this.state, sourceOpen: { citation: selected, observation: observed.observation, dirty: false, verification: savedState } };
         this.send();
         if (inspect) return;
         if (savedState !== 'matches_index') {
@@ -510,7 +512,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!inside(cited, original) || !parent) throw new Error('The verified source is outside this workspace.');
         const uri = vscode.Uri.joinPath(parent.uri, path.relative(path.resolve(parent.uri.fsPath), cited));
         const dirty = vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString() && document.isDirty);
-        this.state = { ...this.state, sourceOpen: { citation: { ...result, contentHash: hash }, observation: observed.observation, dirty } };
+        this.state = { ...this.state, sourceOpen: { citation: selected, observation: observed.observation, dirty, verification: savedState } };
         this.send();
         if (/\.(txt|md|rs|ts|tsx|js|jsx|json|toml|yaml|yml|py|c|h|cpp|cc|java|kt|go|cs)$/i.test(result.relative)) {
             await vscode.window.showTextDocument(uri, { viewColumn: vscode.ViewColumn.Active, preview: true, selection: new vscode.Range(result.startLine - 1, 0, result.startLine - 1, 0), preserveFocus: false });
@@ -555,8 +557,58 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
     }
 
+    private async listSavedDecisions(message: ReviewListMessage): Promise<void> {
+        const panel = this.panel, owner = this.deps.host.windowScope;
+        const selection = owner.managementSelection(), identity = owner.identity(), binding = JSON.stringify(owner.retryScope());
+        if (!panel || !identity || !selection) return;
+        const current = () => !this.disposed && this.panel === panel && panel.visible && vscode.workspace.isTrusted && this.deps.host.trusted()
+            && identity === owner.identity() && binding === JSON.stringify(owner.retryScope())
+            && this.tree.reviewProjects().some(project => project.id === message.project && project.binding === message.scope
+                && project.members.some(member => member.id === message.index));
+        if (!current() || !selection.project_ids.includes(message.project) || !selection.index_ids.includes(message.index)) return;
+        const transport = new AirkctlToolSession(this.deps.session, { window: true, requireWindowScope: selection }, {
+            windowReadScope: () => owner.retryScope(), windowReadFailed: code => owner.refused(code),
+        });
+        const deliver = (value: { result: ReviewListResult } | { error: string }) => {
+            if (current()) void panel.webview.postMessage({ type: 'review.list.result', ticket: message.ticket, scope: message.scope, ...value });
+        };
+        try {
+            const input = { view: 'project_list', project_id: message.project, classes: ['review_note'], cursor: message.cursor };
+            const request = { name: 'read_work', arguments: {
+                ...input, index_ids: [message.index], project_ids: [message.project], response_mode: 'full',
+            } };
+            const response = await transport.request('tools/call', request, 30000);
+            if (!current()) return;
+            const packet = evidencePayload(response) ?? {}, page = record(packet.result);
+            const next = page.next_cursor;
+            if (packet.schema !== 'airk.workbench.read-work-list/2' || page.project_id !== message.project
+                || page.disclosure !== 'titles_only' || !Array.isArray(page.records) || page.records.length > 50
+                || (next !== null && (typeof next !== 'string' || !next || next === message.cursor || Buffer.byteLength(next) > 4096))) {
+                throw Error('The service returned an invalid saved-decision list.');
+            }
+            let omitted = 0;
+            const rows = page.records.flatMap(raw => {
+                const item = record(raw), ref = record(item.ref), note = record(item.record);
+                if (item.status === 'omitted' && (item.reason === 'outside_scope' || item.reason === 'scope_unverifiable')) {
+                    omitted++;
+                    return [];
+                }
+                if (item.status !== 'found' || item.index_id !== message.index || ref.class !== 'review_note'
+                    || typeof ref.id !== 'string' || !/^[0-9a-f]{32}$/.test(ref.id) || !/[1-9a-f]/.test(ref.id)
+                    || typeof note.title !== 'string' || !note.title || note.full_text !== null) throw Error('Saved decisions returned from another selection.');
+                return [{ id: ref.id, title: note.title }];
+            });
+            deliver({ result: { rows, next, omitted, technical: { request, response } } });
+        } catch {
+            deliver({ error: 'Saved decisions could not be read in the selected folder.' });
+        } finally {
+            transport.close();
+        }
+    }
+
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type==='turn.activity') { await this.readTurnActivity(); return; }
+        if (message.type==='review.list') { await this.listSavedDecisions(message); return; }
         if (message.type==='review.call') {
             const panel=this.panel, scope=this.deps.host.windowScope.identity();
             if (!panel || !scope) return;
@@ -617,7 +669,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             return;
         }
         if (message.type === 'impact.open') {
-            await vscode.commands.executeCommand(IMPACT_COMMAND);
+            await vscode.commands.executeCommand(IMPACT_COMMAND, 'workbench');
             return;
         }
         if (message.type === 'scoring.settings') {
@@ -1096,7 +1148,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
     private send(): void {
         const scoringLines = this.state.scoring && scoringStatusLines(this.state.scoring);
-        const codeScoringMessage = this.state.codeScoring && scoringMessage(this.state.codeScoring);
+        const codeScoringMessage = this.state.codeScoring && searchScoringSummary(this.state.codeScoring);
         void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }

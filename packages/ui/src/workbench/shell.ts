@@ -53,7 +53,7 @@ export function workbenchComponents<N>(h: View<N>) {
       h('path', {d:path}));
     const notice = node.notice ? h('small', {class:'wk-tree-notice'}, node.notice) : null;
     const detail = !node.detail ? null : node.checkStatus
-      ? h('button', {type:'button', class:'wk-tree-status', onClick:node.checkStatus, title:node.title, 'aria-label':'Refresh index readiness · '+node.title}, node.detail)
+      ? h('button', {type:'button', class:'wk-tree-status', onClick:node.checkStatus, title:node.title, 'aria-label':'Check index status for '+node.label}, node.detail)
       : h('small', {class:'wk-tree-status', title:node.title}, node.detail);
     if (node.children || node.expand) return h('details', { class: node.fullName ? 'wk-tree-node wk-named-root' : 'wk-tree-node', key: node.id,
       onToggle: (event: Event) => { if ((event.currentTarget as HTMLDetailsElement).open) node.expand?.(); } },
@@ -79,7 +79,8 @@ export function workbenchComponents<N>(h: View<N>) {
           label('Active project'), h('strong', null, props.project), ...props.tree.map(treeNode),props.projectTools ? h('details',{class:'wk-project-actions'},h('summary',null,'Project actions'),props.projectTools) : null)),
       h('main', { class: 'wk-main', tabIndex: -1, ref: props.mainRef },
         h('header', { class: 'wk-header' },
-          h('div', { class: 'wk-breadcrumb' }, 'Workspace', h('span', { 'aria-hidden': 'true' }, '/'), h('strong', null, props.project)),
+          h('div', { class: 'wk-breadcrumb' }, 'Workspace', h('span', { 'aria-hidden': 'true' }, '/'), h('strong', null, props.project), props.destination ? h('span', { 'aria-hidden': 'true' }, '/') : null,
+            props.destination ? h('span', { 'aria-current': 'page' }, props.destination === 'Workbench Help' ? 'Help' : props.destination) : null),
           props.search ? h('div', { class: 'wk-global-search' }, icon('Search'), props.search, h('kbd', null, 'Ctrl+K')) : null,
           h('h1', null, props.title), h('div', { class: 'wk-switch' }, props.switchProject),
           props.subtitle ? h('p', null, props.subtitle) : null), props.notice ?? null,

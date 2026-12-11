@@ -8,8 +8,10 @@ import { RECORD_CLASSES, type KnownSpace } from './recordBrowser';
 import { recordId } from './browserRoutes';
 import { searchBody } from './SearchScreen';
 import { array, fields, string } from '../../ui/src/workbench/search';
+import { createNameResolver } from '../../ui/src/nameResolver';
+import { workbenchPresentation as ui } from './WorkbenchPresentation';
 
-const classes = [...RECORD_CLASSES, ['activity', 'Activity']] as const;
+const classes = RECORD_CLASSES;
 type TransferSelection = ReturnType<typeof projectSelection>;
 type TransferRow = { id: string; index_id: string; kind: string; snapshot: string; title: string; withheld: number };
 type Preview = { selection: TransferSelection; class: string; identity: string; rows: TransferRow[] };
@@ -18,6 +20,7 @@ const digest = (value: unknown): value is string => typeof value === 'string' &&
 export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): JSX.Element {
   const [className, setClass] = useState('review_note');
   const [preview, setPreview] = useState<Preview>();
+  const [selected, select] = useState<TransferRow>();
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -44,6 +47,7 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
 
   async function review() {
     setPreview(undefined);
+    select(undefined);
     const selection = projectSelection(project, project.members.filter(member => member.roots.length).map(member => member.id));
     const grant = fields(browserResult(await callProject(project.id, 'workbench.scope', selection)));
     const authority = fields(grant.selection);
@@ -75,26 +79,43 @@ export function WorkbenchRecordTransfer({ project }: { project: KnownSpace }): J
     try {
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'airk-record-' + id + '.json';
+      link.download = 'airk-record-' + (row.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'export') + '.json';
       link.click();
       setNotice(row.withheld ? 'Downloaded with citation omissions.' : 'Downloaded the reviewed record.');
     } finally { URL.revokeObjectURL(url); }
   }
 
+  const names = createNameResolver(project.members.map(row => ({
+    kind: 'index', id: row.id, name: row.name, folder: row.roots[0]?.path,
+  })));
+  const label = classes.find(([key]) => key === className)?.[1] ?? 'Saved record';
+  const folder = (row: TransferRow) => names.resolve('index', row.index_id).label;
   return <section aria-label="Record transfer">
     <h2>Record transfer</h2>
-    <p>For bulk transfer, use <code>airk records owner</code>, <code>/record-action</code> in the console, or Run Workbench Record Request in VS Code.</p>
     <label>Record class <select value={className} disabled={busy} onChange={event => {
-      setClass(event.currentTarget.value); setPreview(undefined);
-    }}>{classes.map(([code, label]) => <option value={code} key={code}>{label}</option>)}</select></label>
+      setClass(event.currentTarget.value); setPreview(undefined); select(undefined);
+    }}>{classes.map(([code, name]) => <option value={code} key={code}>{name}</option>)}</select></label>
     <button type="button" disabled={busy || !project.members.some(member => member.roots.length)} onClick={() => void run(review)}>Review portable downloads</button>
+    {busy ? ui.LoadingState({ message: preview ? 'Preparing the record download…' : 'Finding portable records…' }) : null}
     {problem && <p role="alert">{problem}</p>}
     {notice && <p role="status">{notice}</p>}
-    {preview && (preview.rows.length ? <ul>{preview.rows.map(row =>
-      <li key={row.index_id + '/' + row.kind + '/' + row.id}>
-        {row.title} · {project.members.find(member => member.id === row.index_id)?.name ?? row.index_id}
-        {row.withheld ? ' · ' + row.withheld + (row.withheld === 1 ? ' citation outside scope' : ' citations outside scope') : ''}
-        <button type="button" disabled={busy} onClick={() => void run(() => download(row, preview))}>Download record</button>
-      </li>)}</ul> : <p>No records in this class are available for transfer.</p>)}
+    {preview && (preview.rows.length ? <div class="wb-list-detail">
+      <section aria-label="Available records">
+        <h3>{preview.rows.length} records available</h3>
+        {ui.CompactList({ label: 'Records available to download', items: preview.rows.map(row => ({
+          key: row.index_id + '/' + row.kind + '/' + row.id,
+          content: <button type="button" disabled={busy} aria-pressed={selected === row} onClick={() => select(row)}>
+            {row.title || label} · {folder(row)}
+          </button>,
+        })) })}
+      </section>
+      {selected ? <section aria-label="Review record download">
+        <h3>{selected.title || label}</h3>
+        <dl><dt>Class</dt><dd>{label}</dd><dt>Source folder</dt><dd>{folder(selected)}</dd>
+          <dt>Destination</dt><dd>Browser downloads</dd><dt>Records</dt><dd>1</dd>
+          <dt>Citations omitted</dt><dd>{selected.withheld}{selected.withheld ? ' outside the selected folders' : ''}</dd></dl>
+        <button type="button" disabled={busy} onClick={() => void run(() => download(selected, preview))}>Download record</button>
+      </section> : ui.EmptyState({ title: 'Choose a record to review its download.' })}
+    </div> : ui.EmptyState({ title: 'No records in this class are available for transfer.' }))}
   </section>;
 }

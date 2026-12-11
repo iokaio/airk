@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { searchCoverageReason } from './searchProjection';
+import { workbenchName } from './searchProjection';
 import { publicationNotice } from './searchProjection';
 import { randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
@@ -255,7 +256,7 @@ export class WindowProjectTree {
             for (const project of selected.project_ids) {
                 const row = choices?.namespace === selected.namespace && choices.revision === selected.expected_catalog_revision
                     ? choices.projects.find(p => p.id === project) : undefined;
-                const node: TreeNode = {kind:'project', id:treeId(), label: row && typeof row.name==='string' && row.name ? row.name : project};
+                const node: TreeNode = {kind:'project', id:treeId(), label: workbenchName('project', project, row?.name)};
                 this.entries.set(node.id,{node,project});
                 this.projects.push(node);
             }
@@ -343,10 +344,10 @@ export class WindowProjectTree {
         if (projectName) {
             await Promise.allSettled(state.nodes.map(async node => {
                 const branch = this.entries.get(node.id);
-                if (!branch || node.label !== branch.project) return;
+                if (!branch || node.label !== workbenchName('project', branch.project, undefined)) return;
                 const name = await projectName(branch.project);
                 if (name && this.snapshot()?.binding === state.binding && this.entries.get(node.id) === branch) {
-                    node.label = name;
+                    node.label = workbenchName('project', branch.project, name);
                     this.deps.changed();
                 }
             }));
@@ -431,7 +432,7 @@ export class WindowProjectTree {
                     if (node.kind==='project') {
                         const membership=object(object(row.membership).membership);
                         if (membership.project_id!==branch.project || membership.index_id!==index) throw Error('The index is outside the selected project.');
-                        next.push({node:{id:treeId(),kind:'index',label:String(row.name ?? index),watchLabel:indexWatchLabel(row.watch_state)},project:branch.project,index});
+                        next.push({node:{id:treeId(),kind:'index',label:workbenchName('index', index, row.name),watchLabel:indexWatchLabel(row.watch_state)},project:branch.project,index});
                     }
                     else {
                         const path=typeof row.original_root==='string' ? displayPath(row.original_root) : '';

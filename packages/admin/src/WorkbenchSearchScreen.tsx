@@ -3,14 +3,16 @@ import type { JSX } from 'preact';
 import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { searchCoverageReason, searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
-import { searchCounts } from '../../ui/src/searchCounts';
+import { searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
+import { indexedVersion, searchFolderStatus, searchSummary } from '../../ui/src/workbench/search';
+import { workbenchPresentation } from './WorkbenchPresentation';
+import { presentError } from '../../ui/src/errorCatalog';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
 import { observeBrowserScoring } from './api';
-import { nativeScoringStatus, searchScoreLabel } from '../../vscode/src/scoringPresentation';
-import { scoringMessage, scoringStatusLines } from '../../vscode/src/explorerSearch';
+import { nativeScoringStatus, searchScoringSummary, searchScoreLabel } from '../../vscode/src/scoringPresentation';
+import { scoringStatusLines } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
@@ -43,6 +45,7 @@ export function WorkbenchSearchScreen(props: {
   chatItems?: readonly ContextItem[];
   removeFromChat?(item: ContextItem):void;
   onRole?(role: string):void;
+  reportActivity?(activity: Activity): void;
   onIndexFolder(path: string): void;
   onIndexLibrary(): void;
   onExistingIndex?(id: string): void;
@@ -146,8 +149,9 @@ export function WorkbenchSearchScreen(props: {
     return () => { live = false; window.removeEventListener('focus', focused); };
   }, [result, localModel, visible, activity, impactScope, index, workspace, kind]);
 
-  function navigate(next: Activity) {
+  function navigate(next: Activity, report = true) {
     setActivity(next);
+    if (report) props.reportActivity?.(next);
     setViewer(undefined);
     if (!busy) serial.current++;
   }
@@ -155,7 +159,7 @@ export function WorkbenchSearchScreen(props: {
   useLayoutEffect(() => {
     const command = props.command;
     if (!command) return;
-    navigate(command.activity);
+    navigate(command.activity, false);
     setTreeFilter(command.tree);
     if(command.tree || treeFilter){serial.current++;setBusy(false);setResult(undefined);setProblem('');setViewer(undefined);}
     if (command.tree) input.current?.focus();
@@ -195,7 +199,11 @@ export function WorkbenchSearchScreen(props: {
         });
       if (current(ticket)) setResult(next);
     } catch (error) {
-      if (current(ticket)) setProblem(error instanceof Error ? error.message : 'Search is unavailable.');
+      if (current(ticket)) {
+        const problem = presentError({ code: error instanceof Error ? /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error.message)?.[1] : undefined },
+          { action: 'searching these folders', dispatch: 'read' });
+        setProblem(problem.message + ' ' + problem.nextStep);
+      }
     } finally {
       if (current(ticket)) setBusy(false);
     }
@@ -282,8 +290,8 @@ export function WorkbenchSearchScreen(props: {
       return workbench.SearchResult({
         id: citation.key, title: citation.title, fileKind: citation.relative.split('.').at(-1)?.toUpperCase() || citation.kind,
         locator: citation.indexName + ' · ' + citation.relative + ' · ' + citation.label
-          + (['moved', 'indexed_only', 'unchecked'].includes(citation.sourceState) ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''),
-        excerpt: citation.excerpt || citation.text || citation.kind, collected: !!collected,
+          + (citation.sourceState === 'moved' ? ' · Original moved' : ['indexed_only', 'unchecked'].includes(citation.sourceState) ? ' · Original not verified' : ''),
+        excerpt: citation.excerpt || citation.text || citation.kind, collected: !!collected, selected: viewer?.citation.key === citation.key,
         disabled: !found || busy || viewer?.status === 'loading',
         score: ranked && searchScoreLabel(ranked, 2),
         open: (event?: Event) => { if (found) void open(found, trigger(event)); },
@@ -318,7 +326,7 @@ export function WorkbenchSearchScreen(props: {
   }
 
   const lastItem = props.chatItems?.filter(item=>!item.evidence.removed).at(-1);
-  const activityNav = <><h1 id="wb-title">AIRK Workbench</h1>
+  const activityNav = <>{!props.graphical && <h1 id="wb-title">AIRK Workbench</h1>}
     <div class="wb-activities" role="navigation" aria-label="Workbench activities">
       {(['Search', 'Evidence', 'Context', 'Brief', 'Run activity', 'Records'] as const).map(label =>
         <button key={label} type="button" class={activity === label ? '' : 'secondary'}
@@ -380,11 +388,8 @@ export function WorkbenchSearchScreen(props: {
         {chatNote ? <span role="status">{chatNote}</span> : null}
       </div> : null}
       {sourceExportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={sourceExportPages} /> : null}
-      <details>
-        <summary>Indexed publication</summary>
-        <code class="wb-locator">{viewer.citation.revision}</code>
-        {viewer.native ? <pre>{JSON.stringify(viewer.native, null, 2)}</pre> : null}
-      </details>
+      <p class="wb-locator">{indexedVersion(viewer.citation.revision)}</p>
+      {workbenchPresentation.TechnicalDetails({ value: { revision: viewer.citation.revision, result: viewer.native }, filename: 'airk-source-evidence.json' })}
     </section> : null;
   const readKind = <><label for="wb-search-kind">Search type</label>
         <select id="wb-search-kind" value={treeFilter ? 'passages' : kind} disabled={busy || !!treeFilter}
@@ -410,25 +415,30 @@ export function WorkbenchSearchScreen(props: {
           </li>)}</ul>
         </section> : null}
         {result.coverage.length ? <details open={!props.graphical && result.partial || undefined}>
-          <summary>Coverage by index</summary>
+          <summary>Searched and skipped folders</summary>
           <ul>{result.coverage.map(row => <li key={row.kind + row.indexId}>
-            {row.name} · {row.kind} · {row.state}{row.reasons.length ? ' — ' + row.reasons.map(searchCoverageReason).join(', ') : ''}
+            {row.name} · {row.kind} · {searchFolderStatus(row.state)}
+            {row.state !== 'complete' && row.reasons.length ? ' · ' + presentError({
+              code: /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(row.reasons[0])?.[1],
+            }, { action: 'searching this folder', target: row.name, dispatch: 'read' }).message : ''}
           </li>)}</ul>
         </details> : null}
       </div> : null;
+  const scoringSettingsLink = '/admin/spaces/service/manage/scoring';
   const resultOptions = (result || localModel) && <div class="wk-scoring-status">
       {scoringStatus && <details open={localModel}><summary>Local scoring</summary>
         {scoringStatusLines(scoringStatus).map(line => <p key={line}>{line}</p>)}
-        <p>Use <code>airk scoring off</code> for Search or <code>airk scoring off --screen-context</code> for Screen context.</p>
+        <a href={scoringSettingsLink}>Open Local scoring settings</a>
+        {workbenchPresentation.TechnicalDetails({ value: scoringStatus, filename: 'airk-local-scoring.json' })}
       </details>}
       {localModel && !scoringStatus && <p role="status">Local scoring status is unavailable.</p>}
-      {result?.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
+      {result?.scoring && <p role="status">{searchScoringSummary(result.scoring)}</p>}
       {order?.canToggle && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
         onClick={() => setOrdinaryOrder(!ordinaryOrder)}>{ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}</button>}</div>;
   const queryInput = <input id="wb-query" placeholder="Search the index" ref={input} type="search" autocomplete="off" value={query}
             onInput={event => setQuery(event.currentTarget.value)} />;
   const queryLabel = <label class={props.graphical ? 'wk-sr' : undefined} for="wb-query">Search project indexes</label>;
-  const searchContent = <section class="wb-search" aria-labelledby="wb-title">
+  const searchContent = <section class="wb-search" aria-label={props.graphical ? 'Search and evidence' : undefined} aria-labelledby={props.graphical ? undefined : 'wb-title'}>
     {!props.graphical && activityNav}
     {activity === 'Search' ? <>
       {props.graphical ? workbench.SearchForm({
@@ -446,9 +456,9 @@ export function WorkbenchSearchScreen(props: {
       {picker ? <FolderPicker title="Choose a workspace folder" initial={workspace ?? ''} readListing={browseWorkbenchFolders} onPick={chooseWorkspace}
         onClose={() => setPicker(false)} /> : null}
       {problem ? <p role="alert" class="error">{problem}</p> : null}
-      <p class="wb-status" role="status">{busy ? 'Searching available indexes…' : result
-        ? (result.partial ? 'Partial coverage' : 'Complete coverage')+' · '+searchCounts(result.citations.length, new Set(result.citations.map(hit=>hit.rootId)).size)+' for “'+result.query+'”'
-        : ''}</p>
+      <p class="wb-status" role="status">{searchSummary({ busy, completed: !!result, failed: !!problem,
+        partial: !!result?.partial, matches: result?.citations.length ?? 0,
+        folders: result?.coverage.map(row => ({ id: row.indexId, state: row.state })) ?? [] })}</p>
       {!observation && <>{coverage}{resultOptions}</>}
     </> : null}
     {props.graphical && activity !== 'Search' && <details class="wk-search-options" open><summary>Workbench activities</summary>{activityNav}</details>}
@@ -456,18 +466,18 @@ export function WorkbenchSearchScreen(props: {
       <button type="button" class="secondary" aria-pressed={impact} onClick={() => setImpact(value => !value)}>
         Impact and agent facts
       </button>
-      {impact ? <BrowserImpact key={impactScope} project={props.project} onContext={props.onChatContext} /> : <WorkbenchEvidenceScreen port={port} project={props.project.id} />}
+      {impact ? <BrowserImpact key={impactScope} project={props.project} onContext={props.onChatContext} /> : <WorkbenchEvidenceScreen port={port} project={props.project.id} passages={result?.citations ?? []} />}
     </> : null}
     {activity === 'Run activity' && visible ? <BrowserImpact key={impactScope} project={props.project} initialScreen="trail" onContext={props.onChatContext} /> : null}
     {!props.graphical && sourceView}
     {activity === 'Search' && result ? <section aria-labelledby="wb-results">
       <h2 id="wb-results" class={props.graphical ? "wk-sr" : undefined}>Search results</h2>
       {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages}/> : null}
-      {order?.ordered.length ? <ul class="wb-citations">{order.ordered.map(card)}</ul> : <p>No cited locations were returned.</p>}
-      {result.titleReads?.length ? <details><summary>Indexed source outlines</summary><pre>{JSON.stringify(result.titleReads,null,2)}</pre></details> : null}
-      {result.native.length ? <details><summary>Complete native search responses</summary>
-        <pre>{JSON.stringify(result.native, null, 2)}</pre>
-      </details> : null}
+      {order?.ordered.length ? <ul class="wb-citations">{order.ordered.map(card)}</ul> : null}
+      {!!result.outlineEntries?.length && workbench.Outlines(result.outlineEntries)}
+      {result.native.length ? workbenchPresentation.TechnicalDetails({
+        value: { search: result.native, outlines: result.titleReads ?? [], localScoring: result.scoring }, filename: 'airk-search-evidence.json',
+      }) : null}
     </section> : null}
     {activity === 'Records' && visible ? <WorkbenchRecordTransfer key={impactScope} project={props.project} /> : null}
     {activity === 'Brief' || activity === 'Context' ? <section aria-label={activity}>
@@ -484,7 +494,7 @@ export function WorkbenchSearchScreen(props: {
       }, setup:id=>{
         if (active.current && session.current === currentSession() && props.project.members.some(member=>member.id===id)) props.onExistingIndex?.(id);
       }})}
-      <div class="wk-selection-state" role="status"><strong>{result?.partial ? 'Partial coverage' : 'Complete coverage'}</strong>{coverage}{resultOptions}</div>
+      <div class="wk-selection-state" role="status"><strong>{result?.partial ? 'Some folders or results could not be included' : 'All selected folders searched'}</strong>{coverage}{resultOptions}</div>
     </> : workbench.Card(activity === 'Search' ? ({QA:'QA · find what the retest must show', Developer:'Developer · find the code to change', Writer:'Writer · find what the guide may claim', Architect:'Architect · find the governing requirement'}[props.role ?? ''] ?? 'Search the indexed project') : activity, searchContent)}
     {workbench.Source(viewer?.citation.title ?? lastItem?.title ?? 'Select an indexed source',
       <><p>{viewer ? viewer.citation.indexName+' · '+viewer.citation.relative+' · '+viewer.citation.label :

@@ -14,7 +14,11 @@ import { TurnActivity } from './TurnActivity';
 import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../ui/src/workbench/runReview';
 import { agentDisplayName, conversationRoots } from '../../ui/src/workbench/roleSurface';
-import type { WriteAccess } from '../../ui/src/workbench/search';
+import { frozenAttachmentRows } from '../../ui/src/workbench/roleReview';
+import { indexedVersion, type WriteAccess } from '../../ui/src/workbench/search';
+import { createNameResolver } from '../../ui/src/nameResolver';
+import { presentError } from '../../ui/src/errorCatalog';
+import { workbenchPresentation } from './WorkbenchPresentation';
 import type { WorkbenchTab } from '../../ui/src/workbench/shell';
 import { composerApi, type ComposerClient } from './composerApi';
 import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap } from './composeEvents';
@@ -42,13 +46,19 @@ function workbenchRefusal(code: string): string {
     case 'workbench_help_read_only_unavailable': return 'The selected client could not verify the Help-only tool policy.';
     case 'workbench_help_api_key_required': return 'Claude Help chat requires an Anthropic API key. API usage may be billed.';
     case 'workbench_help_scope_refused': return 'Help chat requires a fresh read-only turn without project context.';
-    default: return 'The helper refused the request · ' + code;
+    default: {
+      const problem = presentError({ code }, { action: 'this agent turn', dispatch: 'not-sent' });
+      return problem.message + ' ' + problem.nextStep;
+    }
   }
 }
 
-function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string; instruction: VisibleSkill | null }): JSX.Element {
+function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client: ComposerClient; items: ContextItem[]; prompt: string; instruction: VisibleSkill | null; project: KnownSpace; help: boolean }): JSX.Element {
   const { outcome, binding } = props.value;
+  const folders = props.help ? ['Release guides'] : composerIndexes(props.project).map(member => member.name);
+  const names = createNameResolver(props.project.members.map(member => ({ kind: 'index', id: member.id, name: member.name, folder: member.roots[0]?.path })));
   const items = new Map(props.items.map(item => [item.evidence.id, item]));
+  const attached = outcome.status === 'ready' ? frozenAttachmentRows(outcome.attachment_utf8) : undefined;
   const included = outcome.status === 'ready' ? outcome.receipt.included_item_ids : [];
   const omissions: Omission[] = outcome.status === 'ready' ? outcome.receipt.omissions : outcome.omissions;
   const omitted = (item: Omission) => item.reason === 'secret_redaction'
@@ -56,10 +66,11 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
     : (items.get(item.item_id)?.title ?? 'Context item') + (item.reason === 'budget' ? ' · Outside the attachment budget' : ' · Removed');
   return <section class="panel wb-compose-preview" aria-label="Outgoing preview">
     <h2>Outgoing preview</h2>
+    <h3>Message</h3><pre class="wb-compose-text">{props.prompt}</pre>
     {contextScoringLines(props.value.screen_context_scoring, id => items.get(id)?.title).map(line => <p key={line}>{line}</p>)}
     <dl>
       <dt>Destination</dt><dd>{binding.destination}</dd>
-      <dt>Executable</dt><dd>{props.client.executable ?? 'Unknown'}</dd>
+      <dt>Can read</dt><dd>{folders.join(', ') || 'No readable folders'}</dd>
       <dt>Working folder</dt><dd><code>{binding.working_directory}</code></dd>
       {binding.intended_write_folder ? <>
         <dt>Intended write folder</dt><dd><code>{binding.intended_write_folder}</code></dd>
@@ -71,22 +82,17 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
         : (outcome.required_bytes ?? 'Unknown') + ' bytes required of ' + (outcome.attachment_budget_bytes ?? 'unknown')}</dd>
     </dl>
     {binding.intended_write_folder && !props.client.writeRootEnforced ? <p>This client can write elsewhere.</p> : null}
-    {outcome.status === 'ready' ? <details class="wb-frozen-attachment">
-      <summary>Exact outgoing attachment</summary>
-      {outcome.attachment_utf8.length === 0 ? <p>No attachment will be sent.</p> : null}
-      <pre class="wb-compose-text" aria-label="Attachment text">{outcome.attachment_utf8}</pre>
-      <p>SHA-256 <code>{outcome.receipt.packet_sha256}</code></p>
-    </details> : null}
+    {outcome.status === 'ready' && !outcome.attachment_utf8 ? <p>No attachment will be sent.</p> : null}
+    {!props.help && workbenchPresentation.TechnicalDetails({ value: props.value, filename: 'airk-outgoing-preview.json' })}
     <section aria-label="Curated history"><h3>Curated history · {props.history.length} messages</h3>
       {props.history.map((row,index)=><div key={index}><strong>{row.entry.role}</strong><pre class="wb-compose-text">{row.entry.text}</pre></div>)}</section>
-    <details><summary>Prompt</summary><pre class="wb-compose-text">{props.prompt}</pre></details>
     {props.instruction ? <details><summary>Outgoing instructions</summary>
       <pre class="wb-compose-text">{props.instruction.text}</pre>
     </details> : null}
     {outcome.status === 'blocked' ? <p role="alert">{outcome.reason === 'oversized_pins'
       ? 'Pinned items exceed the attachment budget. Trim or unpin an item to prepare again.'
-      : 'The helper blocked this preview · ' + outcome.reason.replaceAll('_', ' ')}</p> : null}
-    {included.length ? <><h3>Included context</h3><ul aria-label="Included context">{included.map(id => {
+      : 'The draft could not be prepared. Check the selected sources and preview again.'}</p> : null}
+    {included.length ? <><h3>Included context</h3><ul aria-label="Included context">{included.map((id, position) => {
       const item = items.get(id);
       const origin = item?.evidence.origin;
       const notice = snapshotNotice(props.value.evidence_warnings?.find(warning => warning.item_id === id)?.status);
@@ -94,12 +100,12 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
         <strong>{item?.title ?? 'Context item'}</strong>
         {notice && <span class="wk-badge wk-pending">{notice}</span>}
         {origin ? 'screen_context' in origin ? <>
-          {' · From this screen · '}<code>{origin.screen_context.operation}</code>
-          {' · Scope '}<code>{origin.screen_context.read_scope_id}</code>
+          {' · From this screen'}
         </> : <>
-          {' · Indexed source · '}<code>{origin.source_relative_path}</code>
-          {' · Publication '}<code>{origin.publication.token}</code>
+          {' · ' + names.resolve('index', origin.index_id).label + ' · ' + origin.source_relative_path}
+          {' · ' + indexedVersion(origin.publication.token)}
         </> : null}
+        {attached?.length === included.length && attached[position] && <pre class="wb-compose-text">{attached[position].text}</pre>}
       </li>;
     })}</ul></> : null}
     {omissions.length ? <><h3>Omissions</h3><ul>{omissions.map(item =>
@@ -522,7 +528,7 @@ export function BrowserComposer(props: {
       <summary>Outgoing preview · {preview.outcome.status === 'ready' ? 'Ready to send' : 'Blocked'}</summary>
       {preview.outcome.status === 'ready' && props.inspectPacket && <button type="button" data-help-action="open-packet"
         onClick={()=>{props.inspectPacket?.(preview,prompt);setTab('Context');setInspectPreview(false);}}>Inspect packet in workspace</button>}
-      <Preview history={keptHistory} value={preview} client={client} items={items} prompt={prompt} instruction={instruction}/>
+      <Preview history={keptHistory} value={preview} client={client} items={items} prompt={prompt} instruction={instruction} project={project} help={helpChat}/>
     </details>}
     {problem && <p role="alert">{problem}</p>}
   </>;
@@ -538,7 +544,7 @@ export function BrowserComposer(props: {
       {helper && <ul class="wk-client-status" aria-label="Installed agent status">{helper.clients.map(candidate=>
         <li key={candidate.id}>{agentDisplayName(candidate.id)} · {candidate.statusLabel || candidate.version}</li>)}</ul>}
       {checkingClients ? <p role="status">Checking client sign-in…</p> : null}
-    {helper === null ? <p role="status">Start the Workbench helper for this project with <code>{'airk workbench --web --project ' + project.id}</code>.</p> : null}
+    {helper === null ? <p role="status">Agent chat needs a local Workbench session for {project.name}. Open the project from the local AIRK command line, then check the available clients again.</p> : null}
     {helper && !helper.clients.some(candidate => candidate.modes.length) ? <p role="status">No configured client is available from this helper.</p> : null}
     <div class="wb-actions"><button type="button" class="secondary" disabled={busy || checkingClients}
       data-help-action="check-helper" onClick={checkClients}>Choose or refresh clients</button></div>
@@ -578,6 +584,6 @@ export function BrowserComposer(props: {
   return <div class="wb-compose" id="project-chat">{workbench.Agent({
     picker: clientPicker, boundaries: boundaryInfo, active: tab, select: next=>{setTab(next);setInspectPreview(false);}, body: agentBody,
     curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,
-    composer: draft, status: 'Native CLI permissions · '+(address ? (recordedClick===address.click_id?'Recorded activity':'Recording unavailable')+' · '+(transcript.turn ? turnState(transcript.turn) : 'Checking turn') : 'Recording starts with Send · No turn recorded'),
+    composer: draft, status: 'Agent access · '+(address ? (recordedClick===address.click_id?'Recorded activity':'Recording unavailable')+' · '+(transcript.turn ? turnState(transcript.turn) : 'Checking turn') : 'Recording starts with Send · No turn recorded'),
   })}</div>;
 }

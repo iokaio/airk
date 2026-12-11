@@ -46,9 +46,9 @@ export function projectObservation(value: unknown, id: string): ProjectSpace {
       rootIds.add(rootId);
       roots.push({ id: rootId, path, missing: root.state === 'missing' });
     }
-    members.push({ id: index, name: string(member.name) || index, state: status, roots });
+    members.push({ id: index, name: string(member.name) || roots[0]?.path || 'Unavailable folder', state: status, roots });
   }
-  return { id, state, name: string(row.name) || id, namespace, revision: revision === null ? null : Number(revision),
+  return { id, state, name: string(row.name) || 'Unnamed workspace', namespace, revision: revision === null ? null : Number(revision),
     members, truncated: row.members_truncated };
 }
 
@@ -75,7 +75,7 @@ export async function listProjects(check: () => void): Promise<KnownProject[]> {
       const item = fields(raw), value = fields(item.value);
       if (item.kind !== 'project' || !projectId(value.id) || seen.has(value.id)) throw Error('The project catalog returned an invalid project.');
       seen.add(value.id);
-      result.push({ id: value.id, name: string(value.name) || value.id });
+      result.push({ id: value.id, name: string(value.name) || 'Unnamed workspace' });
     }
     if (response.continuation === null) return result;
     const cursor = fields(response.continuation), key = JSON.stringify(cursor);

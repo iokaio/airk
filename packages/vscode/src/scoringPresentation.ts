@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ScoredSearchPosition, WorkbenchContextSelection, WorkbenchScoringStatus } from './generated/i3';
+import type { ScoredSearchPosition, WorkbenchContextSelection, WorkbenchScoringStatus, WorkbenchSearchScoring } from './generated/i3';
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object'
     && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -31,7 +31,6 @@ export function scoringStatusFacts(status: WorkbenchScoringStatus): [string, str
     } satisfies Record<WorkbenchScoringStatus['verification'], string>;
     return [
         ['Built-in model', status.model],
-        ['Revision', status.model_revision],
         ['Verification', verify[status.verification]],
         ['CPU scorer', status.availability === null ? 'Idle' : { verified: 'Ready', unverified: 'Unverified', unavailable: 'Unavailable' }[status.availability]],
         ['Search reranking', (status.search_enabled ? 'on' : 'off') + ' (default on)'],
@@ -71,14 +70,11 @@ export function contextScoringLines(selection: WorkbenchContextSelection | null 
     title: (id: string) => string | undefined): string[] {
     if (!selection) return [];
     const { scoring, ordinary_selected_item_ids } = selection;
-    const names = (ids: string[]) => ids.map(id => {
-        const label = title(id);
-        return label ? label + ' (' + id + ')' : id;
-    }).join(', ') || 'None';
+    const names = (ids: string[]) => ids.map((id, position) => title(id) || 'Excerpt ' + (position + 1)).join(', ') || 'None';
     const ordinary = 'Unscored selection: ' + names(ordinary_selected_item_ids) + '.';
     if (scoring.state === 'disabled') return ['Screen context scoring is off.', ordinary];
     if (scoring.state === 'ordinary') {
-        const reason = scoring.reason === 'timed_out' ? 'missed its deadline (timed_out)' : 'was unavailable (' + scoring.reason + ')';
+        const reason = scoring.reason === 'timed_out' ? 'did not finish in time' : 'was unavailable';
         return ['Using the unscored selection because local scoring ' + reason + '.', ordinary];
     }
     const notes = scoringCoverageNotes('screen_context', scoring.ranked_item_ids.length, scoring.eligible_count,
@@ -112,9 +108,20 @@ export function scoringCoverageNotes(purpose: 'search' | 'screen_context', score
     return notes;
 }
 
+export function searchScoringSummary(scoring: WorkbenchSearchScoring): string {
+    if (scoring.state === 'ordinary') {
+        if (scoring.reason === 'timed_out') return 'Showing index order because scoring did not finish in time.';
+        if (scoring.reason === 'insufficient_host_memory') return 'Showing index order because scoring needs more memory.';
+        return 'Showing index order because local scoring was unavailable.';
+    }
+    const count = scoring.scored.length;
+    return count + ' of ' + scoring.ordinary_count + ' passages scored'
+        + (count < scoring.eligible_count ? ' before the time limit.' : '.');
+}
+
 /** The per-result disclosure beside a score, or nothing when the whole passage was scored. */
 export function searchScoreLabel(position: ScoredSearchPosition, decimals: number): string {
-    return 'Score ' + position.score.toFixed(decimals) + ' · ordinary rank ' + position.ordinary_rank
+    return 'Relevance ' + position.score.toFixed(decimals) + ' · position before scoring ' + position.ordinary_rank
         + scoredPassageNote(position.scored_passage_tokens);
 }
 export function scoredPassageNote(tokens: number | null | undefined): string {
