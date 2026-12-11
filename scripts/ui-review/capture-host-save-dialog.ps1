@@ -25,8 +25,6 @@ if ($proc.Name -ne 'Code.exe' -or $owner -ne $identity.UserSid -or
 }
 $profilePath = (Resolve-Path -LiteralPath $Profile).Path
 Assert-AirkOutputPathObservation -Path $profilePath -Root $directory -Identity $identity | Out-Null
-$main = (Get-Process -Id $CodePid).MainWindowHandle
-if ($main -eq [IntPtr]::Zero) { throw 'The private Code window is unavailable.' }
 Add-Type -AssemblyName System.Drawing.Common, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
@@ -43,8 +41,10 @@ public static class SaveDialogWindow {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
-    private delegate bool ChildVisitor(IntPtr window, IntPtr state);
-    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, ChildVisitor visit, IntPtr state);
+    private delegate bool WindowVisitor(IntPtr window, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visit, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visit, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr control);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr control, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(
@@ -52,6 +52,20 @@ public static class SaveDialogWindow {
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)] private static extern IntPtr SendValue(
         IntPtr window, uint message, IntPtr wparam, string text, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+    public static IntPtr FindDialog(uint process, string title) {
+        var found = IntPtr.Zero;
+        EnumWindows((window, _) => {
+            GetWindowThreadProcessId(window, out uint owner);
+            if (owner != process || !IsWindowVisible(window)) return true;
+            var name = new StringBuilder(256);
+            GetWindowText(window, name, name.Capacity);
+            if (name.ToString() != title) return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
 
     public static IntPtr FindControl(IntPtr parent, int id, string wantedClass) {
         var found = IntPtr.Zero;
@@ -84,17 +98,17 @@ public static class SaveDialogWindow {
 [SaveDialogWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 $deadline = [DateTime]::UtcNow.AddSeconds(8)
 do {
-    $dialog = [SaveDialogWindow]::GetForegroundWindow()
-    $identified = [Text.StringBuilder]::new(200)
-    [SaveDialogWindow]::GetWindowText($dialog, $identified, $identified.Capacity) | Out-Null
-    if ($dialog -ne $main -and $identified.ToString() -eq 'Save AIRK record bundle' -and
-        [SaveDialogWindow]::GetAncestor($dialog, 3) -eq $main) { break }
+    $dialog = [SaveDialogWindow]::FindDialog([uint32]$CodePid, 'Save AIRK record bundle')
+    if ($dialog -ne [IntPtr]::Zero) { break }
     if ([DateTime]::UtcNow -ge $deadline) { throw 'The private Windows save dialog did not appear.' }
     Start-Sleep -Milliseconds 50
 } while ($true)
-$dialogPid = [uint32]0
-[SaveDialogWindow]::GetWindowThreadProcessId($dialog, [ref]$dialogPid) | Out-Null
-if ($dialogPid -ne $CodePid) { throw 'The save dialog belongs to a different process.' }
+$main = [SaveDialogWindow]::GetAncestor($dialog, 3)
+$mainPid = [uint32]0
+[SaveDialogWindow]::GetWindowThreadProcessId($main, [ref]$mainPid) | Out-Null
+if ($main -eq [IntPtr]::Zero -or $main -eq $dialog -or $mainPid -ne $CodePid) {
+    throw 'The save dialog has no private editor owner window.'
+}
 # The Windows common-file dialog uses IDOK (1), IDCANCEL (2) and the
 # filename combo (1148). Resolve only children of the verified dialog.
 $deadline = [DateTime]::UtcNow.AddSeconds(5)

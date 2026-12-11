@@ -12,8 +12,8 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || selection === '--follow-up');
-if (selection === '--follow-up') assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
+assert.ok(selection === undefined || ['--follow-up', '--save-only'].includes(selection));
+if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
 const output = await realpath(directory);
@@ -214,6 +214,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Escape', 27);
         }
         if (!selection) await originalScreens();
+        const editorShell = '!!document.querySelector(".monaco-workbench")';
         if (selection === '--follow-up') {
             await start('Impact');
             await choose('Read session map');
@@ -228,7 +229,6 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Enter', 13);
             await shot('n23-workflow-confirmation', notices, 'Review the step below before running or saving this guide.');
             const save = `[...document.querySelectorAll('.notifications-toasts .monaco-button')].find(button => button.textContent.trim() === 'Save workflow guide')`;
-            const editorShell = '!!document.querySelector(".monaco-workbench")';
             await ui.dispatch(editorShell, '!!(' + save + ')',
                 '(() => { const button = ' + save + '; if (!button) return false; button.click(); return true; })()', 'page');
             await shot('n24-workflow-save-title', visible, 'Name this workflow guide');
@@ -242,6 +242,14 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await choose('Settlement exceptions');
             await shot('n26-remove-recipe-confirm', modal, 'Remove Settlement exceptions from Coastal Atlas?');
             await key('Escape', 27);
+        }
+        if (selection === '--save-only') {
+            await start('Recipes');
+            await choose('List saved searches and guides');
+            const shown = 'document.body.innerText.includes("Saved records")';
+            await until(async () => (await ui.document(shown, shown))?.value, 'the local records view');
+        }
+        if (selection) {
             await start('Recipes');
             await choose('Export saved searches and guides');
             await waitText(visible, 'Saved searches');
@@ -254,6 +262,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
                 '(() => { const toggle = ' + checkbox + '; if (!toggle) return false; toggle.click(); return true; })()', 'page');
             await waitText(visible, '1 Selected');
             const ok = `[...document.querySelectorAll('.quick-input-widget .monaco-button')].find(button => button.textContent.trim() === 'OK')`;
+            await call('Page.bringToFront');
             await ui.dispatch(editorShell, '!!(' + ok + ')',
                 '(() => { const button = ' + ok + '; if (!button) return false; button.click(); return true; })()', 'page');
             const capture = fileURLToPath(new URL('./capture-host-save-dialog.ps1', import.meta.url));
