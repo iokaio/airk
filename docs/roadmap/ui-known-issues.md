@@ -32,3 +32,7 @@ These passed once the test environment was provisioned correctly: Python with py
 ## Plan after 1.9
 
 Diagnose each pre-existing failure to its root cause on Windows and on hosted CI, fix it with a regression test, and remove its row from this file in the same commit. No test is quarantined or loosened to hide these failures. If a test has to be quarantined, it needs an owner, a reason and an expiry, as `AGENTS.md` requires.
+
+## Hosted CI state
+
+Hosted CI had not passed since 3 November 2026 (1.8.7). On 11 December, run `48817691968` on `6e4fc9567` reached the full test steps for the first time in weeks. Results: Linux, 131 failed and 1 timed out of 5,875, mostly fixture registry deadlines; Windows, 47 agent-configuration tests refused a temp parent that other accounts can write to; macOS, 4 failures; the container, one service rpc failure. These are being fixed before 1.9 (branches `fix/ci-linux` and `fix/ci-final2`), not deferred.
