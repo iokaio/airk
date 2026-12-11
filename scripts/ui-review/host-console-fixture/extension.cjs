@@ -12,8 +12,10 @@ const selection = { scope_identity: '66'.repeat(32), window_scope_selection: {
     namespace: '55'.repeat(16), expected_catalog_revision: 7, index_ids: [index], project_ids: [project],
 } };
 
-function agents(root) {
-    const base = { agent: 'codex', scope: 'project', file: join(root, '.codex', 'config.toml'), containerPath: ['mcp_servers'] };
+function agents() {
+    // Public screenshots use a fictional path. The mock CLI never opens it.
+    const file = 'C:\\Projects\\Coastal Atlas\\.codex\\config.toml';
+    const base = { agent: 'codex', scope: 'project', file, containerPath: ['mcp_servers'] };
     return [
         { ...base, serverKey: 'airk-project', transport: 'https', status: 'https_endpoint_mismatch',
             connectionId: '11'.repeat(16), url: 'http://127.0.0.1:9/mcp' },
@@ -32,7 +34,7 @@ exports.activate = context => {
     const { registerImpactManagement, IMPACT_COMMAND } = require(join(runtime, 'management/impact/impact'));
     const { manageWorkbenchRecipes } = require(join(runtime, 'workbenchRecipes'));
     const { SplitExtension } = require(join(runtime, 'serviceExtension'));
-    let expired = false, entries = agents(root);
+    let expired = false, entries = agents();
     const session = {
         hello: { serviceInstance: 'fictional' },
         async control({ catalog_page: { request } }) {
@@ -131,7 +133,7 @@ exports.activate = context => {
         try { await vscode.commands.executeCommand(IMPACT_COMMAND); }
         finally { expired = false; }
     });
-    register('Reconnect', () => { entries = agents(root); return service.reconnectAgents(); });
+    register('Reconnect', () => { entries = agents(); return service.reconnectAgents(); });
     register('Connect', () => service.connectAgent());
     register('CopilotConnection', () => service.manageVscodeMcp());
     if (process.env.AIRK_HOST_REVIEW_MANAGEMENT_AUDIT === 'true') {

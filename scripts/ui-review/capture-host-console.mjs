@@ -12,7 +12,9 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only', '--management-audit', '--management-activity'].includes(selection));
+assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--reconnect-confirmations', '--import-only', '--audit-only', '--management-audit', '--management-activity'].includes(selection));
+const reconnectConfirmations = selection === '--reconnect-confirmations';
+const reconnect = selection === '--reconnect-only' || reconnectConfirmations;
 const managementAudit = selection === '--management-audit' || selection === '--management-activity';
 if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
@@ -65,14 +67,16 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         '--disable-extension', 'vscode.github-authentication', '--disable-extension', 'vscode.microsoft-authentication',
         '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--folder-uri', pathToFileURL(workspace).href];
     const environment = uiHelpers.privateEditorEnvironment();
-    if (managementAudit) {
+    if (managementAudit || reconnect || !selection) {
         const agentHome = path.join(parent, 'agent-home');
         Object.assign(environment, uiHelpers.privateClientEnvironment(environment, agentHome));
         environment.COPILOT_HOME = path.join(agentHome, '.copilot');
-        for (const key of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME']) {
+        const homes = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME'];
+        for (const key of ['HOME', 'USERPROFILE', ...homes, 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME']) {
             await mkdir(environment[key], { recursive: true });
             const child = path.relative(parent, await realpath(environment[key]));
             assert.ok(child && !child.startsWith('..') && !path.isAbsolute(child), key + ' must resolve inside the owned Code profile');
+            if (homes.includes(key)) assert.deepEqual(await readdir(environment[key]), [], key + ' must start empty');
         }
     }
     Object.assign(process.env, environment, {
@@ -174,7 +178,12 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await shot('n10-reconnect-confirm', modal, 'Repair agent connections?');
             await ui.confirm('Repair connections', ['Repair agent connections?', 'Connections to repair: 1']);
             await shot('n10a-remove-retired-confirm', modal, 'Remove retired agent connections?');
-            await ui.confirm('Remove entries', ['Remove retired agent connections?', 'Keep entries', 'Connections to remove if unchanged: 2']);
+            const removal = ['Remove retired agent connections?', 'Keep entries', 'Connections to remove if unchanged: 2'];
+            if (reconnectConfirmations) {
+                await ui.confirm('Keep entries', removal);
+                return;
+            }
+            await ui.confirm('Remove entries', removal);
             await shot('n11-reconnect-outcome', notices, 'Removed 2 retired connections.');
         }
         async function originalScreens() {
@@ -242,13 +251,13 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Escape', 27);
         }
         if (!selection) await originalScreens();
-        if (selection === '--reconnect-only' || selection === '--import-only') {
+        if (reconnect || selection === '--import-only') {
             await start('Impact');
             await choose('Read session map');
             await choose('Component relationships');
             await waitText(visible, 'Add current result to outgoing context');
             await key('Escape', 27);
-            if (selection === '--reconnect-only') await reconnectScreens();
+            if (reconnect) await reconnectScreens();
             else {
                 await start('Recipes');
                 await choose('Import saved searches and guides');
