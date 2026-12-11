@@ -311,34 +311,43 @@ test('13.1 reconciles an unknown setup reply by receipt and never replays Apply'
     assert.equal(records.get('fixture-cleanup').removable, true);
 });
 
-test('13.6 compares the complete tool Help page through the folder-free editor and CLI', async () => {
-    const page = { tool: 'search_passages', version: '1.9.0', next_line: 30,
-        content: '{"name":"search_passages","inputSchema":{"type":"object"}}' };
-    const check = async expected => {
-        const replies = [{ output: { structuredContent: { documents: [] } } },
+test('13.6 compares folder-free Help search and guide with CLI and keeps native tool inspection in the CLI', async () => {
+    const topic = 'index-folder', title = 'Create your first index', question = 'How do I make a folder searchable?';
+    const text = 'Choose a folder on this computer.';
+    const search = { version: '1.9.0', question, documents: [{ id: topic, title, text }], more: [], truncated: false };
+    const page = { topic, title, version: '1.9.0', content: text, next_line: null };
+    const tool = { tool: 'search_passages', content: '{"name":"search_passages","inputSchema":{"type":"object"}}' };
+    const check = async (expected, selector = false) => {
+        const replies = [{ output: { structuredContent: search } },
             { output: { content: [{ type: 'text', text: JSON.stringify(page) }] } }];
-        const records = new Map();
+        const records = new Map(), requests = [];
         const context = {
             open: async workspace => { assert.equal(workspace, undefined); return { folders: [] }; },
             command: async id => assert.equal(id, 'airk.management2.help'),
             cli: async argv => {
-                assert.deepEqual(argv, ['tools', 'call', 'airk_help', '--args', '{"tool":"search_passages"}']);
-                return expected;
+                assert.deepEqual(argv.slice(0, 4), ['tools', 'call', 'airk_help', '--args']);
+                const args = JSON.parse(argv[4]);
+                requests.push(args);
+                return args.question ? search : args.topic ? expected : tool;
             },
             ui: {
                 until: action => action(),
-                document: async (_view, expr) => ({ value: expr.includes('?.at(-1)?.result') ? replies.shift() : true }),
+                document: async (_view, expr) => ({ value: expr.includes('?.at(-1)?.result') ? replies.shift()
+                    : expr.includes('diagnostics:page.innerText') ? { title, text, diagnostics: text, selector } : true }),
                 dispatch: async () => {},
             },
             record: async (name, value) => records.set(name, value),
             takeScreenshot: async () => {},
         };
         await cases['13.6'](context);
-        assert.deepEqual(records.get('help-tool').cli, expected);
+        assert.deepEqual(requests, [{ question }, { topic }, { tool: 'search_passages' }]);
+        assert.deepEqual(records.get('help-article').cli, expected);
+        assert.deepEqual(records.get('help-tool'), { cli: tool });
         assert.equal(replies.length, 0);
     };
     await check(page);
-    await assert.rejects(check({ ...page, next_line: null }), /different native tool definitions/);
+    await assert.rejects(check({ ...page, next_line: 30 }), /different guide content/);
+    await assert.rejects(check(page, true), /without internal controls/);
 });
 
 test('saveNote stages a hit from the completed Workbench search and confirms the retained note', async () => {

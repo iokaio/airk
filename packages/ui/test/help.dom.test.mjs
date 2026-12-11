@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-// Real rendering controls only. This does not claim live native transport parity.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -8,171 +7,293 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { browserAvailable, browserHarness } from './browserHarness.mjs';
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+
 const { build } = createRequire(new URL('../../vscode/package.json', import.meta.url))('esbuild');
-const root = fileURLToPath(new URL('../../../', import.meta.url));
+const source = fileURLToPath(new URL('../../admin/src/', import.meta.url));
 const manifest = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url), 'utf8'));
 const noProject = JSON.parse(await readFile(new URL('../../../fixtures/split/workbench_help/no-project.json', import.meta.url), 'utf8'));
+const fixtureGuide = manifest.native.topics.find(topic => topic.id === noProject.topic);
+const question = 'How do I make a folder searchable?';
+const trail = [];
 let browser;
-before(async () => { if (browserAvailable) browser = await browserHarness(); });
-after(async t => { try { await browser?.close(); } finally { t.diagnostic(JSON.stringify({browser_ownership:browser?.observation})); } });
 
-test('browser Help renders full-text selection, article focus and complete native tool definition at 390px',
-  { skip: browserAvailable ? false : 'Set AIRK_BROWSER to Chromium for real DOM qualification.' }, async () => {
-      const source = 'packages/admin/src';
-      const contents = `import {h,render} from 'preact'; import {BundledHelp} from './bundledHelp'; render(h(BundledHelp,{}),document.body);`;
-      const isolated = contents.replace('render(h(', `const host=document.createElement('main');document.body.append(host);window.unmountHelp=()=>render(null,host);render(h(`).replace(',document.body);', ',host);');
-      const bundle = await build({ stdin: { contents: isolated, resolveDir: `${root}/${source}`, sourcefile: 'help-dom.tsx' },
-        bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact',
-      });
-      await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 1, mobile: false });
-      await browser.evaluate('window.unmountHelp?.();document.body.replaceChildren();window.unexpectedNativeCalls=0;');
-      const css = await readFile(new URL('../../admin/src/app.css', import.meta.url), 'utf8');
-      await browser.evaluate(`document.head.replaceChildren();{const style=document.createElement('style');style.textContent=${JSON.stringify(css)};document.head.append(style);}`);
-      const phrase = 'verify the owner';
-      const enterPhrase = `{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');input.value=${JSON.stringify(phrase)};input.dispatchEvent(new Event('input',{bubbles:true}));}`;
-      await browser.evaluate(bundle.outputFiles[0].text);
-      await browser.observed(`document.querySelector('input[type="search"],input[aria-label="Search help"]')`);
-      const helpGuide = manifest.topics.find(topic => topic.id === noProject.topic);
-      assert.ok(helpGuide, 'frozen topic identity is in the shared release');
-      await browser.evaluate(`{const input=document.querySelector('input[type="search"],input[aria-label="Search help"]');
-        input.value=${JSON.stringify(noProject.question)};input.dispatchEvent(new Event('input',{bubbles:true}));}`);
-      const resultSelector = '.bundled-help details li button,.help-index li button';
-      await browser.observed(`[...document.querySelectorAll(${JSON.stringify(resultSelector)})].slice(0,3)
-        .some(button=>button.textContent.trim()===${JSON.stringify(helpGuide.title)})`);
-      await browser.evaluate(`[...document.querySelectorAll(${JSON.stringify(resultSelector)})].slice(0,3)
-        .find(button=>button.textContent.trim()===${JSON.stringify(helpGuide.title)}).click()`);
-      await browser.observed(`document.activeElement?.tagName==='ARTICLE' &&
-        document.activeElement.textContent.includes(${JSON.stringify(noProject.success)}) &&
-        document.activeElement.textContent.includes(${JSON.stringify(manifest.productVersion)})`);
-      await browser.evaluate(`[...document.querySelectorAll('nav[aria-label="Guide sections"] button')]
-        .find(button=>button.textContent===${JSON.stringify(noProject.heading)}).click()`);
-      assert.equal(await browser.evaluate('document.activeElement.dataset.helpSection'), noProject.anchor);
-      assert.equal(await browser.evaluate('window.unexpectedNativeCalls'), 0);
+before(async () => {
+  if (browserAvailable) browser = await browserHarness((method, params) => {
+    if (method === 'Network.requestWillBeSent' || method === 'Network.responseReceived') trail.push({ method, params });
+  });
+});
+after(async t => { try { await browser?.close(); } finally { t.diagnostic(JSON.stringify({ browser_ownership: browser?.observation })); } });
 
-      const expected = manifest.topics.filter(topic => topic.body.toLowerCase().includes(phrase));
-      assert.ok(expected.length, 'independent literal task phrase exists in emitted content');
-      await browser.evaluate(enterPhrase);
-      await browser.observed(`document.body.textContent.includes('matching')`);
-      const title = expected[0].title;
-      await browser.evaluate(`{const button=[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(title)});if(!button)throw Error('Full-text topic absent');button.click();}`);
-      await browser.observed(`document.activeElement?.tagName==='ARTICLE'`);
-      assert.equal(await browser.evaluate(`document.activeElement.textContent.includes(${JSON.stringify(title)})`), true);
-      assert.ok(await browser.evaluate('document.activeElement.getBoundingClientRect().top<100'), 'selected article is first in the compact viewport');
-      for(const [label,guide]of [['Create an index','workbench-manage-indexes'],['Connect an agent','workbench-manage-agents'],['Find missing results','workbench-search']]){
-        const topic=manifest.topics.find(topic=>topic.id===guide);assert.ok(topic,'reviewed existing guide is bundled');
-        await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`);
-        await browser.observed(`document.activeElement?.tagName==='ARTICLE'`);
-        assert.equal(await browser.evaluate(`document.activeElement.textContent.includes(${JSON.stringify(topic.title)})`),true,`${label} selects the preserved guide`);
-        assert.ok(await browser.evaluate('document.activeElement.getBoundingClientRect().top<100'),'task selection brings article ahead of the long catalog');
-      }
-      await browser.evaluate(`{const details=[...document.querySelectorAll('details')].find(details=>details.querySelector('summary')?.textContent==='Bundled public tool reference');details.open=true;const select=details.querySelector('select');select.value='help';select.dispatchEvent(new Event('change',{bubbles:true}));}`);
-      await browser.observed(`document.body.textContent.includes('Complete native tool definition (JSON)')`);
-      const tool = manifest.tools.find(tool => tool.name === 'help');
-      const raw = await browser.evaluate(`JSON.parse([...document.querySelectorAll('pre')].find(pre=>{try{return JSON.parse(pre.textContent)?.name==='help';}catch{return false;}}).textContent)`);
-      assert.deepEqual(raw, tool);
-      assert.equal(await browser.evaluate('window.unexpectedNativeCalls'), 0);
-    });
+const click = label => browser.evaluate(`{
+  const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === ${JSON.stringify(label)});
+  if (!button) throw Error('Button unavailable: ' + ${JSON.stringify(label)});
+  button.click();
+}`);
+const fill = (value, submit = false) => browser.evaluate(`{
+  const input = document.querySelector('.help-search input');
+  input.value = ${JSON.stringify(value)};
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  if (${submit}) input.form.requestSubmit();
+}`);
+const pageText = () => browser.evaluate('document.querySelector(".help-screen").textContent');
+const resolves = body => browser.evaluate(`window.reply({ output: { content: [{ type: 'text', text: JSON.stringify(${JSON.stringify(body)}) }] } })`);
+const awaitRequest = count => browser.observed(`window.requests.length === ${count} && typeof window.reply === 'function'`);
+const assertNoDiagnostics = async () => {
+  const text = await pageText();
+  assert.doesNotMatch(text, /Technical details|Complete Help requests|native tool definition|workbench_help_/);
+  assert.equal(await browser.evaluate('document.querySelectorAll(".help-screen select, .help-screen textarea, .help-screen .airk-technical-details, .help-screen details pre, .help-screen pre:not(.doc)").length'), 0);
+};
 
-test('offline Help restores its search and article after Back, Forward and remount without a native read',
-  { skip: browserAvailable ? false : 'Set AIRK_BROWSER to Chromium for real DOM qualification.' }, async () => {
-    const server = createServer((_request, response) => { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><html><head></head><body></body></html>'); });
-    server.listen(0, '127.0.0.1'); await once(server, 'listening');
-    try {
-      await browser.call('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/admin/#help` });
-      await browser.observed(`location.pathname==='/admin/'&&document.readyState==='complete'`);
-      const bundle = await build({ stdin: { resolveDir: `${root}/packages/admin/src`, sourcefile: 'offline-app-dom.tsx', contents: `
-        import {h,render} from 'preact'; import {App} from './app';
-        window.unexpectedNativeCalls=0;window.fetch=()=>{window.unexpectedNativeCalls++;return Promise.reject(Error('Offline Help must not fetch'));};
-        window.mountOfflineApp=()=>{const host=document.createElement('main');document.body.append(host);
-          window.unmountHelp=()=>render(null,host);render(h(App,{initialGate:{kind:'none'}}),host);};window.mountOfflineApp();
-      ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact' });
-      await browser.evaluate(bundle.outputFiles[0].text);
-      await browser.observed(`document.body.textContent.includes('Find a guide')`);
-      await browser.evaluate(`{const search=document.querySelector('input[type="search"]');search.value='verify the owner';search.dispatchEvent(new Event('input',{bubbles:true}));}`);
-      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('q')==='verify the owner'`);
-      await browser.evaluate(`{[...document.querySelectorAll('button')].find(button=>button.textContent==='Create an index').click();}`);
-      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('guide')==='workbench-manage-indexes'&&document.querySelector('article')`);
-      await browser.evaluate('history.back()');
-      await browser.observed(`!new URLSearchParams(location.hash.split('?')[1]).has('guide')&&!document.querySelector('article')`);
-      assert.equal(await browser.evaluate(`document.querySelector('input[type="search"]').value`), 'verify the owner');
-      await browser.evaluate('history.forward()');
-      await browser.observed(`new URLSearchParams(location.hash.split('?')[1]).get('guide')==='workbench-manage-indexes'&&document.querySelector('article')`);
-      await browser.evaluate('window.unmountHelp();document.body.replaceChildren();window.mountOfflineApp();');
-      await browser.observed(`document.querySelector('article')?.textContent.includes(${JSON.stringify(manifest.topics.find(topic=>topic.id==='workbench-manage-indexes').title)})`);
-      assert.equal(await browser.evaluate(`document.querySelector('input[type="search"]').value`), 'verify the owner');
-      assert.equal(await browser.evaluate('window.unexpectedNativeCalls'), 0);
-    } finally {
-      await browser.evaluate('window.unmountHelp?.()');
-      server.closeAllConnections(); await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+async function fixture(run, app = false) {
+  const script = await build({
+    stdin: { resolveDir: source, sourcefile: 'help-dom.tsx', contents: app ? `
+      import {h,render} from 'preact';
+      import {App} from './app';
+      window.requests = [];
+      window.fetch = (...args) => { window.requests.push(args); return Promise.reject(Error('Fixture offline')); };
+      window.mount = () => render(h(App,{initialGate:{kind:'none'}}),document.getElementById('app'));
+      window.unmount = () => render(null,document.getElementById('app'));
+      window.mount();
+    ` : `
+      import {h,render,Fragment} from 'preact';
+      import {ServiceHelp} from './serviceHelp';
+      import manifest from '../../ui/generated/help-manifest.json';
+      import {appearanceTitleBar, bindAppearanceControl, browserAppearancePreference} from '../../ui/src/appearance';
+      window.requests = [];
+      const read = args => new Promise(resolve => { window.requests.push(args); window.reply = resolve; });
+      window.mount = (available = true, bundled = manifest) => render(h(Fragment,null,
+        appearanceTitleBar((tag, attrs, ...children) => h(tag, attrs, ...children), 'AIRK Help'),
+        h(ServiceHelp, {key: window.generation = (window.generation ?? 0) + 1, read: available ? read : undefined,
+          manifest: bundled, destinations: { indexes: {href: '/indexes'}, report: {href: '/report'} }})),document.getElementById('app'));
+      window.mount();
+      bindAppearanceControl(document.body, browserAppearancePreference(window));
+    ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact',
+  });
+  const style = await build({ entryPoints: [new URL('../../admin/src/browser.css', import.meta.url)].map(fileURLToPath), bundle: true, write: false });
+  const server = createServer((request, response) => {
+    if (request.url === '/app.js') {
+      response.setHeader('Content-Type', 'text/javascript');
+      response.end(script.outputFiles[0].contents);
+    } else if (request.url === '/app.css') {
+      response.setHeader('Content-Type', 'text/css');
+      response.end(style.outputFiles[0].contents);
+    } else {
+      response.setHeader('Content-Type', 'text/html');
+      response.end('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/app.css"></head><body class="airk-surface wk-theme"><div id="app"></div><script src="/app.js"></script></body></html>');
     }
   });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  try {
+    await browser.call('Page.navigate', { url: origin + (app ? '/admin/#help' : '/') });
+    await browser.observed('document.querySelector(".help-search input")');
+    await run(origin);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function capture(origin, scene) {
+  const directory = process.env.AIRK_HELP_SCREENSHOTS;
+  const selected = process.env.AIRK_HELP_SCREENSHOT_SCENES?.split(',');
+  if (directory && (!selected || selected.includes(scene))) for (const path of await captureFixturePage(browser, { origin, directory, scene })) console.log(path);
+}
+
+function articleReply(topic, content, first, last, total, version = manifest.productVersion) {
+  return { topic: topic.id, title: topic.title, content, version,
+    start_line: first, end_line: last, total_lines: total,
+    truncated: last < total, next_line: last < total ? last + 1 : null };
+}
+
+test('live Help home, pending request, ranked results and article use named controls with no diagnostics',
+  { skip: !browserAvailable, timeout: 50_000 }, () => fixture(async origin => {
+    const first = manifest.native.topics.find(topic => topic.id === 'index-folder');
+    const second = manifest.native.topics.find(topic => topic.id === 'workbench-search');
+    const third = manifest.native.topics.find(topic => topic.id === 'scope-which-index');
+    assert.ok(first && second && third);
+    assert.match(await pageText(), /Getting started.*Create your first index.*Find a passage.*Connect an agent/s);
+    assert.match(await pageText(), /Common problems.*An index needs rebuilding.*A folder is missing from search/s);
+    await capture(origin, 'help-home');
+
+    await fill(question, true);
+    await awaitRequest(1);
+    assert.equal(await browser.evaluate('document.querySelector("[role=status]").textContent'), 'Searching guides…');
+    assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), question);
+    assert.deepEqual(await browser.evaluate('window.requests'), [{ question }]);
+    await resolves({ version: manifest.productVersion, documents: [first, second, third], more: [], truncated: false,
+      future_diagnostic: { sentinel: 'Raw transport sentinel' } });
+    await browser.observed('document.querySelector(".help-results")');
+    assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".help-results button")].map(node => node.textContent)'),
+      [first.title, second.title, third.title]);
+    assert.match(await pageText(), /Choose a folder|Opening a folder/);
+    const snippets = await browser.evaluate('[...document.querySelectorAll(".help-results li p")].map(node => node.textContent).join("\\n")');
+    assert.match(snippets, /Your agent reads the folders you selected/);
+    assert.doesNotMatch(snippets, /idx_|prj_|scope_required|--for-folder|--name|\bFOLDER\b/);
+    await capture(origin, 'help-results');
+
+    await browser.evaluate('document.querySelector(".help-results button").click()');
+    await awaitRequest(2);
+    const text = first.text.trimEnd(), lines = text.split('\n').length;
+    await resolves(articleReply(first, text, 1, lines, lines));
+    await browser.observed('document.activeElement?.tagName === "ARTICLE"');
+    assert.equal(await browser.evaluate('document.querySelector(".help-article h1").textContent'), first.title);
+    assert.equal(await browser.evaluate('document.querySelector(".help-actions a").getAttribute("href")'), '/indexes');
+    assert.match(await pageText(), /Related topics/);
+    assert.match(await pageText(), new RegExp(manifest.productVersion.replaceAll('.', '\\.')));
+    await assertNoDiagnostics();
+    assert.doesNotMatch(await pageText(), /Raw transport sentinel/);
+    await capture(origin, 'help-article');
+    await click('← Back to search results');
+    await browser.observed('document.activeElement?.dataset.guide === "index-folder"');
+    assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), question);
+  }));
+
+test('an empty native search preserves the question and provides Browse topics',
+  { skip: !browserAvailable, timeout: 25_000 }, () => fixture(async origin => {
+    const query = 'blue beacon schedule';
+    await fill(query, true);
+    await awaitRequest(1);
+    await resolves({ version: manifest.productVersion, documents: [], more: [], truncated: false });
+    await browser.observed('document.querySelector(".help-empty")');
+    assert.match(await pageText(), /No guides match this question/);
+    assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), query);
+    await capture(origin, 'help-empty');
+    await click('Browse topics →');
+    await browser.observed('document.querySelector(".help-start")');
+    assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), query);
+  }));
+
+test('refused native Help suppresses code and raw response and offers installed guides or retry',
+  { skip: !browserAvailable, timeout: 25_000 }, () => fixture(async origin => {
+    await fill(noProject.question, true);
+    await awaitRequest(1);
+    await resolves({ error: { code: 'workbench_help_read_only_unavailable', message: 'Private diagnostic sentinel' } });
+    await browser.observed('document.querySelector("[role=alert]")');
+    assert.match(await pageText(), /We couldn’t search the release guides.*Search again.*Browse installed guides/s);
+    assert.doesNotMatch(await pageText(), /Private diagnostic sentinel/);
+    await assertNoDiagnostics();
+    await capture(origin, 'help-search-error');
+    await click('Browse installed guides');
+    await browser.observed('document.querySelector(".help-search input")?.getAttribute("aria-label") === "Search installed guides"');
+    assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), noProject.question);
+    const matching = '.help-results button[data-guide="' + noProject.topic + '"]';
+    await browser.observed(`document.querySelector(${JSON.stringify(matching)})`);
+    const titles = await browser.evaluate('[...document.querySelectorAll(".help-results button")].slice(0,3).map(button => button.textContent)');
+    assert.ok(titles.includes(fixtureGuide.title));
+    const clientResult = await browser.evaluate('document.querySelector(".help-results button[data-guide=workbench-manage-agents]")?.closest("li")?.textContent');
+    assert.match(clientResult, /How do I check which agent clients are available/);
+    assert.doesNotMatch(clientResult, /workbench-agent-feedback|workbench-mcp/);
+    await capture(origin, 'help-installed-guides');
+    await fill('how do I add an index');
+    await browser.observed('document.querySelector(".help-results button[data-guide=index-folder]")');
+    const installed = await browser.evaluate('[...document.querySelectorAll(".help-results button")].map(node => node.dataset.guide)');
+    assert.ok(!installed.includes('about-ioka'));
+    assert.ok(!installed.includes('license'));
+    await fill(noProject.question);
+    await browser.observed(`document.querySelector(${JSON.stringify(matching)})`);
+    await browser.evaluate(`document.querySelector(${JSON.stringify(matching)}).click()`);
+    await browser.observed('document.activeElement?.tagName === "ARTICLE"');
+    assert.match(await pageText(), /The cited guide opens while no workspace is selected\./);
+    assert.deepEqual(await browser.evaluate('window.requests'), [{ question: noProject.question }]);
+  }));
+
+test('missing installed Help offers installation instructions without making a native request',
+  { skip: !browserAvailable }, () => fixture(async () => {
+    await browser.evaluate('window.mount(false, null)');
+    await browser.observed('document.querySelector("[role=alert]")');
+    assert.match(await pageText(), /The installed guides couldn’t be opened/);
+    assert.equal(await browser.evaluate('document.querySelector("[role=alert] a").textContent'), 'Installation instructions');
+    assert.deepEqual(await browser.evaluate('window.requests'), []);
+  }));
+
+test('bounded article read keeps the prior text on failure and refuses a different publication',
+  { skip: !browserAvailable }, () => fixture(async () => {
+    const topic = { id: 'index-folder', title: 'Create your first index' };
+    await browser.evaluate('document.querySelector(".help-start-grid button").click()');
+    await awaitRequest(1);
+    await resolves(articleReply(topic, 'Previously opened text.', 1, 1, 3));
+    await browser.observed('document.querySelector(".help-article")');
+    assert.match(await pageText(), /Read through line 1 of 3/);
+    await click('Read next section');
+    await awaitRequest(2);
+    await resolves({ error: { code: 'help_start_line_out_of_range' } });
+    await browser.observed('document.querySelector("[role=alert]")');
+    assert.match(await pageText(), /Previously opened text/);
+    assert.match(await pageText(), /The text you opened is still available/);
+    assert.doesNotMatch(await pageText(), /help_start_line_out_of_range/);
+    assert.deepEqual(await browser.evaluate('window.requests'), [{ topic: 'index-folder' }, { topic: 'index-folder', start_line: 2 }]);
+    await click('Read next section');
+    await awaitRequest(3);
+    await resolves(articleReply(topic, 'Other version text.', 2, 3, 3, '0.0.1'));
+    await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("guide has changed")');
+    assert.match(await pageText(), /Previously opened text/);
+    assert.doesNotMatch(await pageText(), /Other version text/);
+    await click('Read next section');
+    await awaitRequest(4);
+    await resolves(articleReply(topic, 'Second line.\nFinal line.', 2, 3, 3));
+    await browser.observed('document.querySelector(".help-article").textContent.includes("Final line.")');
+    assert.match(await pageText(), /Previously opened text/);
+    assert.doesNotMatch(await pageText(), /Read next section/);
+  }));
+
+test('offline Help restores its search and article after Back, Forward and remount without a native read',
+  { skip: !browserAvailable }, () => fixture(async () => {
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 1, mobile: false });
+    await fill(noProject.question);
+    const result = '.help-results button[data-guide="workbench-open-help"]';
+    await browser.observed(`document.querySelector(${JSON.stringify(result)})`);
+    await browser.evaluate(`document.querySelector(${JSON.stringify(result)}).click()`);
+    await browser.observed('location.hash.includes("guide=workbench-open-help") && document.querySelector("article")');
+    await browser.evaluate('history.back()');
+    await browser.observed('!location.hash.includes("guide=") && !document.querySelector("article")');
+    assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), noProject.question);
+    await browser.evaluate('history.forward()');
+    await browser.observed('location.hash.includes("guide=workbench-open-help") && document.querySelector("article")');
+    await browser.evaluate('window.unmount();window.mount();');
+    await browser.observed(`document.querySelector('article')?.textContent.includes(${JSON.stringify(noProject.success)})`);
+    assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), noProject.question);
+    await browser.evaluate('document.querySelector(".help-article-nav summary").click()');
+    await click(noProject.heading);
+    assert.equal(await browser.evaluate('document.activeElement.dataset.helpSection'), noProject.anchor);
+    assert.equal(await browser.evaluate('document.querySelector(".help-screen").scrollWidth <= innerWidth'), true);
+    assert.deepEqual(await browser.evaluate('window.requests'), []);
+    await browser.call('Emulation.clearDeviceMetricsOverride');
+  }, true));
 
 test('live project-free Workbench Help delivers the first query and opens its exact citation',
   { skip: !process.env.AIRK_HELP_TEST_ENTER_URL || !browserAvailable }, async () => {
     const entry = new URL(process.env.AIRK_HELP_TEST_ENTER_URL);
     assert.equal(entry.hostname, '127.0.0.1');
+    await browser.call('Network.enable');
+    trail.length = 0;
     await browser.call('Page.navigate', { url: entry.href });
-    await browser.observed('document.querySelector(".service-help input[type=search]")');
-    const origin = entry.origin;
-    assert.equal(await browser.evaluate('window.location.origin'), origin);
-    assert.equal(await browser.evaluate('window.location.pathname'), '/admin/spaces/service/manage/help');
-    const guide = manifest.topics.find(topic => topic.id === noProject.topic);
-    assert.ok(guide);
-    await browser.evaluate(`{
-      const input = document.querySelector(".service-help input[type=search]");
-      input.value = ${JSON.stringify(noProject.question)};
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.form.requestSubmit();
-    }`);
-    const result = '.service-help [aria-label="Ranked guides"] ol button';
-    await browser.observed(`[...document.querySelectorAll(${JSON.stringify(result)})].slice(0, 3)
-      .some(button => button.textContent.trim() === ${JSON.stringify(guide.title)})`);
-    await browser.evaluate(`[...document.querySelectorAll(${JSON.stringify(result)})]
-      .find(button => button.textContent.trim() === ${JSON.stringify(guide.title)}).click()`);
-    const section = `.service-help article [data-help-section="${noProject.anchor}"]`;
+    await browser.observed('document.querySelector(".help-search input")');
+    await fill(noProject.question, true);
+    const result = '.help-results button[data-guide="workbench-open-help"]';
+    await browser.observed(`document.querySelector(${JSON.stringify(result)})`);
+    const first = await browser.evaluate('[...document.querySelectorAll(".help-results button")].slice(0,3).map(button => button.textContent)');
+    assert.ok(first.includes(fixtureGuide.title));
+    await browser.evaluate(`document.querySelector(${JSON.stringify(result)}).click()`);
+    const section = `.help-article [data-help-section="${noProject.anchor}"]`;
     await browser.observed(`document.querySelector(${JSON.stringify(section)})`);
     assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(section)}).textContent`), noProject.heading);
-    assert.ok((await browser.evaluate('document.querySelector(".service-help article").textContent')).includes(noProject.success));
-    const observed = await browser.evaluate('JSON.parse(document.querySelector(".service-help details:last-child pre").textContent)');
-    assert.deepEqual(observed.map(row => row.request), [{ question: noProject.question }, { topic: noProject.topic }]);
-    const raw = observed.map(row => JSON.parse(row.response.envelope.result.result.content[0].text));
-    assert.equal(raw[0].version, raw[1].version);
-    assert.equal(raw[1].version, manifest.productVersion);
-    assert.equal(raw[1].content, raw[0].documents.find(topic => topic.id === noProject.topic).text);
+    assert.match(await pageText(), /The cited guide opens while no workspace is selected\./);
+    const reads = trail.filter(({ method, params }) => method === 'Network.requestWillBeSent' && params.request.url.endsWith('/search.call'));
+    assert.deepEqual(reads.map(({ params }) => JSON.parse(params.request.postData).tools_call.arguments),
+      [{ question: noProject.question }, { topic: noProject.topic }]);
+    const native = await Promise.all(reads.map(async ({ params }) => {
+      const captures = await browser.call('Network.getResponseBody', { requestId: params.requestId });
+      const body = captures.base64Encoded ? Buffer.from(captures.body, 'base64').toString('utf8') : captures.body;
+      const result = JSON.parse(body).result.result;
+      return result.structuredContent ?? JSON.parse(result.content[0].text);
+    }));
+    assert.equal(native[0].version, native[1].version);
+    assert.equal(native[1].version, manifest.productVersion);
+    assert.equal(native[1].content, native[0].documents.find(topic => topic.id === noProject.topic).text);
+    assert.equal(await browser.evaluate('window.location.origin'), entry.origin);
     assert.equal(await browser.evaluate('window.location.pathname'), '/admin/spaces/service/manage/help');
-  });
-
-test('compiled VS Code Management Help opens bundled guidance without reading the service',
-  { skip: !browserAvailable }, async () => {
-    const script = await readFile(new URL('../../vscode/out/workbenchHelpWebview.js', import.meta.url), 'utf8');
-    const require = createRequire(new URL('../../vscode/package.json', import.meta.url));
-    const { appearanceHeader } = require('./out/appearanceView.js');
-    const packaged = JSON.parse(await readFile(new URL('../../vscode/out/help-manifest.json', import.meta.url), 'utf8'));
-    assert.deepEqual(packaged, manifest);
-    await browser.evaluate('window.unmountHelp?.();document.body.replaceChildren(Object.assign(document.createElement("main"), {id:"help"}));');
-    const header = appearanceHeader('fixture', 'AIRK Help');
-    const [markup, init] = header.split('<script nonce="fixture">');
-    await browser.evaluate(`window.helpPosts = [];
-      document.body.insertAdjacentHTML('afterbegin', ${JSON.stringify(markup)});
-      window.acquireVsCodeApi = () => ({ postMessage(message) { window.helpPosts.push(message); } });
-      ${init.replace('</script>', '')}
-      ${script}`);
-    await browser.observed('window.helpPosts.includes("ready")');
-    await browser.evaluate(`window.dispatchEvent(new MessageEvent("message", {data: {type:"manifest", manifest:${JSON.stringify(packaged)}}}));`);
-    const expected = packaged.topics.find(topic => topic.id === noProject.topic);
-    assert.ok(expected);
-    await browser.observed('document.querySelector(".bundled-help input[type=search]")');
-    await browser.evaluate(`{
-      const input = document.querySelector(".bundled-help input[type=search]");
-      input.value = ${JSON.stringify(noProject.question)};
-      input.dispatchEvent(new Event("input",{bubbles:true}));
-    }`);
-    const matching = `[...document.querySelectorAll(".bundled-help li button")].find(button => button.textContent.trim() === ${JSON.stringify(expected.title)})`;
-    await browser.observed(matching);
-    await browser.evaluate(`${matching}.click()`);
-    const section = `.bundled-help article [data-help-section="${noProject.anchor}"]`;
-    await browser.observed(`document.querySelector(${JSON.stringify(section)})`);
-    assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(section)}).textContent`), noProject.heading);
-    assert.ok((await browser.evaluate('document.querySelector(".bundled-help article").textContent')).includes(noProject.success));
-    assert.deepEqual(await browser.evaluate('window.helpPosts'), [{ type: 'appearance.ready' }, 'ready']);
+    await assertNoDiagnostics();
   });

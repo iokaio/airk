@@ -236,11 +236,16 @@ mod tests {
                 doc.topic.id,
                 doc.topic.text.len()
             );
-            assert!(
-                doc.topic.title.ends_with('?'),
-                "{} title should be a question",
-                doc.topic.id
-            );
+            if doc.topic.id == "index-folder" {
+                assert_eq!(doc.topic.title, "Create your first index");
+                assert!(doc.words.contains(&"how do I index a folder"));
+            } else {
+                assert!(
+                    doc.topic.title.ends_with('?'),
+                    "{} title should be a question",
+                    doc.topic.id
+                );
+            }
         }
         assert!(docs().len() >= 20, "only {} help documents", docs().len());
     }
@@ -250,6 +255,7 @@ mod tests {
         // Each expected guide explains the action or setting named in the question.
         for (question, expected) in [
             ("add an index", "index-folder"),
+            ("How do I make a folder searchable?", "index-folder"),
             ("reindex", "index-rebuild"),
             ("connect an agent", "connect-agent"),
             ("why is scoring off", "model-enable"),

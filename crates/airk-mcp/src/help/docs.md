@@ -198,15 +198,20 @@ words: logs, log files, diagnostic logs, error log, service logs, where is the l
 Raw logs can contain paths and error values; review them before sharing.
 
 ## index-folder
-title: How do I index a folder?
-words: index a folder, add an index, create index, new index, index my project, add folder, register folder, index setup, library setup, first index, index my code
+title: Create your first index
+words: how do I index a folder, make a folder searchable, index a folder, add an index, create index, new index, index my project, add folder, register folder, index setup, library setup, first index, index my code
 
-Opening a folder does not index it. Choose one way:
-- Admin: airk open --page index-library --for-folder FOLDER, review the draft, then Create index.
-- VS Code: Indexes > Index library > Create an index for this folder.
-- CLI: from the folder, or with --root FOLDER, run airk library setup --name NAME. It prints a draft for review. Add --apply to apply it at once, or later run airk library setup-apply --draft-file FILE. Extra folders: --additional ALIAS=PATH. Watching: --watch on|off (on by default).
+Choose a folder on this computer so AIRK can find passages in its files.
 
-Setup also creates an index set named after the index, so agents and the Workbench can read it at once. If indexing has not started, queue it with airk index and follow it with airk progress (see index-progress).
+1. **Open Indexes and sources.** In Management, choose **Add a folder** and select the folder you want to search. In VS Code, choose **Create an index for this folder** when it is offered.
+2. **Review the folder.** Check the folder path and index name. AIRK reads the original files and stores a searchable copy separately.
+3. **Start indexing.** Confirm the setup, then follow progress in **Jobs and logs**. When the index is ready to search, open it in Workbench. Setup also creates an index set with the same name so agents and Workbench can read it.
+
+### Command line
+
+- Open the browser review with `airk open --page index-library --for-folder FOLDER`, review the draft, and choose **Create index**.
+- Run `airk library setup --name NAME` from the folder, or add `--root FOLDER`. Review the draft, then add `--apply` or run `airk library setup-apply --draft-file FILE`. Use `--additional ALIAS=PATH` for extra folders. Watching defaults to on and accepts `--watch on|off`.
+- If indexing has not started, queue it with `airk index` and follow it with `airk progress`.
 
 ## index-progress
 title: How do I see indexing progress and whether it finished?
@@ -322,7 +327,7 @@ Other filters: --path-prefix, --language, --evidence-kind code|document|configur
 title: Which index does my agent read?
 words: scope, which index, agent scope, read scope, index set, default scope, workspace default, x-airk-scope, what can the agent see
 
-An agent never chooses its scope. Each read resolves it in this order:
+Your agent reads the folders you selected when you connected it, or the default folders for this workspace. Each read uses these choices in order:
 1. The scope written when you connected the agent (airk agents connect --scope NAME), stored as the X-AIRK-Scope header. A name resolves as an index set first, else an index.
 2. Otherwise the workspace default of the most specific stored folder that contains the client's open folder (the client's MCP roots tell AIRK which folder). Windows paths compare without case.
 3. Otherwise the call is refused scope_required.
@@ -760,7 +765,7 @@ words: workbench, open workbench, evidence plan, parse, management, plan steps, 
 
 The Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench, or use Search Selection in Workbench from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.
 
-Use **Themed** at the right of the AIRK title bar to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.
+Use **Light** or **Dark** at the right of the AIRK title bar. Dark is the default. Browser tabs on the same AIRK site share their appearance choice. VS Code views share the AIRK appearance setting. In a high-contrast VS Code theme, AIRK uses the editor’s colors.
 
 Use Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.
 
@@ -927,11 +932,13 @@ words: find help before choosing a project, no project, offline help, search gui
 
 ### Find a guide before setup
 
-Before choosing a project, open Help in Browser Admin or run AIRK: Open Help in VS Code. Enter a task in Service Help and submit the search. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.
+Before choosing a project, open Help in Browser Admin or run **AIRK: Open Help** in VS Code. Ask a question and select **Search**. Open a guide by title, then choose the cited section under **In this guide**.
+
+If the local service is unavailable, choose **Browse installed guides**. Use **Search installed guides** to filter the bundled library. The footer identifies the release. Match that release and the section title when following a saved citation.
 
 The cited guide opens while no workspace is selected.
 
-Use topic workbench-open-help with airk_help, or call the same tool through `{{client}} tools call airk_help` with JSON arguments `{"topic":"workbench-open-help"}` to reopen this guide by ID. Match the release version and section when following a saved citation.
+To find release guidance in a terminal, run `{{client}} help`.
 
 ## workbench-search
 title: How do I search across indexed workspace roots?

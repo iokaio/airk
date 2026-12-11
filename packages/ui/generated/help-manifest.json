@@ -406,7 +406,7 @@
     },
     {
       "id": "engine.index-folder",
-      "title": "Engine: How do I index a folder?",
+      "title": "Engine: Create your first index",
       "area": "engine",
       "aliases": [
         "index-folder",
@@ -418,7 +418,7 @@
         "index-folder"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I index a folder?\n\nOpening a folder does not index it. Choose one way:\n- Admin: airk open --page index-library --for-folder FOLDER, review the draft, then Create index.\n- VS Code: Indexes > Index library > Create an index for this folder.\n- CLI: from the folder, or with --root FOLDER, run airk library setup --name NAME. It prints a draft for review. Add --apply to apply it at once, or later run airk library setup-apply --draft-file FILE. Extra folders: --additional ALIAS=PATH. Watching: --watch on|off (on by default).\n\nSetup also creates an index set named after the index, so agents and the Workbench can read it at once. If indexing has not started, queue it with airk index and follow it with airk progress (see index-progress)."
+      "body": "# Create your first index\n\nChoose a folder on this computer so AIRK can find passages in its files.\n\n1. **Open Indexes and sources.** In Management, choose **Add a folder** and select the folder you want to search. In VS Code, choose **Create an index for this folder** when it is offered.\n2. **Review the folder.** Check the folder path and index name. AIRK reads the original files and stores a searchable copy separately.\n3. **Start indexing.** Confirm the setup, then follow progress in **Jobs and logs**. When the index is ready to search, open it in Workbench. Setup also creates an index set with the same name so agents and Workbench can read it.\n\n### Command line\n\n- Open the browser review with `airk open --page index-library --for-folder FOLDER`, review the draft, and choose **Create index**.\n- Run `airk library setup --name NAME` from the folder, or add `--root FOLDER`. Review the draft, then add `--apply` or run `airk library setup-apply --draft-file FILE`. Use `--additional ALIAS=PATH` for extra folders. Watching defaults to on and accepts `--watch on|off`.\n- If indexing has not started, queue it with `airk index` and follow it with `airk progress`."
     },
     {
       "id": "engine.index-progress",
@@ -612,7 +612,7 @@
         "scope-which-index"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Which index does my agent read?\n\nAn agent never chooses its scope. Each read resolves it in this order:\n1. The scope written when you connected the agent (airk agents connect --scope NAME), stored as the X-AIRK-Scope header. A name resolves as an index set first, else an index.\n2. Otherwise the workspace default of the most specific stored folder that contains the client's open folder (the client's MCP roots tell AIRK which folder). Windows paths compare without case.\n3. Otherwise the call is refused scope_required.\n\nNames resolve by id (idx_ or prj_), then exact name, then a unique case-insensitive name. Connecting again with another --scope replaces it. Scopes are a convenience: the CLI can name any index."
+      "body": "# Which index does my agent read?\n\nYour agent reads the folders you selected when you connected it, or the default folders for this workspace. Each read uses these choices in order:\n1. The scope written when you connected the agent (airk agents connect --scope NAME), stored as the X-AIRK-Scope header. A name resolves as an index set first, else an index.\n2. Otherwise the workspace default of the most specific stored folder that contains the client's open folder (the client's MCP roots tell AIRK which folder). Windows paths compare without case.\n3. Otherwise the call is refused scope_required.\n\nNames resolve by id (idx_ or prj_), then exact name, then a unique case-insensitive name. Connecting again with another --scope replaces it. Scopes are a convenience: the CLI can name any index."
     },
     {
       "id": "engine.scope-default",
@@ -1505,7 +1505,7 @@
         "workbench-what"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What is the AIRK Workbench?\n\nThe Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench, or use Search Selection in Workbench from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.\n\nUse **Themed** at the right of the AIRK title bar to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.\n\nUse Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts."
+      "body": "# What is the AIRK Workbench?\n\nThe Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench, or use Search Selection in Workbench from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.\n\nUse **Light** or **Dark** at the right of the AIRK title bar. Dark is the default. Browser tabs on the same AIRK site share their appearance choice. VS Code views share the AIRK appearance setting. In a high-contrast VS Code theme, AIRK uses the editor’s colors.\n\nUse Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts."
     },
     {
       "id": "engine.admin-what",
@@ -1815,7 +1815,7 @@
         "workbench-open-help"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I find a Workbench guide before setup?\n\n### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run AIRK: Open Help in VS Code. Enter a task in Service Help and submit the search. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.\n\nThe cited guide opens while no workspace is selected.\n\nUse topic workbench-open-help with airk_help, or call the same tool through `airk tools call airk_help` with JSON arguments `{\"topic\":\"workbench-open-help\"}` to reopen this guide by ID. Match the release version and section when following a saved citation."
+      "body": "# How do I find a Workbench guide before setup?\n\n### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run **AIRK: Open Help** in VS Code. Ask a question and select **Search**. Open a guide by title, then choose the cited section under **In this guide**.\n\nIf the local service is unavailable, choose **Browse installed guides**. Use **Search installed guides** to filter the bundled library. The footer identifies the release. Match that release and the section title when following a saved citation.\n\nThe cited guide opens while no workspace is selected.\n\nTo find release guidance in a terminal, run `airk help`."
     },
     {
       "id": "workbench-search",
@@ -2411,6 +2411,23 @@
       ],
       "source": "crates/airk-mcp/src/help/content.json",
       "body": "# How do I inspect Workbench child limits and tool settings?\n\n### Change a private owner setting\n\nRun `airk settings show`. Use the exact child-limit or tool command help before making a change. The browser policy view displays private settings.\n\nA read of the same owner reports the effective setting.\n\n### Activity instruction\n\nCheck the owner and describe any effect still unverified."
+    },
+    {
+      "id": "workbench-workspace-trust",
+      "title": "How does VS Code Workspace Trust affect AIRK?",
+      "area": "guidance",
+      "aliases": [
+        "workbench-workspace-trust",
+        "workbench",
+        "workspace",
+        "trust"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "workbench-workspace-trust"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# How does VS Code Workspace Trust affect AIRK?\n\n### Check the workspace you opened\n\nVS Code Workspace Trust controls whether AIRK can run native commands from the editor. In Restricted Mode, use bundled Help without enabling native execution. To review the current setting, run **Workspaces: Manage Workspace Trust** from the Command Palette. Trust a folder only if you recognize its contents and are willing to run code from it. Once trusted, Management shows the workspace trust, native execution and service readiness states separately."
     },
     {
       "id": "workbench-local-scoring",
@@ -14673,8 +14690,8 @@
       },
       {
         "id": "index-folder",
-        "text": "Opening a folder does not index it. Choose one way:\n- Admin: airk open --page index-library --for-folder FOLDER, review the draft, then Create index.\n- VS Code: Indexes > Index library > Create an index for this folder.\n- CLI: from the folder, or with --root FOLDER, run airk library setup --name NAME. It prints a draft for review. Add --apply to apply it at once, or later run airk library setup-apply --draft-file FILE. Extra folders: --additional ALIAS=PATH. Watching: --watch on|off (on by default).\n\nSetup also creates an index set named after the index, so agents and the Workbench can read it at once. If indexing has not started, queue it with airk index and follow it with airk progress (see index-progress).",
-        "title": "How do I index a folder?"
+        "text": "Choose a folder on this computer so AIRK can find passages in its files.\n\n1. **Open Indexes and sources.** In Management, choose **Add a folder** and select the folder you want to search. In VS Code, choose **Create an index for this folder** when it is offered.\n2. **Review the folder.** Check the folder path and index name. AIRK reads the original files and stores a searchable copy separately.\n3. **Start indexing.** Confirm the setup, then follow progress in **Jobs and logs**. When the index is ready to search, open it in Workbench. Setup also creates an index set with the same name so agents and Workbench can read it.\n\n### Command line\n\n- Open the browser review with `airk open --page index-library --for-folder FOLDER`, review the draft, and choose **Create index**.\n- Run `airk library setup --name NAME` from the folder, or add `--root FOLDER`. Review the draft, then add `--apply` or run `airk library setup-apply --draft-file FILE`. Use `--additional ALIAS=PATH` for extra folders. Watching defaults to on and accepts `--watch on|off`.\n- If indexing has not started, queue it with `airk index` and follow it with `airk progress`.",
+        "title": "Create your first index"
       },
       {
         "id": "index-progress",
@@ -14733,7 +14750,7 @@
       },
       {
         "id": "scope-which-index",
-        "text": "An agent never chooses its scope. Each read resolves it in this order:\n1. The scope written when you connected the agent (airk agents connect --scope NAME), stored as the X-AIRK-Scope header. A name resolves as an index set first, else an index.\n2. Otherwise the workspace default of the most specific stored folder that contains the client's open folder (the client's MCP roots tell AIRK which folder). Windows paths compare without case.\n3. Otherwise the call is refused scope_required.\n\nNames resolve by id (idx_ or prj_), then exact name, then a unique case-insensitive name. Connecting again with another --scope replaces it. Scopes are a convenience: the CLI can name any index.",
+        "text": "Your agent reads the folders you selected when you connected it, or the default folders for this workspace. Each read uses these choices in order:\n1. The scope written when you connected the agent (airk agents connect --scope NAME), stored as the X-AIRK-Scope header. A name resolves as an index set first, else an index.\n2. Otherwise the workspace default of the most specific stored folder that contains the client's open folder (the client's MCP roots tell AIRK which folder). Windows paths compare without case.\n3. Otherwise the call is refused scope_required.\n\nNames resolve by id (idx_ or prj_), then exact name, then a unique case-insensitive name. Connecting again with another --scope replaces it. Scopes are a convenience: the CLI can name any index.",
         "title": "Which index does my agent read?"
       },
       {
@@ -15008,7 +15025,7 @@
       },
       {
         "id": "workbench-what",
-        "text": "The Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench, or use Search Selection in Workbench from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.\n\nUse **Themed** at the right of the AIRK title bar to switch between AIRK style and the current VS Code theme across Workbench, Management and Help. High-contrast themes use VS Code colors.\n\nUse Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.",
+        "text": "The Workbench editor panel searches selected indexes and opens the cited result. Select AIRK in the Activity Bar, run AIRK: Open Workbench, or use Search Selection in Workbench from an editor. Its Help works with no project. Use the workbench-start and workbench-search guides for its current controls.\n\nUse **Light** or **Dark** at the right of the AIRK title bar. Dark is the default. Browser tabs on the same AIRK site share their appearance choice. VS Code views share the AIRK appearance setting. In a high-contrast VS Code theme, AIRK uses the editor’s colors.\n\nUse Recipes in Management Records to prepare a plan for review. An evidence plan is read-only and bounded to six steps, twelve reads, twelve fan-out targets and 512 KiB. Use command=parse in native Help for the exact CLI reference. Review copy and export destinations when the selected session contains source excerpts.",
         "title": "What is the AIRK Workbench?"
       },
       {
@@ -15103,7 +15120,7 @@
       },
       {
         "id": "workbench-open-help",
-        "text": "### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run AIRK: Open Help in VS Code. Enter a task in Service Help and submit the search. Select a guide, then open its cited section. The bundled editor Help identifies its release and can open without a service connection. Native Help uses the local service and requires no project or agent configuration. An unavailable service is reported separately from an empty search.\n\nThe cited guide opens while no workspace is selected.\n\nUse topic workbench-open-help with airk_help, or call the same tool through `airk tools call airk_help` with JSON arguments `{\"topic\":\"workbench-open-help\"}` to reopen this guide by ID. Match the release version and section when following a saved citation.",
+        "text": "### Find a guide before setup\n\nBefore choosing a project, open Help in Browser Admin or run **AIRK: Open Help** in VS Code. Ask a question and select **Search**. Open a guide by title, then choose the cited section under **In this guide**.\n\nIf the local service is unavailable, choose **Browse installed guides**. Use **Search installed guides** to filter the bundled library. The footer identifies the release. Match that release and the section title when following a saved citation.\n\nThe cited guide opens while no workspace is selected.\n\nTo find release guidance in a terminal, run `airk help`.",
         "title": "How do I find a Workbench guide before setup?"
       },
       {
@@ -15285,6 +15302,11 @@
         "id": "workbench-conversation-settings",
         "text": "### Change a private owner setting\n\nRun `airk settings show`. Use the exact child-limit or tool command help before making a change. The browser policy view displays private settings.\n\nA read of the same owner reports the effective setting.\n\n### Activity instruction\n\nCheck the owner and describe any effect still unverified.",
         "title": "How do I inspect Workbench child limits and tool settings?"
+      },
+      {
+        "id": "workbench-workspace-trust",
+        "text": "### Check the workspace you opened\n\nVS Code Workspace Trust controls whether AIRK can run native commands from the editor. In Restricted Mode, use bundled Help without enabling native execution. To review the current setting, run **Workspaces: Manage Workspace Trust** from the Command Palette. Trust a folder only if you recognize its contents and are willing to run code from it. Once trusted, Management shows the workspace trust, native execution and service readiness states separately.",
+        "title": "How does VS Code Workspace Trust affect AIRK?"
       },
       {
         "id": "workbench-local-scoring",

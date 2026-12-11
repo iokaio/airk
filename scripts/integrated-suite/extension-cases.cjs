@@ -630,23 +630,43 @@ const cases = {
         const editor = await boot(c);
         expect(editor.folders.length === 0, 'Help opened with a workspace');
         await c.command('airk.management2.help');
+        const question = 'How do I make a folder searchable?';
+        const title = 'Create your first index';
+        const topic = 'index-folder';
+        const input = '.help-search input[name="question"]';
+        const helpCall = args => c.cli(['tools', 'call', 'airk_help', '--args', JSON.stringify(args)]);
+        await readView(c, HELP, 'document.querySelector(".help-start h2")?.textContent === "Getting started"', 'Help home');
         await listen(c, HELP, 'reply', '__airkSuiteHelp');
-        await setInput(c, HELP, '.service-help input[name="lookup"]', 'What is indexed evidence?');
-        await click(c, HELP, '.service-help button[type="submit"]', 'Search Help');
+        await setInput(c, HELP, input, question);
+        await click(c, HELP, '.help-search button[type="submit"]', 'Search');
         const answer = await readView(c, HELP, observations('__airkSuiteHelp') + '?.at(-1)?.result', 'Help answer');
         await c.record('help', answer);
         expect(answer.output && !answer.unavailable, 'Folder-free Help did not answer');
+        const search = await helpCall({ question });
+        const ranked = body(search);
+        expect(ranked.documents[0]?.id === topic && isDeepStrictEqual(body(answer.output), ranked),
+            'Workbench Help and CLI returned different ranked guides');
+
         await listen(c, HELP, 'reply', '__airkSuiteHelp');
-        await setInput(c, HELP, '.service-help select', 'tool');
-        await setInput(c, HELP, '.service-help input[name="lookup"]', 'search_passages');
-        await click(c, HELP, '.service-help button[type="submit"]', 'Read Help');
-        const tool = await readView(c, HELP, observations('__airkSuiteHelp') + '?.at(-1)?.result', 'exact native tool schema');
-        const canonical = await c.cli(['tools', 'call', 'airk_help', '--args', JSON.stringify({ tool: 'search_passages' })]);
-        const expected = body(canonical), observed = body(tool.output);
-        expect(!tool.unavailable && ['search_passages', 'airk_search'].includes(expected?.tool) && typeof expected.content === 'string' &&
-            expected.content.includes('inputSchema') && isDeepStrictEqual(observed, expected),
-            'Workbench Help and CLI returned different native tool definitions');
-        await c.record('help-tool', { editor: tool, cli: canonical });
+        await click(c, HELP, '.help-results button', title);
+        const article = await readView(c, HELP, observations('__airkSuiteHelp') + '?.at(-1)?.result', 'Help article');
+        const canonical = await helpCall({ topic });
+        const published = body(canonical);
+        expect(!article.unavailable && published.title === title && published.content === ranked.documents[0].text &&
+            isDeepStrictEqual(body(article.output), published), 'Workbench Help and CLI returned different guide content');
+        const visible = await readView(c, HELP, '(() => {const page=document.querySelector(".help-screen");' +
+            'const article=page?.querySelector("article");return article && {title:article.querySelector("h1")?.textContent,' +
+            'text:article.innerText, diagnostics:page.innerText, selector:!!page.querySelector("select,textarea,details pre,input:not([type=search])")};})()',
+            'readable Help article');
+        expect(visible.title === title && /Choose a folder on this computer/.test(visible.text) && !visible.selector &&
+            !/Technical details|Complete Help requests|Topic ID|Native tool definition/i.test(visible.diagnostics),
+            'Help did not render the guide as readable text without internal controls');
+        await c.record('help-article', { editor: article, cli: canonical });
+        const tool = await helpCall({ tool: 'search_passages' });
+        const definition = body(tool);
+        expect(['search_passages', 'airk_search'].includes(definition?.tool) && typeof definition.content === 'string' &&
+            definition.content.includes('inputSchema'), 'The CLI did not return the native tool definition');
+        await c.record('help-tool', { cli: tool });
         await c.takeScreenshot('help');
     },
     async '13.7'(c) {

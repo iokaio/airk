@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
+import manifest from '../../ui/generated/help-manifest.json';
 import { call } from './api';
 import { body, OPS } from './operations';
-import { HELP_TOOL, helpObject } from '../../ui/src/nativeHelp';
-import { ServiceHelp, type HelpReader } from './serviceHelp';
+import { helpObject } from '../../ui/src/nativeHelp';
+import { browserPath, PICKER, type ManageView } from './browserRoutes';
+import { ServiceHelp, type HelpNavigationProps, type HelpReader } from './serviceHelp';
 
 const read: HelpReader = async arguments_ => {
-  const unselected = body.helpTopic('');
-  const result = await call(OPS.searchCall, {
-    tools_call: { ...unselected.tools_call, tool: HELP_TOOL, arguments: arguments_ },
-  });
-  switch (result.kind) {
-    case 'ok': return { output: helpObject(result.envelope.result)?.result, observation: result };
-    case 'failed': return { observation: result, unavailable: result.envelope.error.code };
-    case 'transport': return { observation: result, unavailable: result.message };
-    case 'no_session': return { observation: result, unavailable: 'Service Help requires an active local Admin connection.' };
-  }
+  const { tools_call } = body.helpTopic('');
+  const result = await call(OPS.searchCall, { tools_call: { ...tools_call, arguments: arguments_ } });
+  return result.kind === 'ok' ? { output: helpObject(result.envelope.result)?.result } : { unavailable: true };
 };
 
-export function BrowserServiceHelp() {
-  return <ServiceHelp read={read} />;
+export function browserHelpDestinations(project?: string): NonNullable<HelpNavigationProps['destinations']> {
+  const manage = (view: ManageView) => ({ href: browserPath({ space: 'service', area: 'manage', view }) });
+  return {
+    indexes: manage('index-library'), agents: manage('agents'), jobs: manage('activity'),
+    service: manage('service'), workspace: manage('overview'), records: manage('records'), management: manage('index-library'),
+    workbench: { href: project ? browserPath({ space: project, area: 'workbench', view: 'search' }) : PICKER },
+    trust: { label: 'How to review workspace trust', instruction: 'In the VS Code Command Palette, run Workspaces: Manage Workspace Trust.' },
+  };
+}
+
+export function BrowserServiceHelp(props: HelpNavigationProps) {
+  return <ServiceHelp {...props} manifest={manifest} read={read} />;
 }
