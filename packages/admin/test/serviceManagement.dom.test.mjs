@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +11,8 @@ import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.m
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const bookmark = '/admin/spaces/service/manage/service';
+const manage = '/admin/spaces/service/manage/';
+const bookmark = manage + 'service';
 const instance = '21'.repeat(16);
 const preparation = '32'.repeat(16);
 
@@ -19,13 +22,44 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
   const bundle = await build({ absWorkingDir: root, entryPoints: ['src/main.tsx', 'src/browser.css'],
     bundle: true, write: false, outdir: 'fixture', format: 'esm', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact' });
   const assets = new Map(bundle.outputFiles.map(file => [file.path.split(/[\\/]/).at(-1), file.contents]));
+  const directory = process.env.AIRK_MANAGEMENT_BROWSER_CAPTURES;
+  const parity = process.env.AIRK_MANAGEMENT_BROWSER_PARITY === '1';
+  const folder = 'C:\\Projects\\Coastal Atlas';
+  const indexId = 'idx_' + '24'.repeat(16);
+  const binding = '35'.repeat(32);
+  const job = '68'.repeat(32);
+  const namespace = '57'.repeat(16);
+  const date = 1796925600000;
+  const scoring = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8')).status;
+  const indexRow = { kind: 'index', value: { id: indexId, name: 'Coastal Atlas', tombstone: false,
+    backing: { root: folder, binding }, definition_revision: 1, source_revision: 1, source_import: 'complete' } };
+  const replies = {
+    'agents.endpoint': { status: 'agent_endpoint', endpoint: { url: 'http://127.0.0.1:9898/mcp', state: 'ready' }, manual: [] },
+    'agents.settings': { status: 'agent_settings', document: { schema: 'airk.agent.settings/1', path: 'agent-settings.json',
+      exists: true, digest: 'fe'.repeat(32), revision: '12'.repeat(8), section: '', sections: [], problems: [],
+      entries: [{ key: 'workbench.records.conversation.capture', value: 'outline' },
+        { key: 'workbench.records.conversation.retention', value: 'days_90' }] } },
+    'events.page': { status: 'events', page: { namespace, oldest_sequence: 1, snapshot_through: 1,
+      events: [{ kind: 'job_running', job, job_kind: 'index', project: binding, sequence: 1, observed_unix_ms: date }] } },
+    'indexes.list': { status: 'projects', page: { revision: 1, projects: [], after: null } },
+    'indexes.status': { status: 'index_status', observation: { index_state: 'available', health: 'ok',
+      files: 248, semantic_readiness: { state: 'ready' }, freshness: { state: 'idle' } } },
+    'requests.list': { status: 'requests', pending: [] },
+    'logs.recent': { status: 'logs', page: { records: [{ kind: 'service_started', observed_unix_ms: date }], tail_truncated: false } },
+    'scope.defaults': { status: 'workspace_scope_defaults', entries: [
+      { folder, index_ids: [indexId], index_set_ids: [], applied_unix_ms: date },
+    ] },
+    'storage.inventory': { status: 'storage_inventory', inventory: { locations: [{ path: 'C:/Fixture AIRK storage', bytes: 2048, complete: true }] } },
+    'workbench.client_inventory': { clients: [{ adapter_id: 'codex', executable: 'C:/Fixture/Codex.exe' }] },
+    'workbench.scoring_status': { scoring: { ...scoring, search_enabled: true, verification: 'verified', availability: 'verified' } },
+  };
   const calls = [];
   let scenario = 'accepted';
   let observedUnavailable = false;
   const prefix = '/admin/api/v1/call/';
   const server = createServer(async (request, response) => {
     const path = request.url;
-    if (path === bookmark) {
+    if (path.startsWith(manage)) {
       response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><link rel="stylesheet" href="/browser.css"><div id="app"></div><script type="module" src="/main.js"></script>');
       return;
     }
@@ -46,7 +80,16 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
       return;
     }
     if (operation === 'service.resources') { ok({ status: 'resources', observation: { running_jobs: 1 } }); return; }
-    if (operation !== 'service.stop' && operation !== 'service.restart') { ok({}); return; }
+    if (operation === 'catalog.page') {
+      const kind = body.catalog_page.request.kind;
+      ok({ status: 'catalog_page', page: { namespace, revision: 1, items: kind === 'indexes' ? [indexRow] : [], continuation: null } });
+      return;
+    }
+    if (operation === 'catalog.detail') {
+      ok({ status: 'catalog_detail', detail: { namespace, revision: 1, item: indexRow } });
+      return;
+    }
+    if (operation !== 'service.stop' && operation !== 'service.restart') { ok(replies[operation] ?? {}); return; }
     calls.push({ operation, body });
     if (body.acknowledged) { ok({ acknowledged: preparation }); return; }
     if (!body.prepared && !body.recover) { ok({ preparation, receipt_operation: null }); return; }
@@ -72,7 +115,8 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
     finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
   });
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const directory = process.env.AIRK_MANAGEMENT_BROWSER_CAPTURES;
+  if (directory) t.diagnostic(JSON.stringify({ compiled: Object.fromEntries([...assets].map(([name, value]) =>
+    [name, createHash('sha256').update(value).digest('hex')])) }));
   const button = (label, selector = 'main button') => '[...document.querySelectorAll(' + JSON.stringify(selector)
     + ')].find(button => !button.closest("[hidden]") && button.textContent.trim() === ' + JSON.stringify(label) + ')';
   async function click(label, selector) {
@@ -85,6 +129,34 @@ test('browser Service and recovery keeps the original Stop or Restart with its f
     assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
     assert.equal(await browser.evaluate('!!document.querySelector("nav[aria-label]")'), true);
     if (directory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) }));
+  }
+
+  if (parity) {
+    for (const [view, text, scene] of [
+      ['index-library', 'Coastal Atlas', 'browser-indexes'],
+      ['activity', 'Coastal Atlas', 'browser-jobs'],
+      ['logs', 'Load recent logs', 'browser-logs'],
+      ['usage', 'Show usage', 'browser-usage'],
+      ['agents', 'Agent connections', 'browser-agents'],
+      ['records', 'Conversation records', 'browser-records'],
+      ['scoring', 'Local scoring is ready', 'browser-scoring'],
+      ['storage', 'C:/Fixture AIRK storage', 'browser-storage'],
+      ['recovery', 'Verification', 'browser-verification'],
+    ]) {
+      await browser.call('Page.navigate', { url: origin + manage + view });
+      await contains(text);
+      if (view === 'records') assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes("Access by other local programs")'), false);
+      if (view === 'activity') {
+        assert.equal(await browser.evaluate('document.querySelectorAll("[aria-label=\\\"Jobs and logs views\\\"]").length'), 1);
+      }
+      await capture(scene);
+      if (view === 'agents') {
+        await contains('Saved folder defaults');
+        await click('Check again', '#workspace-defaults-heading ~ button');
+        await contains('Edit ' + folder);
+        await capture('browser-workspace-saved-defaults');
+      }
+    }
   }
 
   for (const [action, state, notice] of [
