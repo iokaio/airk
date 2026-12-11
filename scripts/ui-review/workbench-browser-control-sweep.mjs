@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the browser Workbench in a real authenticated I4 fixture.
 import assert from 'node:assert/strict';
+import { exerciseClaimSelections, nativeClaimPassages } from './workbench-claims-journey.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { watch } from 'node:fs';
@@ -20,7 +21,7 @@ const pageNames = [
   ['Search', 'Search the project'],
   ['Evidence desk', 'Evidence desk'],
   ['Briefs', 'Prepare a brief'],
-  ['Conflicts', 'Resolve conflicting claims'],
+  ['Conflicts', 'Compare cited claims'],
   ['Run activity', 'Run activity'],
   ['Change reports', 'Review the change report'],
   ['Assignments', 'Agent sessions'],
@@ -93,6 +94,37 @@ export async function verifyBrowserControls(modes, ctx) {
     await wait(active('Search') + ' && !!document.querySelector("#wb-query")');
   };
   const projectTitle = element('.wk-breadcrumb strong');
+  if (modes.has('conflicts')) {
+    await check('Browser compares only selected native citations', async () => {
+      await reset();
+      const admitted = await browser.evaluate(projectTitle + '.innerText');
+      await click(rail('Conflicts'));
+      await wait(active('Conflicts'));
+      const emptyAction = element('.wk-claims .airk-empty-state button');
+      await click(emptyAction);
+      await wait(active('Search'));
+      for (const { query, path } of nativeClaimPassages) {
+        const after = requests.length;
+        await search(query);
+        const row = '[...document.querySelectorAll(".wk-result")].find(node=>'
+          + 'node.querySelector(".wb-locator")?.textContent.includes(' + q(path)
+          + ') && node.querySelector(".wk-result-title")?.textContent === ' + q(query) + ')';
+        await compareRead('Native result for ' + query, '"query":"' + query + '"', path, after);
+        await click(row + '?.querySelector(".wk-result-add")');
+        await wait(row + '?.querySelector(".wk-result-add").getAttribute("aria-pressed") === "true"');
+        await compareRead('Indexed lines collected from ' + path, '"airk_read_file"', path, after);
+      }
+      await click(rail('Conflicts'));
+      await wait(active('Conflicts'));
+      const titles = await exerciseClaimSelections({ observe: browser.evaluate, wait, click, dispatch: browser.evaluate },
+        nativeClaimPassages.map(({ path }) => path));
+      assert.deepEqual(titles, nativeClaimPassages.map(({ query }) => query));
+      await click(emptyAction);
+      await wait(active('Search'));
+      assert.equal(await browser.evaluate(projectTitle + '.innerText'), admitted);
+      publicCase('Browser zero, partial, complete and cleared claim selections', { titles, project: admitted });
+    });
+  }
   if (modes.has('navigation')) {
     await check('Browser navigation roster', async () => {
       const labels = await browser.evaluate('[...document.querySelectorAll(".wk-rail nav a, .wk-rail nav button")].map(item => item.getAttribute("aria-label"))');

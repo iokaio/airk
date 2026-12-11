@@ -28,7 +28,7 @@ const ui = presentationComponents<ComponentChildren>(element);
 const desk = evidenceDeskComponents<ComponentChildren>(element);
 const { Shell, Card, Source, Agent } = workbenchComponents<ComponentChildren>(element);
 const { Boundaries, Composer, Summary, SearchForm, SearchResult, OmissionRecord, PacketSummary, Outlines } = roleSurfaceComponents<ComponentChildren>(element);
-const { ContextItems, Claims, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
+const { ContextItems, Claims, EmptyBrief, Packet, Selection, LocalSearch } = roleReviewComponents<ComponentChildren>(element);
 const lookup = (id: string) => document.getElementById(id)!;
 export { agentDisplayName, searchFolderStatus, searchScoreLabel };
 
@@ -302,6 +302,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     : c.permission?.acknowledgement_required ? 'Acknowledgement required' : client ? 'Auto' : 'No agent selected';
   const access = { folder:client?.workingDirectory ?? '', enforced:!!client?.writeRootEnforced, readOnly:c.helpChat };
   const items = c.items.map(asItem);
+  const pinnedItems = items.filter(row => row.evidence.pinned && !row.evidence.removed);
   const indexName = (id: string) => state.roots.find(root => root.id === id)?.name;
   const rootName = (item: ContextItem) => {
     const origin = item.evidence.origin;
@@ -334,7 +335,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     open:id=>send({type:'open',id}),context:id=>send({type:'context',id}),
     manage:(id,screen)=>send({type:'tree.manage',id,screen}),
   });
-  const title = destination === 'Conflicts' ? 'Resolve conflicting claims' : destination === 'Workflow guide' ? 'Choose a role and a starting question'
+  const title = destination === 'Conflicts' ? 'Compare cited claims' : destination === 'Workflow guide' ? 'Choose a role and a starting question'
     : destination === 'Search' ? role ? 'Search the index and add results to the context' : 'Search the project'
     : destination === 'Briefs' ? 'Prepare a brief' : destination === 'Evidence desk' ? 'Inspect project evidence' : 'Review the next turn';
   const source = state.sourceOpen?.citation, item = c.items.filter(row=>!row.removed).at(-1);
@@ -365,11 +366,13 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
       setup:index=>send({type:'index.setup',indexId:index})})}
       <details class="wk-card wk-search-options"><summary>Search options · scope and search tools</summary>
         <button type="button" onClick={()=>setHeaderSearch(false)}>Search the index and add results to context</button></details></>
-    : destination === 'Conflicts' ? Card((state.tree?.label ?? 'Project')+' / unresolved claims',Claims({items, roles:claims, statements, origin:item=>rootName(item)+' · '+indexedSourceLabel(item), selected:claimRole,inspect}))
+    : destination === 'Conflicts' ? Card('Cited sources',Claims({items, roles:claims, statements,
+        origin:item=>rootName(item)+' · '+indexedSourceLabel(item), inspect, search:()=>go('Search')}))
     : destination === 'Workflow guide' ? Card('Choose a role',<div>{ROLE_GUIDES.map(row=><section key={row.role}><h3>{row.role}</h3><p>{row.question}</p>
       <button onClick={()=>{setRole(row.role);navigate(row.role==='Architect'?'Conflicts':'Search');setTerm(row.query);send({type:'search',kind:'passages',query:row.query});}}>Use {row.role} search</button></section>)}</div>)
     : destination === 'Evidence desk' ? Card('Evidence desk',<EvidenceDesk key={state.tree?.binding} state={state} send={send} />)
-    : destination === 'Briefs' ? Card('Pinned evidence',ContextItems(items.filter(row=>row.evidence.pinned),row=>send({type:'open',id:row.key}),rootName))
+    : destination === 'Briefs' ? Card('Pinned evidence', pinnedItems.length
+        ? ContextItems(pinnedItems, row=>send({type:'open',id:row.key}), rootName) : EmptyBrief(()=>go('Search')))
     : Card(guide ? ({QA:'QA · find what the retest must show',Developer:'Developer · find the code to change',Writer:'Writer · find what the guide may claim',Architect:'Architect · find the governing requirement'}[guide.role]) : 'Search the indexed project',
       <section class="wb-search">{SearchForm({input:<input aria-label="Search project indexes" type="search" autocomplete="off" placeholder="Search the index" value={term}
         onInput={e=>setTerm(e.currentTarget.value)}/>,busy:state.busy,scored:order.scores.size > 0,submit:()=>{if(!state.busy)search(term);}})}
@@ -412,9 +415,9 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const current = packet ? OmissionRecord((c.preview?.receipt as {omissions?:unknown})?.omissions,items,rootName,
     row=>send({type:'composer.item',id:row.key,action:'restore'})) : destination === 'Conflicts' ? Source(activeClaim?.title ?? 'Select a supporting source',
     <p>{activeClaim ? 'Inspect the selected indexed passage, add it to context or pin it to the brief.' : 'Choose a cited passage to support the selected claim.'}</p>,
-    <><div class="wk-source-actions"><button onClick={()=>showClaimInspection(!claimInspection)}>Inspect source →</button>
-      <button onClick={()=>activeClaim ? setTab('Context') : go('Search')}>+ Add to context</button>
-      <button disabled={!activeClaim} onClick={()=>activeClaim && send({type:'composer.item',action:'pin',id:activeClaim.key})}>{activeClaim?.evidence.pinned?'Unpin from brief':'Pin to brief'}</button></div>
+    <><div class="wk-source-actions"><button onClick={()=>showClaimInspection(!claimInspection)}>{activeClaim ? 'Inspect source →' : 'Choose cited source'}</button>
+      {activeClaim && <><button onClick={()=>setTab('Context')}>+ Add to context</button>
+        <button onClick={()=>send({type:'composer.item',action:'pin',id:activeClaim.key})}>{activeClaim.evidence.pinned?'Unpin from brief':'Pin to brief'}</button></>}</div>
     {claimInspection && <section class="wk-inspector">
       <label>Claim role <select value={claimRole} onChange={e=>setClaimRole(e.currentTarget.value as ClaimRole)}>
         {CLAIM_ROLES.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}
@@ -497,7 +500,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
       update={item=>send({type:'composer.item',id:item.key,action:item.evidence.removed?'remove':'pin'})}/>
   </div>;
   return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination:preview?'Conversation':destination,title:preview?'Review the evidence going to the agent':reviewLabels?reviewLabels.page+(activeReview?.page==='editorial' && activeReview.flow==='architecture' && activeReview.step==='decision' && reviewOwner?' for '+reviewOwner.split(' · ')[0]:''):selection?'Find the definition behind the code':title,
-    subtitle:preview?'Review the outgoing message, evidence and destination before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
+    subtitle:preview?'Review the outgoing message, evidence and destination before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Choose project passages and compare what each one supports.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
     tree,projectTools:tools,onNavigate:go,hostTitleBar:true,switchProject:<button onClick={()=>go('Workspaces')}>Switch project</button>,
     search:<input ref={query} aria-label={node?'Search within selected node':'Global project search'} placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
       if(e.key==='Enter') search(e.currentTarget.value,true);

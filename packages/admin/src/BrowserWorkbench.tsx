@@ -34,7 +34,7 @@ const titles = {
   Search: ['Search the project', 'Find indexed code and documents, inspect a source and choose the evidence for the next message.'],
   'Evidence desk': ['Evidence desk', 'Read the indexed publication and check its citation before using it.'],
   Briefs: ['Prepare a brief', 'Review the sources pinned for the next handoff.'],
-  Conflicts: ['Resolve conflicting claims', 'Compare the governing passage, the implementation and the recorded reproduction.'],
+  Conflicts: ['Compare cited claims', 'Choose project passages and compare what each one supports.'],
   'Run activity': ['Run activity', 'See what happened during this run.'],
   'Change reports': ['Review the change report', 'Compare the requested change with the recorded evidence.'],
   Assignments: ['Review assignments', 'Inspect the available agent sessions and the work they recorded.'],
@@ -351,7 +351,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         next={()=>openReview(review.flow,'decision')}/></div>}
       <div hidden={activeCase || !!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeCase && !activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
-          removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
+          updateChatItem={props.updateItem} onIndexFolder={props.showIndexes}
           onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} reportCoverage={setCoverage}
           reportActivity={activity => select(({ Search: 'Search', Evidence: 'Evidence desk', Context: 'Conversation',
             Brief: 'Briefs', 'Run activity': 'Run activity', Records: 'Local records' } as const)[activity])}
@@ -362,23 +362,23 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         {role==='QA' && <button type="button" class="wk-review-launch" data-case-action="launch" onClick={()=>setCaseOpen(true)}>Review a witnessed case →</button>}
         {role==='Writer' && <button type="button" class="wk-review-launch" onClick={()=>openReview('wording',review?.flow==='wording'?review.step:'draft')}>Review guide wording →</button>}
       </PageVisible.Provider></div>
-      {!activeReview && !packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card(project.name + ' / unresolved claims',
-        workbench.Claims({items:props.items,roles:claims,statements,selected:claimRole,inspect:showClaim,
+      {!activeReview && !packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card('Cited sources',
+        workbench.Claims({items:props.items,roles:claims,statements,inspect:showClaim,search:()=>go('Search'),
           origin:item=>rootLabel(item)+' · '+indexedSourceLabel(item)}))}
         {workbench.Source(claim?.title ?? 'Select a supporting source',
           <p>{claim ? 'Inspect the selected indexed passage, add it to context or pin it to the brief.' : 'Choose a cited passage to support the selected claim.'}</p>,
-          <><div class="wk-source-actions"><button type="button" onClick={()=>setInspect(!inspect)}>Inspect source →</button>
-            <button type="button" onClick={()=>claim?props.onContext(claim):go('Search')}>+ Add to context</button>
-            <button type="button" disabled={!claim} onClick={()=>claim && props.updateItem({...claim,evidence:{...claim.evidence,pinned:!claim.evidence.pinned}})}>
-              {claim?.evidence.pinned?'Unpin from brief':'Pin to brief'}</button></div>
+          <><div class="wk-source-actions"><button type="button" onClick={()=>setInspect(!inspect)}>{claim ? 'Inspect source →' : 'Choose cited source'}</button>
+            {claim && <><button type="button" onClick={()=>props.onContext(claim)}>+ Add to context</button>
+              <button type="button" onClick={()=>props.updateItem({...claim,evidence:{...claim.evidence,pinned:!claim.evidence.pinned}})}>
+                {claim.evidence.pinned?'Unpin from brief':'Pin to brief'}</button></>}</div>
             {inspect && <section class="wk-inspector"><label>Claim role<select value={claimRole} onChange={e=>setClaimRole(e.currentTarget.value as ClaimRole)}>
               {CLAIM_ROLES.map(role=><option key={role.id} value={role.id}>{role.label}</option>)}</select></label>
               <label>Cited source<select aria-label="Claim cited source" value={claims[claimRole] ?? ''} onChange={e=>{
                 const key=e.currentTarget.value;assignClaims(old=>({...old,[claimRole]:key}));setStatements(old=>({...old,[claimRole]:undefined}));
               }}><option value="">Choose from context</option>{props.items.filter(item=>!item.evidence.removed).map(item=><option key={item.key} value={item.key} title={indexedSourceLabel(item)}>{item.title}</option>)}</select></label>
-              <label>Claim statement<input value={statements[claimRole] ?? ''} maxLength={256} onInput={e=>{
+              {claim && <><label>Claim statement<input value={statements[claimRole] ?? ''} maxLength={256} onInput={e=>{
                 const text=e.currentTarget.value;setStatements(old=>({...old,[claimRole]:text}));}}/></label>
-              {claim && <><code>{indexedSourceLabel(claim)}</code><pre>{evidenceText(claim.evidence)}</pre></>}
+                <code>{indexedSourceLabel(claim)}</code><pre>{evidenceText(claim.evidence)}</pre></>}
               <button type="button" onClick={()=>setInspect(false)}>Close inspection</button></section>}</>,
           claim ? rootLabel(claim)+' · indexed' : undefined)}
         <button type="button" class="wk-review-launch" onClick={()=>openReview('architecture',review?.flow==='architecture'?review.step:'draft')}>Compare remedies →</button>
