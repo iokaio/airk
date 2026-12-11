@@ -71,7 +71,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     });
     async function read(name: string, args: Record<string, unknown>) {
         check();
-        const request = { name, arguments: { ...args, response_mode: 'full' } };
+        const request = { name, arguments: name === 'read_work' ? args : { ...args, response_mode: 'full' } };
         const response = fields(await transport.request('tools/call', request, 90_000));
         check();
         serializeRecipeResponse({ request, response });
@@ -229,7 +229,9 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
                     const { response } = await read('read_work', { view: 'list', project_id: project, classes, limit: 32,
                         ...(cursor && { cursor }) });
                     const page = fields(fields(response.structuredContent).result);
-                    if (page.disclosure !== 'titles_only' || !Array.isArray(page.records)) throw Error('The service did not return saved recipe titles.');
+                    if ((page.disclosure !== 'titles_only' && page.disclosure !== 'full_text') || !Array.isArray(page.records)) {
+                        throw Error('The service did not return saved recipe titles.');
+                    }
                     const options: Choice[] = page.records.flatMap(raw => {
                         const row = fields(raw), ref = fields(row.ref), record = fields(row.record);
                         return typeof record.title === 'string' && typeof ref.id === 'string' && isRecipeClass(ref.class)

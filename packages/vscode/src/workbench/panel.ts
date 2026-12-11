@@ -190,7 +190,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (scopeListener) this.listeners.push(scopeListener);
         const appearance = bindAppearance(panel.webview);
         this.listeners.push(appearance, panel.onDidChangeViewState(event => {
-            if (event.webviewPanel.visible) appearance.refresh();
+            if (event.webviewPanel.visible) {
+                appearance.refresh();
+                this.send();
+            }
         }), panel.webview.onDidReceiveMessage(raw => { if (appearance.receive(raw)) return; const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
