@@ -54,8 +54,8 @@ async function start(): Promise<void> {
   }
 }
 
-function mount(): void {
-  void start().catch(() => {
+function mount(): Promise<void> {
+  return start().catch(() => {
     const root = document.getElementById('app');
     if (root === null) return;
     root.className = '';
@@ -74,4 +74,4 @@ if (document.body) initializeAppearance();
 else document.addEventListener('DOMContentLoaded', initializeAppearance, { once: true });
 if (document.readyState === 'loading' && !document.getElementById('app')) {
   document.addEventListener('DOMContentLoaded', mount, { once: true });
-} else mount();
+} else void mount();

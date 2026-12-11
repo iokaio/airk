@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Use the actual sealed Admin and compiled editor modules.
+// Build current sealed Admin bytes in memory and use the compiled editor modules.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { browserAvailable, browserHarness } from './browserHarness.mjs';
+import { buildAdminAssets } from '../../admin/build.mjs';
 
 const noProject = JSON.parse(await readFile(new URL('../../../fixtures/split/workbench_help/no-project.json', import.meta.url), 'utf8'));
 
@@ -44,10 +45,9 @@ async function checkWorkbenchGuide(browser, native) {
 
 test('actual generated Admin module offers installed guides after a failed native question search',
   { skip: !browserAvailable }, async () => {
-    const assets = new URL('../../../crates/airk-cli/admin-assets/', import.meta.url);
-    const seal = JSON.parse(await readFile(new URL('manifest.json', assets), 'utf8'));
+    const files = await buildAdminAssets();
+    const seal = JSON.parse(files.get('manifest.json'));
     const native = JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json', import.meta.url), 'utf8'));
-    const files = new Map(await Promise.all(Object.keys(seal.files).map(async name => [name, await readFile(new URL(name, assets))])));
     const requests = [];
     const helpPath = '/admin/spaces/service/manage/help';
     const pickerPath = '/admin/spaces/service/manage/index-library';

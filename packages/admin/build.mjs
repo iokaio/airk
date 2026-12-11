@@ -98,7 +98,7 @@ async function bundle() {
   return { js: Buffer.from(js.outputFiles[0].contents), css: Buffer.from(css.outputFiles[0].contents) };
 }
 
-async function build(target) {
+export async function buildAdminAssets() {
   checkOperations();
   checkSinks();
   const { js, css } = await bundle();
@@ -128,6 +128,11 @@ async function build(target) {
   const manifest = { files: manifestFiles, schema: 'airk-admin-assets/1' };
   files.set('manifest.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8'));
 
+  return files;
+}
+
+async function build(target) {
+  const files = await buildAdminAssets();
   mkdirSync(target, { recursive: true });
   for (const entry of readdirSync(target)) {
     if (!files.has(entry)) rmSync(join(target, entry), { recursive: true, force: true });
