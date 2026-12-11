@@ -206,8 +206,10 @@ export async function verifyBrowserControls(modes, ctx) {
       const detail = element('[aria-label="Saved search or guide details"]');
       const opened = requests.length;
       await click(recipe);
-      const savedSearch = await compareRead('Browser opens the saved search with its retained folder filters',
+      const savedPacket = await compareRead('Browser opens the saved search with its retained folder filters',
         row => row.operation === 'workbench.record.details', 'Harbor source search 01', opened);
+      assert.equal(savedPacket.schema, 'airk.workbench.read-work/1');
+      const savedSearch = savedPacket.result;
       assert.equal(savedSearch.status, 'found');
       const requestedSave = requests.find(row => row.operation === 'workbench.record.recipe'
         && row.payload.includes('"title":"Harbor source search 01"'));
