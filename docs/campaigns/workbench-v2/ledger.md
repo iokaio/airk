@@ -12712,3 +12712,155 @@ human owner, four Cargo jobs and incremental compilation off.
 ### 11 December 2026: Windows PDF worker coverage moves to the local suite
 
 The owner decided to drop the Windows PDF worker step that `7f4b3f425` added to CI. On Windows, that test needs the private I4 installed pair: the test-i4-fixture feature and a companion airk client built only for it. That duplicates the full local Windows suite, which must pass before every CI run; the suite passed the exact step 13 of 13 at `7f4b3f425`. CI still runs pdf_worker on Linux (the all-features workspace tests) and on macOS (platform regressions). `pdf_worker.rs` keeps its Windows installed-pair path for local runs.
+
+### 11 December 2026 — Linux workspace test failures
+
+[Hosted Linux job](https://github.com/iokaio/airk/actions/runs/48817691968/job/150103992423)
+at source `6e4fc9567` ran 5,875 tests. It reported 131 failures and one timeout.
+Sixty-four tests refused the shared temporary ancestry at setup. Another 33
+printed one of the two fixture metadata deadline messages. The runner
+receipt records four logical CPUs and 16,760,320,000 bytes of total memory.
+
+The default Balanced budget on that runner admitted the warmed scorer and
+ordinary query reserve with 2,331,456 bytes left. An indexing grant requires
+805,306,368 bytes. The floor check only grew the budget when the first scorer
+lane itself could not fit. It left accepted jobs pending once the scorer was
+resident. The fix accounts for one background grant in the floor comparison,
+retains the existing no-scorer background budget in this capacity range and
+preserves the existing query reserve and host memory bound.
+
+At the unmodified revision in a two-CPU Linux container with the runner's
+memory limit, the combined native CLI/MCP case refused /tmp in 0.029 seconds.
+It passed in 18.600 seconds with an owner-private temp root. The command
+receipt hook case still failed after 89.111 seconds on the private root.
+A read-only observation of its live WAL registry found one pending index
+job and one pending model-setup job. The baseline run with the private root
+selected two tests, with one pass, one failure and 107 filtered.
+
+The shell's account, interactive account and default owner were TYAI\tdotn
+with SID S-1-5-21-3678370870-3858642417-826968105-1002. The existing
+Ubuntu account tyler mapped to the same Windows account and UID/GID 1000.
+Docker ran builds and fixtures as that UID/GID with owner-audited mounts.
+The build uses a separate ext4 Docker volume, Rust 1.100.1, Nextest 0.9.148,
+four Cargo jobs, four test slots and incremental compilation off. The
+retained MiniLM and gte inputs passed the checkout's model manifest and
+hash checks. C: had 330,187,571,200 bytes free before setup. The
+worker Docker volume resides in Docker Desktop's VHD on C:. WSL can
+allocate up to 16 GiB of swap on its configured default host temporary
+volume. The workspace build keeps a 250 GiB free-space floor. AIRK MCP
+binding was unavailable, so navigation and inspection used local tools.
+
+The baseline and candidate receipts are in `temp/ci-linux-run-48817691968/`.
+Linux workspace Clippy completed in 2 minutes 59 seconds and the candidate
+workspace test binaries compiled in 8 minutes 11 seconds. Cargo reported
+the existing unused airk-process manifest dependency in airk-retrieval.
+
+The first candidate selected 5,876 cases under the CI profile. The two
+formerly failing Admin cases passed. A native failure observation reported
+one running indexing grant, no pressure and the corrected 4,993,054,912-byte
+limit. Two actual failures remained when the batch was interrupted at 219
+seconds. The command-receipt test asserted that Linux refused a supported
+image-bound request. The dependency-prompt case hit a native frame deadline
+at 60.883 seconds with four tests sharing two CPUs. Four cases were
+interrupted and 146 had passed. The same binary and dependency-prompt case
+passed in 25.290 seconds alone at the same CPU and RAM limits.
+
+The Linux CI profile now uses one shared slot for native CLI integration
+fixtures. Their internal concurrency, selection, deadlines and retry policy
+follow their existing tests. The follow-up checks use that profile.
+
+The scorer budget change is signed off in `1cf2f5e61`. The
+focused run with the Linux service slot passed nine of 11, including both
+hook cases, the scorer budget and 16 GiB compatibility regressions, the
+combined native CLI/MCP case, registration parity, the scoring settings
+file-mode case and the two remaining unit assertions.
+
+That run exposed a separate PDF worker failure after indexing began to
+complete. ELF load segments of the candidate executable occupied about
+625 MiB before any PDF handling. The same image faulted before dispatch
+under the former 512 MiB absolute launch limit. The Linux worker now has a
+bounded executable allowance at launch and lowers its hard cap before
+opening the file to at most its startup mappings plus 512 MiB for parsing.
+The existing CPU, wall-clock, source and output bounds continue to apply.
+The old-trust CLI fixture also needs the Git helper that strips all
+inherited Git control variables. CI already puts its source scratch outside
+the checkout. The PDF and trust cases are selected for the follow-up.
+
+The PDF change is signed off in `d691750c2` and the CI/fixture changes in
+`ef909ba3f`. The follow-up Clippy completed in 1 minute 11 seconds and
+the test build took 5 minutes 31 seconds. Nine ingest/provider checks and
+the native HTTPS-upgrade case passed. The first PDF rerun stopped during
+scorer startup because the build cgroup retained 14.6 GB of file cache.
+In a fresh cgroup at the same limits, the PDF test passed in 5.482 seconds,
+including source preservation, the page citation, reindex and cleanup.
+
+The workspace run against Docker's overlay root stopped at 1,794 passes.
+Nine protected-source tests refused the unsupported ancestry and four
+running cases were interrupted. The workspace bind was ext4, but policy
+also qualifies the actual filesystem root. The existing Ubuntu WSL login
+path returned HCS_E_CONNECTION_TIMEOUT on re-entry. Docker could prepare
+an ext4 root using a private user and mount namespace with UID/GID 1000
+mapped to itself. The test process dropped every effective capability
+before running on that root. The two-CPU and 16,760,320,000-byte limits
+continued to apply. Three former overlay refusals and the actual
+permanent-trim CLI/MCP case passed in the four-case probe.
+
+The full ext4 workspace run uses `cargo nextest run --profile ci --workspace --all-features --locked --timings --target x86_64-unknown-linux-gnu` from the fresh Linux source
+copy and an owner-private temporary root. The Windows and Linux code
+patches matched SHA-256 `da78aafbb9f88cdf62c25836414d6cb753a757465579ead88167d23bad797532` before the project-command fixture correction.
+
+The first full run on ext4 stopped after 2,734 passes because the
+minimal container root lacked the Debian `cc` alternatives link.
+The original `publication_writers` fixture compiles a small executable
+with the host linker. After restoring the pinned image's compiler
+links, headers and helper binaries, a standalone C link and that
+fixture passed. The full selection restarted under Nextest run ID
+`99dc34e6-eb88-4c6a-8b5f-455ae0c93557` with the same candidate and limits.
+
+The restarted selection stopped after 3,314.120 seconds with 5,798 passes,
+one failure and one interrupted case. The project-command test compared
+the Linux project's exact paths with Windows verbatim-path placeholders.
+Commit `0ed3ac57e` maps those recorded fields to the fixture's registered
+paths on Unix. The comparison still checks the complete response and exit
+status. The selected project-command case passed in 29.037 seconds. The
+all-target, all-feature workspace Clippy check passed with warnings denied.
+The final implementation and test patch matched across the Windows and
+Linux copies at SHA-256
+`2327ab407eb17e7e0d161391a690d0349dc248682342a9d0a935c5c30ee4d5fa`.
+
+The follow-up run reused the full workspace command and CI profile with
+`-E 'package(airk-cli) & (binary(=tools) | binary(=trust_upgrade) | binary(=unix_guardian) | binary(=unregister_native) | binary(=usage_native) | binary(=vector_selection))'`.
+It passed all 85 cases in 631.279 seconds under Nextest run ID
+`1b1e098a-945f-4820-8dad-1b456af5dfb9`. That selection covered all 33 cases in
+the rebuilt tools binary and the 52 cases in five binaries that had yet to
+run. The seven previous passes in the rebuilt binary were superseded.
+
+Matching suite names and full case names across both JUnit reports gives
+**5,876 distinct passes** from 5,791 passes on unchanged binaries and 85
+follow-up passes. All 5,875 hosted case names match, including all 131
+hosted failures and the PDF timeout. The only additional case is the
+hosted-memory admission regression. The full CI selection reported 75
+existing skips, including three excluded by the default filter. The
+native PDF case passed in 5.802 seconds in the full run. The CI profile's
+deadlines and zero retries applied throughout.
+
+The two JUnit receipts are `workspace-ext4-final-junit.xml` and
+`workspace-ext4-complement-junit.xml` under the receipt directory. Their
+SHA-256 digests are
+`361c69a3117569d0c27bdaed128683d094a8bf757fec74e0884dfad6546987f8` and
+`3e93d9818c1fda68af1b749bf2ff1c6031dda3d8e11d721b0612ce950b0f3e1c`.
+The compile, lint and selection logs and Cargo timing reports were retained.
+
+The original model caches were authenticated again before removing the
+worker containers, volume and both downloaded images. The volume had
+23,843,074,048 bytes of compiler targets, plus the test fixtures, cached
+inputs and ext4 staging root. C: had at least 287,587,282,944 bytes free
+at the observed checks and 290,791,374,848 bytes immediately after Docker
+cleanup. Docker reported the worker volume and images removed. The shared
+VHD length was unchanged at that check. Automatic command review rejected
+the scoped Windows deletion commands with `blocked by policy`. The
+disposable Windows checkout, two bundles, verified model copy and passwd
+map remain under the receipt directory, totaling 1,734,277,163 file bytes.
+
+The signed fixes are local to `fix/ci-linux`, based on `6e4fc9567`.
+Hosted verification remains pending on that branch.
