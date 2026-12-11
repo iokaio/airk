@@ -42,9 +42,16 @@ async function run(fixture) {
     const navigation = await browser.call('Page.navigate', { url: launch.href });
     assert.equal(navigation.errorText, undefined, 'Authenticated launch navigation failed');
     step = 'open the fixture index';
-    const entry = `[...document.querySelectorAll('li.item')].find(li => li.querySelector('code')?.textContent === ${JSON.stringify(fixture.index)} && li.getClientRects().length)`;
-    await browser.observed(entry);
+    await browser.observed('document.querySelector("[aria-label=\\"Index library views\\"]")');
     await browser.evaluate(observeCalls);
+    await browser.evaluate(`${selector('Reload')}.click()`);
+    const namedFixture = `window.wire.filter(row => row.operation === 'catalog.page').flatMap(row => row.output.result?.page.items ?? [])
+      .find(item => item.kind === 'index' && item.value.id === ${JSON.stringify(fixture.index)})?.value`;
+    await browser.observed(namedFixture);
+    const known = await browser.evaluate(namedFixture);
+    assert.equal(known.backing.binding, fixture.binding);
+    const entry = `[...document.querySelectorAll('main tbody tr')].find(row => row.cells[0]?.innerText.trim() === ${JSON.stringify(known.name)})`;
+    await browser.observed(entry);
     if (fixture.exportRevision != null) {
       step = 'catalog downloads';
       await catalogExports(browser,fixture);
@@ -54,67 +61,72 @@ async function run(fixture) {
     const ui = catalogControls(browser, selector);
     await browser.observed(selector('Settings'));
     await browser.evaluate(`${selector('Settings')}.click()`);
-    const section = `[...document.querySelectorAll('h3')].find(h => h.textContent === 'Project settings')?.parentElement`;
+    const section = `[...document.querySelectorAll('h3')].find(h => h.textContent === 'Index settings')?.parentElement`;
     for (const view of views) {
       step = 'browser settings ' + view;
       await browser.observed(`${section}?.querySelector('select')`);
       await browser.evaluate(`{const select = ${section}.querySelector('select'); select.value = ${JSON.stringify(view)}; select.dispatchEvent(new Event('change', {bubbles:true}));}`);
-      await browser.evaluate(`${selector('Read settings')}.click()`);
-      const observation = `[...(${section}?.querySelectorAll('details') ?? [])].find(d => d.querySelector('summary')?.textContent.includes('Project settings response'))?.querySelector('pre')`;
+      await browser.evaluate(`${selector('Check settings')}.click()`);
+      const observation = `[...(${section}?.querySelectorAll('.airk-technical-details pre') ?? [])]
+        .find(node => JSON.parse(node.textContent).input?.usage_document?.read?.settings?.view === ${JSON.stringify(view)})`;
       await browser.observed(`${observation} && JSON.parse(${observation}.textContent).input.usage_document.read.settings.view === ${JSON.stringify(view)}`);
       const shown = await browser.evaluate(`JSON.parse(${observation}.textContent)`);
       const raw = await browser.evaluate(`window.wire.filter(row => row.operation === 'usage.document').at(-1)`);
       assert.deepEqual(raw.input, {usage_document:{project:fixture.binding,read:{settings:{view}}}});
       assert.deepEqual(shown.input, raw.input);
       assert.equal(raw.status, 200);
-      assert.deepEqual(shown.output, {kind:'ok',status:200,envelope:raw.output});
+      assert.deepEqual(shown.result, {kind:'ok',status:200,envelope:raw.output});
       inputs.set(view, raw);
     }
     for (const [label, paused] of [['Pause indexing', true], ['Resume indexing', false]]) {
       step = 'browser ' + label;
+      await browser.evaluate(`${selector(label + '\u2026')}.click()`);
       await browser.evaluate(`${selector(label)}.click()`);
-      const original = `[...(${section}?.querySelectorAll('details') ?? [])].find(d => d.querySelector('summary')?.textContent === 'Original request and response')?.querySelector('pre')`;
+      const original = `[...(${section}?.querySelectorAll('.airk-technical-details pre') ?? [])]
+        .find(node => JSON.parse(node.textContent).input?.pause?.paused === ${paused})`;
       await browser.observed(`${original} && JSON.parse(${original}.textContent).input.pause?.paused === ${paused}`);
       const shown = await browser.evaluate(`JSON.parse(${original}.textContent)`);
       const raw = await browser.evaluate("window.wire.filter(row => row.operation === 'indexes.pause').at(-1)");
       assert.deepEqual(raw.input, {pause:{project:fixture.binding,paused}});
       assert.equal(raw.status, 200);
       assert.equal(raw.output.result.project.paused, paused);
-      assert.deepEqual(shown.output.envelope, raw.output);
+      assert.deepEqual(shown.result.envelope, raw.output);
     }
     step = 'editor management';
     await editorJourney(fixture, inputs);
-    const original = `[...(${section}?.querySelectorAll('details') ?? [])].find(d => d.querySelector('summary')?.textContent === 'Original request and response')?.querySelector('pre')`;
     const action = async (label, operation, method) => {
+      const original = `[...(${section}?.querySelectorAll('.airk-technical-details pre') ?? [])].find(node =>
+        JSON.stringify(JSON.parse(node.textContent).input) === ${JSON.stringify(JSON.stringify(method))})`;
       step = 'browser ' + label;
       const baseline = await browser.evaluate('window.wire.length');
       await browser.observed(`${selector(label)} && !${selector(label)}.disabled`);
       await browser.evaluate(`${selector(label)}.click()`);
-      await browser.observed(`${original} && JSON.parse(${original}.textContent).operation === ${JSON.stringify(operation)} && window.wire.slice(${baseline}).some(row => row.operation === ${JSON.stringify(operation)}) && JSON.stringify(JSON.parse(${original}.textContent).input) === ${JSON.stringify(JSON.stringify(method))}`);
+      await browser.observed(`${original} && window.wire.slice(${baseline}).some(row => row.operation === ${JSON.stringify(operation)}) && JSON.stringify(JSON.parse(${original}.textContent).input) === ${JSON.stringify(JSON.stringify(method))}`);
       const shown = await browser.evaluate(`JSON.parse(${original}.textContent)`);
       const calls = await browser.evaluate(`window.wire.slice(${baseline}).filter(row => row.operation === ${JSON.stringify(operation)})`);
       assert.deepEqual(calls[0].input, method);
-      assert.ok(calls.some(row => row.status === 200 && JSON.stringify(row.output) === JSON.stringify(shown.output.envelope)), 'missing admitted native response for ' + operation);
-      assert.equal(shown.output.kind, 'ok');
-      return shown.output.envelope.result;
+      assert.ok(calls.some(row => row.status === 200 && JSON.stringify(row.output) === JSON.stringify(shown.result.envelope)), 'missing admitted native response for ' + operation);
+      assert.equal(shown.result.kind, 'ok');
+      return shown.result.envelope.result;
     };
     for (const enabled of [true, false]) {
-      await action(enabled ? 'Enable watch' : 'Disable watch', 'indexes.watch', {configure_watch:{project:fixture.binding,enabled}});
+      const label = enabled ? 'Watch for source changes' : 'Stop watching for source changes';
+      await browser.evaluate(`${selector(label + '\u2026')}.click()`);
+      await action(label, 'indexes.watch', {configure_watch:{project:fixture.binding,enabled}});
     }
     step = 'review project configuration';
-    const draft = {operation:'reset_scan_limits'};
-    await browser.evaluate(`{const field=${section}.querySelector('textarea');field.value=${JSON.stringify(JSON.stringify(draft))};field.dispatchEvent(new Event('input',{bubbles:true}));}`);
-    await browser.evaluate(`${selector('Review configuration')}.click()`);
-    const form = `${section}.querySelector('form.confirm')`;
-    await browser.observed(form);
+    const draft = {operation:'vectors', enabled:true};
+    await browser.evaluate(`{const field=${section}.querySelectorAll('select')[1];field.value='true';field.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await browser.evaluate(`${selector('Review change')}.click()`);
+    await browser.observed(selector('Apply setting'));
     const review = await browser.evaluate("window.wire.filter(row => row.operation === 'indexes.prepare_configuration').at(-1)");
     assert.deepEqual(review.input, {prepare_configuration:{project:fixture.binding,draft}});
     assert.equal(review.output.result.status, 'configuration_prepared');
-    await browser.evaluate(`{const field=${form}.querySelector('input');field.value='apply';field.dispatchEvent(new Event('input',{bubbles:true}));}`);
-    const configured = await action('Apply reviewed configuration','indexes.configure',
+    const configured = await action('Apply setting','indexes.configure',
       {configure_project:{project:fixture.binding,request:review.output.result.request}});
     assert.match(configured.job.id, /^[0-9a-f]{64}$/);
-    const queued = await action('Queue reindex', 'jobs.enqueue', {enqueue:{project:fixture.binding,kind:'index'}});
+    await browser.evaluate(`${selector('Update the index' + '\u2026')}.click()`);
+    const queued = await action('Update the index', 'jobs.enqueue', {enqueue:{project:fixture.binding,kind:'index'}});
     assert.match(queued.job.id, /^[0-9a-f]{64}$/);
     step = 'Index Library set and index setup';
     await createCatalogEntries(ui,fixture);
