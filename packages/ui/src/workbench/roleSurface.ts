@@ -10,6 +10,10 @@ export function agentDisplayName(id: string): string {
   const names: Record<string,string> = {claude:'Claude Code',codex:'Codex',copilot:'GitHub Copilot',grok:'Grok'};
   return names[id] ?? id;
 }
+export function agentDestination(agent: string, destination: string): string {
+  return [...new Set([agent.trim(), destination.trim()].filter(Boolean))].join(' · ');
+}
+
 export function conversationRoots(roots: readonly RoleRoot[], access: WriteAccess) {
   const key = (path: string) => { const root = nativeRoot(path); return root && rootKey(root); };
   const folder = key(access.folder);
@@ -73,7 +77,7 @@ export function roleSurfaceComponents<N>(h: View<N>) {
   function PacketSummary(request: TurnRequest, agent: string, billing?: string) {
     return h('section',{class:'wk-context-summary wk-packet-summary','aria-label':'Outgoing turn'},
       h('h3',null,'You · message draft'),h('p',null,request.prompt),
-      h('h3',null,'Agent destination'),h('p',null,[agent,request.destination,billing?'Billing · '+billing:'Billing unknown'].filter(Boolean).join(' · ')+'. Send sends the reviewed message and evidence to this destination.'),
+      h('h3',null,'Agent destination'),h('p',null,[agentDestination(agent, request.destination), billing?'Billing · '+billing:'Billing unknown'].filter(Boolean).join(' · ')+'. Send sends the reviewed message and evidence to this destination.'),
       h('h3',null,'Workbench session'),h('p',null,request.history.length ? 'Curated history · '+request.history.length+' messages' : 'Fresh session. No prior messages selected.'),
       ...request.history.map((entry,index)=>h('div',{key:index},h('strong',null,entry.role),h('pre',{class:'wb-compose-text'},entry.text))),
       h('p',null,'Visible skill · ',h('strong',null,request.skill?.name ?? 'None')),

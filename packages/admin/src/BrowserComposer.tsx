@@ -13,7 +13,7 @@ import { workbench } from './graphicalWorkbench';
 import { TurnActivity } from './TurnActivity';
 import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../ui/src/workbench/runReview';
-import { agentDisplayName, conversationRoots } from '../../ui/src/workbench/roleSurface';
+import { agentDestination, agentDisplayName, conversationRoots } from '../../ui/src/workbench/roleSurface';
 import { frozenAttachmentRows } from '../../ui/src/workbench/roleReview';
 import { indexedVersion, type WriteAccess } from '../../ui/src/workbench/search';
 import { createNameResolver } from '../../ui/src/nameResolver';
@@ -334,8 +334,11 @@ export function BrowserComposer(props: {
     setProblem('');
     try { await work(); }
     catch (error) {
-      if (mounted.current) setProblem(error instanceof Error && error.message.startsWith('workbench_')
-        ? workbenchRefusal(error.message) : message(error, 'The helper request failed.'));
+      if (mounted.current) {
+        const detail = message(error, 'The helper request failed.');
+        const code = /^(workbench_[a-z0-9_]+)$|\((workbench_[a-z0-9_]+)\)$/.exec(detail);
+        setProblem(code ? workbenchRefusal(code[1] || code[2]) : detail);
+      }
     }
     finally {
       locked.current = false;
@@ -481,7 +484,7 @@ export function BrowserComposer(props: {
       workbench.ConversationMessage('user',sentPrompt.current,sentAgent.current)}
     {tab==='Context' && props.packetOpen && preview && <div class="wk-context-summary">
       <h3>You · message draft</h3><p>{prompt}</p>
-      <h3>Agent destination</h3><p>{agent} · {preview.binding.destination} · Billing unknown. Send sends the reviewed message and evidence to this destination.</p>
+      <h3>Agent destination</h3><p>{agentDestination(agent, preview.binding.destination)} · Billing unknown. Send sends the reviewed message and evidence to this destination.</p>
       <h3>Workbench session</h3><p>{keptHistory.length ? keptHistory.length+' curated messages in this turn.' : 'Fresh session. No prior messages selected.'}</p>
     </div>}
     <div hidden={tab !== 'Context' || props.packetOpen}><h3>Context for the next message</h3>

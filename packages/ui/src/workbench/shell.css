@@ -65,6 +65,10 @@
 .wk-agent-tabs button {border:0;background:none;padding:3px;color:var(--wk-muted);font-size:var(--airk-body-size);border-radius:0}
 .wk-agent-tabs button[aria-pressed=true] {border-bottom:3px solid var(--wk-purple);color:var(--wk-purple)}
 .wk-agent-body {flex:1 1 auto;min-height:0;overflow-y:auto;overflow-wrap:anywhere;scrollbar-width:thin}
+.wk-excerpt-editor {padding:var(--airk-gap) 0}
+.wk-excerpt-editor label {display:grid;gap:3px;margin-bottom:var(--airk-gap)}
+.wk-excerpt-editor textarea {max-width:100%;min-height:var(--airk-control-height);resize:vertical}
+.wk-excerpt-editor button + button {margin-inline-start:var(--airk-gap)}
 .wk-agent>:is(.wk-agent-heading,.wk-boundaries,.wk-agent-tabs,.wk-composer,.wk-agent-status) {flex:none}
 .wk-columns>:is(.wb-compose,.wk-agent) {position:sticky;top:8px}
 .wk-agent .wk-composer:has(details[open]),.wk-agent .wk-boundaries:has(details[open]) {max-height:45dvh;overflow-y:auto}

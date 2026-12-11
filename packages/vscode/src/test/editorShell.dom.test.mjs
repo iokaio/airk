@@ -188,25 +188,33 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         originalText: 'Record the highest water level after the tide turns.', text: 'Record the highest water level after the tide turns.',
         origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
         lines: { first: 12, last: 12 }, edit: 'original', pinned: true, removed: false };
-      const composer = { ...initial.composer, clients: [client], selectedClient: client.id, askBeforeEditing: true, items: [excerpt] };
+      const composer = { ...initial.composer, prompt: 'Review the survey guide', clients: [client], selectedClient: client.id, askBeforeEditing: true, items: [excerpt] };
       const request = {packet_id:'fixture-packet',packet_sha256:'0'.repeat(64),destination:client.destination,prompt:'Review the survey guide',
-        skill:{name:'Reviewed skill',text:'Cite the contract.'},history:[{role:'user',text:'Previously curated message'}],
+        skill:{name:'Survey guide review',text:'Cite the indexed tide measurement instructions.'},
+        history:[{role:'user',text:'Check whether the tide reading needs a time stamp.'}],
         attachment_utf8:attachment,attachment_budget_bytes:4096,context_enabled:true};
       const preview = { request, clientId: client.id, draftRevision: composer.revision,
         binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination },
         receipt: { included_item_ids: ['kept'], omissions: [{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}] } };
       await present({ ...composer, preview });
       const visible = 'document.body.innerText';
-      for(const text of ['Harbor Code','Survey guides','Reviewed skill','Previously curated message','Sensitive content redacted · private key marker']){
+      for(const text of ['Harbor Code','Survey guides','Survey guide review','Check whether the tide reading needs a time stamp.','Sensitive content redacted · private key marker']){
         await browser.observed(visible+'.includes('+JSON.stringify(text)+')');
       }
       assert.equal(await browser.evaluate('document.getElementById("send").disabled'), false);
-      assert.ok(!(await browser.evaluate(visible)).includes('No agent selected'));
+      assert.ok(!(await browser.evaluate(visible)).includes('Choose an agent'));
+      assert.match(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText'), /Harbor Code · Billing · Local/);
+      assert.ok(!(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText')).includes('Harbor Code · Harbor Code'));
       await capture('outgoing-preview');
       await present({ ...composer, clients: [{ ...client, destination: 'Another agent' }], preview });
       await browser.observed(visible + '.includes("draft, agent or working folder changed")');
       assert.equal(await browser.evaluate('document.getElementById("send").disabled'), true);
+      assert.equal(await browser.evaluate('document.querySelector(".wk-rail [aria-current=page]").textContent'), 'Conversation');
+      assert.match(await browser.evaluate('document.querySelector(".wk-header h1").innerText'), /Review the evidence going to the agent/);
       await capture('outgoing-changed');
+      await present({ ...composer, preview: undefined });
+      await browser.observed(visible + '.includes("draft or destination changed")');
+      assert.equal(await browser.evaluate('document.querySelector(".wk-rail [aria-current=page]").textContent'), 'Conversation');
       await browser.evaluate('[...document.querySelectorAll(".wk-rail button")].find(button=>button.textContent==="Conversation").click()');
       await present({...composer,preview:{blocked:{reason:'oversized_pins',requiredBytes:4200,budget:4096,pinIds:[excerpt.nativeId]},
         receipt:{omissions:[]}}});
@@ -248,6 +256,12 @@ test('editor selection keeps keyboard focus and preserves the original excerpt o
     await browser.evaluate(text('button', 'Keep selection') + '.click()');
     await browser.observed(excerpt + '?.querySelector("[role=alert]")?.innerText.includes("Select text")');
     assert.equal(await browser.evaluate('posts.filter(message=>message.type==="composer.item").length'), 0);
+    await browser.evaluate(text('button', 'Cancel') + '.click()');
+    await browser.evaluate(text('button', 'Trim excerpt') + '.click()');
+    const editor = 'document.querySelector(".wk-excerpt-editor")';
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await browser.observed('(() => {const box=' + editor + '.getBoundingClientRect(), pane=document.querySelector(".wk-agent-body").getBoundingClientRect();return box.top>=pane.top-1 && box.bottom<=pane.bottom+1;})()');
+    assert.equal(await browser.evaluate('document.querySelector("#client").selectedOptions[0].textContent'), 'Choose an agent');
     await browser.evaluate(excerpt + '.querySelector("textarea").setSelectionRange(0, 15)');
     await capture('context-selection');
     await browser.evaluate(text('button', 'Cancel') + '.click()');

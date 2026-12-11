@@ -118,8 +118,24 @@ function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: strin
   const [draft, setDraft] = useState('');
   const [problem, setProblem] = useState('');
   const selection = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  useLayoutEffect(() => { if (mode) selection.current?.focus(); }, [mode]);
+  useLayoutEffect(() => {
+    const controls = editor.current, pane = controls?.closest('.wk-agent-body');
+    if (!mode || !controls || !pane) return;
+    function reveal() {
+      if (!controls || !pane) return;
+      const view = pane.getBoundingClientRect(), region = controls.getBoundingClientRect();
+      if (region.top < view.top) pane.scrollTop -= view.top - region.top;
+      else if (region.bottom > view.bottom) pane.scrollTop += region.bottom - view.bottom;
+    }
+    selection.current?.focus({ preventScroll: true });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(pane);
+    observer.observe(controls);
+    return () => observer.disconnect();
+  }, [mode]);
   const edit = (next: 'trim' | 'edit', button: HTMLButtonElement) => {
     trigger.current = button;
     setMode(next);
@@ -149,8 +165,8 @@ function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: strin
         {item.edit !== 'original' && <button type="button" onClick={() => action('original')}>Restore original excerpt</button>}
       </>}
     </div>
-    {!item.removed && mode === 'trim' && <>
-      <label>Select the text to keep<textarea readOnly ref={selection} rows={5} value={item.originalText} /></label>
+    {!item.removed && mode === 'trim' && <div class="wk-excerpt-editor" ref={editor}>
+      <label>Select the text to keep<textarea readOnly ref={selection} rows={3} value={item.originalText} /></label>
       <button type="button" onClick={() => {
         const area = selection.current;
         const selectionEdit = area && trimSelection(item.originalText, area.selectionStart, area.selectionEnd);
@@ -158,15 +174,15 @@ function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: strin
         action('trim', selectionEdit.trim);
       }}>Keep selection</button>
       <button type="button" onClick={close}>Cancel</button>
-    </>}
-    {!item.removed && mode === 'edit' && <>
-      <label>Edited excerpt<textarea ref={selection} rows={5} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
+    </div>}
+    {!item.removed && mode === 'edit' && <div class="wk-excerpt-editor" ref={editor}>
+      <label>Edited excerpt<textarea ref={selection} rows={3} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
       <button type="button" onClick={() => {
         if (textBytes(draft) > 65536) { setProblem('Shorten the edited excerpt to 64 KB.'); return; }
         action('edit', { text: draft });
       }}>Save excerpt</button>
       <button type="button" onClick={close}>Cancel</button>
-    </>}
+    </div>}
     {problem ? <p role="alert">{problem}</p> : null}
   </details>;
 }
@@ -226,7 +242,10 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   }
   const [preview, showPreview] = useState(false);
   const packetId = state.composer.preview?.request?.packet_id;
-  useLayoutEffect(() => { showPreview(!!packetId); }, [packetId]);
+  useLayoutEffect(() => {
+    if (packetId) { showPreview(true); navigate('Conversation'); }
+  }, [packetId]);
+  useLayoutEffect(() => { if (state.composer.sending) showPreview(false); }, [state.composer.sending]);
   const query = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     setReviewOwner(''); setCaseActivity(undefined); selectProject('');
@@ -240,7 +259,8 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     return () => window.removeEventListener('keydown',focus);
   }, []);
   const c = state.composer, client = c.clients.find(row => row.id === c.selectedClient);
-  const recipientProblem = previewRecipientProblem(c);
+  const recipientProblem = previewRecipientProblem(c)
+    ?? (preview && !c.preview && !c.previewError ? 'The draft or destination changed. Review the current selection and preview again.' : undefined);
   function editSelection() {
     showPreview(false);
     setTab('Context');
@@ -298,7 +318,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
   const hits = state.results.map(row=>({key:row.id,indexId:row.indexId,kind:row.role,relative:row.origin.source_relative_path,label:row.name}));
   const selection = headerSearch && destination === 'Search' && state.initialized && !state.busy && !state.error
     ? selectionCoverage(state.query,state.coverage.map(row=>({...row,state:row.coverage})),hits,hits.find(row=>row.key===source?.id)) : undefined;
-  const activeReview=reviewOpen && !packet && review ? review : undefined;
+  const activeReview=reviewOpen && !preview && review ? review : undefined;
   const reviewLabels=activeReview && reviewTitle(activeReview);
   const reviewControls=role==='Writer' ? <button type="button" class="wk-review-launch" onClick={()=>openReview({page:'editorial',flow:'wording',step:'draft'})}>Review guide wording →</button>
     : role==='Developer' ? <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openReview({page:'run',flow:'patch'})}>Review exporter patch →</button>
@@ -311,6 +331,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
     index=>indexName(index) ?? 'Unavailable folder',editSelection,
     position=>c.preview?.evidenceWarnings?.find(warning=>warning.item_id===previewIds[position])?.status,
     { destination: packet.destination, folder: c.preview?.binding?.working_directory ?? client?.workingDirectory })
+    : preview ? Card('Outgoing draft', <p>{c.prompt || 'Add a message before preparing the preview again.'}</p>)
     : selection ? <>{Selection({observation:selection,project:state.tree?.label ?? 'Project',busy:state.busy,
       search:()=>search(state.query,true),open:id=>send({type:'open',id,target:'source'}),
       setup:index=>send({type:'index.setup',indexId:index})})}
@@ -446,8 +467,8 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
       add={item=>{if(!items.some(row=>row.key===item.key && !row.evidence.removed))return false;setTab('Context');return true;}}
       update={item=>send({type:'composer.item',id:item.key,action:item.evidence.removed?'remove':'pin'})}/>
   </div>;
-  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination:packet?'Conversation':destination,title:packet?'Review the evidence going to the agent':reviewLabels?reviewLabels.page+(activeReview?.page==='editorial' && activeReview.flow==='architecture' && activeReview.step==='decision' && reviewOwner?' for '+reviewOwner.split(' · ')[0]:''):selection?'Find the definition behind the code':title,
-    subtitle:packet?'Review the outgoing message, evidence and destination before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
+  return <>{Shell({project:state.tree?.label ?? 'Select a workspace',destination:preview?'Conversation':destination,title:preview?'Review the evidence going to the agent':reviewLabels?reviewLabels.page+(activeReview?.page==='editorial' && activeReview.flow==='architecture' && activeReview.step==='decision' && reviewOwner?' for '+reviewOwner.split(' · ')[0]:''):selection?'Find the definition behind the code':title,
+    subtitle:preview?'Review the outgoing message, evidence and destination before choosing Send.':reviewLabels?reviewLabels.subtitle:selection?'The header search runs locally. See which project indexes were searched.':destination==='Conflicts'?'Compare the governing passage, the implementation and the recorded reproduction.':guide?.question ?? 'Find indexed code and documents, inspect a source and choose evidence for the next message.',
     tree,projectTools:tools,onNavigate:go,hostTitleBar:true,switchProject:<button onClick={()=>go('Workspaces')}>Switch project</button>,
     search:<input ref={query} aria-label={node?'Search within selected node':'Global project search'} placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
       if(e.key==='Enter') search(e.currentTarget.value,true);
@@ -474,7 +495,7 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
         {ui.TechnicalDetails({ value: c.preview.receipt, filename: 'airk-outgoing-preview.json', allowDownload: false })}
         {OmissionRecord((c.preview.receipt as {omissions?:unknown})?.omissions,items,rootName,row=>send({type:'composer.item',id:row.key,action:'restore'}))}</div>}{state.tree?.problem && <p role="status">{state.tree.problem}</p>}</>,
     content:<>{reviewScreen}{activeReview ? !project && <p role="status">Choose a project in the current window scope.</p> :
-      <>{task}{!packet && !selection && destination==='Search' && reviewControls}{current}
+      <>{task}{!preview && !selection && destination==='Search' && reviewControls}{(!preview || packet) && current}
       {!packet && destination==='Conflicts' && <button class="wk-review-launch" onClick={()=>openReview({page:'editorial',flow:'architecture',step:'draft'})}>Compare remedies →</button>}</>}</>,conversation:agent,footer:null})}
   </>;
 }
