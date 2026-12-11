@@ -48,81 +48,65 @@
     linear-gradient(var(--wk-brand-ink),var(--wk-brand-ink)) 14px 7px/10px 10px no-repeat;
 }
 
-.wk-title-bar .airk-appearance-toggle {
+/* Dark and Light use AIRK's visual system. The high-contrast host supplies its own semantic colors. */
+body.airk-surface[data-airk-appearance="dark"]:not(.vscode-high-contrast, .vscode-high-contrast-light) {
+  color-scheme: dark;
+  --wk-navy: #111a28;
+  --wk-canvas: #172234;
+  --wk-white: #1d293b;
+  --wk-ink: #edf1fa;
+  --wk-muted: #bcc8da;
+  --wk-edge: #42516a;
+  --wk-purple: #c1b6ff;
+  --wk-lilac: #35314e;
+  --wk-mint: #203f36;
+  --wk-green: #a6e0bf;
+  --wk-action: #aba0ef;
+  --wk-action-ink: #17152d;
+  --wk-focus: #c9c1ff;
+  --wk-nav-active: #39425f;
+  --wk-title-bar-edge: #42516a;
+  --wk-native-warn: #f0cc82;
+  --wk-native-error: #ffb6bf;
+}
+body.airk-surface[data-airk-appearance="light"]:not(.vscode-high-contrast, .vscode-high-contrast-light) {
+  color-scheme: light;
+}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
+  --wk-title-bar-bg: var(--vscode-titleBar-activeBackground, var(--vscode-editor-background));
+  --wk-title-bar-ink: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+  --wk-title-bar-edge: var(--vscode-contrastBorder, var(--vscode-focusBorder));
+}
+#theme {
   display: inline-flex;
   align-items: center;
-  gap: .55em;
-  flex: none;
-  margin: 0;
+  margin: 0 0 0 auto;
+  padding: 0;
   border: 1px solid var(--wk-title-bar-edge);
-  border-radius: 6px;
-  padding: 3px 9px;
-  background: var(--wk-native-card, var(--wk-nav-hover));
+  border-radius: 3px;
+}
+#theme label { position: relative; cursor: pointer; }
+#theme input { position: absolute; opacity: 0; }
+#theme span {
+  display: block;
+  min-width: 40px;
+  padding: 2px 8px;
   color: var(--wk-title-bar-ink);
-  font: 600 13px/1.5 var(--wk-font);
-  cursor: pointer;
+  font: 500 13px/18px var(--wk-font);
+  text-align: center;
 }
-
-.wk-title-bar .airk-appearance-toggle:hover {
-  border-color: var(--wk-focus);
-}
-
-.wk-title-bar .airk-appearance-toggle:disabled {
-  cursor: default;
-}
-
-.wk-title-bar .airk-appearance-toggle:focus-visible {
-  outline: 2px solid var(--wk-focus);
-  outline-offset: 2px;
-}
-
-.airk-toggle-track {
-  display: flex;
-  align-items: center;
-  width: 25px;
-  height: 14px;
-  padding: 2px;
-  border: 1px solid var(--wk-title-bar-ink);
-  border-radius: 10px;
-}
-
-.airk-toggle-track::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--wk-title-bar-ink);
-}
-
-[aria-pressed="true"] > .airk-toggle-track::before {
-  margin-inline-start: auto;
+#theme input:checked + span {
   background: var(--wk-brand-ink);
+  color: var(--wk-navy);
+  font-weight: 650;
+  box-shadow: inset 0 -2px currentColor;
 }
-
-/* Representative VS Code Dark Modern host values for the static browser preview. */
-body.vscode-dark {
-  --vscode-foreground:#d4d4d4;
-  --vscode-descriptionForeground:#aaaeb7;
-  --vscode-sideBar-background:#181818;
-  --vscode-sideBar-foreground:#d4d4d4;
-  --vscode-editor-background:#1f1f1f;
-  --vscode-editorWidget-background:#252526;
-  --vscode-panel-border:#454545;
-  --vscode-textLink-foreground:#8ac7ff;
-  --vscode-list-activeSelectionBackground:#363e49;
-  --vscode-list-activeSelectionForeground:#fff;
-  --vscode-list-hoverBackground:#2b2d2e;
-  --vscode-button-background:#0078d4;
-  --vscode-button-foreground:#fff;
-  --vscode-input-background:#313131;
-  --vscode-focusBorder:#62aeec;
-  --vscode-testing-iconPassed:#8ed7a5;
-  --vscode-editorWarning-foreground:#e6bd76;
-  --vscode-errorForeground:#ffaba9;
-  --vscode-font-family:"Segoe UI",sans-serif;
-  --wk-native-title-bg:#181818;
-  --wk-native-title-ink:#dedede;
-  color-scheme:dark;
+#theme input:focus-visible + span { outline: 2px solid var(--wk-focus); outline-offset: 2px; }
+#contrast-note { color: var(--wk-title-bar-ink); font-size: 12px; }
+#theme:disabled label { cursor: default; }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) #theme input:checked + span {
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-editor-background));
 }
 
 /* Review density: ordinary rows and controls share the editor's 26 px rhythm. */

@@ -12,13 +12,31 @@ await mkdir(scratch, {recursive:true});
 process.env.TEMP = process.env.TMP = scratch;
 assert.equal((await readdir(scratch)).length, 0, 'Use an empty, dedicated profile-scratch directory.');
 const sizes = [['panel',1280,800],['browser',1520,1000]];
-const modes = ['airk','native'];
+const modes = ['dark','light'];
 const pictures = [];
 const browser = await browserHarness();
 try {
   await browser.call('Page.enable');
   await browser.call('Page.navigate', {url:page.href});
   await browser.observed('document.body?.dataset.screen === "help-home"');
+  assert.equal(await browser.evaluate('document.body.dataset.airkAppearance'), 'dark');
+  await browser.evaluate("document.querySelector('#theme input[value=light]').click()");
+  assert.equal(await browser.evaluate('document.body.dataset.airkAppearance'), 'light');
+  await browser.evaluate("document.querySelector('#theme input[value=dark]').click()");
+  for (const [host,previous] of [['vscode-high-contrast','light'],['vscode-high-contrast-light','dark']]) {
+    await browser.evaluate("document.querySelector('#theme input[value=" + previous + "]').click()");
+    await browser.evaluate(`document.body.style.setProperty('--vscode-editor-background', '#132435');
+      document.body.style.setProperty('--vscode-editorWidget-background', '#263748');
+      document.body.style.setProperty('--vscode-foreground','#fceedd');
+      document.body.classList.add(${JSON.stringify(host)})`);
+    await browser.observed("document.querySelector('#theme').disabled");
+    const highContrast = await browser.evaluate(`[getComputedStyle(document.querySelector('main')).backgroundColor,
+      getComputedStyle(document.body).color, document.querySelector('#contrast-note').hidden]`);
+    assert.deepEqual(highContrast,['rgb(38, 55, 72)','rgb(252, 238, 221)',false]);
+    await browser.evaluate('document.body.classList.remove('+JSON.stringify(host)+')');
+    await browser.observed("!document.querySelector('#theme').disabled");
+    assert.equal(await browser.evaluate('document.body.dataset.airkAppearance'),previous);
+  }
   const scenes = await browser.evaluate('Array.from(document.querySelectorAll("template"), t => ({id:t.id,...t.dataset}))');
   const before = new URL('./before.html', import.meta.url);
   await browser.call('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
@@ -42,13 +60,15 @@ try {
           title:document.querySelector('.wk-title-bar').innerText,
           helpDiagnostics:document.querySelector('main details, main pre'),
           openDetails:document.querySelectorAll('main details[open]').length,
-          theme:document.querySelector('#theme').getAttribute('aria-pressed')
+          theme:document.querySelector('#theme input:checked').value,
+          background:getComputedStyle(document.querySelector('main')).backgroundColor
         })`);
         assert.ok(layout.width <= width,scene.id+' overflow');
         assert.equal(layout.landmarks,1,scene.id);
         if (layout.rowHeight) assert.ok(layout.rowHeight >= 22 && layout.rowHeight <= 28, 'Index row height '+layout.rowHeight);
         assert.ok(layout.title.includes('AIRK '+scene.area));
-        assert.equal(layout.theme,String(mode === 'airk'));
+        assert.equal(layout.theme,mode);
+        assert.equal(layout.background,mode === 'dark' ? 'rgb(29, 41, 59)' : 'rgb(255, 255, 255)');
         assert.equal(layout.openDetails,0);
         if (scene.area === 'Help') assert.equal(layout.helpDiagnostics,null);
         const shot = await browser.call('Page.captureScreenshot',{format:'png',fromSurface:true});
@@ -67,10 +87,10 @@ assert.equal((await readdir(scratch)).length,0);
 const sections = [...new Set(pictures.map(p=>p.id))].map(id=>{
   const group = pictures.filter(p=>p.id===id);
   const {title,caption} = group[0];
-  const cards = group.map(p=>`<figure><a href="${p.name}"><img loading="lazy" src="${p.name}" alt="${title}, ${p.mode}, ${p.size}"></a><figcaption>${p.mode==='airk'?'AIRK style':'VS Code native · Dark Modern'} · ${p.size==='panel'?'Editor panel':'Browser'} · ${p.width} × ${p.height}</figcaption></figure>`);
+  const cards = group.map(p=>`<figure><a href="${p.name}"><img loading="lazy" src="${p.name}" alt="${title}, ${p.mode}, ${p.size}"></a><figcaption>${p.mode==='dark'?'AIRK Dark':'AIRK Light'} · ${p.size==='panel'?'Editor panel':'Browser'} · ${p.width} × ${p.height}</figcaption></figure>`);
   return `<section id="${id}"><h2>${title}</h2><p>${caption}</p><div class="grid">${cards.join('')}</div></section>`;
 });
-const index = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIRK interface proposal</title><style>*{box-sizing:border-box}body{margin:0;background:#f2f4f8;color:#202b3d;font:16px/1.45 "Segoe UI",sans-serif}main{max-width:1480px;margin:auto;padding:32px}h1,h2{letter-spacing:-.03em;margin-bottom:4px}p{margin:4px 0 16px}a{color:#5143b1}nav{display:flex;flex-wrap:wrap;gap:8px 18px}section{padding:20px 0;border-top:1px solid #d8dee8;margin-top:20px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}figure{margin:0;background:white;border:1px solid #d8dee8;border-radius:6px;overflow:hidden}img{width:100%;height:auto;display:block}figcaption{padding:10px 14px}@media(max-width:800px){.grid{grid-template-columns:1fr}}</style><main><h1>AIRK interface proposal</h1><p>Fictional screens for owner review. Open any image at full size.</p><p><a href="#density">Compare the original and proposed Indexes view</a></p><nav>${pictures.filter(p=>p.mode==='airk'&&p.size==='panel').map(p=>'<a href="#'+p.id+'">'+p.id.replaceAll('-',' ')+'</a>').join('')}</nav><section id="density"><h2>Indexes and sources · density comparison</h2><p>Same three fictional folders, AIRK style, 1280 × 800. The baseline reconstructs the 1.8.230 layout from source.</p><div class="grid"><figure><a href="indexes-before-airk-panel.png"><img src="indexes-before-airk-panel.png" alt="Original Management form"></a><figcaption>Before · One selected folder, request controls and a JSON editor</figcaption></figure><figure><a href="indexes-airk-panel.png"><img src="indexes-airk-panel.png" alt="Proposed index table"></a><figcaption>After · Three named folders, readiness, actions and selected source detail</figcaption></figure></div></section>${sections.join('')}</main></html>`;
+const index = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIRK interface proposal</title><style>*{box-sizing:border-box}body{margin:0;background:#f2f4f8;color:#202b3d;font:16px/1.45 "Segoe UI",sans-serif}main{max-width:1480px;margin:auto;padding:32px}h1,h2{letter-spacing:-.03em;margin-bottom:4px}p{margin:4px 0 16px}a{color:#5143b1}nav{display:flex;flex-wrap:wrap;gap:8px 18px}section{padding:20px 0;border-top:1px solid #d8dee8;margin-top:20px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}figure{margin:0;background:white;border:1px solid #d8dee8;border-radius:6px;overflow:hidden}img{width:100%;height:auto;display:block}figcaption{padding:10px 14px}@media(max-width:800px){.grid{grid-template-columns:1fr}}</style><main><h1>AIRK interface proposal</h1><p>Approved AIRK Dark and Light reference screens. Dark is the default. Open any image at full size.</p><p><a href="#density">Compare the original and proposed Indexes view</a></p><nav>${pictures.filter(p=>p.mode==='dark'&&p.size==='panel').map(p=>'<a href="#'+p.id+'">'+p.id.replaceAll('-',' ')+'</a>').join('')}</nav><section id="density"><h2>Indexes and sources · density comparison</h2><p>Same three fictional folders, AIRK Light, 1280 × 800. The baseline reconstructs the 1.8.230 layout from source.</p><div class="grid"><figure><a href="indexes-before-airk-panel.png"><img src="indexes-before-airk-panel.png" alt="Original Management form"></a><figcaption>Before · One selected folder, request controls and a JSON editor</figcaption></figure><figure><a href="indexes-light-panel.png"><img src="indexes-light-panel.png" alt="Proposed index table"></a><figcaption>After · Three named folders, readiness, actions and selected source detail</figcaption></figure></div></section>${sections.join('')}</main></html>`;
 await writeFile(path.join(output,'index.html'),index);
 await writeFile(path.join(output,'png-list.txt'),['indexes-before-airk-panel.png',...pictures.map(p=>p.name)].join('\n')+'\n');
 console.log((pictures.length+1)+' PNGs. Browser profile removed. '+output);

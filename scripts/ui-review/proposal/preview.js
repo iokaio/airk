@@ -5,18 +5,41 @@ const screen = document.getElementById('screen');
 const scene = document.getElementById(params.get('screen')) || document.getElementById('help-home');
 const area = scene.dataset.area;
 const active = scene.id;
-const native = params.get('mode') === 'native';
-document.body.classList.toggle('vscode-dark', native);
-document.body.dataset.airkAppearance = native ? 'vscode' : 'airk';
+const chosen = params.get('mode');
+let mode = chosen === 'light' || chosen === 'dark' ? chosen : (localStorage.getItem('airk-design-mode') === 'light' ? 'light' : 'dark');
+const control = document.querySelector('#theme');
+document.body.dataset.airkAppearance = mode;
 document.querySelector('#app-name').textContent = 'AIRK ' + area;
 document.title = scene.dataset.title + ' · AIRK ' + area;
-document.querySelector('#theme').setAttribute('aria-pressed', String(!native));
-document.querySelector('#theme').onclick = () => {
-  params.set('mode', native ? 'airk' : 'native');
-  location.search = params;
-};
+control.querySelector('input[value="' + mode + '"]').checked = true;
+function reflectContrast() {
+  const highContrast = document.body.matches('.vscode-high-contrast, .vscode-high-contrast-light');
+  control.disabled = highContrast;
+  document.querySelector('#contrast-note').hidden = !highContrast;
+}
+reflectContrast();
+new MutationObserver(reflectContrast).observe(document.body, {attributes: true, attributeFilter: ['class']});
+function applyMode(value) {
+  mode = value === 'light' ? 'light' : 'dark';
+  document.body.dataset.airkAppearance = mode;
+  control.querySelector('input[value="' + mode + '"]').checked = true;
+  params.set('mode',mode);
+  history.replaceState(null,'','?' + params);
+  for (const link of document.querySelectorAll('a[href^="?"]')) {
+    const dest = new URL(link.href);
+    dest.searchParams.set('mode',mode);
+    link.href = dest.search;
+  }
+}
+control.addEventListener('change', event => {
+  localStorage.setItem('airk-design-mode', event.target.value);
+  applyMode(event.target.value);
+});
+window.addEventListener('storage', event => {
+  if (event.key === 'airk-design-mode') applyMode(event.newValue);
+});
 screen.append(scene.content.cloneNode(true));
-const url = key => '?screen=' + key + '&mode=' + (native ? 'native' : 'airk');
+const url = key => '?screen=' + key + '&mode=' + mode;
 const title = id => document.getElementById(id).dataset.title;
 const nav = document.querySelector('nav');
 const icons = {

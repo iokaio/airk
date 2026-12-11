@@ -13,7 +13,7 @@ foreach ($directory in @((Join-Path $root 'temp'), $output, (Join-Path $output '
 }
 $markup = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mock.html') -Raw
 $names = @('index.html','png-list.txt','indexes-before-airk-panel.png') + @(foreach ($match in [regex]::Matches($markup, '<template id="([a-z-]+)"')) {
-    foreach ($mode in 'airk','native') {
+    foreach ($mode in 'dark','light') {
         foreach ($size in 'panel','browser') { "$($match.Groups[1].Value)-$mode-$size.png" }
     }
 })
