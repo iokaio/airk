@@ -2,6 +2,8 @@
 // Exercise the browser Workbench in a real authenticated I4 fixture.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { watch } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -57,9 +59,25 @@ export async function seedSweepFiles({ client, control, folder, project }) {
     (await realpath(row.root)).toLowerCase() === target.toLowerCase() ? row : undefined))).filter(Boolean);
   assert.equal(matched.length, 1, 'The disposable folder must have one selected service registration');
   assert.match(matched[0].project, /^[0-9a-f]{64}$/);
-  const reply = await run(client, ['--service-runtime-dir', control, 'index', '--service-project', matched[0].project, '--output', 'json'],
-    options);
-  return { files, project, response: JSON.parse(reply.stdout) };
+  const scope = ['--service-runtime-dir', control, '--output', 'json'];
+  const resumed = await run(client, [...scope, 'index', 'resume', '--project', project, '--index', 'combined2'], options);
+  const events = watch(control);
+  const signal = AbortSignal.timeout(70000);
+  try {
+    const reply = await run(client, [...scope, 'index', '--service-project', matched[0].project], options);
+    const accepted = JSON.parse(reply.stdout);
+    assert.match(accepted.job?.id ?? '', /^[0-9a-f]{64}$/);
+    for (;;) {
+      const changed = once(events, 'change', { signal });
+      void changed.catch(() => {});
+      const polled = await run(client, [...scope, 'jobs', 'get', accepted.job.id], options);
+      const result = JSON.parse(polled.stdout);
+      assert.equal(result.job?.id, accepted.job.id);
+      if (result.job.state === 'succeeded') return { files, project, resumed: JSON.parse(resumed.stdout), result };
+      assert.ok(['pending', 'running'].includes(result.job.state), 'The scoped fixture index job ended with ' + result.job.state);
+      await changed;
+    }
+  } finally { events.close(); }
 }
 
 export async function verifyBrowserControls(modes, ctx) {
@@ -99,8 +117,13 @@ export async function verifyBrowserControls(modes, ctx) {
         assert.equal(nameShown, admitted, 'Destination should retain the admitted project name');
       }
       if (outside.has(name)) {
-        if (nameShown && name !== 'Service') await click(rail('Search'));
-        else await browser.call('Page.navigate', { url: entry.origin + searchPath });
+        if (await browser.evaluate('!!(' + rail('Search') + ')')) await click(rail('Search'));
+        else {
+          const history = await browser.call('Page.getNavigationHistory');
+          const previous = history.entries[history.currentIndex - 1];
+          assert.equal(new URL(previous.url).pathname, searchPath, 'Back should target the same scoped Workbench');
+          await browser.call('Page.navigateToHistoryEntry', { entryId: previous.id });
+        }
         await wait(active('Search'));
         await wait(projectTitle + '?.innerText === ' + q(admitted));
       }
@@ -135,7 +158,7 @@ export async function verifyBrowserControls(modes, ctx) {
         + 'node.getClientRects().length && node.textContent.trim() === ' + q(label) + ')?.querySelector("input")';
       const saved = named('.wk-work button', 'Save search');
       await fill(field('Search query'), needle);
-      for (let i = 0; i < 34; i++) {
+      for (let i = 0; i < 52; i++) {
         const title = 'Harbor source search ' + String(i + 1).padStart(2, '0');
         await fill(field('Record name'), title);
         await click(saved);
@@ -163,7 +186,7 @@ export async function verifyBrowserControls(modes, ctx) {
       assert.ok(second.result.records.length);
       assert.notEqual(second.result.records[0].ref.id, first.result.records[0].ref.id);
       const unique = new Set([...first.result.records, ...second.result.records].map(record => record.record.title));
-      assert.ok(unique.has('Harbor source workflow') && unique.size >= 35);
+      assert.ok(unique.has('Harbor source workflow') && unique.size >= 53);
       await shown(area, 'Harbor source search 01');
       await shown(area, 'Harbor source workflow');
       publicCase('Browser lists named saved searches and a saved guide across pages', { count: unique.size, initial_rows: before });
@@ -188,9 +211,10 @@ export async function verifyBrowserControls(modes, ctx) {
       await shown(records, 'Partial evidence');
       await shown(records, 'Indexed version');
       const count = await browser.evaluate(records + '.querySelectorAll(":scope > li").length');
+      const after = requests.length;
       await click(named('.wk-work button', 'Load more evidence'));
       const second = await compareRead('Browser Evidence loads the next qualified native symbol page',
-        '"airk_symbols"', 'workbench-sweep/', requests.slice(start).findIndex(row => row.payload.includes('"airk_symbols"')) + start + 1);
+        '"airk_symbols"', 'workbench-sweep/', after);
       assert.ok(second.ranking.length);
       await wait(records + '?.querySelectorAll(":scope > li").length > ' + count);
       publicCase('Browser Evidence retains the initial rows after Load more', { first: first.ranking.length, subsequent: second.ranking.length });
