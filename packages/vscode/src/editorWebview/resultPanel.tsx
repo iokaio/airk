@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, render, type ComponentChild } from 'preact';
-import { appearanceMode, appearanceTitleBar, bindAppearanceControl, type AppearanceMode } from '../../../ui/src/appearance';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { presentResult } from '../../../ui/src/resultPresenter';
 import { readPlanFacts } from '../../../ui/src/workbench/recipes';
 import type { ResultState, ResultSummary, ResultTable } from '../management/impact/resultData';
 
 declare function acquireVsCodeApi(): { postMessage(value: unknown): void };
+declare function initializeAirkAppearance(api: { postMessage(value: unknown): void }): void;
 
 const host = acquireVsCodeApi();
 const ui = presentationComponents((tag, attributes, ...children: ComponentChild[]) => h(tag, attributes, ...children));
-render(appearanceTitleBar(h, 'AIRK Management'), document.getElementById('result-title')!);
-let selected: AppearanceMode = 'dark';
-const appearance = new Set<(mode: AppearanceMode) => void>();
-bindAppearanceControl(document.body, {
-    read: () => selected,
-    write: mode => host.postMessage({ type: 'appearance.set', mode }),
-    subscribe: change => {
-        appearance.add(change);
-        return () => appearance.delete(change);
-    },
-});
-host.postMessage({ type: 'appearance.ready' });
+initializeAirkAppearance(host);
 
 let copyReply: ((ok: boolean) => void) | undefined;
 function copy(): Promise<void> {
@@ -85,10 +74,7 @@ function draw(state: ResultState): void {
 
 window.addEventListener('message', ({ data }) => {
     if (data?.type === 'result.state') draw(data.state as ResultState);
-    else if (data?.type === 'appearance.state') {
-        selected = appearanceMode(data.mode);
-        for (const listener of appearance) listener(selected);
-    } else if (data?.type === 'result.copy.reply') {
+    else if (data?.type === 'result.copy.reply') {
         const reply = copyReply;
         copyReply = undefined;
         reply?.(data.ok === true);

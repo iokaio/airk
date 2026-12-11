@@ -29,6 +29,7 @@ import { registerWorkbenchVscode, registerWorkbenchLauncher } from './workbench/
 import { registerManagementVscode } from './management/index';
 import { HostResultPanel } from './management/impact/resultPanel';
 import type { ResultSummary } from './management/impact/resultData';
+import { presentError } from './errorCatalog';
 
 /** User scope only: a workspace cannot turn native execution back on. */
 function nativeExecutionSetting(): boolean {
@@ -52,7 +53,7 @@ function stateMessage(state: AirkctlState): string {
     switch (state.kind) {
         case 'unverified': return 'AIRK Service could not be verified. Review the installation.';
         case 'incompatible': return `AIRK Service ${state.airkctlVersion} and extension ${state.extensionVersion} are incompatible. Review the installed versions.`;
-        case 'refused': return 'AIRK Service could not complete the status check.';
+        case 'refused': return presentError(state.error, { action: 'check AIRK Service', dispatch: 'read' }).message;
         case 'not_installed': return 'AIRK Service is not installed.';
         case 'gated': return state.reason === 'workspace_untrusted'
             ? 'Trust this workspace to use AIRK Service.'
@@ -483,10 +484,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<{ getS
             extension.output.appendLine(`AIRK ${name}: ${detail.code}`);
             if (name === 'setupAgent' || name === 'reconnectAgents' || name === 'manageVscodeMcp') {
                 const actionName = name === 'setupAgent' ? 'connect the selected agent'
-                    : name === 'reconnectAgents' ? 'finish repairing the agent connections' : 'change the Copilot connection';
-                extension.notify('error', `AIRK could not ${actionName}.`, agentActions);
+                    : name === 'reconnectAgents' ? 'repair the agent connections' : 'change the Copilot connection';
+                const presentation = presentError(detail, { action: actionName });
+                extension.notify('error', presentation.message + ' ' + presentation.nextStep, agentActions);
             } else {
-                extension.notify('error', 'AIRK could not complete the service action.', serviceActions);
+                const presentation = presentError(detail, { action: 'complete the service action' });
+                extension.notify('error', presentation.message + ' ' + presentation.nextStep, serviceActions);
             }
             throw error;
         }

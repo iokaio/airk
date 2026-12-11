@@ -7,6 +7,7 @@ import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel'
 import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
+import { presentError } from '../errorCatalog';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     isOpen(): boolean;
@@ -24,14 +25,12 @@ const recordClasses = [
 
 function reportRecordsRefusal(code: string, retryable: boolean, retryAfterMs?: number | null): void {
     const scopeChanged = ['scoped_read_unavailable', 'window_scope_not_granted', 'catalog_revision_changed'].includes(code);
-    const message = scopeChanged ? 'The Records selection changed. Choose the project and folders again.'
-        : code === 'cursor_expired' ? 'The saved records page expired. Start again from the first page.'
-        : code === 'byte_limit' ? 'This page contains too much record text. Select fewer record types.'
-        : 'AIRK could not read the selected records.';
-    const delay = retryable && retryAfterMs && Number.isFinite(retryAfterMs)
-        ? ' Try again after ' + Math.ceil(retryAfterMs / 1000) + ' seconds.' : '';
+    const presentation = presentError({ code, retryable, retry_after_ms: retryAfterMs },
+        { action: 'read the selected records', dispatch: 'read' });
+    const delay = presentation.retryAfterSeconds === undefined ? ''
+        : ' Try again after ' + presentation.retryAfterSeconds + ' seconds.';
     const action = scopeChanged ? 'Choose folders' : 'Open Records';
-    void Promise.resolve(vscode.window.showErrorMessage(message + delay, action)).then(choice => {
+    void Promise.resolve(vscode.window.showErrorMessage(presentation.message + ' ' + presentation.nextStep + delay, action)).then(choice => {
         if (choice === action) return vscode.commands.executeCommand(scopeChanged ? 'airk.management2.workspace' : 'airk.management2.records');
     });
 }

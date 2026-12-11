@@ -189,8 +189,8 @@ async function build() {
         banner: { js: preactBanner() },
     });
     checkInputs('Result panel', resultPanel.metafile, [
-        'src/editorWebview/resultPanel.tsx', '../ui/src/appearance.ts', '../ui/src/presentation.ts',
-        '../ui/src/resultPresenter.ts', '../ui/src/errorCatalog.ts',
+        'src/editorWebview/resultPanel.tsx', '../ui/src/presentation.ts', '../ui/src/resultPresenter.ts',
+        '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts',
         '../ui/src/workbench/recipes.ts', '../ui/src/workbench/search.ts', /^node_modules\/preact\//,
     ]);
     // This process must survive removal of the extension: bundle the hook alone.

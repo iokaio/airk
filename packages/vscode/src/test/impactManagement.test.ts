@@ -95,7 +95,7 @@ function fixture(action: string) {
     return { command, state, choices, reads, errors, opened, attached, exports, clipboard, prompts };
 }
 
-test('Impact uses the current WindowScope and attaches the exact native read', async () => {
+test('Impact uses the current WindowScope and attaches the exact native read', async t => {
     const f = fixture('Read session map');
     await f.command();
     assert.deepEqual(f.reads, [{ name: 'airk_session_map', arguments: { focus: 'components', response_mode: 'full' } }]);
@@ -109,6 +109,17 @@ test('Impact uses the current WindowScope and attaches the exact native read', a
     const [origin, text] = f.attached[0] as [object, string];
     assert.deepEqual(origin, { operation: 'session_map', read_scope_id: identity });
     assert.deepEqual(JSON.parse(text), { arguments: { focus: 'components', response_mode: 'full' }, result: mapBody });
+    t.diagnostic(JSON.stringify(f.prompts));
+});
+
+test('Impact cancels the next picker without reading or attaching results', async t => {
+    const f = fixture('Read session map');
+    f.choices.splice(1);
+    await f.command();
+    assert.equal(f.prompts.length, 2);
+    assert.equal(f.prompts[1].selected, undefined);
+    assert.deepEqual([f.reads, f.opened, f.attached, f.errors], [[], [], [], []]);
+    t.diagnostic(JSON.stringify({ prompts: f.prompts, cancelled: true, nativeReads: f.reads.length }));
 });
 
 test('Impact Related uses only the exact active Project and index subset', async () => {
@@ -121,7 +132,7 @@ test('Impact Related uses only the exact active Project and index subset', async
         index_ids: [first, second], project_ids: [project], member_availability: 'report', response_mode: 'full' } }]);
 });
 
-test('Impact refuses an absent authority and a scope change during catalog loading', async () => {
+test('Impact refuses an absent authority and a scope change during catalog loading', async t => {
     const absent = fixture('Changed files');
     absent.state.selection = undefined;
     await absent.command();
@@ -131,6 +142,7 @@ test('Impact refuses an absent authority and a scope change during catalog loadi
     await changed.command();
     assert.match(changed.errors[0], /review the scope/i);
     assert.equal(absent.reads.length + changed.reads.length + absent.state.git + changed.state.git, 0);
+    t.diagnostic(JSON.stringify({ absentScope: absent.errors, changedScope: changed.errors }));
 });
 
 test('Impact checks workspace containment and the granted source before opening Git', async () => {

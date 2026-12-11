@@ -67,7 +67,7 @@ function removable(row: Entry): boolean {
 }
 
 function fixture(initial: Entry[], options: {
-    capabilities?: string[]; confirmation?: () => void; repairErrors?: boolean; removalError?: string; malformedAfter?: boolean;
+    capabilities?: string[]; confirmation?: () => void; repairErrors?: boolean; removalError?: string; malformedAfter?: boolean; cancel?: boolean;
 } = {}) {
     let current = structuredClone(initial);
     let lists = 0;
@@ -110,9 +110,10 @@ function fixture(initial: Entry[], options: {
         showInformationMessage: show, showErrorMessage: show,
         showWarningMessage: async (message: string, detail: unknown, action: string) => {
             messages.push(message);
-            prompts.push({ message, detail, action });
-            if (message.includes('stale agent')) { options.confirmation?.(); return 'Repair'; }
-            return undefined;
+            const selected = !options.cancel && message.includes('stale agent') ? 'Repair' : undefined;
+            prompts.push({ message, detail, action, selected });
+            if (selected) { options.confirmation?.(); }
+            return selected;
         },
     } };
     const host: Host = {
@@ -128,7 +129,7 @@ function fixture(initial: Entry[], options: {
     };
 }
 
-test('actual Reconnect sends only reviewed orphan and retired entries, preserving healthy and repaired entries across clients', async () => {
+test('actual Reconnect sends only reviewed orphan and retired entries, preserving healthy and repaired entries across clients', async t => {
     const initial = mixed();
     const f = fixture(initial);
     await f.run();
@@ -141,6 +142,17 @@ test('actual Reconnect sends only reviewed orphan and retired entries, preservin
     for (const row of initial.filter(row => row.status === 'ok')) {
         assert.equal(f.survivors.get(row.serverKey), JSON.stringify(row), 'unselected bytes');
     }
+    assert.match(JSON.stringify(f.prompts), /"action":"Repair","selected":"Repair"/);
+    t.diagnostic(JSON.stringify({ prompts: f.prompts, completed: f.messages.at(-1) }));
+});
+
+test('actual Reconnect cancels before modifying any agent entries', async t => {
+    const f = fixture(mixed(), { cancel: true });
+    await f.run();
+    assert.deepEqual(f.calls.map(argv => argv[1]), ['list']);
+    assert.equal(f.prompts.length, 1);
+    assert.deepEqual(f.receipts, []);
+    t.diagnostic(JSON.stringify({ prompts: f.prompts, cancelled: true, nativeActions: f.calls.map(argv => argv[1]) }));
 });
 
 test('actual Reconnect does not delete targets introduced or changed during confirmation', async () => {
@@ -161,7 +173,7 @@ test('actual Reconnect refuses selected removal when the verified CLI lacks its 
 });
 
 for (const kind of ['repair', 'removal'] as const) {
-    test(`actual Reconnect preserves per-action ${kind} errors instead of reporting overall success`, async () => {
+    test(`actual Reconnect preserves per-action ${kind} errors instead of reporting overall success`, async t => {
         const f = fixture(mixed(), kind === 'repair' ? { repairErrors: true } : { removalError: 'airk-claude-orphan' });
         let refusal: unknown;
         try { await f.run(); } catch (error) { refusal = error; }
@@ -169,6 +181,7 @@ for (const kind of ['repair', 'removal'] as const) {
         assert.ok([...f.messages, String(refusal ?? '')].some(message => /failed|refus|error|incomplete/i.test(message)), 'partial failure reaches the command error handler or UI');
         assert.ok(JSON.stringify(f.receipts).includes(`${kind} refused`), 'complete native action error remains in the report');
         assert.ok(!f.logs.some(line => line.includes(`${kind} refused`)), 'native action errors are absent from Output');
+        t.diagnostic(JSON.stringify({ messages: f.messages, refusal: refusal instanceof Error ? refusal.message : undefined }));
     });
 }
 

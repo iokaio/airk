@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { bindAppearance } from '../../appearance';
-import { appearanceStyles } from '../../appearanceView';
+import { appearanceHeader, appearanceStyles } from '../../appearanceView';
 import type { ResultState } from './resultData';
 
 /** This document contains only the owned script and styling. Results cross through postMessage. */
@@ -29,7 +29,7 @@ body.airk-surface {font-size:var(--airk-body-size)}
 #result :focus-visible {outline:2px solid var(--wk-focus);outline-offset:1px}
 #result pre {white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--wk-code)}
 </style></head><body class="airk-surface" data-airk-appearance="dark">
-<div id="result-title"></div><main id="result"></main><script nonce="${nonce}" src="${escaped}"></script></body></html>`;
+${appearanceHeader(nonce, 'AIRK Management')}<main id="result"></main><script nonce="${nonce}" src="${escaped}"></script></body></html>`;
 }
 
 export class HostResultPanel {

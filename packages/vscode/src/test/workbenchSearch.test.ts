@@ -1303,7 +1303,7 @@ test('Records reports a framed scope refusal without waiting for notification di
         assert.equal(messages.length, 1);
         assert.doesNotMatch(messages[0], /scoped_read_unavailable/);
         assert.ok(!messages[0].includes(error.message));
-        assert.match(messages[0], /selection changed.*choose the project and folders again/i);
+        assert.match(messages[0], /unavailable for this folder.*review which folders/i);
     } finally {
         dismiss();
         owner.dispose();
@@ -1337,7 +1337,7 @@ test('Records reports a transport failure without a native error line or a dismi
         assert.equal(settled, true, 'the command waited for notification dismissal');
         await pending;
         assert.equal(messages.length, 1);
-        assert.match(messages[0], /could not read the selected records/i);
+        assert.match(messages[0], /couldn.t finish read the selected records/i);
         assert.ok(!messages[0].includes(transportMessage));
     } finally {
         dismiss();
@@ -1368,7 +1368,7 @@ test('Records displays an in-band cursor refusal before entering export', async 
     try {
         await f.commands.get('airk.workbench2.exportRecords')!();
         assert.equal(messages.length, 1);
-        assert.match(messages[0], /saved records page expired.*first page/i);
+        assert.match(messages[0], /saved position.*first page/i);
         assert.doesNotMatch(messages[0], /cursor_expired/);
     } finally {
         owner.dispose();
