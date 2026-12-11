@@ -89,7 +89,11 @@ The default mode runs the headless browser and hidden Win32 console.
 The editor mode requires `AIRK_HELP_FIXTURE_MODE=editor`,
 `AIRK_HELP_CODE` and an assigned visible window slot. It copies the
 compiled editor code into a private development extension and binds the
-production Help panel to the fixture CLI's framed session.
+production Help panel to the fixture CLI's framed session. Set
+`AIRK_HELP_EDITOR_HANDOFFS=1` to open one fresh, empty editor window
+with default Workspace Trust. The driver opens the native trust manager
+from the Workspace Trust guide, returns to Help, then checks that Report
+a problem opens an empty feedback draft with submission disabled.
 
 ## Workbench web role boards
 

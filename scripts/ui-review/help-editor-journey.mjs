@@ -21,6 +21,7 @@ const client = await checked(clientPath);
 const control = await checked(controlPath);
 const source = await checked(sourcePath);
 const editor = await realpath(codePath);
+const handoffsOnly = process.env.AIRK_HELP_EDITOR_HANDOFFS === '1';
 const scratch = await mkdtemp(path.join(root, 'editor-help-'));
 const profile = path.join(scratch, 'profile');
 const staged = path.join(scratch, 'fixture-extension');
@@ -51,6 +52,7 @@ await writeFile(path.join(staged, 'extension.cjs'), [
   'const client = ' + JSON.stringify(client) + ';',
   'const control = ' + JSON.stringify(control) + ';',
   'const version = ' + JSON.stringify(product.version) + ';',
+  'const source = ' + JSON.stringify(source) + ';',
   'const witness = ' + JSON.stringify(path.join(scratch, 'ready.json')) + ';',
   "exports.activate = async context => {",
   "  assert.equal(context.extensionMode, vscode.ExtensionMode.Development);",
@@ -64,7 +66,7 @@ await writeFile(path.join(staged, 'extension.cjs'), [
   "  assert.equal(health.status, 'health');",
   "  const output = vscode.window.createOutputChannel('Private AIRK Help review');",
   "  const windowScope = new WindowScope(session, () => session.hello?.capabilities, context.workspaceState,",
-  "    () => ({ command: client, installDir: path.dirname(client), root: vscode.workspace.workspaceFolders[0].uri.fsPath }));",
+  "    () => ({ command: client, installDir: path.dirname(client), root: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? source }));",
   "  const host = { windowScope, trusted: () => vscode.workspace.isTrusted };",
   "  const state = new vscode.EventEmitter();",
   "  context.subscriptions.push(state);",
@@ -78,7 +80,7 @@ await writeFile(path.join(staged, 'extension.cjs'), [
   "};",
 ].join('\n'));
 await writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({
-  ...unattended.trustSettings(),
+  ...(handoffsOnly ? {} : unattended.trustSettings()),
   'airk.runtime.nativeExecution': true,
   'workbench.enableExperiments': false,
   'telemetry.telemetryLevel': 'off',
@@ -90,10 +92,11 @@ await writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({
   'workbench.startupEditor': 'none',
   'chat.disableAIFeatures': true,
 }));
-const launch = [...unattended.trustArguments(), '--new-window', '--user-data-dir', profile,
+// Empty private windows are trusted by default and can open the built-in trust editor.
+const launch = [...(handoffsOnly ? [] : unattended.trustArguments()), '--new-window', '--user-data-dir', profile,
   '--extensions-dir', path.join(scratch, 'extensions'), '--shared-data-dir', path.join(scratch, 'shared'),
   '--extensionDevelopmentPath=' + staged, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
-  '--skip-welcome', '--skip-release-notes', '--disable-updates', '--disable-telemetry', source];
+  '--skip-welcome', '--skip-release-notes', '--disable-updates', '--disable-telemetry', ...(handoffsOnly ? [] : [source])];
 const profileEnvironment = uiHelpers.privateClientEnvironment(uiHelpers.privateEditorEnvironment(), path.join(scratch, 'client-home'));
 for (const key of Object.keys(process.env)) if (!(key in profileEnvironment)) delete process.env[key];
 Object.assign(process.env, profileEnvironment);
@@ -125,43 +128,99 @@ try {
     .catch(error => { if (error.code !== 'ENOENT') throw error; }), 'private extension activation in ' + scratch, 15_000));
   await observe('!!' + node('.help-start-grid'), 'Help home');
   assert.ok(health.health && health.clientSha256, 'Missing private native health receipt');
-  await dispatch('!!' + question, 'window.helpProofReplies=[]; window.addEventListener("message", ({data}) => {'
-    + 'if(data?.type==="reply") window.helpProofReplies.push(data.result);}); ' + question + '.value=' + quote(fixture.question)
-    + ';' + question + '.dispatchEvent(new Event("input",{bubbles:true}));' + question + '.form.requestSubmit()');
-  const result = '.help-results button[data-guide="' + fixture.topic + '"]';
-  await observe('!!' + node(result), 'real ranked Help result');
-  const title = await read(node(result) + '.textContent');
-  assert.equal(title, 'How do I find a Workbench guide before setup?');
-  const search = await read('window.helpProofReplies[0]?.output');
-  const content = output => output.structuredContent ?? JSON.parse(output.content[0].text);
-  const published = content(search);
-  assert.equal(published.question, fixture.question);
-  assert.ok([...published.documents, ...published.more].some(item => item.id === fixture.topic && item.title === title));
-  await click(result);
-  const anchor = '.help-article [data-help-section="' + fixture.anchor + '"]';
-  await observe('!!' + node(anchor), 'real released guide');
-  assert.equal(await read(node(anchor) + '.textContent'), fixture.heading);
-  const article = content(await read('window.helpProofReplies[1]?.output'));
-  assert.equal(article.topic, fixture.topic);
-  assert.equal(article.title, title);
-  assert.equal(article.version, published.version);
-  assert.match(article.content, /The cited guide opens while no workspace is selected/);
-  const visible = await read(node('.help-screen') + '.innerText');
-  assert.ok(visible.includes(fixture.success));
-  assert.doesNotMatch(visible, /Technical details|Topic ID|Complete Help requests/);
-  await click('.help-article-nav nav button');
-  assert.equal(await read('document.activeElement.dataset.helpSection'), fixture.anchor);
-  await click('.help-article .help-back');
-  await observe('!!' + node(result), 'back to results');
-  assert.equal(await read(question + '.value'), fixture.question);
-  const mode = await read('document.body.dataset.airkAppearance');
-  await click('.airk-appearance-toggle');
-  await observe('document.body.dataset.airkAppearance !== ' + quote(mode), 'changed editor palette');
-  await click('.airk-appearance-toggle');
-  await observe('document.body.dataset.airkAppearance === ' + quote(mode), 'restored editor palette');
-  witnessed = true;
-  console.log(JSON.stringify({ servicePid: health.health.process_id, serviceInstance: health.health.instance,
-    clientSha256: health.clientSha256, title, section: fixture.heading, scratch }));
+  if (handoffsOnly) {
+    await dispatch('!!' + question, question + '.value="workspace trust"; ' + question
+      + '.dispatchEvent(new Event("input",{bubbles:true}));' + question + '.form.requestSubmit()');
+    await click('.help-results button[data-guide="workbench-workspace-trust"]');
+    await observe(node('.help-article h1') + '?.textContent === "How does VS Code Workspace Trust affect AIRK?"',
+      'released Workspace Trust guide');
+    await observe(node('.help-actions button') + '?.textContent === "Review workspace trust"', 'article trust action');
+    await click('.help-actions button');
+    const trust = await ui.until(async () => {
+      await unattended.checkBlockingDialog(ui, 'opening the trust manager');
+      return (await ui.workbench(`(() => {
+        const trust = document.querySelector('.workspace-trust-editor');
+        if (!trust?.getBoundingClientRect().height) return;
+        const heading = trust.querySelector('.workspace-trust-title-text')?.textContent.trim();
+        if (!heading) return;
+        return { view: 'Workspace Trust', heading };
+      })()`))?.value;
+    }, 'visible native Workspace Trust editor', 15_000);
+    const helpTab = '[...document.querySelectorAll(\'.tabs-container .tab .label-name\')]'
+      + '.find(label=>label.textContent==="Help")?.closest(\'.tab\')';
+    await ui.dispatch('!!document.querySelector(".monaco-workbench")', '!!(' + helpTab + ')',
+      '(' + helpTab + ').click();true', 'page');
+    await observe(node('.help-footer button') + '?.textContent === "Report a problem"', 'report footer');
+    await click('.help-footer button');
+    const workbench = 'document.title === "AIRK Workbench" && !!document.querySelector("#editorShell")';
+    const feedback = await ui.until(async () => {
+      await unattended.checkBlockingDialog(ui, 'opening the feedback draft');
+      return (await ui.document(workbench, `(() => {
+        const form = document.querySelector('#feedback');
+        const title = document.querySelector('#feedbackTitle');
+        const submit = document.querySelector('#feedbackSubmit');
+        if (!form || form.hidden || !form.getBoundingClientRect().height || !title || !submit) return;
+        return { heading: form.querySelector('h2')?.textContent, title: title.value,
+          types: document.querySelector('#feedbackKind')?.options.length, submitDisabled: submit.disabled };
+      })()`))?.value;
+    }, 'visible native feedback draft', 15_000);
+    assert.equal(feedback.heading, 'Feedback and issue reporting');
+    assert.equal(feedback.title, '');
+    assert.ok(feedback.types > 0 && feedback.submitDisabled);
+    witnessed = true;
+    console.log(JSON.stringify({ servicePid: health.health.process_id, clientSha256: health.clientSha256,
+      trust, feedback, scratch }));
+  } else {
+    await dispatch('!!' + question, 'window.helpProofReplies=[]; window.addEventListener("message", ({data}) => {'
+      + 'if(data?.type==="reply") window.helpProofReplies.push(data.result);}); ' + question + '.value=' + quote(fixture.question)
+      + ';' + question + '.dispatchEvent(new Event("input",{bubbles:true}));' + question + '.form.requestSubmit()');
+    const result = '.help-results button[data-guide="' + fixture.topic + '"]';
+    await observe('!!' + node(result), 'real ranked Help result');
+    const title = await read(node(result) + '.textContent');
+    assert.equal(title, 'How do I find a Workbench guide before setup?');
+    const search = await read('window.helpProofReplies[0]?.output');
+    const content = output => output.structuredContent ?? JSON.parse(output.content[0].text);
+    const published = content(search);
+    assert.equal(published.question, fixture.question);
+    assert.ok([...published.documents, ...published.more].some(item => item.id === fixture.topic && item.title === title));
+    await click(result);
+    const anchor = '.help-article [data-help-section="' + fixture.anchor + '"]';
+    await observe('!!' + node(anchor), 'real released guide');
+    assert.equal(await read(node(anchor) + '.textContent'), fixture.heading);
+    const article = content(await read('window.helpProofReplies[1]?.output'));
+    assert.equal(article.topic, fixture.topic);
+    assert.equal(article.title, title);
+    assert.equal(article.version, published.version);
+    assert.match(article.content, /The cited guide opens while no workspace is selected/);
+    const visible = await read(node('.help-screen') + '.innerText');
+    assert.ok(visible.includes(fixture.success));
+    assert.doesNotMatch(visible, /Technical details|Topic ID|Complete Help requests/);
+    await click('.help-article-nav nav button');
+    assert.equal(await read('document.activeElement.dataset.helpSection'), fixture.anchor);
+    await click('.help-article .help-back');
+    await observe('!!' + node(result), 'back to results');
+    assert.equal(await read(question + '.value'), fixture.question);
+    const mode = await read('document.body.dataset.airkAppearance');
+    await click('.airk-appearance-toggle');
+    await observe('document.body.dataset.airkAppearance !== ' + quote(mode), 'changed editor palette');
+    await click('.airk-appearance-toggle');
+    await observe('document.body.dataset.airkAppearance === ' + quote(mode), 'restored editor palette');
+    witnessed = true;
+    console.log(JSON.stringify({ servicePid: health.health.process_id, serviceInstance: health.health.instance,
+      clientSha256: health.clientSha256, title, section: fixture.heading, scratch }));
+  }
+} catch (error) {
+  if (handoffsOnly && ui) {
+    try {
+      const state = await ui.workbench(`({
+        tabs: [...document.querySelectorAll('.tabs-container .tab .label-name')].map(tab => tab.textContent),
+        trustHeight: document.querySelector('.workspace-trust-editor')?.getBoundingClientRect().height,
+        trustHeading: document.querySelector('.workspace-trust-title-text')?.textContent
+      })`);
+      console.log(JSON.stringify({ handoffDiagnostic: state?.value }));
+    } catch { /* Keep the original handoff failure. */ }
+  }
+  throw error;
 } finally {
   ui?.close();
   await job.drain(true);
