@@ -174,8 +174,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     : undefined);
   const title = observation?.state === 'not_found' ? 'Project space not found'
     : page?.title ?? route.view[0].toUpperCase() + route.view.slice(1).replaceAll('-', ' ');
+  const projectStatus = problem || observation?.state === 'not_found' ? 'Project unavailable' : 'Project loading';
+  const fallbackName = route.view === 'help' ? 'Help' : route.area === 'manage' ? projectStatus : space;
   return <>{workbench.Shell({
-    className: 'wk-theme', brandTitle: route.view === 'help' ? 'AIRK Help' : route.area === 'manage' ? 'AIRK Management' : 'AIRK Workbench', project: project?.name ?? space, title, destination, tree: [],
+    className: 'wk-theme', brandTitle: route.view === 'help' ? 'AIRK Help' : route.area === 'manage' ? 'AIRK Management' : 'AIRK Workbench', project: project?.name ?? fallbackName, title, destination, tree: [],
     destinations: projectPageDestinations, link: item => projectDestinationPath(space, item), onNavigate: navigate,
     mainRef: node => { main.current = node; },
     switchProject: <><a href={PICKER}>Project picker</a>{' '}

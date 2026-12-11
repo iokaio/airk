@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { logBinding, picker, projectBase, projectName, projectRoot, projectShellFixture } from './projectShellFixture.mjs';
@@ -146,6 +147,44 @@ test('every installation-wide Admin page uses the Management shell',
         assert.equal(await browser.evaluate('location.pathname'), url);
       }
     } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('project Management and Help keep named breadcrumbs while the project loads or is unavailable',
+  { skip: !browserAvailable, timeout: 30_000 }, async t => {
+    let ready = Promise.withResolvers();
+    const fixture = await projectShellFixture(files, { state: 'not_found', beforeDescribe: () => ready.promise });
+    const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+    let browser;
+    try {
+      browser = await browserHarness();
+      const projectId = projectBase.split('/').at(-1);
+      for (const [view, loading, unavailable] of [
+        ['overview', 'Project loading', 'Project unavailable'],
+        ['help', 'Help', 'Help'],
+      ]) {
+        ready = Promise.withResolvers();
+        await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/manage/' + view });
+        const breadcrumb = 'document.querySelector(".wk-breadcrumb")';
+        await browser.observed(breadcrumb + '?.querySelector("strong")?.textContent === ' + JSON.stringify(loading));
+        assert.equal(await browser.evaluate(breadcrumb + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
+        assert.equal(await browser.evaluate('document.querySelector(".wk-switch a").getAttribute("href")'), picker);
+        if (directory) {
+          const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-loading' });
+          paths.forEach(path => t.diagnostic(path));
+        }
+        ready.resolve();
+        await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project space not found"');
+        assert.equal(await browser.evaluate(breadcrumb + '.querySelector("strong").textContent'), unavailable);
+        assert.equal(await browser.evaluate(breadcrumb + '.innerText.includes(' + JSON.stringify(projectId) + ')'), false);
+        if (directory) {
+          const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-' + view + '-unavailable' });
+          paths.forEach(path => t.diagnostic(path));
+        }
+      }
+    } finally {
+      ready.resolve();
       try { await browser?.close(); } finally { await fixture.close(); }
     }
   });
