@@ -12345,3 +12345,13 @@ The two omitted Markdown copy controls were restored alongside the JSON
 and Markdown save controls. Service exposes a reconnect action after a
 retired owner refuses a request. Its collapsed receipt retains the
 reviewed lifecycle input and the preparation that admitted it.
+
+### Shared Management pages and private service checks
+
+VS Code mounts the shared Management pages. The editor adapters retain the exact reviewed inputs and pass native observations to those pages. Short folder labels and the compact rail preserve the current choice and a return to Workbench at 600 px. The Help button opens the standalone Help home. The seven revised Management export and lifecycle cases keep their existing assertions.
+
+The design lead cleared all 107 entries in the Management gallery. Native rows 79–81 and the two Workbench return paths ran in real VS Code with a private profile. The joined Management and Browser Admin regression suite passed 161 cases. An earlier run failed the visible legacy-name assertion once. A focused run and the final joined run passed that assertion. The assertion now includes the rendered text on failure.
+
+The real service checks used the verified shared ccbda15fe binaries and a disposable catalog on loopback. The unsealed Browser Admin assets came from the signed disposable join, which retained the native origin, authentication and API responses. The last combined receipt shows 35 of 35 browser checks and 46 of 47 editor checks. Connect and the native hook preflight named the same path in the private Copilot home. The native disconnect refused the edit when it could not save a recovery copy. The view names the configuration and tells the user to save a copy before editing manually.
+
+Private screenshots, the 197-row source inventory and the per-control verification table are in the Management worktree under `temp/management-review`. The table distinguishes the 160 verified or fixed controls from 113 controls still lacking some required evidence. In particular it records lifecycle mutations, login registration, native continuations and populated editor recording as outstanding. Each owned service was shut down and its dedicated fixture root was removed.
