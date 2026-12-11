@@ -32,7 +32,7 @@ export function JobsAndLogs(props: {
     <div hidden={active === 'logs' || active === 'usage'}>
       <Activity tab={active === 'logs' || active === 'usage' ? 'jobs' : active} onLogs={next => select('logs', next)} />
     </div>
-    {active === 'logs' && <Logs target={target} />}
+    {active === 'logs' && <Logs target={target} onTargetChange={next => select('logs', next)} />}
     {active === 'usage' && props.usage}
   </>;
 }

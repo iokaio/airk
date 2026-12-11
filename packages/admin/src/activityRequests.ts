@@ -136,6 +136,7 @@ export function createJobRequests(callbacks: JobCallbacks) {
 export type IndexInfo = {
   binding: string;
   name: string | null;
+  folder?: string;
   id: string | null;
   paused: boolean | null;
   retired: boolean;
@@ -208,9 +209,11 @@ export function createIndexRequests(callbacks: IndexCallbacks) {
         const binding = str(rec(value?.backing)?.binding);
         if (value === null || binding === null) continue;
         const known = byBinding.get(binding);
+        const folder = str(rec(value.backing)?.root) ?? known?.folder;
         byBinding.set(binding, {
           binding,
           name: str(value.name),
+          ...(folder ? { folder } : {}),
           id: str(value.id),
           paused: known?.paused ?? null,
           retired: value.tombstone === true,
@@ -248,11 +251,14 @@ export function createIndexRequests(callbacks: IndexCallbacks) {
       revision = nextRevision;
       for (const project of arr(page.projects)) {
         const p = rec(project);
-        const binding = str(rec(p?.registration)?.binding);
+        const registration = rec(p?.registration);
+        const binding = str(registration?.binding);
         if (p === null || binding === null) continue;
         const known = byBinding.get(binding);
+        const folder = known?.folder ?? str(registration?.root);
         const paused = typeof p.paused === 'boolean' ? p.paused : null;
-        byBinding.set(binding, known ? { ...known, paused, registered: true } : { binding, name: null, id: null, paused, retired: false, registered: true });
+        byBinding.set(binding, { binding, name: null, id: null, retired: false, ...known,
+          ...(folder ? { folder } : {}), paused, registered: true });
       }
       projectAfter = str(page.after);
       projectPages++;

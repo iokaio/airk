@@ -40,12 +40,16 @@ const labels: Record<LogKind, string> = {
   records_dropped: 'Some log records were not retained',
 };
 
-export function Logs({ target, space }: { target?: LogTarget; space?: string } = {}): JSX.Element {
+export function Logs({ target, space, onTargetChange }: { target?: LogTarget; space?: string; onTargetChange?(target: LogTarget): void } = {}): JSX.Element {
   const session = currentSession();
   const browserOwner = !space && session?.kind === 'browser';
   const [logs, runLogs] = useCall(space ? (operation, input) =>
     operation === OPS.logsProjectRecent ? callProject(space, operation, input) : Promise.resolve({ kind: 'no_session' }) : call);
   const [filter, setFilter] = useState(target);
+  const selectFilter = (next: LogTarget) => {
+    setFilter(next);
+    onTargetChange?.(next);
+  };
   const [requestedProject, setRequestedProject] = useState<string>();
   const names = useIndexes();
   useEffect(() => { setFilter(target); }, [target?.job, target?.project, target?.label]);
@@ -62,7 +66,7 @@ export function Logs({ target, space }: { target?: LogTarget; space?: string } =
     <div class="row">
       {!space && <IndexSelect label="Folder" allLabel="All service logs"
         indexes={names.indexes.filter(index => index.registered && !index.retired)} value={filter?.project ?? ''}
-        onChange={project => setFilter({ project: project || undefined })} />}
+        onChange={project => selectFilter({ project: project || undefined })} />}
       <button type="button" disabled={!canRead} onClick={() => {
         const project = filter?.project;
         setRequestedProject(project);
@@ -72,7 +76,7 @@ export function Logs({ target, space }: { target?: LogTarget; space?: string } =
     </div>
     {browserOwner && filter?.project && <p><a href={PICKER}>Open a project space</a> to check logs for {names.nameOf(filter.project)}.</p>}
     {filter?.job && <p>{filter.label || 'Selected job'}{' '}
-      <button type="button" class="secondary" onClick={() => setFilter(previous => ({ project: previous?.project }))}>Clear job filter</button>
+      <button type="button" class="secondary" onClick={() => selectFilter({ project: filter.project })}>Clear job filter</button>
     </p>}
     {pending && ui.LoadingState({ message: 'Checking recent logs…' })}
     {page && <>

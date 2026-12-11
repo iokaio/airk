@@ -26,6 +26,7 @@ import { preparationOf, type CallResult } from './api';
 import { savedRequestPage } from '../../vscode/src/management/serviceRequestPage';
 import { body, isDigest, OPS } from './operations';
 import { Confirm, Panel, Text, useCall, type CallState } from './render';
+import { folderLabels } from './folderPicker';
 import { currentSession } from './session';
 
 type Rec = Record<string, unknown>;
@@ -165,10 +166,16 @@ export function useIndexes(): {
   const reload = (): Promise<void> => indexRequests.reload(context);
   const more = (): Promise<void> => indexRequests.more(context);
   const { indexes, partial, registryKnown, problem, canContinue, catalogCurrent, projectsCurrent } = indexRequests.snapshot();
-  const names = createNameResolver(indexes.map(row => ({ kind: 'index', id: row.binding, name: row.name ?? undefined })));
+  const names = indexNames(indexes);
   const nameOf = (binding: string): string => names.resolve('index', binding).label;
   return { indexes, nameOf, reload, more, canContinue, catalog: catalogCurrent ? catalog : { phase: 'idle' },
     projects: projectsCurrent ? projects : { phase: 'idle' }, partial, registryKnown, problem };
+}
+
+function indexNames(indexes: readonly IndexInfo[]) {
+  const folders = folderLabels(indexes.flatMap(row => row.folder ? [row.folder] : []));
+  return createNameResolver(indexes.map(row => ({ kind: 'index', id: row.binding, name: row.name ?? undefined,
+    folder: row.folder ? folders.get(row.folder) : undefined })));
 }
 
 export function IndexSelect(props: {
@@ -178,18 +185,18 @@ export function IndexSelect(props: {
   allLabel?: string;
   onChange: (binding: string) => void;
 }): JSX.Element {
+  const names = indexNames(props.indexes);
   return (
     <label class="field">
       {props.label}
       <select value={props.value} onChange={(event) => props.onChange(event.currentTarget.value)}>
         {props.allLabel !== undefined ? <option value="">{props.allLabel}</option> : <option value="">Choose an index…</option>}
-        {props.indexes.map((index) => (
-          <option key={index.binding} value={index.binding}>
-            {index.name && index.name !== index.binding && !/^(?:idx_|prj_|[a-f0-9]{32,}$)/i.test(index.name) ? index.name : 'Unnamed index'}
-            {index.retired ? ' (retired)' : ''}
-            {index.paused === true ? ' (paused)' : ''}
-          </option>
-        ))}
+        {props.indexes.map(index => {
+          const name = names.resolve('index', index.binding);
+          return <option key={index.binding} value={index.binding} disabled={name.unavailable}>
+            {name.label}{index.retired ? ' (retired)' : ''}{index.paused === true ? ' (paused)' : ''}
+          </option>;
+        })}
       </select>
     </label>
   );
