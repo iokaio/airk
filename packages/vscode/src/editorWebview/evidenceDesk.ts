@@ -52,6 +52,21 @@ export function referenceReadResult(value: EvidenceInput): EvidenceInput | undef
     return { ...evidence, truncated: evidence.truncated === true || page.more === true || !!string(page.incomplete_reason) };
 }
 
+function compactFacts(result: EvidenceInput): EvidenceInput[] {
+    const compact = fields(result.minimal ?? (result.representation === 'minimal' ? result : undefined));
+    const files = array(compact.files);
+    return array(compact.items).flatMap(value => {
+        const fact = fields(value);
+        const position = fact.file ?? (files.length === 1 ? 0 : undefined);
+        const [first, last] = array(fact.lines);
+        if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0 || position >= files.length
+            || typeof first !== 'number' || !Number.isSafeInteger(first) || first < 1
+            || typeof last !== 'number' || !Number.isSafeInteger(last) || last < first) return [];
+        const path = string(fields(files[position]).path);
+        return path ? [{ ...fact, citation: { path, start_line: first, end_line: last } }] : [];
+    });
+}
+
 function limited(value: EvidenceInput): boolean {
     return value.truncated === true || value.partial === true || !!value.cutoff || !!value.continuation_unavailable
         || fields(value.page).truncated === true;
@@ -88,7 +103,9 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
         const folder = index ? name(index) : '';
         const nested = fields(fields(member.result).structuredContent);
         const native = Object.keys(nested).length ? nested : evidencePayload(member.result) ?? {};
-        const result = referenceReadResult(native) ?? native;
+        const content = fields(native.content);
+        const decoded = Object.keys(content).length ? { ...native, ...content } : native;
+        const result = referenceReadResult(decoded) ?? decoded;
         const source = fields(result.source);
         const path = string(source.relative_path);
         const publication = vector.find(entry => entry.index_id === index);
@@ -110,18 +127,19 @@ export function projectEvidenceRows(input: EvidenceInput, name: (index: string) 
             return [{ ...facts, title: sourceVerificationLabel(nativeSavedSourceState(result, result.content_hash, token)),
                 location: path, text: string(source.root) }];
         }
-        const findings = ['hits', 'results', 'symbols', 'references', 'headings', 'sections', 'items', 'facts'].flatMap(key =>
-            array(result[key]).flatMap(value => {
-                const row = fields(value), citation = fields(row.citation);
-                const first = citation.start_line ?? row.start_line ?? row.line;
-                const end = citation.end_line ?? row.end_line;
-                const line = typeof first === 'number' ? ' · ' + (typeof end === 'number' && first !== end
-                    ? 'lines ' + first + '–' + end : 'line ' + first) : '';
-                const locator = string(citation.path) || string(row.path) || path;
-                const text = string(row.text) || string(row.signature);
-                const title = string(row.title) || string(row.name) || string(row.heading) || locator;
-                return title || text ? [{ ...facts, title: title || 'Indexed passage', location: locator + line, text }] : [];
-            }));
+        const compact = compactFacts(result);
+        const keys = ['hits', 'results', 'symbols', 'references', 'headings', 'sections', 'outline', 'items', 'facts'];
+        const findings = (compact.length ? compact : keys.flatMap(key => array(result[key]))).flatMap(value => {
+            const row = fields(value), citation = fields(row.citation);
+            const first = citation.start_line ?? row.start_line ?? row.line;
+            const end = citation.end_line ?? row.end_line;
+            const line = typeof first === 'number' ? ' · ' + (typeof end === 'number' && first !== end
+                ? 'lines ' + first + '–' + end : 'line ' + first) : '';
+            const locator = string(citation.path) || string(row.path) || path;
+            const text = string(row.text) || string(row.signature);
+            const title = string(row.title) || string(row.name) || string(row.heading) || locator;
+            return title || text ? [{ ...facts, title: title || 'Indexed passage', location: locator + line, text }] : [];
+        });
         const isPartial = limited(member) || limited(result) || member.outcome === 'exhausted' || coverage === coverageLabels.partial;
         return isPartial ? [...findings, partialRow(folder, findings.length, result.total)] : findings;
     });
