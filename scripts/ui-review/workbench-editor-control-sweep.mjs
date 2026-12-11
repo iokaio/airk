@@ -32,6 +32,13 @@ const picker = [
   ['Help', 'Help', 'help'],
 ];
 
+export function waitForEditorProject(observe, until) {
+  return until(() => observe(`(() => {
+    const name = document.querySelector('.wk-breadcrumb strong')?.innerText.trim();
+    return name && !['Select a workspace', 'Workspace loading', 'Workspace unavailable'].includes(name) ? name : '';
+  })()`), 'native Workbench project name', 15000);
+}
+
 export async function verifyEditorControls(modes, ctx) {
   const { ui, observe, click, fill, visible, until, check, receipt } = ctx;
   const mark = (control, evidence = {}) => receipt.push({ control, ...evidence });
@@ -51,8 +58,7 @@ export async function verifyEditorControls(modes, ctx) {
   };
   if (modes.has('navigation')) {
     const breadcrumbs = element('.wk-breadcrumb strong');
-    const startingProject = await observe(breadcrumbs + '?.innerText');
-    assert.ok(startingProject && startingProject !== 'Select a workspace');
+    const startingProject = await waitForEditorProject(observe, until);
     await check('Editor navigation roster', async () => {
       const label = await observe('[...document.querySelectorAll(".wk-rail nav button")].map(item => item.getAttribute("aria-label"))');
       assert.deepEqual(label, picker.map(([name]) => name));
