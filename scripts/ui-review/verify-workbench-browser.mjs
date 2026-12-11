@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: Apache-2.0
+// Verify ordinary Workbench DOM actions while the Rust I4 fixture owns the real service.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createReadStream, watch } from 'node:fs';
+import { EventEmitter, once } from 'node:events';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { mkdtemp, readFile, writeFile, realpath } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JAVASCRIPT_SUPPORTED } from '../../packages/admin/build.mjs';
+import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
+
+const expression = value => JSON.stringify(value);
+const element = selector => 'document.querySelector(' + expression(selector) + ')';
+const textButton = (label, selector = 'button') =>
+  '[...document.querySelectorAll(' + expression(selector) + ')].find(node => node.getClientRects().length && ' +
+  '(node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + expression(label) + ')';
+const enter = (selector, value) => `(() => {
+  const control = ${selector};
+  control.focus();
+  control.value = ${expression(value)};
+  control.dispatchEvent(new Event('input', {bubbles: true}));
+})()`;
+
+async function digest(path) {
+  const hash = createHash('sha256');
+  for await (const bytes of createReadStream(path)) hash.update(bytes);
+  return hash.digest('hex');
+}
+
+const digestBytes = bytes => createHash('sha256').update(bytes).digest('hex');
+const integrity = bytes => 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+const admin = new URL('../../packages/admin/', import.meta.url);
+
+async function webAssets() {
+  const { build } = createRequire(new URL('package.json', admin))('esbuild');
+  const common = { absWorkingDir: fileURLToPath(admin), bundle: true, write: false, minify: true,
+    banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */', css: '/* SPDX-License-Identifier: Apache-2.0 */' },
+    charset: 'utf8', logLevel: 'warning' };
+  const result = await Promise.all([
+    build({ ...common, entryPoints: ['src/main.tsx'], format: 'esm', platform: 'browser',
+      target: ['es2022'], supported: JAVASCRIPT_SUPPORTED, sourcemap: false, legalComments: 'eof',
+      jsx: 'automatic', jsxImportSource: 'preact', define: { 'process.env.NODE_ENV': '"production"' } }),
+    build({ ...common, entryPoints: ['src/browser.css'] }),
+  ]);
+  const [js, css] = result.map(outputs => Buffer.from(outputs.outputFiles[0].contents));
+  const paths = { js: '/admin/assets/app.' + digestBytes(js).slice(0, 8) + '.js',
+    css: '/admin/assets/app.' + digestBytes(css).slice(0, 8) + '.css' };
+  const html = Buffer.from((await readFile(new URL('src/index.html', admin), 'utf8')).replace(/\r\n/g, '\n')
+    .replace('{{APP_JS}}', paths.js).replace('{{APP_JS_SRI}}', integrity(js))
+    .replace('{{APP_CSS}}', paths.css).replace('{{APP_CSS_SRI}}', integrity(css)));
+  const files = new Map([[paths.js, { bytes: js, mime: 'text/javascript; charset=utf-8' }],
+    [paths.css, { bytes: css, mime: 'text/css; charset=utf-8' }]]);
+  const manifest = { 'index.html': digestBytes(html), [paths.js]: digestBytes(js), [paths.css]: digestBytes(css) };
+  return { files, html, manifest, digest: digestBytes(qManifest(manifest)) };
+}
+
+function qManifest(manifest) {
+  return JSON.stringify(Object.fromEntries(Object.entries(manifest).sort(([left], [right]) => left.localeCompare(right))));
+}
+
+async function startFixtureOwner(peer, expectedHash, { control, project, folder }) {
+  assert.ok(isAbsolute(peer), 'Use an absolute deterministic owner executable');
+  assert.match(expectedHash ?? '', /^[a-f0-9]{64}$/);
+  assert.equal(await digest(peer), expectedHash, 'The deterministic Workbench owner hash differs');
+  const child = spawn(peer, ['--exact', 'workbench::host::tests::scope_owner_subprocess', '--ignored', '--nocapture'], {
+    cwd: folder, windowsHide: true, shell: false, stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, AIRK_TEST_SCOPE_BROWSER_CONTROL: control, AIRK_TEST_SCOPE_BROWSER_PROJECT: project,
+      AIRK_TEST_SCOPE_BROWSER_FOLDER: folder, AIRK_TEST_UI_PARITY_PERMISSIONS: '1' },
+  });
+  const closed = new Promise(resolve => child.once('close', () => resolve()));
+  const lines = createInterface({ input: child.stderr });
+  const close = async () => {
+    lines.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await closed;
+  };
+  const until = AbortSignal.timeout(12000);
+  try {
+    for (;;) {
+      const [line] = await Promise.race([once(lines, 'line', { signal: until }), closed.then(() => [])]);
+      if (line === 'scope-browser-helper-ready') {
+        // Drain diagnostic output for the lifetime of the helper without recording secrets.
+        lines.on('line', () => {});
+        return { close, pid: child.pid, sha256: expectedHash };
+      }
+      if (!line) throw Error('The deterministic owner exited before it registered');
+    }
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+export async function run({ entry, project, client, control, folder, catalogRoot }) {
+  assert.match(project, /^prj_[a-f0-9]{32}$/);
+  const temporary = await realpath(tmpdir());
+  for (const candidate of [client, control, folder, catalogRoot]) {
+    const child = relative(temporary, await realpath(candidate));
+    assert.ok(child && !isAbsolute(child) && !child.startsWith('..' + sep), 'I4 path escaped its private temporary directory');
+  }
+  assert.equal(await realpath(client), join(dirname(await realpath(control)), 'program', 'runtime', 'airk.exe'));
+  const service = join(dirname(client), 'airksvc.exe');
+  const hashes = { client: await digest(client), service: await digest(service) };
+  assert.match(process.env.AIRK_VERIFY_CLIENT_SHA256 ?? '', /^[a-f0-9]{64}$/);
+  assert.match(process.env.AIRK_VERIFY_SERVICE_SHA256 ?? '', /^[a-f0-9]{64}$/);
+  assert.deepEqual(hashes, { client: process.env.AIRK_VERIFY_CLIENT_SHA256,
+    service: process.env.AIRK_VERIFY_SERVICE_SHA256 }, 'The staged fixture pair must match the verified build');
+  assert.match(entry.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
+  assert.ok(isEntry(entry.href, entry.origin), 'Expected a private local browser entry');
+  const output = process.env.AIRK_WORKBENCH_BROWSER_RECEIPT;
+  assert.ok(output && resolve(output) === output, 'Provide an absolute checked receipt path');
+  const assets = await webAssets();
+  const revision = process.env.AIRK_VERIFY_ASSET_COMMIT;
+  assert.match(revision ?? '', /^[a-f0-9]{40}$/);
+  const matches = new Map();
+  const requests = [];
+  const network = new EventEmitter();
+  const checks = [];
+  const downloads = await mkdtemp(join(temporary, 'workbench-downloads-'));
+  async function downloaded(name, action) {
+    assert.match(name, /^airk-[a-z0-9-]+\.json$/);
+    const path = join(downloads, name);
+    const events = watch(downloads);
+    const signal = AbortSignal.timeout(9000);
+    try {
+      const changed = once(events, 'change', { signal });
+      void changed.catch(() => {});
+      await action();
+      for (let next = changed; ; next = once(events, 'change', { signal })) {
+        void next.catch(() => {});
+        const result = await readFile(path).catch(error => {
+          if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error;
+        });
+        if (result) return { path, bytes: result };
+        await next;
+      }
+    } finally { events.close(); }
+  }
+  const start = performance.now();
+  let browser;
+  let owner;
+  let fetchFailure;
+  const served = [];
+  const substitution = new Set();
+  async function fulfill(data) {
+    const url = new URL(data.request.url);
+    assert.equal(url.origin, entry.origin);
+    assert.equal(data.request.method, 'GET');
+    assert.equal(url.search, '');
+    const asset = assets.files.get(url.pathname);
+    if (asset) {
+      await browser.call('Fetch.fulfillRequest', { requestId: data.requestId, responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: asset.mime },
+          { name: 'X-Content-Type-Options', value: 'nosniff' },
+          { name: 'Cache-Control', value: 'no-store' }],
+        body: asset.bytes.toString('base64') });
+    } else {
+      assert.ok(url.pathname.startsWith('/admin/spaces/') && data.resourceType === 'Document',
+        'Only an ordinary Admin shell document may be substituted');
+      if (data.responseStatusCode !== 200) {
+        await browser.call('Fetch.continueResponse', { requestId: data.requestId });
+        return;
+      }
+      const contentType = data.responseHeaders.find(row => row.name.toLowerCase() === 'content-type');
+      assert.match(contentType?.value ?? '', /^text\/html/);
+      const excluded = new Set(['content-length', 'content-encoding', 'etag']);
+      await browser.call('Fetch.fulfillRequest', { requestId: data.requestId, responseCode: 200,
+        responseHeaders: data.responseHeaders.filter(row => !excluded.has(row.name.toLowerCase())),
+        body: assets.html.toString('base64') });
+    }
+    served.push(url.pathname);
+  }
+  browser = await browserHarness((event, data) => {
+    if (event === 'Fetch.requestPaused') {
+      const pending = fulfill(data).catch(error => { fetchFailure ??= error; });
+      substitution.add(pending);
+      void pending.finally(() => substitution.delete(pending));
+    }
+    const endpoint = entry.origin + '/admin/api/v1/spaces/' + project + '/call/';
+    if (event === 'Network.requestWillBeSent' &&
+        ['search.call', 'workbench.record.recipe'].some(operation => data.request.url === endpoint + operation)) {
+      if (typeof data.request.postData === 'string') {
+        const row = { id: data.requestId, payload: data.request.postData };
+        requests.push(row);
+        matches.set(row.id, row);
+      }
+    } else if (event === 'Network.responseReceived') {
+      const row = matches.get(data.requestId);
+      if (row) row.http_status = data.response.status;
+    } else if (event === 'Network.loadingFinished') {
+      const row = matches.get(data.requestId);
+      if (row) { row.ready = true; network.emit('completed'); }
+    }
+  });
+  let predicate;
+  const wait = async condition => {
+    predicate = condition;
+    if (fetchFailure) throw fetchFailure;
+    await browser.observed(condition);
+    if (fetchFailure) throw fetchFailure;
+  };
+  const click = async selector => {
+    await wait('!!(' + selector + ') && !(' + selector + ').matches(\":disabled\")');
+    await browser.evaluate('(' + selector + ').click()');
+  };
+  const fill = async (selector, value) => {
+    await wait('!!(' + selector + ') && !(' + selector + ').disabled');
+    await browser.evaluate(enter(selector, value));
+  };
+  const shown = (selector, value) =>
+    wait('(' + selector + ')?.innerText.includes(' + expression(value) + ')');
+  const nav = async label => {
+    await click(textButton(label, '.wk-rail nav a, .wk-rail nav button'));
+    await wait(element('.wk-rail nav [aria-current=page][aria-label=' + expression(label) + ']'));
+    checks.push({ action: 'Rail to ' + label });
+  };
+  const publicCase = (action, fields = {}) => checks.push({ action, ...fields });
+  const searchField = element('#wb-query');
+  const source = 'api/probe.rs';
+  const needle = 'wb_probe';
+  const missing = 'no-such-airk-workbench-control-marker';
+  async function search(query) {
+    await fill(searchField, query);
+    await browser.evaluate(searchField + '.form.requestSubmit()');
+    await wait('!document.querySelector(".wb-search [aria-busy=true]") && !!document.querySelector("#wb-results, .wk-selection-state, .wb-search [role=alert]")');
+  }
+  async function compareRead(action, requestMatch, sentinel) {
+    const signal = AbortSignal.timeout(5000);
+    let last;
+    for (;;) {
+      last = requests.findLast(row => row.ready && row.payload.includes(requestMatch));
+      if (last) break;
+      await once(network, 'completed', { signal });
+    }
+    assert.equal(last.http_status, 200, 'Native read HTTP status');
+    const { body, base64Encoded } = await browser.call('Network.getResponseBody', { requestId: last.id });
+    const replyText = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body;
+    const reply = JSON.parse(replyText);
+    assert.equal(reply.ok, true, 'Native call refused');
+    assert.ok(reply.result && reply.result.result?.isError !== true, 'Native call did not return a successful result');
+    assert.ok(!sentinel || replyText.includes(sentinel), 'Native result omitted the independently known fixture value');
+    publicCase(action, { status: last.http_status, native_body_sha256: digestBytes(replyText) });
+    return reply.result.result?.structuredContent;
+  }
+
+  const failures = [];
+  async function check(action, work) {
+    try { await work(); }
+    catch (error) {
+      const visible = await browser.evaluate('({ title: document.title, path: location.pathname, headings: ' +
+        '[...document.querySelectorAll("h1")].map(node => node.textContent), alerts: ' +
+        '[...document.querySelectorAll("[role=alert]")].map(node => node.textContent.slice(0, 400)) })').catch(() => undefined);
+      const native = await Promise.all(requests.filter(row => row.ready).slice(-3).map(async row => {
+        const answer = await browser.call('Network.getResponseBody', { requestId: row.id }).catch(() => undefined);
+        if (!answer || answer.base64Encoded) return undefined;
+        const value = JSON.parse(answer.body);
+        const tool = JSON.parse(row.payload).method?.tools_call;
+        const failure = value.error ?? value.result?.result?.structuredContent?.error;
+        return { tool: tool?.tool, arguments: tool?.arguments, status: row.http_status,
+          is_error: value.result?.result?.isError, code: failure?.code, message: failure?.message };
+      })).catch(() => undefined);
+      failures.push({ action, name: error.name, message: withoutEntry(error.message).slice(0, 1200), predicate, visible, native });
+    }
+  }
+  try {
+    const peer = process.env.AIRK_VERIFY_OWNER_PEER;
+    if (peer) owner = await startFixtureOwner(peer, process.env.AIRK_VERIFY_OWNER_SHA256, { control, project, folder });
+    await browser.call('Network.enable');
+    await browser.call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+    await browser.call('Fetch.enable', { patterns: [
+      { urlPattern: entry.origin + '/admin/spaces/*', resourceType: 'Document', requestStage: 'Response' },
+      ...[...assets.files.keys()].map(path => ({ urlPattern: entry.origin + path, requestStage: 'Request' })),
+    ] });
+    const entered = await browser.call('Page.navigate', { url: entry.href });
+    assert.equal(entered.errorText, undefined, 'I4 browser launch failed');
+    await wait('location.origin === ' + expression(entry.origin) + ' && /index-library/.test(location.pathname)');
+    const searchRoute = '/admin/spaces/' + project + '/workbench/search';
+    await browser.call('Page.navigate', { url: entry.origin + searchRoute });
+    await wait(element('#wb-query'));
+    await wait(element('.wk-rail [aria-current=page][aria-label=Search]'));
+
+    const switcher = element('button.airk-appearance-toggle[role=switch]');
+    await wait(switcher + '?.getAttribute("aria-checked") === "true"');
+    await click(switcher);
+    await wait('document.body.dataset.airkAppearance === "light"');
+    await click(switcher);
+    await wait('document.body.dataset.airkAppearance === "dark"');
+    publicCase('Appearance switch changes both palettes on the authenticated page');
+
+    await check('Search and indexed source', async () => {
+      await search(needle);
+      await shown(element('[aria-labelledby=wb-results]'), source);
+      await shown(element('[aria-labelledby=wb-results]'), needle);
+      await compareRead('Search and rendered passage locator', '"query":"' + needle + '"', source);
+      const firstPassage = element('[aria-labelledby=wb-results] [data-help-action=open-citation]');
+      await click(firstPassage);
+      await click(textButton('Inspect source →'));
+      await shown(element('.wb-viewer'), needle);
+      await shown(element('.wb-viewer'), source);
+      await compareRead('Inspect passage and its indexed lines', '"airk_read_file"', needle);
+      await click(textButton('Close viewer'));
+
+      await search(missing);
+      await shown(element('.wb-search'), 'No matches');
+      await compareRead('Search without matches', '"query":"' + missing + '"');
+      assert.equal(await browser.evaluate(searchField + '.value'), missing, 'An empty read preserves the query');
+
+    });
+    await check('Evidence desk', async () => {
+      await nav('Evidence desk');
+      const evidence = element('.wk-work');
+      await shown(evidence, 'Evidence task');
+      const readForm = element('[aria-label="Project evidence"] form:has(input)');
+      await fill(readForm + '?.querySelector("input")', needle);
+      await browser.evaluate(readForm + '.requestSubmit()');
+      await shown(evidence, source);
+      await compareRead('Evidence search shows the matching indexed source', '"airk_search"', source);
+      const technical = element('.wk-work details.airk-technical-details');
+      await wait(technical + ' && !' + technical + '.open');
+      await click(technical + '.querySelector("summary")');
+      await wait(technical + '.open');
+      await click(technical + '.querySelector("summary")');
+      await nav('Search');
+
+    });
+    await check('Local records and saved searches', async () => {
+      await nav('Local records');
+      const transfer = element('[aria-label="Record transfer"]');
+      await click(textButton('Review portable downloads'));
+      await shown(transfer, 'available for transfer');
+      publicCase('Record transfer list displays the fixture’s empty record class');
+      await click(textButton('Saved searches and workflow guides', '.wk-work summary'));
+      const folderPicker = element('[aria-label="Saved searches and workflow guides"] select');
+      await wait(folderPicker + '?.options.length > 1');
+      await browser.evaluate(`(() => {
+        const select = ${folderPicker};
+        const folder = [...select.options].find(option => option.text === 'combined2');
+        if (!folder) throw Error('The service omitted the seeded index from the recipe folder picker');
+        select.value = folder.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await click(textButton('Saved searches and guides', '.wk-work summary'));
+      const namedInput = label => '[...document.querySelectorAll(".wk-work label")].find(node => ' +
+        'node.getClientRects().length && node.textContent.trim() === ' + expression(label) + ')?.querySelector("input")';
+      await fill(namedInput('Record name'), 'Harbor API review');
+      await fill(namedInput('Search query'), needle);
+      await click(textButton('Save search'));
+      await shown(element('.wk-work'), 'Saved Harbor API review.');
+      await click(textButton('List saved recipes'));
+      await click(textButton('Harbor API review'));
+      const details = element('[aria-label="Saved search or guide details"]');
+      await shown(details, 'Query wb_probe');
+      await click(textButton('Run saved search'));
+      await shown(details, source);
+      await compareRead('Save, list, open and replay a scoped search', '"query":"' + needle + '"', source);
+
+      await check('Reviewed record download', async () => {
+        await browser.evaluate(`(() => {
+          const selected = ${transfer}.querySelector('select');
+          selected.value = 'saved_query';
+          selected.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await click(textButton('Review portable downloads', '[aria-label="Record transfer"] button'));
+        await click(textButton('Harbor API review · combined2', '[aria-label="Available records"] button'));
+        const review = element('[aria-label="Review record download"]');
+        await shown(review, 'Source folder');
+        await shown(review, 'combined2');
+        await shown(review, 'Citations omitted');
+        const file = await downloaded('airk-record-harbor-api-review.json',
+          () => click(textButton('Download record', '[aria-label="Record transfer"] button')));
+        await shown(transfer, 'Downloaded the reviewed record.');
+        const native = requests.findLast(row => row.ready && row.payload.includes('"workbench_record_export"'));
+        assert.ok(native, 'Download completed without a native export receipt');
+        const { body } = await browser.call('Network.getResponseBody', { requestId: native.id });
+        const response = JSON.parse(body);
+        const bundle = response.result?.result?.structuredContent?.bundle;
+        assert.equal(file.bytes.toString('utf8'), bundle);
+        publicCase('Select and download one reviewed record', { bytes: file.bytes.length, sha256: digestBytes(file.bytes) });
+      });
+
+      await check('Reviewed import', async () => {
+        const file = await downloaded('airk-recipe-classes.json', () => click(textButton('Export selected recipe classes')));
+        const { root } = await browser.call('DOM.getDocument');
+        const { nodeId } = await browser.call('DOM.querySelector', {
+          nodeId: root.nodeId, selector: '[aria-label="Saved searches and workflow guides"] input[type=file]',
+        });
+        assert.ok(nodeId, 'Local records should display its import picker');
+        await browser.call('DOM.setFileInputFiles', { nodeId, files: [file.path] });
+        const review = element('[aria-label="Review import"]');
+        await shown(review, 'airk-recipe-classes.json');
+        await shown(review, 'combined2');
+        await shown(review, 'Items reviewed');
+        publicCase('Review downloaded recipe bundle before importing');
+        await click(textButton('Import reviewed items'));
+        const working = element('[aria-label="Saved searches and workflow guides"]');
+        await wait(working + '?.innerText.includes("from airk-recipe-classes.json into combined2.")');
+        const text = await browser.evaluate(working + '.innerText');
+        const applied = requests.findLast(row => row.ready && row.payload.includes('"apply_bundle"'));
+        assert.ok(applied, 'The accepted import requires a completed native application response');
+        const { body } = await browser.call('Network.getResponseBody', { requestId: applied.id });
+        const reply = JSON.parse(body);
+        assert.equal(reply.result?.status, 'applied');
+        const accepted = reply.result.result.items.filter(item => item.outcome === 'imported');
+        assert.equal(accepted.length, 1, 'The single fresh recipe should be accepted');
+        assert.ok(text.includes('Imported 1 item from airk-recipe-classes.json into combined2.'));
+        publicCase('Apply the reviewed recipe bundle', { imported_records: 1, native_body_sha256: digestBytes(body) });
+      });
+      await nav('Search');
+    });
+    await check('Workflow guide', async () => {
+      await nav('Local records');
+      await click(textButton('Saved searches and workflow guides', '.wk-work summary'));
+      const folderPicker = element('[aria-label="Saved searches and workflow guides"] select');
+      await wait(folderPicker + '?.options.length > 1');
+      await browser.evaluate(`(() => {
+        const select = ${folderPicker};
+        select.value = [...select.options].find(option => option.text === 'combined2').value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await click(textButton('Workflow guide', '.wk-work summary'));
+      const field = label => '[...document.querySelectorAll(".wk-work label")].find(node => ' +
+        'node.getClientRects().length && node.textContent.trim() === ' + expression(label) + ')?.querySelector("input")';
+      await fill(field('Search words'), 'wb_probe');
+      await fill(field('Symbol'), 'wb_probe');
+      await fill(field('Limit to a folder within the index'), 'api');
+      await click(textButton('Preview workflow guide'));
+      const plan = element('[aria-label="Workflow guide preview"]');
+      await shown(plan, 'Searches combined2 / api.');
+      assert.ok(await browser.evaluate(plan + '?.querySelectorAll("ol li").length > 0'));
+      await compareRead('Preview named Workflow guide and show the scoped steps', '"airk_parse"');
+      await click(textButton('Run reviewed plan'));
+      const result = await compareRead('Execute the reviewed native Workflow guide', '"mode":"execute"');
+      assert.equal(result.executed, true);
+      assert.ok(Array.isArray(result.steps) && result.steps.length > 0, 'The native guide should report its attempted steps');
+      const completed = result.steps.filter(row => row.status === 'complete').length;
+      const notice = 'Completed ' + completed + ' of ' + result.steps.length + (result.steps.length === 1 ? ' guide step.' : ' guide steps.');
+      await shown(element('[aria-label="Saved searches and workflow guides"]'), notice);
+      publicCase('Guide shows the completed step count from the native result', { completed, steps: result.steps.length });
+      await nav('Search');
+    });
+    if (owner) await check('Deterministic browser turn and access policy', async () => {
+      await nav('Conversation');
+      await click(textButton('Choose or refresh clients'));
+      const picker = element('select[data-help-action=client]');
+      await wait(picker + '?.options.length >= 3');
+      await browser.evaluate(`(() => {
+        const select = ${picker};
+        select.value = 'claude';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      const settings = element('.wk-permissions');
+      if (await browser.evaluate('!!' + settings) && !await browser.evaluate(settings + '.open')) await click(settings + '.querySelector("summary")');
+      const editPolicy = element('[data-help-action=permission-level], [data-help-action=edit-mode]');
+      await wait(editPolicy);
+      await browser.evaluate(`(() => {
+        const select = ${editPolicy};
+        select.value = 'ask_before_editing';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      const folderControl = element('[data-help-action=working-folder]');
+      await wait(folderControl + '?.options.length > 1');
+      await browser.evaluate(`(() => {
+        const select = ${folderControl};
+        select.value = select.options[1].value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await fill(element('textarea[data-help-action=message]'), 'Check the isolated fixture.');
+      const prepare = element('[data-help-action=prepare-turn]');
+      const send = element('[data-help-action=send-turn]');
+      await wait(send + '?.disabled');
+      await click(prepare);
+      await wait(send + ' && !' + send + '.disabled');
+      const preview = element('.wk-preview-inspector');
+      await shown(preview, 'Ready to send');
+      await click(element('[data-help-action=open-packet]'));
+      await shown(element('.wk-work'), 'Check the isolated fixture.');
+      publicCase('Inspect the deterministic recipient and frozen outgoing message');
+      await click(send);
+      await shown(element('[aria-label="Current turn"]'), 'fixture cwd verified');
+      publicCase('Send launches only the verified deterministic peer in the selected folder');
+      await click(element('[data-help-action=stop-turn]'));
+      await wait(element('[data-help-action=stop-turn]') + '?.disabled');
+      publicCase('Stop settles the addressed deterministic turn');
+
+      const policy = element('.wk-permissions');
+      if (!await browser.evaluate(policy + '?.open')) await click(policy + '.querySelector("summary")');
+      const level = element('[data-help-action=permission-level]');
+      await wait(level);
+      await browser.evaluate(`(() => {
+        const select = ${level};
+        select.value = 'full_access';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await click(textButton('I acknowledge the Full access risk'));
+      await wait('!!(' + textButton('Revoke Full access acknowledgement') + ')');
+      publicCase('Acknowledge Full access on the deterministic client policy');
+      await click(textButton('Revoke Full access acknowledgement'));
+      await wait('!!(' + textButton('I acknowledge the Full access risk') + ')');
+      publicCase('Revoke Full access acknowledgement from the deterministic client policy');
+      await nav('Search');
+    });
+  } catch (error) {
+    failures.push({ action: 'Open authenticated Workbench', message: withoutEntry(error.message).slice(0, 1200), predicate });
+  } finally {
+    try {
+      await Promise.all(substitution);
+      await browser.close();
+    }
+    finally {
+      await owner?.close();
+      await writeFile(output, JSON.stringify({
+        schema: 1, surface: 'Browser Workbench', checks, failures,
+        deterministic_owner: owner ? { pid: owner.pid, sha256: owner.sha256, closed: true } : undefined,
+        assets: { commit: revision, sha256: assets.digest, manifest: assets.manifest, served,
+          method: 'CDP static response substitution at the fixture origin' },
+        fixture: { service, control, catalog_root: catalogRoot, port: Number(entry.port), sha256: hashes },
+        elapsed_ms: Math.round(performance.now() - start), browser: browser.observation,
+      }, null, 2) + '\n', { flag: 'wx' });
+    }
+  }
+  if (failures.length) throw Error(failures.map(failure => failure.action).join(', ') + ' did not pass. See ' + output);
+}

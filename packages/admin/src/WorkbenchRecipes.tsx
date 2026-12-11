@@ -122,6 +122,18 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
     setPreview(result.page);
   }
 
+  async function runGuide(reviewed: Record<string, unknown>) {
+    const { payload } = await read('airk_parse', executePrepared(reviewed));
+    const steps = array(payload.steps).map(fields);
+    if (payload.executed !== true || steps.length === 0) {
+      setNotice('No guide steps ran. Check the selected folder and preview the guide again.');
+      return;
+    }
+    const done = steps.filter(step => step.status === 'complete').length;
+    const count = 'Completed ' + done + ' of ' + steps.length + (steps.length === 1 ? ' guide step.' : ' guide steps.');
+    setNotice(count + (payload.truncated === true ? ' Only part of the results could be returned.' : ''));
+  }
+
   async function mutate(request: RecipeMutation) {
     check();
     const input = { selection: projectSelection(project, [index]), request };
@@ -266,7 +278,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
           <p>Searches {folderName}{planFacts.folder ? ' / ' + planFacts.folder : ''}.</p>
           <ol>{planFacts.steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
           {planFacts.calls !== undefined && planFacts.seconds !== undefined && <p>Up to {planFacts.calls} reads in {planFacts.seconds} seconds{planFacts.output !== undefined ? ', with up to ' + (planFacts.output / 1024).toLocaleString() + ' KB of results' : ''}.</p>}
-          <button type="button" onClick={() => void act(async () => { await read('airk_parse', executePrepared(plan)); })}>Run reviewed plan</button>
+          <button type="button" onClick={() => void act(() => runGuide(plan))}>Run reviewed plan</button>
           <button type="button" disabled={!title.trim()} onClick={() => void act(async () => {
             const inputs = portablePlanInputs(plan);
             const result = await mutate({ operation: 'save_read_plan', id: id(), recipe: { title, capture: 'full_text', inputs } });
@@ -309,10 +321,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
               {results && (results.length ? <ul>{results.map((row, position) => <li key={position}>
                 <strong>{row.title}</strong> {row.location}<p>{row.text}</p></li>)}</ul> : <p>No matching passages returned.</p>)}
             </> : planFacts && <><ol>{planFacts.steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
-              <button type="button" onClick={() => plan && void act(async () => {
-                const { payload } = await read('airk_parse', executePrepared(plan));
-                setNotice(payload.executed === true ? 'Workflow guide ran. Inspect the retained result below.' : 'The guide could not be run.');
-              })}>Run reviewed guide</button></>}
+              <button type="button" onClick={() => plan && void act(() => runGuide(plan))}>Run reviewed guide</button></>}
             <button type="button" onClick={() => void act(async () => {
               setReview(undefined);
               const { address } = selected;
