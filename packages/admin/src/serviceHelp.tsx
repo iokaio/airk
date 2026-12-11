@@ -24,6 +24,7 @@ export type HelpNavigationProps = {
   seq?: number;
   onNavigate?(params: URLSearchParams, replace: boolean): void;
   destinations?: Partial<Record<HelpAction, HelpDestination>>;
+  reportPanel?: JSX.Element;
 };
 type Props = HelpNavigationProps & { read?: HelpReader; manifest?: typeof manifestData | null };
 type Hit = ReturnType<typeof helpHits>[number];
@@ -63,7 +64,7 @@ function HelpLink({ label, destination }: { label: string; destination?: HelpDes
     {expanded ? <p>{destination.instruction}</p> : null}</>;
 }
 
-export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinations }: Props): JSX.Element {
+export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinations, reportPanel }: Props): JSX.Element {
   const initial = parseHelpLocation(params);
   const [query, setQuery] = useState(initial.query);
   const [installed, setInstalled] = useState(initial.installed || !read);
@@ -351,6 +352,7 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
       </> : null}
       <footer class="help-footer">{version ? <span>AIRK {version}</span> : opening ? null : <span>Version unavailable</span>}
         <HelpLink label="Report a problem" destination={destinations?.report} /></footer>
+      {reportPanel}
     </div>
   </section>;
 }

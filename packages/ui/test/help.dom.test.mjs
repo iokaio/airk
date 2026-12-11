@@ -103,11 +103,19 @@ async function capture(origin, scene) {
   const directory = process.env.AIRK_HELP_SCREENSHOTS;
   const selected = process.env.AIRK_HELP_SCREENSHOT_SCENES?.split(',');
   if (!directory || (selected && !selected.includes(scene))) return;
-  const fullPage = {
+  const viewport = process.env.AIRK_HELP_SCREENSHOT_VIEWPORT === '1';
+  const screenshot = {
     ...browser,
     async call(method, parameters) {
       if (method !== 'Page.captureScreenshot') return browser.call(method, parameters);
-      await browser.evaluate('window.scrollTo(0, 0); new Promise(resolve => requestAnimationFrame(resolve))');
+      if (viewport && scene === 'browser-report-project-picker') {
+        await browser.evaluate('document.querySelector("#help-report-draft").scrollIntoView({ block: "nearest" })');
+        assert.equal(await browser.evaluate('document.querySelector(".help-rail button").getBoundingClientRect().top >= 42'), true);
+      } else {
+        await browser.evaluate('window.scrollTo(0, 0)');
+      }
+      await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+      if (viewport) return browser.call(method, parameters);
       const { cssContentSize } = await browser.call('Page.getLayoutMetrics');
       // Chrome's document width can exclude the viewport scrollbar gutter.
       const width = Math.max(cssContentSize.width, await browser.evaluate('window.innerWidth'));
@@ -115,7 +123,14 @@ async function capture(origin, scene) {
         clip: { x: 0, y: 0, width, height: cssContentSize.height, scale: 1 } });
     },
   };
-  for (const path of await captureFixturePage(fullPage, { origin, directory, scene })) console.log(path);
+  for (const path of await captureFixturePage(screenshot, { origin, directory, scene })) {
+    if (viewport) {
+      const png = await readFile(path);
+      const expected = path.endsWith('-panel.png') ? [1280, 800] : [1520, 1000];
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], expected, path);
+    }
+    console.log(path);
+  }
 }
 
 function articleReply(topic, content, first, last, total, version = manifest.productVersion) {
@@ -454,7 +469,9 @@ for (const host of ['browser', 'editor']) {
     await hostWait('.help-empty');
     await show('no-matches');
 
-    await fill('🌟'.repeat(126), true);
+    const pastedQuestion = "How can I check that AIRK is searching the right folders in our shared workspace after we renamed a project? I can find the English notes, but searches for résumé, café, naïve and déjà vu miss the guides from Montréal. The team keeps French, German and Spanish docs alongside code. I want to verify which folders the index covers, check whether the last update finished, and find the original passages without changing any of the files or rebuilding the project. Which view should I open first?";
+    assert.ok(pastedQuestion.length <= 500 && Buffer.byteLength(pastedQuestion, 'utf8') > 500);
+    await fill(pastedQuestion, true);
     await browser.observed('document.querySelector("[role=alert]")?.textContent.includes("shorter question")');
     await show('query-too-long');
 
@@ -506,7 +523,7 @@ for (const host of ['browser', 'editor']) {
     } else {
       await click('Help home');
       await click('Report a problem');
-      await hostWait('#help-report-draft li a');
+      await hostWait('.help-body #help-report-draft li a');
       await show('report-project-picker');
     }
   }));

@@ -188,10 +188,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           requestAnimationFrame(() => document.getElementById('project-help-report')?.focus());
         } } : {
           label: 'Report a problem', instruction: 'Choose a project space, then open Help and select Report a problem to prepare a draft.',
-        } }} /> : null}
-      {route.view === 'help' && report && project ? <div id="project-help-report" tabIndex={-1}>
-        <BrowserFeedback key={space} project={space} />
-      </div> : null}
+        } }}
+        reportPanel={report && project ? <div id="project-help-report" tabIndex={-1}>
+          <BrowserFeedback key={space} project={space} />
+        </div> : undefined} /> : null}
       {route.view !== 'help' && observation?.state === 'not_found' ? <section class="wk-card">
         <p><a href={PICKER}>Choose a project space</a></p>
       </section> : null}

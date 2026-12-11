@@ -390,14 +390,14 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
             destinations={{ ...browserHelpDestinations(), report: { open: () => {
               setFeedbackProjects(true);
               requestAnimationFrame(() => document.getElementById('help-report-draft')?.focus());
-            } } }} /> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
+            } } }}
+            reportPanel={page === 'help' && feedbackProjects ? <section id="help-report-draft" class="panel" tabIndex={-1}>
+              <h2>Report a problem</h2><BrowserProjects purpose="feedback" />
+            </section> : undefined} /> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
             destinations={{ indexes: { open: () => setPage('index-library') }, workbench: { open: () => setPage('search') },
               management: { open: () => setPage('overview') },
               report: { label: 'Report a problem', instruction: 'Run AIRK: Feedback and Issue Reporting in the VS Code Command Palette to prepare a draft.' },
             }} />}
-          {browser && page === 'help' && feedbackProjects ? <section id="help-report-draft" class="panel" tabIndex={-1}>
-            <h2>Report a problem</h2><BrowserProjects purpose="feedback" />
-          </section> : null}
         </>)}
       </main>
     </div></>

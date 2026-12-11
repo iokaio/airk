@@ -21,7 +21,7 @@ function ProjectLinks({ project, purpose }: { project: KnownProject; purpose: Pi
     case 'scoring':
       return <a class="admin-action" aria-label={project.name + ' scoring options'} href={search + LOCAL_SCORING_ANCHOR}>Scoring options</a>;
     case 'feedback':
-      return <a class="admin-action" aria-label={'Report feedback for ' + project.name} href={browserPath({ space, area: 'manage', view: 'help' })}>Report feedback</a>;
+      return <a class="admin-action" aria-label={'Continue with this project, ' + project.name} href={browserPath({ space, area: 'manage', view: 'help' })}>Continue with this project</a>;
     case 'workspace':
       return <><a class="admin-action" aria-label={'Open Workbench for ' + project.name} href={search}>Open Workbench</a>
         <a class="admin-action secondary" aria-label={'Manage ' + project.name} href={browserPath({ space, area: 'manage', view: 'overview' })}>Manage</a></>;

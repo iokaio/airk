@@ -12270,3 +12270,25 @@ complete native Help results captured at the network boundary.
   captured the expired-session reader at signed join `a4e490e1f`, where
   the Management rail remains visible and returns to Overview. The sealed
   Admin asset checks remain part of integration.
+
+#### 10 December 2026 · Help gallery review corrections
+
+- Replaced the flagged gallery views with exact 1280×800 and 1520×1000
+  captures and retained the full-document images. The copied-question case
+  still crosses the 500-byte boundary. The report picker now takes focus
+  within the Help reader, keeps Help navigation visible, and uses
+  **Continue with this project** for the draft handoff.
+- Revised the guides for search modes, agent folders, and installation.
+  The main instructions explain the choice or recovery step. The search
+  flags and installer exit diagnostics are in command-line sections.
+- Offline Clippy finished in 17 seconds. Native Help generation passed 28
+  tests after a 16-second test build. The four-job Nextest run
+  `5302abfe-002f-4762-9a3f-14a0669fd92c` passed all 39 selected tests on
+  the same private target with incremental compilation. Cargo audited
+  its outputs and cache after the run. Admin passed 297, VS Code passed
+  499, Help UI passed 18, and the repository check reported 364 Help
+  mappings with four existing pending coverage items.
+- The final private screen list is
+  `temp/help-implementation/help-recheck/screen-list.md`. It links the
+  exact-size views and the full-document evidence, including the approved
+  expired-session capture from Browser Admin.

@@ -124,7 +124,6 @@ const CLI_REFERENCE_GUIDES: &[&str] = &[
     "workbench-read-document",
     "old-tools-gone",
     "three-agent-tools",
-    "install-airk",
     "install-silent",
     "verify-install",
     "upgrade-airk",
@@ -316,7 +315,31 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
     // Each task's terms, in the help documents that now hold them (the old topics were split into
     // documents on 28 November 2026; `list_scopes` left with the MCP surface, question 22).
     for (topic, required) in [
-        ("install-airk", vec!["Windows", "exit 11"]),
+        (
+            "install-airk",
+            vec![
+                "Open a new terminal",
+                "If setup reports a failure",
+                "How do I check that AIRK installed correctly?",
+            ],
+        ),
+        (
+            "verify-install",
+            vec![
+                "### Command line",
+                "On Windows, exit 11",
+                "keep those files",
+            ],
+        ),
+        (
+            "search-modes",
+            vec![
+                "Search by words",
+                "Search by meaning",
+                "### Command line",
+                "`--mode lexical`",
+            ],
+        ),
         (
             "install-silent",
             vec![
@@ -353,7 +376,13 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         ("connect-repair", vec!["agents repair"]),
         (
             "scope-which-index",
-            vec!["neither choice is available", "MCP roots"],
+            vec![
+                "neither choice is available",
+                "folder chosen by the agent client",
+                "nearest saved workspace default",
+                "### Connection reference",
+                "MCP roots",
+            ],
         ),
         (
             "request-recovery",

@@ -1146,7 +1146,7 @@ test('Admin Help opens a project feedback form and only Submit queues the review
   await browser.observed(report + ' && document.querySelector(".wk-breadcrumb strong")?.textContent === "Developer fixtures"');
   assert.equal(feedback().length, 0);
   await browser.evaluate(report + '.click()');
-  await browser.observed(button('Open feedback form'));
+  await browser.observed('document.querySelector(".help-body #project-help-report") && ' + button('Open feedback form'));
   assert.equal(feedback().length, 0);
   await click('Open feedback form'); await browser.observed('document.body.innerText.includes("workbench_helper_unavailable")');
   assert.ok((await browser.evaluate('document.body.innerText')).includes('airk workbench --web --project ' + project));

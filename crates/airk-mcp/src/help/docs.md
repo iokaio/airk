@@ -83,15 +83,13 @@ words: install, installation, download, installer, setup, get started, getting s
 
 1. Download the installer, or the manual ZIP, for your system from https://airk.ioka.io/index.html and verify the release digests and signatures.
 2. Run it. AIRK Service installs by itself. The VS Code extension is a separate, optional product; neither installs or updates the other silently.
-3. Windows setup and the VS Code extension remove the recognized obsolete AIRK command wrapper. Copy-only setup adds no PATH entry. Open a fresh terminal so PATH changes apply. Run `airk version --output json` and `airk service status --output json`.
-4. Start the service on purpose with `airk service start`, then open Admin with `airk open`.
-5. Create your first index, then open Agents to connect a client.
+3. Open a new terminal after installation. Follow **How do I check that AIRK installed correctly?** to verify the installed version and whether the service is running. If the terminal cannot find AIRK, check whether setup added it to your command path. A copy-only install leaves that choice to you.
+4. If the service is stopped, follow **How do I start, stop or restart the service?**, then open Admin to create your first index. Open **Agents** if you want to connect a client.
+5. If setup reports a failure, read the message before trying again. Use the installation check guide to tell whether setup finished and whether AIRK is available in the new terminal.
 
 The release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs. The service, the CLI, Admin and standalone agents all work without VS Code.
 
-To install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open Extensions, open the … menu and choose Install from VSIX…, or run `code --install-extension airk-1.9.0.vsix` from the download folder.
-
-Native finalization, readiness and PATH failures exit nonzero; on Windows a finalization failure is exit 11 and keeps private recovery material.
+To install the optional VS Code extension yourself, download the universal VSIX from the downloads page. In VS Code, open **Extensions**, then choose **Install from VSIX…** from the menu.
 
 ## install-silent
 title: How do I install AIRK without prompts?
@@ -108,11 +106,17 @@ On Linux and macOS --yes is an alias, a predecessor reset needs `--acknowledge-r
 title: How do I check that AIRK installed correctly?
 words: verify install, check version, airk not found, command not found, path, rk, installation check, which version, terminal
 
-Open a new terminal (an old one keeps its old PATH) and run:
-- `airk version --output json`: the CLI version, its contracts and the discovered installation.
-- `airk service status --output json`: whether the service is installed and running.
+Open a fresh terminal so it picks up changes made by setup. Check the version in that terminal and check whether the service is running. If the terminal cannot find AIRK, review the install location and command path first. If AIRK is installed and stopped, use the service startup guide before opening Admin. The Help footer and the VS Code extension show their own versions.
 
-Neither command starts the service. If airk is not found, see how it resolves: `Get-Command airk -All` or `where.exe airk` on Windows. Setup may also offer the shortcut rk for airk and records the alias it chose in airkctl-aliases.txt; if you chose no alias, use airk. A version shown in Help or in the extension does not identify the installed service; these commands do.
+### Command line
+
+Run `airk version` and `airk service status` for readable checks. Add `--output json` to either command if you need the structured output for troubleshooting. Both are read-only.
+
+On Windows, use `Get-Command airk -All` or `where.exe airk` to check which command the terminal found. Setup can add the shortcut `rk` and records its choice in airkctl-aliases.txt. Windows setup and the extension remove recognized obsolete AIRK command wrappers. A copy-only install does not set the command path.
+
+Setup returns a nonzero process exit status if installation cannot finish, the service is not ready or a command-path update fails. On Windows, exit 11 means setup could not finish and kept the local recovery material. Review the setup message and keep those files until you resolve the failure.
+
+To install the optional extension from a terminal, run `code --install-extension airk-1.9.0.vsix` from the download folder.
 
 ## upgrade-airk
 title: How do I upgrade AIRK?
@@ -300,12 +304,13 @@ Open **Indexes and sources**, choose the index by name and folder, then review r
 title: How do I search by meaning instead of exact words?
 words: semantic search, vector, hybrid, lexical, search modes, conceptual search, airk search, embedding, similar code
 
-Search in Workbench returns indexed evidence with its original location and revision.
-- --mode lexical: exact terms, joined with AND. Punctuation and quotes separate terms; quotes do not make a phrase. Order is stable, not by relevance.
-- --mode vector and --mode hybrid: similarity search for conceptual questions. They need the local model and selected vectors to be ready, and refuse rather than fall back when they are not.
-Without --mode the index's saved search policy applies.
+Search by words when you know the terms that appear in a file. AIRK looks for all the terms you enter, treats quotes and punctuation as separators, and returns matches in a stable order. Search by meaning when you want related passages that may use different words. Meaning-based search needs the local model and the relevant passages to finish indexing. If that search is unavailable, you can choose to search by words.
 
-Filter by path, language or evidence type to narrow the search. Querying does not download a model. Service setup is a separate step. Semantic search uses the bundled MiniLM encoder.
+Filter by path, language or evidence type to narrow the results. Each result keeps its original location and indexed revision. Meaning-based search uses the bundled MiniLM encoder. Searching does not download a model.
+
+### Command line
+
+Use `--mode lexical` to match words, `--mode vector` to match meaning, or `--mode hybrid` to combine them. Omit `--mode` to use the index's saved search policy. When the model or selected vectors are unavailable, vector and hybrid searches report the problem without changing modes.
 
 ## scope-which-index
 title: Which index does my agent read?
@@ -313,9 +318,13 @@ words: scope, which index, agent scope, read scope, index set, default scope, wo
 
 Your agent reads the folders you selected when you connected it, or the default folders for this workspace.
 
-1. Check the index or index set chosen when the agent was connected. A name matches an index set first, then an index.
-2. If the connection has no assigned folders, AIRK uses the default for the closest enclosing workspace folder. The agent client supplies the open folder through its MCP roots. Windows compares paths without case.
+1. Check the index or index set chosen when the agent was connected. A shared name selects the index set first.
+2. If the connection has no assigned folders, AIRK starts with the folder chosen by the agent client. It uses the nearest saved workspace default, checking that folder and then its parent folders.
 3. If neither choice is available, connect the agent with the intended folders or save a workspace default before repeating the read.
+
+### Connection reference
+
+The agent client supplies its chosen folder through MCP roots. On Windows AIRK compares folder names without regard to letter case.
 
 ## scope-default
 title: How do I set the default scope for a folder?
