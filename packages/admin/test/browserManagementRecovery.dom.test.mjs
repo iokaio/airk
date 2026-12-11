@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -88,7 +88,7 @@ async function withPage(t, view, answer, exercise) {
     if (request.url === route) {
       response.writeHead(200, { 'Content-Type': 'text/html',
         'Set-Cookie': 'airk_admin=fixture; HttpOnly; SameSite=Strict; Path=/admin' });
-      response.end('<!doctype html><div id="app"></div>');
+      response.end('<!doctype html><div id="app"></div><script defer src="/admin-fixture.js"></script>');
       return;
     }
     if (request.url === '/admin-fixture.js') {
@@ -123,11 +123,17 @@ async function withPage(t, view, answer, exercise) {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    browser = await browserHarness();
     const url = 'http://127.0.0.1:' + server.address().port + route;
-    await browser.call('Page.navigate', { url });
-    await browser.observed("!!document.querySelector('#app')");
-    await browser.evaluate("document.head.append(Object.assign(document.createElement('script'), { src: '/admin-fixture.js' })); true");
+    const navigation = new EventEmitter();
+    let frameId;
+    browser = await browserHarness((method, params) => {
+      if (method === 'Page.frameNavigated' && !params.frame.parentId && params.frame.url === url) frameId = params.frame.id;
+      if (method === 'Page.frameStoppedLoading' && params.frameId === frameId) navigation.emit('loaded');
+    });
+    await Promise.all([
+      once(navigation, 'loaded', { signal: AbortSignal.timeout(5_000) }),
+      browser.call('Page.navigate', { url }),
+    ]);
     await exercise(browser, calls, url);
   } finally {
     try { await browser?.close(); } finally {
@@ -179,18 +185,36 @@ for (const replacement of replacementCases) {
   test('browser Admin ' + replacement.title, edge, async t => {
     const original = '11111111111111111111111111111111';
     const preparation = '37373737373737373737373737373737';
-    let service = 'original';
+    const originalHealth = { observation: { instance: original } };
+    const probes = [
+      { name: 'unavailable' },
+      { name: 'original', result: originalHealth },
+      { name: 'replacement', result: replacement.reply },
+    ].map(probe => ({ ...probe, release: Promise.withResolvers(), arrived: false }));
+    const [unavailable, originalAvailable, replacementAvailable] = probes;
+    const health = new EventEmitter();
+    let stopSubmitted = false;
+    let nextProbe = 0;
     let replacementCookie;
-    await withPage(t, 'service', (operation, body, cookie) => {
+    const releaseProbe = async probe => {
+      if (!probe.arrived) await once(health, probe.name, { signal: AbortSignal.timeout(5_000) });
+      probe.release.resolve();
+    };
+    await withPage(t, 'service', async (operation, body, cookie) => {
       if (operation === 'service.health') {
-        if (service === 'unavailable') return;
-        if (service === 'original') return { observation: { instance: original } };
-        replacementCookie = cookie;
-        return replacement.reply;
+        if (!stopSubmitted) return originalHealth;
+        const probe = probes[nextProbe++];
+        if (!probe) return replacement.reply;
+        probe.arrived = true;
+        if (probe.name === 'replacement') replacementCookie = cookie;
+        health.emit(probe.name);
+        // A poll can arrive before the test sees the preceding status in the DOM.
+        await probe.release.promise;
+        return probe.result;
       }
       if (operation === 'service.stop') {
         if (body.prepared === preparation) {
-          service = 'unavailable';
+          stopSubmitted = true;
           return;
         }
         return { preparation, receipt_operation: null };
@@ -200,33 +224,37 @@ for (const replacement of replacementCases) {
       const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('button')?.textContent === 'Stop')";
       const status = "document.querySelector('[aria-label=\"Service lifecycle\"] [role=\"status\"]')?.textContent";
       const sessions = "window.sessionWitness.sessions.map(session => session?.serviceInstance ?? null)";
+      const observeProbe = (probe, condition) => Promise.all([releaseProbe(probe), browser.observed(condition)]);
       await browser.observed("document.querySelector('main')?.textContent.includes('Last observed') && !!" + stopForm);
       assert.deepEqual(await browser.evaluate(sessions), [original]);
 
       await browser.evaluate("(() => { const form = " + stopForm + "; form.closest('details').open = true; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
       await browser.observed('!' + stopForm + ".querySelector('button').disabled");
-      await browser.evaluate(stopForm + ".querySelector('button').click()");
-      await browser.observed(status + "?.includes('Stop outcome unknown. Check service status. Service unavailable')");
+      try {
+        await browser.evaluate(stopForm + ".querySelector('button').click()");
+        await observeProbe(unavailable, status + "?.includes('Stop outcome unknown. Check service status. Service unavailable')");
 
-      service = 'original';
-      await browser.observed(status + "?.includes('The original service still answers.')");
-      assert.equal(await browser.evaluate('window.sessionWitness.currentSession() === window.sessionWitness.sessions[0]'), true);
-      assert.equal(await browser.evaluate(stopForm + ".querySelector('button').disabled"), true);
-      const originalCallCount = calls.filter(call => call.operation === 'service.resources').length;
+        await observeProbe(originalAvailable, status + "?.includes('The original service still answers.')");
+        assert.equal(await browser.evaluate('window.sessionWitness.currentSession() === window.sessionWitness.sessions[0]'), true);
+        assert.equal(await browser.evaluate(stopForm + ".querySelector('button').disabled"), true);
+        const originalCallCount = calls.filter(call => call.operation === 'service.resources').length;
 
-      service = 'replacement';
-      await browser.observed(status + ' === ' + JSON.stringify('Stop outcome unknown. Check service status. ' + replacement.status));
-      assert.equal(replacementCookie, 'airk_admin=fixture');
-      assert.equal(await browser.evaluate('window.sessionWitness.currentSession()'), null);
-      assert.deepEqual(await browser.evaluate(sessions), [original, null]);
-      assert.equal(await browser.evaluate("!!document.querySelector('.gate') && !document.querySelector('main.admin-workspace, main[aria-label=\"Admin workspace\"]')"), true);
-      assert.equal(await browser.evaluate("document.querySelector('.gate p code')?.textContent"), 'airk open');
-      assert.equal(await browser.evaluate('location.href'), url);
-      assert.equal(calls.filter(call => call.operation === 'service.resources').length, originalCallCount);
-      assert.deepEqual(calls.filter(call => ['service.stop', 'service.restart'].includes(call.operation)), [
-        { operation: 'service.stop', body: { lifecycle: { action: 'stop' } }, method: 'POST', intent: '1' },
-        { operation: 'service.stop', body: { prepared: preparation }, method: 'POST', intent: '1' },
-      ]);
+        await observeProbe(replacementAvailable, status + ' === ' + JSON.stringify('Stop outcome unknown. Check service status. ' + replacement.status));
+        assert.equal(nextProbe, probes.length);
+        assert.equal(replacementCookie, 'airk_admin=fixture');
+        assert.equal(await browser.evaluate('window.sessionWitness.currentSession()'), null);
+        assert.deepEqual(await browser.evaluate(sessions), [original, null]);
+        assert.equal(await browser.evaluate("!!document.querySelector('.gate') && !document.querySelector('main.admin-workspace, main[aria-label=\"Admin workspace\"]')"), true);
+        assert.equal(await browser.evaluate("document.querySelector('.gate p code')?.textContent"), 'airk open');
+        assert.equal(await browser.evaluate('location.href'), url);
+        assert.equal(calls.filter(call => call.operation === 'service.resources').length, originalCallCount);
+        assert.deepEqual(calls.filter(call => ['service.stop', 'service.restart'].includes(call.operation)), [
+          { operation: 'service.stop', body: { lifecycle: { action: 'stop' } }, method: 'POST', intent: '1' },
+          { operation: 'service.stop', body: { prepared: preparation }, method: 'POST', intent: '1' },
+        ]);
+      } finally {
+        for (const probe of probes) probe.release.resolve();
+      }
     });
   });
 }
