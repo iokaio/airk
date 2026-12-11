@@ -2129,15 +2129,21 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
   const [receipt, runReceipt] = useCall();
   const [dismissed, setDismissed] = useState(false);
   const [showCurrentStatus, setShowCurrentStatus] = useState(true);
-  const snapshot = okResult(status)?.index_id === props.indexId ? rec(okResult(status)?.snapshot) : null;
+  const observed = okResult(status);
+  const snapshot = observed?.index_id === props.indexId ? rec(observed.snapshot) : null;
   const policy = rec(snapshot?.policy);
   useEffect(() => { props.onSnapshot?.(policy); }, [policy]);
   const operationId = str(snapshot?.operation_id) ?? '';
-  const valid = isIncarnation(operationId);
+  const application = rec(snapshot?.application);
+  const cleanupPending = application?.physical_cleanup_pending === true;
+  const jobState = rec(observed?.job)?.state;
+  const canResume = isIncarnation(operationId) && (snapshot?.application === null || cleanupPending) &&
+    (jobState === 'failed' || jobState === 'canceled' || cleanupPending && jobState === 'succeeded');
+  const latestComplete = showCurrentStatus && application?.physical_cleanup_pending === false;
   const name = props.name ?? 'the selected folder';
   const generated = useGeneratedReceipt(OPS.catalogPolicyResume, OPS.catalogPolicyResumeReceipt, props.indexId, runResume, runReceipt);
   const resumeNow = (): void => {
-    if (!valid || dismissed) return;
+    if (!canResume || dismissed) return;
     setShowCurrentStatus(false);
     void generated.generate(body.policyResume(props.indexId, operationId), body.policyResumeReceipt(props.indexId, operationId));
   };
@@ -2177,15 +2183,15 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
           success: result => ({ title: (previous ? 'Current source policy for ' : 'Source policy for ') + name, status: snapshot
             ? policyStage(rec(result)?.job, snapshot.application) : 'No source policy change was reported.' }),
         }} />}
-      {valid && !dismissed && <p>Review resuming the saved source policy change for {name}.</p>}
+      {canResume && !dismissed && <p>Review resuming the saved source policy change for {name}.</p>}
       <div class="row">
-        <button
+        {canResume && <button
           type="button"
-          disabled={!valid || dismissed || shownResume.phase === 'pending' || generated.locked}
+          disabled={dismissed || shownResume.phase === 'pending' || generated.locked}
           onClick={resumeNow}
         >
           Resume policy change
-        </button>
+        </button>}
         <button
           type="button"
           class="secondary"
@@ -2194,7 +2200,7 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
         >
           Check original request
         </button>
-        {valid && !dismissed && !generated.locked && <button type="button" class="secondary" onClick={() => setDismissed(true)}>Cancel</button>}
+        {canResume && !dismissed && !generated.locked && <button type="button" class="secondary" onClick={() => setDismissed(true)}>Cancel</button>}
       </div>
       {original ? <p class="muted">Original source policy request for {name}. {generated.held?.unresolved ? 'Check this request before making another change.' : ''}</p> : null}
       {original !== undefined && ui.TechnicalDetails({ filename: 'airk-original-source-policy-request.json',
@@ -2219,7 +2225,7 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
           const report = rec(originalReceipt?.result);
           const application = typeof report?.no_index === 'boolean' && typeof report?.physical_cleanup_pending === 'boolean' ? report : null;
           return { title: 'Original policy request for ' + name, status: savedJob
-            ? savedJob.state === 'failed' ? 'The resumed policy job failed. Check the current source policy before trying again.'
+            ? savedJob.state === 'failed' ? 'The resumed policy job failed.' + (latestComplete ? '' : ' Check the current source policy before trying again.')
               : policyStage(savedJob, application)
             : value?.expired === true ? 'The original record has expired. Check the current source policy before trying again.'
               : 'No saved result was found for the original request.' };

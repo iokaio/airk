@@ -705,8 +705,14 @@ window.adminReply = function(message) {
       }`);
       await click('Check source policy');
       await browser.observed('[...document.querySelectorAll(".airk-outcome")].some(node => node.innerText.includes("Current source policy for Coastal Atlas") && node.innerText.includes("The policy was applied."))');
-      await contains('The resumed policy job failed. Check the current source policy before trying again.');
+      await contains('The resumed policy job failed.');
+      assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Review resuming|Resume policy change|Check the current source policy before trying again/);
+      assert.equal(await browser.evaluate('window.fixtureMessages.filter(message => message.operation === "catalog.policy_resume").length'), 1);
       await capture('editor-audit-policy-checked-again', false, 'Current source policy for Coastal Atlas');
+      await browser.evaluate('window.managementFixture.replies["catalog.policy_status"].snapshot.application.physical_cleanup_pending = true');
+      await click('Check source policy');
+      await contains('The policy was applied. Storage cleanup is still pending.');
+      await browser.observed('[...document.querySelectorAll(\'[aria-label="Source policy actions"] button\')].some(button => button.textContent.trim() === "Resume policy change" && !button.disabled)');
       await browser.evaluate(`{
         const receipt = window.managementFixture.replies['catalog.policy_resume_receipt'].receipt;
         receipt.job.state = 'succeeded';

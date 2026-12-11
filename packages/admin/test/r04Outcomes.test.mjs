@@ -687,9 +687,10 @@ test('review-boundary generated callbacks require the same live session before d
 // A fresh hook host discards all component state/refs, as a keyed remount does.
 // Reuse the exact session object: a new default host session would hide this
 // custody boundary. These are actual callbacks, not DOM lifecycle qualification.
-async function observePolicy(host, props, operationId) {
+async function observePolicy(host, props, operationId, { application = null, state = 'failed' } = {}) {
   host.queue('catalog.policy_status', succeeded('catalog.policy_status',
-    { status: 'catalog_policy_status', index_id: props.indexId, snapshot: { operation_id: operationId } }));
+    { status: 'catalog_policy_status', index_id: props.indexId, snapshot: { operation_id: operationId, application },
+      job: { state } }));
   const rendered = host.render(actual.PolicyPanel, props);
   click(rendered, 'Check source policy');
   await host.idle();
@@ -697,6 +698,22 @@ async function observePolicy(host, props, operationId) {
   assert.deepEqual(read, { operation: 'catalog.policy_status', body: { catalog_policy_status: { index_id: props.indexId } } });
   return host.render(actual.PolicyPanel, props);
 }
+test('source policy resume is available only for unfinished work in a retryable phase', async () => {
+  const f = host();
+  try {
+    const props = { indexId };
+    const operationId = '59'.repeat(16);
+    for (const [state, application, available] of [
+      ['failed', null, true], ['canceled', null, true], ['running', null, false],
+      ['succeeded', { physical_cleanup_pending: true }, true],
+      ['succeeded', { physical_cleanup_pending: false }, false],
+      ['failed', { physical_cleanup_pending: false }, false],
+    ]) {
+      const tree = await observePolicy(f, props, operationId, { state, application });
+      assert.equal(Boolean(generatingControl(tree)), available, state + ' with ' + JSON.stringify(application));
+    }
+  } finally { f.close(); }
+});
 function generatingControl(tree) {
   return button(tree, 'Resume policy change');
 }
