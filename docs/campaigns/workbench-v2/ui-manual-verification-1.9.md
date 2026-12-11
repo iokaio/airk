@@ -82,6 +82,18 @@ These use real agent CLIs. The automated checks used only a test stand-in.
 | 32 | QA-run picker | Check a QA case. | You pick a witnessed run by name. You never type IDs or hashes. | |
 | 33 | Records paging | List saved records when there are more than one page. | "More records available" appears with a count. | |
 
+## VS Code and console controls proven only in parts
+
+These controls passed in two halves: against the real service and in their own UI tests. The combined path was not driven end to end.
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 36 | Impact: next changed-file page | In VS Code, run Impact on a large change in munarium, then load the next page and Show retained pages. | More changed files load in order. Retained pages reappear. | |
+| 37 | Impact: evidence problem and retry | Run Impact while one evidence read fails, for example by stopping the service partway through. | A plain problem message with retry guidance appears, and no code. | |
+| 38 | Related code: describe a change | Use Related code, then Describe a change, and type a short description. | Related files are listed for that description. | |
+| 39 | Saved records: next page | In VS Code, list saved records when there are more than one page, then Load next page. | The next page loads. | |
+| 40 | Console: formatted details (F3) | In `airk workbench`, select a result or activity and press F3. | Readable details open, not raw JSON. | |
+| 41 | Console: more activity | In the console Run activity, load more activity and select an older entry. | Older events appear in order, and the selected entry opens. | |
 ## Upgrade and uninstall
 
 | # | Check | How | Expected | Result |

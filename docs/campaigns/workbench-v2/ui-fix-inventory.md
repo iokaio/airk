@@ -85,7 +85,7 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 | Help | 84 | 76 | 0 | 8, accepted: continuation and timed retry can't happen with the shipped guides and are covered by tests. Report a problem and Workspace Trust were confirmed working in VS Code. |
 | Workbench | – | – | – | – |
 | Browser Admin | – | – | – | – |
-| VS Code panels and console | – | – | – | – |
+| VS Code panels and console | 107 | 60 | 37 | 10: each passed against the real service and in its UI tests separately, but the combined path wasn't driven. These are on the manual checklist (items 12, 32 and 36–41). |
 | VS Code Management | – | – | – | – |
 
 ## Found by the control check, awaiting owner review
