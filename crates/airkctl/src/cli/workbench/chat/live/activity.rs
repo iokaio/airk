@@ -386,7 +386,9 @@ fn packet_summary(packet: &super::TurnRequest, count: usize) -> Result<String, E
                     .next()
                     .unwrap_or(&source.source_relative_path)
                     .to_owned(),
-                EvidenceOrigin::Screen(source) => source.screen_context.operation.tool().to_owned(),
+                EvidenceOrigin::Screen(source) => {
+                    super::views::screen_name(source.screen_context.operation).to_owned()
+                }
             });
         }
     } else if count != 0 {

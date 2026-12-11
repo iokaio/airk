@@ -1194,6 +1194,232 @@ fn exact_record_compatibility_results_name_the_item_and_keep_the_receipt() {
     assert!(!visible.contains(SESSION));
 }
 
+fn related_screen_reply() -> Value {
+    json!({
+        "schema": "airk.agent.related/1", "purpose": "change", "revision": "fixture-revision",
+        "outcome": "found", "target": { "path": "api/settlements.ts", "range": { "start": 12, "end": 18 } },
+        "locations": [{
+            "path": "workers/payout.ts", "range": { "start": 28, "end": 32 },
+            "role": "caller", "file_role": "source", "basis": "fact", "live": "current",
+            "why": "Calls the settlement queue"
+        }],
+        "tests": [{ "path": "tests/payout.test.ts", "evidence": "reference" }],
+        "more": 2, "order": "rule", "dropped": 0
+    })
+}
+
+pub(super) async fn screen_evidence_fixture() -> anyhow::Result<(Panels, Panels)> {
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
+    let server = async move {
+        let mut reads = 0;
+        loop {
+            let mut stream = tokio::select! { _ = &mut finished => break, stream = listener.accept() => stream? };
+            let wait = Duration::from_secs(4);
+            let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+            let body = match request.method {
+                ControlMethod::ToolsCall {
+                    tool,
+                    selection,
+                    arguments,
+                    ..
+                } => {
+                    assert!(matches!(selection, ToolSelection::Window { window_id, .. }
+                        if window_id == Incarnation::from_bytes([2; 16])));
+                    match tool.as_str() {
+                        "airk_status" => observation(Change::None),
+                        "airk_query_scope" => scope_listing(Change::None, &arguments),
+                        "related_code" => {
+                            reads += 1;
+                            assert_eq!(
+                                serde_json::to_value(arguments)?,
+                                json!({"target":"api/settlements.ts","response_mode":"full"})
+                            );
+                            related_screen_reply()
+                        }
+                        _ => panic!("Unexpected tool {tool}"),
+                    }
+                }
+                ControlMethod::WindowClose { .. } => Value::Null,
+                other => panic!("Unexpected control method {}", serde_json::to_value(other)?),
+            };
+            let result = json!({"isError":false,"structuredContent":body});
+            write_message(&mut stream, &ControlResponse::ToolResult { result }, wait).await?;
+        }
+        assert_eq!(
+            reads, 1,
+            "Viewing and exporting draft evidence must not repeat the tool read"
+        );
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let _done = done;
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let packet_id = Incarnation::from_bytes([4; 16]);
+        let mut chat = console_with_active_turn(temp.path(), &cursor, packet_id);
+        chat.scope.fixture_grant(
+            WindowScopeSelection {
+                namespace: Incarnation::from_bytes([9; 16]),
+                expected_catalog_revision: CatalogRevision::INITIAL,
+                index_ids: vec![INDEX.parse().unwrap()],
+                project_ids: vec![PROJECT.parse().unwrap()],
+            },
+            chat.draft.read_scope_id,
+        );
+        chat.draft.context_enabled = true;
+        chat.draft.attachment_budget_bytes = Some(4096);
+        chat.adapter = "codex".into();
+        chat.draft.destination = "Coastal Atlas review".into();
+        chat.draft.prompt = "Check what reads the settlement queue.".into();
+        let mut stdin = io::empty();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut io = Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            read_attempt: None,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Text,
+            io: &mut io,
+        };
+        let run = |chat: &mut Chat, cx: &mut Context, line: &str| {
+            let (shown, result) = capture(cx, |cx| chat.line(cx, line.into(), |_| unreachable!()));
+            result.unwrap();
+            shown
+        };
+        let exact = serde_json::to_string_pretty(&json!({
+            "arguments": { "target": "api/settlements.ts", "response_mode": "full" },
+            "result": related_screen_reply(),
+        }))
+        .unwrap();
+        run(&mut chat, &mut cx, "/related api/settlements.ts");
+        run(&mut chat, &mut cx, "/evidence add screen");
+        let screen = Panels::evidence(&chat);
+        assert_eq!(screen.body, "Include context: On · 1 item");
+        assert_eq!(screen.choices.len(), 1);
+        assert_eq!(screen.choices[0].detail.matches("Related code").count(), 1);
+        let line = run(&mut chat, &mut cx, "/context list");
+        let evidence = run(&mut chat, &mut cx, "/evidence");
+        for shown in [&screen.choices[0].detail, &line, &evidence] {
+            for field in [
+                "Related code",
+                "Target: api/settlements.ts:12",
+                "workers/payout.ts:28 · Calls the settlement queue",
+                "Test candidate · tests/payout.test.ts",
+                "2 more locations available.",
+                &format!("Attachment text: {} UTF-8 bytes", exact.len()),
+            ] {
+                assert!(shown.contains(field), "{field} missing from {shown}");
+            }
+            for hidden in [
+                "\"arguments\"",
+                "response_mode",
+                "fixture-revision",
+                "related_code",
+            ] {
+                assert!(!shown.contains(hidden), "{hidden} leaked into {shown}");
+            }
+        }
+        let export = temp.path().join("context.json");
+        run(&mut chat, &mut cx, &format!("/export {}", export.display()));
+        let exported: Value = serde_json::from_slice(&fs::read(export).unwrap()).unwrap();
+        assert_eq!(exported[0]["original_text"], exact);
+        assert_eq!(
+            exported[0]["origin"]["screen_context"]["operation"],
+            "related_code"
+        );
+        assert!(exported[0].get("summary").is_none());
+        let TurnOutcome::Ready { request, receipt } =
+            freeze_turn(&chat.draft, chat.draft.revision, packet_id).outcome
+        else {
+            panic!("The selected screen evidence must prepare");
+        };
+        let attachment: Value = serde_json::from_slice(request.attachment_bytes()).unwrap();
+        assert_eq!(attachment["items"][0]["text"], exact);
+        assert_eq!(
+            receipt.attachment_bytes as usize,
+            request.attachment_bytes().len()
+        );
+        let turn = serde_json::from_value(json!({
+            "phase":"acknowledged","receipt":{
+                "owner_id":cursor.owner_id,"process_owner_id":cursor.owner_id,
+                "conversation_id":cursor.conversation_id,"click_id":cursor.click_id,
+                "packet_id":packet_id,"packet_sha256":receipt.packet_sha256,"read_scope_id":chat.draft.read_scope_id,
+                "adapter_id":"codex","adapter_version":"fixture","executable":"fixture",
+                "destination":"Coastal Atlas review","intended_write_folder":null,"effective_edit_mode":"ask_before_editing",
+                "history":{"kind":"fresh"},"turn_kind":"work","allow_subagents":false,"child_limit":0
+            },
+            "recording_address":{"index_id":INDEX,"session_id":cursor.owner_id},
+            "vendor_session_id":null,"vendor_turn_id":null,"terminal_kind":null,"uncertain_reason":null,"stop_status":"running"
+        })).unwrap();
+        let review = Review {
+            packet: request, receipt,
+            read_binding: search::SearchBinding::read(&observation(Change::None)).unwrap(),
+            binding: serde_json::from_value(json!({
+                "adapter_id":"codex","adapter_version":"fixture","executable":"fixture","destination":"Coastal Atlas review",
+                "working_directory":".","intended_write_folder":null,"history":{"kind":"fresh"},
+                "turn_kind":"work","effective_edit_mode":"ask_before_editing","permission_revision":null
+            })).unwrap(),
+            allow_subagents: false, send_anyway: false, screen_context_scoring: None, evidence_warnings: vec![],
+        };
+        let mut activity = activity::TurnActivity::begin(&chat, &review, &turn).unwrap();
+        let trail = serde_json::from_value(json!({
+            "index_id":INDEX,"session_id":cursor.owner_id,"status":"empty","recording":"on","client_coverage":"supported",
+            "supported_capture":"outline","disclosed_capture":"outline","events":[],"gaps":[],
+            "summary":{"edited_locations":[],"test_receipt_event_ids":[]},"comparisons":[],"related_leads":[],
+            "lead_coverage":"complete","next_cursor":null
+        })).unwrap();
+        let recorded = activity.project(&trail).unwrap();
+        assert_eq!(
+            recorded["packet_summary"],
+            "Sent with this turn · 1 item · Related code (from the packet receipt)"
+        );
+        activity.output("The payout worker calls the settlement queue.");
+        let active = activity.panels();
+        assert!(!active.summary().contains("related_code"));
+
+        run(
+            &mut chat,
+            &mut cx,
+            "/evidence trim 1 | Calls the settlement queue",
+        );
+        let edited = run(&mut chat, &mut cx, "/context list");
+        assert!(edited.contains("Attachment text: 26 UTF-8 bytes"));
+        assert!(edited.contains("This screen attachment was edited."));
+        assert!(
+            !edited.contains("workers/payout.ts"),
+            "Do not describe an edited excerpt as the full original read"
+        );
+        run(&mut chat, &mut cx, "/evidence original 1");
+        assert!(run(&mut chat, &mut cx, "/context list").contains("workers/payout.ts"));
+        run(&mut chat, &mut cx, "/evidence forget 1");
+        assert!(chat.edits.screen_summaries.is_empty());
+        assert!(stdout.is_empty(), "Line mode must not print JSON on stdout");
+        (screen, active)
+    });
+    let (server, client) = tokio::join!(server, client);
+    server?;
+    Ok(client?)
+}
+
+#[tokio::test]
+async fn console_screen_evidence_summarizes_the_read_and_preserves_export_and_sent_bytes()
+-> anyhow::Result<()> {
+    screen_evidence_fixture().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()> {
     const NEXT: &str = "native-trail-cursor";

@@ -146,6 +146,11 @@ fn console_commands() -> impl Iterator<Item = &'static str> {
         ))
 }
 
+struct ScreenRead {
+    item: EvidenceDraft,
+    summary: String,
+}
+
 struct Review {
     packet: Box<TurnRequest>,
     receipt: airk_core::workbench_packet::PacketReceipt,
@@ -271,7 +276,7 @@ struct Chat {
     search: search::SearchPage,
     help: help::Help,
     unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
-    screen: Option<EvidenceDraft>,
+    screen: Option<ScreenRead>,
     working_directory: String,
     folder_name: Option<String>,
     write_root_enforced: bool,
@@ -1393,15 +1398,14 @@ impl Chat {
             if data.parse::<usize>().is_ok() {
                 self.check_search_scope()?;
             }
-            let item = if data == "screen" {
-                let mut item = self.screen.clone().ok_or_else(|| {
+            let (item, screen_summary) = if data == "screen" {
+                let read = self.screen.as_ref().ok_or_else(|| {
                     owner_error(
                         "workbench_screen_context_unavailable",
                         "Read a screen before attaching its context.",
                     )
                 })?;
-                let airk_core::workbench_packet::EvidenceOrigin::Screen(origin) = &item.origin
-                else {
+                let EvidenceOrigin::Screen(origin) = &read.item.origin else {
                     return Err(evidence_usage());
                 };
                 if self.scope.observe()?.selection.scope_identity
@@ -1412,23 +1416,27 @@ impl Chat {
                         "Read the screen again in the current scope.",
                     ));
                 }
+                let mut item = read.item.clone();
                 item.id = id()?;
-                item
+                (item, Some(read.summary.clone()))
             } else if let Some(passage) = self.search.passage(data) {
-                EvidenceDraft {
-                    id: id()?,
-                    origin: passage.origin.clone().into(),
-                    lines: passage.lines(),
-                    original_text: passage.hit.text.clone(),
-                    edit: EvidenceEdit::Original,
-                    pinned: false,
-                    removed: false,
-                }
+                (
+                    EvidenceDraft {
+                        id: id()?,
+                        origin: passage.origin.clone().into(),
+                        lines: passage.lines(),
+                        original_text: passage.hit.text.clone(),
+                        edit: EvidenceEdit::Original,
+                        pinned: false,
+                        removed: false,
+                    },
+                    None,
+                )
             } else {
                 let mut item: EvidenceDraft =
                     serde_json::from_str(data).map_err(|_| evidence_usage())?;
                 item.id = id()?;
-                item
+                (item, None)
             };
             if self.draft.evidence.len() >= 128 {
                 return Err(owner_error(
@@ -1444,6 +1452,9 @@ impl Chat {
                 self.edits
                     .source_hashes
                     .insert(item.id, (passage.origin.clone(), hash));
+            }
+            if let Some(summary) = screen_summary {
+                self.edits.screen_summaries.insert(item.id, summary);
             }
             self.draft.evidence.push(item);
         } else {
@@ -1471,6 +1482,7 @@ impl Chat {
                 ("original", None, None, None) => item.edit = EvidenceEdit::Original,
                 ("forget", None, None, None) => {
                     self.edits.source_hashes.remove(&id);
+                    self.edits.screen_summaries.remove(&id);
                     self.draft.evidence.retain(|item| item.id != id);
                 }
                 ("trim", Some(start), Some(end), None) => {
@@ -2295,7 +2307,7 @@ impl Chat {
         arguments.insert("response_mode".into(), Value::String("full".into()));
         let scope = self.scope.observe()?.selection.scope_identity;
         let response = self.scope.tool(operation.tool(), arguments.clone())?;
-        if let ControlResponse::ToolResult { result } = &response
+        let evidence = if let ControlResponse::ToolResult { result } = &response
             && result["isError"] == false
             && self.scope.observe()?.selection.scope_identity == scope
         {
@@ -2304,9 +2316,12 @@ impl Chat {
                 "arguments": arguments, "result": body,
             }))
             .map_err(|_| output_error())?;
-            self.screen = EvidenceDraft::screen(id()?, operation, scope, text).ok();
-        }
-        self.show_read(cx, operation.tool(), response)?;
+            EvidenceDraft::screen(id()?, operation, scope, text).ok()
+        } else {
+            None
+        };
+        let summary = self.show_read(cx, operation.tool(), response)?;
+        self.screen = evidence.map(|item| ScreenRead { item, summary });
         if self.screen.is_some() {
             console_write(writeln!(
                 cx.io.stderr,
@@ -2327,7 +2342,7 @@ impl Chat {
         arguments: Map<String, Value>,
     ) -> Result<(), ErrorLine> {
         let response = self.scope.tool(tool, arguments)?;
-        self.show_read(cx, tool, response)
+        self.show_read(cx, tool, response).map(drop)
     }
 
     fn show_read(
@@ -2335,7 +2350,7 @@ impl Chat {
         cx: &mut Context,
         tool: &str,
         response: ControlResponse,
-    ) -> Result<(), ErrorLine> {
+    ) -> Result<String, ErrorLine> {
         let ControlResponse::ToolResult { result } = response else {
             return Err(crate::service::refusal(&response));
         };
@@ -2352,7 +2367,8 @@ impl Chat {
         } else {
             views::read_summary(tool, &body)?
         };
-        show_value(cx, &mut self.retained_result, &result, &summary)
+        show_value(cx, &mut self.retained_result, &result, &summary)?;
+        Ok(summary)
     }
 }
 
