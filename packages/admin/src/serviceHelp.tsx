@@ -312,7 +312,7 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
         </article>
         <div class="help-article-nav">
           {related.length ? <aside class="help-box"><h2>Related topics</h2>{guideLinks(related)}</aside> : null}
-          {sections.length ? <details class="help-box"><summary>In this guide</summary>
+          {sections.length ? <details key={guide.id} class="help-box" open><summary>In this guide</summary>
             <nav aria-label="Guide sections"><ul class="help-links">{sections.map(([heading, anchor]) =>
               <li key={anchor}><button type="button" onClick={() =>
                 article.current?.querySelector<HTMLElement>(`[data-help-section="${anchor}"]`)?.focus()}><Text value={heading.text} /></button></li>)}</ul></nav>

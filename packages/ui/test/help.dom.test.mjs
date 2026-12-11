@@ -214,6 +214,7 @@ test('refused native Help suppresses code and raw response and offers installed 
     await browser.observed(`document.querySelector(${JSON.stringify(matching)})`);
     const titles = await browser.evaluate('[...document.querySelectorAll(".help-results button")].slice(0,3).map(button => button.textContent)');
     assert.ok(titles.includes(fixtureGuide.title));
+    // Keep the focused fallback scene alongside the browser and editor gallery scenes.
     await capture(origin, 'help-installed-guides');
     await fill('Which agent clients are available?');
     await browser.observed('document.querySelector(".help-results button[data-guide=workbench-manage-agents]")');
@@ -300,7 +301,7 @@ test('offline Help restores its search and article after Back, Forward and remou
     await browser.evaluate('window.unmount();window.mount();');
     await browser.observed(`document.querySelector('article')?.textContent.includes(${JSON.stringify(noProject.success)})`);
     assert.equal(await browser.evaluate('document.querySelector(".help-search input").value'), noProject.question);
-    await browser.evaluate('document.querySelector(".help-article-nav summary").click()');
+    await browser.observed('document.querySelector(".help-article-nav details[open]")');
     await click(noProject.heading);
     assert.equal(await browser.evaluate('document.activeElement.dataset.helpSection'), noProject.anchor);
     assert.equal(await browser.evaluate('document.querySelector(".help-screen").scrollWidth <= innerWidth'), true);
@@ -308,6 +309,17 @@ test('offline Help restores its search and article after Back, Forward and remou
     await browser.call('Emulation.clearDeviceMetricsOverride');
   }, true));
 
+
+test('a complete guide without sections omits the section navigator', { skip: !browserAvailable }, () => fixture(async () => {
+  const topic = manifest.native.topics.find(entry => entry.id === 'index-folder');
+  assert.ok(topic);
+  await browser.evaluate('document.querySelector(".help-start-grid button").click()');
+  await awaitRequest(1);
+  await resolves(articleReply(topic, 'Choose the folder you want to make searchable.', 1, 1, 1));
+  await browser.observed('document.querySelector(".help-article")?.textContent.includes("Choose the folder you want to make searchable.")');
+  assert.equal(await browser.evaluate('document.querySelector(".help-article-nav details, .help-article-nav nav") === null'), true);
+  assert.equal(await browser.evaluate('document.querySelector(".help-article-nav aside h2")?.textContent'), 'Related topics');
+}));
 
 async function hostFixture(host, run) {
   const require = createRequire(import.meta.url);
@@ -459,6 +471,7 @@ for (const host of ['browser', 'editor']) {
     await awaitRequest(5);
     await hostReply(articleReply(first, lines.slice(1).join('\n'), 2, lines.length, lines.length));
     await browser.observed('!document.querySelector(".help-article .help-notice")');
+    await browser.observed('document.querySelector(".help-article-nav details[open] button")?.textContent === "Command line"');
     await show('article');
     await click('← Back to search results');
     await hostWait('.help-results');

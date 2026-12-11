@@ -33,7 +33,7 @@ async function checkWorkbenchGuide(browser, native) {
   await browser.evaluate(match + '.click()');
   await browser.observed(`document.querySelector('article')?.textContent.includes(${JSON.stringify(noProject.success)}) &&
     document.querySelector('.help-footer')?.textContent.includes(${JSON.stringify(native.version)})`);
-  await browser.evaluate('document.querySelector(".help-article-nav summary").click()');
+  await browser.observed('document.querySelector(".help-article-nav details[open]")');
   await browser.evaluate(`[...document.querySelectorAll('nav[aria-label="Guide sections"] button')]
     .find(button => button.textContent === ${JSON.stringify(noProject.heading)}).click()`);
   assert.equal(await browser.evaluate('document.activeElement.dataset.helpSection'), noProject.anchor);
