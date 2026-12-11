@@ -204,13 +204,15 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       check();
       const rows = combinedRows(payload);
       if (!rows) throw Error('The service omitted the indexed origins.');
-      const publication = JSON.stringify(payload.publication_vector);
-      const vectorMembers = array(fields(payload.publication_vector).members);
+      const vector = fields(payload.publication_vector);
+      const vectorMembers = array(vector.members);
       const vectorMember = fields(vectorMembers[0]);
       const notice = publicationNotice(vectorMember);
       if (notice) throw Error('Index publication · ' + notice);
       const token = vectorMembers.length === 1 && vectorMember.index_id === indexId
         ? fields(vectorMember.publication).token : undefined;
+      if (typeof token !== 'string') throw Error('The service did not return the indexed version.');
+      const publication = JSON.stringify([vector.authority, token]);
       if (more && previous.publication !== publication) throw Error('The index publication changed. Reopen the listing.');
       const files = new Map<string,IndexedFile>();
       for (const file of more ? previous.files : []) files.set(JSON.stringify([file.origin.source_root_id,file.path]),file);
@@ -218,7 +220,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         const path = relativePath(origin.source_relative_path);
         const indexedPath = relativePath(row.path ?? fields(row.citation).path);
         const member=project.members.find(item=>item.id===indexId);
-        if (!path || !indexedPath || typeof token !== 'string' || origin.publication.token !== token
+        if (!path || !indexedPath || origin.publication.token !== token
           || origin.index_id!==indexId || origin.project_ids.length!==1 || origin.project_ids[0]!==project.id
           || !member?.roots.some(root=>!root.missing && root.id===origin.source_root_id)) throw Error('An indexed file has a different origin.');
         files.set(JSON.stringify([origin.source_root_id,path]),{path,indexedPath,origin});
