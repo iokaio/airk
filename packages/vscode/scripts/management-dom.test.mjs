@@ -294,6 +294,41 @@ test('Management mounts shared pages using scoped fixture responses and named co
     indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476',
     retryable: false, action: 'reindex', message: 'This index was built with a previous vector engine. Open Management and reindex it to search again.',
   } };
+  const operationId = '63'.repeat(16);
+  const additional = 'C:/Field Archive';
+  const before = { primary_root: folder, aliases: {} };
+  const after = { primary_root: folder, aliases: { archive: additional } };
+  const request = { operation: { operation: 'begin_index_source_change', id: index, plan: {
+    before, after, configuration: { configuration: { operation: 'add_root', alias: 'archive', path: additional } },
+  } } };
+  const sourceObservation = { begin: { request, metadata: { operation_id: operationId } },
+    job: { state: 'running' }, configuration_result: null, completion: null };
+  Object.assign(replies, {
+    'indexes.prepare_configuration': { status: 'configuration_prepared', request: {
+      incarnation: instance, settings: '82'.repeat(32), configuration: { operation: 'vectors', enabled: true },
+    } },
+    'catalog.pending_source': { status: 'catalog_pending_source_change', index_id: index, observation: sourceObservation },
+    'catalog.source_observation': { status: 'catalog_source_change_observation', observation: {
+      ...sourceObservation, job: { state: 'succeeded' }, configuration_result: { status: 'configuration_applied' },
+    } },
+    'catalog.source_resolve': { status: 'catalog_source_change_resolved', observation: {
+      ...sourceObservation, job: { state: 'succeeded' }, completion: { schema: 1 },
+    } },
+    'catalog.policy_status': { status: 'catalog_policy_status', index_id: index, snapshot: {
+      operation_id: operationId, policy: { roots: [{ id: source, canonical_path: folder }],
+        positive_includes: null, denies: [{ source_root_id: source, kind: 'subtree', path: 'drafts' }] },
+      application: null,
+    }, job: { state: 'failed' } },
+    'catalog.policy_resume': { status: 'catalog_policy_resumed', index_id: index, accepted_job_id: '64'.repeat(32),
+      job: { id: '64'.repeat(32), state: 'pending' }, snapshot: { application: null } },
+    'catalog.policy_resume_receipt': { status: 'catalog_policy_resume_receipt', index_id: index,
+      receipt: { job: { id: '64'.repeat(32), state: 'failed' }, result: null }, expired: false },
+    'catalog.retirement_evidence': { status: 'catalog_index_retirement_evidence', index_id: index, evidence: null },
+    'catalog.source_draft': { status: 'catalog_source_mutation_draft', draft: { request,
+      preview_digest: '74'.repeat(32), preview: { before: [], after: [] } } },
+    'catalog.apply': { status: 'catalog_applied', receipt: { schema: 1, operation_id: operationId } },
+    'catalog.receipt': { status: 'catalog_receipt', receipt: null, fence: { state: 'pending' } },
+  });
   const requests = { instance, namespace, indexRow, setRow, sourceRow, status, rebuildRequired, replies, empty: false };
   const bundled = html.replace('window.fixtureMessages = [];', `
 window.fixtureMessages = [];
@@ -346,8 +381,20 @@ window.adminReply = function(message) {
         ? { namespace: f.namespace, revision: 1, after: String(page + 1) } : null;
       output = { status: 'catalog_page', page: { namespace: f.namespace, revision: 1, items, continuation } };
     }
-    if (message.operation === 'catalog.detail') output = { status: 'catalog_detail', detail: { namespace: f.namespace, revision: 1, item: f.indexRow } };
-    if (message.operation === 'catalog.index_setup_draft') {
+    if (message.operation === 'catalog.detail') output = { status: 'catalog_detail', detail: { namespace: f.namespace, revision: 1,
+      item: message.payload.body.catalog_detail.entity.id === f.setRow.value.id ? f.setRow : f.indexRow } };
+    if (message.operation === 'catalog.source_draft' || message.operation === 'catalog.policy_resume') {
+      result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
+        operation: message.operation, review: '83'.repeat(16), result: output }) } };
+    } else if (message.operation === 'indexes.configure') {
+      result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
+        operation: message.operation, result: { status: 'job', job: { id: '84'.repeat(32), state: 'running' } },
+        request: { nonce: '85'.repeat(16), state: 'accepted' } }) } };
+    } else if (message.operation === 'jobs.enqueue' && message.payload.body.enqueue?.kind === 'index') {
+      result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
+        operation: message.operation, result: { status: 'job', job: { id: '86'.repeat(32), state: 'pending' } },
+        request: { nonce: '87'.repeat(16), state: 'accepted' } }) } };
+    } else if (message.operation === 'catalog.index_setup_draft') {
       const { name, primary_root, data_root, collection, setup_watch } = message.payload.body.catalog_index_setup_draft.selection;
       const binding = 'ac'.repeat(32);
       output = { status: 'catalog_index_setup_draft', draft: { storage_action: 'create',
@@ -418,7 +465,7 @@ window.adminReply = function(message) {
     await browser.evaluate(expression + '.click()');
   }
   const narrowFailures = [];
-  async function capture(scene, expandedTechnicalDetails = false) {
+  async function capture(scene, expandedTechnicalDetails = false, focusText) {
     if (!expandedTechnicalDetails) assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(index) + ')'), false);
     assert.equal(await browser.evaluate('!!document.querySelector("#navigation [aria-current=page]")'), true);
     assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
@@ -432,12 +479,13 @@ window.adminReply = function(message) {
     const scenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
     if (directory && (!scenes || scenes.includes(scene))) {
       const rules = ['editor-indexes-extraction-rules', 'editor-indexes-semantic-rules'].includes(scene);
-      if (rules) {
+      if (rules || focusText) {
         await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-        await browser.evaluate('document.querySelector(\'table[aria-label="Configured matching rules"]\').scrollIntoView({block: "center"})');
+        if (rules) await browser.evaluate('document.querySelector(\'table[aria-label="Configured matching rules"]\').scrollIntoView({block: "center"})');
+        else await browser.evaluate(`[...document.querySelectorAll('#shared-management h3, #shared-management h4, #shared-management p, #shared-management label, #shared-management dd')].find(node => node.getClientRects().length && node.textContent.includes(${JSON.stringify(focusText)}))?.scrollIntoView({ block: 'center' })`);
       }
       try { t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) })); }
-      finally { if (rules) await browser.evaluate('window.scrollTo(0, 0)'); }
+      finally { if (rules || focusText) await browser.evaluate('window.scrollTo(0, 0)'); }
     }
   }
 
@@ -449,8 +497,10 @@ window.adminReply = function(message) {
   for (const label of ['Filter loaded indexes', 'Load more', '0 shown', 'Export']) {
     assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(label) + ')'), false);
   }
+  const messageCount = await browser.evaluate('window.fixtureMessages.length');
   await click('Open the setup guide');
-  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.slice(' + messageCount + ').filter(message => message.type === "open-guides")'),
+    [{ type: 'open-guides' }]);
   await capture('editor-indexes-empty');
   await browser.evaluate('window.managementFixture.empty = false');
   await show('jobs');
@@ -553,6 +603,21 @@ window.adminReply = function(message) {
   await contains('Coastal Atlas');
   await contains('248');
   await capture('editor-indexes');
+  await click('Index sets');
+  await click('Open', '#shared-management .catalog-list .items button');
+  await contains('Index set · Field guides');
+  await browser.evaluate(`{
+    const options = [...document.querySelectorAll('#shared-management label')].find(node => node.getClientRects().length && node.firstChild?.textContent.trim() === 'Index to add').querySelector('select');
+    options.value = ${JSON.stringify(index)};
+    options.dispatchEvent(new Event('change', { bubbles: true }));
+  }`);
+  await click('Read its sources');
+  const exposure = 'document.querySelector(\'ul[aria-label="Folders this index set can search"]\')';
+  await browser.observed(exposure);
+  assert.deepEqual(await browser.evaluate('[...(' + exposure + ').children].map(node => node.innerText)'), [folder]);
+  await capture('editor-audit-member-folders', false, 'lets Field guides search');
+  await click('Close index set details');
+  await click('Indexes', '[aria-label="Index library views"] button');
   await browser.evaluate('document.querySelector("#shared-management .wb-export > summary").click()');
   await click('Select rows', '#shared-management .wb-export button');
   await contains('Filter rows on export');
@@ -581,6 +646,61 @@ window.adminReply = function(message) {
     await click(label);
     await contains(expected);
     await capture('editor-indexes-' + label.toLowerCase());
+    if (label === 'Sources') {
+      const sourceSection = '#shared-management section:not([hidden])';
+      const setField = async (label, value) => {
+        await browser.evaluate(`{
+          const label = [...document.querySelectorAll('#shared-management label')].find(item => item.firstChild?.textContent.trim() === ${JSON.stringify(label)});
+          const input = label.querySelector('input');
+          input.value = ${JSON.stringify(value)};
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }`);
+      };
+      await setField('Folder name in this index', 'archive');
+      await setField('Folder path', additional);
+      await click('Review source change');
+      await contains('Add a source folder in Coastal Atlas');
+      await contains('This folder is outside the index');
+      await contains('Included after indexing');
+      await contains(additional);
+      await capture('editor-audit-source-review', false, 'This folder is outside the index');
+      await setField('Type', 'Coastal Atlas');
+      await click('Apply source change');
+      await contains('AIRK recorded the source change.');
+      await click('Check original request');
+      await contains('Original request · Add a source folder in Coastal Atlas');
+      await contains('The change is still pending.');
+      await capture('editor-audit-catalog-receipt', false, 'Original request · Add a source folder');
+      await click('Check for a pending source change');
+      await contains('Configuration job: Running.');
+      await click('Check original source change');
+      await contains('The configuration job finished. The folder update has yet to be confirmed.');
+      await click('Resolve');
+      await contains('AIRK confirmed the folder update.');
+      assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.source_resolve").payload.body'),
+        { catalog_source_change_resolve: { begin_operation: operationId } });
+      await capture('editor-audit-source-resolution', false, 'AIRK confirmed the folder update.');
+      await click('Check source policy');
+      await contains('Source policy for Coastal Atlas');
+      await contains('All configured source folders are eligible');
+      await contains('drafts');
+      await contains('Policy job: Failed.');
+      assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(sourceSection + ' [aria-label="Observed source policy"]')})?.innerText.includes(${JSON.stringify(source)})`), false);
+      await capture('editor-audit-source-policy', false, 'Included paths');
+      await click('Resume policy change');
+      await contains('Policy resume for Coastal Atlas');
+      await contains('Policy job: Queued.');
+      await click('Check original request', '#shared-management [aria-label="Source policy actions"] .row button');
+      await browser.observed('[...document.querySelectorAll(".airk-outcome")].some(node => node.innerText.includes("Original policy request for Coastal Atlas") && node.innerText.includes("Policy job: Failed."))');
+      await capture('editor-audit-policy-receipt', false, 'Original policy request for Coastal Atlas');
+    }
+    if (label === 'Maintenance') {
+      await click('Check what will change');
+      await contains('Retirement check for Coastal Atlas');
+      await contains('No prior retirement was reported');
+      await contains('Retiring this index removes it from every index set and keeps its history.');
+      await capture('editor-audit-retirement', false, 'Retirement check for Coastal Atlas');
+    }
     if (label === 'Settings') {
       const document = { primary_root: folder, configured: {}, indexed: {}, generation: 8, pending_index: false };
       await browser.evaluate('window.managementFixture.replies["usage.document"] = ' + JSON.stringify({ status: 'usage_document', document }));
@@ -619,10 +739,26 @@ window.adminReply = function(message) {
       await contains('No matching rules are configured.');
       assert.equal(await browser.evaluate(matches), null);
       await capture('editor-indexes-no-rules');
+      const vectorConfig = '[...document.querySelectorAll("#shared-management label")].find(label => label.firstChild?.textContent.trim() === "New setting")?.querySelector("select")';
+      await browser.evaluate('window.managementFixture.replies["usage.document"] = {status:"usage_document", document:{ enabled:false }}');
+      await browser.evaluate('{ const field = ' + vectorConfig + '; field.value = "true"; field.dispatchEvent(new Event("change", { bubbles: true })); }');
+      await click('Review change');
+      await contains('Turn semantic indexing on for Coastal Atlas');
+      const review = '[...document.querySelectorAll("#shared-management dl.summary")].find(node => node.textContent.includes("Current setting"))';
+      await browser.observed(review);
+      assert.deepEqual(await browser.evaluate('[...(' + review + ').children].map(node => node.textContent)'),
+        ['Current setting', 'Off', 'Proposed setting', 'On']);
+      assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "indexes.prepare_configuration").payload.body'),
+        { prepare_configuration: { project: binding, draft: { operation: 'vectors', enabled: true } } });
+      await capture('editor-audit-semantic-review', false, 'Turn semantic indexing on for Coastal Atlas');
+      await click('Apply setting');
+      await contains('Turn on semantic indexing for Coastal Atlas');
+      await contains('Configuration job: Running.');
       await click('Update the index…');
       assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "jobs.enqueue")'), false);
       await click('Update the index');
-      await contains('Index change accepted');
+      await contains('Index update queued for Coastal Atlas');
+      await capture('editor-audit-job-phase', false, 'Index update queued for Coastal Atlas');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "jobs.enqueue").payload.body'),
         { enqueue: { project: binding, kind: 'index' } });
     }
@@ -1044,6 +1180,9 @@ window.adminReply = function(message) {
     await capture('editor-add-folder-' + phase);
     if (phase === 'unknown') {
       await click('Check original request', outcome + ' button');
+      await contains('Original folder request for');
+      await contains('was added. Follow indexing in Jobs and logs.');
+      await capture('editor-audit-setup-receipt', false, 'Original folder request for');
       assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.index_setup_receipt").payload.body'),
         { method: { catalog_index_setup_receipt: {} }, review: '42'.repeat(16) });
     }

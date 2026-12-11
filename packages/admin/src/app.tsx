@@ -447,9 +447,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView; servic
         {view('index-library', <>
           {browser && page === 'index-library' ? <BrowserProjects /> : null}
           <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
-            onActivity={() => setPage('activity')} onOpenItem={navigateCatalogItem} />
+            onActivity={job => job ? navigateJobs('jobs', { job }) : setPage('activity')} onOpenItem={navigateCatalogItem} />
         </>)}
-        {view('activity', <JobsAndLogs tab={jobsTab} target={{ job: logId('job'), project: logId('project'), label: jobRoute.logLabel }}
+        {view('activity', <JobsAndLogs tab={jobsTab} initialJob={jobsTab === 'jobs' ? logId('job') : undefined} target={{ job: logId('job'), project: logId('project'), label: jobRoute.logLabel }}
           onTab={navigateJobs} usage={<Usage />} />)}
         {view('agents', <Agents showInventory={browser} />)}
         {browser && view('workspace-switching', <WorkspaceDefaults />)}

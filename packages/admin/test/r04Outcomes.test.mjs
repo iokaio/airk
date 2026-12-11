@@ -418,7 +418,9 @@ test('actual accepted/completed controls preserve success progression and ordina
     const f = host();
     try {
       const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
-      const reply = succeeded('catalog.index_setup_apply', native);
+      const reply = name === 'catalog_completed' ? succeeded('catalog.index_setup_apply', {
+        status: 'catalog_index_setup_applied', receipt: { stage: 'ready' },
+      }) : succeeded('catalog.index_setup_apply', native);
       reply.body.request = { nonce: token, state: name === 'job_accepted' ? 'accepted' : 'completed' };
       f.queue('catalog.index_setup_apply', reply);
       click(f.render(actual.ApplySetup, props), 'Add folder');

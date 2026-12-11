@@ -164,8 +164,10 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
             <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
           </div>
-          <IndexLibrary params={setup.params} seq={setup.seq} onActivity={() =>
-            window.open(browserPath({ space: 'service', area: 'manage', view: 'activity' }), '_blank', 'noopener')} />
+          <IndexLibrary params={setup.params} seq={setup.seq} onActivity={job => {
+            const activity = browserPath({ space: 'service', area: 'manage', view: 'activity' });
+            window.open(activity + (job ? '#activity?' + new URLSearchParams({ job }) : ''), '_blank', 'noopener');
+          }} />
         </section> : undefined;
   if (route.area === 'workbench' && project) {
     return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice || undefined} route={route} project={project} projectTools={projectCoverage ?? undefined} items={context} onContext={keepExcerpt}

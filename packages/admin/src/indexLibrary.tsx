@@ -34,6 +34,7 @@ import {
 import { browse, folderLabels, FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { ProgressPanel } from './progress';
+import { JOB_STATE } from './activity';
 import { CatalogProjectSettings, ReindexAction } from './CatalogProjectSettings';
 import { PageVisible } from './pageVisibility';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
@@ -259,7 +260,7 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
   return { entries, check };
 }
 
-function IndexStatusFacts(props: { id: string; name: string; project: string; statuses: IndexStatuses; onActivity(): void }): JSX.Element {
+function IndexStatusFacts(props: { id: string; name: string; project: string; statuses: IndexStatuses; onActivity(job?: string): void }): JSX.Element {
   const entry = props.statuses.entries.get(props.id);
   if (entry === undefined || entry.phase === 'pending') {
     return (
@@ -427,7 +428,97 @@ function CatalogList(props: {
 // ---------------------------------------------------------------------------
 // Reviewed catalog changes: preview or draft → catalog.apply → catalog.receipt.
 
-type Staged = { request: unknown; previewDigest: string };
+type Staged = { request: unknown; previewDigest: string; preview: Rec | null };
+type CatalogReview = { title: string; impact: string; before?: string; after?: string; folder?: string; pendingEffect?: 'source' | 'policy' };
+
+function sourceChangeReview(operation: Rec): CatalogReview | undefined {
+  const plan = rec(operation.plan);
+  const configuration = rec(rec(plan?.configuration)?.configuration);
+  const alias = str(configuration?.alias);
+  if (!alias) return undefined;
+  const before = str(rec(rec(plan?.before)?.aliases)?.[alias]);
+  const after = str(rec(rec(plan?.after)?.aliases)?.[alias]);
+  if (configuration?.operation === 'add_root' && after) return {
+    title: 'Add a source folder', folder: readableFolderPath(after), pendingEffect: 'source', before: 'This folder is outside the index',
+    after: 'Included after indexing', impact: 'AIRK can search this folder after the change and indexing finish.',
+  };
+  if (configuration?.operation === 'remove_root' && before) return {
+    title: 'Remove a source folder', folder: readableFolderPath(before), pendingEffect: 'source', before: 'Included in this index',
+    after: 'Outside the index', impact: 'Searches through this index will no longer include this folder.',
+  };
+  return undefined;
+}
+
+function catalogReview(staged: Staged, label: string, target?: string): CatalogReview {
+  const operation = rec(rec(staged.request)?.operation);
+  const named = (items: unknown) => arr(items).map(itemOf).find(item => item?.kind === 'index' || item?.kind === 'project')?.value;
+  const beforeName = str(named(staged.preview?.before)?.name);
+  const afterName = str(named(staged.preview?.after)?.name) ?? str(operation?.name);
+  const subject = target ?? beforeName ?? afterName ?? 'the selected item';
+  const source = operation?.operation === 'begin_index_source_change' ? sourceChangeReview(operation) : undefined;
+  if (source) return { ...source, title: source.title + ' in ' + subject };
+  switch (operation?.operation) {
+    case 'rename_index':
+    case 'rename_project':
+      return { title: label + ' for ' + subject, before: beforeName ?? 'Current name not reported',
+        after: afterName ?? 'Proposed name not reported', impact: 'The name changes. The original files stay in place.' };
+    case 'create_project':
+      return { title: 'Create ' + subject, before: 'No index set', after: 'Empty index set',
+        impact: 'Choose the indexes this set can search after creating it.' };
+    case 'delete_project':
+      return { title: 'Delete ' + subject, before: 'Index set available', after: 'Index set removed',
+        impact: 'Its indexes and their data stay. Searches through this set stop.' };
+    case 'set_membership':
+      return { title: 'Add ' + subject, before: 'Outside this index set', after: 'Included in this index set',
+        impact: 'Searches through this set can include the enabled source folders listed above.' };
+    case 'remove_membership':
+      return { title: 'Remove ' + subject, before: 'Included in this index set', after: 'Outside this index set',
+        impact: 'The index remains available outside this set.' };
+    case 'retire_index':
+      return { title: 'Retire ' + subject, before: 'Index available', after: 'Index retired',
+        impact: 'Retirement removes the index from every index set and keeps its history. Original files stay in place.' };
+    case 'change_index_policy': {
+      const impact = rec(staged.preview?.source_policy_impact);
+      const selector = rec(impact?.target);
+      const root = str(impact?.canonical_root);
+      const path = str(selector?.path);
+      const folder = root === null ? undefined : readableFolderPath(path ? joinPath(root, path) : root);
+      const excluding = rec(operation.change)?.operation === 'trim';
+      const scope = selector?.kind === 'subtree' ? 'the folder and its contents' : 'this path';
+      return { title: excluding ? 'Exclude a path from ' + subject : 'Remove an exclusion from ' + subject,
+        folder, pendingEffect: 'policy', before: excluding ? 'This exclusion did not exist' : 'Excluded by this rule',
+        after: excluding ? 'Excluded by this rule' : 'This exclusion is removed',
+        impact: excluding ? 'AIRK will exclude ' + scope + ' from this index. Original files stay in place.'
+          : 'AIRK can index ' + scope + ' if the rest of the source policy allows it.' };
+    }
+    default:
+      return { title: label + ' for ' + subject, impact: 'Check the reviewed change before applying it.' };
+  }
+}
+
+function catalogChangeResult(result: unknown, review: CatalogReview, original: boolean) {
+  const value = rec(result);
+  const title = (original ? 'Original request · ' : '') + review.title;
+  const fence = rec(value?.fence);
+  if (value?.status === 'catalog_receipt_unprepared') {
+    return { title, status: 'AIRK found the review but found no recorded apply request.' };
+  }
+  if (fence?.state === 'pending') {
+    const unknown = rec(fence.value)?.stage === 'fence_unknown';
+    return { title, status: unknown ? 'AIRK recorded the request but could not confirm the change. Check the original request again.'
+      : 'AIRK recorded the request. The change is still pending.' };
+  }
+  if (!rec(value?.receipt)) {
+    return { title, status: 'AIRK found no receipt that confirms this change.' };
+  }
+  if (review.pendingEffect === 'source') {
+    return { title, status: 'AIRK recorded the source change. Check the original source change to confirm the folder update.' };
+  }
+  if (review.pendingEffect === 'policy') {
+    return { title, status: 'AIRK saved the source policy change. Check Source policy to see whether it has been applied.' };
+  }
+  return { title, status: 'AIRK confirmed the catalog change.', facts: review.folder ? [{ label: 'Path', value: review.folder }] : [] };
+}
 
 /** A failed reviewed call: what to do next (contracts §4.3b codes). */
 function ReviewHint(props: { state: CallState; confirm: string | null; onReviewAgain: () => void }): JSX.Element | null {
@@ -603,12 +694,14 @@ function ApplyCatalog(props: {
   danger?: boolean;
   onApplied?: (result: Rec) => void;
   onReviewAgain: () => void;
+  review?: CatalogReview;
 }): JSX.Element {
+  const review = props.review ?? catalogReview(props.staged, props.label);
   const [apply, runApply] = useCall();
   const [receipt, runReceipt] = useCall();
   const go = async (): Promise<void> => {
     const method = body.catalogApply(props.staged.request, props.staged.previewDigest);
-    const result = await runApply(OPS.catalogApply, reviewedCall(method, props.token, props.confirm));
+    const result = await runApply(OPS.catalogApply, reviewedCall(method, props.token, props.confirm), { publicInput: method });
     if (result.kind === 'ok') props.onApplied?.(rec(result.envelope.result) ?? {});
   };
   const applied = apply.phase === 'done' && apply.result.kind === 'ok';
@@ -621,7 +714,12 @@ function ApplyCatalog(props: {
           {props.label}
         </button>
       )}
-      <Outcome state={apply} />
+      <Outcome state={apply} description={{
+        title: review.title, pending: 'Submitting the reviewed change…',
+        submitted: () => ({ title: review.title, status: 'Request sent. AIRK has yet to confirm the change.' }),
+        accepted: () => ({ title: review.title, status: 'AIRK accepted the request. Completion is still pending.' }),
+        success: result => catalogChangeResult(result, review, false),
+      }} />
       <ReviewHint state={apply} confirm={props.confirm} onReviewAgain={props.onReviewAgain} />
       {applied || unknownIn(apply) ? (
         <div class="row">
@@ -634,7 +732,10 @@ function ApplyCatalog(props: {
           </button>
         </div>
       ) : null}
-      <Outcome state={receipt} receiptOnly />
+      <Outcome state={receipt} receiptOnly description={{
+        title: 'Check the original request for ' + review.title.toLowerCase(), pending: 'Checking the original request…',
+        success: result => catalogChangeResult(result, review, true),
+      }} />
       <ReceiptHint state={receipt} />
     </div>
   );
@@ -654,26 +755,36 @@ function ReviewedChange(props: {
   extract: (result: Rec, sent: unknown) => Staged | null;
   confirm: string | null;
   applyLabel: string;
+  target?: string;
   danger?: boolean;
   onApplied?: (result: Rec) => void;
 }): JSX.Element {
   const [draft, runDraft] = useCall();
-  const [sent, setSent] = useState<unknown>(null);
+  const [sent, setSent] = useState<{ method: unknown; target?: string }>();
   const review = async (): Promise<void> => {
     const method = props.makeDraft();
     if (method === null) return;
-    setSent(method);
-    await runDraft(props.draftOperation, method);
+    setSent({ method, target: props.target });
+    await runDraft(props.draftOperation, method, { publicInput: method });
   };
   const token = reviewIn(draft);
   const result = okResult(draft);
-  const staged = result !== null && token !== null ? props.extract(result, sent) : null;
+  const staged = result !== null && token !== null && sent ? props.extract(result, sent.method) : null;
+  const summary = staged && catalogReview(staged, props.applyLabel, sent?.target);
   return (
     <div class="reviewed">
       <button type="button" class="secondary" disabled={props.disabled ?? false} onClick={() => void review()}>
         {props.reviewLabel}
       </button>
-      <Outcome state={draft} />
+      <Outcome state={draft} description={{
+        title: 'Prepare a catalog change', pending: 'Preparing the review…',
+        success: () => ({ title: summary?.title ?? props.reviewLabel, status: summary?.impact ?? '' }),
+      }} />
+      {summary && (summary.folder || summary.before || summary.after) && <dl class="summary">
+        {summary.folder && <><dt>Path</dt><dd>{summary.folder}</dd></>}
+        {summary.before && <><dt>Current</dt><dd>{summary.before}</dd></>}
+        {summary.after && <><dt>Proposed</dt><dd>{summary.after}</dd></>}
+      </dl>}
       {result !== null && token === null ? (
         <p class="error">AIRK could not prepare this change. Check the selected item and review again.</p>
       ) : null}
@@ -685,6 +796,7 @@ function ReviewedChange(props: {
           key={token}
           token={token}
           staged={staged}
+          review={summary ?? undefined}
           confirm={props.confirm}
           label={props.applyLabel}
           danger={props.danger ?? props.confirm !== null}
@@ -700,7 +812,7 @@ function ReviewedChange(props: {
 function fromPreview(result: Rec, sent: unknown): Staged | null {
   const request = rec(rec(sent)?.catalog_preview)?.request;
   const digest = str(result.preview_digest);
-  return request !== undefined && digest !== null ? { request, previewDigest: digest } : null;
+  return request !== undefined && digest !== null ? { request, previewDigest: digest, preview: rec(result.preview) } : null;
 }
 
 /** catalog.source_draft: the draft's request (identity removed) and digest. */
@@ -708,7 +820,7 @@ function fromDraft(result: Rec): Staged | null {
   const draft = rec(result.draft);
   const digest = str(draft?.preview_digest);
   return draft !== null && draft.request !== undefined && digest !== null
-    ? { request: draft.request, previewDigest: digest }
+    ? { request: draft.request, previewDigest: digest, preview: rec(draft.preview) }
     : null;
 }
 
@@ -773,7 +885,7 @@ function ApplySetup(props: {
   token: string;
   draft: Rec;
   onRefresh: () => void;
-  onActivity: () => void;
+  onActivity: (job?: string) => void;
   onIndex: (id: string) => void;
   onReviewAgain: () => void;
   onCancel: () => void;
@@ -792,16 +904,23 @@ function ApplySetup(props: {
   const indexId = str(applied?.index_id) ?? str(rec(applied?.receipt)?.index_id);
   const checkOriginal = () => void runReceipt(OPS.catalogIndexSetupReceipt,
     reviewedCall(body.indexSetupReceipt(), props.token), { publicInput: { folder: rec(request?.registration)?.root } });
+  const setupResult = (result: unknown, original: boolean) => {
+    const stage = rec(rec(result)?.receipt)?.stage;
+    const title = original ? 'Original folder request for ' + name : 'Add ' + name;
+    if (stage === 'ready') return { title: original ? title : 'Folder added',
+      status: name + ' was added. Follow indexing in Jobs and logs.' };
+    if (stage === 'reserved' || stage === 'prepared') return {
+      title: original ? title : 'Folder request accepted',
+      status: stage === 'reserved' ? 'AIRK reserved a place for ' + name + '. Setup is still pending.'
+        : 'AIRK prepared setup for ' + name + '. The folder registration has yet to complete.',
+    };
+    return { title, status: 'AIRK found no receipt that confirms that ' + name + ' was added.' };
+  };
   const resultDescription = {
     title: 'Add a folder', pending: `Adding ${name}…`,
     submitted: () => ({ title: 'Folder request sent', status: `Waiting for AIRK to confirm the request for ${name}.` }),
     accepted: () => ({ title: 'Indexing request accepted', status: `AIRK accepted the request for ${name}. Follow it in Jobs and logs.` }),
-    success: (result: unknown) => {
-      const stage = rec(rec(result)?.receipt)?.stage;
-      return stage === 'reserved' || stage === 'prepared'
-        ? { title: 'Folder request accepted', status: `AIRK is preparing ${name}. Check the original request for progress.` }
-        : { title: 'Folder added', status: `${name} was added. Follow indexing in Jobs and logs.` };
-    },
+    success: (result: unknown) => setupResult(result, false),
     errorTitle: (diagnostic: { code?: string }) => diagnostic.code === 'folder_not_readable' || diagnostic.code?.startsWith('index_setup_path_')
       ? 'Folder could not be read' : undefined,
     recover: (diagnostic: { code?: string }) => props.onChooseFolder && (diagnostic.code === 'folder_not_readable' || diagnostic.code?.startsWith('index_setup_path_'))
@@ -826,9 +945,12 @@ function ApplySetup(props: {
         <button type="button" class="secondary" onClick={checkOriginal}>Check original request</button>
         <button type="button" class="secondary" onClick={props.onRefresh}>Check index library</button>
         {indexId !== null && isCatalogId('idx_', indexId) && <button type="button" onClick={() => props.onIndex(indexId)}>View index details</button>}
-        <button type="button" class="secondary" onClick={props.onActivity}>Open Jobs and logs</button>
+        <button type="button" class="secondary" onClick={() => props.onActivity()}>Open Jobs and logs</button>
       </div>}
-      <Outcome state={receipt} receiptOnly />
+      <Outcome state={receipt} receiptOnly description={{
+        title: 'Check the original folder request for ' + name, pending: 'Checking the folder request…',
+        success: result => setupResult(result, true),
+      }} />
       <ReceiptHint state={receipt} />
     </section>
   );
@@ -839,7 +961,7 @@ function SetupIndex(props: {
   root: string | null;
   seq: number;
   onRefresh: () => void;
-  onActivity: () => void;
+  onActivity: (job?: string) => void;
   onIndex: (id: string) => void;
 }): JSX.Element {
   const [name, setName] = useState('');
@@ -1122,15 +1244,18 @@ function AddMember(props: {
   onApplied: () => void;
 }): JSX.Element {
   const [indexId, setIndexId] = useState('');
+  const [readIndex, setReadIndex] = useState('');
   const [sources, runSources] = useCall();
   const valid = isCatalogId('idx_', indexId);
-  const page = rec(okResult(sources)?.page);
+  const page = readIndex === indexId ? rec(okResult(sources)?.page) : null;
+  const index = props.indexes.find(item => item.value.id === indexId);
+  const memberName = index ? indexName(index.value) : 'the selected index';
+  const setName = str(props.project.name) ?? 'the selected index set';
   const sourceItems = arr(page?.items)
     .map(itemOf)
     .filter((item): item is Item => item !== null && item.kind === 'source');
-  const scope: ScopeAtom[] = sourceItems
-    .filter((item) => item.value.enabled === true && str(item.value.index_id) === indexId)
-    .map((item) => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
+  const enabledSources = sourceItems.filter(item => item.value.enabled === true && item.value.index_id === indexId);
+  const scope: ScopeAtom[] = enabledSources.map(item => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
   const projectId = text(props.project.id);
   const scopeRevision = num(props.project.scope_revision);
   const pageRevision = num(page?.revision);
@@ -1150,6 +1275,7 @@ function AddMember(props: {
             value={indexId}
             onChange={(event) => {
               setIndexId(event.currentTarget.value);
+              setReadIndex('');
             }}
           >
             <option value="">Choose an index…</option>
@@ -1164,21 +1290,28 @@ function AddMember(props: {
           type="button"
           class="secondary"
           disabled={!valid}
-          onClick={() =>
-            void runSources(OPS.catalogPage, body.catalogPage('sources', { indexId }, null, props.revision))
-          }
+          onClick={() => {
+            setReadIndex(indexId);
+            void runSources(OPS.catalogPage, body.catalogPage('sources', { indexId }, null, props.revision));
+          }}
         >
           Read its sources
         </button>
       </div>
-      <p class="muted">
-        The member's scope is every enabled source root of that index, whole (the same scope airk's setup
-        uses). An empty scope would grant nothing.
-      </p>
-      <Outcome state={sources} />
+      {page && (enabledSources.length > 0 ? <>
+        <p>Adding {memberName} lets {setName} search these enabled source folders and their contents, subject to their source policies.</p>
+        <ul aria-label="Folders this index set can search">{enabledSources.map(item =>
+          <li key={text(item.value.id)}>{typeof item.value.canonical_path === 'string'
+            ? readableFolderPath(item.value.canonical_path) : 'Folder path unavailable'}</li>)}</ul>
+      </> : <p>No enabled source folders were found on this page for {memberName}.</p>)}
+      {readIndex === indexId && <Outcome state={sources} description={{
+        title: 'Check source folders for ' + memberName, pending: 'Checking source folders…',
+        success: () => ({ title: 'Source folders checked for ' + memberName, status: '' }),
+      }} />}
       {truncated ? <p class="error">The index has more sources than one page; add it with airk.</p> : null}
       <ConcurrencyNote text={note} />
       <ReviewedChange
+        key={indexId}
         reviewLabel="Review adding this index"
         disabled={!valid || scope.length === 0 || truncated || scopeRevision === null || pageRevision === null}
         draftOperation={OPS.catalogPreview}
@@ -1195,6 +1328,7 @@ function AddMember(props: {
         extract={fromPreview}
         confirm={null}
         applyLabel="Add to index set"
+        target={memberName + ' to ' + setName}
         onApplied={props.onApplied}
       />
     </>
@@ -1260,7 +1394,10 @@ function SetDetail(props: {
               const index = props.indexes.find(row => row.value.id === member.value.index_id);
               return index ? indexName(index.value) : 'Index name unavailable';
             }}
-            actions={(member) => (
+            actions={(member) => {
+              const index = props.indexes.find(row => row.value.id === member.value.index_id);
+              const memberName = index ? indexName(index.value) : 'the selected index';
+              return (
               <>
                 <button type="button" class="small" onClick={() => props.onOpenIndex(text(member.value.index_id))}>
                   Open index
@@ -1282,11 +1419,12 @@ function SetDetail(props: {
                     extract={fromPreview}
                     confirm={name}
                     applyLabel="Remove member"
+                    target={memberName + ' from ' + name}
                     onApplied={props.onChanged}
                   />
                 </details>
-              </>
-            )}
+              </>);
+            }}
           />
           <h3>Add an index</h3>
           <AddMember
@@ -1790,17 +1928,34 @@ function SourceChange(props: { index: Rec; revision: number; sources: readonly I
         extract={(result) => fromDraft(result)}
         confirm={indexName(props.index)}
         applyLabel="Apply source change"
+        target={indexName(props.index)}
         onApplied={props.onApplied}
       />
     </>
   );
 }
 
-function PendingSource(props: { indexId: string; original?: string }): JSX.Element {
+function sourceChangeObservation(value: unknown, name: string) {
+  const observation = rec(value);
+  if (!observation) return { title: 'Pending source change for ' + name, status: 'No pending source change was reported.' };
+  const operation = rec(rec(rec(observation.begin)?.request)?.operation);
+  const review = operation ? sourceChangeReview(operation) : undefined;
+  const state = str(rec(observation.job)?.state);
+  const phase = state ? JOB_STATE[state]?.text : undefined;
+  const title = (review?.title ?? 'Source change') + ' in ' + name;
+  const status = rec(observation.completion) ? 'AIRK confirmed the folder update.'
+    : state === 'succeeded' ? 'The configuration job finished. The folder update has yet to be confirmed.'
+    : phase ? 'Configuration job: ' + phase + '.' : 'AIRK found a source change. Its configuration status was not reported.';
+  return { title, status, facts: review?.folder ? [{ label: 'Source folder', value: review.folder }] : [] };
+}
+
+function PendingSource(props: { indexId: string; name: string; original?: string }): JSX.Element {
   const [pending, runPending] = useCall();
   const [observation, runObservation] = useCall();
   const [resolve, runResolve] = useCall();
   const pendingOperation = str(rec(rec(rec(okResult(pending)?.observation)?.begin)?.metadata)?.operation_id);
+  const checkOriginal = (operation: string) => void runObservation(OPS.catalogSourceObservation, body.sourceObservation(operation));
+  const resolveNative = resolve.phase === 'done' && resolve.result.kind === 'failed' ? rec(resolve.result.envelope.error.native) : null;
   const begin = pendingOperation ?? props.original ?? '';
   const valid = isIncarnation(begin);
   return (
@@ -1814,15 +1969,16 @@ function PendingSource(props: { indexId: string; original?: string }): JSX.Eleme
           Check for a pending source change
         </button>
       </div>
-      {pending.phase === 'done' && pending.result.kind === 'ok' && !pendingOperation && <p>No pending source change reported.</p>}
-      <Outcome state={pending} />
+      <Outcome state={pending} description={{
+        title: 'Check pending source changes for ' + props.name, pending: 'Checking pending source changes…',
+        success: result => sourceChangeObservation(rec(result)?.observation, props.name),
+      }} />
       <div class="row">
-        {valid && <p>Follow the source change for this index.</p>}
         <button
           type="button"
           class="secondary"
           disabled={!valid}
-          onClick={() => void runObservation(OPS.catalogSourceObservation, body.sourceObservation(begin))}
+          onClick={() => checkOriginal(begin)}
         >
           Check original source change
         </button>
@@ -1834,8 +1990,17 @@ function PendingSource(props: { indexId: string; original?: string }): JSX.Eleme
           Resolve
         </button>
       </div>
-      <Outcome state={observation} />
-      <Outcome state={resolve} />
+      <Outcome state={observation} description={{
+        title: 'Check the original source change for ' + props.name, pending: 'Checking the original source change…',
+        success: result => sourceChangeObservation(rec(result)?.observation, props.name),
+      }} />
+      {resolveNative?.observation != null && <p>
+        Last observed for {props.name}. {sourceChangeObservation(resolveNative.observation, props.name).status}
+      </p>}
+      <Outcome state={resolve} description={{
+        title: 'Resolve the source change for ' + props.name, pending: 'Resolving the source change…',
+        success: result => sourceChangeObservation(rec(result)?.observation, props.name),
+      }} checkOriginalRequest={valid ? { label: 'Check original source change', run: () => checkOriginal(begin) } : undefined} />
     </>
   );
 }
@@ -1844,6 +2009,7 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
   const [evidence, runEvidence] = useCall();
   const indexId = text(props.index.id);
   const read = evidence.phase === 'done' && evidence.result.kind === 'ok';
+  const name = indexName(props.index);
   return (
     <>
       <p>
@@ -1858,7 +2024,22 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
           Check what will change
         </button>
       </div>
-      <Outcome state={evidence} />
+      <Outcome state={evidence} description={{
+        title: 'Check retirement for ' + name, pending: 'Checking the retirement record…',
+        success: result => {
+          const record = rec(rec(result)?.evidence);
+          const operation = rec(rec(rec(record?.retirement)?.request)?.operation);
+          const retired = rec(record?.index)?.tombstone === true;
+          const reason = rec(operation?.reason)?.reason;
+          return {
+            title: retired ? 'Retirement confirmed for ' + name : 'Retirement check for ' + name,
+            status: retired ? 'AIRK retained the retirement record. This index is outside every index set.'
+              : 'No prior retirement was reported for this index. Retiring it leaves the original files in place.',
+            facts: retired && (reason === 'confirmed_missing_source' || reason === 'explicit')
+              ? [{ label: 'Recorded reason', value: reason === 'explicit' ? 'Retirement requested' : 'Source folder was confirmed missing' }] : [],
+          };
+        },
+      }} />
       <ReviewedChange
         reviewLabel="Review retirement"
         disabled={!read}
@@ -1867,10 +2048,50 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
         extract={(result) => fromDraft(result)}
         confirm={indexName(props.index)}
         applyLabel="Retire index"
+        target={indexName(props.index)}
         onApplied={props.onApplied}
       />
     </>
   );
+}
+
+function policyPaths(policy: Rec, selectors: unknown[]) {
+  return selectors.flatMap(value => {
+    const selector = rec(value);
+    const root = arr(policy.roots).map(rec).find(item => item?.id === selector?.source_root_id);
+    const folder = str(root?.canonical_path);
+    const relative = str(selector?.path);
+    if (relative === null || (selector?.kind !== 'exact' && selector?.kind !== 'subtree')) return [];
+    const path = folder ? readableFolderPath(relative ? joinPath(folder, relative) : folder) : relative || 'Source folder unavailable';
+    const scope = selector.kind === 'subtree' ? 'Folder and its contents' : 'Only this path';
+    return [{ path, scope }];
+  });
+}
+
+function PolicyScope({ policy }: { policy: Rec }) {
+  const includes = policyPaths(policy, arr(policy.positive_includes));
+  const exclusions = policyPaths(policy, arr(policy.denies));
+  return <section aria-label="Observed source policy">
+    <h4>Included paths</h4>
+    {policy.positive_includes === null ? <p>All configured source folders are eligible, subject to the exclusions below.</p>
+      : includes.length > 0 ? <ul>{includes.map(({ path, scope }) => <li key={path + scope}>{path} · {scope}</li>)}</ul>
+      : <p>{Array.isArray(policy.positive_includes) && policy.positive_includes.length === 0 ? 'No paths are included.' : 'Included paths were not reported.'}</p>}
+    <h4>Excluded paths</h4>
+    {exclusions.length > 0 ? <ul>{exclusions.map(({ path, scope }) => <li key={path + scope}>{path} · {scope}</li>)}</ul>
+      : <p>{Array.isArray(policy.denies) && policy.denies.length === 0 ? 'No exclusions were reported.' : 'Excluded paths were unavailable.'}</p>}
+  </section>;
+}
+
+function policyStage(job: unknown, application: unknown): string {
+  const applied = rec(application);
+  const state = str(rec(job)?.state);
+  const phase = state && JOB_STATE[state]?.text;
+  if (applied) {
+    if (applied.no_index === true) return 'The policy was applied. No published index required cleanup.';
+    return applied.physical_cleanup_pending === true ? 'The policy was applied. Storage cleanup is still pending.' : 'The policy was applied.';
+  }
+  if (state === 'succeeded') return 'The configuration job finished. Policy publication was not reported.';
+  return phase ? 'Policy job: ' + phase + '.' : 'The policy application status was not reported.';
 }
 
 function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy: Rec | null): void }): JSX.Element {
@@ -1879,7 +2100,8 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
   const [receipt, runReceipt] = useCall();
   const [dismissed, setDismissed] = useState(false);
   const snapshot = okResult(status)?.index_id === props.indexId ? rec(okResult(status)?.snapshot) : null;
-  useEffect(() => { props.onSnapshot?.(rec(snapshot?.policy)); }, [snapshot]);
+  const policy = rec(snapshot?.policy);
+  useEffect(() => { props.onSnapshot?.(policy); }, [policy]);
   const operationId = str(snapshot?.operation_id) ?? '';
   const valid = isIncarnation(operationId);
   const name = props.name ?? 'the selected folder';
@@ -1893,7 +2115,7 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
   const shownReceipt: CallState = generated.visibleReceipt || retainedReceipt.phase === 'pending' ? retainedReceipt : { phase: 'idle' };
   const shownResume = generated.result.phase === 'idle' ? resume : generated.result;
   return (
-    <>
+    <section aria-label="Source policy actions">
       <div class="row">
         <button
           type="button"
@@ -1903,11 +2125,13 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
           Check source policy
         </button>
       </div>
-      {status.phase === 'done' && status.result.kind === 'ok' ? ui.TechnicalDetails({
-        filename: 'airk-source-policy.json', value: { input: body.policyStatus(props.indexId), result: status.result },
-      }) : <Outcome state={status} />}
+      {policy && <PolicyScope policy={policy} />}
+      <Outcome state={status} description={{
+        title: 'Check source policy for ' + name, pending: 'Checking source policy…',
+        success: result => ({ title: 'Source policy for ' + name, status: snapshot
+          ? policyStage(rec(result)?.job, snapshot.application) : 'No source policy change was reported.' }),
+      }} />
       {valid && !dismissed && <p>Review resuming the saved source policy change for {name}.</p>}
-      {status.phase === 'done' && status.result.kind === 'ok' && !valid && <p>No source policy change was reported for this folder.</p>}
       <div class="row">
         <button
           type="button"
@@ -1928,10 +2152,32 @@ function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy
       </div>
       {original ? <p class="muted">Original source policy request for {name}. {generated.held?.unresolved ? 'Check this request before making another change.' : ''}</p> : null}
       {original !== undefined && ui.TechnicalDetails({ filename: 'airk-original-source-policy-request.json', value: original })}
-      <Outcome state={shownResume} />
-      <Outcome state={shownReceipt} receiptOnly />
+      <Outcome state={shownResume} description={{
+        title: 'Resume the source policy change for ' + name, pending: 'Requesting a policy resume…',
+        submitted: () => ({ title: 'Policy resume sent for ' + name, status: 'AIRK has yet to confirm the request.' }),
+        accepted: () => ({ title: 'Policy resume accepted for ' + name, status: 'Check the original request for progress.' }),
+        success: result => {
+          const value = rec(result);
+          const job = rec(value?.job);
+          return str(value?.accepted_job_id) !== null && value?.accepted_job_id === job?.id
+            ? { title: 'Policy resume for ' + name, status: policyStage(job, rec(value?.snapshot)?.application) }
+            : { title: 'Policy resume for ' + name, status: 'Check the original request for the recorded job status.' };
+        },
+      }} checkOriginalRequest={generated.held?.review != null || generated.held?.prepared
+        ? { label: 'Check original request', run: () => void generated.receipt() } : undefined} />
+      <Outcome state={shownReceipt} receiptOnly description={{
+        title: 'Check the original policy request for ' + name, pending: 'Checking the policy request…',
+        success: result => {
+          const value = rec(result);
+          const saved = rec(value?.receipt);
+          return { title: 'Original policy request for ' + name, status: saved
+            ? policyStage(saved.job, rec(saved.result)?.application)
+            : value?.expired === true ? 'The original record has expired. Check the current source policy before trying again.'
+              : 'No saved result was found for the original request.' };
+        },
+      }} />
       <ReceiptHint state={shownReceipt} />
-    </>
+    </section>
   );
 }
 
@@ -1945,7 +2191,7 @@ function IndexDetail(props: {
   onChanged: () => void;
   startAtProgress?: boolean;
   onUseScope?(id: string): void;
-  onActivity(): void;
+  onActivity(job?: string): void;
   onStatusTarget(target: IndexStatusTarget, reload: number): void;
   statuses: IndexStatuses;
 }): JSX.Element {
@@ -2053,7 +2299,7 @@ function IndexDetail(props: {
                 </PageVisible.Provider>
               </section>
               <section hidden={section !== 'settings'}>
-                <CatalogProjectSettings key={props.id + ':' + text(rec(index.backing)?.binding)} project={text(rec(index.backing)?.binding)} name={name ?? 'this index'} />
+                <CatalogProjectSettings key={props.id + ':' + text(rec(index.backing)?.binding)} project={text(rec(index.backing)?.binding)} name={name ?? 'this index'} onActivity={props.onActivity} />
                 <h3>Rename</h3>
                 <div class="row">
                   <Field label="New name" wide value={newName} onInput={setNewName} />
@@ -2084,7 +2330,7 @@ function IndexDetail(props: {
                   props.onChanged();
                 }} />
                 <h4>Pending source change</h4>
-                <PendingSource indexId={props.id} original={sourceChange} />
+                <PendingSource indexId={props.id} name={name ?? 'the selected index'} original={sourceChange} />
                 <h3>Source policy</h3>
                 <PolicyPanel indexId={props.id} name={name ?? undefined} onSnapshot={setSourcePolicy} />
               </section>
@@ -2103,7 +2349,7 @@ function IndexDetail(props: {
 // ---------------------------------------------------------------------------
 // The page.
 
-export function IndexLibrary(props: { params: URLSearchParams; seq: number; onActivity: () => void;
+export function IndexLibrary(props: { params: URLSearchParams; seq: number; onActivity: (job?: string) => void;
   onOpenItem?(selection?: { index?: string; set?: string }): void; onUseScope?(id: string): void; onSetupGuide?(): void;
   readIndexStatus?(id: string): Promise<CallResult> }): JSX.Element {
   const session = currentSession();

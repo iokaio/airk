@@ -228,6 +228,8 @@ test('a previous-engine index starts one replacement only after its named rebuil
   const affected = row(REFUSED, 'retained index', 'old');
   affected.value.backing.binding = binding;
   const queued = [];
+  const rebuildJob = '46'.repeat(32);
+  const job = { id: rebuildJob, project: binding, kind: 'rebuild', state: 'pending' };
   const answer = (operation, input) => {
     if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
     if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
@@ -236,7 +238,12 @@ test('a previous-engine index starts one replacement only after its named rebuil
     if (operation === 'indexes.status') return input.index_id === READY ? tool(ready) :
       tool({ ...failed, index_error: { code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
       indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476', retryable: false, action: 'reindex', message } });
-    if (operation === 'jobs.enqueue') queued.push(input);
+    if (operation === 'jobs.enqueue') {
+      queued.push(input);
+      return { status: 'job', job: input.enqueue.kind === 'rebuild' ? job
+        : { id: '48'.repeat(32), project: input.enqueue.project, kind: 'index', state: 'pending' } };
+    }
+    if (operation === 'jobs.get' && input.job.id === rebuildJob) return { status: 'job', job };
     return {};
   };
   await withStatusPage(t, answer, async browser => {
@@ -252,6 +259,11 @@ test('a previous-engine index starts one replacement only after its named rebuil
     await until(browser, `document.querySelector('.index-status[data-index-id="${REFUSED}"] .airk-outcome')?.textContent.includes('Rebuild queued')`, 'rebuild result');
     assert.equal(await browser.evaluate(`document.querySelector('.index-status[data-index-id="${REFUSED}"] .airk-outcome details').open`), false);
     assert.deepEqual(queued, [{ enqueue: { project: binding, kind: 'rebuild' } }]);
+    await clickButton(browser, 'View job');
+    await browser.observed('document.querySelector("main")?.innerText.includes("Rebuild · retained index")');
+    assert.equal(await browser.evaluate('location.hash'), '#activity?job=' + rebuildJob);
+    await browser.evaluate('history.back()');
+    await until(browser, `${tableStatus(READY)} === 'Ready'`, 'return to the index library');
 
     await openStatus(browser, READY, 'ready-index');
     await browser.observed("[...document.querySelectorAll('button')].some(button => button.textContent === 'Settings')");

@@ -99,7 +99,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
   const receipt = () => ({
     schema: 1, operation_id: nonce, request: draft.request, request_digest: '9b'.repeat(32),
     index_id: 'idx_' + '47'.repeat(16), source_ids: ['src_' + '18'.repeat(16)],
-    stage: 'completed', catalog_revision: 13, source_revision: 1, preparation: null, completion: null,
+    stage: 'ready', catalog_revision: 13, source_revision: 1, preparation: null, completion: null,
   });
   const confirmed = state => () => ({
     status: state === 'completed' ? 200 : 202,
@@ -209,7 +209,7 @@ test('the production Index Library keeps navigation through setup outcomes and t
       if (scene === 'unknown') {
         await resumeSetup();
         await click('Check original request');
-        await browser.observed('!!document.querySelector(".apply > .airk-outcome-success")');
+        await browser.observed('[...document.querySelectorAll(".apply > .airk-outcome-success")].some(node => node.innerText.includes("Original folder request for"))');
         const checked = fixture.requests.findLast(call => call.operation === 'catalog.index_setup_receipt');
         assert.deepEqual(checked.body, { review, method: { catalog_index_setup_receipt: {} } });
       }

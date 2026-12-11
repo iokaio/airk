@@ -12,6 +12,7 @@ export type JobTab = (typeof tabs)[number][0];
 export function JobsAndLogs(props: {
   tab?: JobTab;
   target?: LogTarget;
+  initialJob?: string;
   onTab?(tab: JobTab, target?: LogTarget): void;
   usage?: ComponentChildren;
 }): JSX.Element {
@@ -30,7 +31,7 @@ export function JobsAndLogs(props: {
         <button key={id} type="button" class={active === id ? 'wk-primary' : 'secondary'} aria-pressed={active === id} onClick={() => select(id)}>{label}</button>)}
     </div>
     <div hidden={active === 'logs' || active === 'usage'}>
-      <Activity tab={active === 'logs' || active === 'usage' ? 'jobs' : active} onLogs={next => select('logs', next)} />
+      <Activity tab={active === 'logs' || active === 'usage' ? 'jobs' : active} initialJob={props.initialJob} onLogs={next => select('logs', next)} />
     </div>
     {active === 'logs' && <Logs target={target} onTargetChange={next => select('logs', next)} />}
     {active === 'usage' && props.usage}

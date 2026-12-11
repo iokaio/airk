@@ -3,7 +3,8 @@ import { Fragment, h, type JSX } from 'preact';
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PROJECT_SETTING_VIEWS, projectSettingsBody } from '../../vscode/src/adminUiContract';
 import { presentationComponents } from '../../ui/src/presentation';
-import { presentResult } from '../../ui/src/resultPresenter';
+import { presentResult, type OutcomeAction } from '../../ui/src/resultPresenter';
+import { JOB_STATE } from './activity';
 import { call, type CallResult } from './api';
 import { generatedAction } from './generatedActions';
 import { isDigest, OPS, type Operation } from './operations';
@@ -180,22 +181,53 @@ function useIndexAction(project: string) {
   return { session, held, blocked, mutate };
 }
 
-function ChangeOutcome({ held, label, check }: { held: ReturnType<typeof useIndexAction>['held']; label: string; check?: { label: string; nextStep: string; run(): void } }) {
+function ChangeOutcome({ held, label, name, check, onJob }: {
+  held: ReturnType<typeof useIndexAction>['held']; label: string; name: string;
+  check?: OutcomeAction & { nextStep: string }; onJob?(job: string): void;
+}) {
   if (!held?.intent) return null;
   const result = held.result;
   const failure = result?.kind === 'failed' ? result.envelope.error : undefined;
+  const request = result?.kind === 'ok' ? result.envelope.request?.state : undefined;
+  const value = result?.kind === 'ok' ? record(result.envelope.result) : undefined;
+  const job = record(value?.job);
+  const jobState = typeof job?.state === 'string' ? JOB_STATE[job.state]?.text : undefined;
+  const jobId = typeof job?.id === 'string' && isDigest(job.id) ? job.id : undefined;
+  const jobAction = jobId && onJob ? { label: 'View job', run: () => onJob(jobId) } : undefined;
+  const target = `${label} for ${name}`;
+  const observed = (phase: 'submitted' | 'accepted' | 'success') => {
+    if (jobState) return { title: label === 'Rebuild' || label === 'Index update'
+      ? `${label} ${jobState.toLowerCase()} for ${name}` : target,
+      status: phase === 'submitted' ? 'AIRK has yet to confirm the request.'
+        : label === 'Rebuild' || label === 'Index update' ? '' : 'Configuration job: ' + jobState + '.', action: jobAction };
+    const paused = record(value?.project)?.paused;
+    const watch = record(value?.observation)?.enabled;
+    if (held.intent?.operation === OPS.indexesPause && typeof paused === 'boolean') {
+      return { title: `Indexing ${paused ? 'paused' : 'resumed'} for ${name}`, status: '' };
+    }
+    if (held.intent?.operation === OPS.indexesWatch && typeof watch === 'boolean') {
+      return { title: `Source watching ${watch ? 'on' : 'off'} for ${name}`, status: '' };
+    }
+    return { title: target, status: phase === 'submitted' ? 'Request sent. AIRK has yet to confirm it.'
+      : phase === 'accepted' ? 'AIRK accepted the request. Completion was not reported.'
+      : request === 'completed' ? 'AIRK confirmed the request completed. No further status was reported.'
+      : 'AIRK returned no confirmed result for this change.', action: jobAction };
+  };
   const view = presentResult(held.pending ? { phase: 'loading' }
-    : result?.kind === 'ok' && !held.unknown ? { phase: 'success', value: label }
-      : { phase: 'error', diagnostic: { code: failure?.code }, context: { action: label.toLowerCase(), dispatch: held.unknown ? 'unknown' : 'not-sent' } }, {
-    title: label, pending: 'Waiting for the original request…',
-    success: title => ({ title, status: 'AIRK accepted the request. Follow its progress in Jobs and logs.' }),
+    : result?.kind === 'ok' && !held.unknown && request !== 'refused'
+      ? { phase: request === 'submitted' || request === 'accepted' ? request : 'success', value: null }
+      : { phase: 'error', diagnostic: { code: failure?.code, class: failure?.class ?? (request === 'refused' ? 'refused' : undefined) },
+        context: { action: label.toLowerCase(), target: name, dispatch: held.unknown ? 'unknown' : 'not-sent' } }, {
+    title: target, pending: target + ' is being submitted…',
+    submitted: () => observed('submitted'), accepted: () => observed('accepted'), success: () => observed('success'),
+    errorTitle: () => held.unknown ? `${target} could not be confirmed` : `${target} could not be completed`,
     recover: (_diagnostic, unknown) => unknown ? check : undefined,
   });
   if (held.unknown && check) view.nextStep = check.nextStep;
   return ui.Outcome(view, result ? { filename: 'airk-index-change.json', value: { input: held.intent.method, result } } : undefined);
 }
 
-export function ReindexAction({ project, name = 'this folder', onActivity }: { project: string; name?: string; onActivity?(): void }) {
+export function ReindexAction({ project, name = 'this folder', onActivity }: { project: string; name?: string; onActivity?(job?: string): void }) {
   const { held, blocked, mutate } = useIndexAction(project);
   const [review, setReview] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -216,15 +248,30 @@ export function ReindexAction({ project, name = 'this folder', onActivity }: { p
         <button type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
     </section>}
-    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label="Rebuild queued" check={onActivity ? { label: 'Open Jobs and logs', nextStep: `Look for a Rebuild job for ${name} around the time you requested it before trying again.`, run: onActivity } : undefined} />}
+    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label="Rebuild" name={name} onJob={onActivity} check={onActivity ? { label: 'Open Jobs and logs', nextStep: `Look for a Rebuild job for ${name} around the time you requested it before trying again.`, run: () => onActivity() } : undefined} />}
   </>;
 }
 
-export function CatalogProjectSettings({ project, name }: { project: string; name: string }) {
+function indexActionLabel(intent: { operation: Operation; method: unknown } | null | undefined): string {
+  const method = record(intent?.method);
+  switch (intent?.operation) {
+    case OPS.indexesConfigure:
+      return record(record(record(method?.configure_project)?.request)?.configuration)?.enabled === true
+        ? 'Turn on semantic indexing' : 'Turn off semantic indexing';
+    case OPS.indexesPause:
+      return record(method?.pause)?.paused === true ? 'Pause indexing' : 'Resume indexing';
+    case OPS.indexesWatch:
+      return record(method?.configure_watch)?.enabled === true ? 'Start source watching' : 'Stop source watching';
+    default: return 'Index update';
+  }
+}
+
+export function CatalogProjectSettings({ project, name, onActivity }: { project: string; name: string; onActivity?(job?: string): void }) {
   const [view, setView] = useState<SettingView>('roots');
   const [enabled, setEnabled] = useState<boolean>();
   const [review, runReview] = useCall();
-  const [prepared, setPrepared] = useState<unknown>();
+  const [prepared, setPrepared] = useState<{ request: unknown; previous: unknown; enabled: boolean; observation: CallResult }>();
+  const [currentSetting, readCurrentSetting] = useCall();
   const [action, setAction] = useState<'pause' | 'resume' | 'watch' | 'stop-watch' | 'reindex'>();
   const revision = useRef(0);
   const { session, held, blocked, mutate } = useIndexAction(project);
@@ -233,10 +280,15 @@ export function CatalogProjectSettings({ project, name }: { project: string; nam
     if (enabled === undefined) return;
     const ticket = ++revision.current;
     setPrepared(undefined);
+    const observation = await readCurrentSetting(OPS.usageDocument, projectSettingsBody(project, 'vector_status'));
+    if (session !== currentSession() || revision.current !== ticket) return;
+    const document = observation.kind === 'ok' ? record(record(observation.envelope.result)?.document) : undefined;
     const result = await runReview(OPS.indexesPrepareConfiguration, { prepare_configuration: { project, draft: { operation: 'vectors', enabled } } });
     if (session !== currentSession() || revision.current !== ticket || result.kind !== 'ok') return;
     const output = result.envelope.result as { status?: string; request?: unknown } | null;
-    if (output?.status === 'configuration_prepared' && output.request) setPrepared(output.request);
+    if (output?.status === 'configuration_prepared' && output.request) {
+      setPrepared({ request: output.request, previous: document?.enabled, enabled, observation });
+    }
   };
   const labels = {
     pause: 'Pause indexing', resume: 'Resume indexing', watch: 'Watch for source changes', 'stop-watch': 'Stop watching for source changes', reindex: 'Update the index',
@@ -270,16 +322,21 @@ export function CatalogProjectSettings({ project, name }: { project: string; nam
         <option value="">Choose a setting</option><option value="true">On</option><option value="false">Off</option>
       </select>
     </label>
-    <button type="button" disabled={blocked || enabled === undefined || review.phase === 'pending'} onClick={() => void prepare()}>Review change</button>
-    {review.phase === 'pending' && ui.LoadingState({ message: 'Preparing the settings review…' })}
+    <button type="button" disabled={blocked || enabled === undefined || review.phase === 'pending' || currentSetting.phase === 'pending'} onClick={() => void prepare()}>Review change</button>
+    {(review.phase === 'pending' || currentSetting.phase === 'pending') && ui.LoadingState({ message: 'Preparing the settings review…' })}
     {review.phase === 'done' && review.result.kind !== 'ok' && <p role="alert">AIRK could not prepare this change. Check the current index settings.</p>}
     {prepared !== undefined && <section class="panel">
-      <h4>Turn semantic indexing {enabled ? 'on' : 'off'}</h4>
+      <h4>Turn semantic indexing {prepared.enabled ? 'on' : 'off'} for {name}</h4>
+      <dl class="summary">
+        <dt>Current setting</dt><dd>{prepared.previous === true ? 'On' : prepared.previous === false ? 'Off' : 'Not reported'}</dd>
+        <dt>Proposed setting</dt><dd>{prepared.enabled ? 'On' : 'Off'}</dd>
+      </dl>
       <p>This setting applies when AIRK indexes this folder.</p>
+      {ui.TechnicalDetails({ filename: 'airk-current-semantic-setting.json', value: prepared.observation })}
       <div class="actions">
         <button type="button" disabled={blocked} onClick={() => {
           setPrepared(undefined);
-          void mutate(OPS.indexesConfigure, { configure_project: { project, request: prepared } });
+          void mutate(OPS.indexesConfigure, { configure_project: { project, request: prepared.request } });
         }}>Apply setting</button>
         <button type="button" class="secondary" onClick={() => setPrepared(undefined)}>Cancel</button>
       </div>
@@ -297,6 +354,6 @@ export function CatalogProjectSettings({ project, name }: { project: string; nam
         <button type="button" class="secondary" onClick={() => setAction(undefined)}>Cancel</button>
       </div>
     </section>}
-    <ChangeOutcome held={held} label="Index change accepted" />
+    <ChangeOutcome held={held} name={name} onJob={onActivity} label={indexActionLabel(held?.intent)} />
   </section>;
 }

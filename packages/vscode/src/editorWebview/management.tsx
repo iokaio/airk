@@ -123,6 +123,7 @@ type SharedProps = { state: SharedState; send(message: SharedRequest): void };
 let sharedPage: { root: HTMLElement; props: SharedProps } | undefined;
 const owner = createManagementPort(() => { if (sharedPage) showPage(sharedPage.root, sharedPage.props); });
 const libraryParams = new URLSearchParams();
+let selectedJob: string | undefined;
 
 function workspaceWindow(state: WorkspaceWire, send: (message: SharedRequest) => void): LiveWorkspace {
   const last = [...state.observations].reverse().find(observation => observation.operation === 'window.scope.apply');
@@ -273,12 +274,16 @@ function showPage(root: HTMLElement, { state, send }: SharedProps) {
   if (owner.isOpen()) {
     if (state.screen === 'indexes') {
       render(<NativeCatalogExport.Provider value={capture => owner.catalogExport(capture, send)}>
-        <IndexLibrary params={libraryParams} seq={0} onActivity={() => send({ type: 'screen', screen: 'jobs' })}
+        <IndexLibrary params={libraryParams} seq={0} onActivity={job => {
+          selectedJob = job;
+          send({ type: 'screen', screen: 'jobs' });
+        }}
           onUseScope={() => send({ type: 'open-workbench' })} onSetupGuide={() => send({ type: 'open-guides' })}
           readIndexStatus={id => indexStatus(id, send)} />
       </NativeCatalogExport.Provider>, root);
     } else {
-      render(<JobsAndLogs usage={<Usage />} />, root);
+      render(<JobsAndLogs initialJob={selectedJob} usage={<Usage />} />, root);
+      selectedJob = undefined;
     }
   } else {
     const indexes = state.screen === 'indexes';
@@ -301,6 +306,7 @@ export function renderManagement(root: HTMLElement, state: SharedState, send: Sh
 
 export function unmount(root: HTMLElement) {
   sharedPage = undefined;
+  selectedJob = undefined;
   render(null, root);
 }
 
