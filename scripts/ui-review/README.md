@@ -155,7 +155,9 @@ The editor also needs `AIRK_VERIFY_RUNNER` and
 `AIRK_VERIFY_RUNNER_SHA256` for the matching `combined_reads` executable.
 The peer implements the local test client and starts no real agent CLI.
 Use `verify-workbench-owner.mjs` with `AIRK_WORKBENCH_OWNER_RECEIPT` for the
-headless editor-owner reproduction. The fixture frame adapter removes only
+headless editor-owner reproduction. Set `AIRK_VERIFY_PREFERENCE_ONLY=1`
+to exercise the editor host's Save and Clear handlers through its private
+permission owner without starting an agent turn. The fixture frame adapter removes only
 the runner's native recording diagnostic from its shared stderr stream and
 preserves the bytes of every frame. Exercise it with
 `node --test scripts/ui-review/verify-workbench-fixture-frames.test.mjs`.

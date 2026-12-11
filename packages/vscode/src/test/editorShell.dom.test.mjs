@@ -179,6 +179,33 @@ test('Evidence can read a scoped project folder before any search', { skip: !bro
   } finally { await browser.close(); }
 });
 
+test('the editor permission controls dispatch the native save and clear requests', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser);
+    const base = initialState();
+    const client = { id: 'claude', workingDirectory: 'C:/private/harbor', destination: 'Local test client',
+      billingMode: 'unknown', capabilitiesVerified: true, editModes: ['ask_before_editing'] };
+    const policy = { agent: 'claude', saved_level: null, settings_revision: 'one', full_access_acknowledged: false };
+    const permission = { policy, effective: 'ask_before_editing', requested: { level: 'ask_before_editing', source: 'draft' } };
+    const present = saved => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state: { ...base, navigation: { destination: 'Conversation', sequence: 1 },
+        composer: { ...base.composer, selectedClient: client.id, clients: [client], permission:
+          { ...permission, policy: { ...policy, saved_level: saved ? 'ask_before_editing' : null } } },
+      } }) + '})); true');
+    await present(false);
+    const save = 'document.querySelector(\'[data-action="composer.saveLevel"]\')';
+    const clear = 'document.querySelector("#clearLevel")';
+    await browser.observed(save + ' && !document.querySelector("#permissionSettings").hidden');
+    await browser.evaluate(save + '.click()');
+    assert.deepEqual(await browser.evaluate('posts.find(message => message.type === "composer.saveLevel")'), { type: 'composer.saveLevel' });
+    await present(true);
+    await browser.observed(clear + '?.hidden === false');
+    await browser.evaluate(clear + '.click()');
+    assert.deepEqual(await browser.evaluate('posts.find(message => message.type === "composer.clearLevel")'), { type: 'composer.clearLevel' });
+  } finally { await browser.close(); }
+});
+
 test('an uncertain failed turn offers Stop only while teardown remains unconfirmed', { skip: !browserAvailable }, async () => {
   const browser = await browserHarness();
   try {

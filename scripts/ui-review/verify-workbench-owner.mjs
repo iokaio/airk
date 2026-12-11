@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { realpath, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import Module, { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,6 +99,32 @@ export async function run({ entry, project, client, control, folder }) {
     assert.ok(selected?.editModes.includes('ask_before_editing') && selected.permissionRelay);
     const permission = await owner.permission(selected.id, 'ask_before_editing');
     assert.equal(permission.effective, 'ask_before_editing');
+    if (process.env.AIRK_VERIFY_PREFERENCE_ONLY === '1') {
+      progress = 'apply the preferred level through the editor host';
+      const originalLoad = Module._load;
+      let WorkbenchSearchPanel;
+      try {
+        Module._load = function (name, ...args) {
+          return name === 'vscode' ? {} : originalLoad.call(this, name, ...args);
+        };
+        ({ WorkbenchSearchPanel } = require(join(extension, 'out/workbench/panel.js')));
+      } finally { Module._load = originalLoad; }
+      const panel = new WorkbenchSearchPanel({}, { host: { windowScope: scope }, session,
+        native: { permission: owner.permission.bind(owner), updatePermission: owner.updatePermission.bind(owner) },
+        output: { appendLine: line => observed.push({ editor_log: line }) } });
+      panel.state.composer = { ...panel.state.composer, clients, selectedClient: selected.id, permission };
+      await panel.receive({ type: 'composer.saveLevel' });
+      const saved = panel.snapshot().composer.permission;
+      assert.equal(saved.policy.saved_level, 'ask_before_editing');
+      assert.equal(saved.requested.source, 'saved');
+      clocks.push({ step: 'editor host saved native preference', level: saved.policy.saved_level });
+      progress = 'clear the preferred level through the editor host';
+      await panel.receive({ type: 'composer.clearLevel' });
+      const cleared = panel.snapshot().composer.permission;
+      assert.equal(cleared.policy.saved_level, null);
+      clocks.push({ step: 'editor host cleared native preference', level: cleared.policy.saved_level });
+      return;
+    }
     const draft = { prompt: 'Check the isolated fixture.', skill: null, permission, history: [],
       contextEnabled: false, attachmentBudgetBytes: 4096, items: [], client: selected, askBeforeEditing: true, scope: admitted };
     const preview = { ...nativePreview(await owner.prepare(draft, '0')), permission };
