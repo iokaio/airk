@@ -255,6 +255,68 @@ export async function verifyBrowserControls(modes, ctx) {
       await wait('!(' + recipe + ')');
     });
   }
+  if (modes.has('recipe-details')) {
+    await check('Browser project records browse, filters and permalink', async () => {
+      await reset();
+      const opened = requests.length;
+      await click(rail('Local records'));
+      await wait(active('Local records'));
+      const section = element('[aria-labelledby="browse-project-records"]');
+      const list = element('[aria-label="Project record results"]');
+      const request = row => row.payload.includes('"view":"project_list"');
+      const page = await compareRead('Browser opens the native project record list', request, 'Harbor source search', opened);
+      assert.equal(page.schema, 'airk.workbench.read-work-list/2');
+      assert.equal(page.result.project_id, project);
+      assert.ok(page.result.next_cursor);
+      const filter = section + '?.querySelector("input[type=search]")';
+      const recorded = page.result.records.find(row => row.record?.title.startsWith('Harbor source search '));
+      assert.ok(recorded?.record.title);
+      await fill(filter, recorded.record.title);
+      const link = named('[aria-label="Project record results"] a', recorded.record.title);
+      await wait(link);
+      await wait(list + '?.querySelectorAll(":scope > li").length === 1');
+      await shown(list, 'combined2');
+      await shown(list, 'Saved query');
+      const row = '(' + link + ')?.closest("li")';
+      const details = row + '?.querySelector("input[data-help-action=record-details]")';
+      const read = requests.length;
+      await click(details);
+      const stored = await compareRead('Browser shows the actual scoped record detail', native => native.operation === 'workbench.record.details',
+        recorded.record.title, read);
+      assert.equal(stored.result.ref.id, recorded.ref.id);
+      await shown(row, 'Within api');
+      await shown(row, 'Skip api/generated');
+      await fill(filter, '');
+      const next = requests.length;
+      await click(named('[aria-labelledby="browse-project-records"] button', 'Next page'));
+      const second = await compareRead('Browser project records continue their live native page',
+        native => request(native) && JSON.parse(native.payload).method.tools_call.arguments.cursor === page.result.next_cursor, undefined, next);
+      assert.ok(second.result.records.some(record => record.status === 'found'));
+      const resetPage = requests.length;
+      await click(named('[aria-labelledby="browse-project-records"] button', 'Reload first page'));
+      await compareRead('Browser reloads the native project records first page', request, recorded.record.title, resetPage);
+      await wait(link);
+      const controls = section + '?.querySelectorAll("select")';
+      const selected = requests.length;
+      await choose(browser, wait, controls + '[0]', 'Saved query');
+      const queries = await compareRead('Browser reads the selected saved query class',
+        native => request(native) && native.payload.includes('"classes":["saved_query"]'), 'Harbor source search', selected);
+      assert.ok(queries.result.records.every(record => !record.ref || record.ref.class === 'saved_query'));
+      const retained = requests.length;
+      await choose(browser, wait, controls + '[1]', 'Until removed');
+      await compareRead('Browser forwards its selected retention to the native record list',
+        native => request(native) && native.payload.includes('"retention":"until_removed"'), undefined, retained);
+      await choose(browser, wait, controls + '[1]', 'All retention modes');
+      await wait(link);
+      const bookmark = await browser.evaluate('(' + link + ').pathname + (' + link + ').search');
+      const bookmarkRead = requests.length;
+      await click(link);
+      await wait('location.pathname + location.search === ' + q(bookmark));
+      await shown(element('.wk-work'), recorded.record.title);
+      await compareRead('Browser reopens the named record permalink in the same project',
+        native => native.operation === 'search.call' && native.payload.includes('"view":"detail"'), recorded.record.title, bookmarkRead);
+    });
+  }
   if (modes.has('evidence')) {
     await check('Browser native partial evidence and continuation', async () => {
       await reset();
