@@ -282,6 +282,8 @@ export function Service(props: LifecycleProps): JSX.Element {
     else if (accepted) props.onLifecycle(action);
   };
   const service = props.serviceObservation;
+  const restartAccepted = !props.editor && lifecycleState.phase === 'done' && lifecycleState.operation === 'service.restart'
+    && lifecycleState.result.kind === 'ok' && lifecycleState.result.envelope.request?.state === 'accepted' && !retained?.unknown;
   const lastRunning = service?.lastSeenRunningAt ?? (health.phase === 'done' && health.result.kind === 'ok' ? health.at : undefined);
   const serviceStatus = service ? {
     checking: 'Checking whether the service still answers…',
@@ -330,6 +332,10 @@ export function Service(props: LifecycleProps): JSX.Element {
       {retained?.capacity && <p role="status">Check saved requests before starting another service action.</p>}
       {!props.onBrowserLifecycle && lifecycleState.phase === 'done' && lifecycleState.result.kind === 'ok' && !retained?.unknown
         && <p role="status">The service accepted the stop request.</p>}
+      {restartAccepted && service?.state !== 'restarted' && service?.state !== 'sign_in' && <p>
+        After the service exits, run <code>airk service start</code> locally and reload this bookmark.
+        {' '}If the endpoint changed, run <code>airk open</code> to reconnect.
+      </p>}
       <ProblemLine state={lifecycleState} /><Complete state={lifecycleState} />
       <Panel title="Resources">
         <button type="button" onClick={() => void refreshResources()}>
