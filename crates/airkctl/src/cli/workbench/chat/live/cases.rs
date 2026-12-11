@@ -332,7 +332,7 @@ impl Chat {
                 )
             }
             Row::CaseFound { .. } => {
-                self.cases.detail = "Use /case note to show the saved note.\nUse /case receipt to inspect the linked receipt.".into();
+                self.cases.detail = "Use /case note to show the saved note.".into();
                 decision_summary(&result)
             }
             Row::CaseAccepted { .. } => decision_summary(&result),
@@ -514,11 +514,18 @@ pub(super) fn decision_summary(row: &Row) -> String {
             retention,
             availability,
             ..
-        } => format!(
-            "Saved case decision\nRecorded by {recorded_by}\n{}\n{}",
-            retention_summary(*retention),
-            availability_label(availability)
-        ),
+        } => {
+            let evidence = match availability {
+                CaseAvailability::Qualified => {
+                    "Recorded run evidence is available. Use /case receipt to read it.".into()
+                }
+                other => availability_label(other),
+            };
+            format!(
+                "Saved case decision\nRecorded by {recorded_by}\n{}\n{evidence}",
+                retention_summary(*retention)
+            )
+        }
         Row::CaseAccepted { retention, .. } => format!(
             "Case accepted\nDecision saved\n{}",
             retention_summary(*retention)

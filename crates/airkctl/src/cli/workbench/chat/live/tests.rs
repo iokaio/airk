@@ -185,6 +185,27 @@ fn case_retention_shows_the_date_and_named_policies() {
     );
 }
 
+#[test]
+fn reopened_case_names_the_recorder_and_the_recorded_run_action() {
+    use airk_core::workbench_records::{
+        CaseAvailability, ProjectDispositionOutcome, RetentionMode,
+    };
+    let id = witnessed_run_fixture().1;
+    let saved = ProjectDispositionOutcome::CaseFound {
+        id,
+        recorded_by: "Morgan Lee".into(),
+        saved_at_ms: 1,
+        retention: RetentionMode::UntilRemoved.stamp(1).unwrap(),
+        evidence_id: id,
+        availability: CaseAvailability::Qualified,
+        fixture_status: None,
+    };
+    assert_eq!(
+        cases::decision_summary(&saved),
+        "Saved case decision\nRecorded by Morgan Lee\nRetention: Until removed\nRecorded run evidence is available. Use /case receipt to read it."
+    );
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires a dedicated visible console for the approved UI capture"]

@@ -410,15 +410,18 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     if (operation === 'workbench.prepare_turn') {
       const decision = request.draft.evidence.filter(item => !item.removed && item.origin.screen_context);
       const ids = decision.map(item => item.id);
+      const attachment = JSON.stringify({ schema: 'airk.workbench.attachment/1', items: decision.map(item => ({
+        origin: item.origin, lines: item.lines, text: item.original_text,
+      })) });
       return ok({
         owner_generation: ownerGeneration, click_id: 'bf'.repeat(16),
         binding: { adapter_id: 'fixture-client', adapter_version: '1.1', destination: 'fixture client',
           working_directory: request.working_directory, intended_write_folder: request.working_directory,
           turn_kind: 'work', effective_edit_mode: 'ask_before_editing' },
-        outcome: { status: 'ready', attachment_utf8: previewCases.ready.attachment_utf8,
-          receipt: { packet_id: 'cf'.repeat(16), packet_sha256: previewCases.ready.receipt.packet_sha256,
+        outcome: { status: 'ready', attachment_utf8: attachment,
+          receipt: { packet_id: 'cf'.repeat(16), packet_sha256: createHash('sha256').update(attachment).digest('hex'),
           draft_revision: request.viewed_revision, context_enabled: true, destination: 'fixture client',
-          included_item_ids: ids, attachment_bytes: previewCases.ready.receipt.attachment_bytes, attachment_budget_bytes: 4096,
+          included_item_ids: ids, attachment_bytes: Buffer.byteLength(attachment, 'utf8'), attachment_budget_bytes: 4096,
           omissions: request.draft.evidence.filter(item => !ids.includes(item.id)).map(item => ({
             item_id: item.id, reason: item.removed ? 'user_removed' : 'budget', secret_rule: null,
           })),

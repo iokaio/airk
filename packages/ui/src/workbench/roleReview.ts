@@ -103,7 +103,7 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
   try {
     const decoded = fields(JSON.parse(attachment));
     if (decoded.schema !== 'airk.workbench.attachment/1' || !Array.isArray(decoded.items)) return;
-    const rows: {title: string; source: string; text: string; revision?: string}[] = [];
+    const rows: {title: string; source: string; text: string; revision?: string; screenEvidence?: boolean}[] = [];
     for (const entry of decoded.items) {
       const {origin: raw, lines: span, text} = fields(entry);
       const origin = fields(raw), lines = fields(span);
@@ -115,7 +115,7 @@ export function frozenAttachmentRows(attachment: string, rootName = (_index: str
         const operation = fields(origin.screen_context).operation as ScreenOperation;
         const title = Object.hasOwn(screenNames, operation) ? screenNames[operation] : undefined;
         if (!title) return;
-        rows.push({title, source: 'From this screen · ' + title, text: readableScreenContext(operation, text)});
+        rows.push({title, source: 'From this screen · ' + title, text: readableScreenContext(operation, text), screenEvidence: true});
         continue;
       }
       const source = [rootName(string(origin.index_id), string(origin.source_root_id)), path + location];
@@ -168,18 +168,22 @@ export function roleReviewComponents<N>(h: View<N>) {
   function Packet(title: string, attachment: string, digest: string, bytes: number, budget: number, included: number,
       rootName: (index: string, root: string)=>string, edit: () => void,
       snapshotStatus?: (position: number)=>string | undefined, destination?: { destination: string; folder?: string }): N {
-    const readable = (frozenAttachmentRows(attachment, rootName) ?? []).map((row, position) => {
+    const rows = frozenAttachmentRows(attachment, rootName) ?? [];
+    const hasScreenEvidence = rows.some(row => row.screenEvidence);
+    const evidenceTitle = hasScreenEvidence ? 'Evidence to send' : 'Exact evidence attachment';
+    const readable = rows.map((row, position) => {
       const notice = snapshotNotice(snapshotStatus?.(position));
       return h('div',{key:position},h('p',null,row.source,row.revision ? ' · ' + indexedVersion(row.revision) : null),
         notice ? h('span',{class:'wk-badge wk-pending'},notice) : null,h('pre',{class:'wk-packet-text'},row.text));
     });
-    return h('section',{class:'wk-card wk-task wk-packet','aria-label':'Exact evidence attachment'},
+    return h('section',{class:'wk-card wk-task wk-packet','aria-label':evidenceTitle},
       h('div',{class:'wk-eyebrow'},'Outgoing message'),h('h2',null,title),
       destination ? h('dl',{class:'wk-packet-destination'},
         h('dt',null,'Recipient'),h('dd',null,destination.destination),
         h('dt',null,'Working folder'),h('dd',null,destination.folder || 'Folder unavailable')) : null,
-      h('div',{class:'wk-packet-meta'},h('h3',null,'Exact evidence attachment'),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
+      h('div',{class:'wk-packet-meta'},h('h3',null,evidenceTitle),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
       ...readable, !attachment ? h('p',null,'No evidence will be attached.') : !readable.length ? h('p',null,'The attachment is available in Technical details.') : null,
+      hasScreenEvidence ? h('p', null, 'Open Technical details to inspect the exact outgoing attachment.') : null,
       TechnicalDetails({ value: { attachment, sha256: digest }, filename: 'airk-outgoing-evidence.json' }),
       h('div',{class:'wk-source-actions'},
         h('button',{type:'button',class:'wk-primary',onClick:edit},'Edit selection'),h('span',{class:'wk-badge'},included === 1 ? '1 item kept' : included+' items kept')));

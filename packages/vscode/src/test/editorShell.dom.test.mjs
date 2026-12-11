@@ -79,6 +79,7 @@ async function loadShell(browser, t) {
     + "if(message.type==='appearance.ready'||message.type==='appearance.set')queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'appearance.state',mode:message.mode||'dark'}})));}});";
   const html = workbenchHtml('fixture').replace(tag, tag + stub);
   const directory = process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY;
+  const selectedScene = process.env.AIRK_WORKBENCH_CAPTURE_SCENE;
   if (t) {
     const server = createServer((_request, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
     server.listen(0, '127.0.0.1');
@@ -88,7 +89,7 @@ async function loadShell(browser, t) {
     await browser.call('Page.navigate', { url: origin });
     await browser.observed('window.posts?.some(message=>message.type==="ready")');
     return async scene => {
-      if (!directory) return;
+      if (!directory || (selectedScene && scene !== selectedScene)) return;
       const paths = await captureFixturePage(browser, { origin, directory, scene: 'editor-' + scene });
       for (const path of paths) t.diagnostic(path);
     };
@@ -362,6 +363,9 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       await browser.observed('document.querySelector(".wk-packet-text")?.innerText.includes("tests/settlement.test.ts")');
       assert.match(await browser.evaluate('document.querySelector(".wk-packet").innerText'),
         /From this screen · Covering tests[\s\S]*Covering tests for api\/settlement.ts[\s\S]*checks the settlement date/);
+      assert.equal(await browser.evaluate('document.querySelector(".wk-packet h3").textContent'), 'Evidence to send');
+      assert.match(await browser.evaluate('document.querySelector(".wk-packet").innerText'),
+        /Open Technical details to inspect the exact outgoing attachment/);
       assert.ok(!(await browser.evaluate(visible)).includes('fixture-engineering-token'));
       const disclosure = 'document.querySelector(".wk-packet details")';
       assert.equal(await browser.evaluate(disclosure + '.open'), false);
