@@ -12982,3 +12982,34 @@ The scoped Unified dispatcher owns this budget. Cold preparation still
 has a ten-second allowance, and the startup health probe has 500 ms.
 Established frontend observation and combined status retain their
 respective deadlines. The scoped timeout response keeps its existing shape.
+
+### 11 December 2026 — Two resident project slots
+
+Decision 98 is implemented in e6684fcfe on fix/two-worker-slots from
+7c94d3464. The branch carries the three-second scoped status budget from
+decision 97 in 8a5592f62. Startup and reconfiguration use the same private
+resident-slot count. Every preset and explicit memory override exposes at
+least two slots. The existing byte budget still governs each worker start.
+
+Linux validation used the pinned Rust 1.100.1 and Nextest 0.9.148 in the
+owner-mode Docker Desktop WSL2 runner at two CPUs and 7 GiB. All 26
+service_resources cases passed, including four new regressions. The
+workspace all-features selection was filtered to those cases. The scoped
+airk-kernel Clippy run passed with all features, all targets and warnings
+denied. The Windows format and repository checks passed, with 6,604 files
+in the repository check. Cargo used /work/src/target, incremental disabled
+and timing reports retained alongside the logs.
+
+With one test selected at a time, Admin readiness passed three of five and
+failed twice with scoped_status_timeout. Multi-index set selection passed
+five of five. A separate instrumented Admin attempt reproduced the timeout
+with two slots. While another job was active, reservations met the
+3,254,779,904-byte service limit and the new project reported memory_budget.
+The second worker appeared after the active job released its reservation.
+No OOM kill was recorded. Further status changes require owner direction.
+The owner narrowed decision 98 validation to these focused checks.
+
+The receipts are under temp/ci-linux-full-73854c47 in the verified worker
+workspace. They retain exact invocations, source hashes, JUnit, timings and
+the native resource samples. The Windows effective account and default
+owner matched TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002.
