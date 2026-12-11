@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest } from '../../../contracts-gen/i3';
+import type { Disposition, ProjectDispositionOutcome, ProjectDispositionRequest, SourceLocator } from '../../../contracts-gen/i3';
 import { dispositionEvidence, type ContextItem } from './composeDraft';
 import { dispositionLabels, dispositionMessage, recordId, snapshotNotice } from './disposition';
 import { saveProjectReview, type ReviewHost } from './reviewHost';
@@ -14,6 +14,11 @@ type Summary = Extract<ProjectDispositionOutcome, {
 function problem(error: unknown): string {
     return dispositionMessage(error instanceof Error ? error.message : 'The request was not confirmed.');
 }
+function citationLocation(path: string, lines: SourceLocator['lines']): string {
+    if (!lines) return path;
+    return path + (lines.first === lines.last ? ' · line ' + lines.first : ' · lines ' + lines.first + '–' + lines.last);
+}
+
 export function createProjectDispositions<N, Project extends {
     id: string;
 }>(host: ReviewHost<N, Project>) {
@@ -94,6 +99,8 @@ export function createProjectDispositions<N, Project extends {
         const [busy, setBusy] = useState(false);
         const [message, setMessage] = useState('');
         const [summary, setSummary] = useState<Summary>();
+        const [savedEvidence, setSavedEvidence] = useState<Extract<ProjectDispositionOutcome, { status: 'saved' }>>();
+        const activeItems = items.filter(item => !item.evidence.removed);
         const attempt = useRef<{
             content: string;
             id: string;
@@ -104,6 +111,7 @@ export function createProjectDispositions<N, Project extends {
             setBusy(false);
             setMessage('');
             setSummary(undefined);
+            setSavedEvidence(undefined);
         }
         useLayoutEffect(() => {
             window.addEventListener('pagehide', clear);
@@ -140,7 +148,7 @@ export function createProjectDispositions<N, Project extends {
                     case 'saved':
                         setRecord(result.id);
                         setSaved({ index, id: result.id, title: note.trim().split('\n')[0].slice(0, 80) });
-                        setMessage(`Decision saved with ${result.evidence.length} citations.${result.evidence_omitted ? ' Recording settings omitted selected evidence.' : ''}`);
+                        setSavedEvidence(result);
                         break;
                     case 'found':
                         setSummary(result);
@@ -197,10 +205,26 @@ export function createProjectDispositions<N, Project extends {
                 h("label", null,
                     "Review note ",
                     h("textarea", { required: true, value: note, onInput: event => setNote(event.currentTarget.value) })),
-                h("p", null,
-                    items.filter(item => !item.evidence.removed).length,
-                    " selected citations from this project"),
+                activeItems.length ? h("section", { "aria-label": "Citations selected for this decision" },
+                    h("p", null, activeItems.length === 1 ? "1 selected citation" : activeItems.length + " selected citations"),
+                    h("ul", null, activeItems.map(({ key, title, evidence }) => {
+                        const { origin, lines } = evidence;
+                        if (!('index_id' in origin)) return h("li", { key }, title + " · Select its indexed source to save this citation.");
+                        const folder = members.find(member => member.id === origin.index_id)?.name;
+                        if (!folder || !origin.project_ids.includes(project.id)) return h("li", { key }, "Selected citation · Outside the selected folders.");
+                        return h("li", { key }, citationLocation(origin.source_relative_path, lines),
+                            " · " + folder + " · ", indexedVersion(origin.publication.token));
+                    }))) : h("p", null, "0 selected citations from this project"),
                 h("button", { disabled: busy || !index || !note.trim() || !author.trim() }, dispositionLabels[kind])),
+            savedEvidence && h("section", { "aria-label": "Saved decision outcome" },
+                h("p", { role: "status" }, savedEvidence.evidence.length === 0 ? "Decision saved."
+                    : "Decision saved with " + savedEvidence.evidence.length + (savedEvidence.evidence.length === 1 ? " citation." : " citations."),
+                    savedEvidence.evidence_omitted ? " Recording settings omitted the selected citations." : ""),
+                savedEvidence.evidence.length > 0 && h("ul", null, savedEvidence.evidence.map(({ id, locator }) => {
+                    if (!locator) return h("li", { key: id }, "Saved citation · Source location unavailable");
+                    return h("li", { key: id }, citationLocation(locator.source_relative_path, locator.lines),
+                        " · ", indexedVersion(locator.publication));
+                }))),
             list && h("button", { type: "button", disabled: busy || !index, onClick: () => void load() }, "Find saved decisions"),
             cursor && h("button", { type: "button", disabled: busy, onClick: () => void load(cursor) }, "Show more decisions"),
             choices.length > 0 && h("label", null, "Saved decision",

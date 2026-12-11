@@ -54,10 +54,13 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   t.after(() => release.resolve());
   const ref = { class: 'saved_query', id: '91'.repeat(16) };
   const key = { id: '92'.repeat(16), origin_scope: '94'.repeat(32), kind: 'record' };
+  const guideKey = { ...key, id: '93'.repeat(16) };
   const bundle = JSON.stringify({ schema: 'airk.workbench.transfer/3',
     manifest: { classes: ['saved_query', 'reusable_read_plan'] },
     items: [{ ...key, payload: { body: { class: 'saved_query', recipe: {
       title: 'Bank posting date', inputs: { query: 'bank posting date' },
+    } } } }, { ...guideKey, payload: { body: { class: 'reusable_read_plan', recipe: {
+      title: 'Payout reconciliation guide', inputs: { steps: [] },
     } } } }] });
   const operations = [];
   let namedList = false;
@@ -102,9 +105,9 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
       if (request.request.operation === 'preview_bundle') {
         assert.deepEqual(request.request.classes, ['saved_query', 'reusable_read_plan']);
         reply = { review: '1b'.repeat(32), plan: { items: [
-          { class: 'saved_query', outcome: 'imported' },
-          { class: 'reusable_read_plan', outcome: 'identity_conflict' },
-        ], citation_omissions: [{ reason: 'outside_scope' }] } };
+          { key, class: 'saved_query', outcome: 'imported' },
+          { key: guideKey, class: 'reusable_read_plan', outcome: 'identity_conflict' },
+        ], citation_omissions: [{ ...guideKey, class: 'reusable_read_plan', citations: [{ ordinal: 0, reason: 'outside_scope' }] }] } };
       } else {
         assert.equal(request.request.operation, 'apply_bundle');
         assert.equal(request.request.review, '1b'.repeat(32));
@@ -178,7 +181,10 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     + 'upload.files=files.files;upload.dispatchEvent(new Event("change",{bubbles:true}));}');
   const importReview = area + '.querySelector(\'[aria-label="Review import"]\')';
   await browser.observed(importReview);
-  assert.match(await browser.evaluate(importReview + '.innerText'), /Payout queries\.json[\s\S]*Exporter[\s\S]*2[\s\S]*1[\s\S]*Conflicts with an existing item/);
+  const importText = await browser.evaluate(importReview + '.innerText');
+  assert.match(importText, /Payout queries\.json[\s\S]*Exporter[\s\S]*2[\s\S]*1[\s\S]*Bank posting date · Ready to import[\s\S]*Payout reconciliation guide · Conflicts with an existing item/);
+  assert.match(importText, /Payout reconciliation guide[\s\S]*Citation 1 · Outside the selected folders/);
+  assert.ok(!importText.includes(guideKey.id));
   assert.deepEqual(operations, ['preview_bundle']);
   await browser.evaluate(importReview + '.scrollIntoView({block:"center"})');
   await captureReview(t, browser, origin, 'import-review');
@@ -577,6 +583,8 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await captureReview(t, browser, origin, 'record-transfer-list');
   await browser.evaluate('document.querySelector(\'[aria-label="Available records"] button\').click()');
   await browser.observed('document.querySelector(\'[aria-label="Review record download"]\')?.textContent.includes("1 outside the selected folders")');
+  assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(\'[aria-label="Citations excluded from the download"] li\')].map(row => row.textContent)'),
+    ['Citation 2 · Outside the selected folders']);
   await captureReview(t, browser, origin, 'record-transfer');
   if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) await browser.call('Emulation.setDeviceMetricsOverride', {
     width: 320, height: 730, deviceScaleFactor: 1, mobile: false,

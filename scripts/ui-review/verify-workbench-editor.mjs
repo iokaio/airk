@@ -191,6 +191,8 @@ export async function run({ entry, project, client, control, folder }) {
     const review = one('[aria-label="Review decisions"]');
     const note = 'Harbor survey confirms the indexed probe.';
     const noteEditor = review + '?.querySelector("textarea")';
+    const reviewCitations = one('[aria-label="Citations selected for this decision"]');
+    await visible(reviewCitations + '?.innerText.includes("api/probe.rs · line")', 'exact selected citation before native confirmation');
     await fill(review + '?.querySelector("input")', 'Harbor QA');
     await fill(noteEditor, note);
     const submitReview = review + '?.querySelector("form button")';
@@ -201,7 +203,9 @@ export async function run({ entry, project, client, control, folder }) {
     assert.equal(await observe(noteEditor + '.value'), note);
     await click(submitReview);
     await ui.confirm('Confirm save', ['Harbor QA']);
-    await visible(review + '?.innerText.includes("Decision saved with 1 citations")', 'native saved review result');
+    const savedReview = one('[aria-label="Saved decision outcome"]');
+    await visible(savedReview + '?.innerText.includes("Decision saved with 1 citation.")', 'native saved review result');
+    await visible(savedReview + '?.innerText.includes("api/probe.rs · line")', 'native saved citation location');
     checks.push('Confirm save persists the exact review and its selected citation');
     await click(exact('[aria-label="Review decisions"] button', 'Find saved decisions'));
     const decision = review + '?.querySelector("label:last-of-type select")';
