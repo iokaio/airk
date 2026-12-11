@@ -45,9 +45,9 @@ export async function projectShellFixture(files, { state = 'catalogued', exchang
       const call = { path, operation, body };
       requests.push(call);
       const custom = await exchange?.(call);
-      const result = response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {});
+      const envelope = custom?.envelope ?? { result: response[operation] ?? (operation === 'catalog.page' ? respond(operation, body) : {}) };
       return reply.writeHead(custom?.status ?? 200, Object.fromEntries(csp.kinds.api))
-        .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: true, result, ...custom?.envelope }));
+        .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: true, ...envelope }));
     }
     reply.writeHead(404).end();
   });
