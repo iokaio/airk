@@ -780,13 +780,13 @@ const cases = {
             ['help','airk.management2.help',HELP],
         ];
         const modeOn = (view,mode) => readView(c,view,'document.body.dataset.airkAppearance === ' + JSON.stringify(mode) +
-            ' && document.querySelector(".airk-appearance-toggle")?.getAttribute("aria-pressed") === ' +
-            JSON.stringify(String(mode === 'airk')), 'applied ' + mode + ' appearance');
+            ' && document.querySelector(".airk-appearance-toggle")?.getAttribute("aria-checked") === ' +
+            JSON.stringify(String(mode === 'dark')), 'applied ' + mode + ' appearance');
         for (const [,command] of surfaces) await c.command(command);
         for (const [source,command,surface] of surfaces) {
-            for (const mode of ['vscode','airk']) {
+            for (const mode of ['light','dark']) {
                 await c.command(command);
-                await modeOn(surface,mode === 'airk' ? 'vscode' : 'airk');
+                await modeOn(surface,mode === 'dark' ? 'light' : 'dark');
                 await click(c,surface,'.airk-appearance-toggle');
                 await modeOn(surface,mode);
                 for (const [name,reveal,view] of surfaces) {

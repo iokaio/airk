@@ -155,8 +155,12 @@ function publicResponse(result: CallResult): unknown {
     delete envelope.review;
     return { ...result, envelope };
   }
-  if (result.kind === 'transport') return { kind: result.kind, status: result.status };
+  if (result.kind === 'transport') return result;
   return undefined;
+}
+
+function omitsReviewToken(result: CallResult): boolean {
+  return (result.kind === 'ok' || result.kind === 'failed') && Object.hasOwn(result.envelope, 'review');
 }
 
 export function Outcome<Value>(props: {
@@ -183,25 +187,28 @@ export function Outcome<Value>(props: {
   const request = result.kind === 'ok' ? result.envelope.request : undefined;
   const preparation = preparationOf(result);
   const admissionRefused = preparationAdmissionRefused(result);
-  const unknown = !admissionRefused && (request?.state === 'unknown' ||
+  const requestState = request?.state;
+  const unconfirmedRequest = request != null && requestState !== 'submitted' && requestState !== 'accepted' &&
+    requestState !== 'completed' && requestState !== 'refused';
+  const unknown = !admissionRefused && (unconfirmedRequest ||
     (isUnknownOutcome(result) && (result.kind !== 'transport' || !isRead)));
   const action = (description.title === label ? label : description.title).toLowerCase();
   let input: OutcomeInput<Value>;
   if (unknown) input = { phase: 'error', diagnostic: {}, context: { action, dispatch: 'unknown' } };
-  else if (result.kind === 'ok' && request?.state !== 'refused') input = {
-    phase: request?.state === 'submitted' || request?.state === 'accepted' ? request.state : 'success',
+  else if (result.kind === 'ok' && requestState !== 'refused') input = {
+    phase: requestState === 'submitted' || requestState === 'accepted' ? requestState : 'success',
     value: result.envelope.result,
   };
   else input = {
     phase: 'error',
     diagnostic: result.kind === 'failed' ? result.envelope.error : result.kind === 'no_session'
       ? { code: 'admin_session_required' } : admissionRefused ? { code: 'admin_review_capacity' }
-      : { class: request?.state === 'refused' ? 'refused' : 'unavailable' },
+      : { class: requestState === 'refused' ? 'refused' : 'unavailable' },
     context: { action, dispatch: isRead ? 'read' : 'not-sent' },
   };
   const view = presentResult(input, {
     ...description,
-    success: !props.description && request?.state === 'completed' ? () => ({
+    success: !props.description && requestState === 'completed' ? () => ({
       title: 'Request completed', status: 'The service recorded the request as complete.',
     }) : description.success,
     recover: (diagnostic, checkOriginal) => checkOriginal
@@ -216,6 +223,11 @@ export function Outcome<Value>(props: {
     view.nextStep = 'Check the receipt for any earlier unresolved request in Saved requests before continuing.';
   }
   const publicReply = publicResponse(result);
+  const acknowledgment = preparation?.acknowledgment;
+  const omittedFields = [
+    ...(omitsReviewToken(result) ? ['response.envelope.review'] : []),
+    ...(acknowledgment && omitsReviewToken(acknowledgment) ? ['preparation.envelope.review'] : []),
+  ];
   const observedAt = new Date(state.at).toISOString();
   const technical = props.technical === false || publicReply === undefined ? undefined : {
     value: {
@@ -223,9 +235,11 @@ export function Outcome<Value>(props: {
       observedAt,
       input: state.publicInput,
       response: publicReply,
-      preparation: preparation ? publicResponse(preparation.acknowledgment) : undefined,
+      preparation: acknowledgment ? publicResponse(acknowledgment) : undefined,
+      omittedFields: omittedFields.length ? omittedFields : undefined,
     },
     filename: 'airk-result-' + observedAt.replace(/[:.]/g, '-') + '.json',
+    description: 'The JSON below contains the public result or transport diagnostic and any retained public request and preparation details. Session review tokens are excluded.',
     allowDownload: props.allowDownload,
   };
   return <>{display.Outcome(view, technical)}</>;
