@@ -12,7 +12,15 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "views": {
+      "explorer": [
+        { "id": "airk.workbenchLauncher", "name": "AIRK Workbench", "visibility": "hidden" }
+      ]
+    },
     "commands": [
+      { "command": "airk.hostReview.LauncherRecovery", "title": "Review Fixture: Launcher Recovery" },
+      { "command": "airk.hostReview.TerminalRecovery", "title": "Review Fixture: Terminal Recovery" },
+      { "command": "airk.hostReview.SetupRecovery", "title": "Review Fixture: Setup Recovery" },
       {
         "command": "airk.hostReview.Impact",
         "title": "Review Fixture: Impact"

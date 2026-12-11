@@ -12,7 +12,7 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only'].includes(selection));
+assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only'].includes(selection));
 if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
@@ -59,6 +59,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--folder-uri', pathToFileURL(workspace).href];
     Object.assign(process.env, uiHelpers.privateEditorEnvironment(), {
         AIRK_HOST_REVIEW_WORKSPACE: workspace, AIRK_HOST_REVIEW_SAVE_ONLY: String(selection === '--save-only'),
+        AIRK_HOST_REVIEW_AUDIT: String(selection === '--audit-only'),
     });
     for (const key of Object.keys(process.env)) {
         if (key.toUpperCase().startsWith('VSCODE_') || key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_COMPILE_CACHE') delete process.env[key];
@@ -236,6 +237,31 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             }
         }
         const editorShell = '!!document.querySelector(".monaco-workbench")';
+        if (selection === '--audit-only') {
+            async function activateNotice(label) {
+                const target = '[...document.querySelectorAll(".notifications-toasts .monaco-button")].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';
+                return ui.dispatch(editorShell, '!!(' + target + ')',
+                    '(() => { const button = ' + target + '; if (!button) return false; button.click(); return true; })()', 'page');
+            }
+            await start('Launcher Recovery');
+            await shot('audit-487-launcher-recovery', notices, 'AIRK Service is stopped.');
+            await activateNotice('Open Service and recovery');
+            await start('Terminal Recovery');
+            await shot('audit-492-terminal-recovery', notices, 'Integrated terminals may still use it.');
+            await start('Setup Recovery');
+            await shot('audit-491-setup-notice', notices, 'Review setup attempt');
+            await activateNotice('Review setup attempt');
+            await shot('audit-491-setup-receipt', '.editor-group-container.active', 'Last AIRK setup attempt');
+            await start('Recipes');
+            await choose('List saved searches and guides');
+            await until(() => evaluate('!(' + widget(visible) + ') && (' + widget('.editor-group-container.active')
+                + ').includes("Saved searches and workflow guides")'), 'the compiled Local records view');
+            await start('Recipes');
+            await shot('n14-recipe-actions', visible, 'Saved searches and workflow guides');
+            await choose('Open a saved search or guide');
+            await shot('n22-saved-recipe-choice', visible, 'Saved recipes · page 1');
+            await key('Escape', 27);
+        }
         if (selection === '--follow-up') {
             await start('Impact');
             await choose('Read session map');

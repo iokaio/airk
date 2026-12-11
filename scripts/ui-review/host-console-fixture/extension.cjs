@@ -52,7 +52,7 @@ exports.activate = context => {
                     ['saved_query', 'Settlement exceptions'],
                     ['reusable_read_plan', 'Trace payout changes'],
                 ];
-                const result = { project_id: project, index_id: index, next_cursor: null,
+                const result = { project_id: project, index_id: index, disclosure: 'full_text', next_cursor: null,
                     records: entries.map(([type, title], i) => ({
                         ref: { id: String(i + 1).repeat(32), class: type },
                         record: { title, full_text: { saved_at_ms: 1796860800000 } },
@@ -134,6 +134,40 @@ exports.activate = context => {
     register('Reconnect', () => { entries = agents(root); return service.reconnectAgents(); });
     register('Connect', () => service.connectAgent());
     register('CopilotConnection', () => service.manageVscodeMcp());
+    if (process.env.AIRK_HOST_REVIEW_AUDIT === 'true') {
+        const { registerWorkbenchLauncher } = require(join(runtime, 'workbench/index'));
+        const { HostResultPanel } = require(join(runtime, 'management/impact/resultPanel'));
+        const recoveryPage = () => {
+            const title = 'Service and recovery';
+            const pending = 'Opening service status…';
+            const panel = new HostResultPanel(title, pending, () => true, { surface: 'management', page: 'service' });
+            panel.show({ phase: 'success', title, pending, summary: { status: 'AIRK Service is stopped.' } });
+        };
+        context.subscriptions.push(vscode.commands.registerCommand('airk.management2.service', recoveryPage));
+        context.subscriptions.push(vscode.commands.registerCommand('airk.reviewSetupAttempt', () => service.reviewSetupAttempt()));
+        context.subscriptions.push(registerWorkbenchLauncher(async () => { throw Error('Private fixture service is stopped'); },
+            service.output, () => ({ kind: 'stopped' })));
+        register('LauncherRecovery', async () => {
+            recoveryPage();
+            await vscode.commands.executeCommand('airk.workbenchLauncher.focus');
+        });
+        register('TerminalRecovery', async () => {
+            const storage = context.globalStorageUri.fsPath;
+            assert.ok(storage.toLowerCase().includes('host-visible'), 'The fixture must use private storage.');
+            const shim = require(join(runtime, 'legacyShim'));
+            const original = shim.retireLegacyShim;
+            shim.retireLegacyShim = async checked => {
+                assert.equal(checked, storage);
+                throw Error('Simulated private fixture migration failure');
+            };
+            native.check = async () => {};
+            service.host = { refresh: async () => {} };
+            try { await service.start(); } finally { shim.retireLegacyShim = original; }
+        });
+        register('SetupRecovery', () => service.setupResult({
+            kind: 'failed', failure: 'completion-unconfirmed', receipt: 'fixture', detail: 'Private test diagnostic',
+        }));
+    }
     const saveOnly = process.env.AIRK_HOST_REVIEW_SAVE_ONLY === 'true';
     register('Recipes', async () => {
         if (saveOnly) {
