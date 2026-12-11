@@ -280,7 +280,8 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         assert.equal(await browser.evaluate('document.querySelector(".wk-header h1")?.innerText'), destination);
         assert.equal(await browser.evaluate(area + '.querySelector("h2")'), null);
         assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
-        if (focus) await browser.evaluate(focus + '?.scrollIntoView({ block: "start" })');
+        await browser.evaluate('document.querySelector(".wk-main")?.scrollTo(0, 0); window.scrollTo(0, 0);');
+        if (focus) await browser.evaluate(focus + '?.scrollIntoView({ block: "nearest" })');
         const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene });
         paths.forEach(path => t.diagnostic(path));
       };
