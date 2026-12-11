@@ -161,8 +161,12 @@ preserves the bytes of every frame. Exercise it with
 `node --test scripts/ui-review/verify-workbench-fixture-frames.test.mjs`.
 
 Set `AIRK_WORKBENCH_SWEEP` to a comma-separated list of `navigation`,
-`search`, `tree`, `recipes`, and `evidence` to run the browser control
-journeys together in the same isolated service. The sweep records individual
-control failures and the last scoped requests in its browser receipt.
-The tree and evidence sweeps seed 104 disposable files in the admitted fixture
-folder and queue indexing through the verified private `airk` executable.
+`search`, `tree`, `recipes`, and `evidence` to run control journeys together
+in the same isolated service. The browser and private Code verifiers record
+individual outcomes. For the Code recipe journey, set
+`AIRK_WORKBENCH_EDITOR_RECIPE_SEED_RECEIPT` to a fresh checked sibling of the
+editor receipt and set `AIRK_VERIFY_ASSET_COMMIT` for the headless recipe seed.
+The tree and evidence sweeps index 104 disposable files through the verified
+private `airk` executable and pause the fixture index after publication.
+The Code profile redirects each agent configuration home under its owned
+scratch folder before opening the window.
