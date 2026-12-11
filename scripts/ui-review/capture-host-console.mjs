@@ -38,11 +38,13 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         'workbench.colorTheme': theme, 'window.autoDetectColorScheme': false, 'airk.appearance': palette,
         'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'extensions.autoCheckUpdates': false,
         'extensions.autoUpdate': false, 'workbench.startupEditor': 'none', 'chat.disableAIFeatures': true,
-        'git.enabled': false, 'workbench.tips.enabled': false,
+        'git.enabled': false, 'github.gitAuthentication': false, 'workbench.enableExperiments': false,
+        'workbench.tips.enabled': false,
     }), { flag: 'wx' });
     const args = [...unattended.trustArguments(), '--new-window', '--user-data-dir', profile,
         '--extensions-dir', extensions, '--shared-data-dir', shared,
         '--extensionDevelopmentPath=' + fixture, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+        '--disable-extension', 'vscode.github-authentication', '--disable-extension', 'vscode.microsoft-authentication',
         '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', workspace];
     Object.assign(process.env, uiHelpers.privateEditorEnvironment(), { AIRK_HOST_REVIEW_WORKSPACE: workspace });
     for (const key of Object.keys(process.env)) {
@@ -70,6 +72,11 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         const host = await until(() => ui.workbench('document.title'), 'the window shell');
         const call = (method, args) => host.client.call(method, args);
         const evaluate = async expression => (await ui.workbench(expression))?.value;
+        const checkSignIn = async () => {
+            if (await evaluate('/Microsoft account|too many requests|0x80860010|sign in to sync/i.test(document.body.innerText)')) {
+                throw Error('The private editor displayed an account prompt. The job will close.');
+            }
+        };
         await until(() => evaluate('document.body.innerText.includes("Host review fixture ready")'), 'the compiled host fixture');
         const visible = '.quick-input-widget';
         const modal = '.monaco-dialog-box, [role=alertdialog]';
@@ -87,6 +94,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Enter', 13);
         }
         async function command(label) {
+            await checkSignIn();
             await key('F1', 112);
             await until(() => evaluate('!!document.querySelector(".quick-input-widget input:focus")'), 'the Command Palette');
             await call('Input.insertText', { text: 'Review Fixture: ' + label });
@@ -94,6 +102,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await key('Enter', 13);
         }
         async function shot(number, selector, marker) {
+            await checkSignIn();
             await waitText(selector, marker);
             const content = await evaluate(widget(selector));
             const files = [];
