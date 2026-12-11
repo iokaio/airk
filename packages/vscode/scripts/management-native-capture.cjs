@@ -20,9 +20,18 @@ async function activateReturnFixture(context, vscode, descriptor) {
     assert.equal(createHash('sha256').update(await fs.readFile(native.cli)).digest('hex'), native.cliSha256.toLowerCase());
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     assert.ok(folder && await fs.realpath(folder) === await fs.realpath(native.folder), 'The test editor must open the private indexed folder');
+    const env = { ...process.env };
+    if (native.followUp) {
+        const scratch = await fs.realpath(native.scratch);
+        for (const key of ['COPILOT_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) {
+            const target = await fs.realpath(native.agentHomes[key]);
+            assert.equal(path.dirname(target), scratch, 'Agent homes must stay inside the private service scratch');
+            env[key] = target;
+        }
+    }
     const session = new AirkctlSession({ clientVersion: native.version, launch(image) {
         return spawn(image.path, ['--service-runtime-dir', native.control, 'session'],
-            { cwd: folder, stdio: 'pipe', windowsHide: true });
+            { cwd: folder, env, stdio: 'pipe', windowsHide: true });
     } });
     context.subscriptions.push(session);
     session.bind({ path: native.cli, version: native.version, sha256: native.cliSha256.toLowerCase() });
@@ -34,7 +43,39 @@ async function activateReturnFixture(context, vscode, descriptor) {
     await windowScope.selectTransient([native.project], [native.indexId]);
     await windowScope.readSearchScope();
     const owner = { windowScope, trusted: () => vscode.workspace.isTrusted };
-    const airkctl = { session, state: { kind: 'ready', health: { instance: native.instance } },
+    let wireWrites = Promise.resolve();
+    const record = row => {
+        if (!native.followUp) return;
+        wireWrites = wireWrites.then(() => fs.appendFile(path.join(path.dirname(native.trace), 'management-wire.jsonl'), JSON.stringify(row) + '\n'));
+        return wireWrites;
+    };
+    if (native.followUp) {
+        const call = session.adminCall.bind(session);
+        session.adminCall = async (identity, operation, input, options) => {
+            const reply = await call(identity, operation, input, options);
+            await record('body' in reply ? { operation, input, status: reply.httpStatus, output: JSON.parse(reply.body) }
+                : { operation, input, status: reply.httpStatus, transport: true, diagnostic: reply.message });
+            return reply;
+        };
+        const invoke = session.json.bind(session);
+        session.json = async (argv, options) => {
+            const result = await invoke(argv, options);
+            if (argv[0] === 'agents') await record({ operation: 'agents.' + argv[1], argv, output: result, ok: true });
+            return result;
+        };
+    }
+    const oneShotJson = async (argv, options = {}) => {
+        const { execFile } = require('node:child_process');
+        return new Promise((resolve, reject) => {
+            const child = execFile(native.cli, ['--service-runtime-dir', native.control, ...argv, '--output', 'json'],
+                { cwd: folder, env, windowsHide: true, timeout: 25000 }, (error, stdout) => {
+                    if (error) { reject(error); return; }
+                    try { resolve(JSON.parse(stdout)); } catch (failure) { reject(failure); }
+                });
+            child.stdin.end(options.input);
+        });
+    };
+    const airkctl = { session, oneShotJson, state: { kind: 'ready', health: { instance: native.instance }, capabilities: session.hello?.capabilities },
         onDidChangeState: () => ({ dispose() {} }) };
     const channel = vscode.window.createOutputChannel('Isolated AIRK Management');
     const management = registerManagementVscode(context, owner, airkctl,
@@ -51,6 +92,10 @@ async function activateReturnFixture(context, vscode, descriptor) {
     }
     context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => { void snapshot(); }),
         windowScope.onDidChange(() => { void snapshot(); }));
+    if (native.followUp) {
+        await vscode.commands.executeCommand('airk.management2.open');
+        return;
+    }
     await vscode.commands.executeCommand('airk.workbench2.open');
     const openManagement = path.join(path.dirname(native.trace), 'open-management');
     const trigger = require('node:fs').watch(path.dirname(native.trace), (_event, filename) => {
@@ -170,6 +215,56 @@ async function testReturn(ui, helpers, fixture, destination, checkSignIn) {
     console.log('Active Workbench tab and exact native scope passed both Back to Workbench paths');
 }
 
+async function testFollowUp(ui, helpers, fixture, destination, checkSignIn, root) {
+    const { pathToFileURL } = require('node:url');
+    const load = name => import(pathToFileURL(path.join(root, 'scripts', 'ui-review', name)).href);
+    const { view, operation, received } = await load('management-service-journey.mjs');
+    const { managementFollowUp } = await load('management-followup-journeys.mjs');
+    const panel = '!!document.querySelector("#navigation") && !!document.querySelector("#shared-management")';
+    async function observed(expression) {
+        await helpers.until(async () => {
+            await checkSignIn();
+            return (await ui.document(panel, 'Boolean(' + expression + ')'))?.value;
+        }, expression, 16000);
+    }
+    async function evaluate(expression) {
+        if (/\.click\(|\.dispatchEvent\(|Object\.defineProperty|(?:\.value|\.open|\.checked)\s*=(?!=)/.test(expression)) {
+            await ui.dispatch(panel, 'true', '(() => {' + expression + '; return true;})()');
+            return true;
+        }
+        return (await ui.document(panel, expression))?.value;
+    }
+    await observed('!!document.querySelector("#navigation [aria-current=page]")');
+    const page = { evaluate, observed };
+    const port = view(page);
+    const destinations = { indexes: 'Indexes and sources', jobs: 'Jobs and logs', service: 'Service and recovery',
+        agents: 'Agents', records: 'Record settings', scoring: 'Local scoring status', workspace: 'Workspace switching' };
+    async function wire() {
+        const text = await fs.readFile(path.join(destination, 'management-wire.jsonl'), 'utf8').catch(error => {
+            if (error.code === 'ENOENT') return '';
+            throw error;
+        });
+        return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map(line => JSON.parse(line));
+    }
+    async function ownerObservation(operation, match = () => true) {
+        return helpers.until(async () => (await wire()).findLast(row => row.operation === operation && match(row.output)),
+            'private native ' + operation, 16000);
+    }
+    const controls = [];
+    try {
+        await managementFollowUp({ ...port, page, wire, ownerObservation,
+            async goto(name) {
+                const label = destinations[name];
+                await port.click(label, '#navigation button');
+                await observed('document.querySelector("#navigation [aria-current=page]")?.getAttribute("aria-label") === ' + JSON.stringify(label));
+            },
+        }, fixture, 'editor', controls, { operation, received });
+    } finally {
+        await fs.writeFile(path.join(destination, 'management-editor-followup.json'),
+            JSON.stringify({ instance: fixture.instance, controls }, null, 2) + '\n', { flag: 'wx' });
+    }
+}
+
 async function launch() {
     const [editor, destination] = process.argv.slice(2);
     assert.equal(process.env.AIRK_MANAGEMENT_VISIBLE_CAPTURE, '1', 'Run only in the scheduled private editor capture slot');
@@ -253,7 +348,7 @@ async function launch() {
                 .catch(error => { if (error.code !== 'ENOENT') throw error; }), 'private Management renderer', 25_000);
             const port = Number(debug.split(/\r?\n/)[0]);
             assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
-            ui = await helpers.editorUi(port, Date.now() + 60_000);
+            ui = await helpers.editorUi(port, Date.now() + (realFixture?.followUp ? 600_000 : 60_000));
             const workbench = await helpers.until(() => ui.workbench('document.title'), 'VS Code workbench', 20_000);
             const windowRead = async expression => (await ui.workbench(expression))?.value;
             const theme = mode === 'dark' ? 'vs-dark' : 'vs';
@@ -273,7 +368,8 @@ async function launch() {
                 await ui.dispatch(panel, '!!(' + target + ')', '(' + target + ').click(); true');
             };
             if (realFixture) {
-                await testReturn(ui, helpers, realFixture, directory, checkSignIn);
+                if (realFixture.followUp) await testFollowUp(ui, helpers, realFixture, directory, checkSignIn, root);
+                else await testReturn(ui, helpers, realFixture, directory, checkSignIn);
                 continue;
             }
             await helpers.until(async () => {

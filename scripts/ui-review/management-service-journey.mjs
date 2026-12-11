@@ -32,7 +32,7 @@ function inside(root, target) {
 const nodeNamed = (scope, label) => '[...document.querySelectorAll(' + quote(scope) + ')]'
   + '.find(node => node.getClientRects().length && (node.getAttribute("aria-label") ?? node.textContent.trim()) === ' + quote(label) + ')';
 
-function view(browser) {
+export function view(browser) {
   const main = 'document.querySelector("main")';
   return {
     async click(label, scope = 'main button') {
@@ -119,9 +119,9 @@ async function browserPage(fixture) {
     window.fetch = async function(resource, init) {
       const reply = await rawFetch.call(this, resource, init);
       const path = new URL(resource, location.href).pathname;
-      if (path.startsWith('/admin/api/v1/call/') && init?.body) {
+      if (/^\/admin\/api\/v1\/(?:spaces\/[^/]+\/)?call\/[^/]+$/.test(path) && init?.body) {
         void reply.clone().json().then(output => {
-          window.managementWire.push({ operation: path.split('/').at(-1), input: JSON.parse(init.body), status: reply.status, output });
+          window.managementWire.push({ path, operation: path.split('/').at(-1), input: JSON.parse(init.body), status: reply.status, output });
         }).catch(() => { /* Response observation may not change the original reply. */ });
       }
       return reply;
@@ -135,6 +135,7 @@ async function browserPage(fixture) {
     await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeRequests.toString() + ')()' });
     await open(entry.href);
     return { ...view(browser), browser, goto: path => open(entry.origin + routes + path),
+      gotoProject: path => open(entry.origin + '/admin/spaces/' + fixture.project + '/manage/' + path),
       wire: () => browser.evaluate('window.managementWire.slice()'),
       assets: { revision: process.env.AIRK_MANAGEMENT_RENDERER_REVISION, method: 'Same-origin static response overlay',
         manifestSha256: createHash('sha256').update(manifest).digest('hex'), files: overlay.files,
@@ -318,7 +319,7 @@ async function editorPage(fixture) {
   }
 }
 
-async function received(port, name, action, inputMatches = () => true) {
+export async function received(port, name, action, inputMatches = () => true) {
   const prior = action ? (await port.wire()).filter(row => row.operation === name && inputMatches(row.input)).length : 0;
   if (action) await action();
   const deadline = performance.now() + deadlineMs;
@@ -337,7 +338,7 @@ async function received(port, name, action, inputMatches = () => true) {
   }
   return receipt;
 }
-async function operation(port, name, action, verify, inputMatches) {
+export async function operation(port, name, action, verify, inputMatches) {
   const receipt = await received(port, name, action, inputMatches);
   assert.equal(receipt.status, 200, name + ' returned HTTP ' + receipt.status);
   assert.equal(receipt.output.ok, true, name + ' returned a refusal');
@@ -1126,7 +1127,11 @@ async function returnJourney(fixture, receiptPath) {
   // The editor's activation receives only the verified private service and selected scope.
   const input = { cli: fixture.cli, cliSha256: fixture.cliSha256, control: fixture.control,
     version: fixture.version, instance: fixture.instance, folder: fixture.folder,
-    project: fixture.project, indexId: fixture.indexId, indexName: fixture.indexName, trace };
+    project: fixture.project, indexId: fixture.indexId, indexName: fixture.indexName, trace,
+    ...(process.env.AIRK_MANAGEMENT_FOLLOW_UP === '1' ? {
+      followUp: true, agentHomes: fixture.agentHomes, scratch: fixture.scratch, binding: fixture.binding,
+      nativeName: fixture.nativeName, origin: fixture.origin,
+    } : {}) };
   await writeFile(descriptor, JSON.stringify(input, null, 2) + '\n', { flag: 'wx' });
   const env = { ...process.env, AIRK_MANAGEMENT_RETURN_DESCRIPTOR: descriptor };
   delete env.NODE_OPTIONS;
@@ -1135,7 +1140,8 @@ async function returnJourney(fixture, receiptPath) {
   try {
     const { stdout } = await readProcess(process.execPath, [driver, editor, directory],
       { env, cwd: workspace, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
-    generated = JSON.parse(await readFile(join(directory, 'back-to-workbench.json'), 'utf8'));
+    const proof = input.followUp ? 'management-editor-followup.json' : 'back-to-workbench.json';
+    generated = JSON.parse(await readFile(join(directory, proof), 'utf8'));
     console.log(stdout.trim());
   } finally {
     await writeFile(receiptPath, JSON.stringify({ nativeRevision: process.env.AIRK_MANAGEMENT_LIVE_NATIVE_REVISION,
@@ -1212,7 +1218,10 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     try {
       port = await (host === 'browser' ? browserPage(fixture) : editorPage(fixture));
       if (port.assets) observation.assets = port.assets;
-      await exercise(port, fixture, host, observation.controls);
+      if (process.env.AIRK_MANAGEMENT_FOLLOW_UP === '1') {
+        const { managementFollowUp } = await import('./management-followup-journeys.mjs');
+        await managementFollowUp(port, fixture, host, observation.controls, { operation, received });
+      } else await exercise(port, fixture, host, observation.controls);
     } catch (error) {
       observation.failure = error.message;
     } finally {
