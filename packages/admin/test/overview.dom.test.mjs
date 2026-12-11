@@ -71,7 +71,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         if (service === 'expired') {
           return response.writeHead(401, { 'Content-Type': 'application/json' })
             .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: false,
-              error: { class: 'unauthenticated', code: 'session_expired', retryable: false } }));
+              error: { class: 'unauthenticated', code: 'admin_session_invalid', retryable: false } }));
         }
         if (service === 'waiting') {
           await waiting;
@@ -352,6 +352,26 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.evaluate(navigation('Overview') + '.click()');
         await browser.observed('location.pathname.endsWith("/overview") && !!document.querySelector(".admin-session-actions")');
         assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
+      });
+
+      await t.test('an authenticated Overview drops a refused session and offline Help returns to Overview', async () => {
+        service = 'healthy';
+        await browser.call('Page.navigate', { url: origin + route });
+        await browser.observed('document.querySelector(".admin-overview")?.innerText.includes("The service is running")');
+        service = 'expired';
+        const start = requests.length;
+        await click('Check again');
+        await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Your session expired"');
+        assert.equal(await browser.evaluate('location.pathname'), route);
+        assert.equal(await browser.evaluate(navigation('Overview') + '.getAttribute("aria-current")'), 'page');
+        assert.equal(await browser.evaluate(navigation('Jobs and logs') + '.disabled'), true);
+        await browser.evaluate('document.querySelector(".admin-session-gate button").click()');
+        const returnToManagement = '[...document.querySelectorAll("main nav button")].find(button => button.textContent.trim() === "Management")';
+        await browser.observed('location.pathname.endsWith("/help") && ' + returnToManagement);
+        await browser.evaluate(returnToManagement + '.click()');
+        await browser.observed('location.pathname.endsWith("/overview") && !!document.querySelector(".admin-session-gate")');
+        assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
+        service = 'healthy';
       });
 
       await t.test('an unavailable bookmark keeps navigation and returns through Overview', async () => {
