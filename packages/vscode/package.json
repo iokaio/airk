@@ -75,6 +75,8 @@
     "out/management/serviceWebview.js",
     "out/management/serviceRequestPage.js",
     "out/management/impact/impact.js",
+    "out/management/impact/resultData.js",
+    "out/management/impact/resultPanel.js",
     "out/airkctl/**/*.js",
     "images/*.png",
     "images/*.svg",
@@ -210,6 +212,10 @@
         },
         {
           "command": "airk.workbench2.open"
+        },
+        {
+          "command": "airk.workbench2.runRecordRequest",
+          "when": "false"
         },
         {
           "command": "airk.management2.open"

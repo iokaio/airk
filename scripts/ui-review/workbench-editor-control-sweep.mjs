@@ -367,7 +367,7 @@ export async function verifyEditorControls(modes, ctx) {
           + '.some(row => row.textContent.includes(' + q(label) + '))'), title + ' selects ' + label, 12000);
         await key(client, 'Enter', 13);
       };
-      await pick('List saved recipes', 'Saved searches and workflow guides');
+      await pick('Open a saved search or guide', 'Saved searches and workflow guides');
       await pick('Load more saved recipes', 'Saved recipes · page 1');
       await pick('Previous page', 'Saved recipes · page 2');
       await until(native(titleIs('Saved recipes · page 1')), 'restored first native saved-recipe page', 12000);

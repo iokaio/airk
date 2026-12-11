@@ -132,17 +132,7 @@ fn rule(cols: usize, left: char, right: char, title: &str) -> Row {
 }
 
 fn region(region: &Region<'_>, cols: usize, coverage: Option<(bool, bool)>) -> Vec<Row> {
-    let short;
-    let title = if let Some(id) = region.label.strip_prefix("Evidence ")
-        && id.len() == 32
-        && id.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        short = format!("Evidence {:.8}", id);
-        &short
-    } else {
-        region.label
-    };
-    let mut rows = vec![rule(cols, '┌', '┐', title)];
+    let mut rows = vec![rule(cols, '┌', '┐', region.label)];
     let content = region.text.trim_end_matches('\n');
     if let Some((partial, truncated)) = coverage {
         let (label, ink) = if partial {
@@ -333,8 +323,8 @@ fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> V
         let x = meta.put(
             4,
             &format!(
-                "Indexed revision {:.8} · {kind}",
-                p.origin.publication.revision.to_string()
+                "Indexed version {} · {kind}",
+                p.origin.publication.generation
             ),
             Ink(MUTED, bg, 0),
             cols - 1,
@@ -370,17 +360,17 @@ fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> V
     }
     rows.push(rule(cols, '├', '┤', ""));
     let mut count = box_row(cols, NORMAL);
-    let more = if page.passages.len() > limit || page.cursor.is_some() {
-        " · More results available"
+    let count_label = if page.cursor.is_some() {
+        format!(
+            "This page: {} · Run /more for the next page",
+            page.passages.len()
+        )
+    } else if limit < page.passages.len() {
+        format!("Showing {limit} of {} on this page", page.passages.len())
     } else {
-        ""
+        format!("This page: {}", page.passages.len())
     };
-    count.put(
-        2,
-        &format!("Showing {limit} of {} results{more}", page.passages.len()),
-        DIM,
-        cols - 1,
-    );
+    count.put(2, &count_label, DIM, cols - 1);
     rows.push(count);
     rows.push(rule(cols, '└', '┘', ""));
     rows
@@ -389,11 +379,12 @@ fn search_rows(page: &SearchPage, selected: usize, cols: usize, wide: bool) -> V
 fn shell(screen: &Screen<'_>, grid: &mut [Row], cols: usize) {
     let title = screen.title;
     let active = match title {
-        "Search" | "Evidence" | "Index management" => "Search",
+        "Search" | "Evidence" | "Index management" | "Related code" | "Impact" | "Session map"
+        | "Covering tests" => "Search",
         "Sub-agents" => "Sub-agents",
         "Review decision" | "Turn activity" | "Accept this case" | "QA case review" | "Records"
-        | "Trail" => "Records",
-        "Commands" | "Help" => "Help",
+        | "Record transfer" | "Trail" => "Records",
+        "Commands" | "Workbench tasks" | "Help" => "Help",
         _ => "Chat",
     };
     grid[0] = Row::new(cols, Ink(TEXT, HEADER, 0));
@@ -485,27 +476,21 @@ fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
     }
     let mut details: Vec<String> = screen.disclosures.lines().map(str::to_owned).collect();
     if let Some((page, selected)) = screen.results {
-        let n = page.passages.len();
-        let count = 2.min(n);
-        let first = selected.min(n.saturating_sub(count));
         let mut text = format!(
-            "Coverage: {} · Showing {}–{} of {}",
+            "Folder coverage: {}",
             if page.partial { "partial" } else { "complete" },
-            usize::from(n > 0) + first,
-            first + count,
-            n
         );
         if page.truncated {
             text.push_str(" · Results truncated");
         }
         if page.cursor.is_some() {
-            text.push_str(" · More available");
+            text.push_str(" · Run /more");
         }
         if let Some(p) = page.passages.get(selected) {
             let _ = write!(
                 text,
-                " · Selected revision {:.8}",
-                p.origin.publication.revision.to_string()
+                " · Selected indexed version {}",
+                p.origin.publication.generation
             );
             if p.hit.truncated {
                 text.push_str(" · Excerpt truncated");
@@ -537,7 +522,7 @@ fn composer(grid: &mut [Row], screen: &Screen<'_>, input: &str, cols: usize) {
     *entry = Row::new(cols, NORMAL);
     entry.text(2, "▌ >", Ink(GREEN, PANEL, 1));
     if input.is_empty() {
-        let placeholder = if screen.title == "Commands" {
+        let placeholder = if matches!(screen.title, "Commands" | "Workbench tasks") {
             "Filter commands"
         } else if screen.title == "Accept this case" {
             "Type the decision note"

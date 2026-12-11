@@ -17,7 +17,7 @@ import { evidencePayload, evidenceTaskRequest, type EvidenceRequest } from '../w
 import { evidenceDeskComponents, initialEvidenceDraft, projectEvidenceRows, sourceVerificationLabel } from './evidenceDesk';
 import { ROLE_GUIDES, searchResultOrder } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
-import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
+import { CLAIM_ROLES, indexedSourceLabel, readableScreenContext, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
 import { evidenceText, textBytes, trimSelection, type ContextItem } from '../../../ui/src/workbench/composeDraft';
 import type { ComposerState, ContextDraft, SearchState } from '../workbench/contracts';
 import '../../../ui/src/workbench/shell.css';
@@ -179,39 +179,49 @@ function EditExcerpt({ item, folder, send }: { item: ContextDraft; folder: strin
     close();
     send({ type: 'composer.item', id: item.id, action: value, ...fields });
   };
+  const screen = 'screen_context' in item.origin;
+  const excerptActions = item.removed ? null : <>
+    <button type="button" onClick={event => edit('trim', event.currentTarget)}>Trim excerpt</button>
+    <button type="button" onClick={event => { setDraft(item.text); edit('edit', event.currentTarget); }}>Edit excerpt</button>
+  </>;
+  const excerptEditor = <>
+  {!item.removed && mode === 'trim' && <div class="wk-excerpt-editor" ref={editor}>
+    <label>Select the text to keep<textarea readOnly ref={selection} rows={3} value={item.originalText} /></label>
+    <button type="button" onClick={() => {
+      const area = selection.current;
+      const selectionEdit = area && trimSelection(item.originalText, area.selectionStart, area.selectionEnd);
+      if (!selectionEdit) { setProblem('Select text in the original excerpt.'); area?.focus(); return; }
+      action('trim', selectionEdit.trim);
+    }}>Keep selection</button>
+    <button type="button" onClick={close}>Cancel</button>
+  </div>}
+  {!item.removed && mode === 'edit' && <div class="wk-excerpt-editor" ref={editor}>
+    <label>Edited excerpt<textarea ref={selection} rows={3} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
+    <button type="button" onClick={() => {
+      if (textBytes(draft) > 65536) { setProblem('Shorten the edited excerpt to 64 KB.'); return; }
+      action('edit', { text: draft });
+    }}>Save excerpt</button>
+    <button type="button" onClick={close}>Cancel</button>
+  </div>}
+  {problem ? <p role="alert">{problem}</p> : null}
+  </>;
   return <details class="wb-citation">
     <summary>{item.label} · {item.removed ? 'Removed' : item.edit === 'trimmed' ? 'Trimmed' : item.edit === 'edited' ? 'Edited' : 'Original'}{item.pinned ? ' · Pinned' : ''}</summary>
     {'screen_context' in item.origin ? <p>From this screen</p> : <p>{folder} · {item.origin.source_relative_path}
       {item.lines ? ' · lines ' + item.lines.first + '–' + item.lines.last : ''} · {indexedVersion(item.origin.publication.token)}</p>}
-    <pre class="wb-compose-text">{item.text}</pre>
+    {'screen_context' in item.origin ? <>
+      <pre class="wb-compose-text">{readableScreenContext(item.origin.screen_context.operation, item.text)}</pre>
+      {ui.TechnicalDetails({ value: item.text, filename: 'airk-screen-context.json', allowDownload: false, extraActions: <>{excerptActions}{excerptEditor}</> })}
+    </> : <pre class="wb-compose-text">{item.text}</pre>}
     <div class="wb-actions">
       <button type="button" onClick={() => action(item.removed ? 'restore' : 'remove')}>{item.removed ? 'Restore item' : 'Remove item'}</button>
       {!item.removed && <>
         <button type="button" onClick={() => action('pin')}>{item.pinned ? 'Unpin item' : 'Pin item'}</button>
-        <button type="button" onClick={event => edit('trim', event.currentTarget)}>Trim excerpt</button>
-        <button type="button" onClick={event => { setDraft(item.text); edit('edit', event.currentTarget); }}>Edit excerpt</button>
+        {!screen && excerptActions}
         {item.edit !== 'original' && <button type="button" onClick={() => action('original')}>Restore original excerpt</button>}
       </>}
     </div>
-    {!item.removed && mode === 'trim' && <div class="wk-excerpt-editor" ref={editor}>
-      <label>Select the text to keep<textarea readOnly ref={selection} rows={3} value={item.originalText} /></label>
-      <button type="button" onClick={() => {
-        const area = selection.current;
-        const selectionEdit = area && trimSelection(item.originalText, area.selectionStart, area.selectionEnd);
-        if (!selectionEdit) { setProblem('Select text in the original excerpt.'); area?.focus(); return; }
-        action('trim', selectionEdit.trim);
-      }}>Keep selection</button>
-      <button type="button" onClick={close}>Cancel</button>
-    </div>}
-    {!item.removed && mode === 'edit' && <div class="wk-excerpt-editor" ref={editor}>
-      <label>Edited excerpt<textarea ref={selection} rows={3} value={draft} onInput={event => setDraft(event.currentTarget.value)} /></label>
-      <button type="button" onClick={() => {
-        if (textBytes(draft) > 65536) { setProblem('Shorten the edited excerpt to 64 KB.'); return; }
-        action('edit', { text: draft });
-      }}>Save excerpt</button>
-      <button type="button" onClick={close}>Cancel</button>
-    </div>}
-    {problem ? <p role="alert">{problem}</p> : null}
+    {!screen && excerptEditor}
   </details>;
 }
 

@@ -59,6 +59,7 @@ test('nonzero installer and zero without verified health preserve failure eviden
         const {host}=fixture();host.execute=async () => ({exitCode,receipt:'private/recovery'});host.rediscoverAndHealth=async () => false;
         const result=await new InstallerBootstrap(host).choose('automatic');
         assert.equal(result.kind,'failed');assert.equal('receipt' in result&&result.receipt,'private/recovery');
+        assert.equal(result.failure, exitCode === 0 ? 'health-unconfirmed' : 'installer-stopped');
     }
 });
 test('single window refuses concurrent attempts',async () => {

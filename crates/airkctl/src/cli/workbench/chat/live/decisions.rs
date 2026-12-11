@@ -138,7 +138,7 @@ impl DecisionReview {
                 "Local decision"
             },
             body: self.body.clone(),
-            side: Some(("Citations and details", self.side.clone())),
+            side: (!self.side.is_empty()).then(|| ("Citations and details", self.side.clone())),
             footer: Some("F2 Run  F3 Full receipt  F1 Actions  PgUp/PgDn"),
             ..Default::default()
         }
@@ -192,9 +192,8 @@ impl Chat {
             }
             let _ = writeln!(
                 sources,
-                "{} @ {:.8}",
-                source.source_relative_path,
-                source.publication.revision.to_string()
+                "{} · Indexed version {}",
+                source.source_relative_path, source.publication.generation
             );
             evidence.push(DispositionEvidence {
                 id: item
@@ -316,9 +315,9 @@ impl Chat {
         self.decision = DecisionReview {
             body: body.clone(),
             side: format!(
-                "{} @ {:.8}\nOnly the selected output passages were inspected.{}",
+                "{} · Indexed version {}\nOnly the selected output passages were inspected.{}",
                 left.source_relative_path,
-                left.publication.revision.to_string(),
+                left.publication.generation,
                 if scope_note.is_empty() {
                     String::new()
                 } else {
@@ -330,7 +329,9 @@ impl Chat {
         };
         show_value(
             cx,
+            &mut self.retained_result,
             &serde_json::json!({"publication":left.publication,"locator":left.source_relative_path,"selected":[a.id,b.id],"observations":body,"reviewer_scope":scope_note}),
+            &self.decision.panels(None).summary(),
         )
     }
 
@@ -344,7 +345,12 @@ impl Chat {
                 ..Default::default()
             };
         } else if verb == "reopen" {
-            let (index, id) = super::cases::address(rest)?;
+            let (index, id) = if rest.contains(' ') {
+                super::cases::address(rest)?
+            } else {
+                let (index, record) = self.record_choice(rest)?;
+                (index, record.id)
+            };
             self.decision = Default::default();
             let result = self.disposition(index, id, Action::Reopen)?;
             if !matches!(&result, Row::Found {id:found,..} if *found==id)
@@ -353,7 +359,12 @@ impl Chat {
                 return Err(usage("The receipt does not identify this saved decision."));
             }
             self.decision.apply(index, id, &result);
-            return show_value(cx, &result);
+            return show_value(
+                cx,
+                &mut self.retained_result,
+                &result,
+                &self.decision.panels(None).summary(),
+            );
         } else if matches!(verb, "note" | "citation") {
             let (index, id, citations) = self
                 .decision
@@ -394,7 +405,12 @@ impl Chat {
                     ));
                 }
             };
-            return show_value(cx, &result);
+            return show_value(
+                cx,
+                &mut self.retained_result,
+                &result,
+                &self.decision.panels(None).summary(),
+            );
         }
         let draft = self
             .decision
@@ -433,7 +449,7 @@ impl Chat {
                 draft.binding.verify_scope(&self.scope.search_binding()?)?;
                 draft.armed = true;
                 self.decision.status = format!(
-                    "{} in {} · {} citations · Recorded by {}\nDecision {:.8} · F2 confirms this save. Esc returns to the draft.",
+                    "{} in {} · {} · Recorded by {}\nF2 confirms this save. Esc returns to the draft.",
                     match draft.disposition {
                         Disposition::RequestOwnerApproval => "Save recommendation",
                         Disposition::OfferPatch => "Offer patch",
@@ -441,12 +457,11 @@ impl Chat {
                         Disposition::AcceptWording => "Accept wording",
                     },
                     draft.binding.name(draft.owner),
-                    draft.evidence.len(),
-                    draft.author,
-                    draft.id.to_string()
+                    citation_count(draft.evidence.len()),
+                    draft.author
                 );
             }
-            "confirm" if draft.armed && rest == draft.id.to_string() => {
+            "confirm" if draft.armed && (rest.is_empty() || rest == draft.id.to_string()) => {
                 if self.draft.revision != draft.revision {
                     return Err(usage(
                         "The evidence draft changed. Prepare the decision again.",
@@ -468,10 +483,15 @@ impl Chat {
                     self.decision.status = "Recording off · Decision draft retained".into();
                 } else {
                     return Err(usage(
-                        "Save unconfirmed. The original decision ID and draft were retained.",
+                        "Save could not be confirmed. The reviewed draft is still available.",
                     ));
                 }
-                return show_value(cx, &result);
+                return show_value(
+                    cx,
+                    &mut self.retained_result,
+                    &result,
+                    &self.decision.panels(None).summary(),
+                );
             }
             _ => {
                 return Err(usage(
@@ -479,10 +499,13 @@ impl Chat {
                 ));
             }
         }
+        let value = serde_json::json!({"decision_id":draft.id,"index_id":draft.owner,"disposition":draft.disposition,
+            "text":draft.text(),"author":draft.author,"citations":draft.evidence,"status":self.decision.status});
         show_value(
             cx,
-            &serde_json::json!({"decision_id":draft.id,"index_id":draft.owner,"disposition":draft.disposition,
-            "text":draft.text(),"author":draft.author,"citations":draft.evidence,"status":self.decision.status}),
+            &mut self.retained_result,
+            &value,
+            &self.decision.panels(None).summary(),
         )
     }
 }
@@ -500,10 +523,16 @@ impl DecisionReview {
                 evidence_omitted,
                 ..
             } if *found == id => {
-                self.body = format!("Saved decision {id}\nUse /review reopen {index} {id}");
+                self.body = "Decision saved. Open Records to find it again.".into();
+                for locator in evidence.iter().filter_map(|item| item.locator.as_ref()) {
+                    let _ = writeln!(self.side, "{}", citation_location(locator));
+                }
+                if self.side.is_empty() && !evidence.is_empty() {
+                    self.body.push_str("\nThe receipt includes a citation count. Open the saved decision for citation locations.");
+                }
                 format!(
-                    "Saved · {} citations{}",
-                    evidence.len(),
+                    "Saved · {}{}",
+                    citation_count(evidence.len()),
                     if *evidence_omitted {
                         " · Evidence omitted"
                     } else {
@@ -551,7 +580,7 @@ impl DecisionReview {
                     }
                 }
                 self.reopened = Some((index, id, available));
-                format!("Reopened · {} citations", citations.len())
+                format!("Reopened · {}", citation_count(citations.len()))
             }
             Row::RecordingOff => "Recording off · No decision saved".into(),
             Row::Missing => "Decision missing".into(),
@@ -561,12 +590,26 @@ impl DecisionReview {
     }
 }
 
+fn citation_count(count: usize) -> String {
+    let label = if count == 1 { "citation" } else { "citations" };
+    format!("{count} {label}")
+}
+
+fn citation_location(locator: &SourceLocator) -> String {
+    let path = &locator.source_relative_path;
+    match locator.lines {
+        Some(lines) if lines.first == lines.last => format!("{path}:{}", lines.first),
+        Some(lines) => format!("{path}:{}–{}", lines.first, lines.last),
+        None => path.clone(),
+    }
+}
+
 fn citation_label(
     locator: &SourceLocator,
     status: airk_core::workbench_records::SnapshotStatus,
 ) -> String {
     match crate::cli::case::snapshot_notice(status) {
-        Some(notice) => format!("{} · {notice}", locator.source_relative_path),
-        None => locator.source_relative_path.clone(),
+        Some(notice) => format!("{} · {notice}", citation_location(locator)),
+        None => citation_location(locator),
     }
 }

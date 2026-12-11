@@ -5,7 +5,7 @@ import path from 'node:path';
 import Module from 'node:module';
 import test from 'node:test';
 
-test('the AIRK icon, walkthrough and status entry open the main editor and the launcher retries a failed open', async () => {
+test('the AIRK entry opens the editor and reports a corrective action for the launcher failure', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
     const { viewsContainers, views, walkthroughs, viewsWelcome } = manifest.contributes;
     assert.deepEqual(Object.keys(viewsContainers), ['activitybar']);
@@ -14,11 +14,13 @@ test('the AIRK icon, walkthrough and status entry open the main editor and the l
     assert.deepEqual(views.airk.map((item: { id: string }) => item.id), ['airk.workbenchLauncher']);
     assert.match(viewsWelcome[0].contents, /command:airk\.workbench2\.open/);
     assert.ok(walkthroughs[0].steps.some((item: { description: string }) => item.description.includes('command:airk.workbench2.open')));
-    const commands: string[] = [], errors: string[] = [];
+    const commands: unknown[][] = [], errors: [string, string][] = [];
+    let accept = true;
     let onVisibility!: (event: { visible: boolean }) => void;
     const launcher = { visible: false, dispose() {}, onDidChangeVisibility(fn: typeof onVisibility) { onVisibility = fn; return { dispose() {} }; } };
     const vscode = { window: { createTreeView: (id: string) => { assert.equal(id, 'airk.workbenchLauncher'); return launcher; },
-        showErrorMessage: (message: string) => errors.push(message) }, commands: { executeCommand: (id: string) => commands.push(id) },
+        showErrorMessage: (message: string, action: string) => { errors.push([message, action]); return accept ? action : undefined; } },
+        commands: { executeCommand: (...args: unknown[]) => commands.push(args) },
         Disposable: { from: (...all: { dispose(): void }[]) => ({ dispose: () => all.forEach(item => item.dispose()) }) } };
     const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown }, original = loader._load;
     loader._load = (name, ...args) => name === 'vscode' ? vscode : name === './panel' ? {} : original.call(loader, name, ...args);
@@ -26,17 +28,42 @@ test('the AIRK icon, walkthrough and status entry open the main editor and the l
     try { delete require.cache[require.resolve('../workbench/index')]; register = require('../workbench/index').registerWorkbenchLauncher; }
     finally { loader._load = original; }
     let opens = 0;
-    const registration = register(async () => { if (++opens === 1) throw Error('unavailable'); }, { appendLine() {} } as never);
+    let failure: Error | undefined = Error('private launcher diagnostic');
+    let state: import('../airkctl/states').AirkctlState = { kind: 'stopped', version: '1.9.0', explicitlyStopped: true };
+    const logs: string[] = [];
+    const registration = register(async () => { opens++; if (failure) throw failure; },
+        { appendLine: (line: string) => logs.push(line) } as never, () => state);
     onVisibility({ visible: false });
     assert.equal(opens, 0);
     launcher.visible = true;
     onVisibility({ visible: true });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(errors.length, 1);
-    assert.deepEqual(commands, []);
+    assert.deepEqual(errors, [['AIRK: AIRK Service is stopped. Open Service and recovery to start it.', 'Open Service and recovery']]);
+    assert.deepEqual(commands, [['airk.management2.service']]);
+    assert.match(logs[0], /private launcher diagnostic/);
+
+    state = { kind: 'gated', reason: 'workspace_untrusted' };
+    accept = false;
     onVisibility({ visible: true });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(opens, 2);
-    assert.deepEqual(commands, ['workbench.action.closeSidebar']);
+    assert.deepEqual(errors.at(-1), [
+        'AIRK: Workbench needs a trusted workspace to use AIRK Service. Review the trust settings for this workspace.',
+        'Manage Workspace Trust',
+    ]);
+    assert.equal(commands.length, 1, 'dismissing guidance does not change workspace trust');
+
+    state = { kind: 'ready', version: '1.9.0', capabilities: [], disabled: [], signature: 'signed' };
+    accept = true;
+    onVisibility({ visible: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors.at(-1), [
+        'AIRK: VS Code could not open the AIRK Workbench editor. Reload this window and open Workbench again.', 'Reload Window',
+    ]);
+    assert.deepEqual(commands.at(-1), ['workbench.action.reloadWindow']);
+    failure = undefined;
+    onVisibility({ visible: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(opens, 4);
+    assert.deepEqual(commands.at(-1), ['workbench.action.closeSidebar']);
     registration.dispose();
 });

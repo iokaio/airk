@@ -4,7 +4,9 @@ import * as vscode from 'vscode';
 import { type Airkctl, errorOf } from './airkctl/index';
 import type { AirkctlExplorerHost } from './airkctl/features/explorerHost';
 import { AirkctlToolSession } from './airkctl/tools';
-import type { RecipeMutation, ReusableReadPlanInputs } from './generated/i3';
+import type { RecipeMutation, ReusableReadPlanInputs, SavedQueryInputs } from './generated/i3';
+import { HostResultPanel } from './management/impact/resultPanel';
+import type { ResultSummary, ResultTable } from './management/impact/resultData';
 import { chooseWorkbenchExport } from './workbench/export';
 import { captureRecipeWindow, recipeMembershipRoots, recipeReadMatchesScope, serializeRecipeResponse } from './workbenchRecipeScope';
 
@@ -16,16 +18,48 @@ const fields = (value: unknown): Record<string, unknown> =>
 const required = (value: string) => value.trim() ? undefined : 'Enter a value.';
 const input = (prompt: string) => vscode.window.showInputBox({ prompt, validateInput: required });
 
-async function showDocument(value: unknown, check: () => void): Promise<void> {
-    check();
-    const document = await vscode.workspace.openTextDocument({ language: 'json', content: serializeRecipeResponse(value, 2) });
-    check();
-    await vscode.window.showTextDocument(document);
+const recipeTypes = [
+    { label: 'Saved searches', value: 'saved_query' },
+    { label: 'Workflow guides', value: 'reusable_read_plan' },
+] as const;
+const workflowGuides = [
+    { label: 'Investigate a bug', value: 'bug' },
+    { label: 'Trace an API contract', value: 'api' },
+    { label: 'Explain a component', value: 'explain' },
+    { label: 'Find a definition', value: 'definition' },
+    { label: 'Find document evidence', value: 'documents' },
+    { label: 'Review a change', value: 'impact' },
+    { label: 'Find covering tests', value: 'tests' },
+    { label: 'Inspect a component', value: 'component' },
+    { label: 'Check index readiness', value: 'readiness' },
+] as const;
+function recipeType(value: typeof classes[number]): string {
+    return value === 'saved_query' ? 'Saved search' : 'Workflow guide';
+}
+function words(value: unknown): string | undefined {
+    return typeof value === 'string' && value.trim() ? value : undefined;
+}
+function rows(value: unknown): Record<string, unknown>[] {
+    return Array.isArray(value) ? value.map(fields) : [];
+}
+function recordSummary(result: Record<string, unknown>, success: string): ResultSummary {
+    const status = result.status;
+    return { status: status === 'recording_off' ? 'Recording is off for this record type. Nothing was saved.'
+        : status === 'missing' ? 'The selected record is unavailable.'
+        : status === 'expired' ? 'The selected record has expired.'
+        : status === 'saved' || status === 'previewed' || status === 'removed' || status === 'found'
+            || status === 'exported' || (!!result.manifest && Array.isArray(result.omissions))
+            ? success : 'AIRK could not confirm the requested change. Review the original result.' };
+}
+function savedDate(value: unknown): string {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 8.64e15
+        ? new Date(value).toISOString().slice(0, 10) : 'Date unavailable';
 }
 
 /** Runs only on the native management host and keeps the selected window scope attached to every read. */
 export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExplorerHost, active: () => boolean): Promise<void> {
-    const text = vscode.window.activeTextEditor?.document.getText();
+    const editor = vscode.window.activeTextEditor;
+    const selectedText = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection).trim() : '';
     const greeting = airkctl.session.hello;
     const window = host.windowScope;
     const rawScope = window.retryScope();
@@ -41,7 +75,6 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     const check = () => {
         if (!current()) throw Error('The recipe window scope has changed.');
     };
-    const show = (value: unknown) => showDocument(value, check);
     const catalog = async (kind: 'memberships' | 'sources') => {
         check();
         const response = await airkctl.session.control({ catalog_page: { request: {
@@ -54,11 +87,40 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     };
     check();
     const action = await vscode.window.showQuickPick([
-        'Preview a workflow guide', 'Save search arguments from the active editor',
-        'List saved recipes', 'Rerun a saved recipe', 'Preview recipe removal',
-        'Export recipe classes', 'Preview and import a recipe bundle',
-    ], { title: 'Saved searches and workflow guides', placeHolder: 'Choose a recipe action' });
+        'Preview a workflow guide', 'Save a search',
+        'List saved searches and guides', 'Open a saved search or guide', 'Review removal',
+        'Export saved searches and guides', 'Import saved searches and guides',
+    ], { title: 'Saved searches and workflow guides', placeHolder: 'Choose a saved record action' });
     if (!action) return;
+    const windowLabel = window.searchScopeSummary().label ?? 'Selected project and folder';
+    if (action === 'Import saved searches and guides') {
+        const choice = await vscode.window.showInformationMessage(
+            'Review and import saved searches and workflow guides in the browser Workbench.',
+            'Open browser Workbench',
+        );
+        if (choice !== 'Open browser Workbench') return;
+        check();
+        const result = await airkctl.openAdmin(['--path', `/admin/spaces/${project}/workbench/records`]);
+        if (result.class !== 'success') {
+            void vscode.window.showErrorMessage('AIRK could not open the browser Workbench. Check the service connection and try again.');
+        }
+        return;
+    }
+    const pending = 'Reading saved searches and workflow guides…';
+    let panel: HostResultPanel | undefined;
+    const start = () => panel ??= new HostResultPanel(action, pending, current, {
+        surface: 'workbench', page: 'Local records', heading: action === 'Preview a workflow guide' ? 'Workflow guide' : undefined,
+    });
+    let lastOwnerReceipt: { request: unknown; response: unknown } | undefined;
+    const show = (title: string, summary: ResultSummary, value: unknown) => {
+        check();
+        const retained = lastOwnerReceipt?.response === value ? lastOwnerReceipt : value;
+        serializeRecipeResponse(retained);
+        const technical = { value: retained, filename: 'airk-record-result.json' };
+        start().show({ phase: 'success', title, pending, summary: {
+            ...summary, facts: [{ label: 'Scope', value: windowLabel }, ...(summary.facts ?? [])],
+        }, technical });
+    };
     const membership = await catalog('memberships');
     const roots = recipeMembershipRoots(membership, selected);
     if (!roots.length) throw Error('The current project does not grant any roots in this index.');
@@ -71,6 +133,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
     });
     async function read(name: string, args: Record<string, unknown>) {
         check();
+        start();
         const request = { name, arguments: name === 'read_work' ? args : { ...args, response_mode: 'full' } };
         const response = fields(await transport.request('tools/call', request, 90_000));
         check();
@@ -94,6 +157,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
             throw Error('Recipe transfers and changes require the whole current index.');
         }
         check();
+        start();
         let response: unknown;
         try {
             response = await airkctl.oneShotJson(['records', 'owner'], { input: JSON.stringify(request) });
@@ -105,54 +169,90 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
             throw error;
         }
         check();
-        serializeRecipeResponse(response);
-        return fields(response);
+        const parsed = fields(response);
+        const receipt = { request, response: parsed };
+        serializeRecipeResponse(receipt);
+        lastOwnerReceipt = receipt;
+        return parsed;
     }
     const mutate = (request: RecipeMutation) => owner({ action: 'recipe', scope, request });
 
     async function plan(arguments_: Record<string, unknown>): Promise<void> {
         const preview = await read('airk_parse', { schema: 'airk.parse.request/1', mode: 'prepare', ...arguments_ });
-        await show(preview);
         const payload = fields(preview.response.structuredContent);
         const prepared = fields(payload.plan);
-        if (payload.status !== 'prepared' || payload.executed !== false || typeof prepared.digest !== 'string') return;
-        const choice = await vscode.window.showInformationMessage('Use the exact native plan in the JSON preview?', 'Run reviewed plan', 'Save reusable inputs');
+        if (payload.status !== 'prepared' || payload.executed !== false || typeof prepared.digest !== 'string') {
+            start().show({ phase: 'error', title: 'Review workflow guide', pending, dispatch: 'read',
+                diagnostic: { code: 'workflow_plan_unavailable' }, technical: { value: preview, filename: 'airk-workflow.json' } });
+            return;
+        }
+        const stepCount = rows(prepared.steps).length;
+        show('Review workflow guide', {
+            status: 'Review the reads below before running this guide.',
+            facts: words(prepared.path_prefix) ? [{ label: 'Folder filter', value: String(prepared.path_prefix) }] : [],
+            workflow: { plan: prepared },
+        }, preview);
+        const choice = await vscode.window.showInformationMessage(
+            stepCount === 1 ? 'Review the step below before running or saving this guide.'
+                : 'Review the ' + stepCount + ' workflow steps below before running or saving this guide.',
+            'Run reviewed guide', 'Save workflow guide',
+        );
         check();
-        if (choice === 'Run reviewed plan') {
+        if (choice === 'Run reviewed guide') {
             const result = await read('airk_parse', { schema: 'airk.parse.request/1', mode: 'execute', plan: prepared, expected_digest: prepared.digest });
-            await show({ preview, result });
+            const payload = fields(result.response.structuredContent);
+            show('Workflow run', {
+                status: payload.executed === true ? 'The service ran the reviewed guide.' : 'AIRK could not confirm execution of this guide.',
+                workflow: { plan: prepared, results: rows(payload.steps).map(step => words(step.status) ?? '') },
+            }, { preview, result });
             if (await vscode.window.showInformationMessage('Copy or save the reviewed plan and its receipt?', 'Export receipt') === 'Export receipt') {
                 check();
                 await chooseWorkbenchExport(airkctl, 'evidence', [preview, result], current);
             }
-        } else if (choice === 'Save reusable inputs') {
-            const title = await input('Name this reusable read plan');
+        } else if (choice === 'Save workflow guide') {
+            const title = await input('Name this workflow guide');
             if (!title) return;
             const { tier, path_prefix, steps, budgets, output, verification_scope,
                 verification, verification_max_sources, verification_max_bytes, verification_deadline_ms } = prepared;
             const inputs = { tier, path_prefix, steps, budgets, output, verification_scope,
                 verification, verification_max_sources, verification_max_bytes, verification_deadline_ms };
-            await show(await mutate({ operation: 'save_read_plan', id: randomBytes(16).toString('hex'),
-                recipe: { title, capture: 'full_text', inputs: inputs as ReusableReadPlanInputs } }));
+            const saved = await mutate({ operation: 'save_read_plan', id: randomBytes(16).toString('hex'),
+                recipe: { title, capture: 'full_text', inputs: inputs as ReusableReadPlanInputs } });
+            show('Save workflow guide', recordSummary(saved, title + ' was saved.'), saved);
         }
     }
     async function replay(body: Record<string, unknown>, expected: string) {
         const args = fields(fields(body.recipe).inputs);
         if (body.class !== expected || !Object.keys(args).length) throw Error('The recipe has no retained inputs.');
-        if (expected === 'saved_query') await show(await read('airk_search', args));
-        else await plan({ plan: { schema: 'airk.parse.plan/1', ...args } });
+        if (expected === 'saved_query') {
+            const result = await read('airk_search', args);
+            const hits = rows(fields(result.response.structuredContent).hits);
+            const table: ResultTable = { label: 'Matching passages', columns: ['Source', 'Excerpt'], rows: hits.map(hit => {
+                const citation = fields(hit.citation), path = words(citation.path) ?? words(hit.path) ?? 'Source unavailable';
+                const first = citation.start_line;
+                return [typeof first === 'number' ? path + ':' + first : path, words(hit.text) ?? 'Excerpt unavailable'];
+            }) };
+            show('Saved search results', {
+                status: hits.length ? hits.length + ' matching passages returned.' : 'No matching passages were returned.',
+                facts: words(args.query) ? [{ label: 'Search', value: String(args.query) }] : [],
+                tables: [table],
+            }, result);
+        } else await plan({ plan: { schema: 'airk.parse.plan/1', ...args } });
     }
 
     try {
         switch (action) {
             case 'Preview a workflow guide': {
-                const guide = await vscode.window.showQuickPick(
-                    ['bug', 'api', 'explain', 'definition', 'documents', 'impact', 'tests', 'component', 'readiness'],
-                    { placeHolder: 'Choose a workflow guide or read plan' });
-                if (!guide) return;
-                const path = await vscode.window.showInputBox({ prompt: 'Relative path prefix, or leave empty for the admitted index' });
+                const picked = await vscode.window.showQuickPick([...workflowGuides],
+                    { title: 'Choose a workflow guide' });
+                if (!picked) return;
+                const guide = picked.value;
+                const path = await vscode.window.showInputBox({
+                    title: 'Folder within this index (optional)',
+                    prompt: 'Leave blank to use the whole selected index.',
+                });
                 if (path === undefined) return;
-                let id = guide;
+                let id: string = guide;
                 const parameters: Record<string, string> = {};
                 if (guide === 'bug' || guide === 'api' || guide === 'explain') {
                     id = 'airk.core/' + guide;
@@ -171,110 +271,176 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
                 await plan({ recipe: { id, parameters }, ...(path || id.startsWith('airk.core/') ? { path_prefix: path } : {}) });
                 return;
             }
-            case 'Save search arguments from the active editor': {
-                if (!text || Buffer.byteLength(text, 'utf8') > 24 * 1024) throw Error('Open search arguments as JSON up to 24 KiB.');
-                const args = JSON.parse(text);
-                const title = await input('Name this saved search');
-                if (title) await show(await mutate({ operation: 'save_query', id: randomBytes(16).toString('hex'),
-                    recipe: { title, capture: 'full_text', inputs: args } }));
-                return;
-            }
-            case 'Export recipe classes': {
-                const selected = await vscode.window.showQuickPick(classes, { canPickMany: true, placeHolder: 'Record classes to export' });
-                if (!selected?.length) return;
-                const file = await vscode.window.showSaveDialog({ filters: { 'AIRK transfer bundle': ['json'] } });
-                if (file?.scheme !== 'file') return;
-                await show(await owner({ action: 'export', source: { kind: 'native', scope, workspace: 'Workbench' }, classes: selected, output: file.fsPath }));
-                return;
-            }
-            case 'Preview and import a recipe bundle': {
-                const selected = await vscode.window.showQuickPick(classes, { canPickMany: true, placeHolder: 'Record classes to import' });
-                if (!selected?.length) return;
-                const [file] = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'AIRK transfer bundle': ['json'] } }) ?? [];
-                if (file?.scheme !== 'file') return;
-                const preview = await owner({ action: 'preview_import', input: file.fsPath, classes: selected });
-                await show(preview);
-                if (typeof preview.review !== 'string' || await vscode.window.showWarningMessage(
-                    'Import the exact reviewed manifest?', { modal: true }, 'Import reviewed bundle',
-                ) !== 'Import reviewed bundle') return;
-                const applied = await owner({ action: 'apply_import', input: file.fsPath, review: preview.review });
-                await show(applied);
-                const items = fields(applied.result).items;
-                if (applied.status !== 'applied' || !Array.isArray(items)) return;
-                const imported = items.flatMap(raw => {
-                    const row = fields(raw), key = fields(row.key);
-                    return isRecipeClass(row.class) && typeof key.id === 'string'
-                        && (row.outcome === 'imported' || row.outcome === 'already_imported')
-                        ? [{ label: key.id, description: row.class, key }] : [];
+            case 'Save a search': {
+                const query = await vscode.window.showInputBox({
+                    prompt: 'Search query', value: selectedText,
+                    validateInput: value => !value.trim() || Buffer.byteLength(value, 'utf8') > 4096
+                        ? 'Enter a search of up to 4,096 UTF-8 bytes.' : undefined,
                 });
-                if (!imported.length) return;
-                const choice = await vscode.window.showQuickPick(imported, { placeHolder: 'Use an imported recipe in this index' });
-                if (!choice) return;
-                const reopened = await owner({ action: 'reopen_import', key: choice.key });
-                await show(reopened);
-                if (reopened.status === 'found') {
-                    const item = fields(fields(reopened.result).item);
-                    await replay(fields(fields(item.payload).body), choice.description);
-                }
+                if (!query) return;
+                const folder = await vscode.window.showInputBox({ prompt: 'Folder within the index', placeHolder: 'Any readable folder' });
+                if (folder === undefined) return;
+                const omitted = await vscode.window.showInputBox({ prompt: 'Exclude a folder', placeHolder: 'No excluded folder' });
+                if (omitted === undefined) return;
+                const title = await input('Name this saved search');
+                if (!title) return;
+                const inputs: SavedQueryInputs = { query,
+                    ...(folder.trim() ? { path_prefix: folder.trim() } : {}),
+                    ...(omitted.trim() ? { exclude_path_prefix: omitted.trim() } : {}),
+                };
+                const saved = await mutate({ operation: 'save_query', id: randomBytes(16).toString('hex'),
+                    recipe: { title, capture: 'full_text', inputs } });
+                const summary = recordSummary(saved, title + ' was saved.');
+                show('Save search', { ...summary, facts: [{ label: 'Search', value: query }] }, saved);
+                return;
+            }
+            case 'Export saved searches and guides': {
+                const selected = await vscode.window.showQuickPick([...recipeTypes], { canPickMany: true, title: 'Choose what to export' });
+                if (!selected?.length) return;
+                const file = await vscode.window.showSaveDialog({
+                    title: 'Save AIRK record bundle',
+                    saveLabel: 'Save',
+                    defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri,
+                    filters: { 'AIRK transfer bundle': ['json'] },
+                });
+                if (file?.scheme !== 'file') return;
+                const request = { action: 'export', source: { kind: 'native', scope, workspace: 'Workbench' },
+                    classes: selected.map(item => item.value), output: file.fsPath };
+                const result = await owner(request);
+                const summary = recordSummary(result, 'The record bundle was saved.');
+                const manifest = fields(result.manifest);
+                const omissions = rows(result.omissions), references = rows(result.unbundled_references);
+                const included = rows(manifest.entries), scoped = rows(manifest.omissions);
+                const omitted = typeof result.omitted_count === 'number' ? result.omitted_count : omissions.length + scoped.length;
+                const unrecorded = Math.max(0, omitted - omissions.length - scoped.length);
+                const reasons: Readonly<Record<string, string>> = {
+                    capture_excluded: 'Excluded by recording settings', expired: 'Retention expired', outside_scope: 'Outside selected folders',
+                };
+                const tables: ResultTable[] = [];
+                if (omitted) tables.push({ label: 'What was left out', columns: ['Item', 'Reason'], rows: [
+                    ...omissions.map((item, index) => [
+                        'Record ' + (index + 1), reasons[words(item.reason) ?? ''] ?? 'Reason unavailable',
+                    ]),
+                    ...scoped.flatMap((item, index) => rows(item.citations).map(citation => {
+                        const cited = fields(citation.locator), lines = fields(cited.lines);
+                        const path = words(cited.source_relative_path);
+                        const label = 'Record with withheld citations ' + (index + 1);
+                        const position = typeof citation.ordinal === 'number' ? ' · Citation ' + (citation.ordinal + 1) : '';
+                        if (path) return [label + position, 'In scope · ' + path + (typeof lines.first === 'number' ? ':' + lines.first : '')];
+                        return [label + position, citation.reason === 'outside_scope' ? 'Outside selected folders' : 'Location unavailable'];
+                    })),
+                    ...(unrecorded ? [[unrecorded + (unrecorded === 1 ? ' additional omission' : ' additional omissions'),
+                        'Individual details were not recorded']] : []),
+                ] });
+                if (included.length) tables.unshift({ label: 'Exported records', columns: ['Record', 'Type', 'Outcome'],
+                    rows: included.map((entry, index) => ['Record ' + (index + 1),
+                        isRecipeClass(entry.class) ? recipeType(entry.class) : 'Type unavailable', 'Included in the bundle']) });
+                if (references.length) tables.push({ label: 'References outside the bundle', columns: ['Reference', 'Outcome'],
+                    rows: references.map((_, index) => ['Reference ' + (index + 1), 'Linked record was not included; its name was not supplied']) });
+                show('Export saved records', { ...summary, facts: [
+                    { label: 'Requested record types', value: selected.map(item => item.label).join(', ') },
+                    { label: 'Destination', value: file.fsPath },
+                    ...(Array.isArray(manifest.entries) ? [{ label: 'Records exported', value: included.length }] : []),
+                    ...(omitted ? [{ label: 'Omissions', value: omitted }] : []),
+                ], tables }, { request, response: result });
                 return;
             }
             default: {
-                type Choice = (vscode.QuickPickItem & { ref: { id: string; class: typeof classes[number] } })
-                    | (vscode.QuickPickItem & { page: 'previous' | 'next' });
+                const pages = [];
                 const cursors: (string | undefined)[] = [undefined];
                 let position = 0;
-                let choice: Extract<Choice, { ref: unknown }> | undefined;
-                while (!choice) {
+                for (;;) {
                     const cursor = cursors[position];
-                    const { response } = await read('read_work', { view: 'list', project_id: project, classes, limit: 32,
-                        ...(cursor && { cursor }) });
-                    const page = fields(fields(response.structuredContent).result);
+                    const result = await read('read_work', { view: 'list', project_id: project, classes, limit: 32,
+                        ...(cursor ? { cursor } : {}) });
+                    pages[position] = result;
+                    const page = fields(fields(result.response.structuredContent).result);
                     if ((page.disclosure !== 'titles_only' && page.disclosure !== 'full_text') || !Array.isArray(page.records)) {
-                        throw Error('The service did not return saved recipe titles.');
+                        throw Error('The service did not return saved record titles.');
                     }
-                    const options: Choice[] = page.records.flatMap(raw => {
-                        const row = fields(raw), ref = fields(row.ref), record = fields(row.record);
-                        return typeof record.title === 'string' && typeof ref.id === 'string' && isRecipeClass(ref.class)
-                            ? [{ label: record.title, description: ref.class === 'saved_query' ? 'Saved search' : 'Workflow guide',
-                                ref: { id: ref.id, class: ref.class } }] : [];
+                    const next = words(page.next_cursor);
+                    const more = next && !cursors.slice(0, position + 1).includes(next);
+                    const options = rows(page.records).flatMap(row => {
+                        const ref = fields(row.ref), record = fields(row.record);
+                        return words(record.title) && typeof ref.id === 'string' && /^[0-9a-f]{32}$/.test(ref.id) && isRecipeClass(ref.class)
+                            ? [{ label: String(record.title), description: recipeType(ref.class),
+                                detail: savedDate(fields(record.full_text).saved_at_ms), ref: { id: ref.id, class: ref.class } }] : [];
                     });
-                    const shown = options.length;
-                    const next = typeof page.next_cursor === 'string' && page.next_cursor ? page.next_cursor : undefined;
-                    const more = !!next && !cursors.slice(0, position + 1).includes(next);
-                    if (position > 0) options.push({ label: 'Previous page', page: 'previous' });
-                    if (more) options.push({ label: 'Load more saved recipes', page: 'next' });
-                    if (!options.length) {
-                        await vscode.window.showInformationMessage('No saved searches or workflow guides in this folder.');
+                    if (!options.length && !more && position === 0) {
+                        start().show({ phase: 'empty', title: 'Saved searches and workflow guides', pending,
+                            status: 'No saved searches or workflow guides in this folder.',
+                            technical: { value: pages, filename: 'airk-saved-records.json' } });
                         return;
                     }
-                    const selected = await vscode.window.showQuickPick(options, { title: 'Saved recipes · page ' + (position + 1),
-                        placeHolder: shown.toLocaleString() + ' shown' + (more ? ' · more available' : '') });
-                    if (!selected) return;
+                    show('Saved searches and workflow guides', {
+                        status: more ? 'More saved entries are available.' : options.length + ' entries on this page.',
+                        tables: [{ label: 'Saved records', columns: ['Title', 'Type', 'Saved'],
+                            rows: options.map(item => [item.label, item.description, item.detail]) }],
+                    }, [...pages]);
+                    const previousPage = { label: 'Previous page' };
+                    const nextPage = { label: 'Load more saved recipes', description: 'More saved entries' };
+                    if (action === 'List saved searches and guides') {
+                        if (!more || await vscode.window.showInformationMessage(
+                            'More saved entries are available.', nextPage.label,
+                        ) !== nextPage.label) return;
+                        cursors[++position] = next;
+                        continue;
+                    }
+                    const choice = await vscode.window.showQuickPick([
+                        ...options, ...(position ? [previousPage] : []), ...(more ? [nextPage] : []),
+                    ], {
+                        title: 'Saved recipes · page ' + (position + 1),
+                        placeHolder: options.length.toLocaleString() + ' shown' + (more ? ' · more available' : ''),
+                    });
+                    if (!choice) return;
                     check();
-                    if ('ref' in selected) choice = selected;
-                    else if (selected.page === 'previous') position--;
-                    else if (next) cursors[++position] = next;
-                }
-                if (action === 'List saved recipes') {
-                    await vscode.window.showInformationMessage(choice.label + ' · ' + choice.description);
+                    if (choice === previousPage) { position--; continue; }
+                    if (choice === nextPage && more) { cursors[++position] = next; continue; }
+                    const item = options.find(option => option === choice);
+                    if (!item) return;
+                    if (action === 'Review removal') {
+                        const preview = await mutate({ operation: 'preview_removal', ...item.ref });
+                        const snapshot = fields(preview.preview).snapshot;
+                        show('Review removal', recordSummary(preview, 'Review removing ' + item.label + ' from this folder.'), preview);
+                        if (typeof snapshot !== 'string' || await vscode.window.showWarningMessage(
+                            'Remove ' + item.label + ' from ' + windowLabel + '?',
+                            { modal: true }, 'Remove saved item',
+                        ) !== 'Remove saved item') return;
+                        const removed = await mutate({ operation: 'remove', ...item.ref, expected_snapshot: snapshot });
+                        show('Remove saved item', recordSummary(removed, item.label + ' was removed.'), removed);
+                        return;
+                    }
+                    const opened = await read('read_work', { ref: item.ref, view: 'detail' });
+                    const detail = fields(fields(opened.response.structuredContent).result);
+                    const saved = fields(detail.record);
+                    const stored = fields(fields(saved.full_text).body), args = fields(fields(stored.recipe).inputs);
+                    const query = words(args.query), folder = words(args.path_prefix), omit = words(args.exclude_path_prefix);
+                    const browse = item.ref.class === 'saved_query' ? 'Run saved search' : 'Review workflow guide';
+                    show(item.label, {
+                        status: detail.status === 'found' ? item.description : 'The saved item is unavailable.',
+                        facts: [
+                            ...(query ? [{ label: 'Search query', value: query }] : []),
+                            ...(folder ? [{ label: 'Folder filter', value: folder }] : []),
+                            ...(omit ? [{ label: 'Excluded folder', value: omit }] : []),
+                            { label: 'Saved date', value: savedDate(fields(saved.full_text).saved_at_ms) },
+                        ],
+                        ...(item.ref.class === 'reusable_read_plan' ? { workflow: { plan: args } } : {}),
+                    }, opened);
+                    if (detail.status === 'found' && Object.keys(args).length
+                        && await vscode.window.showInformationMessage(item.label, browse) === browse) {
+                        check();
+                        await replay(stored, item.ref.class);
+                    }
                     return;
                 }
-                if (action === 'Preview recipe removal') {
-                    const preview = await mutate({ operation: 'preview_removal', ...choice.ref });
-                    await show(preview);
-                    const snapshot = fields(preview.preview).snapshot;
-                    if (typeof snapshot !== 'string' || await vscode.window.showWarningMessage(
-                        'Remove the reviewed recipe?', { modal: true }, 'Remove recipe',
-                    ) !== 'Remove recipe') return;
-                    await show(await mutate({ operation: 'remove', ...choice.ref, expected_snapshot: snapshot }));
-                    return;
-                }
-                const opened = await read('read_work', { ref: choice.ref, view: 'detail' });
-                const pageDetail = fields(fields(opened.response.structuredContent).result);
-                await show(opened);
-                await replay(fields(fields(fields(pageDetail.record).full_text).body), choice.ref.class);
             }
         }
+    } catch (error) {
+        if (!panel) throw error;
+        const diagnostic = errorOf(error);
+        panel.show({ phase: 'error', title: action, pending, dispatch: 'read',
+            diagnostic: { code: diagnostic.code, retryable: diagnostic.retryable },
+            technical: { value: diagnostic, filename: 'airk-record-error.json' } });
     } finally {
         transport.close();
     }

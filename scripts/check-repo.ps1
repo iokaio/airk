@@ -37,6 +37,8 @@ try {
             }
         }
     }
+    & python -B (Join-Path $PSScriptRoot 'check-product-labels.py')
+    if ($LASTEXITCODE -ne 0) { throw 'A public product label includes the retired version suffix' }
     # One resident airk per user/machine: no production self-spawn outside the reviewed roster.
     & python (Join-Path $PSScriptRoot 'check-self-spawn.py')
     if ($LASTEXITCODE -ne 0) { throw 'Production Rust starts its own executable outside the reviewed roster' }

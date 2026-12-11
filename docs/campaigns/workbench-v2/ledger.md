@@ -12324,6 +12324,33 @@ complete native Help results captured at the network boundary.
   tooltip and visible digest was replaced because the approved preview uses
   an indexed version label and closed Technical details. The replacement
   asserts the exact attachment, full revision and digest in the disclosure.
+- The owner ruled on 10 December that exact native operations stay in the
+  CLI. The editor removed the runRecordRequest raw JSON editor and the
+  file import and reopen flow. Records opens retained work by name and
+  browser Workbench owns reviewed bundle import. The related-code input
+  also dropped the service deadline setting because Project Evidence uses
+  the ordinary service deadline on both graphical surfaces. The CLI keeps
+  its explicit deadline option.
+
+
+### Host and console follow-up verification
+
+- Console labels use indexed version for Search and retained decision citations. Search and Records distinguish a continuation from partial coverage and keep the cursor inside the interaction. The scoped console suite passed 68 tests with Nextest and the development Clippy check passed. The native console Records fixture traversed the continuation with `/records more` and compared both exact pages with the independent native CLI and editor-port replies.
+- The editor host checks confirmed the repair and removal choices are separate. The live fixture connected Codex in a fictional folder, enabled and disabled the Copilot endpoint, canceled repair, repaired while keeping a retired connection, and removed only the reviewed retired entry. It also exercised saved searches, workflow guides, export cancellation, removal consent and changed-file reviews.
+- Saved-record reads use their owner contract without an extra response mode argument. Changed-file review stays within the native catalog page budget. Console results retain the complete native response and strip transport metadata only from the copy used to render a typed summary.
+- The browser import handoff at `4c70c6adb` uses the existing authenticated `airk open --path` bookmark for the selected project's Local records destination. The allowlist and the launch proof handling are unchanged. The native test exercises the project route, malformed alternatives, expiry and single use. The private headless driver records the destination without recording launch proof material.
+- Owner-ready follow-up captures are recorded in the private host-console report. N10a adds the separate removal confirmation. The other changed rows preserve the existing layout positions and numbering. W03 confirms the joined Help command and representative narrow-result rail.
+
+### Host and console count-only presentation sweep
+
+- Agent repair receipts name the connection and file, describe any failed or unconfirmed check, and give a next action. Recorded activity lists the observed actions and scoped locations. It names a withheld event by its retained sequence and explains the gap. When only a coverage total is available, the view says that individual details were not recorded.
+- Record receipts list supplied items, omissions and citation outcomes. Import verification shows a location only when the resolution admits it. The plain console preview names included evidence and local omissions, withholding the names of redacted items. Complete native outputs remain available through the existing export and Technical details paths. No wire or persisted format changed.
+- At `a94513382` and `4fbd39bf0`, the host suite passed 523 tests with two skipped, and console Nextest passed 70 selected tests. The private native test confirmed item-level Activity, a changed configuration target, a record transfer and a prepared draft with its indexed source. The integrated Activity and reviewed record-transfer parity tests passed independently. The private control report records the fixture hashes, commands, test limits and screenshot provenance.
+
+### Private host agent configuration isolation
+
+- The private native host fixture checks an empty, resolved I4 vendor home before starting the framed client and before native invocations. It passes scoped Claude, Codex and Copilot selectors with independent fallback profile directories. The fixture rejects skill operations because that native path resolves the operating-system account home.
+- The final run at `ba3889d54` passed 28 host cases against its private service, including native hook path verification before connecting and repairing entries. Four focused isolation tests passed. The private receipts are under `temp/host-console/agent-profile-qualification`.
 
 ### Management export and lifecycle checks
 
@@ -12459,3 +12486,12 @@ Management integrated the current Browser Admin and Workbench changes and took B
 - The new project log selector offers only admitted named members. The DOM test and a live browser run both verified the exact catalog lookup and the original project-specific log request. Usage gallery row 108 contains four full-page images at signed revision `74fb82c48`, approved by the design lead.
 
 Windows runs use the guarded human account TYAI\tdotn, with the same effective SID and default owner as the logged-in user. Full and focused test logs, the complete control table and the private-service receipts are under `temp/management-review`. The 33 manual fixture cases are listed independently from checks that produced live evidence.
+
+
+### Host and console original inventory audit
+
+- Closed the eight occurrences reported at `2ea0bca93`. Editor recovery explains launch, setup and legacy terminal command failures. Outgoing screen evidence shows the named observations while Technical details keeps the exact reviewed attachment. The console names case retention, saved records and witnessed permission choices. Activity offers Load more against the retained recording. Incomplete exact-command input points to Records or Transfer.
+- The signed joins `6fa5b03d9` and `bf38c880d` preserve the existing host receipt flows and the Workbench previous and next recipe pages. The picker regression checks all three exact scoped reads and keeps the retained query out of native picker text.
+- Product fixes are `7ff524895`, `c67a66ed7` and `1d8bec030`. The capture driver is `2753ad057`. VS Code passed 535 tests with two skipped. Admin and shared UI passed 592 with four skipped. Nextest passed 75 selected console tests with four Cargo jobs. Scoped Clippy, format and repository checks passed.
+- The design lead approved all eight corrections, N14 and the first-page N22 capture. The receipts and absolute image paths are in the private `temp/host-console/final-audit-report.md`. Private editor and console windows closed. Visual evidence uses fictional receipts, with no service or agent launched for this audit. The execution guard verified the logged-in human and default output owner.
+- The local incremental-cache cleanup was rejected by automatic command review. The directory remains under the worktree target.

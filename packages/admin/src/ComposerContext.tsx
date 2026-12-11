@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { indexedVersion } from '../../ui/src/workbench/search';
+import { readableScreenContext } from '../../ui/src/workbench/roleReview';
 import { workbenchPresentation } from './WorkbenchPresentation';
 import { useRef, useState } from 'preact/hooks';
 import type { EvidenceDraft } from '../../contracts-gen/i3';
@@ -30,6 +31,26 @@ function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evid
     setMode(undefined);
   }
   const lines = evidence.lines;
+  const screen = 'screen_context' in evidence.origin;
+  const excerptActions = evidence.removed ? null : <>
+      <button type="button" class="secondary" disabled={disabled} onClick={() => { setMode('trim'); setProblem(''); }}>Trim excerpt</button>
+      <button type="button" class="secondary" disabled={disabled} onClick={() => {
+        replace(evidenceText(evidence)); setMode('edit'); setProblem('');
+      }}>Edit excerpt</button>
+    </>;
+  const excerptEditor = <>
+    {mode === 'trim' ? <div class="wb-compose-edit">
+      <label>Select the text to keep<textarea ref={original} readOnly rows={6} value={evidence.original_text} /></label>
+      <button type="button" class="secondary" disabled={disabled} data-help-action="trim-item" onClick={trim}>Keep selection</button>
+      <button type="button" onClick={() => { setMode(undefined); setProblem(''); }}>Cancel</button>
+    </div> : null}
+    {mode === 'edit' ? <div class="wb-compose-edit">
+      <label>Edited excerpt<textarea rows={6} value={replacement} disabled={disabled}
+        onInput={event => replace(event.currentTarget.value)} /></label>
+      <button type="button" class="secondary" disabled={disabled} data-help-action="edit-item" onClick={save}>Save excerpt</button>
+    </div> : null}
+    {problem ? <p role="alert">{problem}</p> : null}
+  </>;
   return <li class="wb-citation">
     <details>
       <summary>{item.title} · {evidenceState(evidence)}{evidence.pinned ? ' · Pinned' : ''}</summary>
@@ -39,7 +60,10 @@ function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evid
         <p class="wb-locator">{indexedVersion(evidence.origin.publication.token)}</p>
         {workbenchPresentation.TechnicalDetails({ value: evidence.origin, filename: 'airk-source-origin.json' })}
       </>}
-      <pre class="wb-compose-text">{evidenceText(evidence)}</pre>
+      {'screen_context' in evidence.origin ? <>
+        <pre class="wb-compose-text">{readableScreenContext(evidence.origin.screen_context.operation, evidenceText(evidence))}</pre>
+        {workbenchPresentation.TechnicalDetails({ value: evidenceText(evidence), filename: 'airk-screen-context.json', extraActions: <>{excerptActions}{excerptEditor}</> })}
+      </> : <pre class="wb-compose-text">{evidenceText(evidence)}</pre>}
       <div class="wb-actions">
         <button type="button" class="secondary" disabled={disabled} data-help-action="remove-or-restore-item" onClick={() => {
           patch({ removed: !evidence.removed }); setMode(undefined); setProblem('');
@@ -47,25 +71,12 @@ function ContextRow(props: { item: ContextItem; disabled: boolean; onChange(evid
         {!evidence.removed ? <>
           <button type="button" class="secondary" disabled={disabled} aria-pressed={evidence.pinned}
             data-help-action="pin-item" onClick={() => patch({ pinned: !evidence.pinned })}>{evidence.pinned ? 'Unpin item' : 'Pin item'}</button>
-          <button type="button" class="secondary" disabled={disabled} onClick={() => { setMode('trim'); setProblem(''); }}>Trim excerpt</button>
-          <button type="button" class="secondary" disabled={disabled} onClick={() => {
-            replace(evidenceText(evidence)); setMode('edit'); setProblem('');
-          }}>Edit excerpt</button>
+          {!screen && excerptActions}
           {evidence.edit !== 'original' ? <button type="button" class="secondary" disabled={disabled}
             data-help-action="restore-item-text" onClick={() => { patch({ edit: 'original' }); setMode(undefined); setProblem(''); }}>Restore original excerpt</button> : null}
         </> : null}
       </div>
-      {mode === 'trim' ? <div class="wb-compose-edit">
-        <label>Select the text to keep<textarea ref={original} readOnly rows={6} value={evidence.original_text} /></label>
-        <button type="button" class="secondary" disabled={disabled} data-help-action="trim-item" onClick={trim}>Keep selection</button>
-        <button type="button" onClick={() => { setMode(undefined); setProblem(''); }}>Cancel</button>
-      </div> : null}
-      {mode === 'edit' ? <div class="wb-compose-edit">
-        <label>Edited excerpt<textarea rows={6} value={replacement} disabled={disabled}
-          onInput={event => replace(event.currentTarget.value)} /></label>
-        <button type="button" class="secondary" disabled={disabled} data-help-action="edit-item" onClick={save}>Save excerpt</button>
-      </div> : null}
-      {problem ? <p role="alert">{problem}</p> : null}
+      {!screen && excerptEditor}
     </details>
   </li>;
 }

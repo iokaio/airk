@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
-import { visit } from 'jsonc-parser';
-import type { ProjectDispositionRequest } from '../generated/i2';
-import type { Airkctl } from '../airkctl';
+import type { WorkReadClass, WorkbenchExportPage } from '../generated/i3';
+import { errorOf, type Airkctl, type AirkctlState } from '../airkctl/index';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { WorkbenchSearchPanel, type WorkbenchSearchDependencies } from './panel';
 import { chooseWorkbenchExport } from './export';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
 import { evidencePayload, normalizeSelection } from './evidenceReads';
+import { presentError } from '../errorCatalog';
+import { resultWorkbenchDestinations } from '../management/impact/resultData';
 
 export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     isOpen(): boolean;
@@ -16,24 +17,37 @@ export interface WorkbenchVscodeRegistration extends vscode.Disposable {
     addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void>;
 }
 
-function reportRecordsRefusal(code: string, message: unknown, retryable: unknown, retryAfterMs?: unknown): void {
-    let guidance = 'Review the request before running it again.';
-    if (retryable === true) {
-        guidance = typeof retryAfterMs === 'number'
-            ? `Retry after ${retryAfterMs} ms.`
-            : 'Retry the Records request.';
-    } else if (['scoped_read_unavailable', 'window_scope_not_granted', 'catalog_revision_changed'].includes(code)) {
-        guidance = 'Review or reselect the Records scope in Search scope, then run the request again.';
-    }
-    const detail = typeof message === 'string' && message ? ` ${message}` : '';
-    void vscode.window.showErrorMessage(`Records request refused (${code}).${detail} ${guidance}`);
+const recordClasses = [
+    { label: 'Decisions', key: 'decision' }, { label: 'Briefs', key: 'brief' },
+    { label: 'Review notes', key: 'review_note' }, { label: 'Selected evidence', key: 'selected_evidence' },
+    { label: 'Change reports', key: 'change_report' }, { label: 'Activity', key: 'activity' },
+    { label: 'Saved searches', key: 'saved_query' }, { label: 'Workflow guides', key: 'reusable_read_plan' },
+] as const satisfies readonly { label: string; key: WorkReadClass }[];
+
+function reportRecordsRefusal(code: string, retryable: boolean, retryAfterMs?: number | null): void {
+    const scopeChanged = ['scoped_read_unavailable', 'window_scope_not_granted', 'catalog_revision_changed'].includes(code);
+    const presentation = presentError({ code, retryable, retry_after_ms: retryAfterMs },
+        { action: 'reading the selected records', dispatch: 'read' });
+    const delay = presentation.retryAfterSeconds === undefined ? ''
+        : ' Try again after ' + presentation.retryAfterSeconds + ' seconds.';
+    const action = scopeChanged ? 'Choose folders' : 'Open Records';
+    void Promise.resolve(vscode.window.showErrorMessage(presentation.message + ' ' + presentation.nextStep + delay, action)).then(choice => {
+        if (choice === action) return vscode.commands.executeCommand(scopeChanged ? 'airk.management2.workspace' : 'airk.management2.records');
+    });
 }
 
 export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: AirkctlExplorerHost, airkctl: Airkctl, output: vscode.OutputChannel,
     focusIndex?: WorkbenchSearchDependencies['focusIndex']): WorkbenchVscodeRegistration {
     const panel = new WorkbenchSearchPanel(context, { host, session: airkctl.session, output, focusIndex,
         exportEvidence: (pages, current) => chooseWorkbenchExport(airkctl, 'evidence', pages, current) });
-    const open = () => panel.open();
+    const open = (value?: unknown) => {
+        const destination = resultWorkbenchDestinations.find(page => page === value);
+        if (!destination) return panel.open();
+        const routed = panel as WorkbenchSearchPanel & {
+            openDestination?(page: typeof destination): Promise<void>;
+        };
+        return routed.openDestination ? routed.openDestination(destination) : panel.open();
+    };
     const searchSelection = async () => {
         const editor = vscode.window.activeTextEditor;
         const selected = editor?.document.getText(editor.selection) ?? '';
@@ -44,103 +58,78 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
         }
         await panel.open(query, editor?.document.uri);
     };
-    const runRecordRequest = async () => {
-        const request = vscode.window.activeTextEditor?.document.getText();
-        if (!request || Buffer.byteLength(request, 'utf8') > 32 * 1024) {
-            await vscode.window.showErrorMessage('Open a Workbench record request as JSON (up to 32 KiB).');
+    const openRecords = () => vscode.commands.executeCommand('airk.management2.records');
+    const exportRecords = async () => {
+        const window = host.windowScope;
+        const identity = window.identity();
+        const scope = window.searchScopeSummary();
+        const current = () => !!identity && host.trusted() && window.identity() === identity;
+        if (!current() || scope.projectIds?.length !== 1) {
+            if (await vscode.window.showWarningMessage('Choose one project in Workspace switching to export its records.',
+                'Choose folders') === 'Choose folders') {
+                await vscode.commands.executeCommand('airk.management2.workspace');
+            }
             return;
         }
-        if (await vscode.window.showWarningMessage(
-            'Run the Workbench record request in the active editor using your local AIRK installation?',
-            { modal: true },
-            'Run request',
-        ) !== 'Run request') { return; }
+        const project = scope.projectIds[0];
+        const requested = await vscode.window.showQuickPick([...recordClasses], {
+            canPickMany: true, title: 'Choose the types of records to export',
+        });
+        if (!requested?.length || !current()) return;
+        let scopeRefusal: string | undefined;
+        const transport = new AirkctlToolSession(airkctl.session, { window: true }, {
+            windowReadScope: () => current() ? window.retryScope() : undefined,
+            windowReadFailed: code => { scopeRefusal = code; },
+        });
+        const pages: WorkbenchExportPage[] = [];
+        const arguments_ = {
+            view: 'project_list', project_id: project, classes: requested.map(item => item.key), limit: 32,
+        };
+        let cursor: string | undefined;
         try {
-            const saved = JSON.parse(request);
-            let reply: unknown;
-            if (saved?.action === 'project_disposition') {
-                if (!host.trusted() || !host.windowScope.identity()) throw Error('Select a trusted Workbench window scope first.');
-                const keys: Set<string>[] = [];
-                visit(request, {
-                    onObjectBegin() { keys.push(new Set()); },
-                    onObjectProperty(name) {
-                        const current = keys[keys.length - 1];
-                        if (current.has(name)) throw Error('Record requests must use unique JSON keys.');
-                        current.add(name);
-                    },
-                    onObjectEnd() { keys.pop(); },
-                });
-                if (Object.keys(saved).some(key => !['action','project','request'].includes(key)))
-                    throw Error('The native editor supplies its window grant.');
-                const scope = host.windowScope.identity();
-                reply = await airkctl.session.projectDisposition(saved.project, saved.request as ProjectDispositionRequest);
-                if (!host.trusted() || host.windowScope.identity() !== scope) return;
-            } else {
-                reply = await airkctl.oneShotJson(['records', 'owner'], { input: request });
-            }
-            const document = await vscode.workspace.openTextDocument({
-                language: 'json', content: JSON.stringify(reply, null, 2),
-            });
-            await vscode.window.showTextDocument(document);
-        } catch (error) {
-            await vscode.window.showErrorMessage(error instanceof Error ? error.message : 'The Workbench record operation failed.');
-        }
-    };
-    const exportRecords = async () => {
-        try {
-            const text = vscode.window.activeTextEditor?.document.getText();
-            if (!text || Buffer.byteLength(text, 'utf8') > 32 * 1024) throw Error('Open bounded read_work arguments as JSON.');
-            const args: unknown = JSON.parse(text);
-            if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Expected one read_work arguments object.');
-            const selection = host.windowScope.identity();
-            const current = () => !!selection && host.trusted() && host.windowScope.identity() === selection;
-            if (!current()) throw Error('The Workbench record scope is unavailable.');
-            let scopeRefusal: string | undefined;
-            const transport = new AirkctlToolSession(airkctl.session, { window: true }, {
-                windowReadScope: () => host.windowScope.retryScope(),
-                windowReadFailed: code => { scopeRefusal = code; },
-            });
-            const request = { name: 'read_work', arguments: args as Record<string, unknown> };
-            try {
+            do {
+                const request = { name: 'read_work', arguments: { ...arguments_, ...(cursor ? { cursor } : {}) } };
                 const response = await transport.request('tools/call', request, 90_000);
                 if (!current()) return;
                 const body = evidencePayload(response);
                 const failure = evidencePayload(body?.error);
                 if (typeof failure?.code === 'string') {
-                    reportRecordsRefusal(failure.code, failure.message, failure.retryable, failure.retry_after_ms);
+                    reportRecordsRefusal(failure.code, failure.retryable === true,
+                        typeof failure.retry_after_ms === 'number' ? failure.retry_after_ms : undefined);
                     return;
                 }
                 const result = evidencePayload(body?.result);
-                if (result?.reason === 'cursor_expired') {
-                    reportRecordsRefusal(result.reason, 'Start again from the first page with the current scope and filters.', false);
+                if (typeof result?.reason === 'string') {
+                    reportRecordsRefusal(result.reason, false);
                     return;
                 }
-                if (result?.reason === 'byte_limit') {
-                    const required = typeof result.required_bytes === 'number' ? ` to at least ${result.required_bytes} bytes` : '';
-                    reportRecordsRefusal(result.reason, `Increase max_bytes${required} before retrying.`, false);
+                if (body?.schema !== 'airk.workbench.read-work-list/2' || result?.project_id !== project
+                    || !Array.isArray(result.records) || (result.next_cursor !== null && typeof result.next_cursor !== 'string')) {
+                    reportRecordsRefusal('unexpected_reply', false);
                     return;
                 }
-                await chooseWorkbenchExport(airkctl, 'records', [{ request, response }], current);
-            } catch (error) {
-                if (!current()) {
-                    reportRecordsRefusal('window_scope_not_granted', 'The Workbench record scope changed during the request.', false);
-                    return;
-                }
-                if (!(error instanceof ToolCallError)) throw error;
-                const native = error.result?.error;
-                const refusal = native ?? error;
-                reportRecordsRefusal(refusal.code, refusal.message, refusal.retryable, native?.retry_after_ms);
-            } finally {
-                transport.close();
-                if (scopeRefusal && current()) host.windowScope.refused(scopeRefusal);
-            }
+                pages.push({ request, response });
+                if (!result.next_cursor) break;
+                const count = result.records.length;
+                const action = await vscode.window.showQuickPick(['Load next page', 'Export loaded pages'],
+                    { title: count + ' records on this page. More records are available.' });
+                if (!action || !current()) return;
+                if (action !== 'Load next page') break;
+                cursor = result.next_cursor;
+            } while (current());
+            if (current()) await chooseWorkbenchExport(airkctl, 'records', pages, current);
         } catch (error) {
-            void vscode.window.showErrorMessage(error instanceof Error ? error.message : 'The Workbench record export failed.');
+            const refusal = error instanceof ToolCallError ? error.result?.error ?? error : undefined;
+            reportRecordsRefusal(current() ? refusal?.code ?? 'record_export_failed' : 'window_scope_not_granted',
+                refusal?.retryable === true, error instanceof ToolCallError ? error.result?.error?.retry_after_ms : undefined);
+        } finally {
+            transport.close();
+            if (scopeRefusal && current()) window.refused(scopeRefusal);
         }
     };
     const disposable = vscode.Disposable.from(panel,
         vscode.commands.registerCommand('airk.workbench2.exportRecords', exportRecords),
-        vscode.commands.registerCommand('airk.workbench2.runRecordRequest', runRecordRequest),
+        vscode.commands.registerCommand('airk.workbench2.runRecordRequest', openRecords),
         vscode.commands.registerCommand('airk.workbench2.open', open),
         vscode.commands.registerCommand('airk.workbench2.searchSelection', searchSelection),
         vscode.commands.registerCommand('airk.feedback', () => panel.openFeedback()));
@@ -152,8 +141,48 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
     });
 }
 
+function launcherRecovery(error: unknown, state: AirkctlState) {
+    const diagnostic = errorOf(error);
+    const service = (message: string) => ({ message, label: 'Open Service and recovery', command: 'airk.management2.service' });
+    if (['window_scope_not_granted', 'scoped_read_unavailable', 'catalog_revision_changed'].includes(diagnostic.code)) {
+        return { message: 'Workbench could not open the selected folders. Choose a current workspace scope.',
+            label: 'Choose folders', command: 'airk.management2.workspace' };
+    }
+    if (diagnostic.code === 'workspace_untrusted' || (state.kind === 'gated' && state.reason === 'workspace_untrusted')) {
+        return { message: 'Workbench needs a trusted workspace to use AIRK Service. Review the trust settings for this workspace.',
+            label: 'Manage Workspace Trust', command: 'airk.manageWorkspaceTrust' };
+    }
+    switch (state.kind) {
+        case 'gated':
+            return { message: 'Native execution is turned off. Review the AIRK native execution setting before opening Workbench again.',
+                label: 'Open AIRK Settings', command: 'workbench.action.openSettings', args: ['@id:airk.runtime.nativeExecution'] };
+        case 'not_installed':
+            return { message: 'AIRK Service is missing. Review its setup instructions before opening Workbench again.',
+                label: 'Open setup instructions', command: 'airk.installationInstructions' };
+        case 'checking':
+            return service('AIRK is still checking the service. Open Service and recovery to see when it is ready.');
+        case 'updating':
+            return service('AIRK Service setup is in progress. Wait for setup to finish, then open Workbench again.');
+        case 'stopped':
+            return service('AIRK Service is stopped. Open Service and recovery to start it.');
+        case 'unverified':
+            return service('AIRK Service could not be verified. Open Service and recovery to review the installation.');
+        case 'incompatible':
+            return service('The installed AIRK Service and this extension are incompatible. Review both versions in Service and recovery.');
+        case 'refused': {
+            const guidance = presentError(state.error, { action: 'opening Workbench', dispatch: 'read' });
+            const delay = guidance.retryAfterSeconds === undefined ? '' : ' Try again after ' + guidance.retryAfterSeconds + ' seconds.';
+            return service(guidance.message + ' ' + guidance.nextStep + delay);
+        }
+        case 'ready':
+            return { message: 'VS Code could not open the AIRK Workbench editor. Reload this window and open Workbench again.',
+                label: 'Reload Window', command: 'workbench.action.reloadWindow' };
+    }
+}
+
 /** VS Code requires a view for an Activity Bar container. Its only action opens the editor. */
-export function registerWorkbenchLauncher(open: () => Promise<void>, output: vscode.OutputChannel): vscode.Disposable {
+export function registerWorkbenchLauncher(open: () => Promise<void>, output: vscode.OutputChannel,
+    serviceState: () => AirkctlState): vscode.Disposable {
     const launcher = vscode.window.createTreeView<vscode.TreeItem>('airk.workbenchLauncher', {
         treeDataProvider: { getChildren: () => [], getTreeItem: item => item },
     });
@@ -161,10 +190,17 @@ export function registerWorkbenchLauncher(open: () => Promise<void>, output: vsc
         if (!launcher.visible) return;
         try {
             await open();
-            if (launcher.visible) await vscode.commands.executeCommand('workbench.action.closeSidebar');
         } catch (error) {
             output.appendLine('AIRK Workbench could not open: ' + (error instanceof Error ? error.message : String(error)));
-            void vscode.window.showErrorMessage('AIRK Workbench could not open. Use Open Workbench to retry.');
+            const recovery = launcherRecovery(error, serviceState());
+            if (await vscode.window.showErrorMessage('AIRK: ' + recovery.message, recovery.label) === recovery.label) {
+                await vscode.commands.executeCommand(recovery.command, ...('args' in recovery ? recovery.args ?? [] : []));
+            }
+            return;
+        }
+        if (launcher.visible) {
+            try { await vscode.commands.executeCommand('workbench.action.closeSidebar'); }
+            catch (error) { output.appendLine('AIRK Workbench sidebar could not close: ' + String(error)); }
         }
     };
     const subscription = launcher.onDidChangeVisibility(event => { if (event.visible) void launch(); });

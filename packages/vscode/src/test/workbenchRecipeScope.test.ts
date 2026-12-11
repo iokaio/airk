@@ -81,22 +81,33 @@ test('Management previews the nine native recipes on the reviewed window selecti
         { id: 'airk.core/api', parameters: { query: 'queue text', symbol: 'Queue' } },
         { id: 'airk.core/explain', parameters: {} },
     ];
-    let chosen = '', document: unknown;
+    let chosen = '', rendered: import('../management/impact/resultData').ResultState | undefined;
     const reads: string[][] = [];
+    const reviewNotices: string[] = [];
     const ui = {
-        workspace: { openTextDocument: async (value: { content: string }) => JSON.parse(value.content) },
         window: {
-            showQuickPick: async (options: string[]) => options.includes('Preview a workflow guide')
-                ? 'Preview a workflow guide' : options.find(option => option === chosen),
-            showInputBox: async ({ prompt }: { prompt: string }) => prompt.startsWith('Relative path') ? 'lib/'
-                : prompt === 'Search words' ? 'queue text' : 'Queue',
-            showTextDocument: async (value: unknown) => { document = value; },
-            showInformationMessage: async () => undefined,
+            showQuickPick: async (options: (string | { value: string })[]) => options.includes('Preview a workflow guide')
+                ? 'Preview a workflow guide' : options.find(option => typeof option === 'object' && option.value === chosen),
+            showInputBox: async ({ title, prompt }: { title?: string; prompt: string }) => {
+                if (title === 'Folder within this index (optional)') {
+                    assert.equal(prompt, 'Leave blank to use the whole selected index.');
+                    return 'lib/';
+                }
+                return prompt === 'Search words' ? 'queue text' : 'Queue';
+            },
+            showTextDocument: async () => { assert.fail('Workflow review must never open an exact-data document.'); },
+            showInformationMessage: async (message: string) => { reviewNotices.push(message); return undefined; },
         },
     };
     const loader = Module as unknown as { _load(name: string, ...args: unknown[]): unknown };
     const original = loader._load;
-    loader._load = function (name, ...args) { return name === 'vscode' ? ui : original.call(this, name, ...args); };
+    loader._load = function (name, ...args) {
+        if (name === 'vscode') return ui;
+        if (name === './management/impact/resultPanel') return {
+            HostResultPanel: class { show(result: import('../management/impact/resultData').ResultState) { rendered = result; } },
+        };
+        return original.call(this, name, ...args);
+    };
     let manage: typeof import('../workbenchRecipes').manageWorkbenchRecipes;
     try { ({ manageWorkbenchRecipes: manage } = require('../workbenchRecipes')); }
     finally { loader._load = original; }
@@ -116,6 +127,8 @@ test('Management previews the nine native recipes on the reviewed window selecti
     for (const recipe of cases) {
         reads.length = 0;
         chosen = recipe.id.replace('airk.core/', '');
+        const stepCount = recipe.id === 'definition' ? 1 : 2;
+        Object.assign(response.structuredContent.plan, { steps: Array.from({ length: stepCount }, () => ({})) });
         await manage({ session } as never, host as never, () => true);
         assert.equal(reads.length, 1, recipe.id);
         const argv = reads[0];
@@ -125,6 +138,11 @@ test('Management previews the nine native recipes on the reviewed window selecti
         assert.equal(argv[5], '--require-window-scope');
         assert.deepEqual(JSON.parse(argv[6]), selection);
         assert.deepEqual(argv.slice(7), ['--output', 'json']);
-        assert.deepEqual(document, { request: { name: 'airk_parse', arguments: args }, response });
+        assert.equal(rendered?.phase, 'success');
+        assert.match(rendered?.summary.status ?? '', /review the reads/i);
+        assert.equal(reviewNotices.at(-1), stepCount === 1
+            ? 'Review the step below before running or saving this guide.'
+            : 'Review the 2 workflow steps below before running or saving this guide.');
+        assert.deepEqual(rendered?.technical?.value, { request: { name: 'airk_parse', arguments: args }, response });
     }
 });

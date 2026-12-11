@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display this console's bound click and its canonical, outline-only recording.
-use super::views::PanelLine;
+use super::views::{Choice, PanelLine, agent_decision_summary};
 use super::{
     Chat, Context, ControlResponse, ErrorLine, Panels, Review, WorkbenchTurnPhase,
     WorkbenchTurnSnapshot, append_activity, native_arguments, owner_error, search::SearchBinding,
@@ -32,6 +32,7 @@ pub(super) struct TurnActivity {
     pub(super) unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     pub revision_notice: Option<&'static str>,
     observed_page: bool,
+    next_cursor: Option<String>,
     pub notices: String,
 }
 
@@ -60,6 +61,7 @@ impl TurnActivity {
             context,
             observed_page: false,
             revision_notice: None,
+            next_cursor: None,
             reply: String::new(),
             rows: Vec::new(),
             unverified: chat.unverified.clone(),
@@ -113,6 +115,11 @@ impl TurnActivity {
                 "Recording unavailable for this turn"
             }));
         }
+        if self.next_cursor.is_some() {
+            lines.push(PanelLine::text(
+                "Load more recorded activity with /turn-activity more.",
+            ));
+        }
         lines
     }
 
@@ -128,9 +135,38 @@ impl TurnActivity {
             side: Some(("Turn details", PanelLine::plain(&side_lines))),
             side_lines,
             revision_notice: self.revision_notice,
+            choices: if self.next_cursor.is_some() {
+                vec![Choice {
+                    label: "Load more".into(),
+                    detail: "Continue reading this turn.".into(),
+                    command: "/turn-activity more".into(),
+                }]
+            } else {
+                Vec::new()
+            },
             footer: Some("F2 Run  F3 Full result  F1 Actions  PgUp/PgDn"),
             ..Default::default()
         }
+    }
+
+    pub(super) fn request(&mut self, input: &str) -> Result<Option<TrailQuery>, ErrorLine> {
+        let Some(address) = &self.snapshot.recording_address else {
+            return Ok(None);
+        };
+        let cursor = if input == "more" {
+            Some(self.next_cursor.clone().ok_or_else(|| owner_error("usage",
+                "There is no next page for this turn. Enter /turn-activity to read the first page."))?)
+        } else {
+            self.next_cursor = None;
+            (!input.is_empty()).then(|| input.to_owned())
+        };
+        Ok(Some(TrailQuery {
+            recording_index: Some(address.index_id),
+            session: Some(SessionSelector::Exact(address.session_id)),
+            capture: Some(Capture::Outline),
+            cursor,
+            ..Default::default()
+        }))
     }
 
     pub(super) fn project(&mut self, page: &TrailPage) -> Result<serde_json::Value, ErrorLine> {
@@ -200,27 +236,7 @@ impl TurnActivity {
                     Termination::Exit { code } => format!("Command exited with code {code}"),
                 },
                 Observation::AgentStatement { .. } => "Agent statement recorded".into(),
-                Observation::AgentDecision(row) => {
-                    use airk_core::workbench_records::AgentDecisionStage;
-                    let label = match &row.decision {
-                        AgentDecisionStage::Prompt { choices, .. } => {
-                            format!(
-                                "Permission requested ({})",
-                                choices
-                                    .iter()
-                                    .map(|choice| choice.label())
-                                    .collect::<Vec<_>>()
-                                    .join(" / ")
-                            )
-                        }
-                        AgentDecisionStage::Resolved { answer, outcome } => match answer {
-                            Some(choice) => format!("{} · {}", choice.label(), readable(outcome)),
-                            None => format!("No answer · {}", readable(outcome)),
-                        },
-                        AgentDecisionStage::Feedback { reason, .. } => reason.to_string(),
-                    };
-                    format!("Agent decision {} · {label}", row.decision_id)
-                }
+                Observation::AgentDecision(row) => agent_decision_summary(&row.decision),
                 Observation::FileAction { action, source } => {
                     format!("{action:?} · {}", source.source_relative_path)
                 }
@@ -281,7 +297,7 @@ impl TurnActivity {
                 Observation::WorkspaceCoverage(coverage) => coverage.summary(),
             };
             let summary = match row.publication {
-                Some(revision) => format!("{event} · Indexed revision {:.8}", revision.to_string()),
+                Some(revision) => format!("{event} · Indexed version {}", revision.generation),
                 None => {
                     missing_revision = true;
                     event
@@ -335,9 +351,7 @@ impl TurnActivity {
         if address.write_folder_outside_project || page.write_folder_outside_project {
             notices.insert("Write folder is outside the indexed project".into());
         }
-        if page.next_cursor.is_some() {
-            notices.insert("More recorded activity available · /turn-activity <cursor>".into());
-        }
+        self.next_cursor.clone_from(&page.next_cursor);
         self.rows = rows;
         self.observed_page = true;
         self.revision_notice = revision_notice;
@@ -404,9 +418,22 @@ fn unavailable() -> ErrorLine {
 }
 
 impl Chat {
-    pub(super) fn trail(&self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
+    pub(super) fn trail(&mut self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
+        if input == "more" {
+            let request = self.trail_query.clone().ok_or_else(|| {
+                owner_error(
+                    "usage",
+                    "There is no next page. Enter /trail to read a recording.",
+                )
+            })?;
+            return self.read_trail(cx, request);
+        }
+        self.trail_query = None;
         fn usage() -> ErrorLine {
-            owner_error("usage", "Use /trail [session|current] [cursor].")
+            owner_error(
+                "usage",
+                "Enter /trail to open recorded activity. Use /trail more for the next page.",
+            )
         }
 
         let mut words = input.split_whitespace();
@@ -427,7 +454,7 @@ impl Chat {
                         .ok_or_else(|| {
                             owner_error(
                                 "workbench_recording_unavailable",
-                                "Use /trail <session> to reopen the recording ID shown with the turn.",
+                                "There is no current recording to read. Open a saved activity record in Records.",
                             )
                         })?
                         .session_id,
@@ -445,36 +472,59 @@ impl Chat {
         let recording_index = address
             .filter(|address| session == Some(SessionSelector::Exact(address.session_id)))
             .map(|address| address.index_id);
-        self.read_args(
+        self.read_trail(
             cx,
-            TRAIL_QUERY_TOOL,
-            native_arguments(TrailQuery {
+            TrailQuery {
                 recording_index,
                 session,
                 capture: session.map(|_| Capture::FullText),
                 cursor: cursor.map(str::to_owned),
                 ..Default::default()
-            })?,
+            },
         )
     }
 
-    pub fn turn_activity(&mut self, cx: &mut Context, cursor: &str) -> Result<(), ErrorLine> {
+    fn read_trail(&mut self, cx: &mut Context, request: TrailQuery) -> Result<(), ErrorLine> {
+        let response = self
+            .scope
+            .tool(TRAIL_QUERY_TOOL, native_arguments(&request)?)?;
+        let next = if let ControlResponse::ToolResult { result } = &response {
+            match super::views::read_body::<TrailQueryResult>(&super::super::super::native_body(
+                result,
+            ))
+            .ok()
+            .map(|reply| reply.result)
+            {
+                Some(TrailQueryOutcome::Page(page)) => page.next_cursor,
+                _ => None,
+            }
+        } else {
+            None
+        };
+        self.show_read(cx, TRAIL_QUERY_TOOL, response)?;
+        self.trail_query = next.map(|cursor| TrailQuery {
+            cursor: Some(cursor),
+            ..request
+        });
+        Ok(())
+    }
+
+    pub fn turn_activity(&mut self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
         let activity = self.turn_activity.as_mut().ok_or_else(unavailable)?;
+        let request = activity.request(input)?;
         activity.rows.clear();
         activity.notices.clear();
         activity.revision_notice = None;
         activity.observed_page = false;
         self.scope.confirm_read_scope(&activity.binding, &[])?;
-        let Some(address) = &activity.snapshot.recording_address else {
+        let Some(request) = request else {
             activity.notices = "Recording unavailable for this turn".into();
-            return show_value(cx, &activity.notices);
-        };
-        let request = TrailQuery {
-            recording_index: Some(address.index_id),
-            session: Some(SessionSelector::Exact(address.session_id)),
-            capture: Some(Capture::Outline),
-            cursor: (!cursor.is_empty()).then(|| cursor.to_owned()),
-            ..Default::default()
+            return show_value(
+                cx,
+                &mut self.retained_result,
+                &activity.notices,
+                &activity.notices,
+            );
         };
         let response = self
             .scope
@@ -493,6 +543,7 @@ impl Chat {
         };
         self.scope.confirm_read_scope(&activity.binding, &[])?;
         let result = activity.project(&page)?;
-        show_value(cx, &result)
+        let summary = PanelLine::plain(&activity.panel_lines());
+        show_value(cx, &mut self.retained_result, &result, &summary)
     }
 }
