@@ -156,7 +156,8 @@ async function build() {
         return '<' + tag + attrs + '>' + (tag === 'input' ? '' : children.join('') + '</' + tag + '>');
     }
     appearanceAssets.appearanceTitles = Object.fromEntries(['AIRK Workbench', 'AIRK Management', 'AIRK Help']
-        .map(title => [title, appearanceTitleBar(titleElement, title)]));
+        .map(title => [title, Object.fromEntries(['dark', 'light'].map(mode =>
+            [mode, appearanceTitleBar(titleElement, title, mode)]))]));
     fs.writeFileSync(path.join(root, 'out/appearanceAssets.js'),
         `// SPDX-License-Identifier: Apache-2.0\nmodule.exports = ${JSON.stringify(appearanceAssets)};\n`);
     const instructions = await esbuild.build({ ...common, entryPoints: ['../ui/src/workbench/instructions.ts'], outfile: 'out/workbench/releaseInstructions.js',

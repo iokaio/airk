@@ -265,6 +265,26 @@ test('Admin project log reads preserve every Rust-emitted request and result', a
   } finally { f.close(); }
 });
 
+test('Outcome treats an unrecognised receipt state as unconfirmed before calling any success projection', () => {
+  const operation = 'catalog.apply';
+  const reply = succeeded(operation, { count: 2 });
+  reply.body.request = { state: 'finishing', nonce: token };
+  const tree = actual.Outcome({
+    state: done(operation, observed(reply)),
+    description: { title: 'Apply change', pending: 'Applying…', success() { assert.fail('unrecognised receipt state reached success'); } },
+  });
+  assert.match(resultText(tree), /Change could not be confirmed/);
+  assert.doesNotMatch(resultText(tree), /finishing|completed/i);
+  assert.deepEqual(technical(tree).response, { kind: 'ok', status: reply.status, envelope: reply.body });
+});
+
+test('Outcome retains the bounded transport diagnostic only in Technical details', () => {
+  const result = { kind: 'transport', status: 502, message: 'HTTP 502 without an admin envelope.' };
+  const tree = actual.Outcome({ state: done('logs.recent', result) });
+  assert.doesNotMatch(resultText(tree), /502|admin envelope/);
+  assert.deepEqual(technical(tree).response, result);
+});
+
 test('actual Outcome explains unknown recovery without completed progress and retains complete native evidence', () => {
   const f = host();
   try {
@@ -274,6 +294,10 @@ test('actual Outcome explains unknown recovery without completed progress and re
     assert.match(resultText(tree), /Check the original request/, 'actionable unknown guidance');
     assert.doesNotMatch(resultText(tree), /Request .*completed|Completed\.|catalog_apply_outcome_unknown/);
     assert.deepEqual(technical(tree).response, { kind: 'failed', status: reply.status, envelope: withoutReview(reply.body) });
+    assert.deepEqual(technical(tree).omittedFields, ['response.envelope.review']);
+    const disclosure = nodes(tree).find(node => node?.type === 'details');
+    assert.match(text(disclosure), /Session review tokens are excluded/);
+    assert.ok(!text(disclosure).includes(token));
   } finally { f.close(); }
 });
 

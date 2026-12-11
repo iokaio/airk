@@ -24,8 +24,14 @@ export type ErrorPresentation = {
   checkOriginalRequest?: boolean;
 };
 
-type Copy = { message: string; nextStep: string };
-const codes = new Map<string, Copy>();
+type Copy = { title?: string; message: string; nextStep: string };
+const codes = new Map<string, Copy>([
+  ['service_health_unavailable', {
+    title: 'Service status unavailable',
+    message: 'Couldn’t check whether the service is running.',
+    nextStep: 'Check again or open Service and recovery.',
+  }],
+]);
 for (const [group, message, nextStep] of [...commonDiagnostics, ...additionalDiagnostics]) {
   for (const code of group.split(' ')) codes.set(code, { message, nextStep });
 }
@@ -76,15 +82,18 @@ export function presentError(diagnostic: NativeDiagnostic, context: ErrorContext
   const scoped = code === 'unknown_tool' && context.area === 'help'
     ? { message: 'This command or tool has no reference in this Help library.', nextStep: 'Search the release guides by name or browse related topics.' }
     : code === 'malformed' && context.area !== 'evidence' ? undefined : codes.get(code);
-  const copy = scoped ?? classes.get(diagnostic.class ?? '') ?? {
-    message: 'AIRK couldn’t finish [action].',
-    nextStep: context.dispatch === 'read' ? 'Refresh the current view.' : 'Check the current state before continuing.',
-  };
+  const internalRead = context.dispatch === 'read' && (code === 'admin_internal' || (!scoped && diagnostic.class === 'internal'));
+  const copy: Copy = internalRead
+    ? { message: 'AIRK could not finish [action].', nextStep: 'Check again or open Jobs and logs.' }
+    : scoped ?? classes.get(diagnostic.class ?? '') ?? {
+      message: 'AIRK couldn’t finish [action].',
+      nextStep: context.dispatch === 'read' ? 'Refresh the current view.' : 'Check the current state before continuing.',
+    };
   const retryTime = diagnostic.retry_after_ms;
   const retryAfterSeconds = context.dispatch === 'read' && diagnostic.retryable && typeof retryTime === 'number' &&
     Number.isFinite(retryTime) && retryTime > 0 ? Math.ceil(retryTime / 1000) : undefined;
   return {
-    title: context.dispatch === 'read' ? 'Could not load the result' : 'Action could not be finished',
+    title: copy.title ?? (context.dispatch === 'read' ? 'Could not load the result' : 'Action could not be finished'),
     message: fill(copy.message, action, target),
     nextStep: fill(copy.nextStep, action, target),
     retryAfterSeconds,

@@ -79,6 +79,14 @@ test('empty windows use the user setting and unrelated configuration never trigg
     assert.deepEqual(f.writes, [{ key: 'appearance', mode: 'light', target: 1 }]);
 });
 
+test('legacy AIRK and editor style values resolve to Dark', () => {
+    const f = fixture();
+    for (const value of ['airk', 'vscode']) {
+        f.external('appearance', value);
+        assert.deepEqual(f.view().posts, [{ type: 'appearance.state', mode: 'dark' }]);
+    }
+});
+
 test('a failed appearance write restores the saved mode and reports the error', async () => {
     const f = fixture();
     const view = f.view();

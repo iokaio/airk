@@ -23,7 +23,7 @@ const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../fix
 test('management captures the Rust-emitted log and retry cases under the active editor scope', { timeout: 5000 }, async () => {
     assert.equal(fixture.schema, 'airk.split.admin.scoped-logs/1');
     const vscode = {
-        workspace: { isTrusted: true, getConfiguration: () => ({ inspect: () => ({ globalValue: true }) }) },
+        workspace: { isTrusted: true, getConfiguration: () => ({ inspect: () => ({ globalValue: true }), get: () => undefined }) },
     };
     const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
     const original = loader._load;

@@ -47,11 +47,14 @@ async function visit(route, name, ready) {
 }
 
 async function chooseAppearance(mode) {
-  const choice = 'document.querySelector(' + JSON.stringify('.airk-appearance-toggle input[value="' + mode + '"]') + ')';
-  await browser.observed(choice + ' && !' + choice + '.matches(":disabled")');
-  await browser.evaluate(choice + '.click()');
-  await browser.observed(choice + '?.checked && document.body.dataset.airkAppearance === ' + JSON.stringify(mode)
-    + ' && localStorage.getItem("airk.appearance") === ' + JSON.stringify(mode));
+  const control = 'document.querySelector("button.airk-appearance-toggle[role=switch]")';
+  const checked = JSON.stringify(String(mode === 'dark'));
+  await browser.observed(control + ' && !' + control + '.disabled');
+  const changed = await browser.evaluate('(() => { const button = ' + control +
+    '; if (button.getAttribute("aria-checked") === ' + checked + ') return false; button.click(); return true; })()');
+  await browser.observed(control + '?.getAttribute("aria-checked") === ' + checked +
+    ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode) +
+    (changed ? ' && localStorage.getItem("airk.appearance") === ' + JSON.stringify(mode) : ''));
 }
 
 async function captureAdminDestinations() {
