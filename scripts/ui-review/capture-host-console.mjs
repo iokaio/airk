@@ -12,7 +12,7 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only'].includes(selection));
+assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only', '--management-audit'].includes(selection));
 if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
@@ -25,6 +25,12 @@ const fixtureSource = fileURLToPath(new URL('./host-console-fixture', import.met
 const extension = fileURLToPath(new URL('../../packages/vscode/', import.meta.url));
 const fixture = path.join(output, 'fixture-extension');
 await cp(fixtureSource, fixture, { recursive: true, force: false, errorOnExist: true });
+if (selection === '--management-audit') {
+    // The editor driver only admits webviews belonging to the AIRK identity prefix.
+    const manifest = path.join(fixture, 'package.json');
+    const value = JSON.parse(await readFile(manifest, 'utf8'));
+    await writeFile(manifest, JSON.stringify({ ...value, publisher: 'iokaio' }));
+}
 await cp(path.join(extension, 'out'), path.join(fixture, 'out'), { recursive: true, force: false, errorOnExist: true });
 await cp(path.join(extension, 'node_modules', 'jsonc-parser'), path.join(fixture, 'node_modules', 'jsonc-parser'),
     { recursive: true, force: false, errorOnExist: true });
@@ -57,9 +63,21 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         '--extensionDevelopmentPath=' + fixture, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
         '--disable-extension', 'vscode.github-authentication', '--disable-extension', 'vscode.microsoft-authentication',
         '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--folder-uri', pathToFileURL(workspace).href];
-    Object.assign(process.env, uiHelpers.privateEditorEnvironment(), {
+    const environment = uiHelpers.privateEditorEnvironment();
+    if (selection === '--management-audit') {
+        const agentHome = path.join(parent, 'agent-home');
+        Object.assign(environment, uiHelpers.privateClientEnvironment(environment, agentHome));
+        environment.COPILOT_HOME = path.join(agentHome, '.copilot');
+        for (const key of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME']) {
+            await mkdir(environment[key], { recursive: true });
+            const child = path.relative(parent, await realpath(environment[key]));
+            assert.ok(child && !child.startsWith('..') && !path.isAbsolute(child), key + ' must resolve inside the owned Code profile');
+        }
+    }
+    Object.assign(process.env, environment, {
         AIRK_HOST_REVIEW_WORKSPACE: workspace, AIRK_HOST_REVIEW_SAVE_ONLY: String(selection === '--save-only'),
         AIRK_HOST_REVIEW_AUDIT: String(selection === '--audit-only'),
+        AIRK_HOST_REVIEW_MANAGEMENT_AUDIT: String(selection === '--management-audit'),
     });
     for (const key of Object.keys(process.env)) {
         if (key.toUpperCase().startsWith('VSCODE_') || key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_COMPILE_CACHE') delete process.env[key];
@@ -237,6 +255,49 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             }
         }
         const editorShell = '!!document.querySelector(".monaco-workbench")';
+        if (selection === '--management-audit') {
+            const management = 'document.title === "AIRK Management"';
+            const activity = '[...document.querySelectorAll("summary")].find(node => node.textContent.trim() === "Browse saved run activity")';
+            const clickPage = async (target, label) => {
+                await until(async () => (await ui.document(management, '!!(' + target + ') && !(' + target + ').disabled'))?.value, label);
+                return ui.dispatch(management, '!!(' + target + ')', '(' + target + ').click(); true');
+            };
+            const button = label => '[...document.querySelectorAll("button")].find(node=>node.textContent.trim() === '
+                + JSON.stringify(label) + ')';
+            const clickNotice = async label => {
+                const target = '[...document.querySelectorAll(".notifications-toasts .monaco-button")].find(node=>node.textContent.trim() === '
+                    + JSON.stringify(label) + ')';
+                await waitText(notices, label);
+                return ui.dispatch(editorShell, '!!(' + target + ')', '(' + target + ').click(); true', 'page');
+            };
+            await start('Activity Removal');
+            await clickPage(activity, 'saved activity disclosure');
+            await clickPage(button('Check saved sessions'), 'saved activity list');
+            const session = '[...document.querySelectorAll("label")].find(node=>node.textContent.startsWith("Saved session"))?.querySelector("select")';
+            await until(async () => (await ui.document(management, '(' + session + ')?.options.length > 1'))?.value, 'named fictional session');
+            await ui.dispatch(management, '!!(' + session + ')', '(() => { const picker = ' + session
+                + '; picker.selectedIndex = 1; picker.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
+            await clickPage(button('Review session removal'), 'review a named session');
+            await clickPage(button('Remove saved activity'), 'open the native confirmation');
+            await waitText(modal, 'Folder: Coastal Atlas');
+            await shot('audit-460-activity-removal', modal, 'Remove 3 saved activity events?');
+            await key('Escape', 27);
+
+            await start('Invalid Management Request');
+            await waitText(notices, 'Select up to 256 results per export.');
+            await shot('audit-507-invalid-management-request', notices, 'Reopen Management');
+            await clickNotice('Reopen Management');
+            await until(async () => (await ui.document(management, 'document.querySelector("#title")?.textContent.includes("Record settings")'))?.value,
+                'reopened Record settings');
+
+            await start('Recipe Handoff Failure');
+            await choose('Import saved searches and guides');
+            await clickNotice('Open browser Workbench');
+            await shot('audit-512-recipe-handoff', notices, 'Open Service and recovery');
+            await clickNotice('Open Service and recovery');
+            await until(async () => (await ui.document(management, 'document.querySelector("#title")?.textContent.includes("Service and recovery")'))?.value,
+                'Service and recovery destination');
+        }
         if (selection === '--audit-only') {
             async function activateNotice(label) {
                 const target = '[...document.querySelectorAll(".notifications-toasts .monaco-button")].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';

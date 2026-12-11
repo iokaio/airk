@@ -10,6 +10,12 @@ node scripts/ui-review/capture-host-console.mjs $CodeExe $CaptureDirectory
 
 The driver stages the compiled extension and its local parser dependency under the fixture extension so Code correctly attributes notifications to AIRK. It creates the two private editor profiles, extensions folders and fictional workspace under that capture directory. It captures Dark Modern and Light Modern, saves screenshots and a private receipt, and closes the Code job after each palette. Pass `--follow-up` after the output directory to capture the scope, confirmation, removal and export follow-ups. For follow-ups, set `AIRK_HOST_REVIEW_SID` to the verified execution SID before running the driver. The driver captures the Windows save dialog only when it belongs to the private Code process. It selects a fictional filename and cancels without writing a bundle. Pass `--save-only` to capture only that file dialog over the Local records view. Pass `--reconnect-only` to capture the separate repair and removal confirmations and the resulting notice over the Impact view. Pass `--import-only` to capture the bookmark handoff notification. Pass `--audit-only` to capture launcher recovery, the legacy terminal command warning, the setup notice and review, and the saved-record pickers. This selection simulates a stopped service and a legacy shim error in the private editor and calls the normal handlers. The status-bar text `Host review fixture ready` belongs to the fixture and is absent from the product.
 
+Pass `--management-audit` to capture the reviewed activity-removal dialog,
+an oversized Management request, and a failed saved-record browser handoff.
+The capture checks the recovery destinations in the real editor and cancels
+the reviewed removal. The fixture supplies fictional session receipts and
+refuses any attempt to apply a removal.
+
 ## Private live-service checks
 
 The I4 launcher can run the compiled host command handlers with a real service and CLI. The driver supplies editor selections and local picker responses through its test seam. It retains the exact private I2 and owner CLI replies, projected result states and command prompt arguments. The separate native capture run supplies editor chrome evidence.
