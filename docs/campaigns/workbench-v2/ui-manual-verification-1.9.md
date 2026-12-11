@@ -1,0 +1,90 @@
+# Manual checks before the 1.9 release
+
+The owner works through this checklist by hand on this machine, using a newly built 1.8.x installer, before 1.9 is published. Each item is one that the agents' control check could not prove against a real service, or could prove only with a stand-in such as a test agent, a private service, branch-built pages or a fictional folder. The coordinator adds to it whenever an agent marks a control as accepted, blocked or observed only through a stand-in.
+
+The control-check totals are in [ui-fix-inventory.md](ui-fix-inventory.md#control-check).
+
+## Before you start
+
+1. Install the new 1.8.x installer and the matching VS Code extension on this machine.
+2. Index `D:\code\Github\munarium`, or use the existing index once it shows Ready.
+3. Have Codex and Claude Code installed and signed in, as they normally are.
+
+Mark each item **Pass**, **Fail** (with a note) or **Not tried**.
+
+## Installed product
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 1 | The service serves the redesigned Admin pages | Open Management in a browser through the installed AIRK (`airk open`). | The new title bar, the single Dark switch and the side navigation appear. No "Themed" control. | |
+| 2 | Light mode doesn't flash dark | Choose Light, close the page, then reopen it. | The page opens in Light, with no dark flash first. | |
+| 3 | Appearance carries across views | Switch to Light in Workbench, then open Management and Help in VS Code. | All three are Light. | |
+| 4 | High contrast is readable | Turn on a VS Code high-contrast theme. | Workbench, Management and Help follow the high-contrast colours. The switch is disabled with a note explaining why. | |
+
+## Workbench with real agents
+
+These use real agent CLIs. The automated checks used only a test stand-in.
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 5 | Send to Codex | In VS Code Workbench on munarium, choose Codex, write a short question, preview it, then Send. | The turn streams and finishes. Run activity records it. | |
+| 6 | Send to Claude Code | As in 5, with Claude Code. | As in 5. | |
+| 7 | Stop | Send a longer request, then press Stop. | The turn stops, and the screen says so plainly. | |
+| 8 | Send is disabled on a conflict | Freeze a review, then choose an agent whose editing level conflicts with it. | Send is disabled, with guidance on what to change. | |
+| 9 | Full access | Grant Full access to one agent, acknowledge the warning, then revoke it in Agent profiles. | The warning dialog appears before access is granted. After revoking, the agent asks before editing again. | |
+| 10 | Allow sub-agents | Turn on Allow sub-agents and send a turn that starts a sub-agent. | The sub-agent runs while the switch is on, and only then. | |
+
+## Run activity and records
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 11 | Run activity with real sessions | After 5 and 6, open Run activity in the browser and in VS Code. Pick each session. | Each event appears in order, with its time, what happened and the outcome. Paging works. No IDs are shown. | |
+| 12 | VS Code Run activity session picker | Use the VS Code picker to choose a session. | The sessions are named by date. Cancel changes nothing. | |
+| 13 | Export saved records | Export saved records from VS Code to a file through the Windows save dialog. | The file is written where you chose. Cancelling writes nothing. | |
+| 14 | Import in the browser | Use "Import in browser" from VS Code (N15). | The browser opens the project's Local records page, already signed in. | |
+| 15 | Remove a saved review | Remove a saved review, cancelling once, then confirming. | Cancel keeps it. Confirm removes only that review. | |
+
+## Search and evidence on munarium
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 16 | Per-folder Search line | Search munarium in browser Management, browser Workbench and VS Code Workbench. | Each folder gets one line: name, indexed version, freshness, coverage and reason, verification, warnings. | |
+| 17 | Partial results | Search with a low result limit. | "Partly searched (result limit reached)" appears, separate from ordinary paging. | |
+| 18 | Evidence desk | Find passages and inspect one, in the browser and in VS Code. | The source folder, indexed version and coverage are shown next to the evidence. | |
+| 19 | Management Investigate hand-offs | From browser Management, open Search and evidence, then Review. | Each opens the right Workbench page for the chosen project. Review lands on the Change files form. | |
+| 20 | Back to Workbench | From VS Code Management (full, and with one folder selected), press Back to Workbench. | Workbench comes to the front with the same folder selected. | |
+
+## Management and service states
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 21 | Change in progress | Start a reindex of munarium from Management. | "Request sent" appears, then "Request accepted" while the reindex runs, then the result. | |
+| 22 | Change could not be confirmed | Stop the AIRK service while a change is being submitted (Service and recovery). | "Change could not be confirmed" appears, with Check original request, which opens the receipt read-only. | |
+| 23 | Service unreachable | Stop the service, then reload browser Management. | "Service unreachable" appears with Check again. It does not say the session expired. | |
+| 24 | Session expired, restarted and signed out | Let a browser session expire, restart the service, and sign out. | Each shows its own notice, keeps the side navigation, and Help returns to Overview. Nothing protected works until you sign in again. | |
+| 25 | Index Library Technical details | Make an Index Library change, then open Technical details. | Your original input is shown, and no sign-in token. | |
+| 26 | Reconnect agents | In VS Code, run Reconnect agents when there are both repairs and removals to make. | Repairs are confirmed first (N10). Removals are confirmed separately and list only matching entries (N10a). The outcome lists both separately (N11). | |
+
+## Help
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 27 | Free-text Help search | Ask "how do I reindex a folder" in browser Help, VS Code Help and the console (`/help`). | The same relevant guides appear in each, with plain previews. | |
+| 28 | Offline Help | Stop the service, then open Help. | The installed guides are searchable, with a note that release search is unavailable. | |
+| 29 | Report a problem | Open Report a problem in VS Code Help. | A blank feedback draft opens. Don't submit it. | |
+| 30 | Workspace Trust guidance | Open the Workspace Trust link from Help in an untrusted folder. | VS Code's trust manager opens. | |
+
+## Console (`airk workbench`)
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 31 | Search and paging | `/search` on munarium, then `/more`. | Results say "N loaded · more available" when there are more, and "indexed version", never "generation". | |
+| 32 | QA-run picker | Check a QA case. | You pick a witnessed run by name. You never type IDs or hashes. | |
+| 33 | Records paging | List saved records when there are more than one page. | "More records available" appears with a count. | |
+
+## Upgrade and uninstall
+
+| # | Check | How | Expected | Result |
+| --- | --- | --- | --- | --- |
+| 34 | Upgrade keeps indexes | Install the next 1.8.x build over this one. | The munarium index survives, and Workbench works straight away. | |
+| 35 | Uninstall | Uninstall at the end of testing, if wanted. | AIRK is removed cleanly. Indexed source folders are untouched. | |
