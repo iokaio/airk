@@ -205,6 +205,12 @@ fn profile_skills_roster_and_shared_readers_match_independent_release_expectatio
     ];
     expected.sort_unstable();
     assert_eq!(ids, expected);
+    let help = rows
+        .iter()
+        .find(|row| row.id == "airk-workbench-workbench-help")
+        .unwrap();
+    assert_eq!(help.name, "Help");
+    assert_eq!(help.topic, "workbench-open-help");
     let f = Fixture::new();
     let profiles = Profiles {
         home: f.home.clone(),
