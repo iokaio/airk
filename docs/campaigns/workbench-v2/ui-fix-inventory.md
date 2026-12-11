@@ -130,6 +130,8 @@ On the sealed integration commit `60cfe5db3`, after every surface merged and the
 
 Of the additional findings, Workbench A01 (Briefs) and A02 (Conflicts) are corrected. Console A03, where a sent screen showed its wire name, is still present. 552, 553 and A03 were then fixed on ui/console-final (`061a78abc`), approved by the design lead and Copilot, and merged. The full audit report is [ui-redesign-final-audit.md](ui-redesign-final-audit.md). The sealed Admin JS, CSS and entry HTML match the manifest.
 
+**Final integrated count at `a1ac311d0`:** 564 corrected, 40 outside the released route, 0 partly addressed, 0 present and 0 unresolved. A01, A02 and A03 are corrected. No original blocker or major finding remains open.
+
 ## Deferred, with owner approval
 
 | Item | Reason | Owner |
