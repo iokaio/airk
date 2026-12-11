@@ -62,6 +62,8 @@ The shared fixture hook selects the control journey for the native runner's `cap
 
 To exercise Run activity from a recorded Send, stage the hash-verified matching `airkctl --lib` test image as `AIRK_TEST_I4_AIRKCTL`. Set `AIRK_ADMIN_CONTROL_RECORDER_SHA256` to that image’s expected hash and `AIRK_ADMIN_CONTROL_COMMAND_CLI` to the verified ordinary CLI copy used for bookmark and settings commands. The disposable I4 install must identify the recorder as its companion. Run builds that include the named saved-session picker. The driver registers its deterministic browser owner, sends and stops a single private turn, then selects the recorded index and session and checks its event rows. It checks the continuation when the service returns one.
 
+To verify additional Usage measurements, set `AIRK_ADMIN_CONTROL_USAGE_MEASUREMENTS=1` for the native runner. The driver reads the indexed fixture folder through Workbench and uses the corresponding native Usage binding. It resumes the selected disposable index, previews two fictional imports, pins their exact bytes and waits for their original jobs before reading Usage. The receipt retains the requests, native observations and rendered measurements.
+
 Run `node scripts/ui-review/browser-control-report.mjs --inventory <capture-directory> --output <new-private-report> --native <native-receipt>` to join the observed controls to their source and validation evidence. Its inventory input consists of the capture sidecars, and its numbered references come from the owner gallery under `temp/ui-admin`. Controls without passing per-control evidence remain explicitly marked.
 
 ## Public display paths

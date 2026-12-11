@@ -12360,3 +12360,16 @@ complete native Help results captured at the network boundary.
   The Workbench gallery uses the approved replacements for Browser 05
   and 36 and Editor 19 and 20. Shared Management retains responsibility
   for qualifying the focused editor return to Workbench.
+- The count-only sweep changed Usage at `1bcb2d1f1`. The report names
+  observed clients and shows each additional daily measurement group
+  beside the count, with its content, provenance and observed totals.
+  The native launcher first resumes its paused private index. The
+  reviewed imports finish in their original configuration jobs before
+  the browser reads and compares both groups. The native case passed
+  in 45.511 seconds with 123 other cases filtered. Browser Admin
+  and shared UI selected 590 tests, passed 586 and skipped four,
+  with a 106.167-second elapsed time. Typecheck passed. Design approved
+  replacements for rows 7–11 and new measurement rows 108–109. The
+  private control report identifies the count-only defect and its proof.
+  Management’s private editor receipt confirmed the full and focused
+  Workbench returns preserve the native scope, folder and index.

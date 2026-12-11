@@ -19,6 +19,7 @@ const privatePath = (value, label) => {
 const { values } = parseArgs({ options: {
   inventory: { type: 'string' }, output: { type: 'string' }, native: { type: 'string' },
   'review-fix': { type: 'string' }, 'expiry-fix': { type: 'string' }, activity: { type: 'string' },
+  'usage-measurements': { type: 'string' }, 'usage-fix': { type: 'string' },
 } });
 const inventory = privatePath(values.inventory, 'Inventory');
 const output = privatePath(values.output, 'Report');
@@ -26,9 +27,12 @@ const nativePath = values.native ? privatePath(values.native, 'Real service rece
 const native = nativePath && existsSync(nativePath) ? JSON.parse(readFileSync(nativePath, 'utf8')) : null;
 const activityPath = values.activity ? privatePath(values.activity, 'Recorded activity receipt') : '';
 const activity = activityPath ? JSON.parse(readFileSync(activityPath, 'utf8')) : null;
+const usagePath = values['usage-measurements'] ? privatePath(values['usage-measurements'], 'Additional Usage receipt') : '';
+const additionalUsage = usagePath ? JSON.parse(readFileSync(usagePath, 'utf8')) : null;
 const reviewFix = values['review-fix'];
 const expiryFix = values['expiry-fix'];
-for (const commit of [reviewFix, expiryFix].filter(Boolean)) assert.match(commit, /^[a-f0-9]{8,40}$/);
+const usageFix = values['usage-fix'];
+for (const commit of [reviewFix, expiryFix, usageFix].filter(Boolean)) assert.match(commit, /^[a-f0-9]{8,40}$/);
 const logs = join(room, 'admin-concurrency-qualification-1b360b3aa', 'summary.json');
 const suite = existsSync(logs) ? JSON.parse(readFileSync(logs, 'utf8')) : [];
 const admin = 'packages/admin/src/';
@@ -113,6 +117,11 @@ function owner({ screen, surface, state, node }) {
     }
   }
   if (screen === 'Usage') {
+    if (label === 'Clients observed' || region === 'Additional usage measurements') {
+      return use(admin + 'usage.tsx', label === 'Clients observed' ? "['Clients observed'" : 'function AdditionalMeasurements',
+        'Count-only. Display the named clients or each native daily measurement group in the Usage report.',
+        fixture + 'overview.dom.test.mjs · Usage lists each returned daily measurement group with the native coverage and totals', 'usageMeasurements');
+    }
     const bindings = {
       'Index and source folder': usage('setBinding(event.currentTarget.value)', 'Choose a named index or folder scope for the report', 'usage'),
       'Date range': usage('setDays(Number(event.currentTarget.value))', 'Choose the UTC report interval', 'usage'),
@@ -204,15 +213,17 @@ function line(binding) {
 
 const rows = readFileSync(join(room, 'browser-admin-screens.md'), 'utf8')
   .split('## Shared Management cross-reference')[0].split(/\r?\n/).filter(line => /^\| \d+ \|/.test(line));
-assert.equal(rows.length, 107);
+assert.ok(rows.length >= 107, 'Keep the numbered Browser Admin gallery');
+assert.deepEqual(rows.map(row => Number(row.split('|')[1])), rows.map((_, index) => index + 1));
 const controls = new Map();
 const missing = [];
 const fieldKey = (label, state) => /^\d+ |^AIRK could|^Reading |^Some .*missing|^No .*recorded/i.test(label) ? state : label;
 for (const row of rows) {
   const [, number, surface, screen, state] = row.split('|').map(part => part.trim());
   const shot = /\/([a-z0-9-]+)-dark-panel\.png/.exec(row)?.[1];
-  const newer = shot && number === '13' ? join(room, 'direct-review-row13', shot + '-controls.json') : null;
-  const privateFile = newer && existsSync(newer) ? newer : shot && join(inventory, shot + '-controls.json');
+  const capture = /\]\(([a-z0-9-]+\/[a-z0-9-]+)-dark-panel\.png\)/.exec(row)?.[1];
+  const current = capture && join(room, capture + '-controls.json');
+  const privateFile = current && existsSync(current) ? current : shot && join(inventory, shot + '-controls.json');
   if (!privateFile || !existsSync(privateFile)) {
     missing.push(number);
     continue;
@@ -249,6 +260,13 @@ function assessment(record, binding) {
     status: 'blocked: source and validation mapping incomplete',
   };
   const qualified = binding.qualified;
+  if (qualified === 'usageMeasurements') {
+    return additionalUsage?.inventory?.usage?.additionalMeasurements?.passed
+      ? { result: 'Matched named clients and the two imported measurement groups in ' + usagePath,
+          status: usageFix ? 'fixed in ' + usageFix : 'works' }
+      : { result: 'No passing native import and read receipt for additional measurements',
+          status: 'blocked: this native Usage state was not exercised' };
+  }
   if (qualified === 'runActivity' || qualified === 'moreActivity') {
     const result = activity?.inventory?.runActivity;
     if (result?.passed && (qualified !== 'moreActivity' || result.pageContinued)) {
@@ -287,7 +305,7 @@ const table = list.map(record => {
 });
 const report = [
   '# Browser Admin control verification', '',
-  'The 107 numbered screens are recorded in [the Browser Admin gallery](browser-admin-screens.md). The table groups identical controls rendered in multiple states and keeps their numbered references. The DOM sidecars identify the visible controls. Native service proof is recorded only for actions explicitly exercised and compared in a passing receipt.', '',
+  'The ' + rows.length + ' numbered screens are recorded in [the Browser Admin gallery](browser-admin-screens.md). The table groups identical controls rendered in multiple states and keeps their numbered references. The DOM sidecars identify the visible controls. Native service proof is recorded only for actions explicitly exercised and compared in a passing receipt.', '',
   '- Controls or displayed fields inventoried ' + list.length,
   '- Works ' + seen.works,
   '- Fixed ' + seen.fixed,
@@ -298,7 +316,12 @@ const report = [
   '| Screen numbers | Control | Handler file and line | Native operation or local behaviour | Real-service result | Test name | Status |',
   '| --- | --- | --- | --- | --- | --- | --- |', ...table, '',
   '## Shared editor handoff', '',
-  'Management owns the VS Code Back to Workbench button and the joined focused-return check. Its command dispatch and remaining focus verification are in [the Management control table](../../../../wb-ui-mgmt/temp/management-review/control-verification.md).', '',
+  'Management owns the VS Code Back to Workbench button. Its [private editor receipt](../../../wb-ui-mgmt/temp/management-review/live-return-r6.json) establishes that both the full and selected-folder returns preserved the active Workbench, scope, folder and index.', '',
+  '## Defect class count-only', '',
+  '| Screen numbers | Defect | Correction | Evidence |',
+  '| --- | --- | --- | --- |',
+  '| 7–11, 108–109 | Usage summarized observed clients and additional measurement buckets by count alone. | The report names the clients and lists each supplied daily measurement group and its observed values. | ' + (usagePath || 'Native qualification pending') + ' |', '',
+  'The sweep also checked Overview indexing and worker observations, Search folders and hits, Review and citation rows, Evidence desk results, and Run activity. Their itemized results are visible. File and token counters summarize native measurements, and the report retains the service’s coverage and omission notices.', '',
   '## Validation', '',
   ...suite.map(run => '- Admin and shared UI run ' + run.run + ' elapsed ' + run.elapsed_s + ' s with ' +
     (run.stats.find(value => value.includes(' pass ')) ?? 'unknown passing count').replace('ℹ ', '') +

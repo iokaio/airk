@@ -23,6 +23,7 @@ const pendingReads = new Map();
 const errors = [];
 const unretained = [];
 const settingsCommands = [];
+const usageImportCommands = [];
 const knownAssetPath = /\/admin\/assets\/app\.[a-f0-9]{8}\.(js|css)\b/g;
 const adminRoot = '/admin/spaces/service/manage/';
 const within = (parent, child) => {
@@ -284,7 +285,68 @@ async function waitForDownload(browser, button, output, filename) {
   }
 }
 
-async function usage(browser, output) {
+async function seedUsageMeasurements({ cli, fixture, control, selected }) {
+  assert.match(selected, /^[a-f0-9]{64}$/);
+  const scope = ['--output', 'json', '--service-runtime-dir', control, '--service-project', selected];
+  // The capture fixture starts with its indexes paused, including configuration jobs.
+  const resume = [...scope, 'index', 'resume'];
+  const resumed = await command(cli, resume, fixture);
+  usageImportCommands.push({ command: [cli, ...resume], exit: resumed.code,
+    elapsedMs: resumed.elapsed_ms, response: resumed.stdout });
+  assert.equal(resumed.code, 0, 'The private Usage index could not be resumed: ' + withoutEntry(resumed.stderr));
+  const observedAt = Date.now();
+  const code = {
+    schema_version: 1, event_id: '0'.repeat(31) + '1', unix_ms: observedAt,
+    client: 'codex', content_kind: 'code', provenance: 'client_reported',
+    context: {
+      baseline_kind: 'observed_alternative', generation: 1, representation: 'logical_result_json',
+      baseline_utf8_bytes: 80, returned_utf8_bytes: 400, tokens: null,
+    },
+    session: { model_revision_sha256: 'a'.repeat(64), requests: 2, input_tokens: 120,
+      cached_input_tokens: 20, output_tokens: 12, elapsed_ms: 1000, tool_round_trips: null },
+    paired_task: null,
+  };
+  const markdown = {
+    schema_version: 1, event_id: '0'.repeat(31) + '2', unix_ms: observedAt,
+    client: 'claude_code', content_kind: 'markdown', provenance: 'user_supplied', context: null,
+    session: { model_revision_sha256: 'b'.repeat(64), requests: 3, input_tokens: 60,
+      cached_input_tokens: null, output_tokens: null, elapsed_ms: null, tool_round_trips: null },
+    paired_task: null,
+  };
+  for (const [name, sample] of [['code', code], ['markdown', markdown]]) {
+    const path = join(fixture, 'usage-measurement-' + name + '.json');
+    const input = Buffer.from(JSON.stringify(sample) + '\n');
+    await writeFile(path, input, { flag: 'wx' });
+    const digest = createHash('sha256').update(input).digest('hex');
+    const base = [...scope, 'usage', 'import', path];
+    for (const review of [['--preview'], ['--if-sha256', digest]]) {
+      const args = [...base, ...review];
+      const result = await command(cli, args, fixture);
+      usageImportCommands.push({ command: [cli, ...args], inputSha256: digest,
+        exit: result.code, elapsedMs: result.elapsed_ms, response: result.stdout, diagnostic: result.stderr });
+      assert.equal(result.code, 0, 'The private usage import was refused: ' + withoutEntry(result.stderr));
+      if (review[0] === '--preview') continue;
+      let job = JSON.parse(result.stdout).job;
+      const id = job.id;
+      assert.match(id, /^[a-f0-9]{64}$/);
+      const look = [...scope, 'jobs', 'get', id];
+      const deadline = AbortSignal.timeout(12000);
+      while (job.state === 'pending' || job.state === 'running') {
+        deadline.throwIfAborted();
+        const status = await command(cli, look, fixture, 3000);
+        usageImportCommands.push({ command: [cli, ...look], exit: status.code,
+          elapsedMs: status.elapsed_ms, response: status.stdout, diagnostic: status.stderr });
+        assert.equal(status.code, 0);
+        job = JSON.parse(status.stdout).job;
+        assert.equal(job.id, id);
+        assert.equal(job.project, selected);
+      }
+      assert.equal(job.state, 'succeeded', 'The native import job did not finish successfully');
+    }
+  }
+}
+
+async function usage(browser, output, native) {
   await browser.observed(nav('Jobs and logs'));
   await browser.evaluate(nav('Jobs and logs') + '.click()');
   const button = action('document.querySelector("main")', 'Usage');
@@ -305,10 +367,15 @@ async function usage(browser, output) {
     const control=[...${controls}.querySelectorAll('label')].find(node=>node.firstChild?.textContent.trim()===${JSON.stringify(label)}).querySelector('select');
     control.value = ${JSON.stringify(value)}; control.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  const selected = await browser.evaluate(picker + '.options[1].value');
-  const label = await browser.evaluate(picker + '.options[1].textContent');
+  const options = await browser.evaluate(`[...${picker}.options].slice(1).map(option => [option.value, option.textContent])`);
+  const choice = native?.binding ? options.find(([binding]) => binding === native.binding) : options[0];
+  assert.ok(choice, 'The named indexed fixture folder must be available for Usage');
+  const [selected, label] = choice;
   await select('Index and source folder', selected);
   await select('Date range', '14');
+  if (native && process.env.AIRK_ADMIN_CONTROL_USAGE_MEASUREMENTS === '1') {
+    await seedUsageMeasurements({ ...native, selected });
+  }
   const show = action(controls, 'Show usage');
   await browser.observed(show);
   const after = observations.length;
@@ -321,6 +388,26 @@ async function usage(browser, output) {
   assert.equal(await browser.evaluate(displayedFact('Period')), 'Last 14 UTC days');
   const localizedCalls = await browser.evaluate(`(${JSON.stringify(report.report.calls)}).toLocaleString()`);
   assert.equal(await browser.evaluate(displayedFact('Recorded calls')), localizedCalls);
+  let additionalMeasurements;
+  if (usageImportCommands.length) {
+    assert.ok(Number(report.report.clients.unknown) > 0, 'The service must retain the preceding scoped browser read');
+    assert.match(await browser.evaluate(displayedFact('Clients observed')), /(?:^| · )Unknown client(?:$| · )/);
+    const groups = report.supplemental.flatMap(day => day.summaries);
+    assert.equal(groups.length, 2, 'The service must report one measurement group per imported stratum');
+    const table = 'document.querySelector(' + JSON.stringify('[aria-label="Additional usage measurements"]') + ')';
+    await browser.observed(table + '?.tBodies[0].rows.length === 2');
+    const rows = await browser.evaluate(`[...${table}.tBodies[0].rows].map(row =>
+      [...row.cells].map(cell => cell.innerText))`);
+    const codex = rows.find(row => row[1] === 'Codex');
+    const claude = rows.find(row => row[1] === 'Claude Code');
+    assert.deepEqual(codex?.slice(2, 4), ['Code', 'Client report']);
+    assert.deepEqual(claude?.slice(2, 4), ['Markdown', 'User supplied']);
+    assert.match(codex?.[4], /Returned context: 400 bytes · Baseline: 80 bytes/);
+    assert.match(codex?.[4], /Input tokens: 120\nOutput tokens: 12/);
+    assert.match(claude?.[4], /Input tokens: 60\nOutput tokens: Not reported/);
+    assert.doesNotMatch(rows.flat().join(' '), /[a-f0-9]{32,}/);
+    additionalMeasurements = { rows, passed: true };
+  }
   for (const tab of ['Breakdown', 'Recording', 'Summary']) {
     const target = action(controls, tab);
     await browser.evaluate(target + '.click()');
@@ -346,7 +433,7 @@ async function usage(browser, output) {
   assert.equal(settingReply.status, 200);
   assert.equal(settingReply.input.usage_document.read.settings.view, 'roots');
   await browser.observed(controls + '.innerText.includes("Index settings are available in Technical details.")');
-  return { case: 'named index report and CSV', controls: await observeBrowserControls(browser) };
+  return { case: 'named index report and CSV', additionalMeasurements, controls: await observeBrowserControls(browser) };
 }
 
 async function workbenchSearch(browser, project) {
@@ -725,9 +812,18 @@ async function main({ entry, fixture, cli, control, output, build, sums, project
       await browser.call('Page.navigate', { url: bookmark.href });
     }
     inventory.overview = await overview(browser);
-    inventory.usage = await usage(browser, output);
-    if (project) {
+    let binding;
+    if (project && process.env.AIRK_ADMIN_CONTROL_USAGE_MEASUREMENTS === '1') {
+      const indexPage = successful(await waitFor('indexes.list'), 'projects').page;
+      const locator = path => path.replaceAll('\\', '/').replace(/^\/\/\?\//, '').toLowerCase();
+      binding = indexPage.projects.find(({ registration }) => locator(registration.root) === locator(folder))?.registration.binding;
+      assert.ok(binding, 'The fixture workbench folder needs an exact native usage binding');
       inventory.workbenchSearch = await workbenchSearch(browser, project);
+      await browser.call('Page.navigate', { url: bookmark.href });
+    }
+    inventory.usage = await usage(browser, output, { cli, fixture, control, binding });
+    if (project) {
+      inventory.workbenchSearch ??= await workbenchSearch(browser, project);
       inventory.evidence = {};
       await workbenchEvidence(browser, entry.origin, project, inventory.evidence);
       await enableFixtureEvidenceTools(cli, fixture, control);
@@ -746,7 +842,7 @@ async function main({ entry, fixture, cli, control, output, build, sums, project
     const receipt = { command: [cli, ...args], dataRoot: fixture, build, hashes, project,
       frontend,
       elapsedMs: Math.round(performance.now() - started), browser: browser.observation,
-      observations, settingsCommands, inventory, errors, unretained, failedPage, complete };
+      observations, settingsCommands, usageImportCommands, inventory, errors, unretained, failedPage, complete };
     await writeFile(join(output, 'admin-overview-controls.json'), withoutEntry(JSON.stringify(receipt, null, 2)) + '\n', { flag: 'wx' });
   }
 }
