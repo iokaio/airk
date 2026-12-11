@@ -94,6 +94,9 @@ These controls passed in two halves: against the real service and in their own U
 | 39 | Saved records: next page | In VS Code, list saved records when there are more than one page, then Load next page. | The next page loads. | |
 | 40 | Console: formatted details (F3) | In `airk workbench`, select a result or activity and press F3. | Readable details open, not raw JSON. | |
 | 41 | Console: more activity | In the console Run activity, load more activity and select an older entry. | Older events appear in order, and the selected entry opens. | || 42 | Evidence: Retry after a failed read | In Workbench (browser and VS Code), start an evidence read, stop the AIRK service partway through, start it again, then press Retry. | A plain failure message appears, then Retry reads the evidence successfully. | |
+| 43 | Loading notices | On a busy service (for example while munarium reindexes), open browser Overview, Usage, a project, and an evidence read. | Each shows a short loading notice, keeps the previous Usage report visible while it reloads, and then shows the result. | |
+| 44 | Usage retry delay | If the service refuses a Usage read and asks you to wait, read the message. | It says how long to wait before trying again, in plain words. | |
+| 45 | Review scope changed | Start a review in browser Workbench, then change the selected folders before it finishes. | The review is refused with a plain explanation that the scope changed, and nothing is saved. | |
 
 ## Upgrade and uninstall
 
