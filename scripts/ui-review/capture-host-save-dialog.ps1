@@ -27,10 +27,11 @@ $profilePath = (Resolve-Path -LiteralPath $Profile).Path
 Assert-AirkOutputPathObservation -Path $profilePath -Root $directory -Identity $identity | Out-Null
 $main = (Get-Process -Id $CodePid).MainWindowHandle
 if ($main -eq [IntPtr]::Zero) { throw 'The private Code window is unavailable.' }
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing.Common, System.Windows.Forms
+Add-Type -AssemblyName System.Drawing.Common, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class SaveDialogWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -38,6 +39,40 @@ public static class SaveDialogWindow {
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flag);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
+    private delegate bool ChildVisitor(IntPtr window, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, ChildVisitor visit, IntPtr state);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr control);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr control, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(
+        IntPtr window, uint message, IntPtr wparam, StringBuilder text, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)] private static extern IntPtr SendValue(
+        IntPtr window, uint message, IntPtr wparam, string text, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+    public static IntPtr FindControl(IntPtr parent, int id, string wantedClass) {
+        var found = IntPtr.Zero;
+        EnumChildWindows(parent, (child, _) => {
+            var name = new StringBuilder(128);
+            GetClassName(child, name, name.Capacity);
+            if ((id == 0 || GetDlgCtrlID(child) == id) && name.ToString() == wantedClass) {
+                found = child;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static string ReadText(IntPtr window) {
+        var buffer = new StringBuilder(1024);
+        if (SendMessageTimeout(window, 0x000D, (IntPtr)buffer.Capacity, buffer, 2, 1000, out _) == IntPtr.Zero)
+            throw new InvalidOperationException("The private dialog control did not return its text.");
+        return buffer.ToString();
+    }
+    public static bool SetText(IntPtr window, string text) {
+        return SendValue(window, 0x000C, IntPtr.Zero, text, 2, 1000, out _) != IntPtr.Zero;
+    }
+
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out Rect rect, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
@@ -57,36 +92,31 @@ do {
 $dialogPid = [uint32]0
 [SaveDialogWindow]::GetWindowThreadProcessId($dialog, [ref]$dialogPid) | Out-Null
 if ($dialogPid -ne $CodePid) { throw 'The save dialog belongs to a different process.' }
-$native = [Windows.Automation.AutomationElement]::FromHandle($dialog)
-$scope = [Windows.Automation.TreeScope]::Descendants
-$controlType = [Windows.Automation.AutomationElement]::ControlTypeProperty
-$button = [Windows.Automation.PropertyCondition]::new($controlType, [Windows.Automation.ControlType]::Button)
-$split = [Windows.Automation.PropertyCondition]::new($controlType, [Windows.Automation.ControlType]::SplitButton)
-$buttonTypes = [Windows.Automation.OrCondition]::new($button, $split)
+# The Windows common-file dialog uses IDOK (1), IDCANCEL (2) and the
+# filename combo (1148). Resolve only children of the verified dialog.
 $deadline = [DateTime]::UtcNow.AddSeconds(5)
 do {
-    $buttons = $native.FindAll($scope, $buttonTypes)
-    $save = @($buttons | Where-Object { ($_.Current.Name -replace '&','') -ceq 'Save' })
-    $cancel = @($buttons | Where-Object { ($_.Current.Name -replace '&','') -ceq 'Cancel' })
-    if ($save.Count -ge 1 -and $cancel.Count -eq 1) { break }
-    if ([DateTime]::UtcNow -ge $deadline) {
-        $labels = ($buttons | ForEach-Object { $_.Current.Name }) -join ', '
-        throw "Native Save and Cancel buttons were not found in the private dialog. Observed controls: $labels"
+    $save = [SaveDialogWindow]::FindControl($dialog, 1, 'Button')
+    $cancel = [SaveDialogWindow]::FindControl($dialog, 2, 'Button')
+    $combo = [SaveDialogWindow]::GetDlgItem($dialog, 1148)
+    if ($combo -eq [IntPtr]::Zero) {
+        $combo = [SaveDialogWindow]::FindControl($dialog, 1148, 'ComboBoxEx32')
     }
+    $filename = if ($combo -ne [IntPtr]::Zero) { [SaveDialogWindow]::FindControl($combo, 0, 'Edit') }
+                else { [SaveDialogWindow]::FindControl($dialog, 1001, 'Edit') }
+    if ($save -ne [IntPtr]::Zero -and $cancel -ne [IntPtr]::Zero -and $filename -ne [IntPtr]::Zero) { break }
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'The private dialog is missing a Save, Cancel or filename control.' }
     Start-Sleep -Milliseconds 50
 } while ($true)
-$focused = [Windows.Automation.AutomationElement]::FocusedElement
-if ($focused.Current.ProcessId -ne $CodePid -or
-    $focused.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) {
-    $editType = [Windows.Automation.PropertyCondition]::new($controlType, [Windows.Automation.ControlType]::Edit)
-    $filename = @($native.FindAll($scope, $editType) | Where-Object { $_.Current.Name -match '^File name:?$' })
-    if ($filename.Count -ne 1) { throw 'The private filename input is unavailable.' }
-    $focused = $filename[0]
+$saveLabel = [SaveDialogWindow]::ReadText($save) -replace '&',''
+$cancelLabel = [SaveDialogWindow]::ReadText($cancel) -replace '&',''
+if ($saveLabel -ne 'Save' -or $cancelLabel -ne 'Cancel') {
+    throw "Unexpected private save and cancel labels: $saveLabel and $cancelLabel"
 }
 $name = 'coastal-atlas-bundle.json'
-$value = $focused.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-$value.SetValue($name)
-if ($value.Current.Value -ne $name) { throw 'The fictional filename could not be verified.' }
+if (![SaveDialogWindow]::SetText($filename, $name) -or [SaveDialogWindow]::ReadText($filename) -ne $name) {
+    throw 'The fictional filename could not be verified.'
+}
 function Bounds([IntPtr]$window) {
     $rect = [SaveDialogWindow+Rect]::new()
     if ([SaveDialogWindow]::DwmGetWindowAttribute($window, 9, [ref]$rect, 16) -ne 0) {
@@ -133,6 +163,8 @@ try {
     }
 } finally {
     if ([SaveDialogWindow]::GetForegroundWindow() -eq $dialog) {
-        $cancel[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if (![SaveDialogWindow]::PostMessage($dialog, 0x0111, [IntPtr]2, $cancel)) {
+            throw 'The private save dialog could not be canceled.'
+        }
     }
 }

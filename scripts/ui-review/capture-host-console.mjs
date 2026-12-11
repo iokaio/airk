@@ -31,6 +31,7 @@ await cp(path.join(extension, 'node_modules', 'jsonc-parser'), path.join(fixture
 const workspace = path.join(output, 'Coastal Atlas');
 await mkdir(workspace);
 const observations = [];
+const saveFailures = [];
 
 for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern']]) {
     const parent = path.join(output, palette);
@@ -256,14 +257,19 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             await ui.dispatch(editorShell, '!!(' + ok + ')',
                 '(() => { const button = ' + ok + '; if (!button) return false; button.click(); return true; })()', 'page');
             const capture = fileURLToPath(new URL('./capture-host-save-dialog.ps1', import.meta.url));
-            const native = await promisify(execFile)('pwsh', [
-                '-NoProfile', '-NonInteractive', '-File', capture, '-CodePid', String(jobObservation.pid),
-                '-ExpectedSid', process.env.AIRK_HOST_REVIEW_SID, '-Profile', profile, '-Output', output, '-Palette', palette,
-            ], { timeout: 20000, windowsHide: true });
-            const files = native.stdout.trim().split(/\r?\n/);
-            assert.equal(files.length, 2);
-            observations.push({ number: 'n27-save-recipe-bundle', palette,
-                content: 'Save AIRK record bundle\ncoastal-atlas-bundle.json\nSave\nCancel', files });
+            try {
+                const native = await promisify(execFile)('pwsh', [
+                    '-NoProfile', '-NonInteractive', '-File', capture, '-CodePid', String(jobObservation.pid),
+                    '-ExpectedSid', process.env.AIRK_HOST_REVIEW_SID, '-Profile', profile, '-Output', output, '-Palette', palette,
+                ], { timeout: 20000, windowsHide: true });
+                const files = native.stdout.trim().split(/\r?\n/);
+                assert.equal(files.length, 2);
+                observations.push({ number: 'n27-save-recipe-bundle', palette,
+                    content: 'Save AIRK record bundle\ncoastal-atlas-bundle.json\nSave\nCancel', files });
+            } catch (error) {
+                saveFailures.push(error);
+                observations.push({ number: 'n27-save-recipe-bundle', palette, error: String(error) });
+            }
         }
     } finally {
         ui?.close();
@@ -272,3 +278,4 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         await writeFile(path.join(parent, 'receipt.json'), JSON.stringify(observations.filter(row => row.palette === palette), null, 2) + '\n', { flag: 'wx' });
     }
 }
+if (saveFailures.length) throw new AggregateError(saveFailures, 'Native save dialog evidence is incomplete.');
