@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +17,13 @@ const temporary = await realpath('temp');
 const relative = path.relative(temporary, output);
 assert.match(relative, /^host-visible[a-z0-9-]*$/);
 assert.deepEqual(await readdir(output), []);
-const fixture = fileURLToPath(new URL('./host-console-fixture', import.meta.url));
+const fixtureSource = fileURLToPath(new URL('./host-console-fixture', import.meta.url));
+const extension = fileURLToPath(new URL('../../packages/vscode/', import.meta.url));
+const fixture = path.join(output, 'fixture-extension');
+await cp(fixtureSource, fixture, { recursive: true, force: false, errorOnExist: true });
+await cp(path.join(extension, 'out'), path.join(fixture, 'out'), { recursive: true, force: false, errorOnExist: true });
+await cp(path.join(extension, 'node_modules', 'jsonc-parser'), path.join(fixture, 'node_modules', 'jsonc-parser'),
+    { recursive: true, force: false, errorOnExist: true });
 const workspace = path.join(output, 'Coastal Atlas');
 await mkdir(workspace);
 const observations = [];

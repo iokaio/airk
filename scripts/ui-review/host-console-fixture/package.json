@@ -1,5 +1,6 @@
 {
   "name": "airk-host-review-fixture",
+  "displayName": "AIRK",
   "version": "0.0.0",
   "private": true,
   "publisher": "airk-fixture",

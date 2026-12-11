@@ -26,7 +26,7 @@ exports.activate = context => {
     assert.ok(root.toLowerCase().includes('host-visible'));
     assert.ok(vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file'
         && realpathSync(folder.uri.fsPath).toLowerCase() === root.toLowerCase()), 'Open the fictional workspace before activating the fixture.');
-    const runtime = realpathSync(join(__dirname, '../../../packages/vscode/out'));
+    const runtime = realpathSync(join(__dirname, 'out'));
     const { registerImpactManagement, IMPACT_COMMAND } = require(join(runtime, 'management/impact/impact'));
     const { manageWorkbenchRecipes } = require(join(runtime, 'workbenchRecipes'));
     const { SplitExtension } = require(join(runtime, 'serviceExtension'));

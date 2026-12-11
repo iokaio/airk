@@ -8,4 +8,4 @@ Compile the extension first. From the repository root, supply the absolute path 
 node scripts/ui-review/capture-host-console.mjs $CodeExe $CaptureDirectory
 ```
 
-The driver creates the two private editor profiles, extensions folders and fictional workspace under that capture directory. It captures Dark Modern and Light Modern, saves screenshots and a private receipt, and closes the Code job after each palette.
+The driver stages the compiled extension and its local parser dependency under the fixture extension so Code correctly attributes notifications to AIRK. It creates the two private editor profiles, extensions folders and fictional workspace under that capture directory. It captures Dark Modern and Light Modern, saves screenshots and a private receipt, and closes the Code job after each palette.
