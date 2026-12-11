@@ -110,13 +110,13 @@ def verify(client, control, source, project, index, recorded_session, output):
         submit("/review note")
         observe("Read the exact retained decision note", "Probe API sign-off", empty_composer=True)
         submit("/transfer export 6")
-        observe("Review the named record for transfer", "1. Probe API sign-off", empty_composer=True)
+        observe("Review the available note for transfer", "1. Review note", empty_composer=True)
         bundle = Path(source) / "probe-records.json"
         type_text("/transfer save 1 | " + str(bundle))
         wait_for(child, width, bundle.name)
         key(win32con.VK_F2)
-        transfer = observe("Save the named review note", "Exported record", empty_composer=True)
-        assert "Probe API sign-off" in transfer
+        transfer = observe("Save the reviewed note", "Exported record", empty_composer=True)
+        assert "Exported record · Review note" in transfer
         with bundle.open(encoding="utf-8") as retained:
             assert "Probe API sign-off" in json.dumps(json.load(retained))
         type_text("/transfer import 6 | " + str(bundle))

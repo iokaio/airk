@@ -471,6 +471,16 @@ export async function runHostControlFixture({ project, client, control, folder, 
             });
             assert.equal(terminal.exitCode, 0, terminal.stderr.toString('utf8'));
             console.log('Win32 console control receipt: ' + path);
+            if (process.env.AIRK_HOST_CONSOLE_CAPTURE_RECEIPTS === '1') {
+                const captures = join(dirname(evidence), 'console-captures');
+                await mkdir(captures);
+                const result = await spawnBounded(python, ['-B', 'scripts/ui-review/host-console-capture.py',
+                    client, control, workspace, project, index, recordedSession, captures], {
+                    env: environment, cwd: process.cwd(), timeoutMs: 200_000, maxStdout: 32 * 1024, maxStderr: 128 * 1024,
+                });
+                assert.equal(result.exitCode, 0, result.stderr.toString('utf8'));
+                console.log('Private console screenshots: ' + captures);
+            }
         }
     } finally {
         session.dispose();
