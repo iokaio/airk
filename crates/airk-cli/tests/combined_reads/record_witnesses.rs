@@ -297,6 +297,7 @@ impl Reads<'_> {
             &self.indexes,
             "/records --limit 3 --max-bytes 4096",
             lane,
+            None,
         )?;
         assert_eq!(owner, window);
         assert_eq!(owner, console);

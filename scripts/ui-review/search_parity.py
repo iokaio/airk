@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Capture scoped Search and Records JSON replies from the fixture's Win32 console."""
+import argparse
 import os
 import subprocess
 import sys
@@ -12,7 +13,14 @@ import win32console
 from console import fixture_client_image, key, wait_for
 
 
-def capture(client, control, source, query, output, *project_indexes, continue_records=False):
+RECORDS_MORE_LABEL = (
+    Path(__file__).resolve().parents[2]
+    / "crates/airkctl/src/cli/workbench/chat/live/records-more-label.txt"
+)
+
+
+def capture(client, control, source, query, output, *project_indexes,
+            records_loaded=None, continue_records=False):
     screen = win32console.GetStdHandle(win32console.STD_ERROR_HANDLE)
     screen.SetConsoleWindowInfo(True, win32console.PySMALL_RECTType(0, 0, 39, 15))
     screen.SetConsoleScreenBufferSize(win32console.PyCOORDType(120, 36))
@@ -45,8 +53,11 @@ def capture(client, control, source, query, output, *project_indexes, continue_r
             wait_for(child, 120, "> " + command)
             key(win32con.VK_F2)
             if project_indexes:
-                loaded = 0 if continue_records else 1
-                wait_for(child, 120, f"{loaded} loaded. More records available.", heading="Records", empty_composer=True)
+                marker = None
+                if records_loaded is not None:
+                    more = RECORDS_MORE_LABEL.read_text(encoding="utf-8").rstrip()
+                    marker = f"{records_loaded} loaded. {more}"
+                wait_for(child, 120, marker, heading="Records", empty_composer=True)
                 if continue_records:
                     for char in "/records more":
                         key(0, char)
@@ -65,17 +76,27 @@ def capture(client, control, source, query, output, *project_indexes, continue_r
 
 
 if __name__ == "__main__":
-    arguments = sys.argv[1:]
-    fixture_client_image(arguments[0], Path(arguments[1]).resolve(strict=True).parent)
-    if arguments[-1] == "--terminal":
-        terminal_args = arguments[:-1]
-        continue_records = terminal_args[-1] == "--continue-records"
-        if continue_records:
-            terminal_args.pop()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client")
+    parser.add_argument("control")
+    parser.add_argument("source")
+    parser.add_argument("query")
+    parser.add_argument("output")
+    parser.add_argument("project_indexes", nargs="*")
+    parser.add_argument("--records-loaded", type=int)
+    parser.add_argument("--continue-records", action="store_true")
+    parser.add_argument("--terminal", action="store_true")
+    args = parser.parse_args()
+    if args.continue_records and args.records_loaded is None:
+        parser.error("--continue-records requires --records-loaded")
+    fixture_client_image(args.client, Path(args.control).resolve(strict=True).parent)
+    if args.terminal:
         try:
-            capture(*terminal_args, continue_records=continue_records)
+            capture(args.client, args.control, args.source, args.query, args.output,
+                    *args.project_indexes, records_loaded=args.records_loaded,
+                    continue_records=args.continue_records)
         except Exception:
-            Path(arguments[4] + ".failure").write_text(traceback.format_exc(), encoding="utf-8")
+            Path(args.output + ".failure").write_text(traceback.format_exc(), encoding="utf-8")
             raise
     else:
         startup = subprocess.STARTUPINFO()
@@ -83,14 +104,14 @@ if __name__ == "__main__":
         startup.wShowWindow = 0
         try:
             subprocess.run(
-                [sys.executable, "-B", __file__, *arguments, "--terminal"],
+                [sys.executable, "-B", __file__, *sys.argv[1:], "--terminal"],
                 creationflags=subprocess.CREATE_NEW_CONSOLE,
                 startupinfo=startup,
                 check=True,
                 timeout=75,
             )
         except subprocess.CalledProcessError:
-            failure = Path(arguments[4] + ".failure")
+            failure = Path(args.output + ".failure")
             if failure.is_file():
                 print(failure.read_text(encoding="utf-8"), file=sys.stderr)
             raise

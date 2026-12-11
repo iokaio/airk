@@ -11320,6 +11320,7 @@ mod surface_closure {
                 &[*first, *second],
                 "/records --limit 3",
                 "record-list-console.jsonl",
+                Some(1),
             )?;
             assert_eq!(
                 with_scoped_record_cursor(&cli)?,
@@ -11458,6 +11459,7 @@ mod surface_closure {
                 &[*first, *second],
                 "/records --limit 2 --class brief",
                 "record-list-filtered-console.jsonl",
+                Some(0),
                 true,
             )?;
             let [first_page, terminal_page] = pages.as_slice() else {
@@ -11668,11 +11670,20 @@ mod surface_closure {
         indexes: &[IndexId],
         command: &str,
         lane_name: &str,
+        records_loaded: Option<usize>,
     ) -> Result<Value> {
-        capture_record_console_pages(fixture, project, indexes, command, lane_name, false)?
-            .into_iter()
-            .next()
-            .context("console Records response missing")
+        capture_record_console_pages(
+            fixture,
+            project,
+            indexes,
+            command,
+            lane_name,
+            records_loaded,
+            false,
+        )?
+        .into_iter()
+        .next()
+        .context("console Records response missing")
     }
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -11682,6 +11693,7 @@ mod surface_closure {
         indexes: &[IndexId],
         command: &str,
         lane_name: &str,
+        records_loaded: Option<usize>,
         continue_records: bool,
     ) -> Result<Vec<Value>> {
         use std::os::windows::process::CommandExt;
@@ -11704,6 +11716,9 @@ mod surface_closure {
             .arg(&lane)
             .arg(project.to_string())
             .args(indexes.iter().map(ToString::to_string));
+        if let Some(loaded) = records_loaded {
+            driver.arg("--records-loaded").arg(loaded.to_string());
+        }
         if continue_records {
             driver.arg("--continue-records");
         }
@@ -11717,7 +11732,12 @@ mod surface_closure {
         for line in fs::read_to_string(lane)?.lines() {
             let reply: Value = serde_json::from_str(line)?;
             if reply["structuredContent"]["schema"] == "airk.workbench.read-work-list/2" {
-                pages.push(record_envelope(reply)?);
+                let page = record_envelope(reply)?;
+                ensure!(
+                    page["structuredContent"]["result"]["disclosure"] == "full_text",
+                    "expected the console's full-text Records reply"
+                );
+                pages.push(page);
             }
         }
         Ok(pages)
