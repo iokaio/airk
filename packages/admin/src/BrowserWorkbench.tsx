@@ -212,7 +212,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       const token = vectorMembers.length === 1 && vectorMember.index_id === indexId
         ? fields(vectorMember.publication).token : undefined;
       if (typeof token !== 'string') throw Error('The service did not return the indexed version.');
-      const publication = JSON.stringify([vector.authority, token]);
+      const publication = token;
       if (more && previous.publication !== publication) throw Error('The index publication changed. Reopen the listing.');
       const files = new Map<string,IndexedFile>();
       for (const file of more ? previous.files : []) files.set(JSON.stringify([file.origin.source_root_id,file.path]),file);

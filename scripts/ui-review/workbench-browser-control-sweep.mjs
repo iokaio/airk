@@ -247,7 +247,7 @@ export async function verifyBrowserControls(modes, ctx) {
       await click(more);
       const second = await compareRead('Browser tree reads the next qualified file page', '"airk_list_files"', 'workbench-sweep/', next);
       assert.ok(second.ranking.length);
-      assert.equal(second.publication_vector.authority, listing.publication_vector.authority);
+
       assert.deepEqual(second.publication_vector.members, listing.publication_vector.members);
       await wait(root + '.querySelectorAll(":scope > details").length > ' + before);
       await click(item + '?.closest("summary")');

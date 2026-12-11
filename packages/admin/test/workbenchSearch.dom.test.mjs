@@ -807,6 +807,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
           origin.publication = indexes[1].publication;
         }
         if (more) {
+          response.publication_vector.authority = 'c4'.repeat(32);
           response.publication_vector.observed_from_unix_ms += 10;
           response.publication_vector.observed_to_unix_ms += 10;
           delete response.cursor;
