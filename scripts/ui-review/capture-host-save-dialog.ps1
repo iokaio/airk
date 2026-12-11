@@ -32,6 +32,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 public static class SaveDialogWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr window);
@@ -48,7 +53,7 @@ public static class SaveDialogWindow {
     private delegate bool WindowVisitor(IntPtr window, IntPtr state);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visit, IntPtr state);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visit, IntPtr state);
-    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr control);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr control);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr control, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(
         IntPtr window, uint message, IntPtr wparam, StringBuilder text, uint flags, uint timeout, out IntPtr result);
@@ -83,19 +88,6 @@ public static class SaveDialogWindow {
         }, IntPtr.Zero);
         return found;
     }
-    public static IntPtr FindButton(IntPtr parent, string label) {
-        var found = IntPtr.Zero;
-        EnumChildWindows(parent, (child, _) => {
-            var name = new StringBuilder(128);
-            GetClassName(child, name, name.Capacity);
-            if (name.ToString() != "Button" || !IsWindowVisible(child)) return true;
-            if (ReadText(child).Replace("&", "") != label) return true;
-            found = child;
-            return false;
-        }, IntPtr.Zero);
-        return found;
-    }
-
     public static string ReadText(IntPtr window) {
         var buffer = new StringBuilder(1024);
         if (SendMessageTimeout(window, 0x000D, (IntPtr)buffer.Capacity, buffer, 2, 1000, out _) == IntPtr.Zero)
@@ -184,31 +176,29 @@ function Test-PrivateStack([Drawing.Rectangle]$frame) {
 }
 $screen = [Windows.Forms.Screen]::FromHandle($main)
 $monitor = $screen.WorkingArea
-$expanded = [SaveDialogWindow]::FindButton($dialog, 'Hide Folders')
-$collapse = [SaveDialogWindow]::FindButton($dialog, 'Show Folders')
-if ($expanded -eq [IntPtr]::Zero -and $collapse -eq [IntPtr]::Zero) {
-    throw 'The native folder navigation could not be hidden for private evidence.'
-}
 $originalDialog = Bounds $dialog
-function Invoke-FolderToggle([IntPtr]$control) {
-    $buttonId = [SaveDialogWindow]::GetDlgCtrlID($control)
-    if ($buttonId -le 0 -or ![SaveDialogWindow]::PostMessage($dialog, 0x0111, [IntPtr]$buttonId, $control)) {
-        throw 'The folder navigation button did not accept its private dialog action.'
+$restoreFolders = $false
+function Invoke-FolderToggle([Drawing.Rectangle]$modal) {
+    # The common-file dialog has its folder disclosure in the bottom-left footer.
+    # Only send input if that point belongs to this exact verified dialog.
+    $target = [SaveDialogWindow+Point]::new()
+    $target.X = $modal.Left + 70
+    $target.Y = $modal.Bottom - 37
+    $control = [SaveDialogWindow]::WindowFromPoint($target)
+    if ([SaveDialogWindow]::GetAncestor($control, 2) -ne $dialog) {
+        throw 'The native folder disclosure was covered by another window.'
+    }
+    $pointer = [SaveDialogWindow+Point]::new()
+    if (![SaveDialogWindow]::GetCursorPos([ref]$pointer)) { throw 'The desktop pointer could not be observed.' }
+    try {
+        if (![SaveDialogWindow]::SetCursorPos($target.X, $target.Y)) { throw 'The private dialog could not receive the click.' }
+        [SaveDialogWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+        [SaveDialogWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    } finally {
+        [SaveDialogWindow]::SetCursorPos($pointer.X, $pointer.Y) | Out-Null
     }
 }
 try {
-    if ($expanded -ne [IntPtr]::Zero) {
-        Invoke-FolderToggle $expanded
-        $deadline = [DateTime]::UtcNow.AddSeconds(3)
-        do {
-            $collapse = [SaveDialogWindow]::FindButton($dialog, 'Show Folders')
-            if ($collapse -ne [IntPtr]::Zero) { break }
-            if ([DateTime]::UtcNow -ge $deadline) {
-                throw 'The private native folder navigation remained visible.'
-            }
-            Start-Sleep -Milliseconds 50
-        } while ($true)
-    }
     if ([SaveDialogWindow]::IsZoomed($main)) {
         [SaveDialogWindow]::ShowWindow($main, 9) | Out-Null
     }
@@ -233,7 +223,8 @@ try {
             }
         } while ($true)
         $dialogWidth = [Math]::Min(760, $frame.Width - 80)
-        $dialogHeight = [Math]::Min((Bounds $dialog).Height, $frame.Height - 96)
+        $currentHeight = (Bounds $dialog).Height
+        $dialogHeight = if ($currentHeight -le 250) { $currentHeight + 8 } else { [Math]::Min(560, $frame.Height - 96) }
         $left = $frame.Right - $dialogWidth - 24
         $top = $frame.Top + [int](($frame.Height - $dialogHeight) / 2)
         if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-1), $left, $top, $dialogWidth, $dialogHeight, 0x10)) {
@@ -250,6 +241,20 @@ try {
                 throw "The private editor crop was rejected. Editor $frame. Dialog $modal. Monitor $($screen.Bounds). Private window stack clear: $uncovered."
             }
         } while ($true)
+        if ($modal.Height -gt 250) {
+            Invoke-FolderToggle $modal
+            $deadline = [DateTime]::UtcNow.AddSeconds(3)
+            do {
+                [SaveDialogWindow]::DwmFlush() | Out-Null
+                $modal = Bounds $dialog
+                if ($modal.Height -le 250 -and $frame.Contains($modal) -and (Test-PrivateStack $frame)) {
+                    $restoreFolders = $true
+                    break
+                }
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Native folder shortcuts remained visible.' }
+            } while ($true)
+        }
+        if ([SaveDialogWindow]::ReadText($filename) -ne $name) { throw 'The fixture filename changed.' }
         $file = Join-Path $directory ('n27-save-recipe-bundle-' + $Palette + '-' + $size.Name + '.png')
         Assert-AirkOutputPathObservation -Path $file -Root $directory -Identity $identity | Out-Null
         if (Test-Path -LiteralPath $file) { throw 'The native screenshot file already exists.' }
@@ -265,10 +270,10 @@ try {
         $file
     }
 } finally {
-    [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
-    [SaveDialogWindow]::SetWindowPos($main, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
     if ([SaveDialogWindow]::GetAncestor($dialog, 3) -eq $main) {
-        if ($expanded -ne [IntPtr]::Zero -and $collapse -ne [IntPtr]::Zero) { Invoke-FolderToggle $collapse }
+        if ($restoreFolders) { Invoke-FolderToggle (Bounds $dialog) }
+        [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+        [SaveDialogWindow]::SetWindowPos($main, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
         [SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $originalDialog.X, $originalDialog.Y,
             $originalDialog.Width, $originalDialog.Height, 0x14) | Out-Null
         if (![SaveDialogWindow]::PostMessage($dialog, 0x0111, [IntPtr]2, $cancel)) {
