@@ -14,12 +14,13 @@ const messages: Record<string, string> = {
   feedback_field_invalid: 'Check required fields, text size and unsupported characters.',
   feedback_review_stale: 'This review expired or was replaced. Open the form again.',
   feedback_review_busy: 'Another confirmation is in progress in the helper console.',
-  feedback_interactive_required: 'Start the helper in a visible Windows Console Host window. The helper could not verify this terminal for confirmation.',
+  feedback_interactive_required: 'Reopen the local Workbench for this project and confirm the issue in its terminal.',
   feedback_outcome_unknown: 'Check the tracker for the issue before trying again.',
   feedback_cancelled: 'You cancelled submission in the helper console.',
   gh_signed_out: 'Sign in to GitHub CLI in your terminal before preparing another review.',
   gh_missing: 'GitHub CLI was unavailable in the project helper.',
   posted: 'The public issue was posted.',
+  workbench_helper_unavailable: 'Open the local Workbench for this project to review and post an issue.',
 };
 
 export function BrowserFeedback({ project }: { project: string }) {
@@ -132,7 +133,7 @@ export function BrowserFeedback({ project }: { project: string }) {
         {preview.redactions.length > 0 ? <div role="alert"><p>Edit the flagged fields and preview again before submitting.</p>
           <ul>{preview.redactions.map(item => <li>{item.field} ({item.rule})</li>)}</ul></div> : null}
         <button type="button" disabled={busy || submitted || preview.redactions.length > 0}
-          onClick={() => void run({ action: 'request_review', owner_generation: preview.owner_generation, review_id: preview.review_id })}>Submit</button>
+          onClick={() => void run({ action: 'request_review', owner_generation: preview.owner_generation, review_id: preview.review_id })}>Request issue confirmation</button>
         {submitted && !receipt ? <><p>Check the project helper console. It shows the exact issue and asks for confirmation before posting.</p>
           <button type="button" disabled={busy} onClick={() => void run({ action: 'status', owner_generation: preview.owner_generation, review_id: preview.review_id })}>Check status</button></> : null}
         {receipt?.handoff && (receipt.outcome === 'gh_missing' || receipt.outcome === 'gh_signed_out') ? <div>
@@ -149,12 +150,12 @@ export function BrowserFeedback({ project }: { project: string }) {
             <a href={receipt.handoff.tracker_url} target="_blank" rel="noreferrer">Open blank tracker form</a> : null}
           {copyMessage ? <p role="status">{copyMessage}</p> : null}
         </div> : null}
-        {receipt ? <p role="status">{receipt.message || messages[receipt.outcome] || 'Helper result'} ({receipt.outcome}) {receipt.issue_url?.startsWith(preview.destination + '/issues/') ?
+        {receipt ? <p role="status">{messages[receipt.outcome] ?? 'Check the issue tracker to confirm the submission outcome.'} {receipt.issue_url?.startsWith(preview.destination + '/issues/') ?
           <a href={receipt.issue_url} target="_blank" rel="noreferrer">View issue</a> : null}</p> : null}
       </section> : null}
       {(receipt || problem) && !busy ? <button type="button" onClick={open}>Open a new feedback form</button> : null}
     </>}
-    {problem ? <div role="alert"><p>{messages[problem] ?? 'Feedback request failed.'} {problem}</p>
-      {problem === 'workbench_helper_unavailable' ? <p>Start the helper in your project folder with <code>airk workbench --web --project {project}</code>.</p> : null}</div> : null}
+    {busy ? <p role="status">{submitted ? 'Checking issue submission…' : form ? 'Preparing your issue…' : 'Opening the feedback form…'}</p> : null}
+    {problem ? <p role="alert">{messages[problem] ?? 'AIRK could not complete this feedback step. Keep your draft and try again.'}</p> : null}
   </section>;
 }

@@ -885,6 +885,95 @@ async fn confirmed_send_delivers_the_reviewed_attachment_to_the_owner() -> anyho
     exercise(Change::None, "/send").await
 }
 
+pub(super) async fn release_help_fixture() -> anyhow::Result<String> {
+    const QUESTION: &str = "How do I create an index?";
+    let release: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../airk-mcp/src/help/content.json"
+    )))?;
+    let guide = release["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|topic| topic["id"] == "index-folder")
+        .unwrap()
+        .clone();
+
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let server = async move {
+        let mut stream = listener.accept().await?;
+        let wait = Duration::from_secs(4);
+        let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+        let ControlMethod::ToolsCall {
+            tool,
+            selection,
+            arguments,
+            ..
+        } = request.method
+        else {
+            panic!("Expected the release Help query");
+        };
+        assert_eq!(tool, "airk_help");
+        assert!(matches!(selection, ToolSelection::Unselected));
+        assert_eq!(
+            arguments,
+            json!({"question": QUESTION}).as_object().unwrap().clone()
+        );
+        let result = json!({"isError":false,"structuredContent":{
+            "version":release["version"], "documents":[guide], "more":[], "truncated":false,
+        }});
+        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut chat =
+            console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        chat.active = None;
+        chat.retained_result = Some(json!({"previous":"indexed result"}));
+        let mut stdin = std::io::empty();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut io = Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            read_attempt: None,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Text,
+            io: &mut io,
+        };
+        chat.line(&mut cx, format!("/help {QUESTION}"), |_| unreachable!())
+            .unwrap();
+        assert!(chat.retained_result.is_none());
+        assert!(stdout.is_empty());
+        String::from_utf8(stderr)
+    });
+    let (served, shown) = tokio::join!(server, client);
+    served?;
+    Ok(shown??)
+}
+
+#[tokio::test]
+async fn console_help_uses_release_guides_and_clears_the_previous_export() -> anyhow::Result<()> {
+    let shown = release_help_fixture().await?;
+    assert!(shown.contains("1. Create your first index"));
+    assert!(shown.contains("Enter /help followed by a guide number."));
+    assert!(!shown.contains("index-folder"));
+    assert!(!shown.contains("previous"));
+    Ok(())
+}
+
 const SESSION: &str = "e2c6c8dc2db12590b15e0ce47d9cd756";
 
 pub(super) fn trail_fixture() -> Value {

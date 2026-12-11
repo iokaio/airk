@@ -4,6 +4,7 @@
 mod activity;
 mod cases;
 mod decisions;
+mod help;
 mod index_setup;
 mod link;
 mod permissions;
@@ -260,7 +261,6 @@ struct Chat {
     record_query: Option<ProjectWorkList>,
     record_addresses: Vec<(airk_core::index_catalog::IndexId, WorkReadRef)>,
     transfer_pending: Option<transfer::Pending>,
-    help_guides: Vec<String>,
     children: BTreeMap<Incarnation, WorkbenchChildSnapshot>,
     clients: Vec<airk_core::workbench_owner::WorkbenchClientCapability>,
     retained_result: Option<Value>,
@@ -268,6 +268,7 @@ struct Chat {
     turn_activity: Option<activity::TurnActivity>,
     decision: decisions::DecisionReview,
     search: search::SearchPage,
+    help: help::Help,
     unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     screen: Option<EvidenceDraft>,
     working_directory: String,
@@ -388,7 +389,6 @@ impl Chat {
             record_query: None,
             record_addresses: Vec::new(),
             transfer_pending: None,
-            help_guides: Vec::new(),
             children: BTreeMap::new(),
             clients: Vec::new(),
             retained_result: None,
@@ -396,6 +396,7 @@ impl Chat {
             turn_activity: None,
             decision: Default::default(),
             search: search::SearchPage::default(),
+            help: help::Help::default(),
             unverified: Default::default(),
             screen: None,
             working_directory,
@@ -1145,26 +1146,17 @@ impl Chat {
                 };
                 self.read_screen(cx, operation, arg)
             }
-            "/help" if arg == "commands" => {
+            "/help" if arg.trim() == "commands" => {
+                self.retained_result = None;
                 console_write(writeln!(cx.io.stderr, "Workbench command reference"))?;
                 for command in console_commands() {
                     console_write(writeln!(cx.io.stderr, "{command}"))?;
                 }
                 Ok(())
             }
-            "/help" if !arg.is_empty() => {
-                match arg.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) {
-                    Some(index) => {
-                        let guide = self.help_guides.get(index).cloned().ok_or_else(|| {
-                            owner_error(
-                                "usage",
-                                "Choose a guide number from the current Help results.",
-                            )
-                        })?;
-                        self.read_tool(cx, "airk_help", "topic", &guide)
-                    }
-                    None => self.read_tool(cx, "airk_help", "question", arg),
-                }
+            "/help" => {
+                self.retained_result = None;
+                self.help.run(cx, &self.scope, arg)
             }
             "/help-chat" if !arg.trim().is_empty() => {
                 set_help_question(&mut self.draft, arg);
@@ -1174,10 +1166,6 @@ impl Chat {
             "/help-chat" => Err(owner_error(
                 "usage",
                 "Enter /help-chat followed by the question.",
-            )),
-            "/help" => console_write(writeln!(
-                cx.io.stderr,
-                "AIRK Help\nEnter /help followed by a question.\nFor command syntax, enter /help commands."
             )),
             "/export" => self.export_result(cx, arg),
             "/evidence" => self.evidence(cx, arg),
@@ -2213,7 +2201,7 @@ impl Chat {
         self.record_query = None;
         self.record_addresses.clear();
         self.transfer_pending = None;
-        self.help_guides.clear();
+        self.help = help::Help::default();
         self.draft.evidence.clear();
         self.draft.history.clear();
         self.draft.prompt.clear();
@@ -2365,25 +2353,6 @@ impl Chat {
             return Err(crate::service::refusal(&response));
         };
         let body = super::super::native_body(&result);
-        if tool == "airk_help" {
-            self.retained_result = None;
-            if let Some(documents) = body["documents"].as_array()
-                && body["question"].is_string()
-            {
-                self.help_guides = documents
-                    .iter()
-                    .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
-                    .collect();
-            }
-            if result["isError"] == true {
-                return Err(super::super::native_read_failure(&body));
-            }
-            return console_write(writeln!(
-                cx.io.stderr,
-                "{}",
-                safe(&views::help(&body), true)
-            ));
-        }
         if result["isError"] == true {
             self.retained_result = Some(result.clone());
             if cx.output == Output::Json {

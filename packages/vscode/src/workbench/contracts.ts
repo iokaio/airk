@@ -6,7 +6,7 @@ import type {
     WorkbenchFeedbackKind, WorkbenchFeedbackResult, WorkbenchFeedbackReview, WorkbenchPublicationBinding, WorkbenchTurnSnapshot, WorkbenchEditMode,
 } from '../generated/i2';
 
-import { parseReviewMessage, type ReviewMessage, type ReviewProject } from './reviewIntents';
+import { parseReviewListMessage, parseReviewMessage, type ReviewListMessage, type ReviewMessage, type ReviewProject } from './reviewIntents';
 import { evidenceRequest, type EvidenceObservation, type EvidenceRequest, type checkEvidenceCitations } from './evidenceReads';
 
 export const WORKBENCH2_VIEW_TYPE = 'airk.workbench2';
@@ -133,11 +133,15 @@ export interface TreeState {
     readonly problem?: string;
 }
 export interface ActivityProjection {rows:{id:string;witness:string;summary:string;gaps:string[];revision?:string}[];notices:string[]}
+export type WorkbenchResultDestination = 'Search' | 'Evidence desk' | 'Run activity' | 'Local records';
+
 export interface SearchState {
+    readonly navigation?: { destination: WorkbenchResultDestination; sequence: number };
     readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string};
     readonly tree?: TreeState;
     readonly reviewProjects?: readonly ReviewProject[];
     readonly titleReads?: readonly EvidenceObservation[];
+    readonly outlineEntries?: readonly { title: string; file: string; location: string; index: string }[];
     readonly outlineNotes?: readonly string[];
     readonly searchLimitNote?: string;
     /** Why local scoring was withheld from a stored-default read whose results are still shown. */
@@ -173,7 +177,8 @@ export interface SearchState {
         readonly omittedFollowups?: number;
         readonly error?: string;
     };
-    readonly sourceOpen?: { readonly citation: SearchLocation; readonly observation: EvidenceObservation; readonly dirty: boolean };
+    readonly sourceOpen?: { readonly citation: SearchLocation; readonly observation: EvidenceObservation; readonly dirty: boolean;
+        readonly verification?: ReturnType<typeof import('../sourceVerification').nativeSavedSourceState> };
 }
 export type EvidenceMessage =
     | { readonly type: 'evidence.read'; readonly input: EvidenceRequest }
@@ -182,7 +187,7 @@ export type EvidenceMessage =
     | { readonly type: 'evidence.next' }
     | { readonly type: 'evidence.export'; readonly target: 'evidence' | 'source' };
 export type WebviewMessage =
-    | ReviewMessage
+    | ReviewMessage | ReviewListMessage
     | EvidenceMessage
     | { readonly type: 'management.open'; readonly screen: ManagementDestination }
     | { readonly type: 'tree.manage'; readonly id: string; readonly screen: 'indexes' | 'jobs' }
@@ -213,7 +218,7 @@ export type WebviewMessage =
     | { readonly type: 'composer.saveLevel' | 'composer.clearLevel' | 'composer.acknowledge' | 'composer.revoke' | 'composer.permissions' }
     | { readonly type: 'composer.answer'; readonly permissionId: string; readonly choiceId: string }
     | { readonly type: 'composer.history'; readonly index: number; readonly kept: boolean }
-    | { readonly type: 'composer.item'; readonly id: string; readonly action: 'remove' | 'restore' | 'trim' | 'edit' | 'pin'; readonly text?: string; readonly start?: number; readonly end?: number }
+    | { readonly type: 'composer.item'; readonly id: string; readonly action: 'remove' | 'restore' | 'original' | 'trim' | 'edit' | 'pin'; readonly text?: string; readonly start?: number; readonly end?: number }
     | { readonly type: 'composer.manageProfiles' }
     | { readonly type: 'composer.clients' }
     | { readonly type: 'composer.preview' }
@@ -246,6 +251,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
     const row = value as Record<string, unknown>, keys = Object.keys(row);
     switch (row.type) {
         case 'review.call': return parseReviewMessage(row);
+        case 'review.list': return parseReviewListMessage(row);
         case 'management.open':
             return keys.length === 2 && destinations.includes(row.screen as ManagementDestination)
                 ? { type: row.type, screen: row.screen as ManagementDestination } : undefined;
@@ -307,7 +313,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         case 'composer.client': return typeof row.id === 'string' && row.id.length <= 128 && keys.length === 2 ? { type: row.type, id: row.id } : undefined;
         case 'composer.history': return Number.isSafeInteger(row.index) && Number(row.index) >= 0 && typeof row.kept === 'boolean' && keys.length === 3 ? { type: row.type, index: Number(row.index), kept: row.kept } : undefined;
         case 'composer.item': {
-            if (typeof row.id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(row.id) || !['remove', 'restore', 'trim', 'edit', 'pin'].includes(String(row.action))) return undefined;
+            if (typeof row.id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(row.id) || !['remove', 'restore', 'original', 'trim', 'edit', 'pin'].includes(String(row.action))) return undefined;
             const allowed = row.action==='trim' ? ['type','id','action','start','end'] : row.action==='edit' ? ['type','id','action','text'] : ['type','id','action'];
             if (keys.some(key=>!allowed.includes(key))) return undefined;
             if (row.text !== undefined && (typeof row.text !== 'string' || utf8(row.text) > 65536)) return undefined;

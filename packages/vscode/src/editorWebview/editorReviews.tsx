@@ -10,17 +10,17 @@ import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../../ui/src/
 import { reviewPresentation, type ReviewHost } from '../../../ui/src/workbench/reviewHost';
 import { createRunEvidenceReview } from '../../../ui/src/workbench/runEvidenceScreen';
 import { runLabels, type RunFlow, type TurnReport } from '../../../ui/src/workbench/runReview';
-import type { ReviewIntent, ReviewMessage, ReviewProject } from '../workbench/reviewIntents';
+import type { ReviewIntent, ReviewListMessage, ReviewListResult, ReviewMessage, ReviewProject } from '../workbench/reviewIntents';
 
 export type ReviewView = {page:'editorial';flow:ReviewFlow;step:ReviewStep} | {page:'run';flow:RunFlow} | {page:'case'} | {page:'records'};
 export function reviewTitle(view: ReviewView) {
     if (view.page==='editorial') return reviewLabels(view.flow,view.step);
     if (view.page==='run') return runLabels[view.flow];
     return view.page==='case' ? {page:'Reopen the receipt and sign off the tested case',subtitle:'Open the witnessed output and record a decision for this build and fixture.'}
-        : {page:'Review project dispositions',subtitle:'Save, reopen and inspect records in the selected project.'};
+        : {page:'Review decisions',subtitle:'Save or reopen a decision and inspect its evidence.'};
 }
 
-type Send=(message:ReviewMessage)=>void;
+type Send=(message:ReviewMessage | ReviewListMessage)=>void;
 function intentFor(req:ProjectDispositionRequest['request'],items:readonly ContextItem[]): ReviewIntent {
     switch(req.action) {
         case 'save': return {action:req.action,author:req.author,text:req.text,disposition:req.disposition,items:req.evidence.map(item=>item.id)};
@@ -48,6 +48,7 @@ function intentFor(req:ProjectDispositionRequest['request'],items:readonly Conte
 const element=(tag:string,props:Record<string,unknown>|null,...children:ComponentChildren[])=>h(tag,props,...children);
 function editorReviewHost(project: ReviewProject, items:()=>readonly ContextItem[], send:Send) {
     const pending=new Map<string,{resolve(value:ProjectDispositionOutcome):void;reject(reason:Error):void}>();
+    const lists = new Map<string, { resolve(value: ReviewListResult): void; reject(reason: Error): void }>();
     const listeners=new Set<()=>void>();
     const call = (index: string, id: string, intent: ReviewIntent) => {
         const ticket = browserId();
@@ -68,19 +69,34 @@ function editorReviewHost(project: ReviewProject, items:()=>readonly ContextItem
         },
         openCitation: async (index, note, citation) => { await call(index, note, {action:'open_source', record:citation}); },
     };
+    const list = (index: string, cursor?: string) => new Promise<ReviewListResult>((resolve, reject) => {
+        const ticket = browserId();
+        lists.set(ticket, { resolve, reject });
+        send({ type: 'review.list', ticket, scope: project.binding, project: project.id, index, ...(cursor && { cursor }) });
+    });
     function receive(event:MessageEvent) {
         const row=event.data;
+        if (row?.type === 'review.list.result' && row.scope === project.binding) {
+            const pendingList = lists.get(row.ticket);
+            if (!pendingList) return;
+            lists.delete(row.ticket);
+            if (typeof row.error === 'string') pendingList.reject(Error(row.error));
+            else pendingList.resolve(row.result);
+            return;
+        }
         if (row?.type!=='review.result' || row.scope!==project.binding) return;
         const call=pending.get(row.ticket);
         if (!call) return;
         pending.delete(row.ticket);
         if (typeof row.error==='string') call.reject(Error(row.error)); else call.resolve(row.result);
     }
-    return {editorial:createEditorialReview(host),run:createRunEvidenceReview(host),case:createCaseReview(host),records:createProjectDispositions(host),
+    return {editorial:createEditorialReview(host),run:createRunEvidenceReview(host),case:createCaseReview(host),records:createProjectDispositions(host), list,
         listen:()=>{window.addEventListener('message',receive);return ()=>{
             window.removeEventListener('message',receive);
             for (const call of pending.values()) call.reject(Error('The review closed.'));
             pending.clear();
+            for (const request of lists.values()) request.reject(Error('The review closed.'));
+            lists.clear();
             for (const listener of listeners) listener();
             listeners.clear();
         };}};
@@ -96,5 +112,5 @@ export function EditorReview(props:{view:ReviewView; project:ReviewProject; item
     if (props.view.page==='editorial') return h(views.editorial,{...common,flow:props.view.flow,step:props.view.step,next:props.next,ownerChanged:props.owner});
     if (props.view.page==='run') return h(views.run,{...common,flow:props.view.flow,report:props.report});
     if (props.view.page==='case') return h(views.case,{...common,report:props.activity});
-    return h(views.records,{project:props.project,items:props.items});
+    return h(views.records,{project:props.project,items:props.items,list:views.list});
 }

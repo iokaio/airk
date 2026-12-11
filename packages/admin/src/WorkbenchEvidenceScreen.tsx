@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+import { h, type ComponentChildren } from 'preact';
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import {
-  checkEvidenceCitations, continuationOf, EVIDENCE_READS, evidenceRequest,
-  type EvidenceOperation, type EvidenceRequest,
-} from '../../vscode/src/workbench/evidenceReads';
+import { checkEvidenceCitations, continuationOf, evidenceTaskRequest, type EvidenceRequest } from '../../vscode/src/workbench/evidenceReads';
+import { evidenceDeskComponents, initialEvidenceDraft, projectEvidenceRows, type EvidenceBatch, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
+import { createNameResolver } from '../../ui/src/nameResolver';
+import { presentError } from '../../ui/src/errorCatalog';
+import type { SearchCitation } from '../../ui/src/workbench/search';
 import type { browserWorkbenchSearch, NativePacket } from './workbenchSearch';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
+import { workbenchPresentation } from './WorkbenchPresentation';
 import { currentSession } from './session';
 import type { WorkbenchExportPage } from '../../contracts-gen/i3';
 
@@ -19,32 +22,46 @@ export function evidenceExportPages(packets: readonly NativePacket[]): Workbench
 
 type Port = ReturnType<typeof browserWorkbenchSearch>;
 type Capture = Awaited<ReturnType<Port['captureEvidence']>>;
+const desk = evidenceDeskComponents<ComponentChildren>((tag, props, ...children) => h(tag, props, ...children));
 
-export function WorkbenchEvidenceScreen({ port, project }: { port: Port; project: string }) {
-  const [tool, setTool] = useState<EvidenceOperation>('airk_search');
-  const [args, setArgs] = useState(JSON.stringify(EVIDENCE_READS.airk_search[1], null, 2));
-  const [citations, setCitations] = useState('');
+export function WorkbenchEvidenceScreen({ port, project, passages, showHeading = true }: {
+  port: Port; project: string; passages: readonly SearchCitation[]; showHeading?: boolean;
+}) {
+  const [draft, setDraft] = useState(initialEvidenceDraft);
   const [capture, setCapture] = useState<Capture>();
-  const [index, setIndex] = useState('');
   const [observations, setObservations] = useState<NativePacket[]>([]);
-  const [batch, setBatch] = useState<Awaited<ReturnType<typeof checkEvidenceCitations>>>();
+  const [rows, setRows] = useState<EvidenceRow[]>([]);
+  const [batch, setBatch] = useState<EvidenceBatch>();
   const [next, setNext] = useState<EvidenceRequest>();
+  const [retry, setRetry] = useState<EvidenceRequest>();
   const [busy, setBusy] = useState(false);
+  const [scopeLoading, setScopeLoading] = useState(true);
   const exportPages = useMemo(() => evidenceExportPages(observations), [observations]);
   const [error, setError] = useState('');
   const epoch = useRef(0);
   const bookmark = useRef({ port, project });
   const liveCapture = useRef<Capture>();
+  const index = draft.index;
 
+  function clearResults() {
+    setNext(undefined);
+    setRetry(undefined);
+    setObservations([]);
+    setRows([]);
+    setBatch(undefined);
+    setError('');
+  }
   function clearScope() {
     epoch.current++;
     liveCapture.current = undefined;
     setCapture(undefined);
-    setNext(undefined);
-    setObservations([]);
-    setBatch(undefined);
-    setError('');
+    clearResults();
     setBusy(false);
+    setScopeLoading(true);
+  }
+  function present(cause: unknown, action: string) {
+    const problem = presentError({ code: cause instanceof Error ? cause.message : undefined }, { action, dispatch: 'read' });
+    setError(problem.message + ' ' + problem.nextStep);
   }
 
   useLayoutEffect(() => {
@@ -52,7 +69,7 @@ export function WorkbenchEvidenceScreen({ port, project }: { port: Port; project
     bookmark.current = { port, project };
     clearScope();
     if (changedBookmark && index) {
-      setIndex('');
+      setDraft(value => ({ ...value, index: '', passage: '' }));
       return;
     }
     const ticket = epoch.current;
@@ -65,14 +82,20 @@ export function WorkbenchEvidenceScreen({ port, project }: { port: Port; project
       if (isCurrent()) {
         liveCapture.current = value;
         setCapture(value);
+        setScopeLoading(false);
       }
     }, cause => {
-      if (isCurrent()) setError(cause instanceof Error ? cause.message : String(cause));
+      if (isCurrent()) {
+        setScopeLoading(false);
+        present(cause, 'checking the project folders');
+      }
     });
     return () => { epoch.current++; liveCapture.current = undefined; };
   }, [port, project, index]);
 
-  async function run(action: 'read' | 'continue' | 'check') {
+  const names = createNameResolver((capture?.indexes ?? []).map(row => ({ ...row, kind: 'index' })));
+  const name = (id: string) => names.resolve('index', id).label;
+  async function run(action: 'read' | 'continue' | 'check', input?: EvidenceRequest, report?: string, folder?: string) {
     if (busy || !capture || capture !== liveCapture.current) return;
     const ticket = ++epoch.current;
     const session = currentSession();
@@ -80,7 +103,6 @@ export function WorkbenchEvidenceScreen({ port, project }: { port: Port; project
     const current = () => {
       if (!isCurrent()) throw Error('The project evidence view has changed.');
     };
-    const continuation = next;
     const retain = (observation: NativePacket) => {
       current();
       setObservations(prior => [...prior, observation]);
@@ -88,80 +110,49 @@ export function WorkbenchEvidenceScreen({ port, project }: { port: Port; project
     setBusy(true);
     setError('');
     setNext(undefined);
-    if (action !== 'continue') {
-      setBatch(undefined);
-      setObservations([]);
-    }
+    if (action !== 'continue') clearResults();
     try {
-
-      const select = (input: EvidenceRequest): EvidenceRequest => index
-        ? { ...input, arguments: { ...input.arguments, index_ids: [index] } } : input;
-      if (action === 'check') {
-        const report = await checkEvidenceCitations(citations, input => capture.read(select(input), current, retain));
+      if (action === 'check' && report) {
+        const result = await checkEvidenceCitations(report, request => capture.read(folder
+          ? { ...request, arguments: { ...request.arguments, index_ids: [folder] } } : request, current, retain));
         current();
-        setBatch(report);
-        return;
+        setBatch(result);
+      } else if (input) {
+        const result = await capture.read(input, current, retain, true);
+        current();
+        const selected = input.arguments.index_ids;
+        const origin = Array.isArray(selected) && selected.length === 1 && typeof selected[0] === 'string' ? selected[0] : undefined;
+        const projected = projectEvidenceRows(result.payload, name, origin);
+        setRows(prior => [...prior, ...projected]);
+        if (action === 'read' && projected.some(row => row.problem?.retry)) setRetry(input);
+        const cursor = continuationOf(result.payload);
+        if (cursor) setNext({ ...input, arguments: { ...input.arguments, cursor } });
       }
-      const input = action === 'continue' ? continuation : evidenceRequest(tool, JSON.parse(args));
-      if (!input) throw Error('Choose an evidence operation and enter its native arguments as a JSON object.');
-      const requested = action === 'continue' ? input : select(input);
-      const result = await capture.read(requested, current, retain);
-      current();
-      const cursor = continuationOf(result.payload);
-      if (cursor) setNext({ ...requested, arguments: { ...requested.arguments, cursor } });
     } catch (cause) {
-      if (isCurrent()) setError(cause instanceof Error ? cause.message : String(cause));
+      if (isCurrent()) present(cause, 'reading evidence');
     } finally {
       if (isCurrent()) setBusy(false);
     }
   }
 
   return <section aria-label="Project evidence">
-    <h2>Evidence</h2>
-    <label>Originating index
-      <select value={index} disabled={!capture} onChange={event => {
-        const selected = event.currentTarget.value;
-        if (selected !== index) {
-          clearScope();
-          setIndex(selected);
-        }
-      }}>
-        <option value="">All project indexes</option>
-        {capture?.indexes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </label>
-    <form onSubmit={event => { event.preventDefault(); void run('read'); }}>
-      <label>Read operation
-        <select value={tool} onChange={event => {
-          const chosen = event.currentTarget.value as EvidenceOperation;
-          setTool(chosen);
-          setArgs(JSON.stringify(EVIDENCE_READS[chosen][1], null, 2));
-        }}>
-          {Object.entries(EVIDENCE_READS).map(([value, [label]]) => <option value={value} key={value}>{label}</option>)}
-        </select>
-      </label>
-      <label>Native arguments <textarea rows={8} value={args} onInput={event => setArgs(event.currentTarget.value)} /></label>
-      {tool === 'airk_references' && <p>Exact-case textual matches include comments and strings.</p>}
-      {tool === 'airk_relationships' && <p>Use incoming or outgoing for the native direction.</p>}
-      <button disabled={busy || !capture} type="submit">Read project evidence</button>
-    </form>
-    <form onSubmit={event => { event.preventDefault(); void run('check'); }}>
-      <label>Report text or reviewed citation JSON
-        <textarea rows={4} maxLength={65536} value={citations} onInput={event => setCitations(event.currentTarget.value)} />
-      </label>
-      <button disabled={busy || !capture} type="submit">Check citations</button>
-    </form>
-    {busy && <p role="status">Reading evidence…</p>}
-    {error && <p role="alert">{error}</p>}
-    {batch?.limited && <p>Some citations exceeded the batch limit. Their statuses are included with the observations.</p>}
-    {batch && <ul>{batch.checks.map(check => <li key={check.citation.text}>
-      <code>{check.citation.text}</code> · {check.members.map(member => member.index_id + ': ' + member.state).join(', ') || check.status}
-    </li>)}</ul>}
-    {observations.map((value, position) => <details key={position}>
-      <summary>Native read {position + 1} · complete request and result</summary>
-      <pre>{JSON.stringify(value, null, 2)}</pre>
-    </details>)}
-    {next && <button type="button" disabled={busy} onClick={() => void run('continue')}>Load next native page</button>}
-    {exportPages.length > 0 && <WorkbenchExportControls project={project} kind="evidence" pages={exportPages} />}
+    {showHeading && <h2>Evidence desk</h2>}
+    {desk.Form({
+      draft, change(value) { if (value.index !== index) clearScope(); setRetry(undefined); setDraft(value); },
+      indexes: capture?.indexes ?? [], disabled: busy || !capture,
+      passages: passages.map(hit => ({ key: hit.key, title: hit.title, path: hit.path, start: hit.range.start,
+        end: hit.range.end, index: hit.indexId, revision: hit.revision, hash: hit.hash })),
+      request: evidenceTaskRequest, invalid: setError, read: input => void run('read', input),
+      check: (report, folder) => void run('check', undefined, report, folder),
+    })}
+    {scopeLoading || busy ? workbenchPresentation.LoadingState({ message: scopeLoading ? 'Checking available folders…' : 'Reading evidence…' }) : null}
+    {error ? <p role="alert">{error}</p> : null}
+    {!scopeLoading && !busy && !error ? desk.Results({ rows, batch, name, observed: observations.length > 0,
+      retry: retry ? () => void run('read', retry) : undefined }) : null}
+    {next && <button type="button" disabled={busy} onClick={() => void run('continue', next)}>Load more evidence</button>}
+    {exportPages.length > 0 && <>
+      {workbenchPresentation.TechnicalDetails({ value: exportPages, filename: 'airk-evidence.json' })}
+      <WorkbenchExportControls project={project} kind="evidence" pages={exportPages} />
+    </>}
   </section>;
 }

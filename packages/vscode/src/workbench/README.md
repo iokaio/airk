@@ -4,13 +4,12 @@ The editor panel ships the shared Workbench shell inside the VSIX and reads evid
 
 Search uses one combined `airk_find_code` request. A chosen window scope can include more indexes. For default reads, the native resolver chooses the most specific stored workspace default through Open admission, or the covering index and memberships when no default applies. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
 
-The Evidence form runs the native read families through the same verified
-window session. Choose an originating index for source-bound operations.
-Each request retains its full reply, and a continuation uses the original
-arguments and the cursor issued to this scope. Citation checks accept pasted
-report text or an array of reviewed citations with indexed paths, line ranges
-and optional native revision or hash selectors. Search, Evidence and
-source-open exports use the existing native retained-result projector.
+The Evidence desk uses the same typed task form in the browser and editor.
+Choose a folder for a file lookup, select an indexed passage or paste report
+text to check citations. Each request retains its full reply under
+**Technical details**. **Load more evidence** uses the original inputs and
+the continuation issued for that scope. Search, Evidence and source original
+exports use the existing native retained-result projector.
 Complete source-open exports preserve the exact native request, hash,
 publication, location and verification receipt. The editor displays
 dirty-buffer state separately. Opening a saved review citation displays the

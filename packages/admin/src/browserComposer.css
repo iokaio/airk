@@ -20,6 +20,8 @@
 .wb-compose-text { white-space: pre-wrap; }
 .wb-compose-preview dl { display: grid; grid-template-columns: minmax(7rem, .35fr) minmax(0, 1fr); gap: .4rem; }
 .wb-compose-preview dd { margin: 0; overflow-wrap: anywhere; }
+.wk-permission { flex: none; max-height: 35vh; overflow: auto; padding: var(--airk-gap); border: 1px solid var(--wk-edge); }
+.wk-permission h3, .wk-permission p { margin: 0 0 var(--airk-gap); }
 .wb-compose :is(button, select, textarea, input, summary):focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 3px;

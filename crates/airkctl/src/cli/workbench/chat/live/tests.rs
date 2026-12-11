@@ -113,10 +113,11 @@ fn capture_windowed_console_results() {
     let command_lines = console_commands().collect::<Vec<_>>().join("\n");
     let palette = Panels::palette("");
     let tasks = palette.list(0);
-    let help = views::help(&serde_json::json!({
-        "question":"How can I review related code?",
-        "documents":[{"title":"Review changed code","text":"Choose Related code in the task picker. Enter a path or symbol, then review the candidate locations."}]
-    }));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let help = runtime.block_on(passages::release_help_fixture()).unwrap();
     let screens = [
         ("Session map", summary.as_str(), "/map components"),
         (
@@ -131,11 +132,7 @@ fn capture_windowed_console_results() {
             "/help commands",
         ),
         ("Workbench tasks", tasks.as_str(), ""),
-        (
-            "Help",
-            help.as_str(),
-            "/help How can I review related code?",
-        ),
+        ("Help", help.as_str(), "/help How do I create an index?"),
     ];
     let mut page = 0;
     while Instant::now() < deadline {
@@ -433,7 +430,6 @@ fn console_with_active_turn(
         record_query: None,
         record_addresses: Vec::new(),
         transfer_pending: None,
-        help_guides: Vec::new(),
         children: BTreeMap::new(),
         clients: Vec::new(),
         retained_result: None,
@@ -441,6 +437,7 @@ fn console_with_active_turn(
         turn_activity: None,
         decision: Default::default(),
         search: search::SearchPage::default(),
+        help: help::Help::default(),
         unverified: Default::default(),
         screen: None,
         working_directory: root.display().to_string(),

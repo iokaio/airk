@@ -26,6 +26,9 @@ export interface ReviewMessage {
     type: 'review.call'; ticket: string; scope: string; project: string; index: string; id: string; intent: ReviewIntent;
 }
 
+export type ReviewListMessage = Pick<ReviewMessage, 'ticket' | 'scope' | 'project' | 'index'> & { type: 'review.list'; cursor?: string };
+export type ReviewListResult = { rows: { id: string; title: string }[]; next: string | null; omitted: number; technical: unknown };
+
 const object = (value: unknown): Record<string, unknown> | undefined =>
     value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const keys = (row: Record<string, unknown>, names: string[]) =>
@@ -74,6 +77,16 @@ function reviewIntent(value: unknown): ReviewIntent | undefined {
             }
         }
     }
+}
+
+export function parseReviewListMessage(row: Record<string, unknown>): ReviewListMessage | undefined {
+    if (row.type !== 'review.list' || !id(row.ticket) || !sha(row.scope)
+        || typeof row.project !== 'string' || !/^prj_[a-f0-9]{32}$/.test(row.project)
+        || typeof row.index !== 'string' || !/^idx_[a-f0-9]{32}$/.test(row.index)
+        || !keys(row, ['type', 'ticket', 'scope', 'project', 'index', ...(Object.hasOwn(row, 'cursor') ? ['cursor'] : [])])
+        || Object.hasOwn(row, 'cursor') && !textField(row.cursor, 4096)) return;
+    return { type: row.type, ticket: row.ticket, scope: row.scope, project: row.project, index: row.index,
+        ...(typeof row.cursor === 'string' && { cursor: row.cursor }) };
 }
 
 export function parseReviewMessage(row: Record<string, unknown>): ReviewMessage | undefined {

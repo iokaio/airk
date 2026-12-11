@@ -538,32 +538,6 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
     Ok(text.trim_start().to_owned())
 }
 
-pub(super) fn help(body: &serde_json::Value) -> String {
-    let mut text = String::from("AIRK Help");
-    if let Some(title) = body["title"].as_str()
-        && let Some(content) = body["content"].as_str()
-    {
-        let _ = write!(text, "\n\n{title}\n{content}");
-    }
-    if let Some(rows) = body["documents"].as_array() {
-        for (index, row) in rows.iter().enumerate() {
-            if let (Some(title), Some(content)) = (row["title"].as_str(), row["text"].as_str()) {
-                let _ = write!(text, "\n\n{}  {title}\n{content}", index + 1);
-            }
-        }
-        if !rows.is_empty() {
-            text.push_str("\n\nEnter /help followed by a guide number to open it.");
-        }
-    }
-    if text == "AIRK Help" {
-        text.push_str("\nNo guides match this question. Try a shorter phrase.");
-    }
-    if body["truncated"] == true || body["more"].as_array().is_some_and(|rows| !rows.is_empty()) {
-        text.push_str("\nMore guides may be available. Try a more specific question.");
-    }
-    text
-}
-
 fn permission_boundary(outside: Option<bool>) -> &'static str {
     match outside {
         Some(true) => "Outside the intended write folder",

@@ -9,7 +9,8 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
-import { projectBase, projectShellFixture } from './projectShellFixture.mjs';
+import { picker, projectBase, projectShellFixture } from './projectShellFixture.mjs';
+import { catalogControls } from './catalogSetup.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const options = { absWorkingDir: root, bundle: true, write: false, jsx: 'automatic', jsxImportSource: 'preact' };
@@ -21,22 +22,28 @@ const tech = 'document.querySelector(".airk-technical-details")';
 const captures = process.env.AIRK_FOUNDATION_CAPTURES;
 const screenshot = async (browser, origin, scene) => {
   if (captures) {
+    assert.equal(await browser.evaluate(`[...document.querySelectorAll('nav')]
+      .some(nav => nav.checkVisibility() && !!nav.querySelector('a[href], button'))`), true, 'the page has working navigation');
     for (const path of await captureFixturePage(browser, { origin, directory: captures, scene })) console.log(path);
   }
 };
 const css = (await build({ ...options, entryPoints: ['src/browser.css'] })).outputFiles[0].contents;
 
-test('the production browser app defaults dark and retains its appearance across routes and reloads', { skip: !browserAvailable, timeout: 40_000 }, async () => {
+async function productionBrowserFixture(exchange) {
   const script = (await build({ ...options, entryPoints: ['src/main.tsx'], platform: 'browser', format: 'esm' })).outputFiles[0].contents;
   const digest = bytes => 'sha256-' + createHash('sha256').update(bytes).digest('base64');
   const html = (await readFile(new URL('../src/index.html', import.meta.url), 'utf8'))
     .replace('{{APP_CSS}}', '/admin/assets/foundation.css').replace('{{APP_CSS_SRI}}', digest(css))
     .replace('{{APP_JS}}', '/admin/assets/foundation.js').replace('{{APP_JS_SRI}}', digest(script));
-  const fixture = await projectShellFixture({
+  return projectShellFixture({
     'index.html': { bytes: html },
     'foundation.css': { bytes: css, type: 'text/css' },
     'foundation.js': { bytes: script, type: 'text/javascript' },
-  });
+  }, { exchange });
+}
+
+test('the production browser app defaults dark and retains its appearance across routes and reloads', { skip: !browserAvailable, timeout: 40_000 }, async () => {
+  const fixture = await productionBrowserFixture();
   let browser;
   try {
     browser = await browserHarness();
@@ -68,6 +75,139 @@ test('the production browser app defaults dark and retains its appearance across
     assert.equal(await browser.evaluate('document.querySelector(".airk-technical-details") === null'), true);
     await screenshot(browser, fixture.origin, 'help-title');
   } finally {
+    try { await browser?.close(); } finally { await fixture.close(); }
+  }
+});
+
+test('the production Index Library keeps navigation through setup outcomes and the original receipt check', { skip: !browserAvailable, timeout: 60_000 }, async () => {
+  const source = 'C:\\Projects\\Field Notes';
+  const data = 'C:\\AIRK\\Indexes';
+  const nonce = '4e'.repeat(16);
+  const catalog = { status: 'catalog_page', page: { namespace: '23'.repeat(16), revision: 12, items: [], continuation: null } };
+  let review = '', draft, pending;
+  const failure = (status, code, kind, extra = {}) => ({
+    status, envelope: { ok: false, error: { code, class: kind, retryable: false }, ...extra },
+  });
+  const receipt = () => ({
+    schema: 1, operation_id: nonce, request: draft.request, request_digest: '9b'.repeat(32),
+    index_id: 'idx_' + '47'.repeat(16), source_ids: ['src_' + '18'.repeat(16)],
+    stage: 'reserved', catalog_revision: 13, source_revision: 1, preparation: null, completion: null,
+  });
+  const confirmed = state => () => ({
+    status: state === 'completed' ? 200 : 202,
+    envelope: { request: { nonce, state }, result: state === 'submitted' ? null
+      : { status: 'catalog_index_setup_applied', receipt: receipt() } },
+  });
+  const fixture = await productionBrowserFixture(async ({ operation, body }) => {
+    if (operation === 'catalog.page') return { envelope: { result: catalog } };
+    if (operation === 'files.browse') return { envelope: { result: { status: 'folders', listing: {
+      schema: 1, entries: [{ name: 'Indexes', path: data, kind: 'folder', start: 'airk_location', airk_location: 'data' }],
+      breadcrumb: [], truncated: false, marks_complete: true,
+    } } } };
+    if (operation === 'catalog.index_setup_draft') {
+      review = (fixture.requests.filter(call => call.operation === operation).length).toString(16).padStart(32, '0');
+      const selection = body.catalog_index_setup_draft.selection;
+      draft = { schema: 1, storage_action: 'create_missing_leaf', review_digest: 'b3'.repeat(32), request: {
+        caller: '42'.repeat(16), key: { namespace: '23'.repeat(16), epoch: 1, nonce: review },
+        expected_catalog_revision: selection.expected_catalog_revision,
+        name: selection.name, setup_watch: selection.setup_watch,
+        registration: { root: selection.primary_root, data_root: selection.data_root, collection: selection.collection, binding: 'c7'.repeat(32) },
+        sources: [{ canonical_path: selection.primary_root, aliases: [], owner: true }],
+      } };
+      return { envelope: { review, result: { status: 'catalog_index_setup_draft', draft } } };
+    }
+    if (operation === 'catalog.index_setup_apply') return pending.promise;
+    if (operation === 'catalog.index_setup_receipt') return { envelope: { result: { status: 'catalog_index_setup_receipt', receipt: receipt() } } };
+  });
+  let browser;
+  try {
+    browser = await browserHarness();
+    const indexPath = fixture.origin + picker;
+    const overview = 'document.querySelector("nav button[aria-label=Overview]")';
+    const visibleButton = label => '[...document.querySelectorAll("main button")].find(button => button.checkVisibility() && button.textContent.trim() === ' + JSON.stringify(label) + ')';
+    const { click, fill } = catalogControls(browser, visibleButton);
+    const read = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+    const shown = selector => read(selector) + '?.checkVisibility()';
+    const outcome = (phase, text) => {
+      const selector = phase === 'loading' ? '.apply > .airk-loading-state' : '.apply > .airk-outcome-' + phase;
+      return browser.observed(shown(selector) + ' && ' + read(selector) + '.innerText.includes(' + JSON.stringify(text) + ')')
+        .catch(async error => {
+          const actual = await browser.evaluate('document.querySelector(".apply")?.innerText');
+          throw new Error('Expected ' + phase + ' with ' + text + ', observed ' + actual, { cause: error });
+        });
+    };
+    const toLibrary = async () => {
+      await browser.call('Page.navigate', { url: indexPath });
+      await browser.observed('document.querySelector("main h1")?.textContent === "Index library" && '
+        + overview + '?.checkVisibility() && document.querySelector("main")?.innerText.includes("No indexes yet.")');
+    };
+    const captureState = async (scene, target) => {
+      if (!captures) return;
+      if (target) {
+        // Scroll the real page to its result, retaining its sticky title and navigation.
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await browser.evaluate(read(target) + '.scrollIntoView({ block: "end" })');
+        assert.equal(await browser.evaluate(read(target) + '.getBoundingClientRect().bottom <= innerHeight'), true);
+      }
+      await screenshot(browser, fixture.origin, scene);
+    };
+    const returnToOverview = async () => {
+      await browser.evaluate(overview + '.click()');
+      await browser.observed('location.pathname.endsWith("/manage/overview") && ' + overview + '?.getAttribute("aria-current") === "page"');
+    };
+    const resumeSetup = async () => {
+      await browser.evaluate('document.querySelector("nav button[aria-label=Indexes]").click()');
+      await browser.observed('location.pathname.endsWith("/manage/index-library")');
+    };
+
+    await toLibrary();
+    assert.equal(await browser.evaluate(visibleButton('Create an index') + '.disabled'), false);
+    await captureState('result-empty');
+    await returnToOverview();
+    for (const [scene, phase, text, reply] of [
+      ['submitted', 'submitted', 'Request sent', confirmed('submitted')],
+      ['accepted', 'accepted', 'Request accepted', confirmed('accepted')],
+      ['completed', 'success', 'Request completed', confirmed('completed')],
+      ['error', 'error', 'Your account cannot read this location', failure(403, 'folder_not_readable', 'forbidden')],
+      ['unknown', 'error', 'Change could not be confirmed', failure(503, 'catalog_index_setup_outcome_unknown', 'unavailable')],
+    ]) {
+      await toLibrary();
+      await click('Create an index');
+      await fill('Primary root (the folder to index)', source);
+      await click('Review setup');
+      pending = Promise.withResolvers();
+      await click('Create index');
+      await outcome('loading', 'Adding the folder');
+      if (scene === 'submitted') {
+        await captureState('result-loading', '.apply > .airk-loading-state');
+        await returnToOverview();
+        await resumeSetup();
+        await outcome('loading', 'Adding the folder');
+      }
+      pending.resolve(typeof reply === 'function' ? reply() : reply);
+      await outcome(phase, text);
+      const sent = fixture.requests.findLast(call => call.operation === 'catalog.index_setup_apply');
+      assert.deepEqual(sent.body, { review, method: { catalog_index_setup_apply: { draft } } });
+      const selector = '.apply > .airk-outcome-' + phase;
+      const details = read(selector + ' details');
+      assert.equal(await browser.evaluate(details + '.open'), false);
+      await captureState('result-' + scene, selector);
+      if (scene === 'completed') {
+        await browser.evaluate(details + '.querySelector("summary").click()');
+        assert.equal(await browser.evaluate(details + '.open'), true);
+        await captureState('result-technical', selector + ' details summary');
+      }
+      await returnToOverview();
+      if (scene === 'unknown') {
+        await resumeSetup();
+        await click('Read receipt');
+        await browser.observed('!!document.querySelector(".apply > .airk-outcome-success")');
+        const checked = fixture.requests.findLast(call => call.operation === 'catalog.index_setup_receipt');
+        assert.deepEqual(checked.body, { review, method: { catalog_index_setup_receipt: {} } });
+      }
+    }
+  } finally {
+    pending?.resolve();
     try { await browser?.close(); } finally { await fixture.close(); }
   }
 });

@@ -24,6 +24,34 @@ export const EVIDENCE_READS = {
     airk_query_scope: ['Query scope', { view: 'projects' }],
 } as const satisfies Partial<Record<NativeTool | 'airk_find_code', readonly [string, Record<string, unknown>]>>;
 
+export const EVIDENCE_TASKS = {
+    airk_search: { label: 'Find passages', fields: [['query', 'Search query', true], ['path_prefix', 'Search within folder', false]] },
+    airk_symbols: { label: 'Find a symbol', fields: [['name', 'Symbol name', true], ['path_prefix', 'Search within folder', false]] },
+    airk_references: { label: 'Find references', fields: [['name', 'Symbol name', true], ['path_prefix', 'Search within folder', false]] },
+    airk_outline: { label: 'Show file outline', fields: [['path', 'Indexed file path', true]] },
+    airk_read_file: { label: 'Read indexed lines', fields: [['path', 'Indexed file path', true], ['start_line', 'First line', true], ['end_line', 'Last line', true]] },
+    airk_file_info: { label: 'Check original file', fields: [['path', 'Indexed file path', true]] },
+} as const satisfies Partial<Record<keyof typeof EVIDENCE_READS, { label: string; fields: readonly (readonly [string, string, boolean])[] }>>;
+
+export type EvidenceTask = keyof typeof EVIDENCE_TASKS;
+
+export function evidenceTaskRequest(task: EvidenceTask, values: Readonly<Record<string, string>>, index: string): EvidenceRequest {
+    const args: EvidenceInput = { ...EVIDENCE_READS[task][1] };
+    for (const [key, label, required] of EVIDENCE_TASKS[task].fields) {
+        const value = (values[key] ?? String(args[key] ?? '')).trim();
+        if (!value && required) throw Error('Enter ' + label.toLowerCase() + '.');
+        if (key === 'start_line' || key === 'end_line') {
+            const line = Number(value);
+            if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(line) || line < 1) throw Error('Enter a positive whole line number.');
+            args[key] = line;
+        } else args[key] = value;
+    }
+    if (Number(args.end_line) < Number(args.start_line)) throw Error('The last line must be at or after the first line.');
+    if (ORIGIN_READS.includes(task) && !index) throw Error('Choose the folder that indexes this file.');
+    return { tool: task, arguments: { ...args, ...(index && { index_ids: [index] }),
+        ...(task === 'airk_file_info' && { verification: 'report' }) } };
+}
+
 export type EvidenceOperation = keyof typeof EVIDENCE_READS;
 export type EvidenceInput = Record<string, unknown>;
 export type EvidenceRequest = { tool: EvidenceOperation; arguments: EvidenceInput };

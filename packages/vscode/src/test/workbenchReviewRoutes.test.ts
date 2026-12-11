@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import type { CaseWitness, ProjectDispositionOutcome, ProjectDispositionRequest } from '../generated/i2';
 import type { ContextDraft } from '../workbench/contracts';
-import { parseReviewMessage, type ReviewIntent, type ReviewMessage } from '../workbench/reviewIntents';
+import { parseReviewListMessage, parseReviewMessage, type ReviewIntent, type ReviewMessage } from '../workbench/reviewIntents';
 import { ScopedReviewOperations, type ReviewContext } from '../workbench/reviewOperations';
 
 const hex=(n:string)=>n.repeat(32), scope='a'.repeat(64), project='prj_'+hex('1'), index='idx_'+hex('2'), root='src_'+hex('3');
@@ -28,6 +28,11 @@ function fixture() {
 
 test('editor accepts only closed review intents with bounded opaque selectors',()=>{
     assert.deepEqual(parseReviewMessage({...msg(save)}),msg(save));
+    const list = { type: 'review.list', ticket: hex('7'), project, index, scope, cursor: 'retained-page' };
+    assert.deepEqual(parseReviewListMessage(list), list);
+    for (const change of [{ cursor: 'x'.repeat(4097) }, { scope: 'changed' }, { index: 'unknown' }, { selection: {} }]) {
+        assert.equal(parseReviewListMessage({ ...list, ...change }), undefined);
+    }
     for (const change of [{selection:{}},{scope:'stale'},{ticket:hex('0')},{intent:{...save,locator}},
         {intent:{...save,items:[source,source]}},{intent:{...save,text:'a'.repeat(256*1024)}},
         {intent:{...save,disposition:'accept_case'}},{intent:{action:'invoke',argv:['records']}}]) {
@@ -44,7 +49,7 @@ test('save reconstructs native citations and grant, retains the retry ID, and sh
     assert.deepEqual(f.writes[0],{selection:f.selection,index_id:index,id:record,request:{
         action:'save',author:'Editor',text:'Approved wording',disposition:'accept_wording',evidence:[{id:source,locator:{...locator,content_sha256:digest},excerpt}]}});
     assert.deepEqual(f.writes[1],f.writes[0]);
-    assert.match(notices[0],/Manuscript[\s\S]*Disposition · accept wording[\s\S]*Author · Editor[\s\S]*Approved wording[\s\S]*notes\.md/);
+    assert.match(notices[0],/Manuscript[\s\S]*Accept wording[\s\S]*Author · Editor[\s\S]*Approved wording[\s\S]*notes\.md/);
 });
 
 test('a declined confirmation, replaced scope, removed citation or changed review epoch cannot write',async()=>{

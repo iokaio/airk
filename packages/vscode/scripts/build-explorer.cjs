@@ -11,9 +11,9 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 // Native Help can contain meaningful trailing whitespace; encode it in strings.
 const JAVASCRIPT_SUPPORTED = Object.freeze({ 'template-literal': false });
 const HELP_INPUTS = [
-    ...['searchCounts', 'helpSearch', 'helpSchema', 'helpToolPresentation', 'helpRoute', 'helpMarkdown', 'nativeHelp']
+    ...['searchCounts', 'helpSearch', 'helpRoute', 'helpMarkdown', 'nativeHelp', 'errorCatalog', 'errorMessages', 'additionalErrorMessages', 'presentation']
         .map(name => `../ui/src/${name}.ts`),
-    ...['helpText', 'helpMarkdownView', 'bundledHelpView', 'serviceHelp'].map(name => `../admin/src/${name}.tsx`),
+    ...['helpText', 'helpMarkdownView', 'serviceHelp'].map(name => `../admin/src/${name}.tsx`),
 ];
 function preactBanner() {
     const manifest = JSON.parse(read('package.json'));
@@ -51,7 +51,7 @@ function engineGuides(content = nativeHelpContent()) {
     return content.topics.map(({ id, title, text }) => {
         const workbench = id.startsWith('workbench-') && id !== 'workbench-what';
         return { id: workbench ? id : `engine.${id}`, title: workbench ? title : `Engine: ${title}`, area: workbench ? 'guidance' : 'engine',
-            aliases: [id, ...id.split('-')], applicability: 'implemented', relatedAirkHelp: [id],
+            aliases: content.presentation?.search.aliases[id] ?? [], applicability: 'implemented', relatedAirkHelp: [id],
             source: 'crates/airk-mcp/src/help/content.json', body: `# ${title}\n\n${text}` };
     });
 }
@@ -69,9 +69,12 @@ function helpCatalog(native = nativeHelpContent()) {
 
 const EDITOR_INPUTS = {
     instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
-    projection: ['src/editorWebview/searchProjection.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
+    projection: ['src/editorWebview/searchProjection.ts', '../ui/src/nameResolver.ts', '../ui/src/presentation.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
         '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
     browser: ['src/editorWebview/editorShell.tsx', 'src/scoringPresentation.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/appearance.ts', '../ui/src/workbench/shell.css', '../ui/src/workbench/palette.css', '../ui/src/density.css',
+        'src/editorWebview/evidenceDesk.ts', 'src/workbench/evidenceReads.ts', 'src/explorerContracts.ts', 'src/explorerEvidenceCore.ts',
+        'src/explorerErrors.ts', 'src/evidenceRows.ts', 'src/sourceVerification.ts', 'src/nativeMetadataCodec.js', '../ui/src/nativeMetadataCodec.ts',
+        '../ui/src/nameResolver.ts', '../ui/src/errorCatalog.ts', '../ui/src/errorMessages.ts', '../ui/src/additionalErrorMessages.ts', '../ui/src/presentation.ts',
         '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
         '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/editorWebview/editorReviews.tsx',
         ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']
@@ -173,13 +176,16 @@ async function build() {
     checkInputs('Editor browser', editor.metafile, EDITOR_INPUTS.browser);
     const asset = extension => checkedEditorAsset(editor.outputFiles.find(file => file.path.endsWith(extension)).text, extension === '.js');
     const editorHost = await esbuild.build({ ...common, entryPoints: ['src/workbench/webview.ts'], outfile: 'out/workbench/webview.js',
-        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', './evidenceWebview', '../appearanceView'],
+        platform: 'node', format: 'cjs', target: 'node20', external: ['./releaseInstructions', '../appearanceView'],
         define: { EDITOR_SCRIPT: JSON.stringify(asset('.js')), EDITOR_STYLE: JSON.stringify(asset('.css')) },
         banner: { js: '/* SPDX-License-Identifier: Apache-2.0 */' } });
     checkInputs('Editor host HTML', editorHost.metafile, EDITOR_INPUTS.host);
+    const helpCss = await esbuild.build({ ...common, entryPoints: ['../admin/src/help.css'], write: false });
+    checkInputs('Help stylesheet', helpCss.metafile, ['../admin/src/help.css', '../ui/src/density.css']);
     const releaseHelp = await esbuild.build({
         ...common, alias: { preact: path.join(root, 'node_modules/preact') },
         entryPoints: ['src/editorWebview/releaseHelp.tsx'], outfile: 'out/workbenchHelpWebview.js',
+        define: { AIRK_HELP_STYLE: JSON.stringify(checkedEditorAsset(helpCss.outputFiles[0].text, false)) },
         format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', banner: { js: preactBanner() },
     });
     checkInputs('Workbench Help', releaseHelp.metafile, ['src/editorWebview/releaseHelp.tsx', ...HELP_INPUTS, /^node_modules\/preact\//]);

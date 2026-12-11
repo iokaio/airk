@@ -449,15 +449,31 @@ export const adminCases = {
   },
   '5.6': async c => {
     await open(c, 'help');
-    for (const topic of ['search','index']) {
-      const guides = c.page.getByRole('region', {name:'Offline Help'});
-      await field(guides, 'Search complete guides').fill(topic);
-      await guides.getByRole('status').filter({hasText:/[1-9]\d* matching guide/i}).waitFor();
-      await guides.locator('details li button').filter({hasText:new RegExp(topic,'i')}).first().click();
-      await guides.locator('article > h3').first().waitFor();
-      assert.match(await guides.locator('article').innerText(), /Bundled \d+\.\d+\.\d+/);
-      await c.capture('help-' + topic);
-      await button(guides, 'Back to guides').click();
+    const guides = c.page.getByRole('region', { name: 'Help', exact: true });
+    await guides.getByRole('heading', { name: 'Getting started', exact: true }).waitFor();
+    for (const guide of [
+      { shot: 'index', question: 'How do I make a folder searchable?', title: 'Create your first index',
+        excerpt: /Choose a folder on this computer so AIRK can find passages/ },
+      { shot: 'search', question: 'find help before choosing a project', title: 'How do I find a Workbench guide before setup?',
+        excerpt: /The cited guide opens while no workspace is selected/ },
+    ]) {
+      const input = field(guides, 'Ask a question or search Help');
+      await input.fill(guide.question);
+      await guides.getByRole('button', { name: 'Search', exact: true }).click();
+      const results = guides.getByRole('region', { name: 'Search results', exact: true });
+      await results.getByRole('heading', { name: /[1-9]\d* matching guide/i }).waitFor();
+      const hit = results.getByRole('button', { name: guide.title, exact: true });
+      await hit.click();
+      const article = guides.locator('article');
+      await article.getByRole('heading', { name: guide.title, exact: true }).waitFor();
+      assert.match(await article.innerText(), guide.excerpt);
+      assert.match(await guides.locator('.help-footer').innerText(), /AIRK \d+\.\d+\.\d+/);
+      assert.equal(await guides.locator('select, textarea, details pre, input:not([type=search])').count(), 0);
+      assert.doesNotMatch(await guides.innerText(), /Technical details|Complete Help requests|Topic ID|Native tool definition/i);
+      await c.capture('help-' + guide.shot);
+      await guides.getByRole('button', { name: /Back to search results/ }).click();
+      assert.equal(await input.inputValue(), guide.question);
+      assert.equal(await hit.evaluate(element => document.activeElement === element), true);
     }
   },
   '5.7': async c => {

@@ -14,7 +14,7 @@ import { BrowserScoringStatus, Logs, Overview, Recovery, Search, ServiceWorkspac
 import { currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
-import { BrowserServiceHelp } from './browserServiceHelp';
+import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
 import { browserDestination, evidenceDestination, EVIDENCE_TOOLS, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
 import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceRoutes';
 import { PreparedActions } from './preparedActions';
@@ -209,12 +209,12 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const content = useRef<HTMLElement>(null);
   const browser = props.browserView !== undefined;
   const [route, setRoute] = useState<Route>(() => {
-    if (props.browserView) return { page: props.browserView, params: new URLSearchParams(), seq: 1 };
+    if (props.browserView) return { page: props.browserView, params: new URLSearchParams(props.browserView === 'help' ? window.history.state?.help : undefined), seq: 1 };
     const initial = window.location.hash;
     return parseRoute(initial, 1) ?? { page: 'overview', params: new URLSearchParams(), seq: 0 };
   });
   const page = route.page;
-  const pageTitle = page === 'records' || page === 'scoring' ? servicePages[page]
+  const pageTitle = (page === 'help') ? null : page === 'records' || page === 'scoring' ? servicePages[page]
     : page === 'search' && !browser ? null : PAGES.find(([id]) => id === page)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
   if (retained.current.generation !== sessionOwner.current.generation) retained.current = { generation: sessionOwner.current.generation, routes: new Map() };
@@ -253,8 +253,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const navigateHelp = (params: URLSearchParams, replace: boolean): void => {
     setRoute(current => ({ page: 'help', params, seq: current.seq + 1 }));
     const path = destination('help', `#help${params.size ? `?${params}` : ''}`);
-    if (replace || (browser && window.location.pathname === path)) window.history.replaceState(null, '', path);
-    else window.history.pushState(null, '', path);
+    const state = browser ? { help: params.toString() } : null;
+    if (replace) window.history.replaceState(state, '', path);
+    else window.history.pushState(state, '', path);
   };
 
   useEffect(() => {
@@ -262,7 +263,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       if (browser) {
         const parsed = parseBrowserPath(window.location.pathname);
         if (parsed?.space === 'service' && parsed.area === 'manage') {
-          setRoute(current => ({ page: parsed.view, params: new URLSearchParams(), seq: current.seq + 1 }));
+          setRoute(current => ({ page: parsed.view, params: new URLSearchParams(parsed.view === 'help' ? window.history.state?.help : undefined), seq: current.seq + 1 }));
         }
       } else setRoute(current => parseRoute(window.location.hash, current.seq + 1) ?? current);
     };
@@ -293,8 +294,11 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       <>{titleBar}<div class="gate">
         {!browser && <h1>AIRK Admin</h1>}
         <Signed gate={gate} />
-        {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
-        {page === 'help' ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp} />
+        {page !== 'help' && lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
+        {page === 'help' ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp}
+          destinations={{ ...browserHelpDestinations(), report: {
+            label: 'Report a problem', instruction: 'Open a project in Workbench, then open Help and choose Report a problem to prepare a draft.',
+          } }} />
           : <button type="button" class="secondary" onClick={() => setPage('help')}>Read offline Help</button>}
       </div></>
     );
@@ -347,8 +351,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       </nav>
       <main ref={content} tabIndex={-1} aria-label="Admin workspace" key={sessionOwner.current.generation}>
         {pageTitle ? <h1>{pageTitle}</h1> : null}
-        {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
-        <PreparedActions />
+        {page !== 'help' && lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
+        <div hidden={page === 'help'}><PreparedActions /></div>
         {destinationOf(page) === 'activity' ? <div class="actions" aria-label="Activity views">{(['activity', 'logs', 'usage'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {destinationOf(page) === 'agents' ? <div class="actions" aria-label="Agents views">{(['agents', 'agent-settings'] as const).map(id =>
@@ -381,9 +385,20 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         {browser && page === 'scoring' && <><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></>}
         {view('search', browser ? <p><a href={PICKER}>Choose a project space to search its indexes.</a></p>
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
-        {view('help', <>{browser && page === 'help' ? <details class="panel" onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
-          <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects purpose="feedback" /> : null}</details> : null}
-          {browser ? <><BrowserServiceHelp /><BundledHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />}</>)}
+        {view('help', <>
+          {browser ? <BrowserServiceHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
+            destinations={{ ...browserHelpDestinations(), report: { open: () => {
+              setFeedbackProjects(true);
+              requestAnimationFrame(() => document.getElementById('help-report-draft')?.focus());
+            } } }}
+            reportPanel={page === 'help' && feedbackProjects ? <section id="help-report-draft" class="panel" tabIndex={-1}>
+              <h2>Report a problem</h2><BrowserProjects purpose="feedback" />
+            </section> : undefined} /> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
+            destinations={{ indexes: { open: () => setPage('index-library') }, workbench: { open: () => setPage('search') },
+              management: { open: () => setPage('overview') },
+              report: { label: 'Report a problem', instruction: 'Run AIRK: Feedback and Issue Reporting in the VS Code Command Palette to prepare a draft.' },
+            }} />}
+        </>)}
       </main>
     </div></>
   );

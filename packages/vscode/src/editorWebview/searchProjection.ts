@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { absoluteRoot, array, fields, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
+import { absoluteRoot, array, fields, outlineHeadings, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchCitation, type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
 export { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchCoverageReason, workerStartRefusal } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript } from '../../../ui/src/workbench/turnTranscript';
 export { turnActivityPage } from '../../../ui/src/workbench/turnActivity';
-export { confirmedDisposition } from '../../../ui/src/workbench/disposition';
+export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
 import type { PassageIndex, ReadOutline } from '../workbench/searchProjection';
 import type { SearchLocation, SearchState } from '../workbench/contracts';
+import { createNameResolver } from '../../../ui/src/nameResolver';
+
+export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string {
+    return createNameResolver([{ kind, id, name: typeof name === 'string' ? name : undefined }]).resolve(kind, id).label;
+}
 
 function indexedSources(input: PassageIndex): SearchIndex {
     const primaryRoot = absoluteRoot(input.root);
@@ -39,7 +44,7 @@ function indexedSources(input: PassageIndex): SearchIndex {
 }
 
 export async function projectEditorPassages(payload: Record<string,unknown>, indexes: readonly PassageIndex[], query: string,
-    generation: number, readOutline: ReadOutline, check: () => void): Promise<Pick<SearchState,'coverage'|'partial'|'results'|'outlineNotes'|'searchLimitNote'>> {
+    generation: number, readOutline: ReadOutline, check: () => void): Promise<Pick<SearchState,'coverage'|'partial'|'results'|'outlineEntries'|'outlineNotes'|'searchLimitNote'>> {
     const selected = indexes.map(indexedSources);
     const projected = projectPassages(payload,selected,query);
     const outlineNotes: string[] = [];
@@ -84,7 +89,7 @@ export async function projectEditorPassages(payload: Record<string,unknown>, ind
     const inspected=[payload,...array(payload.members).map(fields).flatMap(member=>[member,fields(fields(member.result).structuredContent ?? member.result)])];
     const cutoff=inspected.some(row=>row.truncated===true || row.cutoff || row.cursor!=null || fields(row.page).cursor!=null || row.continuation_unavailable);
     const searchLimitNote=cutoff ? (payload.cursor || fields(payload.page).cursor ? 'Truncated · more results available':'Truncated · results are incomplete'):undefined;
-    return {results,outlineNotes,searchLimitNote,partial:projected.partial || cutoff,coverage:projected.coverage.map(row=>({
+    return {results,outlineNotes,outlineEntries:outlineHeadings(outlines.values()),searchLimitNote,partial:projected.partial || cutoff,coverage:projected.coverage.map(row=>({
         indexId:row.indexId,name:row.name,coverage:row.state,reasons:row.reasons
     }))};
 }

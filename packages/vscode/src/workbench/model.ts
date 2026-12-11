@@ -118,12 +118,13 @@ function utf8Trim(text: string, start: number, end: number): string | undefined 
     try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(start, end)); }
     catch { return undefined; }
 }
-export function editItem(state: ComposerState, id: string, action: 'remove' | 'restore' | 'trim' | 'edit' | 'pin', input: { text?: string; start?: number; end?: number } = {}): ComposerState {
+export function editItem(state: ComposerState, id: string, action: 'remove' | 'restore' | 'original' | 'trim' | 'edit' | 'pin', input: { text?: string; start?: number; end?: number } = {}): ComposerState {
     const items = state.items.map(item => {
         if (item.id !== id) return item;
         switch (action) {
             case 'remove': return { ...item, removed: true };
             case 'restore': return { ...item, removed: false };
+            case 'original': return { ...item, text: item.originalText, edit: 'original' as const, trimStart: undefined, trimEnd: undefined };
             case 'pin': return { ...item, pinned: !item.pinned };
             case 'edit': return typeof input.text === 'string' ? { ...item, text: input.text, edit: 'edited' as const } : item;
             case 'trim': {

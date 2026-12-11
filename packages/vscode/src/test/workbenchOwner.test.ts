@@ -488,7 +488,7 @@ test('owner Prepare preserves native context fallback and refuses a scored ID ou
         const preview = nativePreview(await fixture.client.prepare(draft, hex('9')));
         assert.deepEqual(preview.screenContextScoring, fallback);
         assert.deepEqual(contextScoringLines(preview.screenContextScoring, () => undefined), [
-            'Using the unscored selection because local scoring missed its deadline (timed_out).', 'Unscored selection: None.',
+            'Using the unscored selection because local scoring did not finish in time.', 'Unscored selection: None.',
         ]);
     } finally { fixture.client.close(); fixture.session.dispose(); }
     const first = hex('1'), second = hex('2');
@@ -497,10 +497,10 @@ test('owner Prepare preserves native context fallback and refuses a scored ID ou
         truncated: [{ item_id: second, scored_passage_tokens: 300 }] } };
     const lines = contextScoringLines(nativeContextSelection(scores, new Set([first, second])), id => id === first ? 'History' : 'References');
     assert.deepEqual(lines, [
-        'Scored 2 of 12 eligible screen items, in relevance order: References (' + second + '), History (' + first + ').'
+        'Scored 2 of 12 eligible screen items, in relevance order: References, History.'
             + ' Scored 2 of the first 10 screen items before the time limit; the rest are unscored.'
-            + ' Long passages were scored on their first tokens: References (' + second + ') (300 tokens).',
-        'Unscored selection: History (' + first + ').',
+            + ' Long passages were scored on their first tokens: References (300 tokens).',
+        'Unscored selection: History.',
     ]);
     // An eligible count other than the leading min(10, ordinary) is refused, as is a shortened item that was not scored.
     for (const bad of [{ eligible_count: 8 }, { truncated: [{ item_id: hex('7'), scored_passage_tokens: 300 }] },
