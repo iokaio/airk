@@ -115,6 +115,10 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             // picker can otherwise return focus to the result webview.
             await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...anchor, button: 'left', clickCount: 1 });
             await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...anchor, button: 'left', clickCount: 1 });
+            if (selection === '--save-only') {
+                assert.equal(label, 'Recipes', 'The save-only status item opens the compiled recipe handler.');
+                return;
+            }
             await key('F1', 112);
             await until(() => evaluate('!!document.querySelector(".quick-input-widget input:focus")'), 'the Command Palette');
             await call('Input.insertText', { text: 'Review Fixture: ' + label });
