@@ -722,7 +722,10 @@ class VsixContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             compiled = Path(directory) / "compiled"
             compiled.mkdir()
-            (compiled / "workbenchHelpWebview.js").write_bytes((banner + "(()=>{document.body;})();\n").encode("utf-8"))
+            webview_bytes = (banner + "(()=>{document.body;})();\n").encode("utf-8")
+            for name in package.BUNDLES:
+                if name.endswith(".js"):
+                    (compiled / name).write_bytes(webview_bytes)
             version = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))["version"]
             cli = {"example": 'require("./documented-example")'}
             help_bytes = json.dumps({"schema": "airk.help.manifest/1", "productVersion": version, "extensionVersion": version,

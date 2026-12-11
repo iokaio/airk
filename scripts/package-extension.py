@@ -34,7 +34,7 @@ MODULES = (
     "errorCatalog.js",
  "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js",
     "nativeMetadataOwner.js", "generated/readBudget.js",
- "sourceVerification.js",
+ "sourceVerification.js", "savedSourceObservation.js",
     "agentFacts.js", "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js",
     "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",
     "scoringPresentation.js", "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js",

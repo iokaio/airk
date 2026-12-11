@@ -87,6 +87,30 @@ test('the exact generated native budget module loads from its captured inventory
     } finally { await f.close(); }
 });
 
+test('saved-source verification loads its captured observation dependency', async () => {
+    const f = await diskFixture();
+    const observation = 'out/savedSourceObservation.js';
+    try {
+        for (const name of ['sourceVerification.js', 'savedSourceObservation.js', 'nativeMetadataCodec.js', 'evidenceRows.js']) {
+            f.files['out/' + name] = await fs.readFile(path.join(__dirname, '..', name), 'utf8');
+        }
+        f.files['out/serviceExtension.js'] = [
+            "const { verificationLabel } = require('./sourceVerification');",
+            "exports.activate = async () => ({ getServerDefinitions: async () => [verificationLabel(null)], whenReady: async () => {} });",
+        ].join('\n');
+        await f.write();
+        const captured = await readUpdatePayload(f.root);
+        assert.equal(captured.files.get(observation)?.toString('utf8'), f.files[observation]);
+        const api = await loadUpdateModule(captured, vscode as any).activate(context(f.root));
+        assert.deepEqual(await api.getServerDefinitions(), ['Saved-source verification unavailable.']);
+
+        delete f.files[observation];
+        await f.write();
+        const missing = await readUpdatePayload(f.root);
+        assert.throws(() => loadUpdateModule(missing, vscode as any), /not captured: \.\/savedSourceObservation$/);
+    } finally { await f.close(); }
+});
+
 test('the impact loader roster admits the exact result modules and refuses adjacent files', async () => {
     const f = await diskFixture();
     try {
