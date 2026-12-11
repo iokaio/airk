@@ -4,7 +4,7 @@ import { bindAppearanceControl, browserAppearancePreference } from '../../ui/src
 import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
-import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER } from './browserRoutes';
+import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
 import { observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, dropSession } from './session';
 import { endsSession } from './envelope';
@@ -30,7 +30,9 @@ async function start(): Promise<void> {
   const searchAnchor = route.area === 'workbench' && route.view === 'search' && hash === LOCAL_SCORING_ANCHOR;
   const evidenceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'search'
     && isBrowserEvidenceRoute(hash.slice(1));
-  const anchor = searchAnchor || evidenceAnchor ? hash : '';
+  const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'
+    && hash === WORKSPACE_SWITCHING_ANCHOR;
+  const anchor = searchAnchor || evidenceAnchor || workspaceAnchor ? hash : '';
   if (hash !== anchor || search) window.history.replaceState(null, '', path + anchor);
   root.className = '';
   root.replaceChildren();

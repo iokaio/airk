@@ -27,7 +27,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
 import { WorkspaceDefaults } from './workspaceDefaults';
-import { browserPath, parseBrowserPath, PICKER, type ManageView } from './browserRoutes';
+import { browserPath, parseBrowserPath, PICKER, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
 
 const ui = presentationComponents<JSX.Element>(h);
 
@@ -46,7 +46,9 @@ const PAGES = [
   ['help', 'Help'],
 ] as const;
 
-const servicePages = { records: 'Record settings', scoring: 'Local scoring status' } as const;
+const servicePages = {
+  'workspace-switching': 'Workspace switching', records: 'Record settings', scoring: 'Local scoring status',
+} as const;
 export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
 
 /**
@@ -56,7 +58,7 @@ export type PageId = (typeof PAGES)[number][0] | keyof typeof servicePages;
  * a page can apply the same prefill again.
  */
 export type Route = { page: PageId; params: URLSearchParams; seq: number };
-/** Agent settings is a second view of the Agents destination, so the rail keeps its twelve entries. */
+/** Agent settings is a second view of the Agents destination. */
 const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
 /** Browser hub is inert: unavailable guided editor operations stay explicitly limited. */
 export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:string):void}):JSX.Element {
@@ -92,6 +94,9 @@ function parseRoute(text: string, seq: number): Route | null {
 }
 
 function browserPageRoute(page: PageId, seq: number): Route {
+  if (page === 'agents' && window.location.hash === WORKSPACE_SWITCHING_ANCHOR) {
+    return { page: 'workspace-switching', seq, params: new URLSearchParams() };
+  }
   const fragment = parseRoute(window.location.hash, seq);
   return fragment?.page === page ? fragment : { page, seq, params: new URLSearchParams() };
 }
@@ -224,7 +229,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const page = route.page;
   const guidedTool = route.params.get('tool');
   const currentDestination = page === 'search' && guidedTool ? evidenceDestination(guidedTool) : destinationOf(page);
-  const pageTitle = page === 'records' || page === 'scoring' ? servicePages[page]
+  const pageTitle = page === 'workspace-switching' || page === 'records' || page === 'scoring' ? servicePages[page]
     : page === 'search' ? (browser ? isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence' : null)
     : PAGES.find(([id]) => id === page)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
@@ -237,7 +242,12 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   };
   const view = (id: PageId, children: ComponentChildren): ComponentChildren => retained.current.routes.has(id)
     ? <section hidden={page !== id}><PageVisible.Provider value={page === id}>{children}</PageVisible.Provider></section> : null;
-  const destination = (id: PageId, fallback: string): string => browser ? browserPath({ space: 'service', area: 'manage', view: id }) : fallback;
+  const destination = (id: PageId, fallback: string): string => {
+    if (!browser) return fallback;
+    return id === 'workspace-switching'
+      ? browserPath({ space: 'service', area: 'manage', view: 'agents' }) + WORKSPACE_SWITCHING_ANCHOR
+      : browserPath({ space: 'service', area: 'manage', view: id });
+  };
   const setPage = (id: PageId): void => {
     if (id === 'overview' && (gate.kind === 'invalid-page' || gate.kind === 'startup-error')) {
       window.location.assign(destination('overview', '#overview'));
@@ -349,12 +359,12 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
             );
           })}
           {browser && group.title === 'Open' && session !== null && <a href={PICKER}>Project spaces</a>}
-          {browser && group.title === 'Manage' && (['records', 'scoring'] as const).map(id => (
+          {browser && group.title === 'Manage' && (['workspace-switching', 'records', 'scoring'] as const).map(id => (
             <button key={id} type="button" title={servicePages[id]} aria-label={servicePages[id]}
               class={'nav' + (id === page ? ' current' : '')} aria-current={id === page ? 'page' : undefined} disabled={session === null}
               onClick={() => { setPage(id); setMenuOpen(false); content.current?.focus(); }}>
               <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
-                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id === 'records' ? 'review' : 'service']} /></svg>
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id === 'records' ? 'review' : id === 'workspace-switching' ? 'indexes' : 'service']} /></svg>
               <span class="nav-label">{servicePages[id]}</span>
             </button>
           ))}
@@ -391,10 +401,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
             onActivity={() => setPage('activity')} onOpenItem={navigateCatalogItem} />
         </>)}
         {view('activity', <Activity onLogs={navigateLogs} />)}
-        {view('agents', <>
-          <Agents showInventory={browser} />
-          {browser && page === 'agents' ? <WorkspaceDefaults /> : null}
-        </>)}
+        {view('agents', <Agents showInventory={browser} />)}
+        {browser && view('workspace-switching', <WorkspaceDefaults />)}
         {view('agent-settings', <><AdminAgentProfiles /><AgentSettings readOnly={browser} /></>)}
         {view('storage', <Storage />)}
         {view('recovery', <Recovery />)}

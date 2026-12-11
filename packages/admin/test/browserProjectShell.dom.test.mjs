@@ -152,6 +152,33 @@ test('every installation-wide Admin page uses the Management shell',
     }
   });
 
+test('Workspace switching has a saved Management destination and keeps its navigation',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const fixture = await projectShellFixture(files);
+    const agents = '/admin/spaces/service/manage/agents';
+    const bookmark = agents + '#agents?view=workspaces';
+    const entry = name => 'document.querySelector(' + JSON.stringify('#console-navigation [aria-label="' + name + '"]') + ')';
+    const selected = entry('Workspace switching') + '?.getAttribute("aria-current") === "page"';
+    let browser;
+    try {
+      browser = await browserHarness();
+      await browser.call('Page.navigate', { url: fixture.origin + bookmark });
+      await browser.observed(selected);
+      await browser.observed('document.querySelector("main h1")?.textContent === "Workspace switching"');
+      await browser.observed('document.querySelector("#workspace-defaults-heading")');
+      assert.equal(await browser.evaluate('location.pathname + location.hash'), bookmark);
+      await browser.evaluate(entry('Agents') + '.click()');
+      await browser.observed('document.querySelector("main h1")?.textContent === "Agents" && !location.hash');
+      assert.equal(await browser.evaluate('!!document.querySelector("#workspace-defaults-heading").closest("[hidden]")'), true);
+      await browser.evaluate('history.back()');
+      await browser.observed(selected + ' && location.pathname + location.hash === ' + JSON.stringify(bookmark));
+      await browser.evaluate(entry('Overview') + '.click()');
+      await browser.observed('document.querySelector(".admin-overview")');
+    } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
 test('project Management and Help keep named breadcrumbs while the project loads or is unavailable',
   { skip: !browserAvailable, timeout: 30_000 }, async t => {
     let ready = Promise.withResolvers();
