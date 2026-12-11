@@ -228,6 +228,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
       member.scope_observation.members[0].source_root_ids = [index.rootId];
       member.scope_observation.members[0].memberships = [{ project_id: project }];
       const queryText = request.method.tools_call.arguments.query;
+      member.freshness = { state: 'idle', live_source_verified: true };
       const original = member.hits[0];
       member.hits = queryText === 'no matching passage' ? [] : ['First', 'Second', 'Third'].map(label => ({...original, text:query+' '+label}));
       data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
@@ -287,6 +288,9 @@ test('browser Workbench renders indexed passages while their optional outlines a
 
   const results = 'document.querySelector(\'[aria-labelledby="wb-results"] .wb-citations\')';
   await browser.observed(results + '?.innerText.includes("src/csv.rs")');
+  const observedFolders = 'document.querySelector(\'[aria-label="Searched and skipped folders"]\')';
+  assert.equal(await browser.evaluate(observedFolders + '.innerText.trim()'), 'Exporter · Indexed version 1 · Up to date · Searched · Text not checked');
+  assert.equal(await browser.evaluate('!!(' + observedFolders + '.compareDocumentPosition(' + results + ') & Node.DOCUMENT_POSITION_FOLLOWING)'), true);
   const excerpts = () => browser.evaluate('[...'+results+'.querySelectorAll(".wk-result-excerpt")].map(el=>el.textContent)');
   assert.deepEqual(await excerpts(), ['Second','First','Third'].map(label=>query+' '+label));
   assert.match(await browser.evaluate(results+'.querySelector(".wk-score").title'), /0[.]90.*position before scoring 2.*30 tokens/);
@@ -312,6 +316,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
   };
   await search('no matching passage');
   await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("No matches in 1 folder searched")');
+  assert.equal(await browser.evaluate(observedFolders + '?.innerText.trim()'), 'Exporter · Indexed version 1 · Up to date · Searched · Text not checked');
   await captureReview(t, browser, origin, 'search-empty');
   await search('read unavailable');
   await browser.observed('document.querySelector(".wb-search [role=alert]")?.innerText.includes("Check your folders in Search options, then select Search again.")');

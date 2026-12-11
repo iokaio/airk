@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { absoluteRoot, array, fields, outlineHeadings, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
     type SearchCitation, type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
-export { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchCoverageReason, workerStartRefusal } from '../../../ui/src/workbench/search';
+export { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchCoverageReason, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript } from '../../../ui/src/workbench/turnTranscript';
 export { turnActivityPage } from '../../../ui/src/workbench/turnActivity';
 export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
@@ -90,6 +90,6 @@ export async function projectEditorPassages(payload: Record<string,unknown>, ind
     const cutoff=inspected.some(row=>row.truncated===true || row.cutoff || row.cursor!=null || fields(row.page).cursor!=null || row.continuation_unavailable);
     const searchLimitNote=cutoff ? (payload.cursor || fields(payload.page).cursor ? 'Truncated · more results available':'Truncated · results are incomplete'):undefined;
     return {results,outlineNotes,outlineEntries:outlineHeadings(outlines.values()),searchLimitNote,partial:projected.partial || cutoff,coverage:projected.coverage.map(row=>({
-        indexId:row.indexId,name:row.name,coverage:row.state,reasons:row.reasons
+        indexId:row.indexId,name:row.name,coverage:row.state,reasons:row.reasons,summary:row.summary
     }))};
 }

@@ -13,6 +13,7 @@ const { workbenchHtml } = require('../../out/workbench/webview.js');
 const { managementHtml } = require('../../out/management/webview.js');
 const { initialState } = require('../../out/workbench/model.js');
 const { WindowProjectTree } = require('../../out/workbench/evidencePanel.js');
+const { searchMemberSummary } = require('../../out/workbench/searchProjection.js');
 
 test('management Jobs and Service render a retained exit even without a PID',
   { skip: browserAvailable ? false : 'Chromium is required for editor DOM qualification.' }, async () => {
@@ -362,16 +363,27 @@ test('shipped editor cards follow native scores across indexes and restore ordin
         text:'Full '+name, startLine:1, endLine:1, origin:{index_id:indexId,source_relative_path:name+'.rs', publication:indexes[0].publication},
       });
       const results = [row('a','Alpha','first'),row('b','Beta','second'),row('c','Gamma','first')];
+      const coverage = ['Survey guides', 'Harbor handbook'].map((name, position) => ({
+        indexId: position ? 'second' : 'first', name, coverage: 'complete', reasons: [],
+        summary: searchMemberSummary(name, {}, { publication: indexes[position].publication, freshness: { live_source_verified: true } },
+          undefined, { state: 'complete' }),
+      }));
+      const summaries = 'document.querySelectorAll(\'.wk-main [aria-label="Searched and skipped folders"] li\')';
       const scored = {state:'scored',availability:'verified',profile_sha256:'09'.repeat(32),ordinary_count:3,eligible_count:3,
         scored:[{ordinary_rank:2,score:0.9,scored_passage_tokens:30},{ordinary_rank:1,score:0.6}]};
       for (const [generation, ids, expected] of [[1, undefined, ['Beta','Alpha','Gamma']], [2,['c','a'],['Gamma','Alpha','Beta']]]) {
         const searchRead = {request:{arguments:{query:'combined'}}, response:{structuredContent:{members:[{index_id:'first'},{index_id:'second'}],
           ranking:['a','b','c'],cursor:'retained'},_meta:{'airk.workbench.search-scoring/1':scored}}};
         const next = {...state,generation,initialized:true,query:'combined',results,codeScoring:scored,scoredCodeIds:ids,searchRead,
-          coverage: [{ indexId: 'first', name: 'Survey guides', coverage: 'complete', reasons: [] }, { indexId: 'second', name: 'Harbor handbook', coverage: 'complete', reasons: [] }],
+          coverage,
           sourceOpen: { citation: results[0], observation: searchRead, dirty: false, verification: 'matches_index' }};
         await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'+JSON.stringify({type:'state',state:next})+'})); true');
         await browser.observed('document.querySelectorAll(".wb-results .wk-result-title").length === 3');
+        assert.deepEqual(await browser.evaluate('[...' + summaries + '].map(el=>el.innerText.trim())'), [
+          'Survey guides · Indexed version 1 · Up to date · Searched · Text not checked',
+          'Harbor handbook · Indexed version 1 · Up to date · Searched · Text not checked',
+        ]);
+        assert.equal(await browser.evaluate('!!(' + summaries + '[0].compareDocumentPosition(document.querySelector(".wb-results")) & Node.DOCUMENT_POSITION_FOLLOWING)'), true);
         const titles = () => browser.evaluate('[...document.querySelectorAll(".wb-results .wk-result-title")].map(el=>el.textContent)');
         assert.deepEqual(await titles(), expected);
         assert.match(await browser.evaluate('document.querySelector(".wb-results .wk-score").title'), /0[.]90.*position before scoring 2.*30 tokens/);
@@ -393,9 +405,7 @@ test('shipped editor cards follow native scores across indexes and restore ordin
       for (const [scene, disposition, role, text] of [
         ['search-fresh', {}, 'status', 'Enter a query'],
         ['search-loading', { busy: true, query: 'high tide' }, 'status', 'Searching'],
-        ['search-empty', { initialized: true, query: 'high tide', coverage: [
-          { indexId: 'first', name: 'Survey guides', coverage: 'complete', reasons: [] },
-        ] }, 'status', 'No matches'],
+        ['search-empty', { initialized: true, query: 'high tide', coverage: coverage.slice(0, 1) }, 'status', 'No matches'],
         ['search-unsearched', { initialized: true, query: 'high tide' }, 'status', 'No folders could be searched'],
         ['search-error', { initialized: true, query: 'high tide', error: 'workbench_search_unavailable' }, 'alert', 'AIRK could not complete searching this workspace'],
       ]) {

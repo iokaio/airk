@@ -129,21 +129,13 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
   await browser.evaluate('(() => { const input = document.querySelector("form input"); input.value = "scope and coverage"; input.dispatchEvent(new Event("input", {bubbles:true})); })()');
   const submit = () => browser.evaluate('document.querySelector("form").dispatchEvent(new Event("submit", {bubbles:true,cancelable:true}))');
   const shown = () => browser.evaluate('[...document.querySelectorAll(\'[aria-label="Passage order"] li > pre\')].map(node => node.textContent)');
-  const members = () => browser.evaluate('[...document.querySelectorAll(\'[aria-label="Selected member evidence"]\')].map(node => [...node.children].filter(child => child.tagName !== "DETAILS").map(child => child.textContent).join(" "))');
+  const members = () => browser.evaluate('[...document.querySelectorAll(\'[aria-label="Selected member evidence"] > li\')].map(node => node.textContent)');
   const verifyMembers = async () => {
     const details = await members();
     assert.equal(details.length, 3);
-    assert.match(details[0], /Primary library · Partial results/);
-    assert.match(details[0], /Indexed version 7/);
-    assert.match(details[0], /Freshness confirmed/);
-    assert.match(details[0], /Saved sources verified at 2026-12-07T16:00:00\.000Z: 1 referenced source matched the indexed bytes/);
-    assert.match(details[0], /Search coverage · Partly searched · bounded primary coverage/);
-    assert.match(details[0], /Completeness · Partial/);
-    assert.match(details[0], /Search stopped · the result count limit/);
-    assert.match(details[0], /Assessment · Unverified/);
-    assert.match(details[0], /Warning · Primary member warning/);
-    assert.match(details[1], /Failed library · Couldn’t search/);
-    assert.match(details[2], /Unqueried library · Search did not reach this folder/);
+    assert.equal(details[0], 'Primary library · Indexed version 7 · Up to date · Partly searched (result limit reached, bounded primary coverage) · Some results omitted · Returned text matches the source · Assessment unverified · 1 warning · Primary member warning.');
+    assert.match(details[1], /^Failed library · .* · Could not search · Text not checked$/);
+    assert.match(details[2], /^Unqueried library · .* · Not searched \(stop reason unavailable\) · Text not checked$/);
     assert.ok(details.every(text => !text.includes('idx_') && !text.includes('fixture_member_error') && !text.includes('fixture_budget_stop')));
     const retained = await browser.evaluate('JSON.parse(document.querySelector(\'[aria-label="Search results"] .airk-technical-details pre\').textContent)');
     assert.deepEqual(retained.output.envelope.result.result.structuredContent, combined);

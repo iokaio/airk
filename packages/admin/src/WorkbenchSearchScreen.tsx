@@ -4,7 +4,7 @@ import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-ge
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
-import { indexedVersion, searchFolderStatus, searchSummary } from '../../ui/src/workbench/search';
+import { indexedVersion, searchMemberSummary, searchSummary } from '../../ui/src/workbench/search';
 import { workbenchPresentation } from './WorkbenchPresentation';
 import { presentError } from '../../ui/src/errorCatalog';
 import { FolderPicker } from './folderPicker';
@@ -416,15 +416,11 @@ export function WorkbenchSearchScreen(props: {
             }}>Index this folder</button>
           </li>)}</ul>
         </section> : null}
-        {result.coverage.length ? <details open={!props.graphical && result.partial || undefined}>
-          <summary>Searched and skipped folders</summary>
-          <ul>{result.coverage.map(row => <li key={row.kind + row.indexId}>
-            {row.name} · {row.kind} · {searchFolderStatus(row.state)}
-            {row.state !== 'complete' && row.reasons.length ? ' · ' + presentError({
-              code: /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(row.reasons[0])?.[1],
-            }, { action: 'searching this folder', target: row.name, dispatch: 'read' }).message : ''}
-          </li>)}</ul>
-        </details> : null}
+        {result.coverage.length ? <ul class="wb-member-summaries" aria-label="Searched and skipped folders">
+          {result.coverage.map(row => <li key={row.kind + row.indexId}>
+            {row.summary ?? searchMemberSummary(row.name, {}, {}, undefined, { state: row.state, reasons: row.reasons })}
+          </li>)}
+        </ul> : null}
       </div> : null;
   const scoringSettingsLink = '/admin/spaces/service/manage/scoring';
   const resultOptions = (result || localModel) && <div class="wk-scoring-status">

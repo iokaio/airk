@@ -24,8 +24,7 @@ import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCod
 import { createNameResolver, type NameResolver } from '../../ui/src/nameResolver';
 import { presentError } from '../../ui/src/errorCatalog';
 import { presentationComponents } from '../../ui/src/presentation';
-import { searchMemberFacts } from '../../ui/src/workbench/search';
-import { verificationLabel } from '../../vscode/src/sourceVerification';
+import { searchMemberCoverage, searchMemberSummary } from '../../ui/src/workbench/search';
 import { combinedRows, locationLabel, orderSearchHits, scoredPassageNote, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 
 type Rec = Record<string, unknown>;
@@ -225,11 +224,6 @@ function downloadText(name: string, text: string, type: string) {
 let browserMetadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
 function metadataOwner() { return browserMetadata ??= createBrowserNativeMetadataCodec(); }
 const ui = presentationComponents<JSX.Element>(h);
-const memberStates: Record<string, string> = {
-  local: 'Read complete', complete: 'Read complete', exhausted: 'No more matches',
-  failed: 'Couldn’t search', unqueried: 'Search did not reach this folder',
-};
-
 type SearchResultProps = {
   state: CallState;
   request: { tool: string; arguments: Rec; scope: string; scopeIdentity: string } | null;
@@ -319,6 +313,17 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
     </>,
   };
   const readHits = (packet: Rec) => Array.isArray(packet.hits) ? packet.hits.map(rec) : [];
+  const observations = members.map(member => {
+    const packet = searchBody(member.result);
+    const failed = member.outcome === 'failed' || member.is_error === true || packet.error !== undefined;
+    const hasMore = !failed && member.outcome !== 'unqueried' && (typeof packet.cursor === 'string' || !!cursor && members.length === 1);
+    const state = searchMemberCoverage(member, packet, failed ? 'unavailable'
+      : member.outcome === 'unqueried' ? 'unqueried' : 'complete', hasMore);
+    const publication = rec(root.publication_vector).members;
+    const indexed = Array.isArray(publication) ? publication.map(rec).find(row => row.index_id === member.index_id) : undefined;
+    return { member, packet, failed, state, summary: searchMemberSummary(memberLabel(member), member, packet, indexed,
+      { state, more: hasMore, returned: readHits(packet).length, total: typeof packet.total === 'number' ? packet.total : undefined }) };
+  });
   return <section aria-label="Search results">
     <h3>{verifiedScope ? 'Indexed evidence' : 'Search scope could not be confirmed'}</h3>
     {request && <p>Results for <Text value={label(request.arguments.query) || 'the selected source read'} /> · <Text value={request.scope} /></p>}
@@ -328,6 +333,8 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
     {scoringError && <p role="alert">AIRK couldn’t verify local scoring. Showing the ordinary order.</p>}
     {verifiedScope && logicalBody && (root.partial === true || root.truncated === true) &&
       <p role="status">Some results or folders are missing from this page.</p>}
+    {verifiedScope && logicalBody && observations.length > 0 &&
+      <ul aria-label="Selected member evidence">{observations.map(({ summary }, position) => <li key={position}><Text value={summary} /></li>)}</ul>}
     {searchScoring && !scoringError && <section aria-label="Passage order">
       <p role="status"><Text value={scoringMessage(searchScoring)} /></p>
       {searchScoring.state === 'scored' && <button type="button" aria-pressed={ordinary}
@@ -343,23 +350,10 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
         </li>;
       })}</ol>
     </section>}
-    {verifiedScope && logicalBody && members.map((member, memberNumber) => {
-      const packet = searchBody(member.result);
+    {verifiedScope && logicalBody && observations.map(({ member, packet, failed, state }, memberNumber) => {
       const hits = readHits(packet);
-      const failed = member.outcome === 'failed' || member.is_error === true || packet.error !== undefined;
-      const incomplete = packet.truncated === true || packet.partial === true || member.outcome === 'unqueried' || member.cutoff !== undefined;
-      const publication = rec(root.publication_vector).members;
-      const indexed = Array.isArray(publication) ? publication.map(rec).find(row => row.index_id === member.index_id) : undefined;
-      const facts = searchMemberFacts(member, packet, indexed);
-      const verification = packet.source_verification ?? member.source_verification;
-      const state = failed ? 'Couldn’t search' : member.outcome === 'unqueried' ? memberStates.unqueried
-        : incomplete ? 'Partial results' : memberStates[label(member.outcome)] ?? 'Search status unavailable';
-      return <section key={memberNumber} aria-label="Selected member evidence">
-        <h4><Text value={memberLabel(member)} /> · {state}</h4>
-        {failed && <p role="alert">{presentError(rec(packet.error), { action: 'search', dispatch: 'read' }).message}</p>}
-        {incomplete && <p>Coverage is incomplete for this folder.</p>}
-        {verification !== undefined && <p>{verificationLabel(verification)}</p>}
-        {facts.map((fact, position) => <p key={position}><Text value={fact} /></p>)}
+      return <section key={memberNumber} aria-label={memberLabel(member)}>
+        {failed && <p role="alert">{presentError(rec(packet.error), { action: 'search', target: memberLabel(member), dispatch: 'read' }).message}</p>}
         {rated.length === 0 && hits.map((hit, number) => {
           const citation = rec(hit.citation);
           return <article key={number}>
@@ -367,7 +361,7 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
             <pre><Text value={label(hit.text)} /></pre>
           </article>;
         })}
-        {!hits.length && !failed && !incomplete && <p>{Array.isArray(packet.hits) ? 'No matches in the files searched.' : 'No passages were returned.'}</p>}
+        {!hits.length && state === 'complete' && <p>{Array.isArray(packet.hits) ? 'No matches in the files searched.' : 'No passages were returned.'}</p>}
       </section>;
     })}
     {ui.TechnicalDetails(details)}

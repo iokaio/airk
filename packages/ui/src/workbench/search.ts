@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { savedSourceObservation } from '../../../vscode/src/savedSourceObservation';
 import type { VectorEngineReindexRequired } from '../../../contracts-gen/vector_engine';
 import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, RankedOrigin, ScoredSearchPosition, WorkbenchSearchScoring } from '../../../contracts-gen/i3';
 
@@ -174,6 +175,7 @@ export type SearchCoverage = {
   kind: 'Code' | 'Documents' | 'Scope';
   state: AgentCoverage;
   reasons: readonly string[];
+  summary?: string;
 };
 // Code scores carry a verified location ID. Passage scores refer directly to
 // the ordinary native ranking. Both graphical hosts retain that original list.
@@ -228,81 +230,109 @@ function range(value: unknown): LineRange | undefined {
   return positive(start) && positive(end) && start <= end ? { start, end } : undefined;
 }
 
-const limits: Record<string, string> = {
-  count_limit: 'the result count limit', byte_limit: 'the response size limit', deadline: 'the time limit',
-  source_check_limit: 'the source check limit', source_unconfirmed: 'source verification was incomplete',
+const coverageReasons: Record<string, string> = {
+  count_limit: 'result limit reached', byte_limit: 'response size limit reached', deadline: 'time limit reached',
+  source_check_limit: 'source check limit reached', source_unconfirmed: 'source verification incomplete',
+  worker_start_exhausted: 'the search worker could not start',
   root_unavailable: 'a source folder was unavailable', member_unavailable: 'the folder was unavailable',
-  shared_budget_exhausted: 'the shared search budget was used', member_not_queried: 'the folder was not searched',
+  shared_budget_exhausted: 'shared search budget used', member_not_queried: 'the read did not reach this folder',
+  helper_unavailable: 'search helper unavailable', semantic_coverage_incomplete: 'semantic coverage incomplete',
+  semantic_upgrade_pending: 'semantic update pending', 'unverified citation': 'some citations could not be verified',
 };
-
-const readStates: Record<string, string> = {
-  complete: 'Complete', partial: 'Partial', bounded: 'Bounded', unavailable: 'Unavailable',
-  unqueried: 'Not searched', verified: 'Verified', unverified: 'Unverified',
-};
-
-const plainLabel = (labels: Record<string, string>, key: string): string | undefined =>
-  Object.hasOwn(labels, key) ? labels[key] : undefined;
 
 function memberMessage(value: unknown): string {
   const message = string(value).trim();
-  // The native result can contain prose or a machine token. Display only prose.
-  return /[A-Za-z]\s+[A-Za-z]/.test(message) && !/\b(?:idx_|prj_|src_|grt_|dny_|airk-r1:)|\b[0-9a-f]{32,}\b|\b[a-z]+(?:_[a-z0-9]+){2,}\b/i.test(message)
+  return /[A-Za-z]\s+[A-Za-z]/.test(message) && !/\b(?:idx_|prj_|src_|grt_|dny_|airk-r1:)|\b[0-9a-f]{32,}\b|\b[a-z]+(?:_[a-z0-9]+){1,}\b/i.test(message)
     ? message : '';
 }
 
-/** Keep the folder's publication, freshness and retrieval observations distinct. */
-export function searchMemberFacts(member: Fields, result: Fields, publicationRow?: Fields): string[] {
-  const publication = result.publication ?? member.publication ?? publicationRow?.publication;
-  const version = fields(publication);
-  const freshness = result.freshness ?? member.freshness;
-  const state = fields(freshness);
-  const coverage = result.coverage ?? member.coverage;
-  const complete = result.completeness ?? member.completeness;
-  const stop = result.stop ?? member.stop ?? member.cutoff;
-  const assessment = result.assessment ?? member.assessment;
-  const warnings = result.warnings ?? member.warnings;
-  const facts: string[] = [];
-  if (publication != null) facts.push(typeof version.generation === 'number' && Number.isSafeInteger(version.generation) && version.generation >= 0
-    ? 'Indexed version ' + version.generation : indexedVersion(string(version.token)));
-  else if (publication === null || publicationRow?.state === 'unpublished') {
-    facts.push(publicationRow?.state === 'unavailable' ? 'Indexed version unavailable' : 'No indexed version was available');
-  }
-  if (freshness != null) {
-    const name: Record<string, string> = {
-      unregistered: 'Folder registration unavailable', unavailable: 'Freshness unavailable', idle: 'No source update running',
-      pending: 'Source update queued', running: 'Source update in progress', paused: 'Source updates paused',
-      blocked: 'Source update blocked', failed: 'Source update failed',
-    };
-    facts.push(state.live_source_verified === true ? 'Freshness confirmed' : plainLabel(name, string(state.state)) ?? 'Freshness could not be confirmed');
-  }
-  if (coverage != null) {
-    const description = fields(coverage);
-    const condition = string(description.state ?? description.coverage ?? coverage);
-    const reason = description.reason;
-    const coverageName = description.complete === true ? 'Searched' : description.complete === false ? 'Partly searched'
-      : condition === 'bounded' ? 'Bounded' : plainLabel(readStates, condition) ? searchFolderStatus(condition) : '';
-    facts.push('Search coverage · ' + ([coverageName, plainLabel(limits, string(reason)) ?? memberMessage(reason), memberMessage(coverage)]
-      .filter(Boolean).join(' · ') || 'Extent unavailable'));
-  }
-  const describe = (value: unknown) => {
-    const detail = fields(value);
-    const status = string(detail.state ?? detail.status ?? value);
-    return plainLabel(readStates, status) ?? (memberMessage(detail.message ?? value) || 'Details unavailable');
+function coverageReason(value: unknown): string {
+  const key = string(fields(value).reason ?? value);
+  const refusal = key.startsWith(WORKER_START_EXHAUSTED + ' — ') && memberMessage(key.slice(WORKER_START_EXHAUSTED.length + 3));
+  return refusal || (Object.hasOwn(coverageReasons, key) ? coverageReasons[key] : memberMessage(key));
+}
+
+
+export function searchMemberPacket(member: Fields): Fields {
+  return fields(fields(member.result).structuredContent ?? member.result);
+}
+
+type MemberSummaryOptions = {
+  state: AgentCoverage;
+  reasons?: readonly unknown[];
+  more?: boolean;
+  returned?: number;
+  total?: number;
+};
+
+export function searchMemberCoverage(member: Fields, packet: Fields, fallback: AgentCoverage, more = false): AgentCoverage {
+  if (fallback === 'unavailable' || fallback === 'unqueried') return fallback;
+  const coverage = fields(packet.coverage ?? member.coverage);
+  return coverage.complete === false || ['partial', 'bounded'].includes(string(coverage.state ?? coverage.coverage ?? packet.coverage))
+    || fields(packet.execution).incomplete === true || packet.partial === true || !more && packet.truncated === true
+    || !!member.cutoff || !!packet.stop || fallback === 'partial' ? 'partial' : fallback;
+}
+
+/** One wrapping line, in the order of the native evidence: publication, freshness, coverage, completeness, verification and warnings. */
+export function searchMemberSummary(folder: string, member: Fields, packet: Fields, publicationRow: Fields | undefined,
+  { state, reasons = [], more = false, returned, total }: MemberSummaryOptions): string {
+  const publication = fields(packet.publication ?? member.publication ?? publicationRow?.publication);
+  const version = publication.generation;
+  const indexed = Number.isSafeInteger(version) && Number(version) >= 0
+    ? 'Indexed version ' + version : indexedVersion(string(publication.token));
+  const versionText = indexed !== 'Indexed copy' ? indexed
+    : publicationRow?.state === 'unpublished' ? 'No indexed version available' : 'Indexed version unavailable';
+  const freshness = fields(packet.freshness ?? member.freshness);
+  const freshText = freshness.live_source_verified === true ? 'Up to date'
+    : ['pending', 'running', 'paused', 'blocked', 'failed'].includes(string(freshness.state)) ? 'May be out of date'
+      : 'Couldn’t confirm whether the index is up to date';
+  const coverage = fields(packet.coverage ?? member.coverage);
+  const stop = packet.stop ?? member.stop ?? member.cutoff;
+  const cause = [stop, coverage.reason, fields(packet.execution).incomplete_reason, ...reasons].map(coverageReason).filter(Boolean);
+  if (stop && !coverageReason(stop)) cause.unshift('stop reason unavailable');
+  const reason = [...new Set(cause)].join(', ');
+  const status = searchFolderStatus(state) + (state !== 'complete' && reason ? ' (' + reason + ')' : '');
+
+  const completeness = packet.completeness ?? member.completeness;
+  const completenessNotes: Record<string, string> = {
+    complete: 'Returned results complete', partial: 'Some results omitted', bounded: 'Some results omitted',
+    unavailable: 'Result completeness unavailable', truncated: 'Some results omitted',
   };
-  if (complete != null) {
-    facts.push('Completeness · ' + (Array.isArray(complete) ? complete.length
-      ? complete.map(describe).join(' · ') : 'No additional completeness notes' : describe(complete)));
-  }
-  if (result.truncated === true || member.truncated === true) facts.push('This page omits some results.');
-  if (stop != null) {
-    const reason = string(fields(stop).reason ?? stop);
-    facts.push('Search stopped · ' + (plainLabel(limits, reason) ?? (memberMessage(reason) || 'The service did not give a readable reason')));
-  }
-  if (assessment != null) facts.push('Assessment · ' + describe(assessment));
-  for (const warning of Array.isArray(warnings) ? warnings : warnings == null ? [] : [warnings]) {
-    facts.push('Warning · ' + (memberMessage(fields(warning).message ?? warning) || 'The service reported a warning for this folder.'));
-  }
-  return facts;
+  const notes = (Array.isArray(completeness) ? completeness : completeness == null ? [] : [completeness]).map(value => {
+    const key = string(fields(value).state ?? fields(value).status ?? value);
+    return Object.hasOwn(completenessNotes, key) ? completenessNotes[key]
+      : memberMessage(fields(value).message ?? value) || 'Result completeness unavailable';
+  });
+  const warnings = [packet.warnings, member.warnings].flatMap(value => Array.isArray(value) ? value : value == null ? [] : [value]);
+  const warningMessages = [...new Set(warnings.map(value => memberMessage(fields(value).message ?? value)
+    || 'The service reported a warning for this folder.'))];
+  const count = positive(total) && typeof returned === 'number' && Number.isSafeInteger(returned) && returned >= 0 && returned < total
+    ? 'Showing ' + returned + ' of ' + total + ' passages' : '';
+  const page = [count, more ? 'More passages available' : ''].filter(Boolean).join(' · ');
+  const omittedWarning = warningMessages.some(message => /\b(?:omit|exclud|limit|cut off|left out|miss)\w*\b/i.test(message));
+  const completenessText = [...new Set([
+    ...notes.filter(note => note !== 'Some results omitted' || (!page && !omittedWarning)),
+    ...(!more && !page && !omittedWarning && (packet.truncated === true || member.truncated === true) ? ['Some results omitted'] : []),
+  ])];
+
+  const receipt = packet.source_verification ?? member.source_verification;
+  const observation = receipt == null ? 'not_checked' : savedSourceObservation(receipt).state;
+  const verification = {
+    verified: 'Returned text matches the source', incomplete: 'Text verification incomplete',
+    unavailable: 'Text verification unavailable', not_checked: 'Text not checked',
+  }[observation];
+  const assessment = packet.assessment ?? member.assessment;
+  const assessmentLabel: Record<string, string> = {
+    partial: 'Assessment incomplete', unavailable: 'Assessment unavailable', unverified: 'Assessment unverified',
+  };
+  const assessmentKey = string(fields(assessment).state ?? fields(assessment).status ?? assessment);
+  const assessmentText = memberMessage(fields(assessment).message ?? assessment)
+    || (Object.hasOwn(assessmentLabel, assessmentKey) ? assessmentLabel[assessmentKey] : '');
+  const duplicateAssessment = assessmentKey === 'unverified' && observation !== 'verified';
+  const warning = warningMessages.length
+    ? [warnings.length + (warnings.length === 1 ? ' warning' : ' warnings'), ...warningMessages].join(' · ') : '';
+  return [...new Set([folder, versionText, freshText, status, page, ...completenessText, verification,
+    duplicateAssessment ? '' : assessmentText, warning].filter(Boolean))].join(' · ');
 }
 
 /** Disclose what the native member read established about the publication. */
@@ -433,10 +463,14 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
         kind: native.role,
         sourceState, text: string(row.why) || string(row.signature) || undefined, excerpt: string(row.signature) || undefined }));
     }
-    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);
-    const state = notice && member.coverage === 'complete' ? 'unavailable' : invalid && member.coverage === 'complete' ? 'partial' : member.coverage;
-    coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state,
-      reasons: [...(notice ? [notice] : []), ...codeCoverageReasons(nativeMember, member.reasons.filter(reason => typeof reason === 'string')), ...(invalid ? ['unverified citation'] : [])] });
+    const publication = fields(array(fields(body.publication_vector).members)[position]);
+    const notice = publicationNotice(publication, index.id);
+    const packet = searchMemberPacket(nativeMember);
+    const state = searchMemberCoverage(nativeMember, packet,
+      notice && member.coverage === 'complete' ? 'unavailable' : invalid && member.coverage === 'complete' ? 'partial' : member.coverage);
+    const reasons = [...(notice ? [notice] : []), ...codeCoverageReasons(nativeMember, member.reasons.filter(reason => typeof reason === 'string')), ...(invalid ? ['unverified citation'] : [])];
+    coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state, reasons,
+      summary: searchMemberSummary(index.name, nativeMember, packet, publication.index_id === index.id ? publication : undefined, { state, reasons }) });
     partial ||= invalid || state !== 'complete';
   }
   return { citations, coverage, partial };
@@ -481,14 +515,15 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
     }
     const error = nativeReadRefusal(nativeBody.error) ?? string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
     const more = typeof nativeBody.cursor === 'string';
-    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);
-    const incomplete = invalid || nativeBody.truncated === true || more
-      || visible.length < array(nativeBody.facts ?? nativeBody.items).length || !!cutoff;
-    const state = member.outcome === 'unqueried' ? 'unqueried'
+    const publication = fields(array(fields(body.publication_vector).members)[position]);
+    const notice = publicationNotice(publication, index.id);
+    const incomplete = invalid || (!more && visible.length < array(nativeBody.facts ?? nativeBody.items).length);
+    const state = searchMemberCoverage(member, nativeBody, member.outcome === 'unqueried' ? 'unqueried'
       : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable'
-        : incomplete ? 'partial' : 'complete';
-    coverage.push({ indexId: index.id, name: index.name, kind: 'Documents', state,
-      reasons: [notice ?? '', error, cutoff, more ? 'more document results' : '', invalid ? 'unverified citation' : ''].filter(Boolean) });
+        : incomplete ? 'partial' : 'complete', more);
+    const reasons = [notice ?? '', error, cutoff, more ? 'more document results' : '', invalid ? 'unverified citation' : ''].filter(Boolean);
+    coverage.push({ indexId: index.id, name: index.name, kind: 'Documents', state, reasons,
+      summary: searchMemberSummary(index.name, member, nativeBody, publication.index_id === index.id ? publication : undefined, { state, reasons, more }) });
   }
   return { citations, coverage, partial: body.partial === true || body.truncated === true || typeof body.cursor === 'string'
     || typeof body.continuation_unavailable === 'string' || coverage.some(row => row.state !== 'complete') };
@@ -507,11 +542,14 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const error = nativeReadRefusal(nativeError) ?? string(nativeError.code);
     const observed = array(fields(body.publication_vector).members).map(fields).find(row => row.index_id === id);
     const notice = publicationNotice(observed ?? {});
-    const state: AgentCoverage = member.outcome === 'unqueried' ? 'unqueried'
-      : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable'
-      : body.partial === true || body.truncated === true ? 'partial' : 'complete';
+    const packet = searchMemberPacket(member);
+    const more = typeof packet.cursor === 'string' || typeof body.cursor === 'string' || typeof fields(body.page).cursor === 'string';
+    const state = searchMemberCoverage(member, packet, member.outcome === 'unqueried' ? 'unqueried'
+      : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable' : 'complete', more);
     const reasons = [notice ?? '', error].filter(Boolean);
-    return { indexId: id, name: index.name, kind: 'Scope' as const, state, reasons };
+    return { indexId: id, name: index.name, kind: 'Scope' as const, state, reasons,
+      summary: searchMemberSummary(index.name, member, packet, observed, { state, reasons, more,
+        returned: ranking.filter(row => row.index_id === id).length, total: positive(packet.total) ? packet.total : undefined }) };
   });
   const citations = ranking.map((row, order) => {
     const index = indexes.find(index => index.id === row.index_id);
