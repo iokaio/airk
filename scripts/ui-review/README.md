@@ -159,3 +159,10 @@ headless editor-owner reproduction. The fixture frame adapter removes only
 the runner's native recording diagnostic from its shared stderr stream and
 preserves the bytes of every frame. Exercise it with
 `node --test scripts/ui-review/verify-workbench-fixture-frames.test.mjs`.
+
+Set `AIRK_WORKBENCH_SWEEP` to a comma-separated list of `navigation`,
+`search`, `tree`, `recipes`, and `evidence` to run the browser control
+journeys together in the same isolated service. The sweep records individual
+control failures and the last scoped requests in its browser receipt.
+The tree and evidence sweeps seed 104 disposable files in the admitted fixture
+folder and queue indexing through the verified private `airk` executable.

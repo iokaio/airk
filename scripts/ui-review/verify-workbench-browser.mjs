@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { JAVASCRIPT_SUPPORTED } from '../../packages/admin/build.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { captureFixturePage } from './capture-fixture.mjs';
+import { seedSweepFiles, verifyBrowserControls } from './workbench-browser-control-sweep.mjs';
 import { isEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
 
 const expression = value => JSON.stringify(value);
@@ -293,6 +294,20 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     await click(switcher);
     await wait('document.body.dataset.airkAppearance === "dark"');
     publicCase('Appearance switch changes both palettes on the authenticated page');
+
+    const sweep = new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
+    if (sweep.size) {
+      for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence'].includes(mode));
+      if (sweep.has('tree') || sweep.has('evidence')) {
+        await check('Seed and queue the scoped fixture source pages', async () => {
+          publicCase('Immutable test source pages and native indexing request', await seedSweepFiles({ client, control, folder, project }));
+        });
+      }
+      await verifyBrowserControls(sweep, { browser, entry, project, client, control, folder, click, fill, wait, shown, check,
+        compareRead, requests, publicCase, search, source, needle });
+      if (failures.length) throw Error('The Workbench control sweep recorded failed operations.');
+      return;
+    }
 
     await check('Search and indexed source', async () => {
       await search(needle);
