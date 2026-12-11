@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { observeBrowserControls } from './browser-control-inventory.mjs';
 
 const sizes = [
   { label: 'panel', width: 1280, height: 800 },
@@ -25,6 +26,10 @@ export async function captureFixturePage(browser, { origin, directory, scene }) 
   const checked = control + '?.getAttribute("aria-checked")';
   await browser.observed(onFixture + ' && ["true", "false"].includes(' + checked + ')');
   const initial = await browser.evaluate(checked) === 'true' ? 'dark' : 'light';
+  if (process.env.AIRK_UI_REVIEW_CONTROL_INVENTORY === '1') {
+    const inventory = await observeBrowserControls(browser);
+    await writeFile(join(destination, scene + '-controls.json'), JSON.stringify(inventory, null, 2) + '\n', { flag: 'wx' });
+  }
 
   const setMode = async mode => {
     const setting = JSON.stringify(String(mode === 'dark'));

@@ -36,6 +36,32 @@ const screenshots = await captureFixturePage(browser, {
 
 The helper returns four PNG paths. It selects Dark and Light through the shared Dark switch and captures each at 1280 × 800 and 1520 × 1000. Capture the full page with its title bar, selected navigation and return controls visible. Use a fresh output folder or unique scene name for each capture. The helper restores the original appearance and clears its viewport override. The fixture owner closes the browser, checks its profile teardown and audits the output paths before sharing them. These screenshots show fixture renderings.
 
+### Control inventory
+
+Set `AIRK_UI_REVIEW_CONTROL_INVENTORY=1` when running the existing private headless capture tests to retain a `<scene>-controls.json` sidecar beside the PNGs. It lists the rendered controls, selector choices, table and summary fields, and status messages, with their page and local section. Compare those observations against the source handler and the separately exercised private service. An inventory shows which controls the fixture rendered. It makes no service verification claim.
+
+### Browser Admin against a private service
+
+`browser-admin-controls.mjs` exercises the current Admin shell against the native response on the real fixture origin. It verifies the two fixture images against the shared `SHA256SUMS`, compares the native CLI bookmark with the fixture's authenticated entry, and records observed API replies and rendered controls in `admin-overview-controls.json`. The private browser uses the original service's admitted shell and asset URLs, their response security headers, and the current source's bundled bytes and integrity attributes. API requests and responses stay on the original transport.
+
+Use the warmed Windows `combined_reads` runner and the verified local copies of the shared binaries. Set `TEMP` and `TMP` to the fresh owner-checked `browser-admin-<timestamp>` child of the approved checkout's external `-source-scratch` sibling. Keep the receipt directory under the current worktree's private `temp`, outside the disposable fixture. Set the following environment variables in the guarded validation shell. The file URL must use the absolute path to this checkout.
+
+```powershell
+$env:AIRK_TEST_UI_NODE = (Get-Command node).Source
+$env:AIRK_TEST_I4_AIRKCTL = '<private copied airk.exe>'
+$env:AIRK_ADMIN_CONTROL_SHA256SUMS = '<private copied SHA256SUMS>'
+$env:AIRK_ADMIN_CONTROL_BUILD = '<shared native build commit>'
+$env:AIRK_ADMIN_CONTROL_UI_COMMIT = (git rev-parse HEAD)
+$env:AIRK_ADMIN_CONTROL_RECEIPTS = '<existing private output directory>'
+$env:NODE_OPTIONS = '--import=file:///C:/foundation-checkout/scripts/ui-review/fixture-hook.mjs'
+$env:AIRK_UI_REVIEW_DRIVER = 'C:\checkout\scripts\ui-review\browser-admin-controls.mjs'
+& $runner --exact combined_reads::ui_review::capture_ui_review --ignored --nocapture
+```
+
+The shared fixture hook selects the control journey for the native runner's `capture.mjs` callback. The Rust case still seeds the catalog, starts its own service, and shuts it down after the callback. The result measures the control journey described in the receipt. To use an already running owned fixture under worktree `temp`, call `node scripts/ui-review/browser-admin-controls.mjs` with the absolute `--fixture`, `--cli`, `--control`, `--receipt`, `--sums` paths and the `--build` commit. Supply the fixture owner's one-time entry in the process's `AIRK_UI_REVIEW_ENTRY`. The fixture owner verifies cleanup and removes the disposable data after the journey.
+
+Run `node scripts/ui-review/browser-control-report.mjs --inventory <capture-directory> --output <new-private-report> --native <native-receipt>` to join the observed controls to their source and validation evidence. Its inventory input consists of the capture sidecars, and its numbered references come from the owner gallery under `temp/ui-admin`. Controls without passing per-control evidence remain explicitly marked.
+
 ## Public display paths
 
 The browser saves its original view under the batch’s ignored `raw` directory. Before taking the public PNG, its capture driver replaces the two known fixture directory prefixes in display text with the relative labels `fixture` and `installation`. Role-board captures also replace the exact path to the deterministic vendor test executable with `vendor-fixture.exe`. This leaves the input values, links, native requests, and installed product untouched. For the terminal scope frame, the driver reads the live cells, checks that the wrapped folder resolves to the selected fixture directory, and repaints that line with the equivalent relative label into a separate Win32 screen buffer at the original width. The public text is read back from those cells. Other frames retain their native text.
