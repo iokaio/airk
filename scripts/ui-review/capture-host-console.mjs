@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import uiHelpers from '../editor-ui.cjs';
 import unattended from '../integrated-suite/unattended-editor.cjs';
 import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJob.mjs';
@@ -45,7 +45,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         '--extensions-dir', extensions, '--shared-data-dir', shared,
         '--extensionDevelopmentPath=' + fixture, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
         '--disable-extension', 'vscode.github-authentication', '--disable-extension', 'vscode.microsoft-authentication',
-        '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', workspace];
+        '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--folder-uri', pathToFileURL(workspace).href];
     Object.assign(process.env, uiHelpers.privateEditorEnvironment(), { AIRK_HOST_REVIEW_WORKSPACE: workspace });
     for (const key of Object.keys(process.env)) {
         if (key.toUpperCase().startsWith('VSCODE_') || key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_COMPILE_CACHE') delete process.env[key];
@@ -88,13 +88,20 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: code, windowsVirtualKeyCode: vk });
         }
         async function choose(label) {
-            await waitText(visible, label);
-            await call('Input.insertText', { text: label });
-            await waitText(visible, label);
-            await key('Enter', 13);
+            await ui.quickPick(label, '');
         }
         async function command(label) {
             await checkSignIn();
+            const anchor = await until(() => evaluate(`(() => {
+                const items = [...document.querySelectorAll('.statusbar-item')];
+                const ready = items.find(item => item.textContent.trim() === 'Host review fixture ready');
+                const bounds = ready?.getBoundingClientRect();
+                return bounds?.width ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 } : null;
+            })()`), 'the private fixture status item');
+            // Focus the editor chrome before sending the shortcut. Closing a
+            // picker can otherwise return focus to the result webview.
+            await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...anchor, button: 'left', clickCount: 1 });
+            await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...anchor, button: 'left', clickCount: 1 });
             await key('F1', 112);
             await until(() => evaluate('!!document.querySelector(".quick-input-widget input:focus")'), 'the Command Palette');
             await call('Input.insertText', { text: 'Review Fixture: ' + label });
@@ -148,8 +155,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         await key('Escape', 27);
         await command('Reconnect');
         await waitText(modal, 'Update connections');
-        const update = 'Array.from(document.querySelectorAll(".monaco-dialog-box [role=button], .monaco-dialog-box button")).find(node => node.textContent.trim() === "Update connections")';
-        assert.ok(await evaluate('(() => { const button = ' + update + '; button?.click(); return !!button; })()'));
+        await ui.confirm('Update connections', ['Update agent connections?', 'Eligible for removal if unchanged: 2']);
         await shot('n11-reconnect-outcome', notices, 'Agent connections were repaired');
         await command('Connect');
         await shot('n12-connect-client', visible, 'GitHub Copilot Chat');
@@ -158,8 +164,8 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         await shot('n13-copilot-choice', visible, 'Disable the AIRK connection for Copilot');
         await key('Escape', 27);
         await command('Recipes');
-        await shot('n14-recipe-choices', visible, 'Import saved searches and workflow guides');
-        await choose('Import saved searches and workflow guides');
+        await shot('n14-recipe-choices', visible, 'List saved searches and guides');
+        await choose('Import saved searches and guides');
         await shot('n15-recipe-import-handoff', notices, 'Open browser Workbench');
     } finally {
         ui?.close();

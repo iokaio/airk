@@ -24,7 +24,8 @@ exports.activate = context => {
     assert.equal(context.extensionMode, vscode.ExtensionMode.Development);
     const root = realpathSync(process.env.AIRK_HOST_REVIEW_WORKSPACE);
     assert.ok(root.toLowerCase().includes('host-visible'));
-    assert.ok(vscode.workspace.workspaceFolders?.some(folder => realpathSync(folder.uri.fsPath) === root));
+    assert.ok(vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file'
+        && realpathSync(folder.uri.fsPath).toLowerCase() === root.toLowerCase()), 'Open the fictional workspace before activating the fixture.');
     const runtime = realpathSync(join(__dirname, '../../../packages/vscode/out'));
     const { registerImpactManagement, IMPACT_COMMAND } = require(join(runtime, 'management/impact/impact'));
     const { manageWorkbenchRecipes } = require(join(runtime, 'workbenchRecipes'));
