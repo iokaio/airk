@@ -311,6 +311,27 @@ window.adminReply = function(message) {
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'management.admin-result', requestId: message.requestId, result } }));
       return;
     }
+    if (message.operation === 'service.login_startup_uninstall' && f.holdLoginChange) {
+      result = { epoch: 1, current: true, reply: { httpStatus: 503, body: JSON.stringify({ schema: 'airk-admin/1',
+        operation: message.operation, ok: false, error: { code: 'service_request_outcome_unknown', class: 'unavailable', retryable: false } }) } };
+      window.finishLoginChange = () => window.dispatchEvent(new MessageEvent('message', { data: {
+        type: 'management.admin-result', requestId: message.requestId, result,
+      } }));
+      return;
+    }
+    if (message.operation === 'recovery.plan_create') {
+      const request = message.payload.body;
+      const preparation = '71'.repeat(16);
+      output = request.prepared === preparation ? { status: 'plan', plan: { id: '72'.repeat(32) } }
+        : request.acknowledged === preparation ? { acknowledged: preparation }
+          : { preparation, receipt_operation: null };
+    }
+    if (message.operation === 'recovery.plan') output = { status: 'plan', plan: { id: '72'.repeat(32) } };
+    if (message.operation === 'recovery.plan_items') {
+      const { after } = message.payload.body.plan_items;
+      output = { status: 'plan_items', page: { items: after === null ? [{ phase: 'awaiting_inspection' }]
+        : [{ phase: 'inspected' }, { phase: 'completed' }], after: after === null ? '73'.repeat(32) : null } };
+    }
     if (message.operation === 'catalog.page') {
       const request = message.payload.body.catalog_page.request;
       const { kind } = request;
@@ -519,6 +540,21 @@ window.adminReply = function(message) {
   await capture('editor-service-sign-in-review');
   await click('Cancel');
   assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "service.login_startup_install")'), false);
+  await browser.evaluate('window.managementFixture.replies["service.login_startup_status"] = {status: "login_startup", login: {supported: true, registered: true}}; window.managementFixture.holdLoginChange = true');
+  await click('Check status');
+  await contains('Start at sign-in is On.');
+  await capture('editor-service-sign-in-on');
+  await click('Turn off…');
+  await contains('Turn off startup at sign-in');
+  await capture('editor-service-sign-in-turn-off');
+  await click('Turn off');
+  await contains('Turning off start at sign-in…');
+  await capture('editor-service-sign-in-changing');
+  await browser.evaluate('window.finishLoginChange()');
+  await contains('AIRK could not confirm the change. Check status before trying again.');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Turning off start at sign-in")'), false);
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Turn off…")'), false);
+  await capture('editor-service-sign-in-unknown');
   await browser.evaluate('window.managementFixture.replies["service.login_startup_status"] = {status: "login_startup", login: {supported: false, registered: false}}');
   await click('Check status');
   await contains('This service cannot manage startup at sign-in here.');
@@ -544,9 +580,33 @@ window.adminReply = function(message) {
   await click('Check storage');
   await contains('2,048 bytes');
   await capture('editor-service-storage');
+  await browser.evaluate('window.managementFixture.replies["indexes.list"].page.projects = ' +
+    JSON.stringify([{ registration: { binding, root: folder, collection: 'coastal-atlas' }, paused: false }]));
   await click('Verification');
   await contains('Verification and recovery');
   await capture('editor-service-verification');
+  const verificationFolder = '[...document.querySelectorAll("#shared-management label")].find(node => node.firstChild?.textContent.trim() === "Folder")?.querySelector("select")';
+  await browser.observed(verificationFolder + '?.options.length > 1');
+  await browser.evaluate('{ const select = ' + verificationFolder + '; select.value = ' + JSON.stringify(binding)
+    + '; select.dispatchEvent(new Event("change", { bubbles: true })); }');
+  await click('Review verification plan');
+  await click('Prepare plan');
+  await contains('The verification plan is available');
+  await click('View planned checks');
+  await contains('1 check shown.');
+  await capture('editor-service-verification-checks');
+  await click('Load more');
+  await contains('2 checks shown.');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.filter(message => message.operation === "recovery.plan_items").map(message => message.payload.body)'), [
+    { plan_items: { id: '72'.repeat(32), after: null, limit: 32 } },
+    { plan_items: { id: '72'.repeat(32), after: '73'.repeat(32), limit: 32 } },
+  ]);
+  await click('Service');
+  await show('service', { serviceAdmin: { kind: 'reconnect' } });
+  await contains('AIRK could not open the management session.');
+  await capture('editor-service-reconnect');
+  await click('Reconnect');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'service-reconnect' });
   const stopped = { ...baseline.ready, service: 'stopped' };
   await show('service', { ready: stopped, serviceInstance: undefined });
   await click('Service');

@@ -36,7 +36,7 @@ function settingFacts(view: SettingView, value: unknown): SettingFact[] {
   const count = (value: unknown, unit = '') => typeof value === 'number' && Number.isFinite(value)
     ? value.toLocaleString() + unit : 'Not reported';
   const onOff = (value: unknown) => value === true ? 'On' : value === false ? 'Off' : 'Not reported';
-  const pending = (value: unknown) => value === true ? 'Waiting for indexing' : value === false ? 'Current' : 'Not reported';
+  const pending = (value: unknown) => value === true ? 'Yes' : value === false ? 'No' : 'Not reported';
   const detail = (value: unknown) => {
     const choices = { essential: 'Essential', agent_lean: 'Agent lean', balanced: 'Balanced', detailed: 'Detailed' };
     return typeof value === 'string' && Object.hasOwn(choices, value) ? choices[value as keyof typeof choices] : 'Not reported';
@@ -51,26 +51,26 @@ function settingFacts(view: SettingView, value: unknown): SettingFact[] {
     case 'extraction_policy': return [
       ['Configured detail', detail(doc.configured_detail)], ['Indexed detail', detail(doc.published_detail)],
       ['Extraction rules', count(Array.isArray(policy?.rules) ? policy.rules.length : undefined)],
-      ['Indexing status', pending(doc.pending_reindex)],
+      ['Extraction changes waiting to be indexed', pending(doc.pending_reindex)],
     ];
     case 'vector_selection': return [
       ['Exclusions', count(Array.isArray(policy?.exclusions) ? policy.exclusions.length : undefined)],
       ['Inclusions', count(Array.isArray(policy?.inclusions) ? policy.inclusions.length : policy ? 0 : undefined)],
-      ['Indexing status', pending(doc.pending_reindex)],
+      ['Semantic settings waiting to be indexed', pending(doc.pending_reindex)],
     ];
     case 'vector_status': return [
       ['Semantic indexing', onOff(doc.enabled)], ['Indexed vectors', count(doc.indexed_vectors)],
-      ['Indexing status', pending(doc.pending_reindex)],
+      ['Semantic settings waiting to be indexed', pending(doc.pending_reindex)],
     ];
     case 'roots': return [
       ['Primary folder', typeof doc.primary_root === 'string' ? doc.primary_root : 'Not reported'],
-      ['Configured source folders', paths(doc.configured)], ['Indexed source folders', paths(doc.indexed)],
-      ['Indexed version', count(doc.generation)], ['Indexing status', pending(doc.pending_index)],
+      ['Additional folders configured', paths(doc.configured)], ['Additional folders indexed', paths(doc.indexed)],
+      ['Indexed version', count(doc.generation)], ['Folder changes waiting to be indexed', pending(doc.pending_index)],
     ];
     case 'scan_limits': return [
       ['Per-file limit', count(doc.file_bytes, ' bytes')], ['Total file size limit', count(doc.corpus_bytes, ' bytes')],
       ['Extracted text limit', count(doc.extracted_bytes, ' bytes')], ['Files allowed', count(doc.files)],
-      ['Entries scanned', count(doc.discovery_entries)], ['Read limit', count(doc.read_bytes, ' bytes')],
+      ['Maximum entries to scan', count(doc.discovery_entries)], ['Read limit', count(doc.read_bytes, ' bytes')],
     ];
     case 'quota_policy': return [
       ['Storage limit', count(doc.root_bytes, ' bytes')], ['Default limit per index', count(doc.default_collection_bytes, ' bytes')],

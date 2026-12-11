@@ -106,23 +106,25 @@ export function Recovery(): JSX.Element {
   const [plan, runPlan] = useCall();
   const [items, runItems] = useCall();
   const [selected, setSelected] = useState<{ id: string; label: string }>();
-  const list = resultOf(items);
-  const next = field(list, 'next_after');
-  const rows = field(list, 'items');
+  const page = field(resultOf(items), 'page');
+  const next = field(page, 'after');
+  const rows = field(page, 'items');
   const pageRows = Array.isArray(rows) ? rows : [];
   const check = (id: string) => void runPlan(OPS.recoveryPlan, body.recoveryPlan(id));
   return <Panel title="Verification and recovery">
     <VerificationPlan onPlan={(id, label) => { setSelected({ id, label }); check(id); }} />
     {selected && <section class="panel">
       <h3>{selected.label}</h3>
-      <button type="button" class="secondary" onClick={() => check(selected.id)}>Check plan</button>
-      <button type="button" class="secondary" onClick={() => void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, null, 50))}>View planned checks</button>
+      <div class="actions">
+        <button type="button" class="secondary" onClick={() => check(selected.id)}>Check plan</button>
+        <button type="button" class="secondary" onClick={() => void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, null, 32))}>View planned checks</button>
+      </div>
       {plan.phase === 'pending' && <p role="status">Checking the verification plan…</p>}
       {plan.phase === 'done' && plan.result.kind === 'ok' && <p role="status">The verification plan is available. Check the planned items before taking action.</p>}
       <ProblemLine state={plan} /><Complete state={plan} />
-      {items.phase === 'done' && items.result.kind === 'ok' && <p role="status">{pageRows.length} checks shown.</p>}
+      {items.phase === 'done' && items.result.kind === 'ok' && <p role="status">{pageRows.length} {pageRows.length === 1 ? 'check' : 'checks'} shown.</p>}
       {typeof next === 'string' && isDigest(next) && <button type="button" onClick={() =>
-        void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, next, 50))}>Load more</button>}
+        void runItems(OPS.recoveryPlanItems, body.recoveryPlanItems(selected.id, next, 32))}>Load more</button>}
       <ProblemLine state={items} /><Complete state={items} />
     </section>}
   </Panel>;
@@ -140,16 +142,25 @@ function LoginStartup(): JSX.Element {
   const registered = field(observed, 'registered');
   // The service omits detail only for an observed installation registration.
   const manageable = supported === true && typeof registered === 'boolean' && field(observed, 'detail') === undefined;
+  const operation = login.phase === 'idle' ? undefined : login.operation;
+  const changing = operation === OPS.loginInstall || operation === OPS.loginUninstall;
   const refused = login.phase === 'done' && login.result.kind !== 'ok';
+  const unknown = refused && changing && isUnknownOutcome(login.result);
+  const action = operation === OPS.loginInstall ? 'on' : 'off';
   const check = () => void runLogin(OPS.loginStatus, body.loginStartup('status'));
   function close() { setReview(undefined); opener.current?.focus(); }
   return <Panel title="Start at sign-in">
     <p>Starts AIRK Service when you sign in. If this option is in use, stop the service before turning it off.</p>
     <button type="button" disabled={login.phase === 'pending'} onClick={check}>
-      {refused ? 'Check again' : 'Check status'}
+      {refused && !changing ? 'Check again' : 'Check status'}
     </button>
-    {login.phase === 'pending' && <p role="status">Checking the startup setting…</p>}
-    {refused && <p role="alert">Could not check the startup setting.</p>}
+    {login.phase === 'pending' && <p role="status">
+      {changing ? 'Turning ' + action + ' start at sign-in…' : 'Checking the startup setting…'}
+    </p>}
+    {refused && <p role="alert">
+      {unknown ? 'AIRK could not confirm the change. Check status before trying again.'
+        : changing ? 'Could not turn ' + action + ' start at sign-in.' : 'Could not check the startup setting.'}
+    </p>}
     {manageable && <p role="status">Start at sign-in is {registered ? 'On' : 'Off'}.</p>}
     {observed && !manageable ? <p role="status">This service cannot manage startup at sign-in here.</p> : null}
     {manageable && <div class="actions">
