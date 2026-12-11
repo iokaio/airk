@@ -356,6 +356,59 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await wait('!(' + checked + ')');
       await nav('Search');
     });
+    await check('Native Evidence task picker and citation verification', async () => {
+      await nav('Search');
+      await search(needle);
+      await shown(element('[aria-labelledby=wb-results]'), source);
+      await nav('Evidence desk');
+      const evidence = element('[aria-label="Project evidence"]');
+      const choose = async (select, value) => {
+        await wait(select + ' && !' + select + '.disabled && [...' + select + '.options].some(option => option.text === ' + expression(value) + ')');
+        await browser.evaluate(`(() => {
+          const node = ${select};
+          node.value = [...node.options].find(option => option.text === ${expression(value)}).value;
+          node.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+      };
+      await choose(evidence + '?.querySelector("select[aria-label=\\\"Evidence folder\\\"]")', 'combined2');
+      const read = evidence + '?.querySelector("form:has(input)")';
+      const task = read + '?.querySelector("select")';
+      for (const [label, operation, term, returned] of [
+        ['Find a symbol', 'airk_symbols', needle, source],
+        ['Find references', 'airk_references', needle, source],
+        ['Show file outline', 'airk_outline', source, needle],
+        ['Read indexed lines', 'airk_read_file', source, needle],
+        ['Check original file', 'airk_file_info', source, source],
+      ]) {
+        await choose(task, label);
+        await fill(read + '?.querySelector("input")', term);
+        if (operation === 'airk_read_file') {
+          await fill(read + '?.querySelector("input[inputmode=numeric]")', '2');
+        }
+        const from = requests.length;
+        await click(read + '?.querySelector("button[type=submit]")');
+        await compareRead('Evidence desk runs ' + label, '"' + operation + '"', returned, from);
+        await shown(evidence, returned);
+      }
+      const report = evidence + '?.querySelector("textarea")';
+      await fill(report, 'Check ' + source + ':2 and C:/outside/private.rs:8.');
+      const startReport = requests.length;
+      await click(textButton('Check citations'));
+      await compareRead('Evidence verifies the cited report path in the admitted folder', '"airk_file_info"', source, startReport);
+      const citations = element('[aria-label="Citation checks"]');
+      await shown(citations, source + ':2');
+      await shown(citations, 'Verified against the original');
+      await shown(citations, 'Outside the selected folders');
+      const passage = evidence + '?.querySelector("form:has(textarea) select")';
+      await wait(passage + '?.options.length > 1');
+      const first = await browser.evaluate(passage + '.options[1].text');
+      await choose(passage, first);
+      const startPassage = requests.length;
+      await click(textButton('Check citations'));
+      await compareRead('Evidence verifies a selected indexed passage with its retained revision', '"airk_file_info"', source, startPassage);
+      await shown(citations, 'Verified against the original');
+      await nav('Search');
+    });
     await check('Local records and saved searches', async () => {
       await nav('Local records');
       const transfer = element('[aria-label="Record transfer"]');
