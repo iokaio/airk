@@ -29,6 +29,14 @@ const checkLabels: Record<string, string> = {
   matches_index: 'Saved text verified', changed_since_index: 'Saved file changed', missing: 'Saved file missing',
 };
 const ui = presentationComponents<JSX.Element>(h);
+const task: Record<GuidedEvidenceRoute, { action: string; description: string }> = {
+  'code/symbols': { action: 'Find symbols', description: 'Find declarations in the selected indexes and see their file and line locations.' },
+  'code/references': { action: 'Find text references', description: 'Find exact text in indexed files, including comments, strings and definitions.' },
+  'code/outline': { action: 'Show file outline', description: 'See the headings or declarations from the indexed file.' },
+  'docs/facts': { action: 'Find document facts', description: 'Find extracted facts with their original page, slide or sheet locations so you can verify them in the source.' },
+  'evidence/inspector': { action: 'Inspect source', description: 'See the indexed file and when AIRK checked whether its saved copy matches.' },
+  'evidence/checker': { action: 'Check citations', description: 'Check cited lines against the selected index and see when AIRK compared saved files.' },
+};
 export const guidedEvidenceTitle=(route:GuidedEvidenceRoute)=>names[route];
 export interface GuidedInputSnapshot {route:GuidedEvidenceRoute;fields:GuidedFields;additionalArguments:Rec}
 export interface GuidedToolReport {inputs:GuidedInputSnapshot;scope:string;reads:ScopedReadObservation[];facts?:FactListView;related?:FactListView[];checks?:{citation:string;state:string;message:string}[];error?:string;historical?:boolean}
@@ -72,14 +80,18 @@ export function EvidenceToolsScreen(props:{route:GuidedEvidenceRoute;scopeIdenti
  };
  const fileRoute=props.route==='code/outline'||props.route==='evidence/inspector';
  return <section aria-label={names[props.route]}><h2>{names[props.route]}</h2>
-  <p>{props.route==='code/references'?'Exact-case textual occurrences include comments, strings and definitions; they are not resolved references or calls.':props.route==='docs/facts'?'Extraction candidates retain original document locations and limits; they are not verified requirements.':props.route==='evidence/inspector'?'Read the indexed source record and its dated native saved-byte check. A browser cannot observe unsaved editor changes or open a VSCode file.':props.route==='evidence/checker'?'Check supported citations in pasted text against one selected indexed source, its line count and actual dated native source receipt.':'Read indexed code facts with provenance and coverage. Written relationships remain candidates.'}</p>
+  <p>{task[props.route].description}</p>
   <form onSubmit={event=>{event.preventDefault();void run();}}>
    {(props.route==='code/symbols'||props.route==='code/references'||props.route==='docs/facts')&&<Field label={props.route==='docs/facts'?'Text contains':'Identifier or symbol name'} value={fields.name} onInput={value=>put('name',value)}/>}
    {props.route==='code/symbols'&&<label><input type="checkbox" checked={fields.exact} onChange={e=>put('exact',e.currentTarget.checked)}/>Match the name exactly</label>}
    {fileRoute&&<><Field label="Indexed relative source path" value={fields.path} onInput={value=>put('path',value)}/><button type="button" disabled={busy||props.disabled} onClick={()=>void run(guidedIndexedFiles(fields.prefix),true)}>Choose from indexed files</button>{paths.length>0&&<label>Indexed files<select value={fields.path} onChange={e=>put('path',e.currentTarget.value)}><option value="">Choose a source</option>{paths.map(path=><option value={path}>{path}</option>)}</select></label>}</>}
    {props.route!=='evidence/checker'&&<Field label="Path prefix (optional)" value={fields.prefix} onInput={value=>put('prefix',value)}/>}
    {props.route==='docs/facts'&&<label>Fact kind<select value={fields.kind} onChange={e=>put('kind',e.currentTarget.value)}>{Object.entries(kinds).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select></label>}
-   {props.route==='evidence/checker'&&<label>Report or citations<textarea value={fields.text} maxLength={65536} rows={8} onInput={e=>put('text',e.currentTarget.value)}/></label>}
+   {props.route === 'evidence/checker' && <label class="airk-citation-editor">
+     <span>Report or citations</span>
+     <textarea value={fields.text} maxLength={65536} rows={4} onInput={event => put('text', event.currentTarget.value)} />
+     <span class="muted">Example <code>guides/tides.md:12</code></span>
+   </label>}
    {props.route!=='evidence/inspector'&&props.route!=='evidence/checker'&&<NumberField label="Result limit" value={fields.limit} min={1} max={100} onInput={value=>put('limit',value)}/>}
    {(props.route === 'evidence/inspector' || props.route === 'evidence/checker') &&
      <label class="field">Saved source checks
@@ -88,7 +100,7 @@ export function EvidenceToolsScreen(props:{route:GuidedEvidenceRoute;scopeIdenti
          <option value="require">Require matching saved files</option><option value="off">Skip checks</option>
        </select>
      </label>}
-   <button type="submit" disabled={busy||props.disabled}>{busy?'Reading…':props.route==='evidence/checker'?'Check citations':`Read ${names[props.route]}`}</button>
+   <button type="submit" disabled={busy||props.disabled}>{busy ? 'Checking…' : task[props.route].action}</button>
   </form>
   {busy && ui.LoadingState({ message: 'Reading indexed evidence…' })}
   {props.disabled && <p>Choose and apply sources to use this tool.</p>}
@@ -100,7 +112,11 @@ export function EvidenceToolsScreen(props:{route:GuidedEvidenceRoute;scopeIdenti
     {[...(report.facts ? [report.facts] : []), ...(report.related ?? [])].map((facts, position) =>
       <section key={position} aria-label={position === 0 ? 'Facts' : 'Related facts'}>
         <h3>{position === 0 ? 'Facts found' : 'Related facts'}</h3>
-        <p>{facts.returned} results shown.{facts.truncated ? ' Coverage is incomplete.' : ''}</p>
+        <p>{facts.returned === 0
+          ? position === 0 && props.route === 'code/references' ? 'No text references matched in the files searched.' : 'No matching facts on this page.'
+          : `${facts.returned} ${facts.returned === 1 ? 'result' : 'results'} shown.`}
+          {facts.truncated ? ' Coverage is incomplete.' : ''}
+        </p>
         {facts.items.some(item => item.symbolRef) && <div class="row">
           <label class="field">Relationship direction
             <select value={direction} onChange={event => setDirection(event.currentTarget.value === 'incoming' ? 'incoming' : 'outgoing')}>

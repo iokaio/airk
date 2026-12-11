@@ -92,55 +92,33 @@ export type Gate =
   | { kind: 'stopped' }
   | { kind: 'restarted' };
 
-function OpenHint(): JSX.Element {
-  return (
-    <p>
-      Open the local Admin page with <code>airk open</code>.
-    </p>
-  );
-}
-
-function Signed(props: { gate: Gate }): JSX.Element {
-  const g = props.gate;
-  switch (g.kind) {
-    case 'none':
-      return <OpenHint />;
-    case 'logged_out':
-      return (
-        <>
-          <p>Signed out.</p>
-          <OpenHint />
-        </>
-      );
-    case 'expired':
-      return (
-        <>
-          <p class="error">
-            The native Admin connection ended. Open it again from VS Code.
-          </p>
-        </>
-      );
-    case 'stopped':
-      return (
-        <>
-          <p>The service is stopping and this page has no server any more.</p>
-          <p>
-            Start it again with <code>airk service start</code> or Start in the editor
-            extension. Reload this bookmark after the service starts.
-          </p>
-        </>
-      );
-    case 'restarted':
-      return (
-        <>
-          <p>The service accepted stop for restart.</p>
-          <p>
-            After it stops, run <code>airk service start</code> locally and reload this bookmark.
-            If the endpoint changed, run <code>airk open</code>.
-          </p>
-        </>
-      );
-  }
+function SessionNotice({ gate, browser, service, onHelp }: {
+  gate: Gate;
+  browser: boolean;
+  service?: BrowserLifecycle['service'];
+  onHelp(): void;
+}): JSX.Element {
+  const messages: Record<Gate['kind'], { title: string; instruction: JSX.Element }> = {
+    none: { title: 'Open AIRK Management', instruction: <p>Run <code>airk open</code> in a terminal to open a new session.</p> },
+    expired: {
+      title: 'Your session expired',
+      instruction: browser ? <p>Run <code>airk open</code> in a terminal to open a new session.</p>
+        : <p>Open AIRK Management again from VS Code.</p>,
+    },
+    logged_out: { title: 'You signed out', instruction: <p>Run <code>airk open</code> in a terminal to open a new session.</p> },
+    stopped: { title: 'The service is stopping', instruction: <p>Start the service again with <code>airk service start</code> or Start in VS Code, then reload this bookmark.</p> },
+    restarted: { title: 'The service accepted stop for restart', instruction: <p>After it exits, run <code>airk service start</code> in a terminal, then reopen AIRK Management.</p> },
+  };
+  const observed = service === 'restarted' ? 'The service restarted'
+    : service === 'sign_in' ? 'Your connection needs a new session' : undefined;
+  const message = observed ? messages.none : messages[gate.kind];
+  return <>
+    <h1>{observed ?? message.title}</h1>
+    <div class="admin-session-actions">
+      {message.instruction}
+      <button type="button" class="secondary" onClick={onHelp}>Read offline Help</button>
+    </div>
+  </>;
 }
 
 type BrowserLifecycle = {
@@ -294,7 +272,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
     () =>
       onSessionChange((next) => {
         setSession(next);
-        if (!browser && next === null) setGate(g => g.kind === 'none' ? { kind: 'expired' } : g);
+        if (next === null) setGate(g => g.kind === 'none' ? { kind: 'expired' } : g);
       }),
     [browser],
   );
@@ -307,12 +285,13 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const titleBar = browser ? appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management') : null;
   if (session === null) {
     return (
-      <>{titleBar}<div class="gate">
-        {!browser && <h1>AIRK Admin</h1>}
-        <Signed gate={gate} />
-        {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
-        {page === 'help' ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp} />
-          : <button type="button" class="secondary" onClick={() => setPage('help')}>Read offline Help</button>}
+      <>{titleBar}<div class="gate admin-session-gate">
+        {page === 'help' ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp} /> : <>
+          <section class="panel" aria-label="AIRK session">
+            <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} />
+          </section>
+          {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
+        </>}
       </div></>
     );
   }
@@ -372,8 +351,10 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       <main ref={content} tabIndex={-1} aria-label="Admin workspace" key={sessionOwner.current.generation}>
         {pageTitle && page !== 'help' ? <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p> : null}
         {pageTitle ? <h1>{pageTitle}</h1> : null}
-        {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
-        <PreparedActions />
+        {page !== 'help' && <>
+          {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
+          <PreparedActions />
+        </>}
         {destinationOf(page) === 'activity' ? <div class="actions" aria-label="Activity views">{(['activity', 'logs', 'usage'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {destinationOf(page) === 'agents' ? <div class="actions" aria-label="Agents views">{(['agents', 'agent-settings'] as const).map(id =>

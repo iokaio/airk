@@ -217,7 +217,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                 </select></label>
                 {index && !selected ? <p role="alert">The selected index is unavailable. Choose an index to continue.</p> : null}
                 {review ? <>
-                    <p>Supply changed paths or a Git unified diff to review the indexed version.</p>
+                    <p>Supply changed paths or a Git unified diff to review the indexed version. Browser Admin cannot observe Git staging or unsaved editor buffers.</p>
                     <label>Input format <select value={format} onChange={event => setFormat(event.currentTarget.value === 'diff' ? 'diff' : 'paths')}>
                         <option value="paths">Exact paths, one per line</option><option value="diff">Git unified diff</option>
                     </select></label>

@@ -14,7 +14,7 @@ const routes=[['code/symbols','code_facts','Identifier or symbol name','refreshS
 const bundle=await build({absWorkingDir:root,stdin:{contents:"import {h,render} from 'preact';import {EvidenceToolsScreen} from './src/EvidenceToolsScreen';"+componentReviewMount+"window.mountGuided=()=>mountComponent(h(EvidenceToolsScreen,{route:window.route,scopeIdentity:window.scope??'56'.repeat(32),disabled:false,capture:()=>window.capture}));window.mountGuided();",resolveDir:root,sourcefile:'guided-tools-dom.tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',jsxImportSource:'preact',metafile:true});
 assert.equal(Object.keys(bundle.metafile.inputs).some(path=>path.includes('mcpStdioSession')||path.includes('airkctl/runner')||path.endsWith('/explorerEvidence.ts')),false,'browser graph must never gain native process transport');
 for(const [route,tool,label,value]of routes)test(`guided browser workflow ${route} submits native arguments and preserves complete observations`,{skip:browserAvailable?false:'Chromium unavailable.'},async t=>{
- await browser.evaluate(`document.body.innerHTML='<div id="root"></div>';window.route=${JSON.stringify(route)};window.calls=[];window.current=true;window.capture={indexIds:['idx_'+'23'.repeat(16)],checkCurrent(){if(!window.current)throw Error('scope_changed');},async read(tool,args){this.checkCurrent();window.calls.push({tool,args});const info={content_hash:'78'.repeat(32),indexed_lines:4,source:{root:'synthetic',relative_path:'src/session.rs'},future_native:{retained:['all','fields']}};const logical=${JSON.stringify(route)}==='evidence/checker'?{members:[{index_id:this.indexIds[0],result:{structuredContent:info}}]}:{files:[{path:'src/session.rs',content_hash:'78'.repeat(32)}],items:[{file:0,kind:'definition',lines:[3,4],name:'refreshSession',signature:'fn refreshSession()'}],future_native:info.future_native};return {scopeIdentity:'56'.repeat(32),request:{tool,arguments:args},raw:{complete_original:logical,unknown_outer:{kept:true}},logical};}};Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copied=text}});`);
+ await browser.evaluate(`document.body.innerHTML='<div id="root"></div>';window.route=${JSON.stringify(route)};window.calls=[];window.current=true;window.capture={indexIds:['idx_'+'23'.repeat(16)],checkCurrent(){if(!window.current)throw Error('scope_changed');},async read(tool,args){this.checkCurrent();window.calls.push({tool,args});const info={content_hash:'78'.repeat(32),indexed_lines:4,source:{root:'synthetic',relative_path:'src/session.rs'},future_native:{retained:['all','fields']}};const logical=${JSON.stringify(route)}==='evidence/checker'?{members:[{index_id:this.indexIds[0],result:{structuredContent:info}}]}:{files:[{path:'src/session.rs',content_hash:'78'.repeat(32)}],items:tool==='references'?[]:[{file:0,kind:'definition',lines:[3,4],name:'refreshSession',signature:'fn refreshSession()'}],future_native:info.future_native};return {scopeIdentity:'56'.repeat(32),request:{tool,arguments:args},raw:{complete_original:logical,unknown_outer:{kept:true}},logical};}};Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copied=text}});`);
  await browser.evaluate(bundle.outputFiles[0].text);
  await browser.observed(`!!document.querySelector('form')`);
  await browser.evaluate(`(()=>{const label=[...document.querySelectorAll('label')].find(el=>el.textContent.startsWith(${JSON.stringify(label)})),input=label.querySelector('input,textarea');input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -25,7 +25,28 @@ for(const [route,tool,label,value]of routes)test(`guided browser workflow ${rout
   const paths = await captureFixturePage(browser, { origin: reviewFixture.origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: route.replace('/', '-') });
   paths.forEach(path => t.diagnostic(path));
  }
+ if (route === 'evidence/checker' && reviewFixture) {
+  const editor = await browser.evaluate(`(() => {
+    const label = document.querySelector('.airk-citation-editor');
+    const area = label.querySelector('textarea').getBoundingClientRect();
+    return {
+      labelAbove: label.firstElementChild.getBoundingClientRect().bottom <= area.top,
+      width: Math.round(area.width / label.closest('form').getBoundingClientRect().width * 100),
+      example: label.querySelector('code').textContent,
+    };
+  })()`);
+  assert.equal(editor.labelAbove, true);
+  assert.ok(editor.width >= 95);
+  assert.equal(editor.example, 'guides/tides.md:12');
+ }
  await browser.evaluate(`document.querySelector('.airk-technical-details summary').click()`);
+ if (route === 'code/references') assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Facts"]').innerText.includes('No text references matched in the files searched.')`), true);
+ if (route === 'code/symbols') assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Facts"]').innerText.includes('1 result shown.')`), true);
+ const actions = {
+  'code/symbols': 'Find symbols', 'code/references': 'Find text references', 'code/outline': 'Show file outline',
+  'docs/facts': 'Find document facts', 'evidence/inspector': 'Inspect source', 'evidence/checker': 'Check citations',
+ };
+ assert.equal(await browser.evaluate(`document.querySelector('form button[type="submit"]').textContent`), actions[route]);
  const read=await browser.evaluate('window.calls[0]');assert.equal(read.tool,tool);if(route!=='evidence/checker')assert.equal(read.args.name??read.args.path??read.args.since,value);else assert.equal(read.args.path,'src/session.rs');
  await browser.evaluate(`[...document.querySelectorAll('button')].find(el=>el.textContent==='Copy JSON').click()`);
  await browser.observed(`!!window.copied`);const copied=JSON.parse(await browser.evaluate('window.copied'));assert.deepEqual(copied.reads[0].raw.unknown_outer,{kept:true});assert.equal(copied.reads[0].request.tool,tool);

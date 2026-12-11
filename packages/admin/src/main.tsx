@@ -7,6 +7,7 @@ import { BrowserProjectPage } from './BrowserProjectPage';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER } from './browserRoutes';
 import { observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace } from './session';
+import { endsSession } from './envelope';
 import type { PreviousServiceExit } from '../../contracts-gen/i3';
 
 const managementTitle = () => appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), 'AIRK Management');
@@ -41,8 +42,9 @@ async function start(): Promise<void> {
     const previous = health?.kind === 'ok'
       ? (health.envelope.result as { observation?: { previous_exit?: PreviousServiceExit } } | undefined)?.observation?.previous_exit
       : undefined;
-    adoptBrowserSpace(route.space, instance, previous);
-    render(<App initialGate={{ kind: 'none' }} browserView={route.view} />, root);
+    const expired = health !== null && health.kind !== 'no_session' && endsSession(health);
+    if (!expired) adoptBrowserSpace(route.space, instance, previous);
+    render(<App initialGate={{ kind: expired ? 'expired' : 'none' }} browserView={route.view} />, root);
   } else {
     adoptBrowserSpace(route.space, null);
     render(<BrowserProjectPage route={route} />, root);

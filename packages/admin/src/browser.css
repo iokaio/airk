@@ -256,3 +256,44 @@
   font-size: var(--airk-panel-heading-size);
   margin: var(--airk-gap) 0;
 }
+
+.admin-console .airk-citation-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--airk-gap);
+  width: 100%;
+  margin-block: var(--airk-gap);
+}
+.admin-console .airk-citation-editor textarea {
+  width: 100%;
+  resize: vertical;
+}
+.gate.admin-session-gate {
+  max-width: none;
+  margin: 0;
+  padding: var(--airk-gap) 12px;
+  font-size: var(--airk-body-size);
+}
+.admin-session-gate > .panel {
+  padding: 9px;
+  border-radius: 0;
+}
+.admin-session-gate h1 {
+  font-size: var(--airk-heading-size);
+  margin: 0;
+}
+.admin-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--airk-gap);
+  margin-top: var(--airk-gap);
+}
+.admin-session-actions p {
+  margin: 0;
+}
+.admin-session-actions button {
+  min-height: var(--airk-control-height);
+  padding: 2px 7px;
+}

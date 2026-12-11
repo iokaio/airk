@@ -65,6 +65,11 @@ test('Overview keeps observed states and full public replies in the real Browser
       requests.push({ operation, input });
       let result;
       if (operation === 'service.health') {
+        if (service === 'expired') {
+          return response.writeHead(401, { 'Content-Type': 'application/json' })
+            .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: false,
+              error: { class: 'unauthenticated', code: 'session_expired', retryable: false } }));
+        }
         if (service === 'waiting') {
           await waiting;
           return response.writeHead(503, { 'Content-Type': 'application/json' })
@@ -257,6 +262,27 @@ test('Overview keeps observed states and full public replies in the real Browser
           const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'review-project-selection' });
           paths.forEach(path => t.diagnostic(path));
         }
+      });
+      await t.test('an expired session offers a local reopening instruction and offline Help', async () => {
+        service = 'expired';
+        const start = requests.length;
+        await browser.call('Page.navigate', { url: origin + route });
+        await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Your session expired"');
+        const gate = 'document.querySelector(".admin-session-gate")';
+        const help = gate + '.querySelector("button")';
+        assert.equal(await browser.evaluate(gate + '.querySelector("p").textContent'),
+          'Run airk open in a terminal to open a new session.');
+        assert.equal(await browser.evaluate(help + '.textContent'), 'Read offline Help');
+        assert.equal(await browser.evaluate('!!document.querySelector("nav, .airk-technical-details")'), false);
+        assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
+        if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
+          const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'session-expired' });
+          paths.forEach(path => t.diagnostic(path));
+        }
+        await browser.evaluate(help + '.click()');
+        await browser.observed('location.pathname.endsWith("/help") && !document.querySelector(".admin-session-actions")');
+        assert.equal(await browser.evaluate('!!document.querySelector(".airk-technical-details")'), false);
+        assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
       });
     } finally {
       settleHealth();
