@@ -12441,3 +12441,12 @@ Source and visual self-review covered all 17 scenes. The file and dimension audi
 ## 10 December 2026 · approved appearance and implementation design review
 
 The owner approved the [redesign](ui-redesign-proposal.md) with a default-dark AIRK Light/Dark control and a VS Code high-contrast override. The private Edge capture produced all 68 variant images and the historical comparison. The switch, both AIRK palettes, simulated high-contrast dark/light signals, recovery of the saved choice, dimensions, compact rows and private profile cleanup passed the mock harness. The six implementation plans and follow-up answers are recorded under Design decisions. Screen approval and the post-merge inventory scan remain open. This design work uses the previously verified human account and SID and changes proposal material only.
+
+
+### Host and console original inventory audit
+
+- Closed the eight occurrences reported at `2ea0bca93`. Editor recovery explains launch, setup and legacy terminal command failures. Outgoing screen evidence shows the named observations while Technical details keeps the exact reviewed attachment. The console names case retention, saved records and witnessed permission choices. Activity offers Load more against the retained recording. Incomplete exact-command input points to Records or Transfer.
+- The signed joins `6fa5b03d9` and `bf38c880d` preserve the existing host receipt flows and the Workbench previous and next recipe pages. The picker regression checks all three exact scoped reads and keeps the retained query out of native picker text.
+- Product fixes are `7ff524895`, `c67a66ed7` and `1d8bec030`. The capture driver is `2753ad057`. VS Code passed 535 tests with two skipped. Admin and shared UI passed 592 with four skipped. Nextest passed 75 selected console tests with four Cargo jobs. Scoped Clippy, format and repository checks passed.
+- The design lead approved all eight corrections, N14 and the first-page N22 capture. The receipts and absolute image paths are in the private `temp/host-console/final-audit-report.md`. Private editor and console windows closed. Visual evidence uses fictional receipts, with no service or agent launched for this audit. The execution guard verified the logged-in human and default output owner.
+- The local incremental-cache cleanup was rejected by automatic command review. The directory remains under the worktree target.
