@@ -988,7 +988,7 @@ Nested causes and operation-specific codes can accompany the transport errors. T
 
 | Capability | Owner | Status and reason |
 |---|---|---|
-| Discover other witnessed QA runs across sessions | Coordinator | Deferred for 1.9 pending the owner’s decision. The service needs a scoped list contract and a wire decision to discover runs beyond the open case, saved decisions and runs known in this session. This is an additional capability outside the 604 baseline occurrences. |
+| Discover other witnessed QA runs across sessions | Coordinator | The owner approved deferral until after 1.9 on 10 December 2026. The 1.9 console picker lists witnessed runs reachable from the open case, saved decisions and the current session. Discovering other runs from earlier sessions needs a service contract for listing runs within the selected scope. See [Known issues](known-issues.md). |
 
 ## Implementation review
 
