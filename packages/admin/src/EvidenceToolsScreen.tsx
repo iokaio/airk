@@ -71,8 +71,8 @@ export function EvidenceToolsScreen(props:{route:GuidedEvidenceRoute;scopeIdenti
   }catch(failure){const message=failure instanceof Error?failure.message:String(failure);setError('AIRK couldn’t finish this read. Check the selected folder and inputs.');if(inputs)setReport({inputs,scope:project,reads,error:message});}
   finally{setBusy(false);}
  };
- const copy=async(text:string)=>{try{await navigator.clipboard.writeText(text);}catch(failure){setError(`Clipboard write failed. Select or export the complete retained result below. ${failure instanceof Error?failure.message:String(failure)}`);}};
- const save=(name:string,text:string,type?:string)=>{try{download(name,text,type);}catch(failure){setError(`Export failed; the complete result remains below. ${failure instanceof Error?failure.message:String(failure)}`);}};
+ const copy=async(text:string)=>{try{await navigator.clipboard.writeText(text);}catch{setError('Couldn’t copy the evidence. Export it to save a copy.');}};
+ const save=(name:string,text:string,type?:string)=>{try{download(name,text,type);}catch{setError('Couldn’t export the evidence. You can still copy it from Technical details.');}};
  const more=async(shown:FactListView,position:number)=>{
   if(!report||!shown.more||busy||props.disabled||stale||!lifetime.current.active)return;const epoch=lifetime.current.epoch;const current=()=>{if(!lifetime.current.active||lifetime.current.epoch!==epoch)throw Error('The original guided view was hidden or replaced.');};setBusy(true);setError('');
   const reads=[...report.reads];try{const capture=props.capture(),port={call:async(tool:NativeTool,args:Rec)=>{current();capture.checkCurrent();const result=await capture.read(tool,args);current();capture.checkCurrent();reads.push(result);return {payload:result.logical,rawPayload:result.raw,publication:publicationOf(result.logical)};}};

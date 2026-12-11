@@ -36,7 +36,10 @@ for(const [route,tool,label,value]of routes)test(`guided browser workflow ${rout
 test('clipboard denial is an explicit recoverable error and retains complete evidence', {skip:browserAvailable?false:'Chromium unavailable.'},async()=>{
  await browser.evaluate(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('denied_by_browser');}}});[...document.querySelectorAll('button')].find(el=>el.textContent==='Copy JSON').click()`);
  await browser.observed(`document.querySelector('.airk-technical-status')?.textContent.includes('Could not copy technical details')`);
- assert.equal(await browser.evaluate(`!!document.querySelector('.airk-technical-details')`),true);
+ await browser.evaluate(`[...document.querySelectorAll('button')].find(el=>el.textContent==='Copy complete guided run Markdown').click()`);
+ await browser.observed(`[...document.querySelectorAll('[role="alert"]')].some(node=>node.textContent==='Couldn’t copy the evidence. Export it to save a copy.')`);
+ assert.equal(await browser.evaluate(`document.body.innerText.includes('denied_by_browser')`),false);
+ assert.equal(await browser.evaluate(`document.querySelector('.airk-technical-details').open`),true);
 });
 test('citation check visibly discloses its 25-file bound and preserves every attempted raw reply', {skip:browserAvailable?false:'Chromium unavailable.'},async()=>{
  await browser.evaluate(`window.calls=[];const area=document.querySelector('form textarea');area.value=['Original report narrative retained in full.',...Array.from({length:26},(_,i)=>'src/file-'+i+'.rs:3')].join(String.fromCharCode(10));area.dispatchEvent(new Event('input',{bubbles:true}));Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copied=text}});window.copied=undefined;`);
