@@ -36,3 +36,9 @@ Diagnose each pre-existing failure to its root cause on Windows and on hosted CI
 ## Hosted CI state
 
 Hosted CI had not passed since 3 November 2026 (1.8.7). On 11 December, run `48817691968` on `6e4fc9567` reached the full test steps for the first time in weeks. Results: Linux, 131 failed and 1 timed out of 5,875, mostly fixture registry deadlines; Windows, 47 agent-configuration tests refused a temp parent that other accounts can write to; macOS, 4 failures; the container, one service rpc failure. These are being fixed before 1.9 (branches `fix/ci-linux` and `fix/ci-final2`), not deferred.
+
+## Follow-ups from the 1.9 CI fixes
+
+- **Scorer waiting behind heavy indexing.** Indexing can no longer starve the scorer of memory, and the reverse is fixed for the scorer-first order. But heavy indexing that already fills the ordinary budget can still make a later scorer reservation wait (`airk-kernel` `service_resources.rs`, around lines 504–540). That would show as slower scored searches while a large index builds. Add an indexing-first test, and decide on a fair policy. (Copilot review of `20bc478d2`, non-blocker B.)
+- **Resident limit after reconfiguration.** `reconfigure()` derives the resident limit from the raised background limit, where `new()` uses the ordinary limit. This predates 1.9. (Non-blocker A.)
+- **Linux PDF launch limits.** Add direct unit tests for `launch_limits` and `limit_parser_address_space`. (Non-blocker C.)
