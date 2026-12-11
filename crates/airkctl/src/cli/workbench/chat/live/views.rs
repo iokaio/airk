@@ -876,6 +876,8 @@ pub(super) fn record_class(
     }
 }
 
+const RECORDS_MORE: &str = include_str!("records-more-label.txt");
+
 fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> {
     use airk_core::workbench_records::reads::{
         CitationRelation, NativeReadWorkResponse, ProjectWorkListItem, ProjectWorkListOutcome,
@@ -932,8 +934,9 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
             };
             let continuation = page.next_cursor.as_ref().map(|_| {
                 format!(
-                    "\n{} linked records loaded. More records available.",
-                    page.references.len()
+                    "\n{} linked records loaded. {}",
+                    page.references.len(),
+                    RECORDS_MORE.trim_end()
                 )
             });
             let Some(record) = page.record else {
@@ -1004,7 +1007,7 @@ fn record_summary(body: &serde_json::Value) -> Result<String, super::ErrorLine> 
         }
     };
     if more {
-        let _ = write!(text, "\n{} loaded. More records available.", rows.len());
+        let _ = write!(text, "\n{} loaded. {}", rows.len(), RECORDS_MORE.trim_end());
     }
     if rows.is_empty() && !more {
         text.push_str("\nNo records were returned.");
