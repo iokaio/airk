@@ -101,6 +101,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private readonly reviewSnapshots = new Map<string, string>();
     private reviewSnapshotProvider?: vscode.Disposable;
     private activeTransport?: AirkctlToolSession;
+    private readonly outlineTransports = new Set<AirkctlToolSession>();
     private scoringObservation = 0;
     private permissionTimer?: ReturnType<typeof setTimeout>;
 
@@ -391,20 +392,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 })) };
             }));
             if(!current()) return;
-            const titleReads: import('./evidenceReads').EvidenceObservation[] = [];
-            const projected=await projectEditorPassages(payload,catalog,query,generation,async (indexId,projectIds,path,revision)=>{
-                const outlineTransport = open && !projectIds.length ? this.evidenceTransport(indexId) : transport;
-                try {
-                    const read=await readEditorEvidence(outlineTransport,{tool:'airk_outline',arguments:{
-                        path,origin_publication:revision,compact:false,limit:100,max_bytes:16384}},
-                        {project_ids:[...projectIds],index_ids:[indexId],member_availability:'report'});
-                    titleReads.push(read.observation);
-                    return read.payload;
-                } finally {
-                    if (outlineTransport !== transport) outlineTransport.close();
-                }
-            },()=>{if(!current()) throw Error('The workspace changed during source discovery.');});
-            if(!current()) return;
+            const { loadOutlines, ...projected } = projectEditorPassages(payload, catalog, query, generation);
             const results=projected.results.map(row=>{
                 const retained=this.state.composer.items.find(item=>!('screen_context' in item.origin)
                     && item.origin.index_id===row.indexId && item.origin.source_root_id===row.origin.source_root_id
@@ -413,10 +401,32 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 return retained ? {...row,id:retained.id} : row;
             });
             owner.observeSelectedScope?.(payload.selection);
-            this.state={...this.state,...projected,titleReads,results,busy:false,initialized:true,codeScoring:scoring,scoringWithheld,resultStale,
+            this.state={...this.state,...projected,results,busy:false,initialized:true,codeScoring:scoring,scoringWithheld,resultStale,
                 roots:catalog.map(({id,name,root})=>({id,name,root})),
                 scope:open ? selected as unknown as SearchState['scope'] : owner.selectedScopeObservation(), searchRead:observed.observation};
             this.send();
+            // Optional source names cannot invalidate the retained search or its window grant.
+            void loadOutlines(async (indexId, projectIds, path, revision, retain) => {
+                const outlineTransport = open
+                    ? this.evidenceTransport(projectIds.length ? undefined : indexId, false)
+                    : new AirkctlToolSession(this.deps.session, { window: true, requireWindowScope: selection }, {
+                        windowReadScope: () => current() ? owner.retryScope() : undefined,
+                    });
+                this.outlineTransports.add(outlineTransport);
+                try {
+                    const read = await readEditorEvidence(outlineTransport, { tool: 'airk_outline', arguments: {
+                        path, origin_publication: revision, compact: false, limit: 100, max_bytes: 16384,
+                    } }, { project_ids: [...projectIds], index_ids: [indexId], member_availability: 'report' }, 15000);
+                    retain(read.observation);
+                    return read.payload;
+                } finally {
+                    outlineTransport.close();
+                    this.outlineTransports.delete(outlineTransport);
+                }
+            }, current, ({ titles, ...outlines }) => {
+                this.state = { ...this.state, ...outlines, results: this.state.results.map((row, i) => ({ ...row, name: titles[i] })) };
+                this.send();
+            }).catch(() => { /* Optional presentation cannot report a search failure. */ });
         } catch(error) {
             if(generation===this.generation) this.error(error instanceof Error ? error.message : String(error));
         } finally {transport.close(); if(this.activeTransport===transport)this.activeTransport=undefined;}
@@ -435,13 +445,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.send();
     }
 
-    private evidenceTransport(originIndex?: string): AirkctlToolSession {
+    private evidenceTransport(originIndex?: string, observeRefusal = true): AirkctlToolSession {
         const route = this.deps.host.windowScope.readRoute();
         const workspace = route?.state === 'workspace' ? route.workspace : undefined;
         const selection = workspace ? originIndex ? { open: { indexes: [originIndex], sets: [] } } : { workspace } : { window: true };
         return new AirkctlToolSession(this.deps.session, selection, {
             windowReadScope: () => this.deps.host.windowScope.retryScope(),
-            windowReadFailed: code => this.deps.host.windowScope.refused(code),
+            windowReadFailed: observeRefusal ? code => this.deps.host.windowScope.refused(code) : undefined,
         });
     }
 
@@ -1179,7 +1189,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const codeScoringMessage = this.state.codeScoring && searchScoringSummary(this.state.codeScoring);
         void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
-    private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
+    private cancelRead(): void {
+        this.activeTransport?.close();
+        this.activeTransport = undefined;
+        for (const transport of this.outlineTransports) transport.close();
+        this.outlineTransports.clear();
+    }
     private cancelPreview(): void { this.previewGeneration++; }
     private digestDraft(composer: ComposerState, scope: import('../generated/i2').SelectedScopeObservation): string {
         return createHash('sha256').update(canonical(draftFor(composer, scope)), 'utf8').digest('hex');

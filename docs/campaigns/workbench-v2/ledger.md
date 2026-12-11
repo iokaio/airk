@@ -12743,3 +12743,32 @@ socket case passed. The base retention case passed after moving scratch
 out of the home directory's ACL ancestry. With the patch, all four
 named cases and the exact usage-report replay test passed on Neo.
 SSH and console both reported UID 501.
+
+### Workbench passage search latency on 11 December 2026
+
+The editor publishes the validated native passages and clears Searching before
+asking for source outlines. The browser already published passages first.
+Both hosts now update titles as the outlines arrive, with four reads in flight
+per search and one read per source and publication, up to 32. An unavailable
+outline leaves the original passage title and search results usable.
+
+The installed 1.8.231 editor showed its first results at 65.672 seconds with
+32 hits, all 10 scoring pairs completed, and 25 supplemental title reads.
+The editor trace did not timestamp native completion separately. The matched
+ready CLI request took 3.547 seconds. The 9.586-second CLI read was taken
+while indexing.
+
+The same scoped fixture reduced the editor host's time to its first results
+message from 1,166.7 ms at `dab65b6a4` to 157.0 ms with this fix, about 87%.
+The fixture returns 32 hits from 25 files and delays the native search by
+150 ms and each outline by 40 ms. The base waited for all 25 outlines.
+With the fix the results message followed the native reply by 2.6 ms, before
+any outline finished. These are fixture timings with the actual editor host
+and simulated native replies. The installed run records the original build.
+
+Compile with `npm run compile --prefix packages/vscode`. Run
+`node --test --test-name-pattern 'latency fixture' packages/vscode/out/test/workbenchSearch.test.js`
+for the timing. For the baseline, set `AIRK_TEST_SEARCH_LATENCY_BASELINE` to
+the absolute path of the compiled `out/workbench/panel.js` from `dab65b6a4`.
+The browser build was staged privately with
+`node packages/admin/build.mjs --output temp/admin-assets`.

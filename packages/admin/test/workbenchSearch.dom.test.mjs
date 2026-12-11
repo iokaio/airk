@@ -206,6 +206,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
   const path = projectBase + '/workbench/search';
   const requestedOutline = Promise.withResolvers();
   const releaseOutline = Promise.withResolvers();
+  let outlineCalls = 0;
   const searchEntered = Promise.withResolvers();
   const releaseSearch = Promise.withResolvers();
   const describing = Promise.withResolvers();
@@ -252,6 +253,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
       if (queryText === 'read unavailable') result = { status: 'tool_result', result: { isError: true,
         structuredContent: { error: { code: 'workbench_search_unavailable' } } } };
     } else if (tool === 'airk_outline') {
+      outlineCalls++;
       requestedOutline.resolve(request);
       await releaseOutline.promise;
       result = { status: 'tool_result', result: { isError: true,
@@ -310,13 +312,12 @@ test('browser Workbench renders indexed passages while their optional outlines a
   assert.deepEqual(outline.selection.index_ids, [index.id]);
   assert.equal(outline.method.tools_call.arguments.origin_publication, index.publication.token);
   assert.equal(await browser.evaluate('document.querySelector("#wb-query").form.querySelector("button[type=submit]").disabled'), false);
+  await browser.evaluate('document.querySelector(".wk-result-inspect").click()');
+  await browser.observed('document.querySelector(".wk-source .wk-source-actions button")?.disabled === false');
   releaseOutline.resolve();
   await browser.observed('document.body.innerText.includes("Source outline unavailable · src/csv.rs")');
   assert.match(await browser.evaluate(results + '.innerText'), /src\/csv\.rs/);
-  if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) {
-    await browser.evaluate('document.querySelector(".wk-search-options").open = false;document.querySelector(".wk-result-inspect").click()');
-    await browser.observed('document.querySelector(".wk-source .wk-source-actions button")?.disabled===false');
-  }
+  assert.equal(outlineCalls, 1, 'distinct passages from the same source share one outline even while inspecting a result');
   await captureReview(t, browser, origin, 'search');
   const search = async text => {
     await browser.evaluate('{const query=document.querySelector("#wb-query");query.value='+ JSON.stringify(text) +

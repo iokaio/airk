@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import Module from 'node:module';
 import { Script } from 'node:vm';
 import test from 'node:test';
+import { setTimeout as simulatedDelay } from 'node:timers/promises';
 import { WorkbenchOwnerError } from '../airkctl/workbenchOwner';
 
 const wire = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/wire/workbench_scope_evidence_cases.json'), 'utf8'));
@@ -94,7 +95,7 @@ test('source discovery binds the nested native WindowScope and caches only its c
     assert.equal(calls, 4, 'an incomplete source page never enters the cached catalog');
 });
 
-test('13.5 and 13.7 project a passage from a namespaced Windows index root', async () => {
+test('13.5 and 13.7 project a passage from a namespaced Windows index root', () => {
     const { projectEditorPassages } = require('../workbench/searchProjection') as typeof import('../workbench/searchProjection');
     const index = indexIds[0], rootId = 'src_' + '19'.repeat(16), collection = 'fixture';
     const root = 'D:\\indexed\\fixture', relative = 'docs/use.md';
@@ -113,12 +114,12 @@ test('13.5 and 13.7 project a passage from a namespaced Windows index root', asy
     const sources = [{ id: rootId, index_id: index, canonical_path: backing, aliases: [] }];
     const selected = { id: index, name: 'Fixture', root: backing, collection, sources, open: true as const };
     const project = (value: typeof payload, catalog = selected) =>
-        projectEditorPassages(value, [catalog], 'citation', 1, async () => ({ members: [] }), () => {});
-    const result = (await project(payload)).results[0];
+        projectEditorPassages(value, [catalog], 'citation', 1);
+    const result = project(payload).results[0];
     assert.equal(result.root, root);
     assert.equal(result.startLine, 8);
     assert.deepEqual(result.origin, { index_id: index, source_root_id: rootId, source_relative_path: relative, project_ids: [], publication });
-    await assert.rejects(project(payload, { ...selected, root: root + '-other' }), /granted root, indexed revision or locator/);
+    assert.throws(() => project(payload, { ...selected, root: root + '-other' }), /granted root, indexed revision or locator/);
     for (const change of [
         { source_root_id: 'src_' + '21'.repeat(16) },
         { publication_ref: { member: 1 } },
@@ -126,13 +127,13 @@ test('13.5 and 13.7 project a passage from a namespaced Windows index root', asy
     ]) {
         const bad = structuredClone(payload);
         Object.assign(bad.ranking[0].origin, change);
-        await assert.rejects(project(bad), /granted root, indexed revision or locator/);
+        assert.throws(() => project(bad), /granted root, indexed revision or locator/);
     }
 });
 
 class Disposable { constructor(private readonly action: () => void = () => {}) {} dispose() { this.action(); } }
 class Emitter<T> { readonly listeners = new Set<(value: T) => void>(); event = (listener: (value: T) => void) => { this.listeners.add(listener); return new Disposable(() => this.listeners.delete(listener)); }; fire(value: T) { for (const listener of [...this.listeners]) listener(value); } }
-function loadWithVscode(stub: any, result?: { show(state: unknown): void }) {
+function loadWithVscode(stub: any, result?: { show(state: unknown): void }, panelPath = '../workbench/panel') {
     const loader = Module as unknown as { _load: (name: string, ...args: any[]) => any };
     const original = loader._load;
     loader._load = function (name: string, ...args: any[]) {
@@ -142,10 +143,10 @@ function loadWithVscode(stub: any, result?: { show(state: unknown): void }) {
     };
     try {
         delete require.cache[require.resolve('../workbench/index')];
-        delete require.cache[require.resolve('../workbench/panel')];
+        delete require.cache[require.resolve(panelPath)];
         delete require.cache[require.resolve('../workbench/export')];
         delete require.cache[require.resolve('../workbenchRecipes')];
-        return { api: require('../workbench/index'), panelApi: require('../workbench/panel'), exportApi: require('../workbench/export'),
+        return { api: require('../workbench/index'), panelApi: require(panelPath), exportApi: require('../workbench/export'),
             recipesApi: require('../workbenchRecipes') as typeof import('../workbenchRecipes') };
     } finally { loader._load = original; }
 }
@@ -218,6 +219,178 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value),
         disposePanel: () => disposePanel?.(), changeVisibility: (visible: boolean) => changeVisibility?.(visible) };
 }
+
+function passageSearchFixture(options: {
+    beforeNativeReply?(): Promise<void>;
+    beforeOutlineReply(file: string): Promise<void>;
+    panelPath?: string;
+    sourceCount?: number;
+}) {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub, undefined, options.panelPath);
+    const index = indexIds[0], rootId = 'src_' + '19'.repeat(16), collection = 'fixture';
+    const grant = { namespace: collection, project_ids: [originProject], index_ids: [index], expected_catalog_revision: 1 };
+    const selection = { ...selectedScope, index_ids: [index] };
+    const incarnation = '39'.repeat(16), revision = '94'.repeat(32);
+    const publication = { token: ['airk-r1', incarnation, 3, revision].join(':'), collection, generation: 3, incarnation, revision };
+    const files = Array.from({ length: options.sourceCount ?? 25 }, (_, i) => 'docs/source-' + (i + 1) + '.md');
+    const hash = '16'.repeat(32);
+    const origin = (file: string) => ({
+        index_id: index, source_root_id: rootId, source_relative_path: file,
+        project_ids: [originProject], publication_ref: { member: 0 },
+    });
+    const scope_observation = {
+        selection: selection.selection, members: [{ index_id: index, source_root_ids: [rootId], memberships: [{ project_id: originProject }] }],
+    };
+    const query_scope = { index_ids: [index], project_ids: [originProject], member_availability: 'report' };
+    const combined = (result: unknown, ranking: unknown) => ({
+        schema: 'airk.combined-read/1', selection,
+        publication_vector: { members: [{ index_id: index, state: 'published', publication }] },
+        members: [{ index_id: index, outcome: 'complete', result }], ranking,
+    });
+    const outlineFiles: string[] = [];
+    let inFlight = 0, peak = 0, finished = 0, refusals = 0;
+    let startedAt = 0, nativeAt = 0;
+    Object.assign(f.host.windowScope, {
+        managementSelection: () => grant,
+        retryScope: () => ({ scope_identity: selection.selection.scope_identity, window_scope_selection: grant }),
+        searchScopeChoices: () => ({ revision: 1, projects: [{ id: originProject, name: 'Project' }],
+            indexes: [{ id: index, name: 'Coastal Atlas', backing: { root: roots[0].root, collection } }] }),
+        refused: () => { refusals++; },
+    });
+    f.session.invoke = async argv => {
+        f.invocations.push([...argv]);
+        const args = JSON.parse(argv[argv.indexOf('--args') + 1]);
+        const reply = (value: Record<string, unknown>) => ({
+            exitCode: 0, class: 'success', stdout: JSON.stringify({
+                content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value,
+            }), stderr: '',
+        });
+        if (argv[2] === 'airk_parse') return reply({
+            schema: 'airk.workbench.result/1', executed: true, status: 'complete',
+            plan: { query_scope, scope_identity: 'snapshot' },
+            steps: [{ id: 'sources', tool: 'query_scope', status: 'complete', result: {
+                schema: 'airk.query-scope/1', view: 'sources', selection, scope_identity: 'snapshot',
+                items: [{ index_id: index, project_id: originProject, source_root_id: rootId, original_root: roots[0].root,
+                    aliases: [], scope: [{ kind: 'subtree', source_root_id: rootId, path: '' }] }],
+            } }],
+        });
+        if (argv[2] === 'airk_search') {
+            startedAt = performance.now();
+            const hits = [...files, ...files.slice(0, Math.max(0, 32 - files.length))].map((file, i) => ({
+                text: 'Indexed passage ' + (i + 1),
+                citation: { path: file, start_line: 8 + i, end_line: 8 + i, content_hash: hash },
+            }));
+            const result = reply(combined({ scope_observation, hits }, hits.map((hit, i) => ({
+                index_id: index, origin: origin(hit.citation.path), result_pointer: '/members/0/result/hits/' + i,
+            }))));
+            await options.beforeNativeReply?.();
+            nativeAt = performance.now();
+            return result;
+        }
+        assert.equal(argv[2], 'airk_outline');
+        const { path: file } = args;
+        assert.equal(args.origin_publication, publication.token);
+        assert.deepEqual(args.index_ids, [index]);
+        assert.deepEqual(args.project_ids, [originProject]);
+        outlineFiles.push(file);
+        peak = Math.max(peak, ++inFlight);
+        try {
+            await options.beforeOutlineReply(file);
+            if (file === files[1]) return reply({ error: { code: 'window_scope_not_granted' } });
+            const facts = file === files[0] ? [{ kind: 'heading', name: 'Reviewed section',
+                citation: { path: file, start_line: 1, end_line: 40, content_hash: hash } }] : [];
+            return reply(combined({ facts }, facts.map(() => ({
+                index_id: index, origin: origin(file), result_pointer: '/members/0/result/facts/0',
+            }))));
+        } finally { inFlight--; finished++; }
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine() {} } });
+    return { panel, files, outlineFiles, measurements: () => ({ startedAt, nativeAt, inFlight, peak, finished, refusals }),
+        run: () => f.send({ type: 'search', kind: 'passages', query: 'Indexed passage' }),
+        rendered: () => f.posted.filter(message => message.type === 'state').at(-1)?.state as import('../workbench/contracts').SearchState };
+}
+
+test('Workbench posts 32 usable passages before the 25 optional outlines and updates completed sources independently', async () => {
+    const gates = new Map<string, () => void>();
+    const fixture = passageSearchFixture({ beforeOutlineReply(file) {
+        return new Promise<void>(resolve => { gates.set(file, resolve); });
+    } });
+    const { panel, files, outlineFiles, rendered, run, measurements } = fixture;
+    await panel.open();
+    try {
+        run();
+        await until(() => outlineFiles.length >= 4 || !!rendered()?.error, 'four optional reads did not start');
+        const initial = rendered();
+        assert.equal(initial.error, undefined);
+        assert.equal(initial.busy, false);
+        assert.equal(initial.results.length, 32);
+        assert.equal(initial.results[0].name, 'source-1.md');
+        assert.ok(initial.searchRead);
+        assert.deepEqual(outlineFiles, files.slice(0, 4));
+        assert.equal(measurements().finished, 0);
+
+        gates.get(files[1])!();
+        await until(() => !!rendered().outlineNotes?.length && outlineFiles.length >= 5, 'refused outline was not disclosed');
+        assert.equal(rendered().error, undefined);
+        assert.equal(rendered().busy, false);
+        assert.equal(rendered().results[1].name, 'source-2.md');
+        assert.deepEqual(rendered().outlineNotes, ['Source outline unavailable · docs/source-2.md']);
+        assert.equal(measurements().refusals, 0, 'an optional refusal does not invalidate the search scope');
+
+        gates.get(files[0])!();
+        await until(() => rendered().results[0]?.name === 'Reviewed section', 'completed outline was not published');
+        assert.equal(rendered().results[25].name, 'Reviewed section', 'distinct hits in one source share its read');
+        assert.deepEqual(rendered().results.map(hit => hit.id), initial.results.map(hit => hit.id));
+        assert.equal(measurements().inFlight, 4);
+        for (const file of files.slice(2)) {
+            await until(() => gates.has(file), 'optional read was not scheduled: ' + file);
+            gates.get(file)!();
+        }
+        await until(() => rendered().titleReads?.length === 25, 'the optional read receipts were not posted');
+        assert.deepEqual(outlineFiles, files);
+        assert.equal(measurements().peak, 4);
+        assert.equal(rendered().busy, false);
+        assert.equal(rendered().results.length, 32);
+    } finally {
+        panel.dispose();
+        for (const release of gates.values()) release();
+    }
+});
+
+test('Workbench bounds optional outline requests even when a search reply exceeds its requested limit', async () => {
+    const fixture = passageSearchFixture({ sourceCount: 35, beforeOutlineReply: async () => {} });
+    await fixture.panel.open();
+    try {
+        fixture.run();
+        await until(() => !!fixture.rendered()?.outlineNotes?.length && fixture.rendered().titleReads?.length === 32
+            || !!fixture.rendered()?.error, 'capped outline reads did not settle');
+        assert.equal(fixture.rendered().error, undefined);
+        assert.equal(fixture.rendered().results.length, 35);
+        assert.equal(fixture.rendered().results[34].name, 'source-35.md');
+        assert.deepEqual(fixture.outlineFiles, fixture.files.slice(0, 32));
+        assert.match(fixture.rendered().outlineNotes!.join(' '), /Some sources were left with their original passage titles/);
+    } finally { fixture.panel.dispose(); }
+});
+
+test('Workbench measures first results with a 32-hit, 25-source scoped latency fixture', async t => {
+    const fixture = passageSearchFixture({
+        panelPath: process.env.AIRK_TEST_SEARCH_LATENCY_BASELINE,
+        beforeNativeReply: () => simulatedDelay(150),
+        beforeOutlineReply: () => simulatedDelay(40),
+    });
+    await fixture.panel.open();
+    try {
+        fixture.run();
+        await until(() => fixture.rendered()?.results.length > 0 || !!fixture.rendered()?.error, 'search did not post results');
+        const first = performance.now();
+        const { startedAt, nativeAt, finished, peak } = fixture.measurements();
+        assert.equal(fixture.rendered().error, undefined);
+        assert.equal(fixture.rendered().busy, false);
+        assert.equal(fixture.rendered().results.length, 32);
+        t.diagnostic('first results ' + (first - startedAt).toFixed(1) + ' ms · native reply ' + (nativeAt - startedAt).toFixed(1)
+            + ' ms · post-reply ' + (first - nativeAt).toFixed(1) + ' ms · ' + finished + ' outlines finished · peak ' + peak);
+    } finally { fixture.panel.dispose(); }
+});
 
 test('tree search sends exact native node filters and refuses foreign hits before follow-up reads', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);

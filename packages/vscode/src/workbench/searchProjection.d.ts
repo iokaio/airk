@@ -27,7 +27,12 @@ export interface PassageIndex extends IndexedRoot {
     readonly sources: readonly Record<string, unknown>[];
     readonly open?: true;
 }
-export type ReadOutline = (index:string, projects:readonly string[], path:string, revision:string) => Promise<Record<string,unknown>>;
+type OutlineReceipt = import('./evidenceReads').EvidenceObservation;
+type ReadOutline = (index: string, projects: readonly string[], path: string, revision: string,
+    retain: (receipt: OutlineReceipt) => void) => Promise<Record<string, unknown>>;
+type OutlineProgress = Pick<SearchState, 'outlineEntries' | 'outlineNotes' | 'titleReads'> & { titles: string[] };
+export type EditorPassageProjection = Pick<SearchState, 'results' | 'coverage' | 'partial' | 'searchLimitNote'> & {
+    loadOutlines(read: ReadOutline, current: () => boolean, publish: (progress: OutlineProgress) => void): Promise<void>;
+};
 export function projectEditorPassages(payload: Record<string, unknown>, indexes: readonly PassageIndex[],
-    query: string, generation: number, readOutline: ReadOutline, check: () => void):
-    Promise<Pick<SearchState, 'results' | 'coverage' | 'partial' | 'outlineEntries' | 'outlineNotes' | 'searchLimitNote'>>;
+    query: string, generation: number): EditorPassageProjection;

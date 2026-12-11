@@ -13,7 +13,7 @@ import { body, isCatalogId, OPS } from './operations';
 import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
-  absoluteRoot, array, browseChild, citedText, directFolderPath, fields, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,
+  absoluteRoot, array, browseChild, citedText, directFolderPath, enrichPassageOutlines, fields, outlineHeadings, passageTitle, projectCode, projectDocuments, projectPassages,
   relativePath, rootContains, rootKey, string, workerStartRefusal,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
@@ -411,39 +411,29 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           || hit.relative!==tree.file.path || hit.revision!==tree.file.origin.publication.token))){
           throw Error('A passage belongs to a different tree item or publication. Refresh the listing.');
         }
-        result.citations = projected.citations;
+        result.citations = projected.citations.map(hit => ({ ...hit, title: passageTitle(hit, []) }));
         result.coverage.push(...projected.coverage);
         result.partial ||= projected.partial;
         if (result.citations.length === 0) return result;
 
         // The validated passages are usable while optional same-publication titles load.
         showPassages?.(result);
-        const outlines = new Map<string,SearchCitation[]>();
-        const titleReads: NativePacket[] = [];
-        const notices = [...result.notices];
-        const citations: SearchCitation[] = [];
-        for (const hit of result.citations) {
-          const key = JSON.stringify([selection,hit.indexId,hit.rootId,hit.relative,hit.revision]);
-          let facts = outlines.get(key);
-          if (!facts) {
-            const index = scope.indexes.find(index=>index.id===hit.indexId)!;
-            try {
-              const outline = await read(projectSelection(project,[index.id]),'airk_outline',{
-                path:hit.path,origin_publication:hit.revision,compact:false,limit:100,max_bytes:16384,
-              },check,packet=>titleReads.push(packet));
-              const names = projectDocuments(outline,[index]);
-              facts = names.citations;
-              if (names.partial) notices.push('Partial source outline · '+hit.relative);
-            } catch {
-              check();
-              facts = [];
-              notices.push('Source outline unavailable · '+hit.relative);
-            }
-            outlines.set(key,facts);
-          }
-          citations.push({ ...hit, title: passageTitle(hit,facts) });
-        }
-        return { ...result, citations, notices, titleReads, outlineEntries: outlineHeadings(outlines.values()) };
+        let enriched = result;
+        const current = () => {
+          try { check(); return true; } catch { return false; }
+        };
+        await enrichPassageOutlines<NativePacket>(result.citations, async (hit, retain) => {
+          const index = scope.indexes.find(index => index.id === hit.indexId)!;
+          const outline = await read(projectSelection(project, [index.id]), 'airk_outline', {
+            path: hit.path, origin_publication: hit.revision, compact: false, limit: 100, max_bytes: 16384,
+          }, check, retain);
+          return projectDocuments(outline, [index]);
+        }, current, ({ titles, outlineEntries, outlineNotes, titleReads }) => {
+          enriched = { ...result, citations: result.citations.map((hit, i) => ({ ...hit, title: titles[i] })),
+            notices: [...result.notices, ...outlineNotes], titleReads, outlineEntries };
+          showPassages?.(enriched);
+        });
+        return enriched;
       }
       const input = kind === 'code' ? defaultCodeSearch(query)
         : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };

@@ -71,7 +71,7 @@ export function WorkbenchSearchScreen(props: {
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
   const [result, setResult] = useState<WorkbenchSearchResult>();
-  useLayoutEffect(() => { props.reportCoverage?.(result?.coverage); }, [props.reportCoverage, result]);
+  useLayoutEffect(() => { props.reportCoverage?.(result?.coverage); }, [props.reportCoverage, result?.coverage]);
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
   const [viewer, setViewer] = useState<Viewer>();
@@ -79,7 +79,7 @@ export function WorkbenchSearchScreen(props: {
   const observation = useMemo(() => headerSearch && result && (result.partial || props.role === 'Developer') && activity === 'Search'
     ? selectionCoverage(result.query, result.coverage, result.citations, viewer?.citation) : undefined, [headerSearch, result, activity, props.role, viewer?.citation]);
   useLayoutEffect(() => { props.reportSelection?.(observation); }, [observation]);
-  const exportPages = useMemo(() => evidenceExportPages(result?.native ?? []), [result]);
+  const exportPages = useMemo(() => evidenceExportPages(result?.native ?? []), [result?.native]);
   const sourceExportPages = useMemo(() => evidenceExportPages(viewer?.native ? [viewer.native] : []), [viewer]);
   const [chatNote, setChatNote] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -87,6 +87,7 @@ export function WorkbenchSearchScreen(props: {
   const viewerTitle = useRef<HTMLHeadingElement>(null);
   const session = useRef(currentSession());
   const serial = useRef(0);
+  const viewerSerial = useRef(0);
   const visible = useContext(PageVisible);
   const active = useRef(visible);
   active.current = visible;
@@ -147,7 +148,7 @@ export function WorkbenchSearchScreen(props: {
     window.addEventListener('focus', focused);
     void refresh();
     return () => { live = false; window.removeEventListener('focus', focused); };
-  }, [result, localModel, visible, activity, impactScope, index, workspace, kind]);
+  }, [result?.native, localModel, visible, activity, impactScope, index, workspace, kind]);
 
   function navigate(next: Activity, report = true) {
     setActivity(next);
@@ -219,14 +220,16 @@ export function WorkbenchSearchScreen(props: {
 
   async function open(citation: SearchCitation, button: HTMLButtonElement | undefined, collect = false) {
     if (!result || busy || viewer?.status === 'loading') return;
-    const ticket = ++serial.current;
-    const check = () => { if (!current(ticket)) throw Error('This viewer was closed.'); };
+    const searchTicket = serial.current;
+    const ticket = ++viewerSerial.current;
+    const viewing = () => current(searchTicket) && ticket === viewerSerial.current;
+    const check = () => { if (!viewing()) throw Error('This viewer was closed.'); };
     opener.current = button;
     setChatNote('');
     setViewer({ citation, status: 'loading' });
     try {
       const next = await port.open(result, citation, check);
-      if (current(ticket)) {
+      if (viewing()) {
         setViewer({ citation, status: next.content ? 'ready' : 'error', ...next.content, error: next.error, native: next.native, origin: next.origin });
         if (collect && next.content && next.origin && props.onChatContext) {
           const item = contextItem(retainedKey(citation),citation.title,next.origin,next.content.text,
@@ -236,7 +239,7 @@ export function WorkbenchSearchScreen(props: {
         }
       }
     } catch (error) {
-      if (current(ticket)) setViewer({ citation, status: 'error', error: error instanceof Error ? error.message : 'The source viewer is unavailable.' });
+      if (viewing()) setViewer({ citation, status: 'error', error: error instanceof Error ? error.message : 'The source viewer is unavailable.' });
     }
   }
 
@@ -253,7 +256,7 @@ export function WorkbenchSearchScreen(props: {
   }
 
   function closeViewer() {
-    serial.current++;
+    viewerSerial.current++;
     setViewer(undefined);
     setInspectSource(false);
     if (opener.current?.isConnected) opener.current.focus();
