@@ -41,6 +41,14 @@ export function previewRecipientProblem(composer: ComposerState): string | undef
     return 'Confirm the agent and working folder, then prepare the preview again.';
   }
   const binding = preview.binding;
+  const mode = binding?.effective_edit_mode;
+  if (mode && (composer.permission?.effective && mode !== composer.permission.effective
+      || !client.editModes.includes(mode) || mode === 'ask_before_editing' && !client.permissionRelay)) {
+    return 'Choose an editing level this agent supports, then preview again.';
+  }
+  if (mode === 'full_access' && composer.permission?.policy.full_access_acknowledged !== true) {
+    return 'Review and acknowledge Full access, then preview again.';
+  }
   const preparedFolder = binding ? nativeRoot(binding.working_directory) : folder;
   if (preview.clientId !== client.id || preview.draftRevision !== composer.revision
       || preview.request.destination !== client.destination || !preparedFolder || rootKey(preparedFolder) !== rootKey(folder)

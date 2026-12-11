@@ -252,7 +252,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
         lines: { first: 12, last: 12 }, text: 'Record the highest water level after the tide turns.',
       }] });
-      const client = { id: 'Harbor Code', version: '1.1', capabilitiesVerified: true, permissionRelay: true,
+      const client = { id: 'Harbor Code', version: '1.1', capabilitiesVerified: true, permissionRelay: true, editModes: ['ask_before_editing'],
         workingDirectory: 'C:\\Workspaces\\Coastal Atlas\\Survey guides', destination: 'Harbor Code', billingMode: 'Local' };
       const excerpt = { id: 'survey-excerpt', nativeId: 'ae'.repeat(16), label: 'Survey guide',
         originalText: 'Record the highest water level after the tide turns.', text: 'Record the highest water level after the tide turns.',
@@ -264,7 +264,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         history:[{role:'user',text:'Check whether the tide reading needs a time stamp.'}],
         attachment_utf8:attachment,attachment_budget_bytes:4096,context_enabled:true};
       const preview = { request, clientId: client.id, draftRevision: composer.revision,
-        binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination },
+        binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination, effective_edit_mode: 'ask_before_editing' },
         receipt: { included_item_ids: ['kept'], omissions: [{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}] } };
       await present({ ...composer, preview });
       const visible = 'document.body.innerText';
@@ -276,6 +276,10 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       assert.match(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText'), /Harbor Code · Billing · Local/);
       assert.ok(!(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText')).includes('Harbor Code · Harbor Code'));
       await capture('outgoing-preview');
+      await present({ ...composer, clients: [{ ...client, editModes: ['automatic'] }], preview });
+      await browser.observed(visible + '.includes("Choose an editing level this agent supports")');
+      assert.equal(await browser.evaluate('document.getElementById("send").disabled'), true);
+      assert.equal(await browser.evaluate('document.querySelector(".wk-rail [aria-current=page]").textContent'), 'Conversation');
       await present({ ...composer, clients: [{ ...client, destination: 'Another agent' }], preview });
       await browser.observed(visible + '.includes("draft, agent or working folder changed")');
       assert.equal(await browser.evaluate('document.getElementById("send").disabled'), true);
