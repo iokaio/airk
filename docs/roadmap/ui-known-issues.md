@@ -1,0 +1,34 @@
+# Known risks after 1.9: test failures that predate the UI redesign
+
+On 11 December 2026, the owner decided that these failures ship as known risks in 1.9 and are addressed after the release. None was caused by the 1.9 UI redesign. Each one fails the same way at `5aba71367`, the integration base before any UI branch merged.
+
+Evidence: the full local Windows validation of the integrated candidate (`60cfe5db3`), and a rerun of each failing test by name at `5aba71367` and from a short (39-character) checkout of `a1ac311d0`. The receipts are kept outside the repository with the validation run. The classification is summarised in `docs/campaigns/workbench-v2/ui-fix-inventory.md` under "Full local validation".
+
+These failures were observed on the owner's Windows workstation. Whether hosted CI reproduces them is recorded below once the 1.9 CI run completes.
+
+## Pre-existing failures
+
+| Area | Tests | Observed failure | Likely owner | Risk to users |
+| --- | --- | --- | --- | --- |
+| Workbench record store | `airk-service` `workbench_records::binding::tests::workbench_binding_scopes_receipts_and_stable_execution_identity`, `workbench_child_receipt_keeps_gaps_under_its_own_turn_and_closes_independently`, and the `workspace_changes::tests` cases `workspace_witness_hasher_waits_for_resource_admission_and_reports_the_budget`, `workspace_witness_labels_a_concurrent_edit_as_changed_during_the_turn`, `workspace_witness_outside_the_project_records_only_coverage` and `workspace_witness_without_a_source_policy_takes_no_baseline` | SQLite error 14 (cannot open) while opening the Workbench record database during bootstrap (`airk-store` `service/workbench_records/database.rs:162`). The failure persists from a short checkout path, so path length is not the cause. | Workbench record-store bootstrap | If this reproduces in a real installation, Workbench could fail to record turns or read records. The installed suite and the manual checklist (items 11 and 59) exercise recording on a real install. |
+| Workspace witness coverage | `workspace_witness_closed_during_the_baseline_records_a_missing_settlement`, `workspace_witness_without_drain_records_a_missing_settlement` | Panics at the expected coverage lookup (`workspace_changes/tests.rs:115`). The cause is not yet identified. | Workspace witness fixtures and recording | Change reports for a turn could miss a "missing settlement" note when a witness closes early. |
+| Recorder binding | `airk-service` `service_runtime::recording::evidence::tests::retained_refusals_preserve_independently_hashed_scope_escape_and_invalid_arguments` | `RecordingBindingMismatch` at the evidence append (`recording/evidence.rs:855`). | Service recording | Refused tool calls could fail to be recorded with their retained evidence. |
+| Storage relocation on Windows | `airk-store` `relocation::tests::plain_relocation_refuses_mixed_storage_with_a_root_only_in_the_retired_head` | Windows OS error 3 (path not found) while persisting the current-storage bootstrap, before the expected mixed-storage refusal (`current/journal.rs:63`, `durability.rs:6`). | Store bootstrap and relocation | Moving AIRK's storage on Windows could fail early instead of with the intended plain refusal. |
+| Agent skill roster | `airkctl` `agents::skills::tests::profile_skills_roster_and_shared_readers_match_independent_release_expectations` | At the base, the roster expects `workbench-help` where the release has `help` (`skills/tests.rs:207`). The 1.9 Help contract fix restored the installed skill identifier; confirm this test against the final candidate. | Agent skill contract | An agent's installed Help skill name could differ from what documentation and tests expect. |
+
+## Timing-sensitive tests to watch
+
+These two passed at the base but failed once in the candidate run. No UI change touches the code they exercise, and the owner has ruled that combined reads have no performance requirement (decision 95). They need deterministic deadlines rather than retries or wider limits.
+
+| Test | Observed failure |
+| --- | --- |
+| `airk-cli` `combined_reads` `surface_closure::admin_status_observes_a_live_index_without_a_first_publication` | It received `unknown` with `service_starting` after the observation deadline, where it expected `unavailable`. |
+| `airk-cli` `combined_reads` `surface_closure::mcp_set_only_reads_its_exact_members` | A member reported a deadline after 1,005 ms on a 966 ms allocation. |
+
+## Environment-dependent tests
+
+These passed once the test environment was provisioned correctly: Python with pywin32 for the console parity tests, and a shorter private fixture path for the Workbench host tests. They are not product risks. They need the provisioning documented, or checked by the tests themselves, so that a local run explains what is missing.
+
+## Plan after 1.9
+
+Diagnose each pre-existing failure to its root cause on Windows and on hosted CI, fix it with a regression test, and remove its row from this file in the same commit. No test is quarantined or loosened to hide these failures. If a test has to be quarantined, it needs an owner, a reason and an expiry, as `AGENTS.md` requires.

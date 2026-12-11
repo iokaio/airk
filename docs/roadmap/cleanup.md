@@ -1,6 +1,6 @@
 # Cleanup after 1.9
 
-This file proposes cleanup work for the release after 1.9. Nothing here ships in 1.9. Each item needs the owner's approval before work starts.
+This file proposes cleanup work for after the 1.9 release. The owner added it to the roadmap on 11 December 2026. None of it will be done for 1.9, and each item still needs the owner's approval before work starts.
 
 ## Remove the unreachable Management bridge pages
 

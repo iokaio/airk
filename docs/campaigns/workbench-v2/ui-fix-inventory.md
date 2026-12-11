@@ -110,7 +110,7 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 | Design lead (provisional audit of the 604 original rows) | 27 occurrences still present or partly addressed on Management routes (`f5f38a105`), and 8 on the host and console (`2ea0bca93`: rows 480, 487, 491, 492, 531, 549, 558 and 568). Briefs and Conflicts (A01, A02) are closed on ui/workbench-briefs. | Raw or unfinished presentation left on those routes | Sent to each owner with file:line and the expected fix. All 8 host and console findings pass design review (new states W08–W09, N28–N30, C15–C19). Management is closing its 24; 023, 087, 088 and 110 pass, and 111 is returned for one-letter wrapping in the Workbench rail. The final audit runs on the sealed integration commit. | None, technical fix |
 | Design lead (Management audit fixes) | In both hosts, once a newer receipt has confirmed, failed or settled a change, the older result on the page still says "pending", "running" or "unconfirmed". Screen 125 also shows a generic "Result available" panel. | Contradictory change status | The page must show the newest receipt's outcome. Returned to Management for screens 119–123 and 125 (in progress). Screens 115 and 116 now pass. | None, technical fix |
 
-**Significant layout changes for the owner to see later** (design-approved; paths are in the design lead's screen list):
+**Significant layout changes** (approved by the owner on 11 Dec) (design-approved; paths are in the design lead's screen list):
 
 - N10a: a new separate confirmation for removing agent connections (`de2ba2823`).
 - Workbench 06a: a new executed state for workflow guides that lists each step's result with its file, line, indexed version and coverage (`bb77ed747`).
@@ -143,6 +143,8 @@ These failed:
 - **Baseline at `5aba71367`:** 3 UI regressions (the two Help tests above, plus the record-witness parity driver waiting for the old console pagination marker, now being fixed on ui/parity-marker). 11 were already failing before the UI work: record-store SQLite 14, recorder binding, Windows relocation, and the skills roster. 5 depend on the environment (Python provisioning, scratch path length). 2 deadline-sensitive combined-read cases passed at base but have no UI change in their path.
 - **The last hosted CI (`6d7714e02`, before the UI work) was already red.** Windows test_support panics, container and native builds failed. The fixes are on the unmerged `fix/ci-elevated-owner` branch (elevated Windows token owners, container smoke, and the default service memory budget the scorer needs), now in Copilot review before merging.
 - **Original list of 18 other workspace Nextest failures:** combined-read timing, record-store bootstrap (SQLite 14), recorder binding, Windows relocation, Python fixture provisioning, and Workbench host fixture paths. These are being baselined against the pre-UI commit `5aba71367` to separate UI regressions from pre-existing or environment-dependent failures.
+
+**Owner decisions on 11 Dec:** the significant layout changes are approved. The pre-existing test failures ship as known risks, listed in [docs/roadmap/ui-known-issues.md](../../roadmap/ui-known-issues.md). Removing the bridge pages is roadmap work after 1.9, in [docs/roadmap/cleanup.md](../../roadmap/cleanup.md). The UI list is done.
 
 ## Deferred, with owner approval
 

@@ -1,7 +1,8 @@
 # Roadmap
 
-Proposals for work after the current release. They are not commitments. The owner approves each item before work starts. Once approved, an item moves into a campaign plan and its ledger.
+Proposals and known risks for work after the current release. **Nothing in this folder is done for 1.9.** The owner approves each item before work starts. An approved item moves into a campaign plan and its ledger.
 
 | File | Contents |
 | --- | --- |
 | [cleanup.md](cleanup.md) | Cleanup after 1.9, starting with removing the unreachable Management bridge pages |
+| [ui-known-issues.md](ui-known-issues.md) | Test failures that predate the 1.9 UI redesign, shipped as known risks and addressed after 1.9 |
