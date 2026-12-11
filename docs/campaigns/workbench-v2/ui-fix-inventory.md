@@ -83,7 +83,7 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 | --- | ---: | ---: | ---: | ---: |
 | Shared foundation | 26 | 22 | 0 | 4. Three are accepted: the "Request sent", "Request accepted" and "Change could not be confirmed" states can't be produced on demand, because the private service completes immediately; DOM tests cover them. One is fixed on the Management branch: Technical details on the Index Library didn't show the original input. It gets rechecked after the Management merge. |
 | Help | 84 | 76 | 0 | 8, accepted: continuation and timed retry can't happen with the shipped guides and are covered by tests. Report a problem and Workspace Trust were confirmed working in VS Code. |
-| Workbench | – | – | – | – |
+| Workbench | 214 | 108 | 15 | 91 open on the first pass. Sent back to be exercised in grouped journeys; only states that can't be produced on demand will go to the manual checklist. |
 | Browser Admin | – | – | – | – |
 | VS Code panels and console | 107 | 60 | 37 | 10: each passed against the real service and in its UI tests separately, but the combined path wasn't driven. These are on the manual checklist (items 12, 32 and 36–41). |
 | VS Code Management | – | – | – | – |
