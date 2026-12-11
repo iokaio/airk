@@ -9,7 +9,7 @@ import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
 import { confirmedContext, contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
-import { fields, indexedVersion, nativeRoot, rootKey, searchFolderStatus, searchSummary } from '../../../ui/src/workbench/search';
+import { fields, indexedVersion, nativeRoot, rootKey, searchFolderStatus, searchMemberSummary, searchSummary } from '../../../ui/src/workbench/search';
 import { createNameResolver } from '../../../ui/src/nameResolver';
 import { presentError } from '../../../ui/src/errorCatalog';
 import { presentationComponents } from '../../../ui/src/presentation';
@@ -41,12 +41,27 @@ export function previewRecipientProblem(composer: ComposerState): string | undef
     return 'Confirm the agent and working folder, then prepare the preview again.';
   }
   const binding = preview.binding;
+  const mode = binding?.effective_edit_mode;
+  if (mode && (composer.permission?.effective && mode !== composer.permission.effective
+      || !client.editModes.includes(mode) || mode === 'ask_before_editing' && !client.permissionRelay)) {
+    return 'Choose an editing level this agent supports, then preview again.';
+  }
+  if (mode === 'full_access' && composer.permission?.policy.full_access_acknowledged !== true) {
+    return 'Review and acknowledge Full access, then preview again.';
+  }
   const preparedFolder = binding ? nativeRoot(binding.working_directory) : folder;
   if (preview.clientId !== client.id || preview.draftRevision !== composer.revision
       || preview.request.destination !== client.destination || !preparedFolder || rootKey(preparedFolder) !== rootKey(folder)
       || binding && (binding.adapter_id !== client.id || binding.adapter_version !== client.version || binding.destination !== client.destination)) {
     return 'The draft, agent or working folder changed. Review the current selection and preview again.';
   }
+}
+
+export function canStopComposerTurn({ turn, submission }: ComposerState): boolean {
+  if (!turn) return !!submission;
+  if (!turn.agent_failure) return turn.phase !== 'terminal';
+  const settled = turn.phase === 'terminal' || turn.phase === 'uncertain';
+  return !settled || turn.stop_status !== 'stopped' && turn.stop_status !== 'not_started';
 }
 
 export function workbenchErrorText(error: string, action: string) {
@@ -84,7 +99,10 @@ function EvidenceDesk({ state, send }: { state: SearchState; send: Send }) {
       kind: 'index' as const, id: row.id, name: row.name, folder: row.roots[0]?.path,
     })))]);
   const name = (id: string) => names.resolve('index', id).label;
-  const scope = state.scope?.index_ids ?? state.roots.map(row => row.id);
+  const scope = state.scope?.index_ids ?? [...new Set([
+    ...state.roots.map(row => row.id),
+    ...(state.reviewProjects ?? []).flatMap(project => project.members.map(index => index.id)),
+  ])];
   const scopeKey = JSON.stringify(state.scope ?? scope);
   const evidence = state.evidence;
   const error = evidence?.error && presentError({ code: evidence.error }, { action: 'reading evidence', dispatch: 'read' });
@@ -368,10 +386,10 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
           folders: state.coverage.map(row => ({ id: row.indexId, state: row.coverage })) })}</p>
         {state.searchLimitNote && !state.busy && <p>{state.searchLimitNote}</p>}
         {state.scoringWithheld && !state.busy && <p>{state.scoringWithheld}</p>}
-        {state.coverage.length>0 && <details><summary>Searched and skipped folders</summary><ul>{state.coverage.map(row=><li key={row.indexId}>
-          {row.name} · {searchFolderStatus(row.coverage)}
-          {row.coverage !== 'complete' && row.reasons[0] ? ' · ' + workbenchErrorText(row.reasons[0], 'searching this folder') : ''}</li>)}</ul>
-          {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}</details>}
+        {state.coverage.length>0 && <ul class="wb-member-summaries" aria-label="Searched and skipped folders">{state.coverage.map(row=><li key={row.indexId}>
+          {row.summary ?? searchMemberSummary(row.name, {}, {}, undefined, { state: row.coverage, reasons: row.reasons })}
+        </li>)}</ul>}
+        {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}
         {state.codeScoring && !state.busy && <p role="status">{searchScoringSummary(state.codeScoring)}</p>}
         <Controls ids="missing scoringControl scoringProgress codeScoring codeOrder"/>
         <ul class="wb-citations wb-results" aria-label="Search results" tabindex={0}>{order.ordered.map(row=>{

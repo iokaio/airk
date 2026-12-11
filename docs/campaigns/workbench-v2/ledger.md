@@ -12351,3 +12351,93 @@ complete native Help results captured at the network boundary.
 
 - The private native host fixture checks an empty, resolved I4 vendor home before starting the framed client and before native invocations. It passes scoped Claude, Codex and Copilot selectors with independent fallback profile directories. The fixture rejects skill operations because that native path resolves the operating-system account home.
 - The final run at `ba3889d54` passed 28 host cases against its private service, including native hook path verification before connecting and repairing entries. Four focused isolation tests passed. The private receipts are under `temp/host-console/agent-profile-qualification`.
+
+### Browser Admin review on 10 December 2026
+
+- The legacy `Signed` assertions in `r20Lifecycle.test.mjs` inspected a retired standalone component. The production Management shell now retains its rail and renders the session notice in the active page. A headless DOM regression checks the exact restart, stop, signed-out and expired instructions in that shell, then opens offline Help without sending any native change. The lifecycle tests still verify confirmation, request custody and exact native reads.
+
+### Browser Admin verification on 11 December 2026
+
+- Copilot approved the Search and Run activity corrections at `2a54bc643`.
+  Admin and shared UI ran at concurrency two in three consecutive full runs.
+  Each selected 587 tests, passed 583 and skipped four installed-fixture
+  cases, with zero timeouts. Elapsed times were 81.606, 92.646 and 94.087
+  seconds. The final runtime revision `2f106ff8b` passed Admin typecheck.
+  Its Admin and shared UI run selected 589, passed 585 and skipped four.
+  The editor run selected 507, passed 505 and skipped two. The standalone
+  shared UI run selected 256, passed 254 and skipped two, including two
+  passing activity projection checks. Repository checks passed.
+- The private service build at `ccbda15fe` confirmed the scoped Search
+  and Review handoffs, visible native Search evidence, six Evidence desk
+  tasks, Overview observations, Usage and exact CSV bytes, and the
+  authenticated-to-expired transition with the offline Help return.
+  A valid browser authentication refusal ends the current session. An
+  unreadable reply retains its transport status for the pending caller.
+- The recorded-activity run used the same private service and the verified
+  deterministic recorder, with browser assets from joined revision
+  `db81b241a`. The selector returned one session for the chosen folder.
+  The table matched four observed events and their order. Outline capture
+  withheld the command and statement text. The service supplied no
+  continuation. The renderer test covers the continuation and visible
+  subjects from retained fixtures. The two native runs took 24.214 and
+  28.020 seconds. Native receipts, test logs, the 107-row capture list
+  and the control-level evidence and gaps are under the private
+  `temp/ui-admin/` directory.
+- Browser Admin changed rows 13, 25–27, 29 and 106, and added row 107.
+  The Workbench gallery uses the approved replacements for Browser 05
+  and 36 and Editor 19 and 20. Shared Management retains responsibility
+  for qualifying the focused editor return to Workbench.
+- The count-only sweep changed Usage at `1bcb2d1f1`. The report names
+  observed clients and shows each additional daily measurement group
+  beside the count, with its content, provenance and observed totals.
+  The native launcher first resumes its paused private index. The
+  reviewed imports finish in their original configuration jobs before
+  the browser reads and compares both groups. The native case passed
+  in 45.511 seconds with 123 other cases filtered. Browser Admin
+  and shared UI selected 590 tests, passed 586 and skipped four,
+  with a 106.167-second elapsed time. Typecheck passed. Design approved
+  replacements for rows 7–11 and new measurement rows 108–109. The
+  private control report identifies the count-only defect and its proof.
+  Management’s private editor receipt confirmed the full and focused
+  Workbench returns preserve the native scope, folder and index.
+
+### Browser Admin reachable-control verification on 11 December 2026
+
+The grouped verification used the signed shared service at `ccbda15fe`,
+the current browser assets and the verified deterministic recorder. Native
+responses stayed on the admitted original service transport. The reachable
+table counts 343 controls or fields, with 336 live passes including nine
+rows with recorded fixes. It lists seven transient or continuation cases
+for manual verification. The 60 fixture-only screens contribute 321 controls
+and are excluded from the reachable table. All nine previous gaps in
+handler and validation mappings are closed.
+
+The private service exposed a Review defect when an accepted file-info
+response reported a missing path. The table called it indexed evidence.
+Commit `5bd2393df` now presents that conditional read as unavailable and
+identifies the affected folder. The exact native response shape has a DOM
+regression. The approved Review illustrations already show the same
+unavailable-check wording. No section moved and no owner gallery number
+changed.
+
+Admin typecheck passed. Admin and shared UI selected 590 tests, passed 586
+and skipped four, with zero failures in 100.825 seconds. The live evidence
+run exercised the recorded trail, empty Indexes destination, all three
+Usage recording states, both export formats, and the scoped Help,
+Review and evidence journeys. Deliberately bounded native evidence
+returned an incomplete map, unchecked related-code locations and eight
+covering-test links with a truncated examination. The separate
+browser trail text probe confirmed that the admitted browser response
+still excludes command and statement text. The private report and native
+receipts are under `temp/ui-admin/`.
+## 10 December 2026 · interface proposal for owner review
+
+Phase 1 on `ui/redesign-proposal` started from `6d7714e02`. The [proposal](ui-redesign-proposal.md) records the current screen inventory, 604 individual findings, 15 priorities, service error messages and next actions. The static sample uses the title bar from `dd099df22`. The coordinator identified `5aba71367` as the post-approval implementation base and `a4eacaa05` as the native Help search work to integrate. Owner input during review established IDE density across both appearances.
+
+Verified effective user, interactive Explorer SID and default owner as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were unavailable in this worker. The audit used checked local source. The [capture sources](../../../scripts/ui-review/proposal/README.md) produced 68 proposed images and one reconstructed baseline. `pwsh -NoProfile -File scripts/ui-review/proposal/render.ps1` used the private headless Edge harness and fictional data. It confirmed profile cleanup and an empty scratch directory. The 69 PNGs use 3,720,814 bytes under `temp/ui-proposal/`. The C: volume had 432,259,391,488 bytes free before capture. The gallery and PNG manifest remain private.
+
+Source and visual self-review covered all 17 scenes. The file and dimension audit confirmed 69 unique filenames and 604 file/line references in 69 files. The two Node scripts passed syntax checks. The repository check passed with 4 existing pending Help mappings and 0 mapping errors. This is static proposal validation. Runtime behavior and installed browser/editor parity belong to the later implementation phase. The next action is owner review of the gallery and proposal.
+
+## 10 December 2026 · approved appearance and implementation design review
+
+The owner approved the [redesign](ui-redesign-proposal.md) with a default-dark AIRK Light/Dark control and a VS Code high-contrast override. The private Edge capture produced all 68 variant images and the historical comparison. The switch, both AIRK palettes, simulated high-contrast dark/light signals, recovery of the saved choice, dimensions, compact rows and private profile cleanup passed the mock harness. The six implementation plans and follow-up answers are recorded under Design decisions. Screen approval and the post-merge inventory scan remain open. This design work uses the previously verified human account and SID and changes proposal material only.

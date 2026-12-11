@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { JSX } from 'preact';
+import { h, type JSX } from 'preact';
+import { presentationComponents } from '../../../ui/src/presentation';
+import { AgentTrailSessions } from '../AgentTrailSessions';
+import { Text } from '../render';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { agentFactRequest, MAP_FOCI, RELATED_PURPOSES, type AgentToolRead, type MapFocus, type RelatedPurpose } from '../../../vscode/src/agentFacts';
+import { agentFactRequest, agentFactView, AgentFactInputError, MAP_FOCI, RELATED_PURPOSES, type AgentFactRequest, type AgentToolRead, type MapFocus, type RelatedPurpose } from '../../../vscode/src/agentFacts';
 import type { ScreenOperation, WorkbenchExportPage } from '../../../contracts-gen/i3';
+import type { TrailQueryOutcome } from '../../../contracts-gen/workbench_reads';
 import { callProject } from '../api';
 import { body } from '../operations';
 import { composerIndexes, projectSelection } from '../projectSpace';
@@ -11,9 +15,10 @@ import { screenContextItem, textBytes, type ContextItem } from '../../../ui/src/
 import type { KnownSpace } from '../recordBrowser';
 import { currentSession } from '../session';
 import { WorkbenchExportControls } from '../WorkbenchExportControls';
-import { fields } from '../../../ui/src/workbench/search';
+import { array, fields, string } from '../../../ui/src/workbench/search';
 import { returnedSearchScopeMatches } from '../SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../../ui/src/nativeMetadataCodec';
+import { renderTrailPage, trailReadStatus } from '../../../ui/src/workbench/runActivity';
 
 const modes = [
     ['changes', 'Changed files'], ['impact', 'Impact candidates'], ['tests', 'Test candidates'],
@@ -21,8 +26,28 @@ const modes = [
 ] as const;
 type Screen = (typeof modes)[number][0];
 
-export function BrowserImpact({ project, initialScreen = 'changes', onContext }: {
-    project: KnownSpace; initialScreen?: Screen; onContext?(item: ContextItem): boolean;
+const ui = presentationComponents<JSX.Element>(h);
+const purposeLabels: Record<RelatedPurpose, string> = {
+    change: 'Investigate a change', trace: 'Trace related code',
+};
+const focusLabels: Record<MapFocus, string> = {
+    full: 'All observed relationships', components: 'Component relationships', testing: 'Test relationships',
+};
+function reviewReadUnavailable(file: unknown): boolean {
+    return array(fields(file).reads).some(read => {
+        const response = fields(fields(read).response);
+        const status = fields(fields(response.structuredContent).read).status;
+        return response.isError === true || typeof status === 'string' && status !== 'content' && status !== 'not_modified';
+    });
+}
+
+const changeNames: Record<string, string> = {
+    modified: 'Modified', added: 'Added', deleted: 'Deleted', renamed: 'Renamed',
+    untracked: 'Untracked', conflicted: 'Conflict',
+};
+
+export function BrowserImpact({ project, initialScreen = 'changes', onContext, showHeading = true }: {
+    project: KnownSpace; initialScreen?: Screen; onContext?(item: ContextItem): boolean; showHeading?: boolean;
 }): JSX.Element {
     const [screen, setScreen] = useState<Screen>(initialScreen);
     const [index, setIndex] = useState('');
@@ -36,11 +61,13 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
     const [detail, setDetail] = useState(false);
     const [focus, setFocus] = useState<MapFocus>('full');
     const [purpose, setPurpose] = useState<RelatedPurpose>('change');
-    const [deadline, setDeadline] = useState('');
     const [sessionId, setSessionId] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
+    const [rejected, setRejected] = useState<{ request: unknown; reply: unknown }>();
+    const [lastFact, setLastFact] = useState<{ request: AgentFactRequest; result: Record<string, unknown> }>();
     const [pages, setPages] = useState<WorkbenchExportPage[]>([]);
+    const [trailOutcome, setTrailOutcome] = useState<TrailQueryOutcome>();
     const [capture, setCapture] = useState<{ item: ContextItem; session: ReturnType<typeof currentSession> }>();
     const [attachment, setAttachment] = useState('');
     const serial = useRef(0);
@@ -49,23 +76,42 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
     const covering = screen === 'covering';
     const review = screen === 'changes' || screen === 'impact' || screen === 'tests';
     const selectable = related ? members : members.filter(member => member.state === 'catalogued');
-    const selected = selectable.find(member => member.id === index)?.id;
+    const selectedMember = selectable.find(member => member.id === index);
+    const selected = selectedMember?.id;
     const allMembers = related && !index && members.length > 0;
     const result = fields(pages.at(-1)?.response);
     const observation = fields(fields(result.status === 'tool_result' ? result.result : result).structuredContent);
     const next = typeof observation.next_offset === 'number' ? observation.next_offset : undefined;
+    const factViews = lastFact ? (Array.isArray(lastFact.result.members)
+        ? lastFact.result.members.map(raw => {
+            const member = fields(raw), payload = fields(member.result);
+            return { title: project.members.find(index => index.id === member.index_id)?.name ?? 'Selected index',
+                facts: member.is_error === true || member.outcome === 'unqueried' ? undefined
+                    : agentFactView(lastFact.request, fields(payload.structuredContent ?? payload)) };
+        })
+        : [{ title: selectedMember?.name ?? project.name, facts: agentFactView(lastFact.request, lastFact.result) }]) : [];
+    const trailPicker = selected ? {
+        project, indexId: selected, selectedSessionId: sessionId || undefined, onSelect: ({ indexId, sessionId }: { indexId: string; sessionId: string }) => {
+            if (indexId === selected) setSessionId(sessionId);
+        },
+    } : undefined;
 
     useLayoutEffect(() => {
         serial.current++;
         setPages([]);
+        setTrailOutcome(undefined);
+        setRejected(undefined);
+        setLastFact(undefined);
         setCapture(undefined);
         setAttachment('');
         setProblem('');
         setBusy(false);
         return () => { serial.current++; };
-    }, [project, screen, index, format, source, changeKind, path, symbol, line, change, detail, focus, purpose, deadline, sessionId]);
+    }, [project, screen, index, format, source, changeKind, path, symbol, line, change, detail, focus, purpose, sessionId]);
 
-    async function run(offset?: number) {
+    async function run(continuation?: { offset: number } | { cursor: string }) {
+        const offset = continuation && 'offset' in continuation ? continuation.offset : undefined;
+        const cursor = continuation && 'cursor' in continuation ? continuation.cursor : undefined;
         if (busy) return;
         const ticket = ++serial.current;
         const session = currentSession();
@@ -74,13 +120,15 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
         setProblem('');
         setCapture(undefined);
         setAttachment('');
-        if (offset === undefined) setPages([]);
+        setRejected(undefined);
+        let seen: { request: unknown; reply: unknown } | undefined;
         try {
             const ids = selected ? [selected] : allMembers ? members.map(member => member.id) : [];
             if (!ids.length) throw Error('Choose a currently available index.');
             const selection = projectSelection(project, ids);
             let tool: string;
             let args: Record<string, unknown>;
+            let fact: AgentFactRequest | undefined;
             if (review) {
                 tool = 'review_changes';
                 args = {
@@ -89,12 +137,13 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                 };
             } else if (screen === 'trail') {
                 tool = 'trail_query';
-                args = { session: sessionId };
+                args = { session: sessionId, ...(cursor ? { cursor } : {}) };
             } else {
                 const read: AgentToolRead = covering ? 'tests' : screen === 'map' ? 'map' : 'related';
                 const request = agentFactRequest({ read, focus, path, symbol, change, detail, purpose, ...(line ? { line: Number(line) } : {}) });
+                fact = request;
                 tool = request.tool;
-                args = { ...request.arguments, ...(related && deadline ? { deadline_ms: Number(deadline) } : {}) };
+                args = { ...request.arguments };
                 if (related && !selected) {
                     args = { ...args, project_ids: [project.id], index_ids: ids, member_availability: 'report' };
                 }
@@ -113,6 +162,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
             if (!current()) return;
             const reply = await callProject(project.id, 'search.call', request);
             if (!current()) return;
+            seen = { request, reply };
             if (reply.kind === 'no_session' || reply.kind === 'transport') {
                 throw Error(reply.kind === 'transport' ? reply.message : 'The project session changed.');
             }
@@ -120,18 +170,32 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
             const response = reply.envelope.result;
             const native = fields(fields(response).result);
             const result = fields(native.structuredContent);
+            let logical = result;
             if (fields(response).status !== 'tool_result' || native.isError !== false) {
                 throw Error(String(fields(result.error).code || 'The native read was refused.'));
             }
             const binding = { scopeIdentity: readScope, catalogRevision: selection.expected_catalog_revision,
                 indexIds: selection.index_ids, projectIds: selection.project_ids };
-            if (result.schema === 'airk.combined-read/1') {
+            let trail: TrailQueryOutcome | undefined;
+            if (screen === 'trail') {
+                const observedTrail = fields(result.result);
+                if (result.schema !== 'airk.workbench.trail-query/1'
+                    || ('status' in observedTrail
+                        ? observedTrail.index_id !== selected || observedTrail.session_id !== sessionId
+                            || !Array.isArray(observedTrail.events) || !Array.isArray(observedTrail.gaps)
+                        : observedTrail.reason !== 'cursor_expired' && observedTrail.reason !== 'byte_limit')
+                    || await api.scopeIdentity(selection) !== readScope) {
+                    throw Error('The run activity did not match the selected scope.');
+                }
+                trail = result.result as TrailQueryOutcome;
+            } else if (result.schema === 'airk.combined-read/1') {
                 if (!returnedSearchScopeMatches(result, binding)) throw Error('The result did not match the selected scope.');
                 const restored = await createBrowserNativeMetadataCodec().materializeNativeMetadata(result, () => {
                     if (!current()) throw Error('The selected scope changed.');
                 });
                 if (!current()) return;
                 if (!returnedSearchScopeMatches(restored, binding, true)) throw Error('A member result did not match the selected scope.');
+                logical = restored;
             } else if (review) {
                 const files = result.files;
                 if (!Array.isArray(files) || !files.length || !files.every(value => {
@@ -141,15 +205,13 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                         return child.isError === true || matchesImpactScope(child.structuredContent, binding);
                     });
                 })) throw Error('The review result did not match the selected scope.');
-            } else if (screen === 'trail') {
-                const trail = fields(result.result);
-                if (trail.index_id !== selected || trail.session_id !== sessionId
-                    || await api.scopeIdentity(selection) !== readScope) throw Error('The run activity did not match the selected scope.');
             } else if (!matchesImpactScope(result, binding)) {
                 throw Error('The result did not match the selected scope.');
             }
             if (!current()) return;
-            setPages(prior => [...prior, { request, response }]);
+            setPages(prior => continuation ? [...prior, { request, response }] : [{ request, response }]);
+            if (trail) setTrailOutcome(trail);
+            if (fact) setLastFact({ request: fact, result: logical });
             if (scope && operation && fields(response).status === 'tool_result' && native.isError === false && native.structuredContent !== undefined) {
                 const text = JSON.stringify({ arguments: args, result: native.structuredContent }, null, 2);
                 if (textBytes(text) <= 65536) {
@@ -159,33 +221,38 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                 }
             }
         } catch (error) {
-            if (current()) setProblem(error instanceof Error ? error.message : String(error));
+            if (current()) {
+                const disabled = error instanceof Error && error.message === 'tool_disabled';
+                setProblem(error instanceof AgentFactInputError ? error.message
+                    : disabled ? 'This evidence tool is off. Turn it on in Agent settings, then try again.'
+                    : 'AIRK couldn’t finish the review. Check the selected folder and try again.');
+                setRejected(seen);
+            }
         } finally {
             if (current()) setBusy(false);
         }
     }
 
-    return <section aria-label="Workbench impact and agent facts">
-        <h2>{initialScreen === 'trail' ? 'Run activity' : 'Evidence desk'}</h2>
+    return <section class="project-impact" aria-label="Workbench impact and agent facts">
+        {showHeading && <h2>{initialScreen === 'trail' ? 'Run activity' : 'Evidence desk'}</h2>}
         <form onSubmit={event => { event.preventDefault(); void run(); }}>
-            <fieldset disabled={busy}>
-                <legend>Map impact and agent facts</legend>
-                <label>Read <select value={screen} onChange={event => {
+            <fieldset class="project-impact-fields" aria-label="Task inputs" disabled={busy}>
+                <label>Task <select value={screen} onChange={event => {
                     const nextMode = modes.find(([value]) => value === event.currentTarget.value);
-                    if (nextMode) { setScreen(nextMode[0]); setIndex(''); setLine(''); }
+                    if (nextMode) { setScreen(nextMode[0]); setIndex(''); setLine(''); setSessionId(''); }
                 }}>{modes.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                <label>Index <select value={index} onChange={event => setIndex(event.currentTarget.value)}>
+                <label>Index <select value={index} onChange={event => { setIndex(event.currentTarget.value); setSessionId(''); }}>
                     <option value="">{related ? 'All project members' : 'Choose an index'}</option>
-                    {selectable.map(item => <option value={item.id} key={item.id}>{item.name} · {item.state}</option>)}
+                    {selectable.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
                 </select></label>
                 {index && !selected ? <p role="alert">The selected index is unavailable. Choose an index to continue.</p> : null}
                 {review ? <>
-                    <p>Supply the changed paths or a Git unified diff. Browser Admin cannot observe Git staging or unsaved buffers. The review reads the index and runs zero tests.</p>
+                    <p>Supply changed paths or a Git unified diff to review the indexed version. Browser Admin cannot observe Git staging or unsaved editor buffers.</p>
                     <label>Input format <select value={format} onChange={event => setFormat(event.currentTarget.value === 'diff' ? 'diff' : 'paths')}>
                         <option value="paths">Exact paths, one per line</option><option value="diff">Git unified diff</option>
                     </select></label>
                     {format === 'paths' ? <label>Change kind <select value={changeKind} onChange={event => setChangeKind(event.currentTarget.value)}>
-                        {['modified', 'added', 'deleted', 'untracked', 'conflicted'].map(kind => <option key={kind} value={kind}>{kind}</option>)}
+                        {Object.entries(changeNames).filter(([key]) => key !== 'renamed').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select></label> : null}
                     <label>Changed paths or diff <textarea rows={5} value={source} onInput={event => setSource(event.currentTarget.value)} /></label>
                 </> : null}
@@ -199,41 +266,87 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext }:
                     <label>Purpose <select value={purpose} onChange={event => {
                         const value = RELATED_PURPOSES.find(item => item === event.currentTarget.value);
                         if (value) setPurpose(value);
-                    }}>{RELATED_PURPOSES.map(value => <option value={value} key={value}>{value}</option>)}</select></label>
-                    <label>Deadline in milliseconds <input type="number" min={1} max={30000} value={deadline} onInput={event => setDeadline(event.currentTarget.value)} /></label>
+                    }}>{RELATED_PURPOSES.map(value => <option value={value} key={value}>{purposeLabels[value]}</option>)}</select></label>
                     <label><input type="checkbox" checked={detail} onChange={event => setDetail(event.currentTarget.checked)} /> Include detail</label>
                 </> : null}
                 {screen === 'map' ? <label>Focus <select value={focus} onChange={event => {
                     const value = MAP_FOCI.find(item => item === event.currentTarget.value);
                     if (value) setFocus(value);
-                }}>{MAP_FOCI.map(value => <option value={value} key={value}>{value}</option>)}</select></label> : null}
-                {screen === 'trail' ? <label>Session ID <input required value={sessionId} onInput={event => setSessionId(event.currentTarget.value)} /></label> : null}
-                <button disabled={(!selected && !allMembers) || project.revision === null || (review && !source.trim())}>Run read</button>
+                }}>{MAP_FOCI.map(value => <option value={value} key={value}>{focusLabels[value]}</option>)}</select></label> : null}
+                {screen === 'trail' && (showHeading || initialScreen !== 'trail') && <p>See what happened during this run.</p>}
+                <button disabled={(!selected && !allMembers) || project.revision === null || (review && !source.trim()) || (screen === 'trail' && !sessionId)}>
+                    {review ? 'Review changes' : screen === 'trail' ? 'Load activity' : 'Find evidence'}
+                </button>
             </fieldset>
         </form>
-        {busy ? <p role="status">Reading indexed evidence…</p> : null}
-        {problem ? <p role="alert">{problem}</p> : null}
+        {screen === 'trail' && trailPicker && <AgentTrailSessions {...trailPicker} />}
+        {busy ? ui.LoadingState({ message: screen === 'trail' ? 'Reading recorded activity…' : 'Reading indexed evidence…' }) : null}
+        {problem ? <p role="alert">{problem}{pages.length ? ' Showing the last available results.' : ''}</p> : null}
         {pages.length ? <>
-            {typeof observation.total === 'number' ? <p>{String(observation.offset ?? 0)} offset · {observation.total} changed files</p> : null}
-            {typeof observation.test_path_pattern === 'string' ? <p>Test-path pattern <code>{observation.test_path_pattern}</code></p> : null}
-            {Array.isArray(observation.files) ? <ul aria-label="Changed files">{observation.files.map(value => {
-                const file = fields(value);
-                const changed = fields(file.change);
-                return <li key={String(file.path)}><code>{String(file.path)}</code> · {String(changed.change)}
-                    {file.test_candidate === true ? ' · test candidate' : ''}
-                </li>;
-            })}</ul> : null}
-            {observation.candidate_basis === 'static_candidates' ? <p>Static candidates. Test commands are suggestions. Zero tests ran.</p> : null}
-            {observation.read_errors === true ? <p role="alert">One or more native reads returned a refusal. See the retained results for details.</p> : null}
-            {next !== undefined ? <button type="button" disabled={busy} onClick={() => void run(next)}>Load next changed-file page</button> : null}
-            <details><summary>Original requests and complete native results</summary><pre>{JSON.stringify(pages, null, 2)}</pre></details>
-            {capture && capture.session === currentSession() ? <button type="button" disabled={busy} onClick={() => {
+            {typeof observation.total === 'number' && <p>
+                Showing {Array.isArray(observation.files) ? observation.files.length : 0} of {observation.total} supplied files.
+            </p>}
+            {Array.isArray(observation.files) && ui.CompactTable({
+                label: 'Changed files',
+                rows: observation.files.map(fields),
+                key: file => string(file.path),
+                columns: [
+                    { label: 'File', cell: file => <Text value={string(file.path) || 'Unavailable file'} /> },
+                    { label: 'Change', cell: file => changeNames[string(fields(file.change).change)] ?? 'Change unavailable' },
+                    { label: 'Observation', cell: file => file.test_candidate === true ? 'Test candidate · Not run'
+                        : reviewReadUnavailable(file) ? 'Some checks unavailable'
+                        : 'Indexed evidence read' },
+                ],
+            })}
+            {observation.candidate_basis === 'static_candidates' && <p>Proposed tests are marked Not run.</p>}
+            {(observation.read_errors === true || array(observation.files).some(reviewReadUnavailable)) && <p role="alert">
+                Some files could not be read in {selectedMember?.name ?? 'the selected index'}. Review the file observations and refresh if needed.
+            </p>}
+            {trailOutcome && <>
+                <h3>{trailReadStatus(trailOutcome)}</h3>
+                {'status' in trailOutcome && renderTrailPage<JSX.Element>(h, trailOutcome, {
+                    pending: busy, onMore: cursor => void run({ cursor }),
+                })}
+            </>}
+            {factViews.map((view, index) => <section key={index} aria-label="Related evidence">
+                <h3><Text value={view.title} /></h3>
+                {view.facts?.error ? <p role="alert">AIRK couldn’t read this part of the selection. Check the selected folder and try again.</p>
+                    : view.facts ? <>
+                    <p><Text value={screen === 'map' ? focusLabels[focus] : view.facts.headline} /></p>
+                    {view.facts.cuts.length > 0 && <p role="status">Some evidence was omitted or could not be checked. See Technical details for the limits of this result.</p>}
+                    {view.facts.sections.map(section => <section key={section.title}>
+                        <h4>{section.title}</h4>
+                        {section.rows.length ? ui.CompactTable({
+                            label: section.title,
+                            rows: section.rows.map((row, key) => ({ ...row, key })),
+                            key: row => String(row.key),
+                            columns: [
+                                { label: 'Result', cell: row => <Text value={row.title} /> },
+                                { label: 'Location', cell: row => <Text value={row.location ?? ''} /> },
+                                { label: 'Observation', cell: row => <Text value={row.lines.join(' · ')} /> },
+                            ],
+                        }) : section.empty && <p><Text value={section.empty} /></p>}
+                    </section>)}
+                    {view.facts.text && <pre><Text value={view.facts.text} /></pre>}
+                </> : <p role="status">AIRK couldn’t read this part of the selection.</p>}
+            </section>)}
+            {next !== undefined && <button type="button" disabled={busy} onClick={() => void run({ offset: next })}>Load more changed files</button>}
+            {capture && capture.session === currentSession() && <button type="button" disabled={busy} onClick={() => {
                 if (capture.session !== currentSession()) return;
                 setAttachment(onContext?.(capture.item) ? 'Added to outgoing context.' : 'Remove an item before adding more context.');
-            }}>Add current result to context</button> : null}
-            {attachment ? <p role="status">{attachment}</p> : null}
-            {review ? <WorkbenchExportControls project={project.id} kind="evidence" pages={pages} /> : null}
-        </> : null}
+            }}>Add current result to context</button>}
+            {attachment && <p role="status">{attachment}</p>}
+        </> : !busy && !problem && (screen === 'trail' && !selected
+            ? <p>Choose an index to see its recorded sessions.</p>
+            : related ? <p>Enter a file, symbol or change to find related code.</p> : null)}
+        {(pages.length > 0 || rejected) && (() => {
+            const details = {
+                filename: 'airk-project-review.json',
+                value: { pages, failedRead: rejected },
+                extraActions: review && pages.length > 0 ? <WorkbenchExportControls project={project.id} kind="evidence" pages={pages} /> : undefined,
+            };
+            return ui.TechnicalDetails(details);
+        })()}
     </section>;
 }
 

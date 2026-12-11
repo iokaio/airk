@@ -90,7 +90,7 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
         'Preview a workflow guide', 'Save a search',
         'List saved searches and guides', 'Open a saved search or guide', 'Review removal',
         'Export saved searches and guides', 'Import saved searches and guides',
-    ], { placeHolder: 'Saved searches and workflow guides' });
+    ], { title: 'Saved searches and workflow guides', placeHolder: 'Choose a saved record action' });
     if (!action) return;
     const windowLabel = window.searchScopeSummary().label ?? 'Selected project and folder';
     if (action === 'Import saved searches and guides') {
@@ -347,44 +347,57 @@ export async function manageWorkbenchRecipes(airkctl: Airkctl, host: AirkctlExpl
             }
             default: {
                 const pages = [];
-                let cursor: string | undefined;
+                const cursors: (string | undefined)[] = [undefined];
+                let position = 0;
                 for (;;) {
+                    const cursor = cursors[position];
                     const result = await read('read_work', { view: 'list', project_id: project, classes, limit: 32,
                         ...(cursor ? { cursor } : {}) });
-                    pages.push(result);
+                    pages[position] = result;
                     const page = fields(fields(result.response.structuredContent).result);
-                    cursor = words(page.next_cursor);
+                    if ((page.disclosure !== 'titles_only' && page.disclosure !== 'full_text') || !Array.isArray(page.records)) {
+                        throw Error('The service did not return saved record titles.');
+                    }
+                    const next = words(page.next_cursor);
+                    const more = next && !cursors.slice(0, position + 1).includes(next);
                     const options = rows(page.records).flatMap(row => {
                         const ref = fields(row.ref), record = fields(row.record);
                         return words(record.title) && typeof ref.id === 'string' && /^[0-9a-f]{32}$/.test(ref.id) && isRecipeClass(ref.class)
                             ? [{ label: String(record.title), description: recipeType(ref.class),
                                 detail: savedDate(fields(record.full_text).saved_at_ms), ref: { id: ref.id, class: ref.class } }] : [];
                     });
-                    if (!options.length && !cursor && pages.length === 1) {
+                    if (!options.length && !more && position === 0) {
                         start().show({ phase: 'empty', title: 'Saved searches and workflow guides', pending,
                             status: 'No saved searches or workflow guides in this folder.',
                             technical: { value: pages, filename: 'airk-saved-records.json' } });
                         return;
                     }
                     show('Saved searches and workflow guides', {
-                        status: cursor ? 'More saved entries are available.' : options.length + ' entries on this page.',
+                        status: more ? 'More saved entries are available.' : options.length + ' entries on this page.',
                         tables: [{ label: 'Saved records', columns: ['Title', 'Type', 'Saved'],
                             rows: options.map(item => [item.label, item.description, item.detail]) }],
                     }, [...pages]);
-                    const more = { label: 'Load next page', description: 'More saved entries' };
+                    const previousPage = { label: 'Previous page' };
+                    const nextPage = { label: 'Load more saved recipes', description: 'More saved entries' };
                     if (action === 'List saved searches and guides') {
-                        if (!cursor || await vscode.window.showInformationMessage(
-                            'More saved entries are available.', more.label,
-                        ) !== more.label) return;
+                        if (!more || await vscode.window.showInformationMessage(
+                            'More saved entries are available.', nextPage.label,
+                        ) !== nextPage.label) return;
+                        cursors[++position] = next;
                         continue;
                     }
-                    const choice = await vscode.window.showQuickPick([...options, ...(cursor ? [more] : [])], {
-                        title: 'Choose a saved search or workflow guide',
+                    const choice = await vscode.window.showQuickPick([
+                        ...options, ...(position ? [previousPage] : []), ...(more ? [nextPage] : []),
+                    ], {
+                        title: 'Saved recipes · page ' + (position + 1),
+                        placeHolder: options.length.toLocaleString() + ' shown' + (more ? ' · more available' : ''),
                     });
                     if (!choice) return;
-                    const item = options.find(option => option === choice);
-                    if (!item) continue;
                     check();
+                    if (choice === previousPage) { position--; continue; }
+                    if (choice === nextPage && more) { cursors[++position] = next; continue; }
+                    const item = options.find(option => option === choice);
+                    if (!item) return;
                     if (action === 'Review removal') {
                         const preview = await mutate({ operation: 'preview_removal', ...item.ref });
                         const snapshot = fields(preview.preview).snapshot;

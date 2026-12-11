@@ -4,6 +4,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {nativeSavedSourceState,nativeVerification,verificationLabel} from '../sourceVerification';
+import { checkEvidenceCitations } from '../workbench/evidenceReads';
 
 import type { Value } from '../evidenceRows';
 
@@ -39,4 +40,20 @@ test('dated verification display keeps zero, partial, malformed and historical o
     assert.match(verificationLabel(empty),/No returned saved-source references/);
     // Rendering and later reopening keep the original date, never Date.now().
     assert.equal(verificationLabel(check),verificationLabel(structuredClone(check)));
+});
+
+test('citation checks read verified structured member results without a redundant text envelope', async () => {
+    const check = receipt(), source = (check.sources as Value[])[0], origin = (check.origins as Value[])[0];
+    const info = {
+        publication: { token: origin.publication }, content_hash: source.expected_hash, indexed_lines: 120,
+        source: { root: source.original_root, relative_path: source.source_relative_path }, source_verification: check,
+    };
+    const requestPath = String(source.source_relative_path);
+    const result = await checkEvidenceCitations(requestPath + ':12', async request => {
+        assert.deepEqual(request, { tool: 'airk_file_info', arguments: { path: requestPath, verification: 'report' } });
+        const payload = { members: [{ index_id: 'idx_' + '3'.repeat(32), outcome: 'complete', result: { structuredContent: info } }] };
+        return { observation: { request, response: payload }, payload };
+    });
+    assert.equal(result.checks[0].members[0].state, 'matches_index');
+    assert.equal(result.checks[0].citation.path, requestPath);
 });

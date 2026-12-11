@@ -4,8 +4,8 @@ import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-ge
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { searchResultOrder, ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
-import { indexedVersion, searchFolderStatus, searchSummary } from '../../ui/src/workbench/search';
-import { workbenchPresentation } from './WorkbenchPresentation';
+import { indexedVersion, searchMemberSummary, searchSummary } from '../../ui/src/workbench/search';
+import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { presentError } from '../../ui/src/errorCatalog';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
@@ -27,7 +27,7 @@ import { indexedSourceLabel, selectionCoverage, type SelectionCoverage } from '.
 type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Run activity' | 'Records';
 type Curation = 'Context' | 'Brief';
 import type { TreeSearch } from './browserProjectTree';
-export type SearchCommand = { tree?:TreeSearch; sequence: number; activity: Activity; destination: Destination; query?: string };
+export type SearchCommand = { tree?:TreeSearch; sequence: number; activity: Activity; destination: Destination; query?: string; reviewBookmark?: boolean };
 type Viewer = {
   citation: SearchCitation;
   status: 'loading' | 'ready' | 'error';
@@ -63,10 +63,10 @@ export function WorkbenchSearchScreen(props: {
   const [workspace, setWorkspace] = useState<string>();
   const [index, setIndex] = useState('');
   const [picker, setPicker] = useState(false);
-  const [activity, setActivity] = useState<Activity>('Search');
-  const [impact, setImpact] = useState(false);
+  const [activity, setActivity] = useState<Activity>(props.command?.activity ?? 'Search');
+  const [impact, setImpact] = useState(props.command?.reviewBookmark === true);
   const impactScope = JSON.stringify([props.project.id, props.project.namespace, props.project.revision, props.project.state, props.project.members, props.project.truncated]);
-  useLayoutEffect(() => { setImpact(false); }, [impactScope]);
+  useLayoutEffect(() => { setImpact(props.command?.reviewBookmark === true); }, [impactScope]);
   const [busy, setBusy] = useState(false);
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
@@ -160,6 +160,7 @@ export function WorkbenchSearchScreen(props: {
     const command = props.command;
     if (!command) return;
     navigate(command.activity, false);
+    if (command.reviewBookmark) setImpact(true);
     setTreeFilter(command.tree);
     if(command.tree || treeFilter){serial.current++;setBusy(false);setResult(undefined);setProblem('');setViewer(undefined);}
     if (command.tree) input.current?.focus();
@@ -370,7 +371,7 @@ export function WorkbenchSearchScreen(props: {
       {viewer.citation.liveRange && viewer.citation.sourceState === 'moved'
         ? <p>Working source moved to lines {viewer.citation.liveRange.start}–{viewer.citation.liveRange.end}.</p> : null}
       {viewer.status === 'loading' ? <p role="status">Opening the cited revision…</p> : null}
-      {viewer.error ? <p role="alert" class="error">{viewer.error}</p> : null}
+      {viewer.error ? <p role="alert" class="error">{workbenchReadProblem(new Error(viewer.error), 'opening the indexed passage')}</p> : null}
       {viewer.truncated ? <p>Only part of the cited span fits the response budget.</p> : null}
     </>;
   const sourceView = viewer ? <section class="wb-viewer" aria-labelledby="wb-viewer-title" onKeyDown={event => {
@@ -416,15 +417,11 @@ export function WorkbenchSearchScreen(props: {
             }}>Index this folder</button>
           </li>)}</ul>
         </section> : null}
-        {result.coverage.length ? <details open={!props.graphical && result.partial || undefined}>
-          <summary>Searched and skipped folders</summary>
-          <ul>{result.coverage.map(row => <li key={row.kind + row.indexId}>
-            {row.name} · {row.kind} · {searchFolderStatus(row.state)}
-            {row.state !== 'complete' && row.reasons.length ? ' · ' + presentError({
-              code: /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(row.reasons[0])?.[1],
-            }, { action: 'searching this folder', target: row.name, dispatch: 'read' }).message : ''}
-          </li>)}</ul>
-        </details> : null}
+        {result.coverage.length ? <ul class="wb-member-summaries" aria-label="Searched and skipped folders">
+          {result.coverage.map(row => <li key={row.kind + row.indexId}>
+            {row.summary ?? searchMemberSummary(row.name, {}, {}, undefined, { state: row.state, reasons: row.reasons })}
+          </li>)}
+        </ul> : null}
       </div> : null;
   const scoringSettingsLink = '/admin/spaces/service/manage/scoring';
   const resultOptions = (result || localModel) && <div class="wk-scoring-status">

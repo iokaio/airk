@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { RecipeMutation, ReusableReadPlanInputs, SavedQueryInputs } from '../../contracts-gen/workbench_reads';
 import type { WorkbenchExportPage } from '../../contracts-gen/i3';
-import { executePrepared, GUIDE_RECIPES, portablePlanInputs, prepareGuide, prepareReusable, preparedPlan, readPlanFacts } from '../../ui/src/workbench/recipes';
+import { executePrepared, GUIDE_RECIPES, portablePlanInputs, prepareGuide, prepareReusable, preparedPlan, readPlanFacts, withheldCitationOrdinals } from '../../ui/src/workbench/recipes';
 import { array, fields, string } from '../../ui/src/workbench/search';
 import { callProject } from './api';
 import { body } from './operations';
@@ -12,11 +12,29 @@ import { searchBody } from './SearchScreen';
 import { currentSession, onSessionChange } from './session';
 import { captureRecipeWindow, recipeReadMatchesScope, serializeRecipeResponse } from '../../vscode/src/workbenchRecipeScope';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
+import { WorkbenchGuideOutcome, type GuideOutcome } from './WorkbenchGuideOutcome';
 import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { projectEvidenceRows, type EvidenceRow } from '../../vscode/src/editorWebview/evidenceDesk';
 
 const classes = ['saved_query', 'reusable_read_plan'] as const;
 const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+
+const importLabels: Record<string, string> = {
+  class_not_selected: 'Class excluded', removed: 'Previously removed', expired: 'Retention expired',
+  recording_off: 'Recording is off for this class', capture_refused: 'Capture policy excludes this item',
+  already_imported: 'Already imported', identity_conflict: 'Conflicts with an existing item', imported: 'Imported',
+};
+
+function matchedRecipe(items: readonly Record<string, unknown>[], key: Record<string, unknown>, className: unknown) {
+  const item = items.find(item => key.id === item.id && key.origin_scope === item.origin_scope && key.kind === item.kind
+    && className === fields(fields(item.payload).body).class);
+  return fields(fields(fields(item?.payload).body).recipe);
+}
+
+function recipeName(recipe: Record<string, unknown>, className: unknown): string {
+  return string(recipe.title) || (className === 'saved_query' ? 'Saved search'
+    : className === 'reusable_read_plan' ? 'Workflow guide' : 'Saved record');
+}
 
 export function WorkbenchRecipes({ project, query, allowTransfer = true }: { project: KnownSpace; query: string; allowTransfer?: boolean }) {
   const members = project.members.filter(member => member.roots.length > 0);
@@ -55,6 +73,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
   const [searchFolder, setSearchFolder] = useState('');
   const [omitFolder, setOmitFolder] = useState('');
   const [plan, setPlan] = useState<Record<string, unknown>>();
+  const [guideOutcome, setGuideOutcome] = useState<GuideOutcome & { source: 'preview' | 'saved' }>();
   const [preview, setPreview] = useState<WorkbenchExportPage>();
   const [receipt, setReceipt] = useState<WorkbenchExportPage>();
   const [records, setRecords] = useState<{ address: RecordAddress; title: string }[]>([]);
@@ -63,9 +82,11 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
   const [listed, setListed] = useState(false);
   const [cursor, setCursor] = useState<string>();
   const [review, setReview] = useState<{ address: RecordAddress; snapshot: string; title: string }>();
-  const [transfer, setTransfer] = useState<{ bundle: string; review: string; filename: string; items: string[]; omissions: number }>();
+  const [transfer, setTransfer] = useState<{ bundle: string; review: string; filename: string; items: string[]; omissions: { title: string; citations: number[] }[] }>();
   const [transferClasses, setTransferClasses] = useState<ReadonlyArray<(typeof classes)[number]>>(classes);
-  const [imported, setImported] = useState<{ title: string; class: string; inputs: Record<string, unknown> }[]>([]);
+  const [imported, setImported] = useState<{
+    title: string; class: unknown; inputs: Record<string, unknown>; outcome: string;
+  }[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [problem, setProblem] = useState('');
@@ -115,11 +136,16 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
   }
 
   async function prepare(request: Record<string, unknown>) {
-    setPlan(undefined);
-    setPreview(undefined);
+    edit();
     const result = await read('airk_parse', request);
     setPlan(preparedPlan(result.payload));
     setPreview(result.page);
+  }
+
+  async function runGuide(reviewed: Record<string, unknown>, source: 'preview' | 'saved') {
+    setGuideOutcome(undefined);
+    const { payload } = await read('airk_parse', executePrepared(reviewed));
+    setGuideOutcome({ plan: reviewed, result: payload, source });
   }
 
   async function mutate(request: RecipeMutation) {
@@ -204,22 +230,26 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
     if (file.size > 60 * 1024) throw Error('Recipe bundle exceeds the browser upload budget.');
     const bundle = await file.text();
     check();
-    const offered = array(fields(fields(JSON.parse(bundle)).manifest).classes);
+    const contents = fields(JSON.parse(bundle));
+    const bundleItems = array(contents.items).map(fields);
+    const offered = array(fields(contents.manifest).classes);
     const selected = transferClasses.filter(kind => offered.includes(kind));
     if (!selected.length) throw Error('The bundle contains none of the selected recipe classes.');
     const result = await mutate({ operation: 'preview_bundle', bundle, classes: selected });
     if (typeof result.review !== 'string') throw Error('The service did not review this bundle.');
     const plan = fields(result.plan);
-    const labels: Record<string, string> = {
-      class_not_selected: 'Class excluded', removed: 'Previously removed', expired: 'Retention expired',
-      recording_off: 'Recording is off for this class', capture_refused: 'Capture policy excludes this item',
-      already_imported: 'Already imported', identity_conflict: 'Conflicts with an existing item', imported: 'Ready to import',
-    };
     const items = array(plan.items).map(value => {
       const item = fields(value);
-      return (item.class === 'saved_query' ? 'Saved search' : 'Workflow guide') + ' · ' + (labels[string(item.outcome)] ?? 'Import status unavailable');
+      const title = recipeName(matchedRecipe(bundleItems, fields(item.key), item.class), item.class);
+      const outcome = item.outcome === 'imported' ? 'Ready to import' : importLabels[string(item.outcome)] ?? 'Import status unavailable';
+      return title + ' · ' + outcome;
     });
-    setTransfer({ bundle, review: result.review, filename: file.name, items, omissions: array(plan.citation_omissions).length });
+    const omissions = array(plan.citation_omissions).map(value => {
+      const item = fields(value);
+      return { title: recipeName(matchedRecipe(bundleItems, item, item.class), item.class),
+        citations: withheldCitationOrdinals(item) };
+    });
+    setTransfer({ bundle, review: result.review, filename: file.name, items, omissions });
   }
 
   async function importBundle(review: { bundle: string; review: string; filename: string }) {
@@ -227,17 +257,9 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
     if (result.status !== 'applied') throw Error('The service did not confirm the import.');
     const accepted = array(fields(result.result).items).map(fields);
     const items = array(fields(JSON.parse(review.bundle)).items).map(fields);
-    setImported(items.flatMap(item => {
-      const body = fields(fields(item.payload).body);
-      const recipe = fields(body.recipe);
-      const inputs = fields(recipe.inputs);
-      const retained = accepted.some(row => {
-        const key = fields(row.key);
-        return key.id === item.id && key.origin_scope === item.origin_scope && key.kind === item.kind
-          && row.class === body.class && (row.outcome === 'imported' || row.outcome === 'already_imported');
-      });
-      return retained && Object.keys(inputs).length > 0 && typeof body.class === 'string'
-        ? [{ title: string(recipe.title), class: body.class, inputs }] : [];
+    setImported(accepted.map(row => {
+      const recipe = matchedRecipe(items, fields(row.key), row.class);
+      return { title: recipeName(recipe, row.class), class: row.class, inputs: fields(recipe.inputs), outcome: string(row.outcome) };
     }));
     setTransfer(undefined);
     const count = accepted.filter(item => item.outcome === 'imported').length;
@@ -245,7 +267,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
       : `Imported ${count} ${count === 1 ? 'item' : 'items'} from ${review.filename} into ${folderName}.`);
   }
 
-  function edit() { setPlan(undefined); setPreview(undefined); }
+  function edit() { setPlan(undefined); setPreview(undefined); setGuideOutcome(undefined); }
   const needsTerms = GUIDE_RECIPES.find(recipe => recipe.id === guide)?.needsTerms;
   const planFacts = plan && readPlanFacts(plan);
   const folderName = project.members.find(member => member.id === index)?.name ?? 'Unavailable folder';
@@ -256,17 +278,20 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
         <label>Guide<select value={guide} onChange={event => { edit(); setGuide(event.currentTarget.value); }}>
           {GUIDE_RECIPES.map(recipe => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}
         </select></label>
-        {needsTerms && <>
-          <label>Search words<input value={term} onInput={event => { edit(); setTerm(event.currentTarget.value); }} /></label>
-          <label>Symbol<input value={symbol} onInput={event => { edit(); setSymbol(event.currentTarget.value); }} /></label>
-        </>}
-        <label>Limit to a folder within the index<input value={path} onInput={event => { edit(); setPath(event.currentTarget.value); }} /></label>
+        <div class="wb-recipe-fields">
+          {needsTerms && <>
+            <label>Search words<input value={term} onInput={event => { edit(); setTerm(event.currentTarget.value); }} /></label>
+            <label>Symbol<input value={symbol} onInput={event => { edit(); setSymbol(event.currentTarget.value); }} /></label>
+          </>}
+          <label>Limit to a folder within the index<input value={path} onInput={event => { edit(); setPath(event.currentTarget.value); }} /></label>
+        </div>
         <button type="button" onClick={() => void act(() => prepare(prepareGuide(guide, term, symbol, path)))}>Preview workflow guide</button>
         {plan && planFacts && <section aria-label="Workflow guide preview">
           <p>Searches {folderName}{planFacts.folder ? ' / ' + planFacts.folder : ''}.</p>
           <ol>{planFacts.steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
           {planFacts.calls !== undefined && planFacts.seconds !== undefined && <p>Up to {planFacts.calls} reads in {planFacts.seconds} seconds{planFacts.output !== undefined ? ', with up to ' + (planFacts.output / 1024).toLocaleString() + ' KB of results' : ''}.</p>}
-          <button type="button" onClick={() => void act(async () => { await read('airk_parse', executePrepared(plan)); })}>Run reviewed plan</button>
+          <button type="button" onClick={() => void act(() => runGuide(plan, 'preview'))}>Run reviewed plan</button>
+          {guideOutcome?.source === 'preview' && <WorkbenchGuideOutcome {...guideOutcome} folder={folderName} />}
           <button type="button" disabled={!title.trim()} onClick={() => void act(async () => {
             const inputs = portablePlanInputs(plan);
             const result = await mutate({ operation: 'save_read_plan', id: id(), recipe: { title, capture: 'full_text', inputs } });
@@ -309,10 +334,9 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
               {results && (results.length ? <ul>{results.map((row, position) => <li key={position}>
                 <strong>{row.title}</strong> {row.location}<p>{row.text}</p></li>)}</ul> : <p>No matching passages returned.</p>)}
             </> : planFacts && <><ol>{planFacts.steps.map((step, position) => <li key={position}>{step}</li>)}</ol>
-              <button type="button" onClick={() => plan && void act(async () => {
-                const { payload } = await read('airk_parse', executePrepared(plan));
-                setNotice(payload.executed === true ? 'Workflow guide ran. Inspect the retained result below.' : 'The guide could not be run.');
-              })}>Run reviewed guide</button></>}
+              <button type="button" onClick={() => plan && void act(() => runGuide(plan, 'saved'))}>Run reviewed guide</button>
+              {guideOutcome?.source === 'saved' && <WorkbenchGuideOutcome {...guideOutcome} folder={folderName} />}
+            </>}
             <button type="button" onClick={() => void act(async () => {
               setReview(undefined);
               const { address } = selected;
@@ -326,7 +350,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
           </section> : <p>Select a saved search or guide to review its inputs.</p>}
         </div>}
         {allowTransfer && <><fieldset>
-          <legend>Transfer classes</legend>
+          <legend>What to export</legend>
           {classes.map(kind => <label key={kind}><input type="checkbox" checked={transferClasses.includes(kind)}
             onChange={event => {
               const checked = event.currentTarget.checked;
@@ -336,7 +360,7 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
           <button type="button" disabled={!transferClasses.length} onClick={() => void act(async () => {
             const result = await mutate({ operation: 'export_classes', classes: [...transferClasses] });
             download(result, 'airk-recipe-classes');
-          })}>Export selected recipe classes</button>
+          })}>Export selected types</button>
         </fieldset>
         <p>This importer accepts saved searches and workflow guides.</p>
         <label>Import saved search or guide<input type="file" accept=".json,application/json" disabled={!transferClasses.length} onChange={event => {
@@ -347,15 +371,26 @@ function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace
         {transfer && <section aria-label="Review import">
           <h3>Review import</h3>
           <dl class="wb-transfer-facts"><dt>Source file</dt><dd>{transfer.filename}</dd><dt>Destination</dt><dd>{folderName}</dd>
-            <dt>Items reviewed</dt><dd>{transfer.items.length}</dd><dt>Records with omitted citations</dt><dd>{transfer.omissions}</dd></dl>
+            <dt>Items reviewed</dt><dd>{transfer.items.length}</dd><dt>Records with omitted citations</dt><dd>{transfer.omissions.length}</dd></dl>
           <ul>{transfer.items.map((item, position) => <li key={position}>{item}</li>)}</ul>
+          {transfer.omissions.length > 0 && <ul aria-label="Records with omitted citations">
+            {transfer.omissions.map(({ title, citations }, position) => <li key={position}>{title}
+              {citations.length ? <ul>{citations.map(ordinal =>
+                <li key={ordinal}>Citation {ordinal} · Outside the selected folders</li>)}</ul> : ' · Citations omitted'}
+            </li>)}
+          </ul>}
           <button type="button" onClick={() => void act(() => importBundle(transfer))}>Import reviewed items</button>
           <button type="button" onClick={() => setTransfer(undefined)}>Cancel</button>
         </section>}
-        {imported.map((item, offset) => <button key={offset} type="button" onClick={() => void act(async () => {
-          if (item.class === 'saved_query') await read('airk_search', item.inputs);
-          else await prepare(prepareReusable(item.inputs as unknown as ReusableReadPlanInputs));
-        })}>Use imported recipe {item.title}</button>)}</>}
+        {imported.length > 0 && <ul aria-label="Import outcomes">{imported.map((item, offset) => <li key={offset}>
+          {item.title} · {importLabels[item.outcome] ?? 'Import status unavailable'}
+          {(item.outcome === 'imported' || item.outcome === 'already_imported') && Object.keys(item.inputs).length > 0
+            && (item.class === 'saved_query' || item.class === 'reusable_read_plan')
+            && <button type="button" onClick={() => void act(async () => {
+              if (item.class === 'saved_query') await read('airk_search', item.inputs);
+              else await prepare(prepareReusable(item.inputs as unknown as ReusableReadPlanInputs));
+            })}>{item.class === 'saved_query' ? 'Run saved search' : 'Review workflow guide'}</button>}
+        </li>)}</ul>}</>}
         {!allowTransfer && <p>To import, open Local records from the Workbench navigation.</p>}
         {cursor && <button type="button" onClick={() => void act(() => list(cursor))}>More saved recipes</button>}
         {review && <div role="group" aria-label="Review recipe removal">

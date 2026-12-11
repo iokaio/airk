@@ -4,6 +4,7 @@ import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { WorkbenchExportFormat, WorkbenchExportKind, WorkbenchExportPage, WorkbenchExportRequest, WorkbenchExportSelection } from '../../contracts-gen/i3';
 import { exportRetainedResult } from './api';
 import { currentSession } from './session';
+import { workbenchReadProblem } from './WorkbenchPresentation';
 
 export const NativeCatalogExport = createContext<((request: WorkbenchExportRequest) => Promise<string>) | undefined>(undefined);
 
@@ -71,7 +72,7 @@ export function WorkbenchExportControls(props: {
         } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
       }
     } catch (error) {
-      if (current()) setMessage(error instanceof Error ? error.message : 'Workbench export failed.');
+      if (current()) setMessage(workbenchReadProblem(error, 'exporting the retained results'));
     } finally { if (current()) setBusy(false); }
   }
 

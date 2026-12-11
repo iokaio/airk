@@ -323,7 +323,7 @@ export class WindowProjectTree {
         const transport=this.deps.transport(scope.window_scope_selection);
         branch.statusTransport=transport;
         try {
-            const {payload}=await readEditorEvidence(transport,{tool:'airk_status',arguments:{max_bytes:32768}},
+            const {payload}=await readEditorEvidence(transport,{tool:'airk_status',arguments:{}},
                 {project_ids:[branch.project],index_ids:[branch.index],member_availability:'report'});
             if (this.branch(id)!==branch) return;
             const selection=object(payload.selection), stamp=object(selection.selection), members=records(payload.members);

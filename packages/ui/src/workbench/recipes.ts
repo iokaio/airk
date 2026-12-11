@@ -2,6 +2,15 @@
 import type { ReusableReadPlanInputs } from '../../../contracts-gen/workbench_reads';
 import { array, fields, string } from './search';
 
+/** The transfer response preserves positions and reasons for withheld citations without their locations. */
+export function withheldCitationOrdinals(omission: unknown): number[] {
+  return array(fields(omission).citations).flatMap(value => {
+    const citation = fields(value), ordinal = citation.ordinal;
+    return citation.reason === 'outside_scope' && typeof ordinal === 'number'
+      && Number.isSafeInteger(ordinal) && ordinal >= 0 ? [ordinal + 1] : [];
+  });
+}
+
 export const GUIDE_RECIPES = [
   { id: 'airk.core/bug', title: 'Investigate a bug', needsTerms: true },
   { id: 'airk.core/api', title: 'Trace an API contract', needsTerms: true },

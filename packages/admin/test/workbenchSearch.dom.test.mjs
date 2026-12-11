@@ -54,10 +54,13 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   t.after(() => release.resolve());
   const ref = { class: 'saved_query', id: '91'.repeat(16) };
   const key = { id: '92'.repeat(16), origin_scope: '94'.repeat(32), kind: 'record' };
+  const guideKey = { ...key, id: '93'.repeat(16) };
   const bundle = JSON.stringify({ schema: 'airk.workbench.transfer/3',
     manifest: { classes: ['saved_query', 'reusable_read_plan'] },
     items: [{ ...key, payload: { body: { class: 'saved_query', recipe: {
       title: 'Bank posting date', inputs: { query: 'bank posting date' },
+    } } } }, { ...guideKey, payload: { body: { class: 'reusable_read_plan', recipe: {
+      title: 'Payout reconciliation guide', inputs: { steps: [] },
     } } } }] });
   const operations = [];
   let namedList = false;
@@ -102,9 +105,9 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
       if (request.request.operation === 'preview_bundle') {
         assert.deepEqual(request.request.classes, ['saved_query', 'reusable_read_plan']);
         reply = { review: '1b'.repeat(32), plan: { items: [
-          { class: 'saved_query', outcome: 'imported' },
-          { class: 'reusable_read_plan', outcome: 'identity_conflict' },
-        ], citation_omissions: [{ reason: 'outside_scope' }] } };
+          { key, class: 'saved_query', outcome: 'imported' },
+          { key: guideKey, class: 'reusable_read_plan', outcome: 'identity_conflict' },
+        ], citation_omissions: [{ ...guideKey, class: 'reusable_read_plan', citations: [{ ordinal: 0, reason: 'outside_scope' }] }] } };
       } else {
         assert.equal(request.request.operation, 'apply_bundle');
         assert.equal(request.request.review, '1b'.repeat(32));
@@ -178,12 +181,17 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     + 'upload.files=files.files;upload.dispatchEvent(new Event("change",{bubbles:true}));}');
   const importReview = area + '.querySelector(\'[aria-label="Review import"]\')';
   await browser.observed(importReview);
-  assert.match(await browser.evaluate(importReview + '.innerText'), /Payout queries\.json[\s\S]*Exporter[\s\S]*2[\s\S]*1[\s\S]*Conflicts with an existing item/);
+  const importText = await browser.evaluate(importReview + '.innerText');
+  assert.match(importText, /Payout queries\.json[\s\S]*Exporter[\s\S]*2[\s\S]*1[\s\S]*Bank posting date · Ready to import[\s\S]*Payout reconciliation guide · Conflicts with an existing item/);
+  assert.match(importText, /Payout reconciliation guide[\s\S]*Citation 1 · Outside the selected folders/);
+  assert.ok(!importText.includes(guideKey.id));
   assert.deepEqual(operations, ['preview_bundle']);
   await browser.evaluate(importReview + '.scrollIntoView({block:"center"})');
   await captureReview(t, browser, origin, 'import-review');
   await browser.evaluate(importReview + '.querySelector("button").click()');
-  await browser.observed(area + '.innerText.includes("Use imported recipe Bank posting date")');
+  const outcomes = area + '.querySelector(\'[aria-label="Import outcomes"]\')';
+  await browser.observed(outcomes + '?.innerText.includes("Bank posting date · Imported")');
+  assert.equal(await browser.evaluate(outcomes + '.querySelector("button").innerText'), 'Run saved search');
   assert.equal(await browser.evaluate(recipes + '.querySelector("[role=status]")?.innerText'),
     'Imported 1 item from Payout queries.json into Exporter.');
   assert.deepEqual(operations, ['preview_bundle', 'apply_bundle']);
@@ -228,6 +236,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
       member.scope_observation.members[0].source_root_ids = [index.rootId];
       member.scope_observation.members[0].memberships = [{ project_id: project }];
       const queryText = request.method.tools_call.arguments.query;
+      member.freshness = { state: 'idle', live_source_verified: true };
       const original = member.hits[0];
       member.hits = queryText === 'no matching passage' ? [] : ['First', 'Second', 'Third'].map(label => ({...original, text:query+' '+label}));
       data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
@@ -287,6 +296,9 @@ test('browser Workbench renders indexed passages while their optional outlines a
 
   const results = 'document.querySelector(\'[aria-labelledby="wb-results"] .wb-citations\')';
   await browser.observed(results + '?.innerText.includes("src/csv.rs")');
+  const observedFolders = 'document.querySelector(\'[aria-label="Searched and skipped folders"]\')';
+  assert.equal(await browser.evaluate(observedFolders + '.innerText.trim()'), 'Exporter · Indexed version 1 · Up to date · Searched · Text not checked');
+  assert.equal(await browser.evaluate('!!(' + observedFolders + '.compareDocumentPosition(' + results + ') & Node.DOCUMENT_POSITION_FOLLOWING)'), true);
   const excerpts = () => browser.evaluate('[...'+results+'.querySelectorAll(".wk-result-excerpt")].map(el=>el.textContent)');
   assert.deepEqual(await excerpts(), ['Second','First','Third'].map(label=>query+' '+label));
   assert.match(await browser.evaluate(results+'.querySelector(".wk-score").title'), /0[.]90.*position before scoring 2.*30 tokens/);
@@ -312,6 +324,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
   };
   await search('no matching passage');
   await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("No matches in 1 folder searched")');
+  assert.equal(await browser.evaluate(observedFolders + '?.innerText.trim()'), 'Exporter · Indexed version 1 · Up to date · Searched · Text not checked');
   await captureReview(t, browser, origin, 'search-empty');
   await search('read unavailable');
   await browser.observed('document.querySelector(".wb-search [role=alert]")?.innerText.includes("Check your folders in Search options, then select Search again.")');
@@ -330,7 +343,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
   skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
 }, async t => {
-  let indexed = false, impactRevision = revision, crossedImpact = false;
+  let indexed = false, impactRevision = revision, crossedImpact = false, refuseCitedRead = false, refuseExport = false;
   let heldImpact;
   const path = '/admin/spaces/' + project + '/workbench/search';
   const calls = [];
@@ -362,6 +375,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
     const ownerGeneration = 'af'.repeat(16);
     const transferTool = request.method?.tools_call;
+    if (refuseCitedRead && transferTool?.tool === 'airk_read_file') return ok({
+      status: 'tool_result', result: { isError: true, structuredContent: { error: { code: 'index_read_unavailable' } } },
+    });
     if (operation === 'search.call' && transferTool?.tool === 'read_work') {
       assert.deepEqual(transferTool.arguments, { view: 'project_list', project_id: project });
       return ok({ status: 'tool_result', result: { isError: false, structuredContent: {
@@ -407,6 +423,11 @@ test('browser Workbench retains search through explicit indexing, opens the inde
           })),
         } },
       });
+    }
+    if (refuseExport && operation === 'workbench.result.export') {
+      return res.writeHead(500, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({
+        schema: 'airk-admin/1', ok: false, error: { class: 'internal', code: 'admin_internal', retryable: false },
+      }));
     }
     const data = operation === 'workbench.result.export'
       ? { document: request.selection.mode === 'complete' ? completeExport : selectedExport }
@@ -512,6 +533,12 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   const retained = calls.filter(call => call.operation === 'search.call').map(call =>
     JSON.parse(JSON.stringify({ request: call.request, response: respond(call.operation, call.request, indexed) })));
   assert.deepEqual(saved.request.pages, retained);
+  refuseExport = true;
+  await click('Save selected export');
+  const exportProblem = 'document.querySelector(".wb-export [role=status]")';
+  await browser.observed(exportProblem + '?.textContent.includes("Check again or open Jobs and logs.")');
+  assert.doesNotMatch(await browser.evaluate(exportProblem + '.textContent'), /admin_internal/);
+  refuseExport = false;
 
   await click('Index this folder');
   await browser.observed('[...document.querySelectorAll("label")].some(l=>l.textContent.includes("Primary root (the folder to index)")&&l.querySelector("input")?.value===' + JSON.stringify(indexes[2].root) + ')');
@@ -539,6 +566,16 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     verification: 'report', project_ids: [project], index_ids: [indexes[2].id], member_availability: 'report' });
   await key('Escape', 27);
   await browser.observed('!document.querySelector(".wb-viewer") && document.activeElement.matches(".wk-result-title")');
+  refuseCitedRead = true;
+  await key('Enter', 13);
+  await browser.observed('document.querySelector(".wk-source [role=alert]")?.innerText.includes("Open the named folder in Indexes and sources")');
+  assert.ok(!(await browser.evaluate('document.querySelector(".wk-source [role=alert]").innerText')).includes('index_read_unavailable'));
+  await click('Inspect source →');
+  await browser.observed('document.querySelector(".wb-viewer details.airk-technical-details:not([open])")');
+  await browser.evaluate('document.querySelector(".wb-viewer details.airk-technical-details summary").click()');
+  await browser.observed('document.querySelector(".wb-viewer details[open] pre")?.innerText.includes("index_read_unavailable")');
+  await click('Close viewer');
+  refuseCitedRead = false;
   await browser.evaluate('[...document.querySelectorAll(".wk-result")].find(card=>card.textContent.includes("Payouts!D18")).querySelector(".wk-result-title").click()');
   await browser.observed('document.querySelector("[data-help-action=graphical-add]")?.disabled===false');
   const beforeCuration = calls.length;
@@ -564,6 +601,8 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await captureReview(t, browser, origin, 'record-transfer-list');
   await browser.evaluate('document.querySelector(\'[aria-label="Available records"] button\').click()');
   await browser.observed('document.querySelector(\'[aria-label="Review record download"]\')?.textContent.includes("1 outside the selected folders")');
+  assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(\'[aria-label="Citations excluded from the download"] li\')].map(row => row.textContent)'),
+    ['Citation 2 · Outside the selected folders']);
   await captureReview(t, browser, origin, 'record-transfer');
   if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) await browser.call('Emulation.setDeviceMetricsOverride', {
     width: 320, height: 730, deviceScaleFactor: 1, mobile: false,
@@ -611,13 +650,14 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
   await click('Impact and agent facts');
   const impact = 'document.querySelector(\x27[aria-label="Workbench impact and agent facts"]\x27)';
-  await browser.observed(impact + '?.textContent.includes("Browser Admin cannot observe Git staging")');
+  await browser.observed(impact + '?.innerText.includes("Supply changed paths or a Git unified diff")');
   await browser.evaluate('{const select=' + impact + '.querySelectorAll("select")[1];select.value='
     + JSON.stringify(indexes[0].id) + ';select.dispatchEvent(new Event("change",{bubbles:true}));}');
   await browser.evaluate('{const input=' + impact + '.querySelector("textarea");input.value="src/probe.rs";input.dispatchEvent(new Event("input",{bubbles:true}));}');
   await browser.observed('!' + impact + '.querySelector("button").disabled');
   await browser.evaluate(impact + '.querySelector("button").click()');
-  await browser.observed(impact + '?.textContent.includes("Original requests and complete native results")');
+  await browser.observed(impact + '?.querySelector(".airk-technical-details")');
+  assert.equal(await browser.evaluate(impact + '.querySelector(".airk-technical-details").open'), false);
   const review = calls.at(-1);
   assert.equal(review.operation, 'search.call');
   assert.deepEqual(review.request.method.tools_call, {
@@ -688,8 +728,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await enterImpactPath();
   crossedImpact = true;
   await browser.evaluate(impact + '.querySelector("button").click()');
-  await browser.observed(impact + '?.textContent.includes("review result did not match")');
-  assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
+  await browser.observed(impact + '?.querySelector("[role=alert]")?.innerText.includes("AIRK couldn’t finish the review")');
+  assert.equal(await browser.evaluate(impact + '.querySelector(".airk-technical-details")?.open'), false);
+  assert.equal(await browser.evaluate(impact + '.querySelector("table")'), null);
   crossedImpact = false;
 
   await browser.evaluate('window.impactReadsSettled=0;const originalImpactFetch=window.fetch;window.fetch=async (...args)=>{'
@@ -773,6 +814,9 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
           origin.publication = indexes[1].publication;
         }
         if (more) {
+          response.publication_vector.authority = 'c4'.repeat(32);
+          response.publication_vector.observed_from_unix_ms += 10;
+          response.publication_vector.observed_to_unix_ms += 10;
           delete response.cursor;
           member.result.structuredContent.truncated=true;
         } else {
@@ -895,7 +939,14 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs[\s\S]*second\.rs/);
   assert.equal(watchReads.length,1);
   assert.equal(watchReads[0].method.tools_call.arguments.include_watch,true);
-  assert.equal(reads.at(-1).method.tools_call.arguments.cursor,'fixture-cursor-7');
+  const filePages = reads.filter(read => read.method.tools_call.tool === 'airk_list_files');
+  assert.deepEqual(filePages.map(read => ({
+    limit: read.method.tools_call.arguments.limit, max_bytes: read.method.tools_call.arguments.max_bytes,
+    cursor: read.method.tools_call.arguments.cursor,
+  })), [
+    { limit: 32, max_bytes: 32768, cursor: undefined },
+    { limit: 32, max_bytes: 32768, cursor: 'fixture-cursor-7' },
+  ]);
   assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
   refuseWatch = false;
   await browser.evaluate(button('Refresh project') + '.click()');
@@ -1003,9 +1054,10 @@ test('project records browse both indexes and bookmarks fetch one record only on
     unavailable: [{ sequence: 7, turn_id: session, reason: 'out_of_scope' }],
     gaps: [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
     events: [{ row: { sequence: cursor ? 2 : 1, id: session, observed_at_ms: 1796820000000, status: 'observed',
-      witness: { kind: 'typed_receipt' }, event: { kind: 'test_receipt', runner: 'cargo',
-        completion: 'finished_tests', capture_state: 'unknown', counts: { passed: 0, failed: 1, ignored: 0 },
-        failing_names: ['cases::fails'] } } }],
+      witness: { kind: 'typed_receipt' }, event: cursor
+        ? { kind: 'command_exit', termination: { kind: 'timeout' } }
+        : { kind: 'test_receipt', runner: 'cargo', completion: 'finished_tests', capture_state: 'unknown',
+          counts: { passed: 0, failed: 1, ignored: 0 }, failing_names: ['cases::fails'] } } }],
   } });
   let origin;
   const server = createServer(async (req, res) => {
@@ -1254,15 +1306,23 @@ test('project records browse both indexes and bookmarks fetch one record only on
   const sessionRow = activity + '?.querySelector(\'[aria-label="Recorded sessions"] button\')';
   await browser.observed(sessionRow + '?.textContent.includes("First recorded activity")');
   await browser.evaluate(sessionRow + '.click()');
-  await browser.observed(activity + '.textContent.includes("cases::fails")');
+  const eventRow = activity + '.querySelector(\'table[aria-label="Activity events"] tbody tr\')';
+  await browser.observed(eventRow + '?.textContent.includes("cases::fails")');
+  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
+    ['1 · Test results', 'Cargo', '0 passed, 1 failed, 0 ignored · cases::fails']);
+  assert.equal(await browser.evaluate(eventRow + '.querySelector("time").dateTime'), new Date(1796820000000).toISOString());
+  assert.equal(await browser.evaluate(sessionRow + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await browser.evaluate(activity + '.querySelector(".airk-technical-details").open'), false);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline' });
   await narrowLayout('Records run activity');
   const activityText = await browser.evaluate(activity + '.textContent');
   assert.match(activityText, /Some activity could not be recorded/);
   assert.match(activityText, /agent worked outside the indexed project/);
   assert.match(activityText, /One activity is unavailable/);
-  await click('Show more activity');
-  await browser.observed(activity + '.querySelector("ol li")?.textContent.startsWith("2 ·")');
+  await click('Load more activity');
+  await browser.observed(eventRow + '?.textContent.includes("Timed out")');
+  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
+    ['2 · Command finished', 'Command text unavailable', 'Timed out']);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
   if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) await browser.call('Emulation.setEmulatedMedia', { features: [] });
   await captureReview(t, browser, origin, 'records-and-run-activity');

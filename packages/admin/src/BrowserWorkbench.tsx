@@ -12,8 +12,8 @@ import { combinedRows, originArgs, originatingResult } from '../../vscode/src/ex
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { array, fields, indexedVersion, publicationNotice, relativePath, string, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
-import { workbenchPresentation } from './WorkbenchPresentation';
-import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type BrowserRoute } from './browserRoutes';
+import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
+import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { projectDestinationPath } from './browserProjectNavigation';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
@@ -56,12 +56,15 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   items: ContextItem[]; onContext(item: ContextItem): boolean; updateItem(item: ContextItem): void;
   showIndexes(root?: string): void; showExistingIndex?(id: string): void; setup?: JSX.Element; projectTools?: JSX.Element; changeRoute(route: BrowserRoute): void }): JSX.Element {
   const { project, route } = props;
-  const initial = route.view === 'records' ? 'Local records' : route.view === 'compose' ? 'Conversation' : 'Search';
+  const reviewBookmark = route.view === 'search' && window.location.hash === WORKBENCH_REVIEW_ANCHOR;
+  const initial = route.view === 'records' ? 'Local records' : route.view === 'compose' ? 'Conversation'
+    : reviewBookmark ? 'Evidence desk' : 'Search';
   const [selected, select] = useState<Location>(initial);
   const [packetView,setPacket] = useState<{value:BrowserPreview;prompt:string}>();
   const packet=packetView?.value;
   const [editSelection,setEditSelection] = useState(0);
-  const [command, issue] = useState<SearchCommand>();
+  const [command, issue] = useState<SearchCommand | undefined>(reviewBookmark
+    ? { sequence: 0, activity: 'Evidence', destination: 'Evidence desk', reviewBookmark: true } : undefined);
   const [coverage, setCoverage] = useState<readonly SearchCoverage[]>();
   const [selection, setSelection] = useState<SelectionCoverage>();
   const [role, setRole] = useState('');
@@ -135,10 +138,10 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     window.addEventListener('keydown', focus);
     return () => window.removeEventListener('keydown', focus);
   }, []);
-  function go(item: Destination, query?: string, tree?:TreeSearch) {
+  function go(item: Destination, query?: string, tree?:TreeSearch, reviewBookmark = false) {
     setPacket(undefined);showReview(false);setCaseOpen(false);
     if (item === 'Indexes') { props.showIndexes(); return; }
-    const path = projectDestinationPath(project.id,item);
+    const path = projectDestinationPath(project.id,item) + (reviewBookmark ? WORKBENCH_REVIEW_ANCHOR : '');
     if (path !== window.location.pathname + window.location.hash) {
       if (['Service','Jobs and logs','Agents','Policy settings','Workbench Help','Workspaces','Assignments'].includes(item)) {
         window.location.assign(path); return;
@@ -148,7 +151,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     const view = item === 'Local records' || item === 'Query records' ? 'records' : item === 'Conversation' ? 'compose' : 'search';
     props.changeRoute({ space: project.id, area:'workbench', view });
     select(item in titles ? item as Location : 'Search');
-    issue({ sequence: ++sequence.current, activity: activityFor(item), query, tree, destination: item });
+    issue({ sequence: ++sequence.current, activity: activityFor(item), query, tree, destination: item, reviewBookmark });
   }
   useLayoutEffect(()=>{
     if(treeProject.current===project)return;
@@ -175,14 +178,15 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     return ()=>{active=false;};
   },[props.scopeKey,port,!!props.setup,openedIndexes.size>0]);
   useEffect(() => {
-    const syncScoringLink = (event?: HashChangeEvent) => {
+    const syncBookmark = (event?: HashChangeEvent) => {
       if (window.location.pathname !== browserPath({ space: project.id, area: 'workbench', view: 'search' })) return;
       if (window.location.hash === LOCAL_SCORING_ANCHOR) go('Local model');
-      else if (event && new URL(event.oldURL).hash === LOCAL_SCORING_ANCHOR) go('Search');
+      else if (window.location.hash === WORKBENCH_REVIEW_ANCHOR) go('Evidence desk', undefined, undefined, true);
+      else if (event && [LOCAL_SCORING_ANCHOR, WORKBENCH_REVIEW_ANCHOR].includes(new URL(event.oldURL).hash)) go('Search');
     };
-    syncScoringLink();
-    window.addEventListener('hashchange', syncScoringLink);
-    return () => window.removeEventListener('hashchange', syncScoringLink);
+    syncBookmark();
+    window.addEventListener('hashchange', syncBookmark);
+    return () => window.removeEventListener('hashchange', syncBookmark);
   }, [project.id]);
   function currentCheck() {
     const session = currentSession(), generation = serial.current, selectedScope = props.scopeKey;
@@ -200,17 +204,19 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     try {
       const capture = await port.captureEvidence(check);
       const { payload } = await capture.read({ tool:'airk_list_files',
-        arguments:{ index_ids:[indexId], prefix:'',limit:100, ...(more ? {cursor:previous.cursor} : {}) } }, check, () => {}, true);
+        arguments:{ index_ids:[indexId], prefix:'',limit:32,max_bytes:32768, ...(more ? {cursor:previous.cursor} : {}) } }, check, () => {}, true);
       check();
       const rows = combinedRows(payload);
       if (!rows) throw Error('The service omitted the indexed origins.');
-      const publication = JSON.stringify(payload.publication_vector);
-      const vectorMembers = array(fields(payload.publication_vector).members);
+      const vector = fields(payload.publication_vector);
+      const vectorMembers = array(vector.members);
       const vectorMember = fields(vectorMembers[0]);
       const notice = publicationNotice(vectorMember);
       if (notice) throw Error('Index publication · ' + notice);
       const token = vectorMembers.length === 1 && vectorMember.index_id === indexId
         ? fields(vectorMember.publication).token : undefined;
+      if (typeof token !== 'string') throw Error('The service did not return the indexed version.');
+      const publication = token;
       if (more && previous.publication !== publication) throw Error('The index publication changed. Reopen the listing.');
       const files = new Map<string,IndexedFile>();
       for (const file of more ? previous.files : []) files.set(JSON.stringify([file.origin.source_root_id,file.path]),file);
@@ -218,7 +224,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         const path = relativePath(origin.source_relative_path);
         const indexedPath = relativePath(row.path ?? fields(row.citation).path);
         const member=project.members.find(item=>item.id===indexId);
-        if (!path || !indexedPath || typeof token !== 'string' || origin.publication.token !== token
+        if (!path || !indexedPath || origin.publication.token !== token
           || origin.index_id!==indexId || origin.project_ids.length!==1 || origin.project_ids[0]!==project.id
           || !member?.roots.some(root=>!root.missing && root.id===origin.source_root_id)) throw Error('An indexed file has a different origin.');
         files.set(JSON.stringify([origin.source_root_id,path]),{path,indexedPath,origin});
@@ -235,7 +241,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       setPages(prior=>({...prior,[key]:{files:[...files.values()],publication,cursor,status,partial:!!partial}}));
     } catch (cause) {
       try { check(); } catch { return; }
-      const problem=cause instanceof Error ? cause.message : 'Index unavailable';
+      const problem=workbenchReadProblem(cause, 'listing files in the selected folder');
       setPages(prior=>({...prior,[key]:{files:[],status:'Listing unavailable',partial:true,problem}}));
     } finally {
       try { check(); loads.current.delete(key); } catch { /* A new scope owns its own pending reads. */ }

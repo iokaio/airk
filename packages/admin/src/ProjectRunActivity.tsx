@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { JSX } from 'preact';
+import { h, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { TrailQuery, TrailQueryResult } from '../../contracts-gen/workbench_reads';
 import { callProject } from './api';
@@ -8,8 +8,7 @@ import { body } from './operations';
 import { browserResult, projectSelection } from './projectSpace';
 import type { KnownSpace } from './recordBrowser';
 import { searchBody } from './SearchScreen';
-import { trailEventLabel, trailReadStatus } from '../../ui/src/workbench/runActivity';
-import { snapshotNotice } from '../../ui/src/workbench/disposition';
+import { renderTrailPage, trailReadStatus } from '../../ui/src/workbench/runActivity';
 import { workbenchPresentation as ui } from './WorkbenchPresentation';
 
 const PAGE_SIZE = 8;
@@ -104,6 +103,7 @@ export function ProjectRunActivity({ project }: { project: KnownSpace }): JSX.El
   const page = result && 'status' in result ? result : undefined;
   return <section aria-label="Run activity">
     <h2>Run activity</h2>
+    <p>See what happened during this run.</p>
     <div class="wb-actions">
       <label>Folder<select value={index} onChange={event => {
         generation.current++; rosterGeneration.current++;
@@ -134,16 +134,7 @@ export function ProjectRunActivity({ project }: { project: KnownSpace }): JSX.El
       <section aria-label="Activity timeline">
         {pending ? ui.LoadingState({ message: 'Reading recorded activity…' }) : null}
         {result ? <p role="status">{trailReadStatus(result)}</p> : null}
-        {page ? <>
-          {page.write_folder_outside_project && <p>The agent worked outside the indexed project.</p>}
-          {page.unavailable?.length ? <p>{page.unavailable.length === 1 ? 'One activity is' : page.unavailable.length + ' activities are'} unavailable in the selected folders.</p> : null}
-          {page.gaps.length ? <p>Some activity could not be recorded. See Technical details for the affected events.</p> : null}
-          {page.events.length ? <ol aria-label="Activity events">{page.events.map(({ row, snapshot_status }) => {
-            const notice = snapshotNotice(snapshot_status);
-            return <li key={row.id}>{trailEventLabel(row)} {notice && <span class="wk-badge wk-pending">{notice}</span>}</li>;
-          })}</ol> : null}
-          {page.next_cursor ? <button type="button" disabled={pending} onClick={() => void read(session, page.next_cursor ?? undefined)}>Show more activity</button> : null}
-        </> : null}
+        {page ? renderTrailPage<JSX.Element>(h, page, { pending, onMore: cursor => void read(session, cursor) }) : null}
         {observation ? ui.TechnicalDetails({ value: { request: observation.request, response: observation.response }, filename: 'airk-run-activity.json' }) : null}
       </section>
     </div>

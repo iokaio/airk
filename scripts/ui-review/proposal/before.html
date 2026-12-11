@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en"><head><meta charset="utf-8"><title>Indexes and sources · baseline reconstruction</title>
+<link rel="stylesheet" href="../../../packages/ui/src/workbench/shell.css">
+<link rel="stylesheet" href="../../../packages/vscode/src/appearance.css">
+<style>.airk-management nav section { min-width: 0; }
+.airk-management .wk-rail nav button { white-space: normal; }
+.airk-management .wk-header { grid-template-columns: minmax(0, 1fr); }
+.airk-management .wk-header h1 { grid-row: auto; padding: 0; }
+.airk-management .wk-header p { margin: 0; }
+.airk-management a { color: var(--wk-purple); }
+.airk-management :is(input, select, textarea) { color: var(--wk-ink); background: var(--wk-native-input, var(--wk-white)); border: 1px solid var(--wk-edge); border-radius: 6px; padding: .38rem .5rem; min-width: 0; max-width: 100%; }
+.airk-management textarea { min-height: 8rem; width: 100%; resize: vertical; font-family: var(--wk-code); }
+.airk-management input[type="checkbox"] { accent-color: var(--wk-action); }
+.airk-management button:not(:disabled):hover, .airk-export > summary:hover { border-color: var(--wk-focus); }
+.airk-management button.wk-primary { border: 1px solid var(--wk-action); }
+.airk-management .wk-main button.secondary { background: var(--airk-secondary, var(--wk-white)); color: var(--airk-secondary-ink, var(--wk-purple)); }
+.skip { position: absolute; left: -9999px; } .skip:focus { left: .5rem; top: .5rem; z-index: 4; padding: .5rem; background: var(--wk-white); }
+.airk-management .status { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+.airk-management .error, .airk-management .danger { color: var(--wk-native-error, #932d2e); }
+.airk-management .actions, .airk-management .fields { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin: .8rem 0; }
+.airk-management label { display: grid; gap: .2rem; min-width: min(10rem, 100%); } .airk-management label.inline { display: inline-flex; min-width: 0; align-items: center; gap: .35rem; }
+.airk-management .card { margin: .8rem 0; } .airk-management .card h2, .airk-management .card h3 { margin-top: 0; }
+.airk-management .operation { border: 1px solid var(--wk-edge); border-radius: 6px; margin: .7rem 0; } .airk-management .operation summary { padding: .55rem .7rem; cursor: pointer; } .operation-body { padding: .1rem .8rem .8rem; }
+.airk-management pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; background: var(--wk-canvas); padding: .65rem; }
+.airk-management .muted { color: var(--wk-muted); } .airk-management .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .5rem; }</style></head>
+<body class="airk-surface"><header class="airk-view-header"><button class="airk-appearance-toggle" aria-pressed="true"><span class="airk-toggle-track"></span>Themed</button></header>
+<div class="wk-shell airk-management"><aside class="wk-rail"><div class="wk-brand"><i></i>AIRK</div><nav><section><span class="wk-eyebrow">Manage</span><button aria-current="page">Indexes and sources</button><button >Jobs and logs</button><button >Service and recovery</button><button >Agent connect and repair</button></section><section><span class="wk-eyebrow">Settings</span><button >Workspace switching</button><button >Record settings</button><button >Local scoring status</button></section><section><span class="wk-eyebrow">Help</span><button >Workbench Help</button></section></nav></aside><main class="wk-main"><header class="wk-header"><h1>Indexes and sources — AIRK Management (v2)</h1><p>Index library, sources, setup, retirement and readiness.</p></header>
+<div class="status"><span class="wk-badge">Workspace trust: trusted</span><span class="wk-badge">Native execution: enabled</span><span class="wk-badge">Service: ready</span></div>
+<div class="actions"><button class="wk-primary">Refresh</button><button>Export</button><button>Feedback and issue reporting</button><button>Export catalog rows</button></div>
+<section class="wk-card card"><h2>Registered indexes</h2><button>Read model catalog</button><label>Registered index<select><option>Coastal Atlas · Projects / Coastal Atlas</option><option>Harbor Handbook · Projects / Harbor Handbook</option><option>Field Notes · Projects / Field Notes</option></select></label><label>Project settings view<select><option>effective</option></select></label>
+<button>Read settings</button><button>Inspect source status</button><button>Read progress</button><button>Watch status</button><button>Pause indexing</button><button>Resume indexing</button><button>Enable watch</button><button>Disable watch</button><button>Queue reindex</button>
+<label>Configuration draft (JSON)<textarea placeholder='{"operation":"vectors","enabled":false}'></textarea></label><button class="wk-primary">Review configuration</button></section>
+<details><summary>Run an exact native management operation</summary></details><section class="wk-card"><h2>Complete native results</h2><details><summary>indexes.list — complete</summary></details><details><summary>catalog.page — complete</summary></details></section></main></div></body></html>
