@@ -133,8 +133,10 @@ export interface TreeState {
     readonly problem?: string;
 }
 export interface ActivityProjection {rows:{id:string;witness:string;summary:string;gaps:string[];revision?:string}[];notices:string[]}
+export type WorkbenchResultDestination = 'Search' | 'Evidence desk' | 'Run activity' | 'Local records';
+
 export interface SearchState {
-    readonly navigation?: { destination: import('../../../ui/src/workbench/shell').Destination; sequence: number };
+    readonly navigation?: { destination: WorkbenchResultDestination; sequence: number };
     readonly turnActivity?: {click:string; version:number; page?:ActivityProjection; notice?:string};
     readonly tree?: TreeState;
     readonly reviewProjects?: readonly ReviewProject[];
