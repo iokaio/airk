@@ -269,18 +269,11 @@
   width: 100%;
   resize: vertical;
 }
-.gate.admin-session-gate {
+.admin-console .gate.admin-session-gate {
   max-width: none;
-  margin: 0;
-  padding: var(--airk-gap) 12px;
-  font-size: var(--airk-body-size);
+  margin: var(--airk-gap) 0;
 }
-.admin-session-gate > .panel {
-  padding: 9px;
-  border-radius: 0;
-}
-.admin-session-gate h1 {
-  font-size: var(--airk-heading-size);
+.admin-console .admin-session-gate h1 {
   margin: 0;
 }
 .admin-session-actions {

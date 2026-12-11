@@ -46,14 +46,15 @@ const usage = {
 test('Overview keeps observed states and full public replies in the real Browser Admin shell',
   { skip: !browserAvailable, timeout: 60_000 }, async t => {
     let populated = false;
-    let service = 'healthy';
+    let service = 'startup';
+    const startup = Promise.withResolvers();
     let usageMode = 'ready';
     const delayedUsage = Promise.withResolvers();
     let settleHealth;
     const waiting = new Promise(resolve => { settleHealth = resolve; });
     const requests = [];
     const server = createServer(async (request, response) => {
-      if ([route, serviceRoot + 'usage', serviceRoot + 'search'].includes(request.url)) return response.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
+      if ([route, serviceRoot + 'usage', serviceRoot + 'search', serviceRoot + 'missing'].includes(request.url)) return response.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
       if (request.url === '/admin/assets/fixture.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
       if (request.url === '/admin/assets/fixture.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(style);
       const prefix = '/admin/api/v1/call/';
@@ -65,6 +66,7 @@ test('Overview keeps observed states and full public replies in the real Browser
       requests.push({ operation, input });
       let result;
       if (operation === 'service.health') {
+        if (service === 'startup') await startup.promise;
         if (service === 'expired') {
           return response.writeHead(401, { 'Content-Type': 'application/json' })
             .end(JSON.stringify({ schema: 'airk-admin/1', operation, ok: false,
@@ -119,11 +121,31 @@ test('Overview keeps observed states and full public replies in the real Browser
       const button = label => '[...document.querySelectorAll(".admin-overview button")].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';
       const click = label => browser.evaluate(button(label) + '.click()');
       await browser.call('Page.navigate', { url: origin + route });
+      const capture = async scene => {
+        const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+        if (!directory) return;
+        const paths = await captureFixturePage(browser, { origin, directory, scene });
+        assert.equal(paths.length, 4);
+        paths.forEach(path => t.diagnostic(path));
+      };
+      const navigation = id => 'document.querySelector(' + JSON.stringify('#console-navigation button[aria-label="' + id + '"]') + ')';
+      await t.test('startup keeps Overview and Help in the rail while checking the session', async () => {
+        await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Opening AIRK Management"');
+        assert.equal(await browser.evaluate(navigation('Overview') + '.disabled'), false);
+        assert.equal(await browser.evaluate(navigation('Help') + '.disabled'), false);
+        assert.equal(await browser.evaluate(navigation('Indexes and sources') + '.disabled'), true);
+        try { await capture('session-opening'); }
+        finally {
+          service = 'healthy';
+          startup.resolve();
+        }
+      });
       await t.test('empty index list follows a successful observation', async () => {
         await seen('No registered indexes');
         await seen('The service is running');
         assert.ok(requests.some(row => row.operation === 'indexes.list' && row.input.projects.after === null));
         assert.equal(await browser.evaluate('document.body.innerText.includes("Add an index to follow its activity.")'), true);
+        await capture('overview-empty');
       });
       await t.test('named folders and observed worker state replace binding fields', async () => {
         populated = true;
@@ -151,6 +173,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         await seen('Checking the service');
         await seen('Last seen running');
         assert.equal(await browser.evaluate(button('Check again') + '.disabled'), true);
+        await capture('overview-checking');
       });
       await t.test('failure is announced without the raw error identifier', async () => {
         settleHealth();
@@ -273,7 +296,10 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate(gate + '.querySelector("p").textContent'),
           'Run airk open in a terminal to open a new session.');
         assert.equal(await browser.evaluate(help + '.textContent'), 'Read offline Help');
-        assert.equal(await browser.evaluate('!!document.querySelector("nav, .airk-technical-details")'), false);
+        assert.equal(await browser.evaluate('!!document.querySelector(".airk-technical-details")'), false);
+        assert.equal(await browser.evaluate(navigation('Overview') + '.getAttribute("aria-current")'), 'page');
+        assert.equal(await browser.evaluate(navigation('Help') + '.disabled'), false);
+        assert.equal(await browser.evaluate(navigation('Jobs and logs') + '.disabled'), true);
         assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
         if (process.env.AIRK_UI_REVIEW_DIRECTORY) {
           const paths = await captureFixturePage(browser, { origin, directory: process.env.AIRK_UI_REVIEW_DIRECTORY, scene: 'session-expired' });
@@ -281,10 +307,25 @@ test('Overview keeps observed states and full public replies in the real Browser
         }
         await browser.evaluate(help + '.click()');
         await browser.observed('location.pathname.endsWith("/help") && !document.querySelector(".admin-session-actions")');
+        assert.equal(await browser.evaluate(navigation('Help') + '.getAttribute("aria-current")'), 'page');
         assert.equal(await browser.evaluate('!!document.querySelector(".airk-technical-details")'), false);
+        await capture('session-offline-help');
+        await browser.evaluate(navigation('Overview') + '.click()');
+        await browser.observed('location.pathname.endsWith("/overview") && !!document.querySelector(".admin-session-actions")');
         assert.deepEqual(requests.slice(start), [{ operation: 'service.health', input: 'health' }]);
       });
+
+      await t.test('an unavailable bookmark keeps navigation and returns through Overview', async () => {
+        await browser.call('Page.navigate', { url: origin + serviceRoot + 'missing' });
+        await browser.observed('document.querySelector(".admin-session-gate h1")?.textContent === "Page unavailable"');
+        await capture('session-invalid-page');
+        service = 'healthy';
+        await browser.evaluate(navigation('Overview') + '.click()');
+        await seen('The service is running');
+        assert.equal(await browser.evaluate(navigation('Overview') + '.getAttribute("aria-current")'), 'page');
+      });
     } finally {
+      startup.resolve();
       settleHealth();
       delayedUsage.resolve();
       try { await browser?.close(); } finally {

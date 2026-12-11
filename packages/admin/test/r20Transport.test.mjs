@@ -19,17 +19,20 @@ async function actual(bootstrap = false) {
       plugin.onLoad({ filter: /^hooks$/, namespace: 'r20' }, () => ({ contents: `
         export function useState(initial){const h=globalThis.__r20Hooks,i=h.cursor++;h.slots[i]??=initial;return[h.slots[i],v=>{h.slots[i]=v;}];}
         export function useRef(initial){const h=globalThis.__r20Hooks,i=h.cursor++;return h.slots[i]??={current:initial};}
+        export function useEffect(){}
 
       ` }));
       if (bootstrap) {
         plugin.onResolve({ filter: /^preact\/jsx-runtime$/ }, () => ({ path: 'jsx', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^jsx$/, namespace: 'r20' }, () => ({ contents: 'export function jsx(type,props){return {type,props};} export {jsx as jsxs};' }));
+        plugin.onLoad({ filter: /^jsx$/, namespace: 'r20' }, () => ({ contents: 'export const Fragment = Symbol(\'Fragment\'); export function jsx(type,props){return {type,props};} export {jsx as jsxs};' }));
+        plugin.onResolve({ filter: /\/ui\/src\/appearance$/ }, () => ({ path: 'appearance', namespace: 'r20' }));
+        plugin.onLoad({ filter: /^appearance$/, namespace: 'r20' }, () => ({ contents: 'export function bindAppearanceControl(){} export function browserAppearancePreference(){}' }));
         plugin.onResolve({ filter: /^\.\/app$/ }, () => ({ path: 'app', namespace: 'r20' }));
         plugin.onLoad({ filter: /^app$/, namespace: 'r20' }, () => ({ contents: 'export function App(){}' }));
         plugin.onResolve({ filter: /^\.\/BrowserProjectPage$/ }, () => ({ path: 'project-page', namespace: 'r20' }));
         plugin.onLoad({ filter: /^project-page$/, namespace: 'r20' }, () => ({ contents: 'export function BrowserProjectPage(){}' }));
         plugin.onResolve({ filter: /^preact$/ }, () => ({ path: 'preact', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^preact$/, namespace: 'r20' }, () => ({ contents: 'export function render(tree,root){globalThis.__r20Render(tree,root);}' }));
+        plugin.onLoad({ filter: /^preact$/, namespace: 'r20' }, () => ({ contents: 'export function h(type,props,...children){return {type,props,children};} export function render(tree,root){globalThis.__r20Render(tree,root);}' }));
         plugin.onLoad({ filter: /main\.tsx$/ }, async args => ({
           contents: (await readFile(args.path, 'utf8')).replace('void start()', 'export const boot = start()'), loader: 'tsx', resolveDir: src,
         }));
@@ -47,7 +50,7 @@ function environment() {
     history: { replaceState(_state, _unused, path) { window.location.hash = path.includes('#') ? path.slice(path.indexOf('#')) : ''; } },
     sessionStorage: { get length() { return storage.size; }, key(i) { return [...storage.keys()][i] ?? null; },
       getItem(key) { return storage.get(key) ?? null; }, setItem(key, value) { storage.set(key, value); }, removeItem(key) { storage.delete(key); } } };
-  globalThis.document = { getElementById: () => root };
+  globalThis.document = { getElementById: () => root, body: { classList: { add() {} } } };
   globalThis.__r20Hooks = { cursor: 0, slots: [] };
   const rendered = [];
   globalThis.__r20Render = tree => rendered.push(tree);
@@ -107,8 +110,8 @@ test('a direct service bookmark loads its shell even when Health does not answer
     globalThis.fetch = async (path, options) => { requests.push([path, options]); return brokenBody(503); };
     const module = await actual(true);
     await module.boot;
-    assert.equal(host.rendered.length, 1);
-    assert.equal(host.rendered[0].props.browserView, 'overview');
+    assert.deepEqual(host.rendered.map(tree => [tree.props.browserView, tree.props.initialGate.kind]),
+      [['overview', 'opening'], ['overview', 'none']]);
     assert.equal(requests.length, 1);
     assert.equal(requests[0][0], '/admin/api/v1/call/service.health');
     assert.equal(requests[0][1].credentials, 'same-origin');
@@ -179,7 +182,7 @@ test('an unclean bookmark fails before request dispatch if history cannot be rep
     const module = await actual(true);
     await module.boot;
     assert.equal(calls, 0);
-    assert.match(JSON.stringify(host.rendered[0]), /Could not open this page/);
+    assert.deepEqual(host.rendered[0].props, { browserView: 'overview', initialGate: { kind: 'startup-error' } });
     assert.doesNotMatch(JSON.stringify(host.rendered[0]), /private-fragment|private-history-diagnostic/);
   } finally { host.close(); }
 });

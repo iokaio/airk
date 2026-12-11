@@ -4,14 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>AIRK Admin</title>
+<title>AIRK Management</title>
 <link rel="stylesheet" href="{{APP_CSS}}" integrity="{{APP_CSS_SRI}}">
 <script type="module" src="{{APP_JS}}" integrity="{{APP_JS_SRI}}"></script>
 </head>
-<body>
-<div id="app" class="shell-static gate">
-<h1>AIRK Admin</h1>
-<p role="status">Opening the local Admin page…</p>
+<body class="airk-surface" data-airk-appearance="dark">
+<div id="app">
+<header class="wk-title-bar"><div class="wk-brand"><i aria-hidden="true"></i><span>AIRK Management</span></div></header>
+<div class="layout admin-console wk-theme browser-management">
+<nav class="wk-navigation" aria-label="AIRK main navigation">
+<a href="/admin/spaces/service/manage/overview">Overview</a>
+<a href="/admin/spaces/service/manage/help">Help</a>
+</nav>
+<main><h1>Opening AIRK Management</h1><p role="status">Loading the local page.</p></main>
+</div>
 </div>
 </body>
 </html>

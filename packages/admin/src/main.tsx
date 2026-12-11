@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, render, type ComponentChildren } from 'preact';
-import { appearanceTitleBar, bindAppearanceControl, browserAppearancePreference } from '../../ui/src/appearance';
+import { render } from 'preact';
+import { bindAppearanceControl, browserAppearancePreference } from '../../ui/src/appearance';
 import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER } from './browserRoutes';
 import { observeBrowserHealth, observedInstance } from './api';
-import { adoptBrowserSpace } from './session';
+import { adoptBrowserSpace, dropSession } from './session';
 import { endsSession } from './envelope';
 import type { PreviousServiceExit } from '../../contracts-gen/i3';
 
-const managementTitle = () => appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), 'AIRK Management');
 
 async function start(): Promise<void> {
   const root = document.getElementById('app');
@@ -25,7 +24,7 @@ async function start(): Promise<void> {
   if (!route) {
     root.className = '';
     root.replaceChildren();
-    render(<>{managementTitle()}<div class="gate"><h1>Choose a project space</h1><a href={PICKER}>Open project picker</a></div></>, root);
+    render(<App initialGate={{ kind: 'invalid-page' }} browserView="overview" />, root);
     return;
   }
   const searchAnchor = route.area === 'workbench' && route.view === 'search' && hash === LOCAL_SCORING_ANCHOR;
@@ -37,6 +36,7 @@ async function start(): Promise<void> {
   root.replaceChildren();
   document.title = route.view === 'help' ? 'Help' : route.area === 'workbench' ? 'AIRK Workbench' : 'AIRK Management';
   if (route.space === 'service' && route.area === 'manage') {
+    if (route.view !== 'help') render(<App initialGate={{ kind: 'opening' }} browserView={route.view} />, root);
     const health = route.view === 'help' ? null : await observeBrowserHealth();
     const instance = health ? observedInstance(health) : null;
     const previous = health?.kind === 'ok'
@@ -55,6 +55,6 @@ void start().catch(() => {
   const root = document.getElementById('app');
   if (root === null) return;
   root.className = '';
-  render(<>{managementTitle()}<div class="gate"><h1>Could not open this page</h1><p>Reload it or choose a project space.</p>
-    <a href={PICKER}>Open project picker</a></div></>, root);
+  dropSession();
+  render(<App key="startup-error" initialGate={{ kind: 'startup-error' }} browserView="overview" />, root);
 });

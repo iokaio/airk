@@ -86,6 +86,9 @@ function browserPageRoute(page: PageId, seq: number): Route {
 
 /** Why the shell has no session. */
 export type Gate =
+  | { kind: 'opening' }
+  | { kind: 'invalid-page' }
+  | { kind: 'startup-error' }
   | { kind: 'none' }
   | { kind: 'expired' }
   | { kind: 'logged_out' }
@@ -99,6 +102,9 @@ function SessionNotice({ gate, browser, service, onHelp }: {
   onHelp(): void;
 }): JSX.Element {
   const messages: Record<Gate['kind'], { title: string; instruction: JSX.Element }> = {
+    opening: { title: 'Opening AIRK Management', instruction: <p role="status">Checking the local service and session.</p> },
+    'invalid-page': { title: 'Page unavailable', instruction: <p>Open Overview to return to Management.</p> },
+    'startup-error': { title: 'Could not open this page', instruction: <p>Open Overview to check the service again.</p> },
     none: { title: 'Open AIRK Management', instruction: <p>Run <code>airk open</code> in a terminal to open a new session.</p> },
     expired: {
       title: 'Your session expired',
@@ -116,7 +122,7 @@ function SessionNotice({ gate, browser, service, onHelp }: {
     <h1>{observed ?? message.title}</h1>
     <div class="admin-session-actions">
       {message.instruction}
-      <button type="button" class="secondary" onClick={onHelp}>Read offline Help</button>
+      {gate.kind !== 'opening' && <button type="button" class="secondary" onClick={onHelp}>Read offline Help</button>}
     </div>
   </>;
 }
@@ -159,7 +165,8 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   if (sessionOwner.current.session !== session) sessionOwner.current = { session, generation: sessionOwner.current.generation + 1 };
   const [, refreshPrepared] = useState(0);
   useEffect(() => onPreparationChange(() => refreshPrepared(value => value + 1)), [session]);
-  const [gate, setGate] = useState<Gate>(props.initialGate);
+  const [closedGate, setGate] = useState<Gate>();
+  const gate = closedGate ?? props.initialGate;
   const [lifecycle, setLifecycle] = useState<BrowserLifecycle>();
   const lifecycleSession = lifecycle?.session;
   const observeUntilStopped = lifecycle?.accepted || lifecycle?.unknown;
@@ -202,6 +209,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   });
   const page = route.page;
   const guidedTool = route.params.get('tool');
+  const currentDestination = page === 'search' && guidedTool ? evidenceDestination(guidedTool) : destinationOf(page);
   const pageTitle = page === 'records' || page === 'scoring' ? servicePages[page]
     : page === 'search' ? (browser ? isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence' : null)
     : PAGES.find(([id]) => id === page)?.[1];
@@ -217,6 +225,10 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
     ? <section hidden={page !== id}><PageVisible.Provider value={page === id}>{children}</PageVisible.Provider></section> : null;
   const destination = (id: PageId, fallback: string): string => browser ? browserPath({ space: 'service', area: 'manage', view: id }) : fallback;
   const setPage = (id: PageId): void => {
+    if (id === 'overview' && (gate.kind === 'invalid-page' || gate.kind === 'startup-error')) {
+      window.location.assign(destination('overview', '#overview'));
+      return;
+    }
     setRoute((current) => ({ page: id, params: new URLSearchParams(), seq: current.seq + 1 }));
     const path = destination(id, `#${id}`);
     if ((browser ? window.location.pathname + window.location.hash : window.location.hash) !== path) {
@@ -272,7 +284,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
     () =>
       onSessionChange((next) => {
         setSession(next);
-        if (next === null) setGate(g => g.kind === 'none' ? { kind: 'expired' } : g);
+        if (next === null) setGate(previous => previous ?? { kind: 'expired' });
       }),
     [browser],
   );
@@ -282,29 +294,14 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
     void logout();
   };
 
-  const titleBar = browser ? appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management') : null;
-  if (session === null) {
-    return (
-      <>{titleBar}<div class="gate admin-session-gate">
-        {page === 'help' ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp} /> : <>
-          <section class="panel" aria-label="AIRK session">
-            <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} />
-          </section>
-          {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
-        </>}
-      </div></>
-    );
-  }
+  const titleBar = appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management');
 
   return (
     <>{titleBar}<div class={'layout admin-console wk-theme' + (browser ? ' browser-management' : '')}>
       <header class={browser ? 'admin-mobile-menu' : undefined}>
-        {!browser && <>
-          <span class="brand wk-brand"><i aria-hidden="true" />{page === 'help' ? 'AIRK Help' : 'AIRK Admin'}</span>
-          <span class="muted instance">Local service</span>
-        </>}
+        {!browser && <span class="muted instance">Local service</span>}
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
-        {!browser ? <button type="button" class="small secondary" onClick={() => endWith({ kind: 'logged_out' })}>Close connection</button> : null}
+        {!browser && session && <button type="button" class="small secondary" onClick={() => endWith({ kind: 'logged_out' })}>Close connection</button>}
       </header>
       <nav id="console-navigation" class={'wk-navigation' + (menuOpen ? ' menu-open' : '')} aria-label="AIRK main navigation">
         {[
@@ -322,8 +319,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
             key={id}
             type="button"
             title={label} aria-label={label}
-            class={`nav${id === (page === 'search' && route.params.get('tool') ? evidenceDestination(route.params.get('tool')!) : destinationOf(page)) ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
-            aria-current={id === (page === 'search' && route.params.get('tool') ? evidenceDestination(route.params.get('tool')!) : destinationOf(page)) ? 'page' : undefined}
+            class={`nav${id === currentDestination ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
+            aria-current={id === currentDestination ? 'page' : undefined}
+            disabled={session === null && id !== 'overview' && id !== 'help'}
             onClick={() => {
               const tool = EVIDENCE_TOOLS.find(group => group.title === title)?.entries[0][0];
               if (tool) navigateSearch(true, tool);
@@ -336,10 +334,10 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           </button>
             );
           })}
-          {browser && group.title === 'Open' && <a href={PICKER}>Project spaces</a>}
+          {browser && group.title === 'Open' && session !== null && <a href={PICKER}>Project spaces</a>}
           {browser && group.title === 'Manage' && (['records', 'scoring'] as const).map(id => (
             <button key={id} type="button" title={servicePages[id]} aria-label={servicePages[id]}
-              class={'nav' + (id === page ? ' current' : '')} aria-current={id === page ? 'page' : undefined}
+              class={'nav' + (id === page ? ' current' : '')} aria-current={id === page ? 'page' : undefined} disabled={session === null}
               onClick={() => { setPage(id); setMenuOpen(false); content.current?.focus(); }}>
               <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={DESTINATION_ICONS[id === 'records' ? 'review' : 'service']} /></svg>
@@ -348,7 +346,17 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
           ))}
         </section>)}
       </nav>
-      <main ref={content} tabIndex={-1} aria-label="Admin workspace" key={sessionOwner.current.generation}>
+      <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>
+        {session === null ? page === 'help'
+          ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp} />
+          : <>
+            {pageTitle && <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p>}
+            <section class="panel gate admin-session-gate" aria-label="AIRK session">
+              <SessionNotice gate={gate} browser={browser} service={lifecycle?.service} onHelp={() => setPage('help')} />
+            </section>
+            {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
+          </>
+          : <div key={sessionOwner.current.generation}>
         {pageTitle && page !== 'help' ? <p class="admin-breadcrumb">Management <span aria-hidden="true">/</span> <strong>{pageTitle}</strong></p> : null}
         {pageTitle ? <h1>{pageTitle}</h1> : null}
         {page !== 'help' && <>
@@ -391,6 +399,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         {view('help', <>{browser && page === 'help' ? <details class="panel" onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
           <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects purpose="feedback" /> : null}</details> : null}
           {browser ? <><BrowserServiceHelp /><BundledHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />}</>)}
+          </div>}
       </main>
     </div></>
   );
