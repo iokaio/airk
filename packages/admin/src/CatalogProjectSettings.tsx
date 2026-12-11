@@ -41,7 +41,7 @@ function useIndexAction(project: string) {
   return { session, held, blocked, mutate };
 }
 
-function ChangeOutcome({ held, label }: { held: ReturnType<typeof useIndexAction>['held']; label: string }) {
+function ChangeOutcome({ held, label, check }: { held: ReturnType<typeof useIndexAction>['held']; label: string; check?: { label: string; run(): void } }) {
   if (!held?.intent) return null;
   const result = held.result;
   const failure = result?.kind === 'failed' ? result.envelope.error : undefined;
@@ -50,10 +50,11 @@ function ChangeOutcome({ held, label }: { held: ReturnType<typeof useIndexAction
       : { phase: 'error', diagnostic: { code: failure?.code }, context: { action: label.toLowerCase(), dispatch: held.unknown ? 'unknown' : 'not-sent' } }, {
     title: label, pending: 'Waiting for the original request…',
     success: title => ({ title, status: 'AIRK accepted the request. Follow its progress in Jobs and logs.' }),
+    recover: (_diagnostic, unknown) => unknown ? check : undefined,
   }), result ? { filename: 'airk-index-change.json', value: { input: held.intent.method, result } } : undefined);
 }
 
-export function ReindexAction({ project, name = 'this folder' }: { project: string; name?: string }) {
+export function ReindexAction({ project, name = 'this folder', onActivity }: { project: string; name?: string; onActivity?(): void }) {
   const { held, blocked, mutate } = useIndexAction(project);
   const [review, setReview] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -74,7 +75,7 @@ export function ReindexAction({ project, name = 'this folder' }: { project: stri
         <button type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
     </section>}
-    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label="Rebuild queued" />}
+    {held?.intent?.operation === OPS.jobsEnqueue && <ChangeOutcome held={held} label="Rebuild queued" check={onActivity ? { label: `Check ${name} in Jobs and logs`, run: onActivity } : undefined} />}
   </>;
 }
 

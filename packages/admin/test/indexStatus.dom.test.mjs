@@ -162,7 +162,8 @@ test('a previous-engine index starts one replacement only after its named rebuil
     assert.equal(await browser.evaluate(tableStatus(READY)), 'Ready');
     assert.deepEqual(queued, []);
     await openStatus(browser, REFUSED, 'retained index');
-    await until(browser, `(${shown(REFUSED)})?.reason === ${JSON.stringify(message)}`, 'rebuild explanation');
+    await until(browser, `(${shown(REFUSED)})?.reason === 'Rebuild retained index to search it again.'`, 'rebuild explanation');
+    assert.equal(await browser.evaluate(`document.querySelector('.index-status[data-index-id="${REFUSED}"] details').open`), false);
     await clickButton(browser, 'Review rebuild');
     assert.deepEqual(queued, []);
     await clickButton(browser, 'Rebuild retained index');

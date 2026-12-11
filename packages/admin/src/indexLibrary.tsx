@@ -60,23 +60,6 @@ const failedCode = (state: CallState): string | null =>
   state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : null;
 const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value) ?? 'undefined');
 
-/** Finds the first string field named `key` anywhere in a value. */
-function findString(value: unknown, key: string, test: (v: string) => boolean): string | null {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = findString(item, key, test);
-      if (found !== null) return found;
-    }
-  } else if (typeof value === 'object' && value !== null) {
-    for (const [name, item] of Object.entries(value)) {
-      if (name === key && typeof item === 'string' && test(item)) return item;
-      const found = findString(item, key, test);
-      if (found !== null) return found;
-    }
-  }
-  return null;
-}
-
 /** Same rule as airk's `collection_from`: lowercase letters, digits and dashes. */
 export function collectionFrom(name: string): string {
   let out = '';
@@ -269,7 +252,7 @@ function useIndexStatuses(ids: readonly string[], session: unknown, reload: numb
   return { entries, check };
 }
 
-function IndexStatusFacts(props: { id: string; name: string; project: string; statuses: IndexStatuses }): JSX.Element {
+function IndexStatusFacts(props: { id: string; name: string; project: string; statuses: IndexStatuses; onActivity(): void }): JSX.Element {
   const entry = props.statuses.entries.get(props.id);
   if (entry === undefined || entry.phase === 'pending') {
     return (
@@ -299,13 +282,13 @@ function IndexStatusFacts(props: { id: string; name: string; project: string; st
           </span>
         ) : null}
         {view.reason !== null ? (
-          <span class="fact" data-field="reason">
-            <Text value={view.reason} />
-          </span>
+          <p class="fact" data-field="reason">
+            <Text value={view.reindexRequired ? `Rebuild ${props.name} to search it again.` : view.reason} />
+          </p>
         ) : null}
       </div>
       <div class="row">
-        {view.reindexRequired && <ReindexAction project={props.project} name={props.name} />}
+        {view.reindexRequired && <ReindexAction project={props.project} name={props.name} onActivity={props.onActivity} />}
         <button type="button" class="small secondary" onClick={() => props.statuses.check(props.id)}>
           Check status
         </button>
@@ -1350,26 +1333,11 @@ function SetDetail(props: {
 // catalog.apply review the Index sets panel uses. One click runs both reviewed
 // changes; neither needs a typed confirmation in that panel either.
 
-const READ_THROUGH_SET = 'Agents and the Workbench read an index through an index set.';
 /** Index-set pages read while looking for a set with the index's name. */
 const MAX_SET_PAGES = 16;
 
 /** The refusal code of a failed call, for the step's message. */
-function codeOf(state: CallState): string {
-  if (state.phase !== 'done') return 'not_finished';
-  switch (state.result.kind) {
-    case 'failed':
-      return state.result.envelope.error.code;
-    case 'transport':
-      return 'transport';
-    case 'no_session':
-      return 'no_session';
-    case 'ok':
-      return 'ok';
-  }
-}
-
-function MakeReadable(props: { index: Rec; memberCount: number | null; onChanged: () => void }): JSX.Element {
+function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePaths?: readonly string[]; onChanged: () => void }): JSX.Element {
   const session = currentSession();
   const indexId = text(props.index.id);
   const name = text(props.index.name);
@@ -1617,7 +1585,6 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; onChanged
   const failedStep = calls.find(([, state]) => state.phase === 'done' && state.result.kind !== 'ok');
   return (
     <div class="make-readable">
-      <p>{READ_THROUGH_SET}</p>
       {props.memberCount === null ? (
         <p class="muted">Reading the index sets that contain it…</p>
       ) : props.memberCount > 0 ? (
@@ -1627,13 +1594,11 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; onChanged
       ) : (
         <>
           <p>
-            This index belongs to no index set. Make readable creates an index set named{' '}
-            <strong>
-              <Text value={name} />
-            </strong>{' '}
-            (an empty one left by an earlier attempt is reused) and adds this index with every enabled source root, whole. Each change is
-            previewed by the service and applied exactly as previewed; the complete results are below.
+            Add the enabled folders in this index to the <strong><Text value={name} /></strong> index set.
+            Workbench and agents that select that set will be able to search these folders.
           </p>
+          {props.sourcePaths && props.sourcePaths.length > 0 &&
+            <ul aria-label="Enabled source folders currently listed">{props.sourcePaths.map(path => <li key={path}>{path}</li>)}</ul>}
           <button type="button" disabled={running || custody.active || unresolved !== null || finished || custody.completed} onClick={() => void go()}>
             Make readable
           </button>
@@ -1652,12 +1617,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; onChanged
       {problem !== null ? (
         <p class="error" role="alert">
           <Text value={problem} />
-          {failedStep !== undefined ? (
-            <>
-              {' '}
-              ({failedStep[0]}: <code><Text value={codeOf(failedStep[1])} /></code>)
-            </>
-          ) : null}{' '}
+          {failedStep ? ' ' + failedStep[0] + ' could not be completed. ' : ' '}
           {unresolved !== null ? 'Read the matching receipt before starting another Make readable operation.' : 'Running Make readable again reuses an index set it already created.'}
         </p>
       ) : null}
@@ -1712,7 +1672,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; onChanged
 // ---------------------------------------------------------------------------
 // Index detail: rename, sources, retire, policy.
 
-function SourceChange(props: { index: Rec; revision: number; onApplied: () => void }): JSX.Element {
+function SourceChange(props: { index: Rec; revision: number; sources: readonly Item[]; policy: Rec | null; onApplied: (result: Rec) => void }): JSX.Element {
   const [mode, setMode] = useState<'add_root' | 'remove_root' | 'trim_path' | 'unblock_path'>('add_root');
   const [alias, setAlias] = useState('');
   const [path, setPath] = useState('');
@@ -1720,12 +1680,25 @@ function SourceChange(props: { index: Rec; revision: number; onApplied: () => vo
   const [kind, setKind] = useState<'exact' | 'subtree'>('subtree');
   const [ruleId, setRuleId] = useState('');
   const indexId = text(props.index.id);
+  const roots = props.sources.filter(item => item.kind === 'source' && item.value.enabled === true);
+  const exclusions = arr(props.policy?.denies).flatMap(value => {
+    const item = rec(value);
+    const id = str(item?.rule_id), relative = str(item?.path);
+    const root = roots.find(row => row.value.id === item?.source_root_id);
+    const folder = str(root?.value.canonical_path);
+    return id && isCatalogId('deny_', id) && folder && relative !== null
+      ? [{ id, label: relative ? `${folder} / ${relative}` : folder }] : [];
+  });
+  const aliases = roots.filter(item => item.value.owner !== true).flatMap(item => {
+    const path = str(item.value.canonical_path);
+    return path ? arr(item.value.aliases).flatMap(alias => typeof alias === 'string' ? [{ name: alias, path }] : []) : [];
+  });
   let change: SourceMutationSelection | null = null;
   if (mode === 'add_root' && alias !== '' && path !== '') change = { operation: 'add_root', alias, path };
-  if (mode === 'remove_root' && alias !== '') change = { operation: 'remove_root', alias };
-  if (mode === 'trim_path' && isCatalogId('src_', rootId) && path !== '')
+  if (mode === 'remove_root' && aliases.some(item => item.name === alias)) change = { operation: 'remove_root', alias };
+  if (mode === 'trim_path' && isCatalogId('src_', rootId) && roots.some(item => item.value.id === rootId) && path !== '')
     change = { operation: 'trim_path', source_root_id: rootId, kind, path };
-  if (mode === 'unblock_path' && isCatalogId('deny_', ruleId)) change = { operation: 'unblock_path', rule_id: ruleId };
+  if (mode === 'unblock_path' && exclusions.some(item => item.id === ruleId)) change = { operation: 'unblock_path', rule_id: ruleId };
   return (
     <>
       <div class="row">
@@ -1745,24 +1718,31 @@ function SourceChange(props: { index: Rec; revision: number; onApplied: () => vo
             <option value="unblock_path">Remove an exclusion</option>
           </select>
         </label>
-        {mode === 'add_root' || mode === 'remove_root' ? <Field label="Alias" value={alias} onInput={setAlias} /> : null}
+        {mode === 'add_root' && <Field label="Folder name in this index" value={alias} onInput={setAlias} />}
+        {mode === 'remove_root' && <label class="field">Source folder
+          <select value={alias} onChange={event => setAlias(event.currentTarget.value)}>
+            <option value="">Choose an additional folder</option>
+            {aliases.map(item => <option key={item.name} value={item.name}>{item.path} · {item.name}</option>)}
+          </select>
+        </label>}
         {mode === 'trim_path' ? (
           <>
-            <Field
-              label="Source root id"
-              value={rootId}
-              placeholder="src_…"
-              invalid={rootId !== '' && !isCatalogId('src_', rootId)}
-              onInput={setRootId}
-            />
+            <label class="field">Source folder
+              <select value={rootId} onChange={event => setRootId(event.currentTarget.value)}>
+                <option value="">Choose a source folder</option>
+                {roots.map(item => <option key={text(item.value.id)} value={text(item.value.id)}>
+                  {str(item.value.canonical_path) ?? 'Folder path unavailable'}
+                </option>)}
+              </select>
+            </label>
             <label class="field narrow">
               Scope
               <select
                 value={kind}
                 onChange={(event) => setKind(event.currentTarget.value === 'exact' ? 'exact' : 'subtree')}
               >
-                <option value="subtree">subtree</option>
-                <option value="exact">exact</option>
+                <option value="subtree">Folder and its contents</option>
+                <option value="exact">Only this path</option>
               </select>
             </label>
           </>
@@ -1776,13 +1756,12 @@ function SourceChange(props: { index: Rec; revision: number; onApplied: () => vo
           />
         ) : null}
         {mode === 'unblock_path' ? (
-          <Field
-            label="Exclusion rule id"
-            value={ruleId}
-            placeholder="deny_…"
-            invalid={ruleId !== '' && !isCatalogId('deny_', ruleId)}
-            onInput={setRuleId}
-          />
+          <label class="field">Excluded path
+            <select value={ruleId} onChange={event => setRuleId(event.currentTarget.value)}>
+              <option value="">{exclusions.length ? 'Choose an excluded path' : 'Check source policy for exclusions'}</option>
+              {exclusions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
         ) : null}
       </div>
       <ReviewedChange
@@ -1799,15 +1778,12 @@ function SourceChange(props: { index: Rec; revision: number; onApplied: () => vo
   );
 }
 
-function PendingSource(props: { indexId: string }): JSX.Element {
+function PendingSource(props: { indexId: string; original?: string }): JSX.Element {
   const [pending, runPending] = useCall();
   const [observation, runObservation] = useCall();
   const [resolve, runResolve] = useCall();
-  const [begin, setBegin] = useState('');
-  const found = findString(okResult(pending), 'begin_operation', isIncarnation);
-  useEffect(() => {
-    if (found !== null) setBegin(found);
-  }, [found]);
+  const pendingOperation = str(rec(rec(rec(okResult(pending)?.observation)?.begin)?.metadata)?.operation_id);
+  const begin = pendingOperation ?? props.original ?? '';
   const valid = isIncarnation(begin);
   return (
     <>
@@ -1820,10 +1796,10 @@ function PendingSource(props: { indexId: string }): JSX.Element {
           Check for a pending source change
         </button>
       </div>
-      <p class="muted">An empty answer is not evidence that a change completed.</p>
+      {pending.phase === 'done' && pending.result.kind === 'ok' && !pendingOperation && <p>No pending source change reported.</p>}
       <Outcome state={pending} />
       <div class="row">
-        <Field label="Begin operation" value={begin} invalid={begin !== '' && !valid} onInput={setBegin} />
+        {valid && <p>Follow the source change for this index.</p>}
         <button
           type="button"
           class="secondary"
@@ -1880,22 +1856,22 @@ function RetireIndex(props: { index: Rec; revision: number; onApplied: () => voi
   );
 }
 
-function PolicyPanel(props: { indexId: string }): JSX.Element {
+function PolicyPanel(props: { indexId: string; name?: string; onSnapshot?(policy: Rec | null): void }): JSX.Element {
   const [status, runStatus] = useCall();
   const [resume, runResume] = useCall();
   const [receipt, runReceipt] = useCall();
-  const [operationId, setOperationId] = useState('');
-  const found = findString(okResult(status), 'operation_id', isIncarnation);
-  useEffect(() => {
-    if (found !== null) setOperationId(found);
-  }, [found]);
+  const [dismissed, setDismissed] = useState(false);
+  const snapshot = okResult(status)?.index_id === props.indexId ? rec(okResult(status)?.snapshot) : null;
+  useEffect(() => { props.onSnapshot?.(rec(snapshot?.policy)); }, [snapshot]);
+  const operationId = str(snapshot?.operation_id) ?? '';
   const valid = isIncarnation(operationId);
+  const name = props.name ?? 'the selected folder';
   const generated = useGeneratedReceipt(OPS.catalogPolicyResume, OPS.catalogPolicyResumeReceipt, props.indexId, runResume, runReceipt);
   const resumeNow = (): void => {
-    if (!valid) return;
+    if (!valid || dismissed) return;
     void generated.generate(body.policyResume(props.indexId, operationId), body.policyResumeReceipt(props.indexId, operationId));
   };
-  const original = rec(rec(generated.held?.method)?.catalog_policy_resume);
+  const original = generated.held?.method;
   const retainedReceipt = generated.receiptState.phase === 'idle' ? receipt : generated.receiptState;
   const shownReceipt: CallState = generated.visibleReceipt || retainedReceipt.phase === 'pending' ? retainedReceipt : { phase: 'idle' };
   const shownResume = generated.result.phase === 'idle' ? resume : generated.result;
@@ -1905,22 +1881,20 @@ function PolicyPanel(props: { indexId: string }): JSX.Element {
         <button
           type="button"
           class="secondary"
-          onClick={() => void runStatus(OPS.catalogPolicyStatus, body.policyStatus(props.indexId))}
+          onClick={() => { setDismissed(false); void runStatus(OPS.catalogPolicyStatus, body.policyStatus(props.indexId)); }}
         >
-          Policy status
+          Check source policy
         </button>
       </div>
-      <Outcome state={status} />
+      {status.phase === 'done' && status.result.kind === 'ok' ? ui.TechnicalDetails({
+        filename: 'airk-source-policy.json', value: { input: body.policyStatus(props.indexId), result: status.result },
+      }) : <Outcome state={status} />}
+      {valid && !dismissed && <p>Review resuming the saved source policy change for {name}.</p>}
+      {status.phase === 'done' && status.result.kind === 'ok' && !valid && <p>No source policy change was reported for this folder.</p>}
       <div class="row">
-        <Field
-          label="Policy operation id"
-          value={operationId}
-          invalid={operationId !== '' && !valid}
-          onInput={setOperationId}
-        />
         <button
           type="button"
-          disabled={!valid || shownResume.phase === 'pending' || generated.locked}
+          disabled={!valid || dismissed || shownResume.phase === 'pending' || generated.locked}
           onClick={resumeNow}
         >
           Resume policy change
@@ -1931,10 +1905,12 @@ function PolicyPanel(props: { indexId: string }): JSX.Element {
           disabled={generated.held?.review == null && !generated.held?.prepared}
           onClick={() => void generated.receipt()}
         >
-          Read resume receipt
+          Check original request
         </button>
+        {valid && !dismissed && !generated.locked && <button type="button" class="secondary" onClick={() => setDismissed(true)}>Cancel</button>}
       </div>
-      {original ? <p class="muted">Receipt for policy operation <Text value={text(original.operation_id)} /> on <Text value={text(original.index_id)} />. {generated.held?.unresolved ? 'Reconcile this request before submitting another action.' : ''}</p> : null}
+      {original ? <p class="muted">Original source policy request for {name}. {generated.held?.unresolved ? 'Check this request before making another change.' : ''}</p> : null}
+      {original !== undefined && ui.TechnicalDetails({ filename: 'airk-original-source-policy-request.json', value: original })}
       <Outcome state={shownResume} />
       <Outcome state={shownReceipt} receiptOnly />
       <ReceiptHint state={shownReceipt} />
@@ -1952,6 +1928,7 @@ function IndexDetail(props: {
   onChanged: () => void;
   startAtProgress?: boolean;
   onUseScope?(id: string): void;
+  onActivity(): void;
   onStatusTarget(target: IndexStatusTarget, reload: number): void;
   statuses: IndexStatuses;
 }): JSX.Element {
@@ -1960,6 +1937,9 @@ function IndexDetail(props: {
   const pageVisible = useContext(PageVisible);
   const [section, setSection] = useState<'overview' | 'sources' | 'access' | 'settings' | 'progress' | 'maintenance'>(props.startAtProgress ? 'progress' : 'overview');
   const [memberCount, setMemberCount] = useState<number | null>(null);
+  const [sourceItems, setSourceItems] = useState<Item[]>([]);
+  const [sourcePolicy, setSourcePolicy] = useState<Rec | null>(null);
+  const [sourceChange, setSourceChange] = useState<string>();
   const requestedReload = useRef(props.reload);
   const load = (): void => {
     requestedReload.current = props.reload;
@@ -2006,10 +1986,13 @@ function IndexDetail(props: {
       {d !== null && d.item === null ? <p class="error">This index does not exist at this revision.</p> : null}
       {item !== null && section === 'overview' ? (
         <ul class="items">
-          <ItemView item={item} status={index !== null && index.tombstone !== true ? <IndexStatusFacts id={props.id} name={name ?? 'this folder'} project={text(rec(index.backing)?.binding)} statuses={props.statuses} /> : null} />
+          <ItemView item={item} status={index !== null && index.tombstone !== true ? <IndexStatusFacts id={props.id} name={name ?? 'this folder'} project={text(rec(index.backing)?.binding)}
+            statuses={props.statuses} onActivity={props.onActivity} /> : null} />
         </ul>
       ) : null}
-      <Outcome state={detail} />
+      {detail.phase === 'done' && detail.result.kind === 'ok' ? ui.TechnicalDetails({
+        filename: 'airk-index-details.json', value: { input: { index: props.id }, result: detail.result },
+      }) : <Outcome state={detail} />}
       {index !== null && revision !== null ? (
         <>
           <section hidden={section !== 'sources'}>
@@ -2019,6 +2002,7 @@ function IndexDetail(props: {
               indexId={props.id}
               reload={props.reload}
               onRevision={props.onRevision}
+              onItems={setSourceItems}
               empty="No sources listed."
             />
           </section>
@@ -2039,7 +2023,11 @@ function IndexDetail(props: {
             <>
               <section hidden={section !== 'overview'}>
                 <h3>Make readable</h3>
-                <MakeReadable index={index} memberCount={memberCount} onChanged={props.onChanged} />
+                <MakeReadable index={index} memberCount={memberCount}
+                  sourcePaths={sourceItems.flatMap(item => {
+                    const path = str(item.value.canonical_path);
+                    return item.value.enabled === true && path ? [path] : [];
+                  })} onChanged={props.onChanged} />
               </section>
               <section hidden={section !== 'progress'}>
                 <h3>Indexing progress</h3>
@@ -2073,11 +2061,15 @@ function IndexDetail(props: {
               </section>
               <section hidden={section !== 'sources'}>
                 <h3>Change sources</h3>
-                <SourceChange index={index} revision={revision} onApplied={props.onChanged} />
+                <SourceChange index={index} revision={revision} sources={sourceItems} policy={sourcePolicy} onApplied={result => {
+                  const id = str(rec(result.receipt)?.operation_id);
+                  if (id !== null && isIncarnation(id)) setSourceChange(id);
+                  props.onChanged();
+                }} />
                 <h4>Pending source change</h4>
-                <PendingSource indexId={props.id} />
+                <PendingSource indexId={props.id} original={sourceChange} />
                 <h3>Source policy</h3>
-                <PolicyPanel indexId={props.id} />
+                <PolicyPanel indexId={props.id} name={name ?? undefined} onSnapshot={setSourcePolicy} />
               </section>
               <section hidden={section !== 'maintenance'}>
                 <h3>Retire</h3>
@@ -2192,7 +2184,7 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
             </button>
           </div>
           <IndexDetail key={`${sessionScope.current.generation}:${openIndex}`} id={openIndex} namespace={namespace}
-            startAtProgress={openIndex === progressIndex} onUseScope={props.onUseScope} reload={reload} onRevision={onRevision} onChanged={refresh}
+            startAtProgress={openIndex === progressIndex} onUseScope={props.onUseScope} onActivity={props.onActivity} reload={reload} onRevision={onRevision} onChanged={refresh}
             onStatusTarget={(target, observedReload) => setDetailTarget({ session, reload: observedReload, target })}
             statuses={statuses} />
         </>
