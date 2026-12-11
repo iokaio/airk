@@ -2,20 +2,23 @@
 // Shared display pieces. Review M3: every value, including indexed evidence, is
 // rendered as text nodes; no HTML sink is used anywhere in this package. Bidi and
 // C0/C1 control characters are shown as visible escapes.
-import { fields, workerStartRefusal } from '../../ui/src/workbench/search';
-import type { ComponentChildren, JSX } from 'preact';
+import { presentationComponents } from '../../ui/src/presentation';
+import { presentResult, type OutcomeDescription, type OutcomeInput, type OutcomeAction } from '../../ui/src/resultPresenter';
+import { captureAdminBody } from '../../vscode/src/adminUiContract';
+import { h, type ComponentChildren, type JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
-import { call, isUnknownOutcome, preparationAdmissionRefused, preparationOf, reviewOf, type CallResult } from './api';
+import { call, isUnknownOutcome, preparationAdmissionRefused, preparationOf, type CallResult } from './api';
 import type { Operation } from './operations';
 import { completeEvidenceMarkdown } from './evidenceExports';
 
-import { Text, visible } from './helpText';
+import { visible } from './helpText';
 export { Text, visible } from './helpText';
 
-/** Exports are attachment-only JSON blobs (M3), never text/html. */
+const display = presentationComponents<ComponentChildren>((tag, attributes, ...children) => h(tag, attributes, ...children));
+
+/** Attachments are inert files, including Markdown evidence exports. */
 function download(name: string, text: string, type: string): void {
-  const blob = new Blob([text], { type });
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = name;
@@ -25,161 +28,207 @@ function download(name: string, text: string, type: string): void {
 }
 
 export function JsonBlock(props: { value: unknown; name: string; markdownHeading?: string; allowDownload?: boolean }): JSX.Element {
-  const text = JSON.stringify(props.value, null, 2) ?? 'undefined';
   const [copyError, setCopyError] = useState(false);
-  const copy = async (content: string) => {
+  const markdown = () => completeEvidenceMarkdown(props.value, undefined, props.markdownHeading);
+  const copyMarkdown = async () => {
     try {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(markdown());
       setCopyError(false);
     } catch {
       setCopyError(true);
     }
   };
-  const markdown = () => completeEvidenceMarkdown(props.value, undefined, props.markdownHeading);
-  return (
-    <div class="json">
-      <div class="json-actions">
-        <button type="button" class="small" onClick={() => void copy(text + '\n')}>
-          Copy JSON
-        </button>
-        {props.allowDownload !== false && <button type="button" class="small" onClick={() => download(props.name, text + '\n', 'application/json')}>
-          Download JSON
-        </button>}
-        {props.markdownHeading ? <>
-          <button type="button" class="small" onClick={() => void copy(markdown())}>Copy Markdown</button>
-          {props.allowDownload !== false && <button type="button" class="small" onClick={() => download(props.name.replace(/\.json$/, '.md'), markdown(), 'text/markdown')}>Download Markdown</button>}
-        </> : null}
-      </div>
-      {copyError ? <p role="alert">Clipboard access failed.{props.allowDownload !== false ? ' Download the result to keep a copy.' : ''}</p> : null}
-      <pre>{visible(text)}</pre>
-    </div>
-  );
+  return <>{display.TechnicalDetails({
+    value: props.value, filename: props.name, allowDownload: props.allowDownload,
+    extraActions: props.markdownHeading ? <>
+      <button type="button" onClick={() => void copyMarkdown()}>Copy Markdown</button>
+      {props.allowDownload === false ? null : <button type="button"
+        onClick={() => download(props.name.replace(/\.json$/, '.md'), markdown(), 'text/markdown')}>Download Markdown</button>}
+      {copyError ? <span role="alert">Could not copy Markdown.</span> : null}
+    </> : null,
+  })}</>;
 }
 
-/** A `document` string (tool catalog/help, usage reports) shown as its own text. */
-function DocumentText(props: { result: unknown }): JSX.Element | null {
-  const r = props.result;
-  if (typeof r !== 'object' || r === null) return null;
-  const doc = (r as Record<string, unknown>).document;
-  if (typeof doc !== 'string') return null;
-  return (
-    <details open>
-      <summary>Document text</summary>
-      <pre class="doc">{visible(doc)}</pre>
-    </details>
-  );
-}
-
-export type CallState<Name extends string = Operation> =
+type TypedSuccess = Extract<CallResult, { kind: 'ok' }>;
+type TypedCallResult<Value> = Exclude<CallResult, { kind: 'ok' }> | (
+  Omit<TypedSuccess, 'envelope'> & { envelope: Omit<TypedSuccess['envelope'], 'result'> & { result: Value } }
+);
+export type CallState<Name extends string = Operation, Value = unknown> =
   | { phase: 'idle' }
   | { phase: 'pending'; operation: Name }
-  | { phase: 'done'; operation: Name; result: CallResult; at: number };
+  | { phase: 'done'; operation: Name; result: TypedCallResult<Value>; at: number; publicInput?: unknown };
 
-export function useCall(invoke: typeof call = call): [CallState, (operation: Operation, body: unknown) => Promise<CallResult>] {
+type CallOptions = { publicInput?: unknown };
+type RunCall<Name extends string> = (operation: Name, body: unknown, options?: CallOptions) => Promise<CallResult>;
+
+export function useCall(invoke: typeof call = call): [CallState, RunCall<Operation>] {
   return useNamedCall(invoke);
 }
 
 export function useNamedCall<Name extends string>(invoke: (operation: Name, body: unknown) => Promise<CallResult>):
-  [CallState<Name>, (operation: Name, body: unknown) => Promise<CallResult>] {
+  [CallState<Name>, RunCall<Name>] {
   const [state, setState] = useState<CallState<Name>>({ phase: 'idle' });
-  // Only the newest call shows: an older answer that arrives late is returned
-  // to its caller but never replaces the newer one on screen.
+  // Keep the selected attempt and its input paired when a prior answer arrives late.
   const latest = useRef(0);
-  const run = async (operation: Name, body: unknown): Promise<CallResult> => {
+  const run: RunCall<Name> = async (operation, body, options) => {
     const ticket = ++latest.current;
+    const publicInput = captureAdminBody(options?.publicInput)?.value;
     setState({ phase: 'pending', operation });
     const result = await invoke(operation, body);
-    if (ticket === latest.current) setState({ phase: 'done', operation, result, at: Date.now() });
+    if (ticket === latest.current) setState({ phase: 'done', operation, result, at: Date.now(), publicInput });
     return result;
   };
   return [state, run];
 }
 
-const REQUEST_STATE_TEXT: Record<string, string> = {
-  submitted: 'Submitted; the service has not confirmed it yet.',
-  accepted: 'Accepted by the service journal.',
-  completed: 'Completed.',
-  refused: 'Refused by the service.',
-  unknown: 'Outcome unknown. Check Activity → Saved requests before trying again.',
+const readLabels: Readonly<Record<string, string>> = {
+  'service.health': 'Checking the service',
+  'service.resources': 'Reading service resources',
+  'service.workers': 'Checking indexing workers',
+  'service.login_startup_status': 'Checking startup settings',
+  'indexes.list': 'Checking your indexes',
+  'indexes.status': 'Checking index readiness',
+  'indexes.progress': 'Checking indexing progress',
+  'indexes.inspect': 'Reading index settings',
+  'catalog.page': 'Loading the list',
+  'catalog.detail': 'Reading the selected item',
+  'catalog.receipt': 'Checking the original request',
+  'catalog.index_setup_receipt': 'Checking the original setup request',
+  'catalog.source_observation': 'Checking the source folders',
+  'catalog.pending_source': 'Checking pending source changes',
+  'catalog.policy_status': 'Checking source policy',
+  'catalog.policy_resume_receipt': 'Checking the original request',
+  'catalog.retirement_evidence': 'Checking the retired index',
+  'usage.document': 'Preparing the usage report',
+  'events.page': 'Loading recent events',
+  'jobs.get': 'Checking the job',
+  'requests.list': 'Loading saved requests',
+  'logs.recent': 'Reading recent logs',
+  'logs.project_recent': 'Reading logs for this folder',
+  'recovery.plan': 'Reading the recovery plan',
+  'recovery.plan_items': 'Reading the recovery targets',
+  'storage.inventory': 'Checking storage',
+  'files.browse': 'Reading folders',
+  'agents.endpoint': 'Checking the connection',
+  'agents.settings': 'Reading agent settings',
+  'scope.defaults': 'Reading saved folder defaults',
+  'tools.catalog': 'Reading available tools',
+  'search.call': 'Searching the selected folders',
+  'models.catalog': 'Checking local models',
+  'workbench.client_inventory': 'Checking installed agents',
+  'workbench.scoring_status': 'Checking local scoring',
 };
 
-/** Reviewed-call codes (contracts §4.3b, U98). */
-const ERROR_TEXT: Record<string, string> = {
-  admin_review_unknown: 'Review expired; run the review again.',
-  admin_review_capacity:
-    'The new change was not sent because this session reached its review limit. Existing receipt reads remain available. Keep this session open while an outcome is unresolved.',
-  admin_confirmation_mismatch:
-    "The typed text did not equal the target's current name exactly, so nothing was sent. Reload the details, then type the name exactly as shown.",
+const changeLabels: Readonly<Record<string, string>> = {
+  'service.configure_resources': 'Saving resource settings',
+  'service.login_startup_install': 'Enabling startup at login',
+  'service.login_startup_uninstall': 'Disabling startup at login',
+  'service.start': 'Starting the service',
+  'service.stop': 'Requesting a service stop',
+  'service.restart': 'Requesting a service restart',
+  'indexes.pause': 'Changing indexing pause settings',
+  'indexes.watch': 'Changing folder monitoring',
+  'indexes.prepare_configuration': 'Preparing the index change',
+  'indexes.configure': 'Submitting the index change',
+  'jobs.enqueue': 'Queueing an indexing job',
+  'jobs.retry': 'Requesting a job retry',
+  'jobs.cancel': 'Requesting a job cancellation',
+  'catalog.preview': 'Preparing the catalog change',
+  'catalog.apply': 'Applying the reviewed change',
+  'catalog.index_setup_draft': 'Reviewing the source folder',
+  'catalog.index_setup_apply': 'Adding the folder',
+  'catalog.source_draft': 'Reviewing the source change',
+  'catalog.source_resolve': 'Applying the source change',
+  'catalog.policy_resume': 'Resuming the source change',
+  'recovery.plan_create': 'Preparing a recovery plan',
+  'storage.purge_plan': 'Reviewing storage cleanup',
+  'storage.purge': 'Requesting storage cleanup',
+  'agents.settings_apply': 'Saving agent settings',
+  'scope.default': 'Saving the folder default',
+  'search.select_scope': 'Selecting the search folders',
 };
 
-export function Outcome(props: { state: CallState<string>; receiptOnly?: boolean; allowDownload?: boolean }): JSX.Element | null {
-  const s = props.state;
-  if (s.phase === 'idle') return null;
-  if (s.phase === 'pending') return <p class="muted">Calling {s.operation}…</p>;
-  const r = s.result;
-  const stamp = new Date(s.at).toISOString().replace(/[:.]/g, '-');
-  const file = `airk-${s.operation}-${stamp}.json`;
-  switch (r.kind) {
-    case 'no_session':
-      return <p class="error">No session. Open with <code>airk open</code>.</p>;
-    case 'transport':
-      if (preparationAdmissionRefused(r)) {
-        const prepared = preparationOf(r);
-        return <div class="outcome failed"><p class="error"><Text value={r.message} /></p>
-          <p>This attempt was not submitted. Any earlier unresolved action keeps its original recovery handle.</p>
-          {prepared ? <JsonBlock name={file} allowDownload={props.allowDownload} value={prepared.acknowledgment} /> : null}
-        </div>;
-      }
-      return (
-        <div class="outcome failed">
-          <p class="error">{r.status === null
-            ? 'The service response was not received. If the service stopped, start it with airk service start.'
-            : <Text value={r.message} />}</p>
-          <p class="error">If this request changes state, its outcome is unknown. Read its original receipt when available, or inspect Activity and status. Do not repeat the change. A lost response cannot provide a new receipt handle.</p>
-        </div>
-      );
-    case 'failed': {
-      const e = r.envelope.error;
-      const native = fields(e.native);
-      const refusal = workerStartRefusal(native.error ?? native);
-      return (
-        <div class="outcome failed">
-          <p class="error">
-            {s.operation} failed: <code><Text value={e.code} /></code> ({e.class}, HTTP {r.status})
-            {e.retryable ? ' — retryable' : ''}
-            {typeof e.retry_after_ms === 'number' ? ` after ${e.retry_after_ms} ms` : ''}
-          </p>
-          {refusal && <p class="error"><Text value={refusal} /></p>}
-          {isUnknownOutcome(r) ? <p class="error">Outcome unknown. Read the matching receipt before starting another operation; status alone does not acknowledge this request.</p> : null}
-          {props.receiptOnly && e.code === 'admin_review_unknown'
-            ? <p class="error">The receipt handle expired. Read status or Activity for evidence; do not regenerate the unresolved operation.</p>
-            : ERROR_TEXT[e.code] !== undefined ? <p class="error">{ERROR_TEXT[e.code]}</p> : null}
-          {e.native !== undefined ? <JsonBlock name={file} allowDownload={props.allowDownload} value={e.native} /> : null}
-        </div>
-      );
-    }
-    case 'ok': {
-      const request = r.envelope.request;
-      return (
-        <div class="outcome ok">
-          {request ? (
-            <p class={`request request-${request.state}`}>
-              Request <code>{request.nonce}</code>: {request.state}.{' '}
-              {REQUEST_STATE_TEXT[request.state] ?? ''}
-            </p>
-          ) : null}
-          {reviewOf(r) !== null ? (
-            <p class="muted">
-              This review is held by this session; its request identity stays in the service and is not
-              part of the result below.
-            </p>
-          ) : null}
-          <DocumentText result={r.envelope.result} />
-          <JsonBlock name={file} allowDownload={props.allowDownload} value={r.envelope.result} />
-        </div>
-      );
-    }
+function publicResponse(result: CallResult): unknown {
+  if (result.kind === 'ok' || result.kind === 'failed') {
+    const envelope = { ...result.envelope };
+    // Review tokens authorize session-held follow-up; they are outside the exported public response.
+    delete envelope.review;
+    return { ...result, envelope };
   }
+  if (result.kind === 'transport') return { kind: result.kind, status: result.status };
+  return undefined;
+}
+
+export function Outcome<Value>(props: {
+  state: CallState<string, Value>;
+  receiptOnly?: boolean;
+  allowDownload?: boolean;
+  description?: OutcomeDescription<Value>;
+  checkOriginalRequest?: OutcomeAction;
+  technical?: boolean;
+}): JSX.Element | null {
+  const state = props.state;
+  if (state.phase === 'idle') return null;
+  const isRead = Object.hasOwn(readLabels, state.operation);
+  const label = isRead ? readLabels[state.operation] :
+    Object.hasOwn(changeLabels, state.operation) ? changeLabels[state.operation] : 'Waiting for the service';
+  const description: OutcomeDescription<Value> = props.description ?? {
+    title: label,
+    pending: label + '…',
+    success: () => ({ title: isRead ? 'Result available' : 'Response received', status: '' }),
+  };
+  if (state.phase === 'pending') return <>{display.Outcome(presentResult({ phase: 'loading' }, description))}</>;
+
+  const result = state.result;
+  const request = result.kind === 'ok' ? result.envelope.request : undefined;
+  const preparation = preparationOf(result);
+  const admissionRefused = preparationAdmissionRefused(result);
+  const unknown = !admissionRefused && (request?.state === 'unknown' ||
+    (isUnknownOutcome(result) && (result.kind !== 'transport' || !isRead)));
+  const action = (description.title === label ? label : description.title).toLowerCase();
+  let input: OutcomeInput<Value>;
+  if (unknown) input = { phase: 'error', diagnostic: {}, context: { action, dispatch: 'unknown' } };
+  else if (result.kind === 'ok' && request?.state !== 'refused') input = {
+    phase: request?.state === 'submitted' || request?.state === 'accepted' ? request.state : 'success',
+    value: result.envelope.result,
+  };
+  else input = {
+    phase: 'error',
+    diagnostic: result.kind === 'failed' ? result.envelope.error : result.kind === 'no_session'
+      ? { code: 'admin_session_required' } : admissionRefused ? { code: 'admin_review_capacity' }
+      : { class: request?.state === 'refused' ? 'refused' : 'unavailable' },
+    context: { action, dispatch: isRead ? 'read' : 'not-sent' },
+  };
+  const view = presentResult(input, {
+    ...description,
+    success: !props.description && request?.state === 'completed' ? () => ({
+      title: 'Request completed', status: 'The service recorded the request as complete.',
+    }) : description.success,
+    recover: (diagnostic, checkOriginal) => checkOriginal
+      ? props.checkOriginalRequest ?? description.recover?.(diagnostic, true)
+      : description.recover?.(diagnostic, false),
+  });
+  if (props.receiptOnly && result.kind === 'failed' && result.envelope.error.code === 'admin_review_unknown') {
+    view.nextStep = 'The original request is no longer available here. Check Saved requests and the current status before continuing.';
+  }
+  if (admissionRefused) {
+    view.status = 'This attempt was not submitted.';
+    view.nextStep = 'Check the receipt for any earlier unresolved request in Saved requests before continuing.';
+  }
+  const publicReply = publicResponse(result);
+  const observedAt = new Date(state.at).toISOString();
+  const technical = props.technical === false || publicReply === undefined ? undefined : {
+    value: {
+      operation: state.operation,
+      observedAt,
+      input: state.publicInput,
+      response: publicReply,
+      preparation: preparation ? publicResponse(preparation.acknowledgment) : undefined,
+    },
+    filename: 'airk-result-' + observedAt.replace(/[:.]/g, '-') + '.json',
+    allowDownload: props.allowDownload,
+  };
+  return <>{display.Outcome(view, technical)}</>;
 }
 
 /** Typed confirmation (plan §7.2): the button stays disabled until the phrase matches. */
