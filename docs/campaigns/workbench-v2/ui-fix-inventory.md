@@ -100,12 +100,13 @@ Each surface's agent produces `temp/<surface>/control-verification.md` with one 
 | Workbench's Send button stayed enabled when the frozen review conflicted with the selected agent's editing level. | Send could be pressed when the turn could not go through. | Fixed on ui/workbench-verify: Send is disabled with guidance on what to change; 505 editor tests pass. | None, technical fix |
 | In VS Code Workbench, after Stop the turn showed "Stopped" but the Stop button stayed enabled. | Stop looked pressable after the turn ended. | Fixed on ui/workbench-verify, with a regression test (in progress). | None, technical fix |
 | After running a workflow guide, the screen showed only a completion count, with each step's results behind Technical details. | You couldn't see what each step found. | A new executed state, 06a, shows each step's outcome in plain words next to the Run control, and label wrapping is corrected. Fixed at `bb77ed747`; design-approved. | None, technical fix |
-| Management 93: View planned checks showed "1 check shown", with the check itself only in Technical details. This is the same defect class as Workbench 06a (count-only presentation). | Counts without the items behind them | Each item is listed with its target, stage, proposed action and availability impact. All surfaces are being swept for this class. | None, technical fix |
+| Management 93: View planned checks showed "1 check shown", with the check itself only in Technical details. This is the same defect class as Workbench 06a (count-only presentation). | Counts without the items behind them | Each item is listed with its target, stage, proposed action and availability impact. All surfaces were swept for this class. Fixed and design-approved: Management 56, 57 and 93, plus new 95 (verification list with index, stage, action, impact and outcome); VS Code W06 (recorded events, with omissions told apart from limits) and new W07a (the connection and file that need follow-up); Workbench 39–40 copy (says whether the action runs a search or opens a guide). | None, technical fix |
 
 **Significant layout changes for the owner to see later** (design-approved; paths are in the design lead's screen list):
 
 - N10a: a new separate confirmation for removing agent connections (`de2ba2823`).
 - Workbench 06a: a new executed state for workflow guides that lists each step's result with its file, line, indexed version and coverage (`bb77ed747`).
+- Management 95 and VS Code W07a: new readable lists that replace count-only summaries.
 - Browser Admin 108–109, with 7–11 revised: Usage shows the daily measurement groups as tables and tells missing token counts apart from partial recording (`1bcb2d1f1`).
 
 ## Deferred, with owner approval
