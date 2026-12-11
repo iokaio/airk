@@ -444,6 +444,21 @@ impl I4Service {
         })
     }
 
+    pub(crate) async fn request_once(&self, method: ControlMethod) -> Result<ControlResponse> {
+        let instance = self.instance.context("I4 fixture instance unavailable")?;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            airk_installer::control_client::request_for_version_and_instance_once(
+                &self.installation().control,
+                method,
+                env!("CARGO_PKG_VERSION"),
+                instance,
+            ),
+        )
+        .await
+        .context("I4 fixture request deadline expired")?
+    }
+
     pub(super) fn stop_retaining_installation(&mut self) -> Result<()> {
         if self.stopped {
             drop(airk_store::service::ServiceLease::acquire(
