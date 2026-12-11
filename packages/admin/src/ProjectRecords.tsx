@@ -8,6 +8,7 @@ import { workbenchReadProblem, workbenchPresentation } from './WorkbenchPresenta
 import { array, fields, string } from '../../ui/src/workbench/search';
 import { readPlanFacts } from '../../ui/src/workbench/recipes';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
+import { WorkbenchRecipes } from './WorkbenchRecipes';
 import { ProjectDispositions } from './ProjectDispositions';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { ProjectRunActivity } from './ProjectRunActivity';
@@ -249,6 +250,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; 
             rows: page.rows.flatMap(row => row.kind === 'record' ? [{ id: row.record.ref.id, title: row.record.title }] : []) };
         }} />
       <WorkbenchRecordTransfer key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
+      <details><summary>Saved searches and workflow guides</summary><WorkbenchRecipes project={project} query="" /></details>
       <RecordBrowse project={project} />
       <h2>Recently opened</h2>
       <p>Up to {HISTORY_LIMIT} records opened in this browser.</p>

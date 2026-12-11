@@ -32,10 +32,10 @@ import type { KnownSpace } from './recordBrowser';
 const titles = {
   'Workflow guide': ['Choose a role and a starting question', 'Search the scoped index for evidence to support the next decision.'],
   Search: ['Search the project', 'Find indexed code and documents, inspect a source and choose the evidence for the next message.'],
-  'Evidence desk': ['Inspect project evidence', 'Read the indexed publication and check its citation before using it.'],
+  'Evidence desk': ['Evidence desk', 'Read the indexed publication and check its citation before using it.'],
   Briefs: ['Prepare a brief', 'Review the sources pinned for the next handoff.'],
   Conflicts: ['Resolve conflicting claims', 'Compare the governing passage, the implementation and the recorded reproduction.'],
-  'Run activity': ['Review run activity', 'Inspect the witness, command and recorded result for the selected run.'],
+  'Run activity': ['Run activity', 'Inspect the witness, command and recorded result for the selected run.'],
   'Change reports': ['Review the change report', 'Compare the requested change with the recorded evidence.'],
   Assignments: ['Review assignments', 'Inspect the available agent sessions and the work they recorded.'],
   'Query records': ['Reopen project records', 'Use an indexed record reference to inspect its source and status.'],

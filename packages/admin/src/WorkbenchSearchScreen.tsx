@@ -200,8 +200,10 @@ export function WorkbenchSearchScreen(props: {
       if (current(ticket)) setResult(next);
     } catch (error) {
       if (current(ticket)) {
-        const problem = presentError({ code: error instanceof Error ? /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error.message)?.[1] : undefined },
-          { action: 'searching these folders', dispatch: 'read' });
+        const code = error instanceof Error ? /^([a-z][a-z0-9_]+)(?:\s|$)/.exec(error.message)?.[1] : undefined;
+        const problem = code && code !== 'workbench_search_unavailable'
+          ? presentError({ code }, { action: 'searching the selected folders', target: 'the selected folders', dispatch: 'read' })
+          : { message: 'Couldn\u2019t search the selected folders.', nextStep: 'Check your folders in Search options, then select Search again.' };
         setProblem(problem.message + ' ' + problem.nextStep);
       }
     } finally {
@@ -332,7 +334,7 @@ export function WorkbenchSearchScreen(props: {
         <button key={label} type="button" class={activity === label ? '' : 'secondary'}
           aria-current={activity === label ? 'page' : undefined} onClick={() => navigate(label)}>{label}</button>)}
     </div></>;
-  const searchOptions = <>{visible && <WorkbenchRecipes project={props.project} query={query} />}
+  const searchOptions = <>{visible && <WorkbenchRecipes project={props.project} query={query} allowTransfer={!props.graphical} />}
       <details ref={guide} class="wb-guides">
         <summary>Role guide</summary>
         <ul>{ROLE_GUIDES.map(guide => <li key={guide.role}>
@@ -438,6 +440,7 @@ export function WorkbenchSearchScreen(props: {
   const queryInput = <input id="wb-query" placeholder="Search the index" ref={input} type="search" autocomplete="off" value={query}
             onInput={event => setQuery(event.currentTarget.value)} />;
   const queryLabel = <label class={props.graphical ? 'wk-sr' : undefined} for="wb-query">Search project indexes</label>;
+  const impactProps = { project: props.project, onContext: props.onChatContext, showHeading: !props.graphical };
   const searchContent = <section class="wb-search" aria-label={props.graphical ? 'Search and evidence' : undefined} aria-labelledby={props.graphical ? undefined : 'wb-title'}>
     {!props.graphical && activityNav}
     {activity === 'Search' ? <>
@@ -465,9 +468,9 @@ export function WorkbenchSearchScreen(props: {
       <button type="button" class="secondary" aria-pressed={impact} onClick={() => setImpact(value => !value)}>
         Impact and agent facts
       </button>
-      {impact ? <BrowserImpact key={impactScope} project={props.project} onContext={props.onChatContext} /> : <WorkbenchEvidenceScreen port={port} project={props.project.id} passages={result?.citations ?? []} />}
+      {impact ? <BrowserImpact key={impactScope} {...impactProps} /> : <WorkbenchEvidenceScreen port={port} project={props.project.id} passages={result?.citations ?? []} showHeading={!props.graphical} />}
     </> : null}
-    {activity === 'Run activity' && visible ? <BrowserImpact key={impactScope} project={props.project} initialScreen="trail" onContext={props.onChatContext} /> : null}
+    {activity === 'Run activity' && visible ? <BrowserImpact key={impactScope} {...impactProps} initialScreen="trail" /> : null}
     {!props.graphical && sourceView}
     {activity === 'Search' && result ? <section aria-labelledby="wb-results">
       <h2 id="wb-results" class={props.graphical ? "wk-sr" : undefined}>Search results</h2>
@@ -494,7 +497,8 @@ export function WorkbenchSearchScreen(props: {
         if (active.current && session.current === currentSession() && props.project.members.some(member=>member.id===id)) props.onExistingIndex?.(id);
       }})}
       <div class="wk-selection-state" role="status"><strong>{result?.partial ? 'Some folders or results could not be included' : 'All selected folders searched'}</strong>{coverage}{resultOptions}</div>
-    </> : workbench.Card(activity === 'Search' ? ({QA:'QA · find what the retest must show', Developer:'Developer · find the code to change', Writer:'Writer · find what the guide may claim', Architect:'Architect · find the governing requirement'}[props.role ?? ''] ?? 'Search the indexed project') : activity, searchContent)}
+    </> : activity === 'Evidence' || activity === 'Run activity' ? <div class="wk-card wk-task">{searchContent}</div>
+      : workbench.Card(activity === 'Search' ? ({QA:'QA · find what the retest must show', Developer:'Developer · find the code to change', Writer:'Writer · find what the guide may claim', Architect:'Architect · find the governing requirement'}[props.role ?? ''] ?? 'Search the indexed project') : activity, searchContent)}
     {workbench.Source(viewer?.citation.title ?? lastItem?.title ?? 'Select an indexed source',
       <><p>{viewer ? viewer.citation.indexName+' · '+viewer.citation.relative+' · '+viewer.citation.label :
         lastItem ? indexedSourceLabel(lastItem) : 'Open a search result to inspect its indexed revision.'}</p>{(viewer?.citation.excerpt || (!viewer && lastItem?.excerpt)) && <p class="wk-current-excerpt">{viewer?.citation.excerpt ?? lastItem?.excerpt}</p>}</>,

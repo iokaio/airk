@@ -18,7 +18,7 @@ import { projectEvidenceRows, type EvidenceRow } from '../../vscode/src/editorWe
 const classes = ['saved_query', 'reusable_read_plan'] as const;
 const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 
-export function WorkbenchRecipes({ project, query }: { project: KnownSpace; query: string }) {
+export function WorkbenchRecipes({ project, query, allowTransfer = true }: { project: KnownSpace; query: string; allowTransfer?: boolean }) {
   const members = project.members.filter(member => member.roots.length > 0);
   const [surface, setSurface] = useState(() => ({ session: currentSession(), epoch: 0 }));
   useLayoutEffect(() => onSessionChange(session => setSurface(previous => ({ session, epoch: previous.epoch + 1 }))), []);
@@ -36,11 +36,11 @@ export function WorkbenchRecipes({ project, query }: { project: KnownSpace; quer
     </label>
     {member && surface.session?.kind === 'browser' && surface.session.space === project.id && <Recipes
       key={JSON.stringify([surface.epoch, project.id, project.namespace, project.revision, index, member.roots.map(root => root.id)])}
-      project={project} index={index} query={query} />}
+      project={project} index={index} query={query} allowTransfer={allowTransfer} />}
   </section>;
 }
 
-function Recipes({ project, index, query }: { project: KnownSpace; index: string; query: string }) {
+function Recipes({ project, index, query, allowTransfer }: { project: KnownSpace; index: string; query: string; allowTransfer: boolean }) {
   const lifetime = useRef({ live: true, session: currentSession() });
   useLayoutEffect(() => {
     lifetime.current.live = true;
@@ -222,7 +222,7 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
     setTransfer({ bundle, review: result.review, filename: file.name, items, omissions: array(plan.citation_omissions).length });
   }
 
-  async function importBundle(review: { bundle: string; review: string }) {
+  async function importBundle(review: { bundle: string; review: string; filename: string }) {
     const result = await mutate({ operation: 'apply_bundle', bundle: review.bundle, review: review.review });
     if (result.status !== 'applied') throw Error('The service did not confirm the import.');
     const accepted = array(fields(result.result).items).map(fields);
@@ -240,7 +240,9 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
         ? [{ title: string(recipe.title), class: body.class, inputs }] : [];
     }));
     setTransfer(undefined);
-    setNotice('Import complete. Select a retained recipe to use it in this index.');
+    const count = accepted.filter(item => item.outcome === 'imported').length;
+    setNotice(count === 0 ? `No new items were imported from ${review.filename} into ${folderName}.`
+      : `Imported ${count} ${count === 1 ? 'item' : 'items'} from ${review.filename} into ${folderName}.`);
   }
 
   function edit() { setPlan(undefined); setPreview(undefined); }
@@ -323,7 +325,7 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
             <button type="button" onClick={() => void act(() => exportRecord(selected.address))}>Export saved item</button>
           </section> : <p>Select a saved search or guide to review its inputs.</p>}
         </div>}
-        <fieldset>
+        {allowTransfer && <><fieldset>
           <legend>Transfer classes</legend>
           {classes.map(kind => <label key={kind}><input type="checkbox" checked={transferClasses.includes(kind)}
             onChange={event => {
@@ -344,7 +346,7 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
         }} /></label>
         {transfer && <section aria-label="Review import">
           <h3>Review import</h3>
-          <dl><dt>Source file</dt><dd>{transfer.filename}</dd><dt>Destination</dt><dd>{folderName}</dd>
+          <dl class="wb-transfer-facts"><dt>Source file</dt><dd>{transfer.filename}</dd><dt>Destination</dt><dd>{folderName}</dd>
             <dt>Items reviewed</dt><dd>{transfer.items.length}</dd><dt>Records with omitted citations</dt><dd>{transfer.omissions}</dd></dl>
           <ul>{transfer.items.map((item, position) => <li key={position}>{item}</li>)}</ul>
           <button type="button" onClick={() => void act(() => importBundle(transfer))}>Import reviewed items</button>
@@ -353,7 +355,8 @@ function Recipes({ project, index, query }: { project: KnownSpace; index: string
         {imported.map((item, offset) => <button key={offset} type="button" onClick={() => void act(async () => {
           if (item.class === 'saved_query') await read('airk_search', item.inputs);
           else await prepare(prepareReusable(item.inputs as unknown as ReusableReadPlanInputs));
-        })}>Use imported recipe {item.title}</button>)}
+        })}>Use imported recipe {item.title}</button>)}</>}
+        {!allowTransfer && <p>To import, open Local records from the Workbench navigation.</p>}
         {cursor && <button type="button" onClick={() => void act(() => list(cursor))}>More saved recipes</button>}
         {review && <div role="group" aria-label="Review recipe removal">
           <p>Remove {review.title}?</p>

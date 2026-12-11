@@ -24,8 +24,8 @@ type Port = ReturnType<typeof browserWorkbenchSearch>;
 type Capture = Awaited<ReturnType<Port['captureEvidence']>>;
 const desk = evidenceDeskComponents<ComponentChildren>((tag, props, ...children) => h(tag, props, ...children));
 
-export function WorkbenchEvidenceScreen({ port, project, passages }: {
-  port: Port; project: string; passages: readonly SearchCitation[];
+export function WorkbenchEvidenceScreen({ port, project, passages, showHeading = true }: {
+  port: Port; project: string; passages: readonly SearchCitation[]; showHeading?: boolean;
 }) {
   const [draft, setDraft] = useState(initialEvidenceDraft);
   const [capture, setCapture] = useState<Capture>();
@@ -130,7 +130,7 @@ export function WorkbenchEvidenceScreen({ port, project, passages }: {
   }
 
   return <section aria-label="Project evidence">
-    <h2>Evidence desk</h2>
+    {showHeading && <h2>Evidence desk</h2>}
     {desk.Form({
       draft, change(value) { if (value.index !== index) clearScope(); setDraft(value); },
       indexes: capture?.indexes ?? [], disabled: busy || !capture,

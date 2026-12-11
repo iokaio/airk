@@ -321,7 +321,7 @@ export function BrowserComposer(props: {
         setProblem(workbenchRefusal(error.message));
       } else {
         if (error instanceof WorkbenchStreamGap) setTranscript(previous => ({ ...previous, gap: true }));
-        setHint(message(error, 'Live replies are unavailable. Check the current turn status.'));
+        setHint('Live replies paused. Check turn status to catch up.');
       }
     });
     return () => { stop.abort(); window.removeEventListener('pagehide', hide); };
@@ -391,6 +391,7 @@ export function BrowserComposer(props: {
       submittedPermissions.current.clear();
       currentTurn.current = exact;
       setAddress(exact);
+      if (sameScope) setTab('Conversation');
       if (sent.status === 'unknown') setHint('Send is unconfirmed. Check the current turn status.');
     });
   }
@@ -473,6 +474,18 @@ export function BrowserComposer(props: {
       </div>;
   const showActivity = address && transcript.turn && historyScope.current === selectedScope
     && (tab === 'Conversation' || tab === 'Tool activity');
+  const permissionPrompt = inFlight && transcript.permissions.length ? <section class="wk-permission" aria-label="Permission request" aria-live="polite">
+      <h3>Permission requested</h3>
+      {transcript.permissions.map(permission => <div key={permission.permission_id}>
+        <p>{permission.action}</p>
+        {permission.target_path ? <p>Target <code>{permission.target_path}</code></p> : null}
+        {permission.outside_write_root ? <p>The target is outside the intended write folder.</p> : null}
+        <div class="wb-actions">{permission.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
+          .map(option => <button type="button" key={option.choice_id}
+            disabled={busy || !inFlight || submittedPermissions.current.has(permission.permission_id)}
+            data-help-action="answer-permission" onClick={() => answer(permission.permission_id, option.choice_id)}>{option.label}</button>)}</div>
+      </div>)}
+    </section> : null;
   const agentBody = <>{curating && <section aria-label="Curate messages">
     <h3>Curate messages</h3>{history.length ? history.map((row,index)=><label key={index}><input type="checkbox"
       checked={row.choice==='keep'} disabled={busy || inFlight} onChange={e=>{const kept=e.currentTarget.checked;
@@ -513,18 +526,6 @@ export function BrowserComposer(props: {
       {showActivity ? <TurnActivity key={JSON.stringify([selectedScope,address.owner_generation,address.conversation_id,address.click_id,observe,phase])}
         project={project} address={address} refresh={String(observe)+'/'+phase} packet={sentPacket.current} controls={turnControls}/>
         : turnControls}
-      {transcript.permissions.length ? <section aria-label="Permission request">
-        <h3>Permission requested</h3>
-        {transcript.permissions.map(permission => <div key={permission.permission_id}>
-          <p>{permission.action}</p>
-          {permission.target_path ? <p>Target <code>{permission.target_path}</code></p> : null}
-          {permission.outside_write_root ? <p>The target is outside the intended write folder.</p> : null}
-          <div class="wb-actions">{permission.options.filter(option => option.choice_id === 'allow' || option.choice_id === 'deny')
-            .map(option => <button type="button" key={option.choice_id}
-              disabled={busy || !inFlight || submittedPermissions.current.has(permission.permission_id)}
-              data-help-action="answer-permission" onClick={() => answer(permission.permission_id, option.choice_id)}>{option.label}</button>)}</div>
-        </div>)}
-      </section> : null}
     </section> : null}
     {tab==='Conversation' && props.reviewSummary && <article class="wk-chat-message"><strong>Workbench · review draft</strong><p>{props.reviewSummary}</p></article>}
     {preview && client && <details class="wk-preview-inspector" open={inspectPreview} onToggle={e=>setInspectPreview(e.currentTarget.open)}>
@@ -587,6 +588,6 @@ export function BrowserComposer(props: {
   return <div class="wb-compose" id="project-chat">{workbench.Agent({
     picker: clientPicker, boundaries: boundaryInfo, active: tab, select: next=>{setTab(next);setInspectPreview(false);}, body: agentBody,
     curate:<button type="button" class="wk-curate" aria-expanded={curating} onClick={()=>setCurating(!curating)}>Curate messages</button>,
-    composer: draft, status: 'Agent access · '+(address ? (recordedClick===address.click_id?'Recorded activity':'Recording unavailable')+' · '+(transcript.turn ? turnState(transcript.turn) : 'Checking turn') : 'Recording starts with Send · No turn recorded'),
+    permission: permissionPrompt, composer: draft, status: 'Agent access · '+(address ? (recordedClick===address.click_id?'Recorded activity':'Recording unavailable')+' · '+(transcript.turn ? turnState(transcript.turn) : 'Checking turn') : 'Recording starts with Send · No turn recorded'),
   })}</div>;
 }

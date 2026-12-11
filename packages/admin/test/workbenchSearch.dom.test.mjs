@@ -62,7 +62,7 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   const operations = [];
   let namedList = false;
   const server = createServer(async (req, res) => {
-    if (req.url === path) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === path || req.url === records) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
     if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(javascript);
     if (req.url === '/admin/assets/test.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end(stylesheet);
     if (req.method !== 'POST') return res.writeHead(404).end();
@@ -73,8 +73,15 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
     let reply = operation === 'workbench.scope' ? {
       index_ids: request.index_ids, project_ids: [project],
       selection: { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision },
-    } : describe();
-    if (operation === 'search.call') {
+    } : describe(indexes.slice(0, 2), { name: 'Payout operations' });
+    if (operation === 'search.call' && request.method.tools_call.arguments.view === 'project_list') {
+      assert.deepEqual(request.method.tools_call.arguments, { view: 'project_list', project_id: project });
+      reply = { status: 'tool_result', result: { isError: false, structuredContent: {
+        schema: 'airk.workbench.read-work-list/2', result: {
+          project_id: project, disclosure: 'titles_only', records: [], next_cursor: null,
+        },
+      } } };
+    } else if (operation === 'search.call') {
       const selected = request.selection.index_ids[0];
       if (selected === indexes[0].id) {
         entered.resolve();
@@ -158,6 +165,14 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   assert.match(await browser.evaluate(detail + '.innerText'), /settlement date[\s\S]*Within src\//);
   assert.equal(await browser.evaluate(area + '.querySelector(".airk-technical-details").open'), false);
   await captureReview(t, browser, origin, 'saved-search');
+  assert.equal(await browser.evaluate(area + '.querySelector("input[type=file]")'), null);
+  await browser.evaluate('[...document.querySelectorAll(".wk-rail nav a")].find(link=>link.textContent.trim()==="Local records").click()');
+  const recipes = 'document.querySelector(\'[aria-label="Saved searches and workflow guides"]\')';
+  await browser.observed('document.querySelector(".wk-rail [aria-current=page]")?.textContent === "Local records"');
+  await browser.observed(recipes + '?.closest(".wb-records")');
+  await browser.evaluate('for(let node='+recipes+';node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true;');
+  await select(indexes[0].id);
+  await browser.evaluate('for(let node='+recipes+'.querySelector("input[type=file]");node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true;');
   await browser.evaluate('{const upload=' + area + '.querySelector("input[type=file]");const files=new DataTransfer();'
     + 'files.items.add(new File([' + JSON.stringify(bundle) + '],"Payout queries.json",{type:"application/json"}));'
     + 'upload.files=files.files;upload.dispatchEvent(new Event("change",{bubbles:true}));}');
@@ -169,7 +184,10 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   await captureReview(t, browser, origin, 'import-review');
   await browser.evaluate(importReview + '.querySelector("button").click()');
   await browser.observed(area + '.innerText.includes("Use imported recipe Bank posting date")');
+  assert.equal(await browser.evaluate(recipes + '.querySelector("[role=status]")?.innerText'),
+    'Imported 1 item from Payout queries.json into Exporter.');
   assert.deepEqual(operations, ['preview_bundle', 'apply_bundle']);
+  await browser.evaluate(recipes + '.querySelector("[role=status]").scrollIntoView({block:"center"})');
   await captureReview(t, browser, origin, 'import-success');
 });
 
@@ -296,7 +314,8 @@ test('browser Workbench renders indexed passages while their optional outlines a
   await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("No matches in 1 folder searched")');
   await captureReview(t, browser, origin, 'search-empty');
   await search('read unavailable');
-  await browser.observed('document.querySelector(".wb-search [role=alert]")?.innerText.includes("AIRK could not")');
+  await browser.observed('document.querySelector(".wb-search [role=alert]")?.innerText.includes("Check your folders in Search options, then select Search again.")');
+  assert.equal(await browser.evaluate('document.querySelector("#wb-query").value'), 'read unavailable');
   assert.ok(!(await browser.evaluate('document.querySelector(".wk-main").innerText')).includes('workbench_search_unavailable'));
   await captureReview(t, browser, origin, 'search-error');
   missingProject = true;
@@ -651,7 +670,8 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await browser.observed('document.querySelector(".wb-activities")?.textContent.includes("Run activity")');
 
   await projectLink('Run activity');
-  await browser.observed(activeRail + ' === "Run activity" && ' + impact + '?.querySelector("h2").textContent === "Run activity"');
+  await browser.observed(activeRail + ' === "Run activity" && document.querySelector(".wk-header h1")?.textContent === "Run activity"');
+  await browser.observed(impact);
   assert.equal(await browser.evaluate(impact + '.querySelector("select").value'), 'trail');
   assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
   assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
@@ -1459,7 +1479,12 @@ test('browser composer starts on Send, answers a permission on click and stops i
       return;
     }
     if (operation === 'workbench.turn.stop') { stopped = true; return ok({ status: 'turn', turn: turn() }); }
-    const result = respond(operation, request);
+    const result = capturing && operation === 'project.describe'
+      ? describe(indexes.slice(0, 2), { name: 'Payout operations' }) : respond(operation, request);
+    if (capturing && operation === 'search.call' && request.method.tools_call.tool === 'airk_find_code') {
+      const match = result.result.structuredContent.members[0].result.structuredContent.results[0];
+      match.signature = 'fn write_payout_row(row: &Payout)';
+    }
     if (operation === 'search.call' && request.method.tools_call.tool === 'airk_read_file' &&
         request.method.tools_call.arguments.path === 'src/csv.rs') {
       result.result.structuredContent.members[0].result.structuredContent.hits[0].text = originalExcerpt;
@@ -1622,13 +1647,17 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.match(await browser.evaluate(approval + '.textContent'), /src\/csv\.rs/);
   if (capturing) {
     await browser.call('Emulation.setEmulatedMedia', { features: [] });
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await browser.evaluate('window.scrollTo(0,0);');
+    await browser.observed('document.querySelector(".wk-rail [aria-current=page]")?.textContent === "Conversation"');
+    assert.ok(await browser.evaluate('(() => { const prompt=' + approval + '; const bounds=prompt.getBoundingClientRect();'
+      + 'return bounds.top >= 42 && bounds.bottom <= innerHeight && [...prompt.querySelectorAll("button")].every(button=>button.getBoundingClientRect().bottom <= bounds.bottom); })()'));
     await captureReview(t, browser, origin, 'conversation-permission');
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
     await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
   }
   const decisions = () => calls.filter(call => call.operation === 'workbench.permission.decide');
-  await browser.observed('document.body.textContent.includes("Live replies paused (overflow).")');
+  await browser.observed('document.body.textContent.includes("Live replies paused. Check turn status to catch up.")');
   assert.match(await browser.evaluate('document.querySelector(".wb-compose").textContent'), /Some earlier reply output is unavailable/);
   assert.equal(streams, 1, 'the resync does not automatically reconnect');
   assert.equal(starts, 1);

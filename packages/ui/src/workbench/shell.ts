@@ -95,12 +95,13 @@ export function workbenchComponents<N>(h: View<N>) {
       h('h2', null, title), detail, actions ?? null);
   }
   function Agent(options: { picker: N; boundaries: N; active: WorkbenchTab; select(tab: WorkbenchTab): void;
-    curate?: N; body: N; composer: N; status: N }): N {
+    curate?: N; permission?: N; body: N; composer: N; status: N }): N {
     return h('section', { class: 'wk-card wk-agent', 'aria-label': 'Agent conversation' },
       h('div', { class: 'wk-agent-heading' }, h('h2', null, 'Agent conversation'), options.picker), options.boundaries,
       h('div', { class: 'wk-agent-tabs', 'aria-label': 'Agent views' },
         ...(['Conversation', 'Context', 'Tool activity'] as const).map(tab => h('button', { type: 'button',
           'aria-pressed': options.active === tab, onClick: () => options.select(tab) }, tab)), options.curate ?? null),
+      options.permission ?? null,
       h('div', { class: 'wk-agent-body' }, options.body),
       h('div', { class: 'wk-composer' }, options.composer),
       h('footer', { class: 'wk-agent-status' }, options.status));
