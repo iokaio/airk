@@ -48,6 +48,21 @@ test('unknown or scoped diagnostics retain permitted recovery without displaying
     checkOriginalRequest: true,
   });
 });
+test('unavailable service status and internal read failures offer checks without mutation recovery', () => {
+  const read = { dispatch: 'read', action: 'the service check' };
+  const status = presentError({ code: 'service_health_unavailable', class: 'internal' }, read);
+  assert.equal(status.title, 'Service status unavailable');
+  assert.equal(status.message, 'Couldn’t check whether the service is running.');
+  assert.equal(status.nextStep, 'Check again or open Service and recovery.');
+  assert.equal(status.checkOriginalRequest, undefined);
+
+  for (const code of ['admin_internal', 'future_internal_failure']) {
+    const result = presentError({ code, class: 'internal' }, read);
+    assert.equal(result.nextStep, 'Check again or open Jobs and logs.');
+    assert.equal(result.checkOriginalRequest, undefined);
+  }
+});
+
 test('name resolution uses only supplied scope, preserving observed folders and times without identifier fallbacks', () => {
   const index = 'idx_' + 'a'.repeat(32);
   const job = 'b'.repeat(64);
@@ -58,14 +73,33 @@ test('name resolution uses only supplied scope, preserving observed folders and 
     { kind: 'job', id: job, name: job, folder: '/home/demo/notes', at: 1400 },
     { kind: 'session', id: 'ses_demo', name: 'Weekly review', at: 1234 },
   ];
+  entries.push({ kind: 'session', id: 'ses_legacy', name: '51c283dd-f839-4c72-9df5-7859e021b680', folder: '0a1b2c3' });
   const names = createNameResolver(entries);
   assert.deepEqual(names.resolve('index', index), { label: 'Field Notes', folder: '/home/demo/notes', at: 0, unavailable: false });
   assert.deepEqual(names.resolve('index', job), { label: 'Unavailable index (refresh)', unavailable: true });
   assert.deepEqual(names.resolve('job', job), { label: '/home/demo/notes', folder: '/home/demo/notes', at: 1400, unavailable: false });
-  for (const entry of entries.slice(1).filter(row => row.kind !== 'job')) {
+  assert.equal(names.resolve('session', 'ses_legacy').label, 'Unavailable session (refresh)');
+  assert.equal(names.resolve('session', 'ses_legacy').folder, undefined);
+  for (const entry of entries.slice(1, -1).filter(row => row.kind !== 'job')) {
     assert.equal(names.resolve(entry.kind, entry.id).label, entry.name);
   }
 });
+test('names can be numeric or short hex-letter words while identity-shaped values are hidden', () => {
+  const examples = [
+    ['2026001', '2026001'],
+    ['deadbeef', 'deadbeef'],
+    ['a123bcd', 'Unavailable project (refresh)'],
+    ['51c283dd-f839-4c72-9df5-7859e021b680', 'Unavailable project (refresh)'],
+    ['1234567890123456', 'Unavailable project (refresh)'],
+    ['deadbeefdeadbeef', 'Unavailable project (refresh)'],
+    ['prj_0123abcd', 'Unavailable project (refresh)'],
+  ];
+  const names = createNameResolver(examples.map(([name], i) => ({ kind: 'project', id: 'internal-' + i, name })));
+  for (const [index, [name, label]] of examples.entries()) {
+    assert.equal(names.resolve('project', 'internal-' + index).label, label, name);
+  }
+});
+
 test('a typed success, pending read and delayed read refusal keep their distinct states and permitted actions', () => {
   const action = { label: 'View indexing job', href: '/jobs' };
   const description = {
@@ -77,8 +111,12 @@ test('a typed success, pending read and delayed read refusal keep their distinct
   assert.deepEqual(presentResult({ phase: 'success', value: { name: 'Field Notes', jobs: 1 } }, description), {
     phase: 'success', title: 'Field Notes was added', status: 'Indexing is queued.', facts: [{ label: 'Jobs queued', value: 1 }], action,
   });
-  assert.equal(presentResult({ phase: 'accepted', value: { name: 'Field Notes', jobs: 1 } }, description).title, 'Request accepted');
-  assert.equal(presentResult({ phase: 'submitted', value: { name: 'Field Notes', jobs: 1 } }, description).title, 'Request sent');
+  assert.deepEqual(presentResult({ phase: 'accepted', value: { name: 'Field Notes', jobs: 1 } }, description), {
+    phase: 'accepted', title: 'Request accepted', status: 'The service accepted the request. Check its progress before continuing.',
+  });
+  assert.deepEqual(presentResult({ phase: 'submitted', value: { name: 'Field Notes', jobs: 1 } }, description), {
+    phase: 'submitted', title: 'Request sent', status: 'Waiting for the service to confirm it.',
+  });
   assert.equal(presentResult({ phase: 'error', diagnostic: { code: 'folder_not_readable' } }, {
     ...description, errorTitle: () => 'AIRK couldn’t read Field Notes',
   }).title, 'AIRK couldn’t read Field Notes');

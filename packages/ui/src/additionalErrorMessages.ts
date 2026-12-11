@@ -44,7 +44,7 @@ export const additionalDiagnostics: readonly (readonly [codes: string, message: 
   ['native_source_checkpoint_barrier_failed project_removal_failed registry_maintenance_unavailable registry_observation_expired registry_unavailable registry_wal_checkpoint_failed registry_wal_local_volume_required registry_wal_recovery_failed registry_wal_recovery_required',
     'AIRK could not confirm the current state of this service operation.',
     'Open Service and recovery, inspect the target and check its original request before making another change.'],
-  ['registry_wal_transition_failed service_health_unavailable service_shutdown_failed unavailable_on_this_connection worker_recovery_accounting_failed',
+  ['registry_wal_transition_failed service_shutdown_failed unavailable_on_this_connection worker_recovery_accounting_failed',
     'AIRK could not confirm the current state of this service operation.',
     'Open Service and recovery, inspect the target and check its original request before making another change.'],
   ['agent_scope_too_large agent_selection_capacity catalog_native_reconciliation_capacity checkpoint_committed_state_read_busy current_database_admission_busy file_too_large filesystem_busy interrupted_maintenance_or_retry_exhausted io_timed_out',
