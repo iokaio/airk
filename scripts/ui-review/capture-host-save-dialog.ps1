@@ -25,7 +25,7 @@ if ($proc.Name -ne 'Code.exe' -or $owner -ne $identity.UserSid -or
 }
 $profilePath = (Resolve-Path -LiteralPath $Profile).Path
 Assert-AirkOutputPathObservation -Path $profilePath -Root $directory -Identity $identity | Out-Null
-Add-Type -AssemblyName System.Drawing.Common, System.Windows.Forms
+Add-Type -AssemblyName System.Drawing.Common, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -179,7 +179,14 @@ $screen = [Windows.Forms.Screen]::FromHandle($main)
 $monitor = $screen.WorkingArea
 $originalDialog = Bounds $dialog
 $restoreFolders = $false
-$foldersHidden = $originalDialog.Height -le 250
+$dialogElement = [Windows.Automation.AutomationElement]::FromHandle($dialog)
+$organize = [Windows.Automation.PropertyCondition]::new(
+    [Windows.Automation.AutomationElement]::NameProperty, 'Organize')
+function Test-FoldersVisible {
+    $items = $dialogElement.FindAll([Windows.Automation.TreeScope]::Descendants, $organize)
+    return @($items | Where-Object { !$_.Current.IsOffscreen }).Count -gt 0
+}
+$foldersHidden = !(Test-FoldersVisible)
 function Invoke-FolderToggle([Drawing.Rectangle]$modal, [bool]$fold) {
     # The common-file dialog has its folder disclosure in the bottom-left footer.
     # Only send input if that point belongs to this exact verified dialog.
@@ -264,7 +271,7 @@ try {
             do {
                 [SaveDialogWindow]::DwmFlush() | Out-Null
                 $modal = Bounds $dialog
-                if ($modal.Height -le 250 -and $frame.Contains($modal) -and (Test-PrivateStack $frame)) {
+                if ($modal.Height -le 310 -and !(Test-FoldersVisible) -and $frame.Contains($modal) -and (Test-PrivateStack $frame)) {
                     $restoreFolders = $true
                     $foldersHidden = $true
                     break
@@ -287,7 +294,7 @@ try {
             $point.X = $entry.Left + 20
             $point.Y = $entry.Top + [int](($entry.Bottom - $entry.Top) / 2)
             if ([SaveDialogWindow]::WindowFromPoint($point) -eq $filename -and $frame.Contains($modal) -and
-                (Test-PrivateStack $frame)) { break }
+                !(Test-FoldersVisible) -and (Test-PrivateStack $frame)) { break }
             if ([DateTime]::UtcNow -ge $deadline) { throw 'The native filename field was obscured.' }
         } while ($true)
         if ([SaveDialogWindow]::ReadText($filename) -ne $name) { throw 'The fixture filename changed.' }
