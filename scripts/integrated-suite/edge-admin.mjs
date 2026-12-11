@@ -72,10 +72,11 @@ async function evaluate(expression) {
   return reply.result.value;
 }
 
-async function readI3(operation, request) {
+async function readI3(operation, request, project) {
+  const plane = project ? '/admin/api/v1/spaces/' + project + '/call/' : '/admin/api/v1/call/';
   const packet = await evaluate('(async () => {' +
     ' if(location.origin !== ' + describe(origin.origin) + ') throw new Error("AIRK origin changed");' +
-    ' const reply=await fetch(' + describe('/admin/api/v1/call/' + operation) + ', {' +
+    ' const reply=await fetch(' + describe(plane + operation) + ', {' +
     ' method:"POST", redirect:"error", credentials:"same-origin", headers:{"Content-Type":"application/json","X-AIRK-Request":"1"},' +
     ' body:' + describe(describe(request)) + ', signal:AbortSignal.timeout(25000) });' +
     ' return {status:reply.status,body:await reply.json()}; })()');
@@ -84,9 +85,9 @@ async function readI3(operation, request) {
   return packet;
 }
 
-async function catalog(kind) {
+async function catalog(kind, projectId = null, revision = null) {
   const request = { catalog_page: { request: {
-    kind, index_id: null, project_id: null, after: null, expected_catalog_revision: null, limit: 32, max_bytes: 49152,
+    kind, index_id: null, project_id: projectId, after: null, expected_catalog_revision: revision, limit: 32, max_bytes: 49152,
   } } };
   const page = (await readI3('catalog.page', request)).body.result.page;
   assert.ok(!page.continuation, 'Catalog has additional pages. Use the dedicated fresh installation.');
@@ -99,12 +100,23 @@ async function scopeMunarium() {
   assert.equal(match.length, 1, 'Expected one munarium index.');
   const indexId = match[0].value.id;
   assert.match(indexId, /^idx_[a-f0-9]{32}$/);
-  const grant = { admin_scope_grant: { selection: {
+  const projects = await catalog('projects');
+  assert.equal(projects.namespace, indexes.namespace);
+  assert.equal(projects.revision, indexes.revision);
+  const matches = projects.items.filter(row => row.kind === 'project' && row.value.name === 'munarium');
+  assert.equal(matches.length, 1, 'Expected one munarium index set.');
+  const projectId = matches[0].value.id;
+  assert.match(projectId, /^prj_[a-f0-9]{32}$/);
+  const members = await catalog('memberships', projectId, indexes.revision);
+  assert.equal(members.namespace, indexes.namespace);
+  assert.equal(members.revision, indexes.revision);
+  assert.deepEqual(members.items.map(row => [row.kind, row.value.project_id, row.value.index_id]),
+    [['membership', projectId, indexId]], 'The shared parity set must cover the same single index on every transport.');
+  const selection = {
     namespace: indexes.namespace, expected_catalog_revision: indexes.revision,
-    index_ids: [indexId], project_ids: [],
-  } } };
-  await readI3('search.select_scope', grant);
-  return { indexId, grant };
+    index_ids: [indexId], project_ids: [projectId],
+  };
+  return { indexId, projectId, selection };
 }
 
 function readRequest(name, arguments_) {
@@ -112,10 +124,10 @@ function readRequest(name, arguments_) {
 }
 
 async function collectParity() {
-  const { indexId, grant } = await scopeMunarium();
-  const request = readRequest(tool, args);
-  const i3 = await readI3('search.call', request);
-  console.log(describe({ index_id: indexId, tool, arguments: args, grant, request, i3 }));
+  const { indexId, projectId, selection } = await scopeMunarium();
+  const request = { selection, method: readRequest(tool, args) };
+  const i3 = await readI3('search.call', request, projectId);
+  console.log(describe({ index_id: indexId, project_id: projectId, tool, mcp_tool: 'find_code', arguments: args, request, i3 }));
 }
 
 try {
