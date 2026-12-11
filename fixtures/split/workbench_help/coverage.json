@@ -324,6 +324,7 @@
     {"kind":"management_screen","id":"workspace","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
     {"kind":"management_command","id":"airk.management2.workspace","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
     {"kind":"management_operation","id":"workspace/catalog.page","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
+    {"kind":"management_operation","id":"workspace/files.browse","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
     {"kind":"management_operation","id":"workspace/scope.default","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
     {"kind":"management_operation","id":"workspace/scope.defaults","topic":"workbench-workspaces","section":"select-and-verify-the-project"},
     {"kind":"management_screen","id":"agents","topic":"workbench-manage-agents","section":"check-the-client-list"},
