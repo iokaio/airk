@@ -98,7 +98,7 @@ async function bundle() {
   return { js: Buffer.from(js.outputFiles[0].contents), css: Buffer.from(css.outputFiles[0].contents) };
 }
 
-async function build(target) {
+export async function buildAdminAssets(target) {
   checkOperations();
   checkSinks();
   const { js, css } = await bundle();
@@ -153,7 +153,7 @@ async function main() {
   if (check) {
     const temp = mkdtempSync(join(tmpdir(), 'airk-admin-'));
     try {
-      const rebuilt = await build(temp);
+      const rebuilt = await buildAdminAssets(temp);
       const problems = compare(rebuilt, outDir);
       if (problems.length > 0) {
         console.error(`admin assets in ${outDir} are stale; run \`npm run build\` in packages/admin:`);
@@ -166,7 +166,7 @@ async function main() {
       rmSync(temp, { recursive: true, force: true });
     }
   } else {
-    const files = await build(outDir);
+    const files = await buildAdminAssets(outDir);
     for (const [name, bytes] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
       console.log(`${name}\t${bytes.length} bytes`);
     }
