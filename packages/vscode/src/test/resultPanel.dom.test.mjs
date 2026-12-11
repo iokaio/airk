@@ -48,8 +48,13 @@ test('editor result panel presents loading, empty, success, error and closed tec
         try {
             browser = await browserHarness();
             await browser.call('Page.navigate', { url: origin });
-            await browser.observed('window.posts?.includes("result.ready") || (typeof posts !== "undefined" && posts.includes("result.ready"))');
-            const show = state => browser.evaluate('window.postMessage(' + JSON.stringify({ type: 'result.state', state }) + ',"*")');
+            const ready = () => browser.observed('window.posts?.includes("result.ready") || (typeof posts !== "undefined" && posts.includes("result.ready"))');
+            await ready();
+            const show = async state => {
+                // The static rail can render before the result listener attaches on a new route.
+                await ready();
+                await browser.evaluate('window.postMessage(' + JSON.stringify({ type: 'result.state', state }) + ',"*")');
+            };
             const observed = condition => browser.observed(condition);
             const directory = process.env.AIRK_HOST_RESULT_CAPTURES;
             const selectedScene = process.env.AIRK_HOST_RESULT_CAPTURE_SCENE;
