@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import Module, { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -16,7 +16,7 @@ const inside = (parent, child) => {
 };
 
 /** Run compiled host commands with the fixture's real client and scope. The seam supplies VS Code selections. */
-export async function runHostControlFixture({ project, client, control, folder }) {
+export async function runHostControlFixture({ project, client, control, folder, entry }) {
     const temporary = await realpath(tmpdir());
     const serviceRoot = dirname(await realpath(control));
     assert.equal(basename(serviceRoot), 'i4');
@@ -33,6 +33,7 @@ export async function runHostControlFixture({ project, client, control, folder }
     const { spawnBounded, splitErrorLine, exitClass, airkctlEnvironment } = require(output + 'airkctl/runner.js');
     const { presentError } = require(output + 'errorCatalog.js');
     const environment = airkctlEnvironment({ ...process.env });
+    for (const key of Object.keys(environment)) if (key.toUpperCase().startsWith('GIT_')) delete environment[key];
     delete environment.AIRK_TEST_I4_REAL_ACP;
     delete environment.AIRK_UI_REVIEW_ENTRY;
     environment.TEMP = environment.TMP = temporary;
@@ -98,12 +99,21 @@ export async function runHostControlFixture({ project, client, control, folder }
         return items[index];
     };
     const stub = {
-        Uri: { file: fsPath => ({ fsPath, scheme: 'file' }) },
-        workspace: { isTrusted: true, textDocuments: [], workspaceFolders: [{ name: 'Coastal Atlas', uri: { fsPath: workspace, scheme: 'file' } }] },
+        Uri: { file: fsPath => ({ fsPath, scheme: 'file' }), parse: value => new URL(value) },
+        env: { clipboard: { writeText: async value => { interaction.clipboard = value; } } },
+        McpHttpServerDefinition: class {
+            constructor(label, uri, headers) { Object.assign(this, { label, uri, headers }); }
+        },
+        workspace: { isTrusted: true, textDocuments: [], getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+            workspaceFolders: [{ name: 'Fictional parent', uri: { fsPath: dirname(workspace), scheme: 'file' } },
+                { name: 'Coastal Atlas', uri: { fsPath: workspace, scheme: 'file' } }] },
         extensions: { getExtension: () => ({ isActive: true, exports: { getAPI: () => ({ repositories: [{
             rootUri: { fsPath: workspace }, state: { mergeChanges: [], indexChanges: [], workingTreeChanges: interaction.changedPaths ?? [] },
         }] }) } }) },
-        commands: { registerCommand: (_id, command) => { run = command; return { dispose() {} }; } },
+        commands: {
+            registerCommand: (_id, command) => { run = command; return { dispose() {} }; },
+            executeCommand: async name => { interaction.command = name; },
+        },
         window: {
             showQuickPick: async (items, options) => choose('choices', items, options),
             showInputBox: async options => { interaction.prompts.push({ kind: 'input', title: options.title, prompt: options.prompt }); return interaction.inputs.shift(); },
@@ -120,11 +130,13 @@ export async function runHostControlFixture({ project, client, control, folder }
     } };
     Module._load = (name, ...args) => name === 'vscode' ? stub
         : (name === './management/impact/resultPanel' || name === './resultPanel') ? hostPanel
-            : nativeLoad.call(Module, name, ...args);
-    let manageWorkbenchRecipes, registerImpactManagement;
+            : (name === './workbench/index' || name === './management/index') ? {}
+                : nativeLoad.call(Module, name, ...args);
+    let manageWorkbenchRecipes, registerImpactManagement, SplitExtension;
     try {
         ({ manageWorkbenchRecipes } = require(output + 'workbenchRecipes.js'));
         ({ registerImpactManagement } = require(output + 'management/impact/impact.js'));
+        ({ SplitExtension } = require(output + 'serviceExtension.js'));
     } finally {
         Module._load = nativeLoad;
     }
@@ -167,6 +179,27 @@ export async function runHostControlFixture({ project, client, control, folder }
         const host = { windowScope, trusted: () => true };
         registerImpactManagement(host, airing, async (origin, text) => { interaction.attachment = { origin, text }; });
         const recipe = () => manageWorkbenchRecipes(airing, host, () => true);
+        await exercise('Open the authenticated Local records bookmark', { choices: ['Import saved searches and guides'],
+            notices: ['Open browser Workbench'] }, async () => {
+            const path = '/admin/spaces/' + project + '/workbench/records';
+            await manageWorkbenchRecipes({ ...airing, async openAdmin(args) {
+                assert.deepEqual(args, ['--path', path]);
+                const { browserHarness } = await import('../../packages/ui/test/browserHarness.mjs');
+                const browser = await browserHarness();
+                try {
+                    await browser.call('Page.navigate', { url: entry.href });
+                    await browser.observed('location.origin === ' + JSON.stringify(entry.origin)
+                        + ' && location.pathname === ' + JSON.stringify(path)
+                        + ' && !!document.body && document.title !== "Open AIRK"');
+                    interaction.bookmark = { path, boundToPrivateOrigin: true };
+                } catch {
+                    throw new Error('The private browser could not open the authenticated Local records page.');
+                } finally {
+                    await browser.close();
+                }
+                return { class: 'success' };
+            } }, host, () => true);
+        }, record => assert.equal(record.bookmark.boundToPrivateOrigin, true));
         const title = 'Probe review search';
         const bundle = join(workspace, 'coastal-atlas-bundle.json');
         await exercise('Save a search', { choices: ['Save a search'], inputs: ['wb_probe', 'api', '', title] }, recipe, record => {
@@ -232,12 +265,14 @@ export async function runHostControlFixture({ project, client, control, folder }
             assert.equal(state.summary.status, 'Inspect the Probe API was saved.');
             assert.equal(state.technical.value.response.status, 'saved');
         });
-        await exercise('Open scope failure', { choices: ['Read session map'] }, async () => {
+        await exercise('Open scope failure', { choices: ['Read session map'], notices: ['Choose folders'] }, async () => {
             await session.scopeRelease();
             admitted = false;
             await run();
-        }, record => assert.ok(record.prompts.some(prompt => prompt.options?.error &&
-            /Review the scope and try again/.test(prompt.options.message))));
+        }, record => {
+            assert.ok(record.prompts.some(prompt => prompt.options?.error && /Review the scope and try again/.test(prompt.options.message)));
+            assert.equal(record.command, 'airk.management2.workspace');
+        });
         admitted = true;
         assert.equal((await session.scopeSelect(selected)).status, 'scope');
         await exercise('Review empty change list', { choices: ['Changed files'] }, run, record => {
@@ -275,6 +310,15 @@ export async function runHostControlFixture({ project, client, control, folder }
             assert.equal(record.attachment.origin.operation, 'session_map');
             assert.match(record.attachment.text, /airk.agent.map/);
         });
+        await exercise('Copy the retained session map', { choices: ['Read session map', 'Component relationships',
+            'Copy or save retained results', 'Complete retained result', 'Copy Markdown'] }, run, (record, calls) => {
+            const exported = calls.find(call => call.request[0] === 'result');
+            assert.equal(exported.input.format, 'markdown');
+            assert.equal(exported.input.selection.mode, 'complete');
+            assert.equal(exported.result.class, 'success');
+            assert.equal(record.clipboard, exported.result.stdout);
+            assert.ok(record.clipboard.length > 100);
+        });
         await exercise('Read covering tests for a named symbol', { choices: ['Read covering tests'],
             inputs: ['api/probe.rs', 'wb_probe'] }, run, record => {
             const state = record.states.at(-1);
@@ -293,6 +337,91 @@ export async function runHostControlFixture({ project, client, control, folder }
             assert.ok(record.prompts.some(prompt => prompt.options?.message === 'No recorded sessions are available in this index.'));
             assert.deepEqual(record.states, []);
         });
+        const settings = new Map();
+        const pointer = JSON.parse(await readFile(join(serviceRoot, 'install-pointer', 'current.json'), 'utf8'));
+        assert.match(pointer.install_id, /^[a-f0-9]{32}$/);
+        const extension = Object.assign(Object.create(SplitExtension.prototype), {
+            airkctl: { ...airing, installation: { pointer }, state: { kind: 'ready', capabilities: session.hello.capabilities } },
+            context: { workspaceState: {
+                get: key => settings.get(key), update: async (key, value) => { settings.set(key, value); },
+            } },
+            definitions: { fire() {} }, output: { appendLine() {} },
+            notify: (_kind, message) => interaction.notification = message,
+            agentReport: (_kind, title, summary, value) => { interaction.agentReport = { title, summary, value }; },
+        });
+        // Existing config mutations require a real reviewed Git/npm project for the recovery copy.
+        const agentWorkspace = join(serviceRoot, 'tmp', 'agent-config-workspace');
+        await mkdir(agentWorkspace);
+        const git = process.env.AIRK_HOST_CONTROL_GIT;
+        assert.ok(git && isAbsolute(git), 'Supply an absolute Git executable for the private agent workspace.');
+        const gitRun = async args => {
+            const result = await spawnBounded(git, ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
+                cwd: agentWorkspace, env: environment, timeoutMs: 5000, maxStdout: 32 * 1024, maxStderr: 32 * 1024,
+            });
+            assert.equal(result.exitCode, 0, result.stderr.toString('utf8'));
+        };
+        await gitRun(['init', '--quiet', '--template=']);
+        const excludes = join(agentWorkspace, 'empty-excludes');
+        await writeFile(excludes, '', { flag: 'wx' });
+        await gitRun(['config', 'core.excludesFile', excludes]);
+        await writeFile(join(agentWorkspace, '.gitignore'), '.airk/\n', { flag: 'wx' });
+        await writeFile(join(agentWorkspace, 'package.json'), JSON.stringify({ name: 'airk-agent-host-fixture', version: '0.0.0',
+            packageManager: 'npm@11.12.1', files: ['payload'], main: 'payload/main.js' }), { flag: 'wx' });
+        await mkdir(join(agentWorkspace, 'payload'));
+        await writeFile(join(agentWorkspace, 'payload/main.js'), '// Fictional package payload\n', { flag: 'wx' });
+        stub.workspace.workspaceFolders[1].uri.fsPath = agentWorkspace;
+        const config = join(agentWorkspace, '.codex', 'config.toml');
+        await exercise('Connect Codex in the selected folder', { choices: ['Coastal Atlas', 'Codex'] }, () => extension.connectAgent(), async record => {
+            assert.match(record.notification, /Codex is configured for/);
+            assert.match(await readFile(config, 'utf8'), /\[mcp_servers\.airk\]/);
+            await assert.rejects(stat(join(dirname(workspace), '.codex', 'config.toml')), { code: 'ENOENT' });
+        });
+        await exercise('Enable and disable the Copilot endpoint', { choices: ['Make AIRK available to Copilot',
+            'Disable the AIRK connection for Copilot'] }, async () => {
+            await extension.manageVscodeMcp();
+            interaction.definitions = await extension.provideDefinitions();
+            await extension.manageVscodeMcp();
+            assert.deepEqual(await extension.provideDefinitions(), []);
+        }, record => {
+            assert.equal(record.definitions.length, 1);
+            assert.equal(record.definitions[0].uri.hostname, '127.0.0.1');
+            assert.equal(record.definitions[0].headers['X-AIRK-Response-Mode'], 'terse');
+        });
+        const fresh = await readFile(config, 'utf8');
+        const endpoint = fresh.match(/http:\/\/127\.0\.0\.1:\d+\/mcp/);
+        assert.ok(endpoint, 'Connect produced an ordinary private service endpoint.');
+        const retired = '\n[mcp_servers.airk-retired]\ncommand = "airk"\n';
+        const stale = fresh.replace(endpoint[0], 'http://127.0.0.1:1/mcp') + retired;
+        await writeFile(config, stale);
+        await exercise('Cancel agent repair', {}, () => extension.reconnectAgents(), async record => {
+            assert.ok(record.prompts.some(prompt => prompt.options?.message === 'Repair agent connections?'));
+            assert.equal(await readFile(config, 'utf8'), stale);
+        });
+        await exercise('Repair but keep the retired agent entry', { notices: ['Repair connections', 'Keep entries'] },
+            () => extension.reconnectAgents(), async record => {
+                assert.match(record.agentReport.summary.status, /Repaired 1 agent connection \(Codex\)/);
+                assert.match(record.agentReport.summary.status, /retired connections are still in place/);
+                const configText = await readFile(config, 'utf8');
+                assert.ok(configText.includes(endpoint[0]));
+                assert.ok(configText.includes(retired));
+            });
+        await exercise('Remove the reviewed retired agent entry', { notices: ['Remove entries'] }, () => extension.reconnectAgents(), async record => {
+            assert.match(record.agentReport.summary.status, /Removed 1 retired connection/);
+            const configText = await readFile(config, 'utf8');
+            assert.ok(configText.includes(endpoint[0]));
+            assert.doesNotMatch(configText, /airk-retired/);
+        });
+        if (process.env.AIRK_HOST_TERMINAL_CONTROLS === '1') {
+            const python = process.env.AIRK_TEST_UI_PYTHON;
+            assert.ok(python && isAbsolute(python));
+            const path = join(dirname(evidence), 'terminal-controls.json');
+            const script = 'scripts/ui-review/host-console-controls.py';
+            const terminal = await spawnBounded(python, ['-B', script, client, control, workspace, project, index, path], {
+                env: environment, cwd: process.cwd(), timeoutMs: 95_000, maxStdout: 32 * 1024, maxStderr: 128 * 1024,
+            });
+            assert.equal(terminal.exitCode, 0, terminal.stderr.toString('utf8'));
+            console.log('Win32 console control receipt: ' + path);
+        }
     } finally {
         session.dispose();
         await Promise.all(children);

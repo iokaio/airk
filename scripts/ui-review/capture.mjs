@@ -13,8 +13,9 @@ const entry = new URL(process.env.AIRK_UI_REVIEW_ENTRY);
 assert.equal(entry.hostname, '127.0.0.1');
 assert.match(project, /^prj_[a-f0-9]{32}$/);
 if (process.env.AIRK_UI_REVIEW_HOST_CONTROLS === '1') {
+  delete process.env.AIRK_UI_REVIEW_ENTRY;
   const { runHostControlFixture } = await import('./host-control-fixture.mjs');
-  await runHostControlFixture({ project, client, control, folder });
+  await runHostControlFixture({ project, client, control, folder, entry });
   process.exit(0);
 }
 if (process.env.AIRK_UI_REVIEW_BROWSER_GATE === '1') {

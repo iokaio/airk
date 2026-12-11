@@ -12331,3 +12331,12 @@ complete native Help results captured at the network boundary.
   also dropped the service deadline setting because Project Evidence uses
   the ordinary service deadline on both graphical surfaces. The CLI keeps
   its explicit deadline option.
+
+
+### Host and console follow-up verification
+
+- Console labels use indexed version for Search and retained decision citations. Search and Records distinguish a continuation from partial coverage and keep the cursor inside the interaction. The scoped console suite passed 68 tests with Nextest and the development Clippy check passed. The native console Records fixture traversed the continuation with `/records more` and compared both exact pages with the independent native CLI and editor-port replies.
+- The editor host checks confirmed the repair and removal choices are separate. The live fixture connected Codex in a fictional folder, enabled and disabled the Copilot endpoint, canceled repair, repaired while keeping a retired connection, and removed only the reviewed retired entry. It also exercised saved searches, workflow guides, export cancellation, removal consent and changed-file reviews.
+- Saved-record reads use their owner contract without an extra response mode argument. Changed-file review stays within the native catalog page budget. Console results retain the complete native response and strip transport metadata only from the copy used to render a typed summary.
+- The browser import handoff at `4c70c6adb` uses the existing authenticated `airk open --path` bookmark for the selected project's Local records destination. The allowlist and the launch proof handling are unchanged. The native test exercises the project route, malformed alternatives, expiry and single use. The private headless driver records the destination without recording launch proof material.
+- Owner-ready follow-up captures are recorded in the private host-console report. N10a adds the separate removal confirmation. The other changed rows preserve the existing layout positions and numbering. W03 confirms the joined Help command and representative narrow-result rail.
