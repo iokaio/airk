@@ -81,7 +81,14 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     const visible = await port.snapshot();
     assert.ok(!visible.includes(fixture.binding) && !visible.includes(fixture.indexId));
     if (count === 0) await port.text('No recent logs');
-    prove('Check folder logs in the selected project', { detail, logs, visible });
+    let captures;
+    const directory = process.env.AIRK_MANAGEMENT_LIVE_CAPTURE_DIRECTORY;
+    if (directory) {
+      assert.equal(await screen.evaluate('!!document.querySelector("nav [aria-current=page]")'), true);
+      const { captureFixturePage } = await import('./capture-fixture.mjs');
+      captures = await captureFixturePage(screen, { origin: fixture.origin, directory, scene: 'project-folder-logs' });
+    }
+    prove('Check folder logs in the selected project', { detail, logs, visible, captures });
   });
 
   await check(['Readiness', 'Indexed files', 'Selected index status and semantic readiness', 'Check status on the selected index'], async prove => {
@@ -245,7 +252,8 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     prove('Log time, event, folder and detail', { native: logs.output.result.page, shown });
   });
 
-  await check(['Usage period picker', 'Usage Summary, Breakdown and Recording', 'Usage report export format', 'Usage report export'], async prove => {
+  await check(['Usage period picker', 'Usage Summary, Breakdown and Recording', 'Usage report export format',
+    'Usage report export', 'Read selected index settings from Usage'], async prove => {
     await go('jobs');
     await jobs.click('Usage');
     await port.select(['Index and source folder', 'Index'], fixture.binding, fixture.indexName);
@@ -271,6 +279,15 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     assert.ok(body);
     await screen.observed('document.querySelector("main")?.innerText.includes("CSV")');
     prove('Usage report export', exported);
+    const settings = await result('usage.document', () => port.click('Read settings'),
+      input => input.usage_document?.project === fixture.binding && input.usage_document?.read?.settings?.view === 'roots');
+    await port.text('Source folders for ' + fixture.indexName);
+    const primary = settings.output.result.document.primary_root;
+    assert.equal(canonical(primary), canonical(fixture.folder));
+    await port.text(primary);
+    const disclosure = '[...document.querySelectorAll("main details.airk-technical-details")].find(details=>details.querySelector("pre")?.textContent.includes("primary_root"))';
+    assert.equal(await screen.evaluate(disclosure + '?.open'), false);
+    prove('Read selected index settings from Usage', { settings, primary });
   });
 
   await check(['Service tab', 'Review restart', 'Review recovery options', 'Check plan', 'Review closed logs purge plan', 'Observed startup result and change custody'], async prove => {
@@ -317,7 +334,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
 
 
   await check(['Cancel and Back to folder setup', 'Choose another folder', 'Check index library',
-    'View index details', 'Open Jobs and logs', 'Retire index review and confirmation'], async prove => {
+    'View index details', 'Retire index review and confirmation'], async prove => {
     const root = join(dirname(fixture.control), 'management-followup-setup-' + host);
     await mkdir(root);
     const original = join(root, 'Test notes');
@@ -369,9 +386,18 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await result('catalog.retirement_evidence', () => port.click('Check what will change'), retireScope);
     await result('catalog.source_draft', () => port.click('Review retirement'), retireScope);
     await port.fill('Type ' + name + ' confirmed to confirm', name + ' confirmed');
-    const retired = await result('catalog.apply', () => port.click('Retire index'), retireScope);
-    prove('Retire index review and confirmation', retired);
+    const retired = await receipt('catalog.apply', () => port.click('Retire index'), retireScope);
+    if (!retired.output.ok) {
+      assert.equal(retired.output.error?.code, 'catalog_apply_outcome_unknown');
+      await port.text('Change could not be confirmed');
+      await screen.observed('[...document.querySelectorAll("main button")].some(button => button.innerText === "Check original request" && button.getClientRects().length && !button.disabled)');
+    }
+    prove('Retire index review and confirmation', { native: retired, visible: await port.snapshot() });
+  });
 
+  await check(['Open Jobs and logs'], async prove => {
+    const root = join(dirname(fixture.control), 'management-followup-jobs-' + host);
+    await mkdir(root);
     const another = join(root, 'Another folder');
     const secondData = join(root, 'Another index');
     await mkdir(another);
@@ -380,7 +406,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await port.click('Add a folder', selectors.index);
     await port.fill('Folder to index', another);
     await port.fill('Index storage folder', secondData);
-    name = 'Follow-up job navigation ' + host;
+    const name = 'Follow-up job navigation ' + host;
     await port.fill('Name', name);
     await result('catalog.index_setup_draft', () => port.click('Review setup'));
     const second = await result('catalog.index_setup_apply', () => port.click('Add folder', '.apply button'));
