@@ -1,10 +1,12 @@
 # Final UI source audit for AIRK 1.9
 
-At `60cfe5db399a5c03bcd06d1ceee4aba00734e303`, **562 of the 604 original findings are corrected, 40 are outside their released route, and 2 are partially addressed**. No original finding is wholly present or awaiting a reachability determination. The two partial findings are console majors. They share a display path that shows the full request and response for a screen attachment. An additional console finding concerns the name of that attachment in a sent-turn receipt. The coordinator assigned all three to `ui/console-final`. The zero-major target is still open at this revision.
+At `a1ac311d0581191fd29eda2791a77b74f4846fd3`, **564 of the 604 original findings are corrected and 40 are outside their released route**. Zero are partially addressed, still present or awaiting a reachability determination. All three additional audit findings are corrected. The source audit has no open blocker or major finding.
 
-## Remaining findings
+At the first seal, `60cfe5db399a5c03bcd06d1ceee4aba00734e303`, 562 were corrected, 40 were outside their released route and two console majors were partially addressed. Both involved the selected detail of a screen attachment. A third, separately numbered console finding affected its label in the sent-turn receipt. The final integration contains the reviewed corrections for all three.
 
-| ID | Owner and status | Released path and evidence | Expected correction |
+## Findings corrected after the first seal
+
+| ID | Owner and status at the first seal | Released path and evidence at the first seal | Required behavior, verified in final integration |
 | --- | --- | --- | --- |
 | 552 | Console · partially addressed · original major | In line mode, attaching a screen result and running `/context list` selects the Draft evidence presenter at `crates/airkctl/src/cli/workbench/chat/live/views.rs:350`. The list prints each item's detail at `crates/airkctl/src/cli/workbench/chat/live/views.rs:1079`. | Show the screen name, observed result and attachment size in the list. Keep the original bytes available through explicit inspection or export. |
 | 553 | Console · partially addressed · original major | The interactive Draft evidence pane displays the selected item's detail at `crates/airkctl/src/cli/workbench/chat/live/views.rs:1064`. The presenter copies `original_text` at `crates/airkctl/src/cli/workbench/chat/live/views.rs:1325`. For a screen that text contains the serialized request arguments and native result constructed at `crates/airkctl/src/cli/workbench/chat/live.rs:2303`. | Render the same readable screen summary in the selected pane. Preserve passage excerpts, attachment identity and the exact outgoing packet. |
@@ -21,18 +23,18 @@ At `60cfe5db399a5c03bcd06d1ceee4aba00734e303`, **562 of the 604 original finding
 | VS Code Management | 197 | 0 | 0 | 197 |
 | VS Code Help | 7 | 0 | 0 | 7 |
 | VS Code host UI | 70 | 1 | 0 | 71 |
-| Console | 38 | 0 | 2 | 40 |
-| **All original findings** | **562** | **40** | **2** | **604** |
+| Console | 40 | 0 | 0 | 40 |
+| **All original findings** | **564** | **40** | **0** | **604** |
 
 | Original severity | Corrected | Outside released route | Partial | Total |
 | --- | ---: | ---: | ---: | ---: |
-| major | 397 | 23 | 2 | 422 |
+| major | 399 | 23 | 0 | 422 |
 | blocker | 68 | 4 | 0 | 72 |
 | minor | 97 | 13 | 0 | 110 |
 
 ## Additional findings
 
-Two separately numbered Workbench findings are corrected. **A01** covered Briefs with no current pins, including the removal of the last pin. Both hosts use a shared empty state that offers Search at `packages/ui/src/workbench/roleReview.ts:134`. **A02** covered Conflicts claiming a disagreement before two sources had been selected. The shared comparison now describes the selected evidence at `packages/ui/src/workbench/roleReview.ts:139`. The browser and compiled editor reviews covered initial, partial, populated and cleared selections. Together with A03 above, the three additional audit findings comprise **two corrected and one present**.
+Two separately numbered Workbench findings are corrected. **A01** covered Briefs with no current pins, including the removal of the last pin. Both hosts use a shared empty state that offers Search at `packages/ui/src/workbench/roleReview.ts:134`. **A02** covered Conflicts claiming a disagreement before two sources had been selected. The shared comparison now describes the selected evidence at `packages/ui/src/workbench/roleReview.ts:139`. The browser and compiled editor reviews covered initial, partial, populated and cleared selections. At the first seal, these two findings were corrected and A03 remained present. The integrated receipt now uses the human-readable screen name, which closes **all three additional audit findings**.
 
 The coordinator's separate fix inventory records 26 post-approval entries and 15 control-check entries. Some track the same underlying defect in several hosts, some group many original rows, and some concern tests. The cross-check after the original inventory below identifies their source or prior verification record. Two capabilities have explicit owner deferrals for after 1.9. The console can reopen witnessed runs reachable through its current session, open case or saved decisions. Discovery of other earlier-session runs needs a scoped service list contract. A legitimate project name resembling a hexadecimal identifier can also be hidden by the display filter. The coordinator owns both follow-ups. Neither deferral disposes of 552, 553 or A03.
 
@@ -56,7 +58,7 @@ This is a source and sealed-asset audit. Runtime and visual evidence retains the
 
 ## Original inventory
 
-Each row gives its original location and the sealed implementation or route used to determine the disposition. A shared anchor applies to several original controls when a single page or presenter replaced them. The scope and reproduction for each partial row appear above.
+The disposition is current at the final integrated revision. Code references identify the first seal for all rows except 552 and 553, whose final references are in the console correction. A shared anchor applies to several original controls when a single page or presenter replaced them.
 
 ### Browser Admin
 
@@ -682,8 +684,8 @@ Each row gives its original location and the sealed implementation or route used
 | 549 | airkctl console → command palette / Help · Record action command | blocker | Corrected | `crates/airkctl/src/cli/workbench/chat/live.rs:119` | `crates/airkctl/src/cli/workbench/chat/live.rs:1602` |
 | 550 | airkctl console → Current turn notices · Current turn notices | major | Corrected | `crates/airkctl/src/cli/workbench/chat/live/activity.rs:470` | `crates/airkctl/src/cli/workbench/chat/live.rs:2738` |
 | 551 | airkctl console → Decision detail · Decision detail | major | Corrected | `crates/airkctl/src/cli/workbench/chat/live/decisions.rs:397` | `crates/airkctl/src/cli/workbench/chat/live/decisions.rs:338` |
-| 552 | airkctl console → Draft command display · Draft command display text output | major | Partial | `crates/airkctl/src/cli/workbench/chat/live.rs:1156` | `crates/airkctl/src/cli/workbench/chat/live/views.rs:1325` |
-| 553 | airkctl console → Draft evidence · Draft evidence text output | major | Partial | `crates/airkctl/src/cli/workbench/chat/live.rs:1231` | `crates/airkctl/src/cli/workbench/chat/live/views.rs:1325` |
+| 552 | airkctl console → Draft command display · Draft command display text output | major | Corrected | `crates/airkctl/src/cli/workbench/chat/live.rs:1156` | `crates/airkctl/src/cli/workbench/chat/live/views.rs:350` |
+| 553 | airkctl console → Draft evidence · Draft evidence text output | major | Corrected | `crates/airkctl/src/cli/workbench/chat/live.rs:1231` | `crates/airkctl/src/cli/workbench/chat/live/views.rs:1313` |
 | 554 | airkctl console → List clients · List clients text output | major | Corrected | `crates/airkctl/src/cli/workbench/chat/live.rs:1115` | `crates/airkctl/src/cli/workbench/chat/live/views.rs:1469` |
 | 555 | airkctl console → List sub-agents · List sub-agents text output | major | Corrected | `crates/airkctl/src/cli/workbench/chat/live.rs:1150` | `crates/airkctl/src/cli/workbench/chat/live/views.rs:1159` |
 | 556 | airkctl console → Open excerpt · Open excerpt text output | major | Corrected | `crates/airkctl/src/cli/workbench/chat/live.rs:1039` | `crates/airkctl/src/cli/workbench/chat/live.rs:1362` |
@@ -750,8 +752,8 @@ The line numbers below refer to `docs/campaigns/workbench-v2/ui-fix-inventory.md
 | 110 | 35 provisional findings on the owning branches | All 35 have sealed replacement or route anchors in the original-row table. |
 | 111 | Settled requests, current policy and retained historical receipts | `packages/admin/src/indexLibrary.tsx:2183` |
 
-## Console correction under review for integration
+## Verified console correction in final integration
 
 At `061a78abcbc88d68dc95d000e46ca04486987997`, the console uses the screen's readable observations for Draft evidence and the screen name in the sent-turn receipt. A Related code attachment shows its target, file and line, test candidate, remaining location count and exact UTF-8 byte size. An edited attachment gets its reviewed size and export guidance. The retained packet uses the original native content. The implementation is in `crates/airkctl/src/cli/workbench/chat/live/views.rs:1311` and `crates/airkctl/src/cli/workbench/chat/live/activity.rs:390` at the correction commit.
 
-The design lead approved C20 and C21 after inspecting eight images and the matching source change. Both states ran in private conhost windows at 80 and 120 columns, in Dark and Light, against fictional scoped replies. The recorded Nextest selection passed 76 tests, with 414 outside the selector. It covers both display paths, exact export, unchanged packet bytes and the sent label. This closes originals 552 and 553 and additional A03 on the correction branch. The preceding 604 dispositions remain a historical record of the original seal.
+The design lead approved C20 and C21 after inspecting eight images and the matching source change. Both states ran in private conhost windows at 80 and 120 columns, in Dark and Light, against fictional scoped replies. The recorded Nextest selection passed 76 tests, with 414 outside the selector. It covers both display paths, exact export, unchanged packet bytes and the sent label. The integrated tree at `a1ac311d0581191fd29eda2791a77b74f4846fd3` contains the exact six reviewed Rust source and test blobs from `061a78abc`. The only other changes since the first seal are documentation and capture tooling. The sealed browser JavaScript, CSS and entry HTML have the same SHA-256 digests. This verifies closure of 552, 553 and A03 on integration.
