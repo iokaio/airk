@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, type JSX } from 'preact';
+import { Fragment, h, type JSX } from 'preact';
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PROJECT_SETTING_VIEWS, projectSettingsBody } from '../../vscode/src/adminUiContract';
 import { presentationComponents } from '../../ui/src/presentation';
@@ -21,6 +21,85 @@ const views: Record<typeof PROJECT_SETTING_VIEWS[number], string> = {
   quota_policy: 'Storage limits',
   quota_status: 'Storage use',
 };
+
+type SettingView = typeof PROJECT_SETTING_VIEWS[number];
+type SettingFact = readonly [string, string];
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function settingFacts(view: SettingView, value: unknown): SettingFact[] {
+  const doc = record(value);
+  if (!doc) return [];
+  const policy = record(doc.policy);
+  const count = (value: unknown, unit = '') => typeof value === 'number' && Number.isFinite(value)
+    ? value.toLocaleString() + unit : 'Not reported';
+  const onOff = (value: unknown) => value === true ? 'On' : value === false ? 'Off' : 'Not reported';
+  const pending = (value: unknown) => value === true ? 'Waiting for indexing' : value === false ? 'Current' : 'Not reported';
+  const detail = (value: unknown) => {
+    const choices = { essential: 'Essential', agent_lean: 'Agent lean', balanced: 'Balanced', detailed: 'Detailed' };
+    return typeof value === 'string' && Object.hasOwn(choices, value) ? choices[value as keyof typeof choices] : 'Not reported';
+  };
+  const paths = (value: unknown) => {
+    const entries = record(value);
+    if (!entries) return 'Not reported';
+    const values = Object.values(entries).filter((path): path is string => typeof path === 'string');
+    return values.length ? values.join(', ') : 'None';
+  };
+  switch (view) {
+    case 'extraction_policy': return [
+      ['Configured detail', detail(doc.configured_detail)], ['Indexed detail', detail(doc.published_detail)],
+      ['Extraction rules', count(Array.isArray(policy?.rules) ? policy.rules.length : undefined)],
+      ['Indexing status', pending(doc.pending_reindex)],
+    ];
+    case 'vector_selection': return [
+      ['Exclusions', count(Array.isArray(policy?.exclusions) ? policy.exclusions.length : undefined)],
+      ['Inclusions', count(Array.isArray(policy?.inclusions) ? policy.inclusions.length : policy ? 0 : undefined)],
+      ['Indexing status', pending(doc.pending_reindex)],
+    ];
+    case 'vector_status': return [
+      ['Semantic indexing', onOff(doc.enabled)], ['Indexed vectors', count(doc.indexed_vectors)],
+      ['Indexing status', pending(doc.pending_reindex)],
+    ];
+    case 'roots': return [
+      ['Primary folder', typeof doc.primary_root === 'string' ? doc.primary_root : 'Not reported'],
+      ['Configured source folders', paths(doc.configured)], ['Indexed source folders', paths(doc.indexed)],
+      ['Indexed version', count(doc.generation)], ['Indexing status', pending(doc.pending_index)],
+    ];
+    case 'scan_limits': return [
+      ['Per-file limit', count(doc.file_bytes, ' bytes')], ['Total file size limit', count(doc.corpus_bytes, ' bytes')],
+      ['Extracted text limit', count(doc.extracted_bytes, ' bytes')], ['Files allowed', count(doc.files)],
+      ['Entries scanned', count(doc.discovery_entries)], ['Read limit', count(doc.read_bytes, ' bytes')],
+    ];
+    case 'quota_policy': return [
+      ['Storage limit', count(doc.root_bytes, ' bytes')], ['Default limit per index', count(doc.default_collection_bytes, ' bytes')],
+    ];
+    case 'quota_status': return [
+      ['Storage used', count(doc.used_bytes, ' bytes')], ['Storage reserved', count(doc.reserved_bytes, ' bytes')],
+      ['Storage limit', count(doc.root_limit_bytes, ' bytes')], ['Active reservations', count(doc.active_reservations)],
+    ];
+  }
+}
+
+function ProjectSettingObservation({ project, name, view }: { project: string; name: string; view: SettingView }) {
+  const [state, run, input] = useCatalogCall();
+  const result = record(resultOf(state));
+  const facts = result?.status === 'usage_document' ? settingFacts(view, result.document) : [];
+  return <>
+    <button type="button" disabled={state.phase === 'pending'} onClick={() => void run(OPS.usageDocument, projectSettingsBody(project, view))}>
+      {state.phase === 'done' && state.result.kind !== 'ok' ? 'Check again' : 'Check settings'}
+    </button>
+    {state.phase === 'pending' && ui.LoadingState({ message: 'Checking index settings…' })}
+    {state.phase === 'done' && <>
+      {facts.length ? <section aria-label={views[view] + ' for ' + name}>
+        <h4>{views[view]} for {name}</h4>
+        <dl class="summary">{facts.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>
+      </section> : <p role="alert">AIRK could not read the selected settings for {name}.</p>}
+      {ui.TechnicalDetails({ filename: 'airk-index-settings.json', value: { input, result: state.result } })}
+    </>}
+  </>;
+}
 
 function useIndexAction(project: string) {
   const [, refresh] = useState(0);
@@ -81,9 +160,8 @@ export function ReindexAction({ project, name = 'this folder', onActivity }: { p
   </>;
 }
 
-export function CatalogProjectSettings({ project }: { project: string }) {
-  const [view, setView] = useState<typeof PROJECT_SETTING_VIEWS[number]>('roots');
-  const [settings, runSettings, settingsInput] = useCatalogCall();
+export function CatalogProjectSettings({ project, name }: { project: string; name: string }) {
+  const [view, setView] = useState<SettingView>('roots');
   const [enabled, setEnabled] = useState<boolean>();
   const [review, runReview] = useCall();
   const [prepared, setPrepared] = useState<unknown>();
@@ -117,16 +195,11 @@ export function CatalogProjectSettings({ project }: { project: string }) {
   return <section>
     <h3>Index settings</h3>
     <label>Setting to check
-      <select value={view} onChange={event => setView(event.currentTarget.value as typeof view)}>
+      <select value={view} onChange={event => setView(event.currentTarget.value as SettingView)}>
         {PROJECT_SETTING_VIEWS.map(key => <option key={key} value={key}>{views[key]}</option>)}
       </select>
     </label>
-    <button type="button" onClick={() => void runSettings(OPS.usageDocument, projectSettingsBody(project, view))}>Check settings</button>
-    {settings.phase === 'pending' && ui.LoadingState({ message: 'Checking index settings…' })}
-    {settings.phase === 'done' && <p role={settings.result.kind === 'ok' ? 'status' : 'alert'}>
-      {resultOf(settings) ? 'The service returned the selected settings.' : 'AIRK could not read the selected settings.'}
-    </p>}
-    {settings.phase === 'done' && ui.TechnicalDetails({ filename: 'airk-index-settings.json', value: { input: settingsInput, result: settings.result } })}
+    <ProjectSettingObservation key={project + ':' + view} project={project} name={name} view={view} />
     <h4>Semantic indexing</h4>
     <label>New setting
       <select value={enabled === undefined ? '' : String(enabled)} onChange={event => {

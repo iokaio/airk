@@ -131,26 +131,48 @@ export function Recovery(): JSX.Element {
 /** U101: start the service when you sign in to Windows. */
 function LoginStartup(): JSX.Element {
   const [login, runLogin] = useCall();
-  return (
-    <Panel title="Start at sign-in">
-      <p>
-        Starts AIRK Service when you sign in to Windows. If this option is in use, stop the service before turning it off.
-      </p>
-      <div class="row">
-        <button type="button" onClick={() => void runLogin(OPS.loginStatus, body.loginStartup('status'))}>
-          Status
-        </button>
-        <button type="button" onClick={() => void runLogin(OPS.loginInstall, body.loginStartup('install'))}>
-          Turn on
-        </button>
-        <button type="button" onClick={() => void runLogin(OPS.loginUninstall, body.loginStartup('uninstall'))}>
-          Turn off
-        </button>
+  const [review, setReview] = useState<'install' | 'uninstall'>();
+  const confirmed = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>();
+  useEffect(() => { if (review) confirmed.current?.focus(); }, [review]);
+  const observed = field(resultOf(login), 'login');
+  const supported = field(observed, 'supported');
+  const registered = field(observed, 'registered');
+  // The service omits detail only for an observed installation registration.
+  const manageable = supported === true && typeof registered === 'boolean' && field(observed, 'detail') === undefined;
+  const refused = login.phase === 'done' && login.result.kind !== 'ok';
+  const check = () => void runLogin(OPS.loginStatus, body.loginStartup('status'));
+  function close() { setReview(undefined); opener.current?.focus(); }
+  return <Panel title="Start at sign-in">
+    <p>Starts AIRK Service when you sign in. If this option is in use, stop the service before turning it off.</p>
+    <button type="button" disabled={login.phase === 'pending'} onClick={check}>
+      {refused ? 'Check again' : 'Check status'}
+    </button>
+    {login.phase === 'pending' && <p role="status">Checking the startup setting…</p>}
+    {refused && <p role="alert">Could not check the startup setting.</p>}
+    {manageable && <p role="status">Start at sign-in is {registered ? 'On' : 'Off'}.</p>}
+    {observed && !manageable ? <p role="status">This service cannot manage startup at sign-in here.</p> : null}
+    {manageable && <div class="actions">
+      <button type="button" class="secondary" onClick={event => {
+        opener.current = event.currentTarget;
+        setReview(registered ? 'uninstall' : 'install');
+      }}>{registered ? 'Turn off…' : 'Turn on…'}</button>
+    </div>}
+    {review && <section class="panel">
+      <h3>{review === 'install' ? 'Turn on startup at sign-in' : 'Turn off startup at sign-in'}</h3>
+      <p>{review === 'install' ? 'AIRK Service will start automatically the next time you sign in.'
+        : 'Future sign-ins will leave AIRK Service stopped until it is started again.'}</p>
+      <div class="actions">
+        <button ref={confirmed} type="button" onClick={() => {
+          const operation = review === 'install' ? OPS.loginInstall : OPS.loginUninstall;
+          void runLogin(operation, body.loginStartup(review));
+          close();
+        }}>{review === 'install' ? 'Turn on' : 'Turn off'}</button>
+        <button type="button" class="secondary" onClick={close}>Cancel</button>
       </div>
-      {login.phase === 'done' && login.result.kind === 'ok' && <p role="status">AIRK checked the startup setting.</p>}
-      <ProblemLine state={login} /><Complete state={login} />
-    </Panel>
-  );
+    </section>}
+    <Complete state={login} />
+  </Panel>;
 }
 
 /** Present observed measurements. The full report and reservation policy stay in Technical details. */

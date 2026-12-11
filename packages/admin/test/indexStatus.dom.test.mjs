@@ -140,6 +140,67 @@ async function withStatusPage(t, answer, exercise) {
   }
 }
 
+test('index settings show the observed value and clear it when the selected setting changes', edge, async t => {
+  const requests = [];
+  const answer = (operation, input) => {
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
+      items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
+    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: rows[0] } };
+    if (operation === 'indexes.status') return tool(ready);
+    if (operation === 'usage.document') {
+      requests.push(input);
+      const document = input.usage_document.read.settings.view === 'roots'
+        ? { primary_root: 'C:/Fictional/Atlas', configured: {}, indexed: {}, generation: 8, pending_index: false }
+        : { file_bytes: 0, files: 150 };
+      return { status: 'usage_document', document };
+    }
+    return {};
+  };
+  await withStatusPage(t, answer, async browser => {
+    await openStatus(browser, READY, 'ready-index');
+    await clickButton(browser, 'Settings');
+    await clickButton(browser, 'Check settings');
+    await until(browser, 'document.querySelector(\'[aria-label="Source folders for ready-index"]\') !== null', 'source observation');
+    const fact = label => '[...document.querySelectorAll("dt")].find(node => node.textContent === ' + JSON.stringify(label) + ')?.nextElementSibling.textContent';
+    assert.equal(await browser.evaluate(fact('Primary folder')), 'C:/Fictional/Atlas');
+    assert.equal(await browser.evaluate(fact('Indexed version')), '8');
+    await browser.evaluate(`{ const field = [...document.querySelectorAll('label')].find(node => node.textContent.startsWith('Setting to check')).querySelector('select');
+      field.value = 'scan_limits'; field.dispatchEvent(new Event('change', { bubbles: true })); }`);
+    assert.equal(await browser.evaluate(fact('Indexed version')), undefined);
+    await clickButton(browser, 'Check settings');
+    await until(browser, fact('Per-file limit') + ' === "0 bytes"', 'observed zero byte limit');
+    assert.equal(await browser.evaluate(fact('Total file size limit')), 'Not reported');
+    assert.equal(await browser.evaluate(fact('Files allowed')), '150');
+    assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="File scan limits for ready-index"]\').nextElementSibling.open'), false);
+    assert.deepEqual(requests, ['roots', 'scan_limits'].map(view => ({
+      usage_document: { project: '5c'.repeat(32), read: { settings: { view } } },
+    })));
+  });
+});
+
+test('legacy index labels use their source folder in the list, filter and details', edge, async t => {
+  const nativeName = '4a'.repeat(32);
+  const legacy = row(READY, nativeName, 'Field notes');
+  legacy.value.backing.binding = nativeName;
+  const answer = (operation, input) => {
+    if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
+    if (operation === 'catalog.page') return { page: { namespace, revision: 7, continuation: null,
+      items: input.catalog_page.request.kind === 'indexes' ? [legacy] : [] } };
+    if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: legacy } };
+    if (operation === 'indexes.status') return tool(ready);
+    return {};
+  };
+  await withStatusPage(t, answer, async browser => {
+    await until(browser, `${tableStatus(READY)} === 'Ready'`, 'legacy index list');
+    await browser.evaluate(`{ const search = document.querySelector('input[type="search"]'); search.value = 'field notes';
+      search.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    await openStatus(browser, READY, 'Field notes');
+    assert.equal((await browser.evaluate(shown(READY))).item, 'Field notes');
+    assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify(nativeName) + ')'), false);
+  });
+});
+
 test('a previous-engine index starts one replacement only after its named rebuild review is confirmed', edge, async t => {
   const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
   const binding = '6d'.repeat(32);

@@ -305,6 +305,12 @@ window.adminReply = function(message) {
   else if (message.type === 'management.index-status') result = { ok: true, output: { structuredContent: f.status, isError: false } };
   else if (message.type === 'admin.call') {
     let output = f.replies[message.operation] ?? {};
+    if (message.operation === 'service.login_startup_status' && f.loginRefused) {
+      result = { epoch: 1, current: true, reply: { httpStatus: 503, body: JSON.stringify({ schema: 'airk-admin/1',
+        operation: message.operation, ok: false, error: { code: 'login_startup_unavailable', class: 'unavailable', retryable: true } }) } };
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'management.admin-result', requestId: message.requestId, result } }));
+      return;
+    }
     if (message.operation === 'catalog.page') {
       const request = message.payload.body.catalog_page.request;
       const { kind } = request;
@@ -475,6 +481,14 @@ window.adminReply = function(message) {
     await click(label);
     await contains(expected);
     await capture('editor-indexes-' + label.toLowerCase());
+    if (label === 'Settings') {
+      const document = { primary_root: folder, configured: {}, indexed: {}, generation: 8, pending_index: false };
+      await browser.evaluate('window.managementFixture.replies["usage.document"] = ' + JSON.stringify({ status: 'usage_document', document }));
+      await click('Check settings');
+      await contains('Source folders for Coastal Atlas');
+      await contains('Indexed version');
+      await capture('editor-indexes-settings-observed');
+    }
   }
   await click('Overview');
   await click('Review rebuild');
@@ -494,6 +508,30 @@ window.adminReply = function(message) {
   await contains('Some measurements were unavailable.');
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Unavailable of Unavailable")'), false);
   await capture('editor-service');
+  const signIn = '#shared-management details:has(>summary)';
+  await click('Start AIRK when I sign in', signIn + ' > summary');
+  await browser.evaluate('window.managementFixture.replies["service.login_startup_status"] = {status: "login_startup", login: {supported: true, registered: false}}');
+  await click('Check status');
+  await contains('Start at sign-in is Off.');
+  await capture('editor-service-sign-in-off');
+  await click('Turn on…');
+  await contains('AIRK Service will start automatically the next time you sign in.');
+  await capture('editor-service-sign-in-review');
+  await click('Cancel');
+  assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "service.login_startup_install")'), false);
+  await browser.evaluate('window.managementFixture.replies["service.login_startup_status"] = {status: "login_startup", login: {supported: false, registered: false}}');
+  await click('Check status');
+  await contains('This service cannot manage startup at sign-in here.');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Start at sign-in is Off.")'), false);
+  await capture('editor-service-sign-in-unavailable');
+  await browser.evaluate('window.managementFixture.loginRefused = true');
+  await click('Check status');
+  await contains('Could not check the startup setting.');
+  await capture('editor-service-sign-in-refused');
+  await click('Check again', signIn + ' button');
+  assert.equal(await browser.evaluate('window.fixtureMessages.at(-1).operation'), 'service.login_startup_status');
+  await browser.evaluate('window.managementFixture.loginRefused = false');
+  await click('Start AIRK when I sign in', signIn + ' > summary');
   await click('Review restart');
   await contains('Stop AIRK Service for restart');
   await capture('editor-service-restart-review');
@@ -735,7 +773,10 @@ window.adminReply = function(message) {
     if (phase === 'completed') {
       await browser.evaluate('document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details summary') + ').click()');
       const details = await browser.evaluate('JSON.parse(document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details pre') + ').textContent)');
-      assert.equal(details.input.registration.binding, 'ac'.repeat(32));
+      const dispatchedSetup = await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.index_setup_apply").payload.body');
+      assert.deepEqual(details.input, dispatchedSetup.method);
+      assert.equal(details.input.catalog_index_setup_apply.draft.request.registration.binding, 'ac'.repeat(32));
+      assert.equal(JSON.stringify(details.input).includes('42'.repeat(16)), false, 'the editor preparation token stays private');
       assert.equal(details.response.envelope.result.receipt.index_id, index);
       await capture('editor-add-folder-technical-details', true);
     }

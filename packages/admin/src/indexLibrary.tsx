@@ -114,13 +114,20 @@ function aliasFor(path: string, existing: ({ alias: string; path: string } | nul
 
 type Described = { id: string; name: string; facts: string[]; retired: boolean };
 
+function indexName(value: Rec): string {
+  const id = text(value.id);
+  const root = str(rec(value.backing)?.root);
+  return createNameResolver([{ kind: 'index', id, name: str(value.name) ?? undefined,
+    folder: root ? folderName(root) || root : undefined }]).resolve('index', id).label;
+}
+
 function describe(item: Item): Described {
   const v = item.value;
   switch (item.kind) {
     case 'index': {
       const root = str(rec(v.backing)?.root);
       return {
-        id: text(v.id), name: str(v.name) ?? 'Unnamed index', retired: v.tombstone === true,
+        id: text(v.id), name: indexName(v), retired: v.tombstone === true,
         facts: root ? [root] : [],
       };
     }
@@ -307,14 +314,10 @@ type IndexRow = { id: string; label: string; folder: string; retired: boolean; s
 function IndexTable({ items, statuses, open }: {
   items: readonly Item[]; statuses: IndexStatuses; open?(id: string): void;
 }): JSX.Element {
-  const names = createNameResolver(items.map(item => ({
-    kind: 'index', id: text(item.value.id), name: str(item.value.name) ?? undefined,
-    folder: str(rec(item.value.backing)?.root) ?? undefined,
-  })));
-  const rows: IndexRow[] = items.map(({ value }) => {
-    const id = text(value.id), entry = statuses.entries.get(id);
-    const name = names.resolve('index', id);
-    return { id, label: name.label, folder: name.folder ?? '—', retired: value.tombstone === true,
+  const rows: IndexRow[] = items.map(item => {
+    const { id, name, facts, retired } = describe(item);
+    const entry = statuses.entries.get(id);
+    return { id, label: name, folder: facts[0] ?? '—', retired,
       status: entry?.phase === 'done' ? indexStatusView(entry.result) : null };
   });
   return ui.CompactTable({
@@ -780,6 +783,7 @@ function ApplySetup(props: {
   const refusal = setupFailure(apply);
   const unresolved = unknownIn(apply) && okResult(receipt) === null;
   const request = rec(props.draft.request);
+  const submittedDraft = body.indexSetupApply(props.draft);
   const name = str(request?.name) ?? 'The folder';
   const indexId = str(applied?.index_id) ?? str(rec(applied?.receipt)?.index_id);
   const checkOriginal = () => void runReceipt(OPS.catalogIndexSetupReceipt,
@@ -804,8 +808,8 @@ function ApplySetup(props: {
       <DraftSummary draft={props.draft} />
       <div class="actions">
         <button ref={confirmButton} type="button" disabled={apply.phase === 'pending' || applied !== null || unknownIn(apply)} onClick={() =>
-          void runApply(OPS.catalogIndexSetupApply, reviewedCall(body.indexSetupApply(props.draft), props.token),
-            { publicInput: request })
+          void runApply(OPS.catalogIndexSetupApply, reviewedCall(submittedDraft, props.token),
+            { publicInput: submittedDraft })
         }>Add folder</button>
         <button type="button" class="secondary" onClick={props.onCancel} disabled={apply.phase === 'pending' || unresolved}>
           {applied !== null || okResult(receipt) !== null ? 'Back to folder setup' : 'Cancel'}
@@ -1142,11 +1146,10 @@ function AddMember(props: {
             {props.indexes
               .filter((item) => item.kind === 'index' && item.value.tombstone !== true)
               .map((item) => (
-                <option value={text(item.value.id)}>{str(item.value.name) ?? 'Unnamed index'}</option>
+                <option value={text(item.value.id)}>{indexName(item.value)}</option>
               ))}
           </select>
         </label>
-        <Field label="or index id" value={indexId} invalid={indexId !== '' && !valid} onInput={setIndexId} />
         <button
           type="button"
           class="secondary"
@@ -1243,7 +1246,10 @@ function SetDetail(props: {
               })
             }
             empty="No member indexes."
-            displayName={member => str(props.indexes.find(row => row.value.id === member.value.index_id)?.value.name) ?? 'Index name unavailable'}
+            displayName={member => {
+              const index = props.indexes.find(row => row.value.id === member.value.index_id);
+              return index ? indexName(index.value) : 'Index name unavailable';
+            }}
             actions={(member) => (
               <>
                 <button type="button" class="small" onClick={() => props.onOpenIndex(text(member.value.index_id))}>
@@ -1652,8 +1658,8 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; sourcePat
       ) : null}
       <ReceiptHint state={shownReceipt} />
       {started ? (
-        <details class="complete" open={failedStep !== undefined}>
-          <summary>Make readable: complete results</summary>
+        <details class="complete">
+          <summary>Technical details</summary>
           {calls
             .filter(([, state]) => state.phase !== 'idle')
             .map(([label, state]) => (
@@ -1965,7 +1971,7 @@ function IndexDetail(props: {
       props.onStatusTarget({ id: props.id, namespace, revision, live: index !== null && index.tombstone !== true }, statusReload);
     }
   }, [d, loaded, statusReload]);
-  const name = index !== null ? text(index.name) : null;
+  const name = index !== null ? indexName(index) : null;
   return (
     <Panel title={name ? `Selected index · ${name}` : 'Selected index'}>
       {props.onUseScope && index !== null && index.tombstone !== true && <button type="button" class="secondary"
@@ -2035,7 +2041,7 @@ function IndexDetail(props: {
                 </PageVisible.Provider>
               </section>
               <section hidden={section !== 'settings'}>
-                <CatalogProjectSettings key={props.id + ':' + text(rec(index.backing)?.binding)} project={text(rec(index.backing)?.binding)} />
+                <CatalogProjectSettings key={props.id + ':' + text(rec(index.backing)?.binding)} project={text(rec(index.backing)?.binding)} name={name ?? 'this index'} />
                 <h3>Rename</h3>
                 <div class="row">
                   <Field label="New name" wide value={newName} onInput={setNewName} />
