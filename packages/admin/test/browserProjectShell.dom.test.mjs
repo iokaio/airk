@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
-import { indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, scopeIdentity } from '../../ui/test/fixtures/workbenchSearch.mjs';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 import { logBinding, picker, projectBase, projectName, projectRoot, projectShellFixture } from './projectShellFixture.mjs';
@@ -31,7 +31,7 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
   { skip: !browserAvailable, timeout: 60_000 }, async () => {
     const record = '77'.repeat(16);
     const cases = [
-      ['manage/overview', 'Workspaces', projectRoot],
+      ['manage/overview', 'Workspaces', 'payout'],
       ['manage/agents', 'Agents', 'Check saved sessions'],
       ['manage/logs', 'Jobs and logs', 'Check folder logs'],
       ['manage/agent-settings', 'Policy settings', 'Refresh policy'],
@@ -662,6 +662,46 @@ test('unavailable project keeps the shared shell and a picker recovery link',
       await browser.call('Page.navigate', { url: fixture.origin + projectBase + '/workbench/search' });
       await browser.observed('document.querySelector(".wk-shell .wk-main h1")?.textContent === "Project space not found"');
       assert.equal(await browser.evaluate('document.querySelector(".wk-main section a").getAttribute("href")'), picker);
+    } finally {
+      try { await browser?.close(); } finally { await fixture.close(); }
+    }
+  });
+
+test('project Overview and Workbench project actions keep named missing folders and reveal their exact paths',
+  { skip: !browserAvailable, timeout: 30_000 }, async () => {
+    const observation = describe([{ ...indexes[0], root: projectRoot, name: 'Payout export' }], { state: 'partial', name: projectName });
+    observation.members[0].roots[0].state = 'missing';
+    const fixture = await projectShellFixture(files, {
+      exchange: ({ operation }) => operation === 'project.describe' ? { envelope: { result: observation } } : undefined,
+    });
+    let browser;
+    try {
+      browser = await browserHarness();
+      for (const [route, workbench, scene] of [
+        ['/manage/overview', false, 'project-overview-folder'],
+        ['/workbench/search', true, 'project-workbench-folder'],
+      ]) {
+        await browser.call('Page.navigate', { url: fixture.origin + projectBase + route });
+        const area = 'document.querySelector(".wb-project-coverage")';
+        await browser.observed(area + '?.textContent.includes("payout · Folder missing")');
+        if (workbench) {
+          await browser.evaluate('document.querySelector(".wk-project-actions > summary").click()');
+        }
+        assert.equal(await browser.evaluate(area + '.checkVisibility()'), true);
+        assert.equal(await browser.evaluate(area + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
+        assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
+        const path = area + '.querySelector(".airk-source-path")';
+        assert.equal(await browser.evaluate(path + '.open'), false);
+        assert.equal(await browser.evaluate(path + '.querySelector("summary").innerText'), 'Show folder path');
+        await browser.evaluate(path + '.querySelector("summary").click()');
+        assert.equal(await browser.evaluate(path + '.querySelector("p").innerText'), projectRoot);
+        assert.match(await browser.evaluate(area + '.innerText'), /payout · Folder missing/);
+        await browser.evaluate(path + '.querySelector("summary").click()');
+        const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+        if (directory && process.env.AIRK_UI_REVIEW_SCENES?.split(',').includes(scene)) {
+          for (const capture of await captureFixturePage(browser, { origin: fixture.origin, directory, scene })) console.log(capture);
+        }
+      }
     } finally {
       try { await browser?.close(); } finally { await fixture.close(); }
     }

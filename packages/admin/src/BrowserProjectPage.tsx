@@ -140,19 +140,18 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
           {project.state === 'partial' ? <p role="status">Partial project coverage.</p> : null}
           {changed ? <p role="status">A project folder moved. Its current location is shown below.</p> : null}
           {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}</>;
-  const compactLogFolders = route.view === 'logs'
-    ? folderLabels(project?.members.flatMap(member => member.roots.map(root => root.path)) ?? []) : undefined;
+  const folderNames = folderLabels(project?.members.flatMap(member => member.roots.map(root => root.path)) ?? []);
   const projectCoverage = project && (<section aria-label="Project coverage" class="wk-card wb-project-coverage">
           <h2>{project.name}</h2>
           {scopeNotice}
           {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
             {member.name}{member.state !== 'catalogued' ? ' · ' + member.state : ''}
             {member.roots.length ? <ul>{member.roots.map(root => <li key={root.id}>
-              {compactLogFolders ? <>{compactLogFolders.get(root.path)}{root.missing ? ' · Folder missing' : ''}
-                <details class="airk-source-path">
-                  <summary>Show folder path</summary>
-                  <p>{root.path}</p>
-                </details></> : <><code>{root.path}</code>{root.missing ? ' · Folder missing' : ''}</>}
+              {folderNames.get(root.path)}{root.missing ? ' · Folder missing' : ''}
+              <details class="airk-source-path">
+                <summary>Show folder path</summary>
+                <p>{root.path}</p>
+              </details>
             </li>)}</ul> : null}
           </li>)}</ul> : null}
           <div class="wb-actions">
