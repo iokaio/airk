@@ -79,11 +79,13 @@ test('browser Admin Service and Jobs and logs show the previous instance exit', 
   });
 });
 
-class Refusal {
+class FixtureEnvelope {
+  constructor(status, envelope) { this.status = status; this.envelope = envelope; }
+}
+
+class Refusal extends FixtureEnvelope {
   constructor(status, code, kind = 'unauthenticated') {
-    this.status = status;
-    this.envelope = { schema: 'airk-admin/1', ok: false,
-      error: { class: kind, code, retryable: false } };
+    super(status, { schema: 'airk-admin/1', ok: false, error: { class: kind, code, retryable: false } });
   }
 }
 
@@ -119,7 +121,7 @@ async function withPage(t, view, answer, exercise) {
       response.write('{', () => request.socket.end());
       return;
     }
-    const { status, envelope } = result instanceof Refusal ? result : {
+    const { status, envelope } = result instanceof FixtureEnvelope ? result : {
       status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation, result },
     };
     response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -150,6 +152,51 @@ async function withPage(t, view, answer, exercise) {
     }
   }
 }
+
+test('retry shows the named job and request phase and opens the original failed job', edge, async t => {
+  const id = '53'.repeat(32);
+  const retry = '54'.repeat(32);
+  const binding = '55'.repeat(32);
+  const namespace = '56'.repeat(16);
+  const preparation = '57'.repeat(16);
+  const event = { sequence: 1, job: id, project: binding, job_kind: 'index', kind: 'failed', observed_unix_ms: 1698123000000 };
+  const job = jobId => ({ status: 'job', job: { id: jobId, project: binding, kind: 'index',
+    state: jobId === id ? 'failed' : 'pending' } });
+  await withPage(t, 'activity', (operation, body) => {
+    if (operation === 'service.health') return { status: 'health', observation: { instance: namespace } };
+    if (operation === 'catalog.page') return { status: 'catalog_page', page: { namespace, revision: 1, continuation: null, items: [
+      { kind: 'index', value: { id: 'idx_' + '58'.repeat(16), name: 'Field Notes', backing: { binding, root: 'C:/Field Notes' } } },
+    ] } };
+    if (operation === 'indexes.list') return { status: 'registrations', page: { revision: 1, projects: [] } };
+    if (operation === 'events.page') return { page: { namespace, oldest_sequence: 1, snapshot_through: 1, events: [event] } };
+    if (operation === 'jobs.get') return job(body.job.id);
+    if (operation === 'jobs.retry') return body.prepared === preparation ? new FixtureEnvelope(200, {
+      schema: 'airk-admin/1', ok: true, operation, result: job(retry), request: { nonce: namespace, state: 'accepted' },
+    }) : body.acknowledged === preparation ? { acknowledged: preparation } : { preparation, receipt_operation: null };
+    return {};
+  }, async (browser, calls) => {
+    const choose = '[...document.querySelectorAll("table button")].find(node => node.textContent.trim() === "Indexing")';
+    await browser.observed(choose);
+    await browser.evaluate(choose + '.click()');
+    const confirmation = '[...document.querySelectorAll("form.confirm")].find(form => form.querySelector("code")?.textContent === "retry indexing")';
+    await browser.observed(confirmation);
+    await browser.evaluate('{const form = ' + confirmation + '; const field = form.querySelector("input"); field.value = "retry indexing"; field.dispatchEvent(new Event("input", { bubbles: true }));}');
+    await browser.observed(confirmation + '?.querySelector("button").disabled === false');
+    await browser.evaluate(confirmation + '.querySelector("button").click()');
+    const outcome = 'document.querySelector(".job-action-outcome")';
+    await browser.observed(outcome + '?.innerText.includes("View original job")');
+    const shown = await browser.evaluate(outcome + '.innerText');
+    assert.match(shown, /Retry request for Indexing · Field Notes/);
+    assert.match(shown, /AIRK accepted the request/);
+    assert.match(shown, /Last original job event/);
+    assert.ok(!shown.includes(id) && !shown.includes(retry));
+    assert.equal(await browser.evaluate(outcome + '.parentElement.querySelector("details.airk-technical-details").open'), false);
+    assert.deepEqual(calls.filter(call => call.operation === 'jobs.retry').map(({ body }) => body), [{ retry: { id } }, { prepared: preparation }, { acknowledged: preparation }]);
+    await browser.evaluate(outcome + '.querySelector("button").click()');
+    await browser.observed('document.querySelector(".job-action-outcome") === null && [...document.querySelectorAll("form.confirm code")].some(code => code.textContent === "retry indexing")');
+    assert.deepEqual(calls.filter(call => call.operation === 'jobs.get').map(({ body }) => body), [{ job: { id } }, { job: { id } }]);
+  });
+});
 
 test('browser Admin Agents shows every installed CLI in native roster order', edge, async t => {
   const clients = [

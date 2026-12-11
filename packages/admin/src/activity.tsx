@@ -22,7 +22,7 @@ import { presentError } from '../../ui/src/errorCatalog';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { preparationOf, type CallResult } from './api';
+import { isUnknownOutcome, preparationOf, type CallResult } from './api';
 import { savedRequestPage } from '../../vscode/src/management/serviceRequestPage';
 import { body, isDigest, OPS } from './operations';
 import { Confirm, Panel, Text, useCall, type CallState } from './render';
@@ -104,11 +104,11 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 
 /** RequestProgress states (contracts-gen RequestState). */
 const REQUEST_STATE: Record<string, string> = {
-  submitted: 'submitted; the service has not confirmed it yet.',
-  accepted: 'accepted by the service journal.',
-  completed: 'completed.',
-  refused: 'refused by the service.',
-  unknown: 'outcome unknown. Check Saved requests before trying again.',
+  submitted: 'Sent. AIRK has yet to confirm the request.',
+  accepted: 'AIRK accepted the request.',
+  completed: 'AIRK confirmed the request completed.',
+  refused: 'AIRK declined the request.',
+  unknown: 'AIRK could not confirm the outcome. Check the original request before trying again.',
 };
 
 export function ProblemLine({ state }: { state: CallState }): JSX.Element | null {
@@ -217,7 +217,7 @@ type Timeline = {
 
 export type LogTarget = { job?: string; project?: string; label?: string };
 
-export function Activity(props: { tab?: 'jobs' | 'events' | 'requests'; onLogs?(target: LogTarget): void } = {}): JSX.Element {
+export function Activity(props: { tab?: 'jobs' | 'events' | 'requests'; initialJob?: string; onLogs?(target: LogTarget): void } = {}): JSX.Element {
   const names = useIndexes();
   // Only registered, live indexes can filter events or be paused.
   const usable = names.indexes.filter((index) => index.registered && !index.retired);
@@ -288,6 +288,10 @@ export function Activity(props: { tab?: 'jobs' | 'events' | 'requests'; onLogs?(
     const next = { id, token: selectedJob.current.token + 1 };
     selectedJob.current = next; setJobSelection(next);
   };
+
+  useLayoutEffect(() => {
+    if (props.initialJob && props.initialJob !== selectedJob.current.id) openJob(props.initialJob);
+  }, [props.initialJob]);
 
   useEffect(() => {
     void names.reload();
@@ -652,6 +656,7 @@ function JobDetail(props: {
   return <JobCard id={id} record={view.record} state={view.detailCurrent ? job : { phase: 'idle' }} action={actionState}
     retryBlocked={retry?.pending ? 'pending' : retry?.unknown ? 'unknown' : retry?.capacity ? 'capacity' : undefined}
     actionOrigin={acceptedTransition?.origin} timeline={props.timeline} nameOf={props.nameOf}
+    onOrigin={() => { if (acceptedTransition) props.onSelect(acceptedTransition.origin); }}
     onReload={() => void requests.openJob(id, context)}
     onRecover={retry?.unknown && retry.result && preparationOf(retry.result) ? () => void requests.recoverRetry(context) : undefined}
     onChange={kind => { const acceptedId = str(requests.snapshot().record?.id); if (acceptedId !== null) void requests.jobChange(acceptedId, kind, context); }} />;
@@ -663,6 +668,7 @@ function JobCard(props: {
   state: CallState;
   action: CallState;
   actionOrigin?: string;
+  onOrigin: () => void;
   retryBlocked?: 'pending' | 'unknown' | 'capacity';
   timeline: Timeline | null;
   nameOf: (binding: string) => string;
@@ -680,6 +686,14 @@ function JobCard(props: {
   const active = state === 'pending' || state === 'running';
   const retryable = state === 'failed' || state === 'canceled';
   const request = props.action.phase === 'done' && props.action.result.kind === 'ok' ? props.action.result.envelope.request : null;
+  const actionTitle = props.action.phase === 'idle' ? null :
+    `${props.action.operation === OPS.jobsCancel ? 'Cancel' : 'Retry'} request for ${jobKind(r?.kind)} · ${props.nameOf(project)}`;
+  const original = props.actionOrigin;
+  const originalTime = (props.timeline?.events ?? []).reduce<number | undefined>((latest, event) => {
+    const time = event.job === original ? num(event.observed_unix_ms) : null;
+    return time === null ? latest : Math.max(latest ?? time, time);
+  }, undefined);
+  const actionUnknown = props.action.phase === 'done' && isUnknownOutcome(props.action.result);
   return (
     <div class="job-card">
       <div class="row">
@@ -751,15 +765,18 @@ function JobCard(props: {
       {props.retryBlocked === 'unknown' ? <p class="error" role="alert">The original retry outcome is unresolved. Another retry is blocked. Inspect saved requests and current jobs in Activity; the received outcome is retained below.</p>
         : props.retryBlocked === 'capacity' ? <p role="status">This session holds the limit of unresolved generated actions. Inspect saved requests before starting another retry.</p> : null}
       {props.onRecover && <button type="button" onClick={props.onRecover}>Check original request</button>}
-      {request ? (
-        <p class={`request request-${request.state}`}>
-          <Text value={REQUEST_STATE[request.state] ?? 'Request status is unavailable.'} />
-        </p>
-      ) : null}
-      <ProblemLine state={props.action} />
-      {props.actionOrigin !== undefined && props.actionOrigin !== props.id ? (
-        <p role="status">The retry started a new job. Details below show the original request.</p>
-      ) : null}
+      {actionTitle && <section class="job-action-outcome" aria-label={actionTitle}>
+        <h4>{actionTitle}</h4>
+        {props.action.phase === 'pending' ? <p role="status">Waiting for AIRK to respond…</p>
+          : request ? <p role="status">{REQUEST_STATE[request.state] ?? 'Request status is unavailable.'}</p>
+          : props.action.phase === 'done' && props.action.result.kind === 'ok' && <p role="status">AIRK did not report a request status.</p>}
+        {actionUnknown && !request ? <p role="alert">AIRK could not confirm the change. Check the original request if available before trying again.</p>
+          : <ProblemLine state={props.action} />}
+        {original !== undefined && original !== props.id && <div class="actions">
+          <p>The retry created a new job.{originalTime !== undefined && <> Last original job event: {localTime(originalTime)}.</>}</p>
+          <button type="button" class="link" onClick={props.onOrigin}>View original job</button>
+        </div>}
+      </section>}
       <Complete state={props.state} label="Job: complete result (JSON)" />
       <Complete state={props.action} label="Last retry or cancel: complete result (JSON)" />
     </div>

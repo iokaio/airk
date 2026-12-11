@@ -60,7 +60,8 @@ export function createJobRequests(callbacks: JobCallbacks) {
   const openJob = async (id: string, captured = context): Promise<void> => {
     if (!current() || captured !== context) return;
     const ticket = ++generation;
-    selected = id; accepted = null; detailId = id; actionId = null; transition = undefined;
+    if (selected !== id) transition = undefined;
+    selected = id; accepted = null; detailId = id; actionId = null;
     attachRetry(id);
     setJobId(id);
     if (!live(ticket, captured)) return;
