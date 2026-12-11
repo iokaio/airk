@@ -184,11 +184,11 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       substitution.add(pending);
       void pending.finally(() => substitution.delete(pending));
     }
-    const endpoint = entry.origin + '/admin/api/v1/spaces/' + project + '/call/';
-    if (event === 'Network.requestWillBeSent' &&
-        ['search.call', 'workbench.record.recipe', 'workbench.record.disposition', 'workbench.result.export'].some(operation => data.request.url === endpoint + operation)) {
-      if (typeof data.request.postData === 'string') {
-        const row = { id: data.requestId, operation: data.request.url.slice(endpoint.length), payload: data.request.postData };
+    if (event === 'Network.requestWillBeSent' && data.request.url.startsWith(entry.origin + '/admin/api/v1/spaces/')) {
+      const target = new URL(data.request.url);
+      const operation = /^\/admin\/api\/v1\/spaces\/prj_[a-f0-9]{32}\/call\/(search\.call|workbench\.record\.recipe|workbench\.record\.disposition|workbench\.result\.export)$/.exec(target.pathname)?.[1];
+      if (operation && typeof data.request.postData === 'string') {
+        const row = { id: data.requestId, operation, payload: data.request.postData };
         requests.push(row);
         matches.set(row.id, row);
       }
@@ -257,7 +257,8 @@ export async function run({ entry, project, client, control, folder, catalogRoot
     catch (error) {
       const visible = await browser.evaluate('({ title: document.title, path: location.pathname, headings: ' +
         '[...document.querySelectorAll("h1")].map(node => node.textContent), alerts: ' +
-        '[...document.querySelectorAll("[role=alert]")].map(node => node.textContent.slice(0, 400)) })').catch(() => undefined);
+        '[...document.querySelectorAll("[role=alert]")].map(node => node.textContent.slice(0, 400)), tree: ' +
+        'document.querySelector(".wk-project-tree")?.innerText.slice(0, 1200) })').catch(() => undefined);
       const native = await Promise.all(requests.filter(row => row.ready).slice(-3).map(async row => {
         const answer = await browser.call('Network.getResponseBody', { requestId: row.id }).catch(() => undefined);
         if (!answer || answer.base64Encoded) return undefined;

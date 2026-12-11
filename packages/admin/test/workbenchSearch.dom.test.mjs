@@ -929,7 +929,14 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs[\s\S]*second\.rs/);
   assert.equal(watchReads.length,1);
   assert.equal(watchReads[0].method.tools_call.arguments.include_watch,true);
-  assert.equal(reads.at(-1).method.tools_call.arguments.cursor,'fixture-cursor-7');
+  const filePages = reads.filter(read => read.method.tools_call.tool === 'airk_list_files');
+  assert.deepEqual(filePages.map(read => ({
+    limit: read.method.tools_call.arguments.limit, max_bytes: read.method.tools_call.arguments.max_bytes,
+    cursor: read.method.tools_call.arguments.cursor,
+  })), [
+    { limit: 32, max_bytes: 32768, cursor: undefined },
+    { limit: 32, max_bytes: 32768, cursor: 'fixture-cursor-7' },
+  ]);
   assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
   refuseWatch = false;
   await browser.evaluate(button('Refresh project') + '.click()');

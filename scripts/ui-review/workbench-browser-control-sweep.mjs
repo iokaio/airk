@@ -232,9 +232,9 @@ export async function verifyBrowserControls(modes, ctx) {
       const start = requests.length;
       await click(root + '.querySelector("summary")');
       const item = named('.wk-project-tree details > summary span', source);
-      await wait(item);
       const listing = await compareRead('Browser tree root lists native indexed files', '"airk_list_files"', source, start);
       assert.ok(listing.ranking.length, 'The native root should return at least one indexed file');
+      await wait(item);
       const more = named('.wk-project-tree button', 'Load more files');
       await wait(more);
       const before = await browser.evaluate(root + '.querySelectorAll(":scope > details").length');
@@ -286,6 +286,55 @@ export async function verifyBrowserControls(modes, ctx) {
         assert.equal(JSON.parse(call.payload).selection.index_ids.length, 1);
       }
       publicCase('Browser search kind and folder pickers retain the chosen native index', { choices });
+    });
+    await check('Browser role guide, folder observations and original source', async () => {
+      await reset();
+      await click(rail('Workflow guide'));
+      const applyRole = named('.wk-work button', 'Use Developer search');
+      await click(applyRole);
+      assert.ok((await browser.evaluate(element('#wb-query') + '?.value'))?.trim());
+      await click(rail('Search'));
+      await search(needle);
+      await shown(element('[aria-labelledby=wb-results]'), source);
+      const card = element('[aria-labelledby=wb-results] [data-help-action=open-citation]');
+      const read = requests.length;
+      await click(card);
+      await click(named('.wk-work button', 'Inspect source →'));
+      await compareRead('Browser opens the verified indexed source and its original-source check', '"airk_read_file"', source, read);
+      await shown(element('.wb-viewer'), needle);
+      await shown(element('.wb-viewer'), source);
+      await click(named('button', 'Close viewer'));
+      const coverage = named('.wk-work summary', 'Searched and skipped folders');
+      await click(coverage);
+      await shown('(' + coverage + ')?.parentElement', 'combined2');
+      publicCase('Browser displays the selected role, actual source and scoped folder summary');
+    });
+    await check('Browser explicitly scoped multi-folder search', async () => {
+      await reset();
+      await click(named('a', 'Switch workspace'));
+      await click(named('.admin-project-actions a', 'Open Workbench for Fictional Project 0'));
+      await wait(active('Search'));
+      const options = element('.wk-search-options');
+      await click(options + '?.querySelector("summary")');
+      await choose(browser, wait, element('#wb-search-index'), 'Entire index set');
+      const start = requests.length;
+      await search(needle);
+      await compareRead('Browser searches both native folder members in the selected project', q(needle), source, start);
+      const request = JSON.parse(requests.slice(start).find(row => row.payload.includes(q(needle))).payload);
+      assert.equal(request.selection.index_ids.length, 2);
+      const summary = named('.wk-work summary', 'Searched and skipped folders');
+      if (!await browser.evaluate('(' + summary + ')?.parentElement.open')) await click(summary);
+      await shown('(' + summary + ')?.parentElement', 'combined0');
+      await shown('(' + summary + ')?.parentElement', 'combined1');
+      const after = requests.length;
+      await choose(browser, wait, element('#wb-search-index'), 'combined0');
+      await search(needle);
+      await compareRead('Browser narrows the native read to one of the project folders', q(needle), source, after);
+      const narrowed = JSON.parse(requests.slice(after).find(row => row.payload.includes(q(needle))).payload);
+      assert.equal(narrowed.selection.index_ids.length, 1);
+      assert.deepEqual(narrowed.selection.project_ids, request.selection.project_ids);
+      publicCase('Browser scope picker narrows two native folders while retaining the project');
+      await reset();
     });
     await check('Browser Local scoring loads the real service status', async () => {
       await reset();

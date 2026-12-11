@@ -12,7 +12,7 @@ import { combinedRows, originArgs, originatingResult } from '../../vscode/src/ex
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
 import { array, fields, indexedVersion, publicationNotice, relativePath, string, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
 import { nativeSavedSourceState } from '../../vscode/src/sourceVerification';
-import { workbenchPresentation } from './WorkbenchPresentation';
+import { workbenchPresentation, workbenchReadProblem } from './WorkbenchPresentation';
 import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type BrowserRoute } from './browserRoutes';
 import { projectDestinationPath } from './browserProjectNavigation';
 import { currentSession, onSessionChange } from './session';
@@ -200,7 +200,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     try {
       const capture = await port.captureEvidence(check);
       const { payload } = await capture.read({ tool:'airk_list_files',
-        arguments:{ index_ids:[indexId], prefix:'',limit:100, ...(more ? {cursor:previous.cursor} : {}) } }, check, () => {}, true);
+        arguments:{ index_ids:[indexId], prefix:'',limit:32,max_bytes:32768, ...(more ? {cursor:previous.cursor} : {}) } }, check, () => {}, true);
       check();
       const rows = combinedRows(payload);
       if (!rows) throw Error('The service omitted the indexed origins.');
@@ -235,7 +235,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       setPages(prior=>({...prior,[key]:{files:[...files.values()],publication,cursor,status,partial:!!partial}}));
     } catch (cause) {
       try { check(); } catch { return; }
-      const problem=cause instanceof Error ? cause.message : 'Index unavailable';
+      const problem=workbenchReadProblem(cause, 'listing files in the selected folder');
       setPages(prior=>({...prior,[key]:{files:[],status:'Listing unavailable',partial:true,problem}}));
     } finally {
       try { check(); loads.current.delete(key); } catch { /* A new scope owns its own pending reads. */ }
