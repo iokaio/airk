@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as vscode from 'vscode';
-import { bindAppearance } from '../appearance';
-import { appearanceHeader, appearanceStyles } from '../appearanceView';
+import { bindAppearance, currentAppearance } from '../appearance';
+import { appearanceAttribute, appearanceHeader, appearanceStyles, type AppearanceMode } from '../appearanceView';
 import { randomBytes } from 'node:crypto';
 import type { Airkctl } from '../airkctl';
 import { AirkctlToolSession, ToolCallError } from '../airkctl/tools';
@@ -24,7 +24,7 @@ function helpRequest(input: unknown): { id: number; arguments_: Record<string, u
     return { id: message.id, arguments_: args };
 }
 
-export function workbenchHelpHtml(nonce: string, script: string): string {
+export function workbenchHelpHtml(nonce: string, script: string, mode: AppearanceMode = 'dark'): string {
     return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'">
@@ -35,7 +35,7 @@ button,select,input{font:inherit;padding:.35rem;margin:.25rem} button{cursor:poi
 section,article{margin-block:1rem;padding:.75rem;border:1px solid var(--vscode-panel-border)}
 .bundled-help article{min-block-size:calc(100dvh - 2rem)}
 pre{white-space:pre-wrap;overflow-wrap:anywhere} [role="alert"]{color:var(--vscode-errorForeground)}
-</style>${appearanceStyles(nonce)}</head><body class="airk-surface airk-simple">${appearanceHeader(nonce, 'AIRK Help')}<main id="help"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
+</style>${appearanceStyles(nonce)}</head><body class="airk-surface airk-simple" ${appearanceAttribute(mode)}>${appearanceHeader(nonce, 'AIRK Help', mode)}<main id="help"></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
 }
 
 export class WorkbenchHelpPanel implements vscode.Disposable {
@@ -70,7 +70,7 @@ export class WorkbenchHelpPanel implements vscode.Disposable {
             visibility.dispose();
             listener.dispose();
         });
-        panel.webview.html = workbenchHelpHtml(nonce, script.toString());
+        panel.webview.html = workbenchHelpHtml(nonce, script.toString(), currentAppearance());
     }
 
     private async bundled(panel: vscode.WebviewPanel, out: vscode.Uri): Promise<void> {

@@ -72,11 +72,11 @@ The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `
 
 ## Manage AIRK from VS Code
 
-The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. The **AIRK: Appearance** setting applies across Workbench, Management and Help. Choose AIRK style or follow the active VS Code theme. **Open AIRK Admin** opens browser management.
+The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. **Open AIRK Admin** opens browser management.
 
 Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
 
-Use **Light / Dark** at the right of the AIRK title bar. Dark is the default. VS Code saves `airk.appearance` in your user settings and applies it across open AIRK views. The browser remembers its own choice. VS Code high-contrast themes use editor colors.
+Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code saves `airk.appearance` in your user settings. It applies across Workbench, Management and Help. The browser remembers its own choice. VS Code high-contrast themes use editor colors.
 
 In Management, **Copy or save…** offers JSON and Markdown for either the complete results or the rows you select.
 

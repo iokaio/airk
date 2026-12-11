@@ -3,7 +3,7 @@
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
-import { bindAppearance } from '../appearance';
+import { bindAppearance, currentAppearance } from '../appearance';
 import type { AirkctlSession } from '../airkctl/session';
 import type { WorkbenchExportPage } from '../generated/i3';
 import { WorkbenchOwnerClient, WorkbenchOwnerError, WorkbenchSnapshotWarningError } from '../airkctl/workbenchOwner';
@@ -161,7 +161,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             enableScripts: true, enableCommandUris: false, retainContextWhenHidden: true, localResourceRoots: [],
         });
         panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'images', 'airk.svg');
-        panel.webview.html = workbenchHtml(freshNonce());
+        panel.webview.html = workbenchHtml(freshNonce(), currentAppearance());
         this.panel = panel;
         let scope = JSON.stringify(this.deps.host.windowScope.retryScope());
         const scopeListener = this.deps.host.windowScope.onDidChange?.(() => {

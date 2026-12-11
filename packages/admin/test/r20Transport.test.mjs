@@ -23,13 +23,15 @@ async function actual(bootstrap = false) {
       ` }));
       if (bootstrap) {
         plugin.onResolve({ filter: /^preact\/jsx-runtime$/ }, () => ({ path: 'jsx', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^jsx$/, namespace: 'r20' }, () => ({ contents: 'export function jsx(type,props){return {type,props};} export {jsx as jsxs};' }));
+        plugin.onLoad({ filter: /^jsx$/, namespace: 'r20' }, () => ({ contents: 'export {Fragment} from "preact"; export function jsx(type,props){return {type,props};} export {jsx as jsxs};' }));
         plugin.onResolve({ filter: /^\.\/app$/ }, () => ({ path: 'app', namespace: 'r20' }));
         plugin.onLoad({ filter: /^app$/, namespace: 'r20' }, () => ({ contents: 'export function App(){}' }));
         plugin.onResolve({ filter: /^\.\/BrowserProjectPage$/ }, () => ({ path: 'project-page', namespace: 'r20' }));
         plugin.onLoad({ filter: /^project-page$/, namespace: 'r20' }, () => ({ contents: 'export function BrowserProjectPage(){}' }));
         plugin.onResolve({ filter: /^preact$/ }, () => ({ path: 'preact', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^preact$/, namespace: 'r20' }, () => ({ contents: 'export function render(tree,root){globalThis.__r20Render(tree,root);}' }));
+        plugin.onLoad({ filter: /^preact$/, namespace: 'r20' }, () => ({ contents:
+          'export const Fragment=Symbol("Fragment"); export function h(type,props,...children){return {type,props:{...props,children}};} export function render(tree,root){globalThis.__r20Render(tree,root);}',
+        }));
         plugin.onLoad({ filter: /main\.tsx$/ }, async args => ({
           contents: (await readFile(args.path, 'utf8')).replace('void start()', 'export const boot = start()'), loader: 'tsx', resolveDir: src,
         }));
@@ -40,14 +42,20 @@ async function actual(bootstrap = false) {
   return import(`data:text/javascript;base64,${Buffer.from(`${result.outputFiles[0].text}\n// ${instance}`).toString('base64')}`);
 }
 function environment() {
-  const saved = { fetch: globalThis.fetch, window: globalThis.window, document: globalThis.document };
+  const saved = { fetch: globalThis.fetch, window: globalThis.window, document: globalThis.document,
+    MutationObserver: globalThis.MutationObserver };
   const storage = new Map();
   const root = { className: 'loading', textContent: 'Loading AIRK Admin…', replaceChildren() {} };
   globalThis.window = { location: { hash: '', pathname: '/admin/spaces/service/manage/overview', search: '' },
+    addEventListener() {}, removeEventListener() {},
+    localStorage: { getItem: () => null },
     history: { replaceState(_state, _unused, path) { window.location.hash = path.includes('#') ? path.slice(path.indexOf('#')) : ''; } },
     sessionStorage: { get length() { return storage.size; }, key(i) { return [...storage.keys()][i] ?? null; },
       getItem(key) { return storage.get(key) ?? null; }, setItem(key, value) { storage.set(key, value); }, removeItem(key) { storage.delete(key); } } };
-  globalThis.document = { getElementById: () => root };
+  globalThis.document = { getElementById: () => root, body: {
+    classList: new Set(), dataset: {}, querySelector: () => null, addEventListener() {}, removeEventListener() {},
+  } };
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
   globalThis.__r20Hooks = { cursor: 0, slots: [] };
   const rendered = [];
   globalThis.__r20Render = tree => rendered.push(tree);
