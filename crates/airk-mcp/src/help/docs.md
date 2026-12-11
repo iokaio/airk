@@ -116,7 +116,7 @@ Neither command starts the service. If airk is not found, see how it resolves: G
 
 ## upgrade-airk
 title: How do I upgrade AIRK?
-words: upgrade, update, new version, replace, reinstall, newer build, after upgrade, update service, update extension
+words: upgrade, update, update AIRK, new version, replace, reinstall, newer build, after upgrade, update service, update extension
 
 Run the matching installer, or the documented portable flow, for the new version. Update the VS Code extension separately; one product's update never installs or updates the other.
 
@@ -171,7 +171,7 @@ A healthy service answers requests; that alone does not show that indexing is ad
 
 ## service-start-stop
 title: How do I start, stop or restart the service?
-words: start service, stop service, restart service, saved stop, explicit stop, shutdown, restart airk, service not starting
+words: start service, stop service, stop the service, restart service, saved stop, explicit stop, shutdown, restart airk, service not starting
 
 - airk service start: starts the installed service and waits until it is healthy. It also clears a saved Stop.
 - airk service stop: stops it and waits for the process to exit. The saved Stop keeps automatic starts off.
@@ -199,7 +199,7 @@ Raw logs can contain paths and error values; review them before sharing.
 
 ## index-folder
 title: How do I index a folder?
-words: index a folder, create index, new index, index my project, add folder, register folder, index setup, library setup, first index, index my code
+words: index a folder, add an index, create index, new index, index my project, add folder, register folder, index setup, library setup, first index, index my code
 
 Opening a folder does not index it. Choose one way:
 - Admin: airk open --page index-library --for-folder FOLDER, review the draft, then Create index.
@@ -290,7 +290,7 @@ Query filters such as airk search --exclude-path-prefix apply to that query only
 
 ## index-sets
 title: What is an index set?
-words: index set, project set, group indexes, set create, memberships, combine indexes, list indexes, library list, library show
+words: index set, set of indexes, project set, group indexes, set create, memberships, combine indexes, list indexes, library list, library show
 
 An index set groups indexes under one name. Reading a set uses the source scope of each membership. For combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member. Setup creates a set named after a new index. Deleting a set keeps its indexes.
 - airk library list --kind indexes|projects|memberships|sources lists the catalog (projects are index sets).
@@ -350,7 +350,7 @@ scope_refused: the requested path is outside the connection's scope. AIRK never 
 
 ## connect-agent
 title: How do I connect Claude Code, Codex or VS Code to AIRK?
-words: connect agent, connect claude code, connect codex, connect vs code, copilot, agents connect, mcp setup, add airk to claude, enable airk, register mcp
+words: connect agent, connect an agent, connect claude code, connect codex, connect vs code, copilot, agents connect, mcp setup, add airk to claude, enable airk, register mcp
 
 Start the service and create an index first. Then run:
 airk agents connect --client claude|codex|vscode [--user] [--project-folder FOLDER] [--scope NAME]
@@ -744,7 +744,7 @@ Open Local scoring for model verification, CPU scoring readiness and the two eff
 
 ## model-enable
 title: How do I turn local scoring on or off?
-words: enable model, disable reranking, local scoring, scoring status, gte
+words: enable model, disable reranking, local scoring, scoring status, scoring off, gte
 
 Run `{{client}} scoring off` to turn off Search reranking, or `{{client}} scoring off --screen-context` to turn off Screen context selection. Use `on` with the same options to restore either setting. In VS Code, open Management → Local scoring to change either switch. Run `{{client}} scoring status` to check the effective values.
 
@@ -1344,7 +1344,7 @@ Keep the exact witness and revision for each material claim.
 
 ## workbench-transfer-records
 title: How do I export or import selected Workbench records?
-words: transfer records, export or import selected Workbench records
+words: transfer records, records export, export records, export or import selected Workbench records
 
 ### Transfer selected records
 
@@ -1468,6 +1468,15 @@ A read of the same owner reports the effective setting.
 ### Activity instruction
 
 Check the owner and describe any effect still unverified.
+
+## workbench-workspace-trust
+
+title: How does VS Code Workspace Trust affect AIRK?
+words: workspace trust, restricted mode, trusted workspace, VS Code trust
+
+### Check the workspace you opened
+
+VS Code Workspace Trust controls whether AIRK can run native commands from the editor. In Restricted Mode, use bundled Help without enabling native execution. To review the current setting, run **Workspaces: Manage Workspace Trust** from the Command Palette. Trust a folder only if you recognize its contents and are willing to run code from it. Once trusted, Management shows the workspace trust, native execution and service readiness states separately.
 
 ## workbench-local-scoring
 title: How does built-in Workbench scoring work?

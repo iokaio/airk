@@ -130,27 +130,32 @@ fn stem(word: &str) -> String {
 /// The documents for a question, best first, each with its score; only those that match at all.
 pub(super) fn search(question: &str) -> Vec<(&'static Doc, f64)> {
     let docs = docs();
-    let asked: BTreeSet<String> = terms(question).collect();
-    let lower = question.to_lowercase();
+    let question_terms: Vec<_> = terms(question).collect();
+    let asked: BTreeSet<_> = question_terms.iter().collect();
     let n = docs.len().max(1) as f64;
+    let term_weights: Vec<_> = asked
+        .into_iter()
+        .map(|term| {
+            let df = docs
+                .iter()
+                .filter(|d| {
+                    d.title_terms.contains(term)
+                        || d.word_terms.contains(term)
+                        || d.body_terms.contains_key(term)
+                })
+                .count()
+                .max(1) as f64;
+            (term, (1.0 + n / df).ln())
+        })
+        .collect();
     let mut scored: Vec<(&'static Doc, f64)> = docs
         .iter()
         .map(|doc| {
             let mut score = 0.0;
-            for term in &asked {
-                let df = docs
-                    .iter()
-                    .filter(|d| {
-                        d.title_terms.contains(term)
-                            || d.word_terms.contains(term)
-                            || d.body_terms.contains_key(term)
-                    })
-                    .count()
-                    .max(1) as f64;
-                let idf = (1.0 + n / df).ln();
+            for &(term, idf) in &term_weights {
                 let mut weight = 0.0;
                 if doc.title_terms.contains(term) {
-                    weight += 3.0;
+                    weight += 4.0;
                 }
                 if doc.word_terms.contains(term) {
                     weight += 3.0;
@@ -158,13 +163,29 @@ pub(super) fn search(question: &str) -> Vec<(&'static Doc, f64)> {
                 weight += 0.5 * doc.body_terms.get(term).copied().unwrap_or(0).min(3) as f64;
                 score += idf * weight;
             }
-            // A whole phrase people use for the document, said in the question.
-            for phrase in &doc.words {
-                if phrase.contains(' ') && lower.contains(&phrase.to_lowercase()) {
-                    score += 4.0;
-                }
-            }
-            (doc, score)
+            // An authored alias for the whole question carries more intent than
+            // scattered matches. Repeated aliases contribute only once.
+            let phrase_score = doc
+                .words
+                .iter()
+                .map(|phrase| terms(phrase).collect::<Vec<_>>())
+                .filter(|phrase| !phrase.is_empty())
+                .map(|phrase| {
+                    if phrase == question_terms {
+                        14
+                    } else if phrase.len() > 1
+                        && question_terms
+                            .windows(phrase.len())
+                            .any(|window| window == phrase)
+                    {
+                        4
+                    } else {
+                        0
+                    }
+                })
+                .max()
+                .unwrap_or(0);
+            (doc, score + f64::from(phrase_score))
         })
         .filter(|(_, score)| *score > 0.0)
         .collect();
@@ -222,6 +243,35 @@ mod tests {
             );
         }
         assert!(docs().len() >= 20, "only {} help documents", docs().len());
+    }
+
+    #[test]
+    fn help_search_ranks_everyday_questions() {
+        // Each expected guide explains the action or setting named in the question.
+        for (question, expected) in [
+            ("add an index", "index-folder"),
+            ("reindex", "index-rebuild"),
+            ("connect an agent", "connect-agent"),
+            ("why is scoring off", "model-enable"),
+            ("stop the service", "service-start-stop"),
+            ("records export", "workbench-transfer-records"),
+            ("workspace trust", "workbench-workspace-trust"),
+            ("screen context", "workbench-local-scoring"),
+            ("set of indexes", "index-sets"),
+            ("update AIRK", "upgrade-airk"),
+        ] {
+            let ranked: Vec<_> = search(question)
+                .iter()
+                .take(3)
+                .map(|(doc, _)| doc.topic.id)
+                .collect();
+            println!("{question}: {}", ranked.join(", "));
+            assert_eq!(
+                ranked.first().copied(),
+                Some(expected),
+                "{question}: {ranked:?}"
+            );
+        }
     }
 
     #[test]

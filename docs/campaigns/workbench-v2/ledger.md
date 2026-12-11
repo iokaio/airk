@@ -12079,3 +12079,36 @@ checks passed. The remaining integration action is to review the signed
 local branch commit.
 The checks above cover the source and staged UI, with no installed qualification
 or publication.
+
+### 10 December 2026 — Help search WIP for the UI redesign
+
+The worker branched `fix/help-search-190` from `6d7714e02` in the new Orca
+worktree `wb-help-search`. The native WIP raises title weight, computes inverse document
+frequency weights once per query and prioritizes a complete authored alias.
+The source includes a VS Code Workspace Trust guide and a ten-question
+regression with independent expected top guides.
+
+MCP exposes public `help` over the native `airk_help` handler. Browser Admin
+and browser Workbench open the service Help route, which submits unselected
+I3 `search.call` with a `question`. Project Management Help uses the same
+adapter. The standalone VS Code Help panel sends `question` through
+unselected I2 `tools/call`. Both browser and standalone currently also
+display independent bundled filters and exact selectors. Management's Help
+card sends a topic over I2 and links to the standalone panel for bundled
+guides. The CLI accepts `question` through `airk help --args`; the console
+`/help` selector takes a topic. Both use the native Help owner. Public MCP
+tools were unavailable in this worker session, so the routing observations
+come from source.
+
+Windows verified both token SIDs and the active Explorer SID as
+`S-1-5-21-3678370870-3858642417-826968105-1002` for `TYAI\tdotn`.
+Baseline `npm run compile --prefix packages/vscode` passed. Native
+`cargo clippy -p airk-mcp --lib --tests --no-default-features --locked --offline
+--timings -- -D warnings` passed in 86 seconds with incremental compilation
+on and the worktree-local `target`. Timing receipt:
+`target/cargo-timings/cargo-timing-20261211T002830117Z-e2af5c06da686a7d.html`.
+The reservation was 50 GiB with 435,147,624,448 free bytes at launch and a
+150 GiB floor. The owner paused the task for the UI redesign before Nextest,
+the ten measured rankings, emitters, screenshot capture or UI test runs.
+The CLI and shared Help UI drafts remain unstaged in this worktree.
+Regenerate the Help assets and exercise native Help before adopting the WIP.
