@@ -32,9 +32,12 @@ def reviewed_fixture(rpc, collection):
     """Review native setup and one full-root Project grant; never replay a mutation."""
     source, data = "/workspaces/" + collection, "/data/indexes/" + collection
     def key():
-        epoch = rpc("request_epoch")
-        assert type(epoch["epoch"]) is int and epoch["epoch"] > 0, epoch
-        return {"namespace": identifier(epoch["namespace"]), "epoch": epoch["epoch"], "nonce": uuid.uuid4().hex}
+        response = rpc("request_epoch")
+        assert response["status"] == "request_epoch", response
+        epoch = response["epoch"]
+        # A fresh registry initializes its signed SQLite request epoch at zero.
+        assert type(epoch) is int and 0 <= epoch <= (1 << 63) - 1, response
+        return {"namespace": identifier(response["namespace"]), "epoch": epoch, "nonce": uuid.uuid4().hex}
     context = uuid.uuid4().hex + uuid.uuid4().hex
     descriptor = rpc({"catalog_host_context": {"key": context, "expected_catalog_revision": None}})["descriptor"]
     namespace = identifier(descriptor["namespace"])

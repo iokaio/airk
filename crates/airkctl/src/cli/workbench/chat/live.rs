@@ -12,6 +12,8 @@ mod project;
 mod reconnect;
 mod scope;
 mod search;
+#[cfg(test)]
+mod search_fixture;
 mod terminal;
 mod transfer;
 mod views;

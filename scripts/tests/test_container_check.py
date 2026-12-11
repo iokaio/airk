@@ -30,7 +30,7 @@ class NativeCatalog:
     def __call__(self, method):
         self.calls.append(deepcopy(method))
         if method == "request_epoch":
-            return {"namespace": self.namespace, "epoch": 1}
+            return {"status": "request_epoch", "namespace": self.namespace, "epoch": 0}
         name, fields = next(iter(method.items()))
         if name == self.fail:
             return {"status": "outcome_unknown", "original": deepcopy(fields)}
@@ -40,6 +40,7 @@ class NativeCatalog:
         if name == "catalog_index_setup_draft":
             selected = fields["selection"]
             collection = selected["collection"]
+            assert selected["key"]["epoch"] == 0
             assert selected["primary_root"] == "/workspaces/" + collection
             assert selected["data_root"] == "/data/indexes/" + collection
             assert selected["additional_roots"] == [] and selected["setup_watch"] is False
@@ -71,6 +72,7 @@ class NativeCatalog:
         if name == "catalog_apply":
             request = fields["request"]
             assert fields["preview_digest"] == "55" * 32
+            assert request["key"]["epoch"] == 0
             assert request["operation"] == self.preview["operation"] and request["expected_catalog_revision"] == self.revision
             operation = request["operation"]
             scope = list(self.scopes.values())[-1]

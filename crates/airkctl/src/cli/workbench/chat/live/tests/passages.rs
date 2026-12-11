@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exercise the normal console commands over an isolated I1 control endpoint.
+use super::super::search_fixture::{INDEX, PROJECT, published_observation};
 use super::*;
 use airk_core::{
-    evidence::RevisionEnvelope,
-    identity::{RevisionToken, Sha256Digest},
+    identity::Sha256Digest,
     index_catalog::CatalogRevision,
     service::{
         ControlMethod, ControlRequest, ControlResponse, ToolSelection, WindowScopeSelection,
@@ -23,9 +23,6 @@ enum Change {
     Unpublished,
 }
 
-const PROJECT: &str = "prj_11111111111111111111111111111111";
-const INDEX: &str = "idx_22222222222222222222222222222222";
-
 fn scope_listing(change: Change, arguments: &serde_json::Map<String, Value>) -> Value {
     let selection = observation(change)["selection"].take();
     let root = "src_33333333333333333333333333333333";
@@ -38,43 +35,20 @@ fn scope_listing(change: Change, arguments: &serde_json::Map<String, Value>) -> 
 }
 
 fn observation(change: Change) -> Value {
-    let changed_scope = matches!(change, Change::Scope);
     let generation = if matches!(change, Change::Publication) {
         2
     } else {
         1
     };
-    let publication = RevisionEnvelope::new(
-        "fixture".into(),
-        RevisionToken {
-            incarnation: Incarnation::from_bytes([7; 16]),
-            generation,
-            revision: Sha256Digest::from_bytes([generation as u8; 32]),
-        },
-    );
-    let origin = json!({"index_id":INDEX, "source_root_id":"src_33333333333333333333333333333333",
-        "project_ids":[PROJECT], "source_relative_path":"api/relationship.ts", "publication":publication});
-    let hit = json!({"citation":{"path":"api/relationship.ts","content_hash":"cc".repeat(32),
-        "start_line":1,"end_line":1,"location":{"Lines":{"start":1,"end":1}}},
-        "text":"ledger.lookup('settlement')", "truncated":false});
-    let admitted = if changed_scope { "ac" } else { "ab" }.repeat(32);
-    let member = match change {
-        Change::Unobserved => json!({"index_id":INDEX,"state":"unobserved"}),
-        Change::Unpublished => json!({"index_id":INDEX,"state":"unpublished"}),
-        _ => json!({"index_id":INDEX,"state":"published","publication":publication}),
+    let mut observed = published_observation(matches!(change, Change::Scope), generation);
+    let member_state = match change {
+        Change::Unobserved => "unobserved",
+        Change::Unpublished => "unpublished",
+        _ => return observed,
     };
-    json!({"schema":"airk.combined-read/1","selection":{"identity":"ad".repeat(32),"project_ids":[PROJECT],
-        "index_ids":[INDEX],"member_availability":"report","selection":{"owner":"window",
-        "catalog_revision":if changed_scope {2} else {1},"scope_identity":admitted}},
-        "publication_vector":{"authority":"ad".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":2,
-        "members":[member]},
-        "members":[{"index_id":INDEX,"index_name":"Contracts","outcome":"complete","is_error":false,"result":{"hits":[hit]}}],
-        "ranking":[{"index_id":INDEX,"origin":origin,"result_pointer":"/members/0/result/hits/0"}],
-        "cursor":"fixture-continuation"})
-}
-
-pub(in super::super) fn search_fixture() -> search::SearchPage {
-    search::SearchPage::read("settlement date", &observation(Change::None)).unwrap()
+    observed["publication_vector"]["members"][0] =
+        json!({"index_id": INDEX, "state": member_state});
+    observed
 }
 
 pub(super) fn preview_fixture() -> String {

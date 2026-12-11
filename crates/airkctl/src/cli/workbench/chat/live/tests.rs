@@ -95,7 +95,7 @@ fn console_search_keeps_paging_distinct_from_partial_folder_coverage() {
         sequence: 1,
     };
     let mut chat = console_with_active_turn(root.path(), &cursor, Incarnation::from_bytes([4; 16]));
-    chat.search = passages::search_fixture();
+    chat.search = search_fixture::page();
     assert!(chat.search.cursor.is_some());
     for (partial, name) in [(false, "complete"), (true, "partial")] {
         chat.search.partial = partial;
@@ -469,7 +469,7 @@ fn capture_console_read_and_review(terminal: &mut Terminal) {
     let decisions = runtime.block_on(passages::decision_capture());
     assert_eq!(decisions.len(), 2);
 
-    let search = passages::search_fixture();
+    let search = search_fixture::page();
     let passages = Panels::search(&search, &Default::default());
     let search_body = passages.list(0);
     let header = "Coastal Atlas · Codex";

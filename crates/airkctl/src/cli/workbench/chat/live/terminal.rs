@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn search_labels_the_folder_and_selected_passage_with_indexed_versions() {
-        let page = super::super::tests::passages::search_fixture();
+        let page = super::super::search_fixture::page();
         assert!(
             page.binding
                 .as_ref()

@@ -212,6 +212,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci-runtime.py resume --target ${{ matrix.target }} --runtime-dir artifacts/runtime/${{ matrix.target }} --transfer artifacts/runtime-transfer/${{ matrix.target }}
+      # PrivateTempDir uses both the test executable's parent and an external
+      # scratch directory on Windows. Protect the roots before restoring Cargo.
+      - name: Prepare private Windows native test paths
+        if: ${{ runner.os == 'Windows' && steps.resume.outputs.restored != 'true' }}
+        shell: pwsh
+        run: ./scripts/ci-windows-test-paths.ps1
       - name: Install pinned compiler and checks
         if: steps.resume.outputs.restored != 'true'
         run: rustup show
