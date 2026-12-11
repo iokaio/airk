@@ -142,6 +142,38 @@ test('Management Review opens the chosen project directly on changed-file eviden
   }
 });
 
+test('a Review bookmark cannot switch the active browser project', { skip: !browserAvailable, timeout: 30_000 }, async () => {
+  const fixture = await projectShellFixture(files);
+  const searchPath = projectBase + '/workbench/search';
+  const otherProject = 'prj_' + '9e'.repeat(16);
+  const otherSearchPath = '/admin/spaces/' + otherProject + '/workbench/search';
+  assert.notEqual(otherSearchPath, searchPath);
+  const current = name => 'document.querySelector(' + JSON.stringify('.wk-rail nav [aria-label="' + name + '"]') + ')';
+  // Keep the original project's browser session mounted while changing the URL.
+  const openReview = path => `new Promise(resolve => {
+    addEventListener('hashchange', () => requestAnimationFrame(() => resolve(location.pathname + location.hash)), { once: true });
+    history.pushState(null, '', ${JSON.stringify(path)});
+    location.hash = 'review/changes';
+  })`;
+  let browser;
+  try {
+    browser = await browserHarness();
+    await browser.call('Page.navigate', { url: fixture.origin + searchPath });
+    await browser.observed(current('Search') + '?.getAttribute("aria-current") === "page" && !!document.querySelector("#wb-query")');
+    assert.equal(await browser.evaluate(openReview(otherSearchPath)), otherSearchPath + '#review/changes');
+    assert.equal(await browser.evaluate(current('Search') + '.getAttribute("aria-current")'), 'page');
+    assert.equal(await browser.evaluate('document.querySelector(".project-impact")'), null);
+    assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), projectName);
+    assert.equal(fixture.requests.some(call => call.path.includes('/' + otherProject + '/') || call.operation === 'search.call'), false);
+
+    assert.equal(await browser.evaluate(openReview(searchPath)), searchPath + '#review/changes');
+    await browser.observed(current('Evidence desk') + '?.getAttribute("aria-current") === "page" && ' +
+      'document.querySelector(".project-impact fieldset select")?.value === "changes"');
+  } finally {
+    try { await browser?.close(); } finally { await fixture.close(); }
+  }
+});
+
 test('the Indexes sidebar link opens the in-page Index Library from project management and Workbench',
   { skip: !browserAvailable, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files);
