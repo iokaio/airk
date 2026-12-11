@@ -21,7 +21,7 @@ A surface is done after all five of these:
 | Workbench (browser and VS Code) | `ui/workbench` | 46 | Approved, with changed rows 05, 19, 20 and 36 re-approved | Approved at `9bc8bd226` | In progress | `ccbda15fe` |
 | Browser Admin | `ui/browser-admin` | 107 | Approved, with changed rows 25, 26, 27, 29, 106 and 107 re-approved | Approved at `2a54bc643` | In progress | No |
 | VS Code panels and console | `ui/host-console` | 47 | Approved | Changes requested; fixes in progress | In progress | No |
-| VS Code Management | `ui/vscode-management` | 81 | Gallery pending | Not started | In progress | No |
+| VS Code Management | `ui/vscode-management` | 83 | Design-approved at `f44a3728c`; owner gallery after the owner returns (not blocking) | Not started | In progress | No |
 
 Merge order: foundation, Help, Workbench, Browser Admin, Management, then the VS Code panels and console.
 
@@ -58,8 +58,8 @@ Merge order: foundation, Help, Workbench, Browser Admin, Management, then the VS
 | Design lead | Workbench 16, 35 | Navigation groups and the curated history section were empty. | Empty groups suppressed | `94db491e7` | Merged |
 | Coordinator | Workbench 17–30, 41–46 | Navigation and agent-picker labels were cut mid-word at narrow widths. | The navigation collapses or fits at 600 px | `9bc8bd226` | Merged |
 | Design lead | Management 79–81 | Navigation labels overlapped in a narrow VS Code column. | The narrow navigation was corrected | `f69e8242c` | On branch |
-| Design lead | Management 1–5, 79–81 | The "Opening Management…" message stayed under the ready and error content on pages opened directly. | The loading message is cleared once content arrives | Pending | In progress |
-| Design lead | Management 79–81 | A long folder path in the Workspace selector pushed past the editor edge and hid the folder name and the selector arrow. | The selector fits the column and shortens long paths | Pending | In progress |
+| Design lead | Management 1–5, 79–81 | The "Opening Management…" message stayed under the ready and error content on pages opened directly. | The loading message is cleared once content arrives | `f44a3728c` | On branch |
+| Design lead | Management 79–81 | A long folder path in the Workspace selector pushed past the editor edge and hid the folder name and the selector arrow. | The selector fits the column and shortens long paths | `f44a3728c` | On branch |
 | Coordinator | Console C07, C11 and the saved decision | The console said "generation" where the graphical surfaces say "indexed version". | Wording made consistent | `fadf1f0d3` | On branch |
 | Design lead | Console C07 | The console showed "1 of 1" together with "More available". | Correct pagination wording | Pending | In progress |
 | Design lead | Console C12 | "1 citations" appeared, and a citation box was empty. | Wording and content fixed | Pending | In progress |
