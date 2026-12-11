@@ -500,7 +500,7 @@ impl Chat {
             };
             let header = format!("{} · {}", self.project.name, agent_name(&self.adapter));
             let mut screen = if palette.is_some() {
-                display.screen("Commands", &header, body, selected)
+                display.screen("Workbench tasks", &header, body, selected)
             } else if raw || display.label.is_empty() {
                 Screen::new(view, &header, if raw { "Full result" } else { view }, body)
             } else {
@@ -1125,6 +1125,13 @@ impl Chat {
                 };
                 self.read_screen(cx, operation, arg)
             }
+            "/help" if arg == "commands" => {
+                console_write(writeln!(cx.io.stderr, "Workbench command reference"))?;
+                for command in console_commands() {
+                    console_write(writeln!(cx.io.stderr, "{command}"))?;
+                }
+                Ok(())
+            }
             "/help" if !arg.is_empty() => {
                 match arg.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) {
                     Some(index) => {
@@ -1148,12 +1155,10 @@ impl Chat {
                 "usage",
                 "Enter /help-chat followed by the question.",
             )),
-            "/help" => {
-                for command in console_commands() {
-                    console_write(writeln!(cx.io.stderr, "{command}"))?;
-                }
-                Ok(())
-            }
+            "/help" => console_write(writeln!(
+                cx.io.stderr,
+                "AIRK Help\nEnter /help followed by a question.\nFor command syntax, enter /help commands."
+            )),
             "/export" => self.export_result(cx, arg),
             "/evidence" => self.evidence(cx, arg),
             "/skills" => {

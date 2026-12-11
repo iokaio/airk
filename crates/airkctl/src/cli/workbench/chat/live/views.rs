@@ -741,22 +741,18 @@ impl Panels {
                     .collect::<Vec<_>>()
                     .join(" ");
                 Choice {
-                    label: if description.trim().is_empty() {
-                        syntax.trim().to_owned()
-                    } else {
-                        description.trim().to_owned()
-                    },
-                    detail: syntax.trim().to_owned(),
+                    label: description.trim().to_owned(),
+                    detail: String::new(),
                     command,
                 }
             })
             .collect::<Vec<_>>();
         Self {
-            label: "Commands",
+            label: "Workbench tasks",
             body: if choices.is_empty() {
-                "No matching commands."
+                "No matching tasks."
             } else {
-                "Type to filter commands and descriptions."
+                "Type to find a task by name."
             }
             .into(),
             footer: Some("Up/Down Select   Enter Place in composer   Esc Back   F10 Exit"),

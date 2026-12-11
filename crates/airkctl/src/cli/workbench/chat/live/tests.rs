@@ -55,6 +55,16 @@ fn witnessed_run_fixture() -> (
     (index.parse().unwrap(), run, witness)
 }
 
+#[test]
+fn ordinary_command_palette_shows_named_tasks_without_shell_syntax() {
+    let picker = Panels::palette("related code");
+    assert_eq!(picker.label, "Workbench tasks");
+    assert_eq!(picker.choices.len(), 1);
+    assert_eq!(picker.choices[0].command, "/related");
+    assert!(picker.list(0).contains("Read related code"));
+    assert!(!picker.list(0).contains("/related"));
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires a dedicated visible console for the approved UI capture"]
@@ -85,6 +95,12 @@ fn capture_windowed_console_results() {
     let available = cases.run_choices();
     let deadline = Instant::now() + Duration::from_secs(150);
     let command_lines = console_commands().collect::<Vec<_>>().join("\n");
+    let palette = Panels::palette("");
+    let tasks = palette.list(0);
+    let help = views::help(&serde_json::json!({
+        "question":"How can I review related code?",
+        "documents":[{"title":"Review changed code","text":"Choose Related code in the task picker. Enter a path or symbol, then review the candidate locations."}]
+    }));
     let screens = [
         ("Session map", summary.as_str(), "/map components"),
         (
@@ -93,12 +109,27 @@ fn capture_windowed_console_results() {
             "/case open 1",
         ),
         ("Open a witnessed QA run", empty.as_str(), "/case open"),
-        ("Workbench tasks", command_lines.as_str(), ""),
+        (
+            "Command reference",
+            command_lines.as_str(),
+            "/help commands",
+        ),
+        ("Workbench tasks", tasks.as_str(), ""),
+        (
+            "Help",
+            help.as_str(),
+            "/help How can I review related code?",
+        ),
     ];
     let mut page = 0;
     while Instant::now() < deadline {
         let (title, body, command) = screens[page];
-        let screen = Screen::new(title, "Coastal Atlas · Codex", title, body);
+        let scope = "Coastal Atlas · Codex";
+        let screen = if title == "Workbench tasks" {
+            palette.screen(title, scope, body, 0)
+        } else {
+            Screen::new(title, scope, title, body)
+        };
         terminal.paint(&screen, command, 0).unwrap();
         match terminal.read().unwrap() {
             Some(Input::Command) => page = (page + 1) % screens.len(),
