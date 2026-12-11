@@ -383,12 +383,14 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         await choose(task, label);
         await fill(read + '?.querySelector("input")', term);
         if (operation === 'airk_read_file') {
-          await fill(read + '?.querySelector("input[inputmode=numeric]")', '2');
+          const range = read + '?.querySelectorAll("input[inputmode=numeric]")';
+          await fill(range + '?.[0]', '2');
+          await fill(range + '?.[1]', '2');
         }
         const from = requests.length;
         await click(read + '?.querySelector("button[type=submit]")');
         await compareRead('Evidence desk runs ' + label, '"' + operation + '"', returned, from);
-        await shown(evidence, returned);
+        await shown(element('[aria-label="Evidence results"]'), returned);
       }
       const report = evidence + '?.querySelector("textarea")';
       await fill(report, 'Check ' + source + ':2 and C:/outside/private.rs:8.');
