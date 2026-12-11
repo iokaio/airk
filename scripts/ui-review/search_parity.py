@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Capture scoped Search and Records JSON replies from the fixture's Win32 console."""
-import json
 import os
 import subprocess
 import sys
@@ -11,19 +10,6 @@ import win32con
 import win32console
 
 from console import fixture_client_image, key, wait_for
-
-
-def record_continuation(output):
-    with Path(output).open(encoding="utf-8") as lane:
-        packets = [json.loads(line) for line in lane]
-    pages = [packet["structuredContent"]["result"] for packet in packets
-             if packet.get("structuredContent", {}).get("schema") == "airk.workbench.read-work-list/2"]
-    if len(pages) != 1:
-        raise RuntimeError("Expected exactly one Records reply before continuing")
-    cursor = pages[0].get("next_cursor")
-    if not isinstance(cursor, str) or not cursor or any(char.isspace() for char in cursor):
-        raise RuntimeError("The first Records reply did not supply a usable cursor")
-    return cursor
 
 
 def capture(client, control, source, query, output, *project_indexes, continue_records=False):
@@ -59,15 +45,14 @@ def capture(client, control, source, query, output, *project_indexes, continue_r
             wait_for(child, 120, "> " + command)
             key(win32con.VK_F2)
             if project_indexes:
-                wait_for(child, 120, '"disclosure": "full_text"', heading="Records", empty_composer=True)
+                loaded = 0 if continue_records else 1
+                wait_for(child, 120, f"{loaded} loaded. More records available.", heading="Records", empty_composer=True)
                 if continue_records:
-                    cursor = record_continuation(output)
-                    for char in command + " --cursor " + cursor:
+                    for char in "/records more":
                         key(0, char)
-                    # The composer shows the tail once the command exceeds its width.
-                    wait_for(child, 120, cursor[-40:])
+                    wait_for(child, 120, "> /records more")
                     key(win32con.VK_F2)
-                    wait_for(child, 120, '"next_cursor": null', heading="Records", empty_composer=True)
+                    wait_for(child, 120, "No records were returned.", heading="Records", empty_composer=True)
             else:
                 wait_for(child, 120, "Indexed passages")
             key(win32con.VK_F10)
