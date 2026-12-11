@@ -8,7 +8,7 @@ const sizes = [
   { label: 'browser', width: 1520, height: 1000 },
 ];
 const modes = ['dark', 'light'];
-const control = mode => 'input[type="radio"][name="airk-appearance"][value="' + mode + '"]';
+const switchSelector = 'button.airk-appearance-toggle[role="switch"]';
 
 /** Capture a settled production page from its disposable loopback fixture. */
 export async function captureFixturePage(browser, { origin, directory, scene }) {
@@ -21,14 +21,15 @@ export async function captureFixturePage(browser, { origin, directory, scene }) 
   const destination = await realpath(directory);
   const onFixture = 'location.origin === ' + JSON.stringify(origin);
   assert.ok(await browser.evaluate(onFixture), 'Capture only the supplied loopback fixture');
-  await browser.observed(onFixture + ' && !!document.querySelector(".airk-appearance-toggle input:checked")');
-  const initial = await browser.evaluate('document.querySelector(".airk-appearance-toggle input:checked").value');
-  assert.ok(modes.includes(initial));
+  const control = 'document.querySelector(' + JSON.stringify(switchSelector) + ')';
+  const checked = control + '?.getAttribute("aria-checked")';
+  await browser.observed(onFixture + ' && ["true", "false"].includes(' + checked + ')');
+  const initial = await browser.evaluate(checked) === 'true' ? 'dark' : 'light';
 
   const setMode = async mode => {
-    const choice = 'document.querySelector(' + JSON.stringify(control(mode)) + ')';
-    await browser.evaluate('(() => { const input = ' + choice + '; if (!input || input.matches(":disabled")) throw Error("Appearance control unavailable"); input.click(); })()');
-    await browser.observed(onFixture + ' && ' + choice + '?.checked && !!document.querySelector("[data-airk-appearance=' + mode + ']")');
+    const setting = JSON.stringify(String(mode === 'dark'));
+    await browser.evaluate('(() => { const button = ' + control + '; if (!button || button.matches(":disabled")) throw Error("Appearance control unavailable"); if (button.getAttribute("aria-checked") !== ' + setting + ') button.click(); })()');
+    await browser.observed(onFixture + ' && ' + checked + ' === ' + setting + ' && document.body.dataset.airkAppearance === ' + JSON.stringify(mode));
   };
   const paths = [];
   try {
