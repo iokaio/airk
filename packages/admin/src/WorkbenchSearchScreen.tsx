@@ -43,7 +43,7 @@ export function WorkbenchSearchScreen(props: {
   command?: SearchCommand;
   graphical?: boolean; role?: string;
   chatItems?: readonly ContextItem[];
-  removeFromChat?(item: ContextItem):void;
+  updateChatItem?(item: ContextItem): void;
   onRole?(role: string):void;
   reportActivity?(activity: Activity): void;
   onIndexFolder(path: string): void;
@@ -259,7 +259,16 @@ export function WorkbenchSearchScreen(props: {
     if (opener.current?.isConnected) opener.current.focus();
   }
 
+  const activePins = props.graphical ? props.chatItems?.filter(item => item.evidence.pinned && !item.evidence.removed) : undefined;
+
   function toggle(target: Curation, citation: SearchCitation) {
+    if (target === 'Brief' && activePins) {
+      const item = props.chatItems?.find(row => row.key === retainedKey(citation));
+      if (item) {
+        props.updateChatItem?.({ ...item, evidence: { ...item.evidence, removed: false, pinned: item.evidence.removed || !item.evidence.pinned } });
+        return;
+      }
+    }
     setKept(prior => ({
       ...prior,
       [target]: prior[target].some(item => item.key === citation.key)
@@ -281,7 +290,7 @@ export function WorkbenchSearchScreen(props: {
 
   function card(citation: SearchCitation) {
     const inContext = kept.Context.some(value => value.key === citation.key);
-    const pinned = kept.Brief.some(value => value.key === citation.key);
+    const pinned = activePins ? activePins.some(item => item.key === retainedKey(citation)) : kept.Brief.some(value => value.key === citation.key);
     const found = result?.citations.find(value => value.key === citation.key);
     const ranked = order?.scores.get(citation.key);
     if (props.graphical && activity === 'Search') {
@@ -300,7 +309,7 @@ export function WorkbenchSearchScreen(props: {
         open: (event?: Event) => { if (found) void open(found, trigger(event)); },
         context: (event?: Event) => {
           if (collected) {
-            props.removeFromChat?.(collected);
+            props.updateChatItem?.({ ...collected, evidence: { ...collected.evidence, removed: true } });
             setKept(previous => ({...previous, Context: previous.Context.filter(row => row.key !== citation.key)}));
           } else if (found) void open(found, trigger(event), true);
         },
@@ -328,6 +337,16 @@ export function WorkbenchSearchScreen(props: {
     </li>;
   }
 
+  const briefRows = activity === 'Brief' ? activePins?.map(item => {
+    const citation = [...kept.Brief, ...kept.Context].find(row => retainedKey(row) === item.key);
+    return citation ? card(citation) : <li class="wb-citation" key={item.key}>
+      <h3>{item.title}</h3>
+      <p class="wb-locator">{indexedSourceLabel(item)}</p>
+      <pre>{evidenceText(item.evidence)}</pre>
+      <button type="button" class="secondary" onClick={() =>
+        props.updateChatItem?.({ ...item, evidence: { ...item.evidence, pinned: false } })}>Unpin from brief</button>
+    </li>;
+  }) ?? kept.Brief.map(card) : [];
   const lastItem = props.chatItems?.filter(item=>!item.evidence.removed).at(-1);
   const activityNav = <>{!props.graphical && <h1 id="wb-title">AIRK Workbench</h1>}
     <div class="wb-activities" role="navigation" aria-label="Workbench activities">
@@ -479,10 +498,15 @@ export function WorkbenchSearchScreen(props: {
       }) : null}
     </section> : null}
     {activity === 'Records' && visible ? <WorkbenchRecordTransfer key={impactScope} project={props.project} /> : null}
-    {activity === 'Brief' || activity === 'Context' ? <section aria-label={activity}>
-      <h2>{activity === 'Brief' ? 'Pinned to brief' : 'Selected context'}</h2>
-      {kept[activity].length ? <ul class="wb-citations">{kept[activity].map(card)}</ul>
-        : <p>{activity === 'Brief' ? 'Pin a search result to keep it in this brief.' : 'Add a search result to keep it in this context.'}</p>}
+    {activity === 'Brief' ? <section aria-label="Brief">
+      <h2>Pinned evidence</h2>
+      {briefRows.length ? <ul class="wb-citations">{briefRows}</ul>
+        : workbench.EmptyBrief(() => navigate('Search'))}
+    </section> : null}
+    {activity === 'Context' ? <section aria-label="Context">
+      <h2>Selected context</h2>
+      {kept.Context.length ? <ul class="wb-citations">{kept.Context.map(card)}</ul>
+        : <p>Add a search result to keep it in this context.</p>}
     </section> : null}
   </section>;
   return props.graphical ? <>

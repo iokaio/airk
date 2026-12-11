@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise Workbench controls against the scoped native service in private Code.
 import assert from 'node:assert/strict';
+import { exerciseClaimSelections, nativeClaimPassages } from './workbench-claims-journey.mjs';
 
 const q = JSON.stringify;
 const element = selector => 'document.querySelector(' + q(selector) + ')';
@@ -15,7 +16,7 @@ const picker = [
   ['Search', 'Search the project'],
   ['Evidence desk', 'Inspect project evidence'],
   ['Briefs', 'Prepare a brief'],
-  ['Conflicts', 'Resolve conflicting claims'],
+  ['Conflicts', 'Compare cited claims'],
   ['Run activity', 'Decide whether the patched export was verified'],
   ['Change reports', 'Decide which part of the change is ready'],
   ['Assignments', 'Agent connect and repair', 'management'],
@@ -65,6 +66,41 @@ export async function verifyEditorControls(modes, ctx) {
     await click(rail(name));
     await visible(active(name), 'active editor rail ' + name);
   };
+  if (modes.has('conflicts')) {
+    await check('Editor compares only selected native citations', async () => {
+      await showWorkbench();
+      const admitted = await waitForEditorProject(observe, until);
+      await activate('Conflicts');
+      const emptyAction = element('.wk-claims .airk-empty-state button');
+      await click(emptyAction);
+      await visible(active('Search'), 'Search from the empty comparison');
+      const collectedTitles = [];
+      for (const { query, path } of nativeClaimPassages) {
+        await fill(element('input[aria-label="Search project indexes"]'), query);
+        await click(named('.wb-search button', 'Search'));
+        const row = '[...document.querySelectorAll(".wb-results .wk-result")].find(node=>'
+          + 'node.querySelector(".wb-locator")?.textContent.includes(' + q(' · ' + path + ' · ') + '))';
+        await visible('document.querySelector(".wb-status")?.dataset.query === ' + q(query) + ' && ' + row, query);
+        const native = await observe('document.querySelector("#searchReceipt pre")?.textContent');
+        assert.ok(native?.includes(path), 'The native search receipt should identify ' + path);
+        await click(row + '?.querySelector(".wk-result-add")');
+        await visible(row + '?.querySelector(".wk-result-add").getAttribute("aria-pressed") === "true"', 'Collected ' + query);
+        const title = await observe(row + '?.querySelector(".wk-result-title").textContent');
+        assert.ok(title?.trim(), 'The scoped native result needs a title');
+        collectedTitles.push(title);
+        mark('Native editor result collected for the comparison', { query, path, title });
+      }
+      await activate('Conflicts');
+      const titles = await exerciseClaimSelections({ observe, wait: expression => visible(expression, 'claim comparison state'), click,
+        dispatch: expression => ui.dispatch(workbench, '!!document.querySelector(\'[aria-label="Claim cited source"]\')', expression) },
+      nativeClaimPassages.map(({ path }) => path));
+      assert.deepEqual(titles, collectedTitles);
+      await click(emptyAction);
+      await visible(active('Search'), 'Search from the cleared comparison');
+      assert.equal(await observe(element('.wk-breadcrumb strong') + '.innerText'), admitted);
+      mark('Editor zero, partial, complete and cleared claim selections', { titles, project: admitted });
+    });
+  }
   if (modes.has('navigation')) {
     const breadcrumbs = element('.wk-breadcrumb strong');
     const startingProject = await waitForEditorProject(observe, until);
