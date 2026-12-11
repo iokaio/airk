@@ -46,6 +46,13 @@ test('management messages preserve exact inputs and reject unreviewed shapes', (
     const reviewed = { namespace: 'ab'.repeat(16), revision: 4 };
     assert.deepEqual(parseManagementMessage({ ...scope, reviewed }), { ...scope, reviewed });
     assert.equal(parseManagementMessage(scope), undefined);
+    assert.equal(parseManagementMessage({ ...scope, reviewed, extra: true }), undefined);
+    assert.equal(parseManagementMessage({ ...scope, reviewed: { ...reviewed, extra: true } }), undefined);
+    assert.equal(parseManagementMessage({ type: 'screen', screen: 'workspace', enabled: true }), undefined);
+    assert.equal(parseManagementMessage({ type: 'record-settings', recordClass: 'conversation', expectedRevision: 'absent',
+        capture: 'outline', enabled: false }), undefined);
+    assert.equal(parseManagementMessage({ type: 'record-disclosure', enabled: true, screen: 'records' }), undefined);
+    assert.equal(parseManagementMessage({ type: 'save', selected: [], setting: 'search' }), undefined);
     assert.equal(parseManagementMessage({ ...scope, reviewed: { ...reviewed, revision: -1 } }), undefined);
     assert.equal(parseManagementMessage({ type: 'agent-connect', client: 'gemini', project: 'C:\\repo' }), undefined);
     assert.deepEqual(parseManagementMessage({ type: 'record-disclosure', enabled: true }), { type: 'record-disclosure', enabled: true });

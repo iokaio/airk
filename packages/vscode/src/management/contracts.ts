@@ -14,7 +14,7 @@ export const MANAGEMENT_SCREENS = [
     { id: 'indexes', title: 'Indexes and sources', description: 'Manage the folders AIRK can search.' },
     { id: 'jobs', title: 'Jobs and logs', description: 'Jobs, events, client requests, usage and service logs.' },
     { id: 'service', title: 'Service and recovery', description: 'Health, resources, storage, lifecycle and repair plans.' },
-    { id: 'workspace', title: 'Workspace switching', description: 'Choose this window\'s readable indexes and index sets.' },
+    { id: 'workspace', title: 'Workspaces', description: 'Choose this window\'s readable indexes and index sets.' },
     { id: 'agents', title: 'Agents', description: 'Endpoint, connection, repair and policy settings.' },
     { id: 'records', title: 'Record settings', description: 'Choose what AIRK records and how long to keep it.' },
     { id: 'scoring', title: 'Local scoring status', description: 'Choose how AIRK uses scoring on this computer.' },
@@ -145,6 +145,7 @@ export function screenOf(value: unknown): ManagementScreen | undefined {
     return typeof value === 'string' && MANAGEMENT_SCREENS.some(screen => screen.id === value) ? value as ManagementScreen : undefined;
 }
 const rec = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const hasOnly = (row: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(row).every(key => keys.includes(key));
 export function parseManagementMessage(value: unknown): ManagementMessage | undefined {
     const row = rec(value);
     if (!row) return undefined;
@@ -157,8 +158,6 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         return { type: 'run-activity', session: row.session, ...(typeof row.cursor === 'string' ? { cursor: row.cursor } : {}),
             ...(typeof row.index === 'string' ? { index: row.index } : {}) };
     }
-    if (!Object.keys(row).every(key => ['type', 'screen', 'indexIds', 'projectIds', 'client', 'project',
-        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
     if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
         return Object.keys(row).length === 1 ? {type:row.type} : undefined;
     if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect' || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
@@ -168,21 +167,24 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     if (row.type === 'workspace') {
         const valid = (items: unknown) => Array.isArray(items) && items.length <= 32 && items.every(item => typeof item === 'string' && item.length <= 64);
         const reviewed = rec(row.reviewed);
-        if (typeof reviewed?.namespace !== 'string' || !/^[0-9a-f]{32}$/.test(reviewed.namespace)
+        if (!hasOnly(row, ['type', 'indexIds', 'projectIds', 'reviewed'])
+            || !reviewed || !hasOnly(reviewed, ['namespace', 'revision'])
+            || typeof reviewed.namespace !== 'string' || !/^[0-9a-f]{32}$/.test(reviewed.namespace)
             || typeof reviewed.revision !== 'number' || !Number.isSafeInteger(reviewed.revision) || reviewed.revision < 0
             || !valid(row.indexIds) || !valid(row.projectIds)) return undefined;
         return { type: 'workspace', indexIds: row.indexIds as string[], projectIds: row.projectIds as string[],
             reviewed: { namespace: reviewed.namespace, revision: reviewed.revision } };
     }
     if (row.type === 'record-settings') {
-        if (typeof row.recordClass !== 'string' || !/^(activity|conversation|brief|decision|selectedEvidence|changeReport|reviewNote|savedQuery|reusableReadPlan)$/.test(row.recordClass)
+        if (!hasOnly(row, ['type', 'recordClass', 'expectedRevision', 'capture', 'retention'])
+            || typeof row.recordClass !== 'string' || !/^(activity|conversation|brief|decision|selectedEvidence|changeReport|reviewNote|savedQuery|reusableReadPlan)$/.test(row.recordClass)
             || typeof row.expectedRevision !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(row.expectedRevision)) return undefined;
         if (row.capture !== undefined && row.capture !== 'outline' && row.capture !== 'full_text') return undefined;
         if (row.retention !== undefined && row.retention !== 'days_90' && row.retention !== 'until_removed') return undefined;
         if (row.capture === undefined && row.retention === undefined) return undefined;
         return { type: 'record-settings', recordClass: row.recordClass, expectedRevision: row.expectedRevision, ...(row.capture ? { capture: row.capture } : {}), ...(row.retention ? { retention: row.retention } : {}) } as ManagementMessage;
     }
-    if (row.type === 'record-disclosure') return typeof row.enabled === 'boolean' ? { type: 'record-disclosure', enabled: row.enabled } : undefined;
+    if (row.type === 'record-disclosure') return Object.keys(row).length === 2 && typeof row.enabled === 'boolean' ? { type: 'record-disclosure', enabled: row.enabled } : undefined;
     if (row.type === 'scoring-setting') {
         if (Object.keys(row).length !== 4 || typeof row.expectedRevision !== 'string'
             || !/^(?:absent|[a-f0-9]{16})$/.test(row.expectedRevision)) return undefined;
@@ -196,7 +198,7 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
             || !row.selected.every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(id))) return undefined;
         const selected = row.selected as string[];
         if (row.type === 'export-catalog') return Object.keys(row).length === 2 ? { type: row.type, selected } : undefined;
-        if (row.format !== undefined && row.format !== 'json' && row.format !== 'markdown') return undefined;
+        if (!hasOnly(row, ['type', 'selected', 'format']) || (row.format !== undefined && row.format !== 'json' && row.format !== 'markdown')) return undefined;
         return { type: row.type, selected, ...(row.format === undefined ? {} : { format: row.format }) };
     }
     return undefined;

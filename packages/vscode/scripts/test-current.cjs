@@ -24,7 +24,8 @@ function currentTests(root) {
 module.exports = { currentTests };
 if (require.main === module) {
     const root = join(__dirname, '..');
-    const child = spawnSync(process.execPath, ['--test', ...currentTests(root)], { cwd: root, stdio: 'inherit' });
+    const tests = [...currentTests(root), join('scripts', 'management-dom.test.mjs')];
+    const child = spawnSync(process.execPath, ['--test', ...tests], { cwd: root, stdio: 'inherit' });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
 }

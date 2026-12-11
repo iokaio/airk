@@ -139,7 +139,7 @@ test('Opening Management clears on direct entry and refresh in every editor dest
   const origin = 'http://127.0.0.1:' + server.address().port;
   for (const [screen, title] of [
     ['indexes', 'Indexes and sources'], ['jobs', 'Jobs and logs'], ['service', 'Service and recovery'],
-    ['agents', 'Agents'], ['workspace', 'Workspace switching'], ['records', 'Record settings'], ['scoring', 'Local scoring status'],
+    ['agents', 'Agents'], ['workspace', 'Workspaces'], ['records', 'Record settings'], ['scoring', 'Local scoring status'],
   ]) {
     await browser.call('Page.navigate', { url: origin + '/' + screen });
     await browser.observed('location.pathname === ' + JSON.stringify('/' + screen)
@@ -244,7 +244,7 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
     compact: getComputedStyle(button.querySelector('.mgmt-nav-label')).display === 'none'
       && button.querySelector('svg').getBoundingClientRect().width > 0,
   }))`), [
-    'Indexes and sources', 'Jobs and logs', 'Service and recovery', 'Agents', 'Workspace switching',
+    'Indexes and sources', 'Jobs and logs', 'Service and recovery', 'Agents', 'Workspaces',
     'Record settings', 'Local scoring status', 'Back to Workbench', 'Help',
   ].map(label => ({ label, tooltip: label, compact: true })), 'the 600 px rail shows icons and retains the complete destination names');
   assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").getAttribute("aria-label")'), 'Local scoring status');
@@ -374,7 +374,7 @@ window.adminReply = function(message) {
       output = { status: 'catalog_index_setup_receipt', receipt: { index_id: f.indexRow.value.id, stage: 'ready' } };
       result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
         operation: message.operation, result: output }) } };
-    } else if (message.operation === 'jobs.enqueue') {
+    } else if (message.operation === 'jobs.enqueue' && message.payload.body.enqueue?.kind === 'rebuild') {
       result = { epoch: 1, current: true, reply: { httpStatus: 503, body: JSON.stringify({ schema: 'airk-admin/1', ok: false,
         operation: message.operation, error: { code: 'service_request_outcome_unknown', class: 'unavailable', retryable: false } }) } };
     } else result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation: message.operation, result: output }) } };
@@ -478,6 +478,51 @@ window.adminReply = function(message) {
   await click('Check recent service logs');
   await contains('Service started');
   await capture('editor-jobs-logs');
+  const previous = { instance: '32'.repeat(16), last_log_unix_ms: 42 };
+  const exitRecord = { kind: 'previous_instance_ended_without_record', observed_unix_ms: timestamp, previous_exit: previous };
+  await browser.evaluate('window.managementFixture.replies["logs.recent"] = ' +
+    JSON.stringify({ status: 'logs', page: { records: [exitRecord] } }));
+  await click('Check recent service logs');
+  const previousNotice = 'previous service session ended without a recorded stop';
+  await contains(previousNotice);
+  const logDetails = '[...document.querySelectorAll("#shared-management details.airk-technical-details")]'
+    + '.find(node => node.querySelector("pre")?.textContent.includes("previous_exit"))';
+  await browser.observed(logDetails);
+  assert.equal(await browser.evaluate('(' + logDetails + ').open'), false);
+  await browser.evaluate('(' + logDetails + ').querySelector("summary").click()');
+  assert.deepEqual(await browser.evaluate('JSON.parse((' + logDetails + ').querySelector("pre").textContent).result.envelope.result.page.records'),
+    [exitRecord]);
+  await browser.evaluate('(' + logDetails + ').querySelector("summary").click()');
+  const folderPicker = '[...document.querySelectorAll("#shared-management label")].find(node => node.firstChild?.textContent.trim() === "Folder")?.querySelector("select")';
+  await browser.evaluate('window.managementFixture.replies["indexes.list"].page.projects = ' +
+    JSON.stringify([{ registration: { binding, root: folder, collection: 'coastal-atlas' }, paused: false }]));
+  await show('agents');
+  await show('jobs');
+  await click('Logs');
+  await browser.observed(folderPicker + '?.options.length > 1');
+  await browser.evaluate('window.managementFixture.replies["logs.project_recent"] = ' +
+    JSON.stringify({ status: 'scoped_logs', page: { project: binding, records: [] } }));
+  await browser.evaluate('{ const field = ' + folderPicker + '; field.value = ' + JSON.stringify(binding)
+    + '; field.dispatchEvent(new Event("change", { bubbles: true })); }');
+  await click('Check folder logs');
+  await contains('No recent logs');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(previousNotice) + ')'), false);
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "logs.project_recent").payload.body'),
+    { scoped_logs: { request: { project: binding, limit: 32 } } });
+
+  await browser.evaluate('window.managementFixture.replies["service.health"] = ' +
+    JSON.stringify({ observation: { instance, previous_exit: previous } }));
+  await show('service');
+  await contains(previousNotice);
+  const healthDetails = '[...document.querySelectorAll("#shared-management details.airk-technical-details")]'
+    + '.find(node => node.querySelector("pre")?.textContent.includes("previous_exit"))';
+  await browser.observed(healthDetails);
+  assert.equal(await browser.evaluate('(' + healthDetails + ').open'), false);
+  await browser.evaluate('(' + healthDetails + ').querySelector("summary").click()');
+  assert.deepEqual(await browser.evaluate('JSON.parse((' + healthDetails + ').querySelector("pre").textContent).result.envelope.result.observation.previous_exit'),
+    previous);
+  await browser.evaluate('window.managementFixture.replies["service.health"] = ' + JSON.stringify({ observation: { instance } }));
+  await show('jobs');
   await click('Usage');
   await contains('Show usage');
   await capture('editor-jobs-usage');
@@ -574,17 +619,23 @@ window.adminReply = function(message) {
       await contains('No matching rules are configured.');
       assert.equal(await browser.evaluate(matches), null);
       await capture('editor-indexes-no-rules');
+      await click('Update the index…');
+      assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "jobs.enqueue")'), false);
+      await click('Update the index');
+      await contains('Index change accepted');
+      assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "jobs.enqueue").payload.body'),
+        { enqueue: { project: binding, kind: 'index' } });
     }
   }
   await click('Overview');
   await click('Review rebuild');
   await contains('Rebuild Coastal Atlas');
   await capture('editor-indexes-review');
-  assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "jobs.enqueue")'), false);
+  assert.equal(await browser.evaluate('window.fixtureMessages.filter(message => message.operation === "jobs.enqueue").length'), 1);
   await click('Rebuild Coastal Atlas');
   await contains('Change could not be confirmed');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.filter(message => message.operation === "jobs.enqueue").map(message => message.payload.body)'),
-    [{ enqueue: { project: binding, kind: 'rebuild' } }]);
+    [{ enqueue: { project: binding, kind: 'index' } }, { enqueue: { project: binding, kind: 'rebuild' } }]);
   await capture('editor-indexes-unknown');
   await contains('Look for a Rebuild job for Coastal Atlas');
   await click('Open Jobs and logs');
