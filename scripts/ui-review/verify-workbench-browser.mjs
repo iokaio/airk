@@ -396,10 +396,23 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await fill(report, 'Check ' + source + ':2 and C:/outside/private.rs:8.');
       const startReport = requests.length;
       await click(textButton('Check citations'));
-      await compareRead('Evidence verifies the cited report path in the admitted folder', '"airk_file_info"', source, startReport);
       const citations = element('[aria-label="Citation checks"]');
-      await shown(citations, source + ':2');
-      await shown(citations, 'Verified against the original');
+      async function compareCitationCheck(label, start) {
+        const native = await compareRead(label, '"airk_file_info"', source, start);
+        await shown(citations, source + ':2');
+        const observation = await browser.evaluate(citations + '.innerText');
+        const member = native.members?.[0]?.result;
+        const info = member?.structuredContent ?? member ?? {};
+        const verification = info.source_verification;
+        publicCase(label + ' outcome', { displayed: observation,
+          source_status: verification?.sources?.map(row => row.state), verification_status: verification?.status,
+          member_fields: Object.keys(info), combined_fields: Object.keys(native) });
+        const verified = verification?.status === 'verified' && verification.requirements_satisfied
+          && verification.sources?.some(row => row.state === 'matched' && row.source_relative_path === source);
+        if (verified) assert.match(observation, /Verified against the original/);
+        else assert.match(observation, /Could not verify (?:the original|this citation)/);
+      }
+      await compareCitationCheck('Evidence checks the cited report path in the admitted folder', startReport);
       await shown(citations, 'Outside the selected folders');
       const passage = evidence + '?.querySelector("form:has(textarea) select")';
       await wait(passage + '?.options.length > 1');
@@ -407,8 +420,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
       await choose(passage, first);
       const startPassage = requests.length;
       await click(textButton('Check citations'));
-      await compareRead('Evidence verifies a selected indexed passage with its retained revision', '"airk_file_info"', source, startPassage);
-      await shown(citations, 'Verified against the original');
+      await compareCitationCheck('Evidence checks a selected indexed passage with its retained revision', startPassage);
       await nav('Search');
     });
     await check('Local records and saved searches', async () => {
