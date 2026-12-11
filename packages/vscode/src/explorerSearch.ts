@@ -186,9 +186,9 @@ export function scoringMessage(scoring: WorkbenchSearchScoring): string {
             + scoring.scored.length + ' of ' + scoring.ordinary_count + ' passages scored.',
         ...scoringCoverageNotes('search', scoring.scored.length, scoring.eligible_count, shortened, scoring.scored_query_tokens)].join(' ');
     }
-    if (scoring.reason === 'timed_out') return 'Showing ordinary order because local scoring missed its deadline (timed_out).';
-    if (scoring.reason === 'insufficient_host_memory') return 'Showing ordinary order because local scoring needs more system memory (insufficient_host_memory).';
-    return 'Showing ordinary order because local scoring was unavailable (' + scoring.reason + ').';
+    if (scoring.reason === 'timed_out') return 'Showing ordinary order because local scoring missed its deadline.';
+    if (scoring.reason === 'insufficient_host_memory') return 'Showing ordinary order because local scoring needs more system memory.';
+    return 'Showing ordinary order because local scoring was unavailable.';
 }
 
 export function orderSearchHits<T>(hits: readonly T[], scoring: WorkbenchSearchScoring | undefined, ordinary: boolean): readonly T[] {

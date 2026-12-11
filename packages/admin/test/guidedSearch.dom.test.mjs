@@ -75,11 +75,27 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
     projects: [{ kind: 'project', value: { id: project, name: 'Scoring sources' } }],
     memberships: ids.map(index_id => ({ kind: 'membership', value: { project_id: project, index_id, scope: [{ source_root_id: rootId }] } })),
   };
-  const publication = { token: 'airk-r1:fixture', collection: 'primary', generation: 7 };
+  const publication = { token: 'airk-r1:' + namespace + ':7:' + '41'.repeat(32), collection: 'primary', generation: 7 };
+  const checkedAt = 1796659200000;
+  const matchedHash = '42'.repeat(32);
+  const sourceVerification = {
+    schema: 'airk.saved-source-verification/1', method: 'sha256-full-saved-source/1',
+    status: 'verified', requirements_satisfied: true, inventory_complete: true, all_references_accounted: true,
+    source_rows_omitted: 0, publication_fence: 'current',
+    observed_from_unix_ms: checkedAt, observed_to_unix_ms: checkedAt,
+    counts: { matched_sources: 1, checked_sources: 1, requested_sources: 1, mismatched_sources: 0, unchecked_sources: 0, references: 1 },
+    origins: [{ id: 'fixture-origin', publication: publication.token }],
+    references: [{ id: 'fixture-reference', source_id: 'fixture-source' }],
+    sources: [{ id: 'fixture-source', origin_id: 'fixture-origin', state: 'matched', original_root: 'C:/Handbook',
+      source_relative_path: 'handbook.pdf', expected_hash: matchedHash, observed_hash: matchedHash,
+      reference_ids: ['fixture-reference'], observed_from_unix_ms: checkedAt, observed_to_unix_ms: checkedAt }],
+  };
   const accepted = {
     scope_observation: { selection, members: [{ index_id: ids[0], source_root_ids: [rootId], memberships: [{ project_id: project }] }] },
-    publication, freshness: { status: 'freshness confirmed' }, source_verification: { status: 'saved source verified' },
-    coverage: { reason: 'bounded primary coverage' }, warnings: ['primary member warning'], truncated: true,
+    publication, freshness: { state: 'idle', live_source_verified: true, observed_unix_ms: checkedAt },
+    source_verification: sourceVerification,
+    coverage: { state: 'partial', reason: 'bounded primary coverage' }, warnings: ['Primary member warning.'],
+    completeness: ['partial'], stop: { reason: 'count_limit' }, assessment: { state: 'unverified' }, truncated: true,
     hits: ['First original passage', 'Second original passage'].map((text, i) => ({
       text, citation: { path: 'handbook.pdf', start_line: i + 1, end_line: i + 1, location: { Page: { number: i + 4 } } },
     })),
@@ -117,7 +133,15 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
   const verifyMembers = async () => {
     const details = await members();
     assert.equal(details.length, 3);
-    assert.match(details[0], /Primary library · Partial results.*Coverage is incomplete.*Saved-source verification unavailable/);
+    assert.match(details[0], /Primary library · Partial results/);
+    assert.match(details[0], /Indexed version 7/);
+    assert.match(details[0], /Freshness confirmed/);
+    assert.match(details[0], /Saved sources verified at 2026-12-07T16:00:00\.000Z: 1 referenced source matched the indexed bytes/);
+    assert.match(details[0], /Search coverage · Partly searched · bounded primary coverage/);
+    assert.match(details[0], /Completeness · Partial/);
+    assert.match(details[0], /Search stopped · the result count limit/);
+    assert.match(details[0], /Assessment · Unverified/);
+    assert.match(details[0], /Warning · Primary member warning/);
     assert.match(details[1], /Failed library · Couldn’t search/);
     assert.match(details[2], /Unqueried library · Search did not reach this folder/);
     assert.ok(details.every(text => !text.includes('idx_') && !text.includes('fixture_member_error') && !text.includes('fixture_budget_stop')));
@@ -140,6 +164,8 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
   await submit();
   await browser.observed('document.querySelector(\'[aria-label="Passage order"] [role="status"]\')?.textContent.includes("needs more system memory")');
   assert.deepEqual(await shown(), ['First original passage', 'Second original passage']);
+  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Passage order"] [role="status"]\').textContent'),
+    'Showing ordinary order because local scoring needs more system memory.');
   await verifyMembers();
 
   const crossed = structuredClone(combined);

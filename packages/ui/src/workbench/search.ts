@@ -228,6 +228,83 @@ function range(value: unknown): LineRange | undefined {
   return positive(start) && positive(end) && start <= end ? { start, end } : undefined;
 }
 
+const limits: Record<string, string> = {
+  count_limit: 'the result count limit', byte_limit: 'the response size limit', deadline: 'the time limit',
+  source_check_limit: 'the source check limit', source_unconfirmed: 'source verification was incomplete',
+  root_unavailable: 'a source folder was unavailable', member_unavailable: 'the folder was unavailable',
+  shared_budget_exhausted: 'the shared search budget was used', member_not_queried: 'the folder was not searched',
+};
+
+const readStates: Record<string, string> = {
+  complete: 'Complete', partial: 'Partial', bounded: 'Bounded', unavailable: 'Unavailable',
+  unqueried: 'Not searched', verified: 'Verified', unverified: 'Unverified',
+};
+
+const plainLabel = (labels: Record<string, string>, key: string): string | undefined =>
+  Object.hasOwn(labels, key) ? labels[key] : undefined;
+
+function memberMessage(value: unknown): string {
+  const message = string(value).trim();
+  // The native result can contain prose or a machine token. Display only prose.
+  return /[A-Za-z]\s+[A-Za-z]/.test(message) && !/\b(?:idx_|prj_|src_|grt_|dny_|airk-r1:)|\b[0-9a-f]{32,}\b|\b[a-z]+(?:_[a-z0-9]+){2,}\b/i.test(message)
+    ? message : '';
+}
+
+/** Keep the folder's publication, freshness and retrieval observations distinct. */
+export function searchMemberFacts(member: Fields, result: Fields, publicationRow?: Fields): string[] {
+  const publication = result.publication ?? member.publication ?? publicationRow?.publication;
+  const version = fields(publication);
+  const freshness = result.freshness ?? member.freshness;
+  const state = fields(freshness);
+  const coverage = result.coverage ?? member.coverage;
+  const complete = result.completeness ?? member.completeness;
+  const stop = result.stop ?? member.stop ?? member.cutoff;
+  const assessment = result.assessment ?? member.assessment;
+  const warnings = result.warnings ?? member.warnings;
+  const facts: string[] = [];
+  if (publication != null) facts.push(typeof version.generation === 'number' && Number.isSafeInteger(version.generation) && version.generation >= 0
+    ? 'Indexed version ' + version.generation : indexedVersion(string(version.token)));
+  else if (publication === null || publicationRow?.state === 'unpublished') {
+    facts.push(publicationRow?.state === 'unavailable' ? 'Indexed version unavailable' : 'No indexed version was available');
+  }
+  if (freshness != null) {
+    const name: Record<string, string> = {
+      unregistered: 'Folder registration unavailable', unavailable: 'Freshness unavailable', idle: 'No source update running',
+      pending: 'Source update queued', running: 'Source update in progress', paused: 'Source updates paused',
+      blocked: 'Source update blocked', failed: 'Source update failed',
+    };
+    facts.push(state.live_source_verified === true ? 'Freshness confirmed' : plainLabel(name, string(state.state)) ?? 'Freshness could not be confirmed');
+  }
+  if (coverage != null) {
+    const description = fields(coverage);
+    const condition = string(description.state ?? description.coverage ?? coverage);
+    const reason = description.reason;
+    const coverageName = description.complete === true ? 'Searched' : description.complete === false ? 'Partly searched'
+      : condition === 'bounded' ? 'Bounded' : plainLabel(readStates, condition) ? searchFolderStatus(condition) : '';
+    facts.push('Search coverage · ' + ([coverageName, plainLabel(limits, string(reason)) ?? memberMessage(reason), memberMessage(coverage)]
+      .filter(Boolean).join(' · ') || 'Extent unavailable'));
+  }
+  const describe = (value: unknown) => {
+    const detail = fields(value);
+    const status = string(detail.state ?? detail.status ?? value);
+    return plainLabel(readStates, status) ?? (memberMessage(detail.message ?? value) || 'Details unavailable');
+  };
+  if (complete != null) {
+    facts.push('Completeness · ' + (Array.isArray(complete) ? complete.length
+      ? complete.map(describe).join(' · ') : 'No additional completeness notes' : describe(complete)));
+  }
+  if (result.truncated === true || member.truncated === true) facts.push('This page omits some results.');
+  if (stop != null) {
+    const reason = string(fields(stop).reason ?? stop);
+    facts.push('Search stopped · ' + (plainLabel(limits, reason) ?? (memberMessage(reason) || 'The service did not give a readable reason')));
+  }
+  if (assessment != null) facts.push('Assessment · ' + describe(assessment));
+  for (const warning of Array.isArray(warnings) ? warnings : warnings == null ? [] : [warnings]) {
+    facts.push('Warning · ' + (memberMessage(fields(warning).message ?? warning) || 'The service reported a warning for this folder.'));
+  }
+  return facts;
+}
+
 /** Disclose what the native member read established about the publication. */
 export function publicationNotice(member: Fields, indexId?: string): string | undefined {
   if (indexId !== undefined && member.index_id !== indexId) return 'could not verify';

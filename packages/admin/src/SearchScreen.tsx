@@ -24,6 +24,7 @@ import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCod
 import { createNameResolver, type NameResolver } from '../../ui/src/nameResolver';
 import { presentError } from '../../ui/src/errorCatalog';
 import { presentationComponents } from '../../ui/src/presentation';
+import { searchMemberFacts } from '../../ui/src/workbench/search';
 import { verificationLabel } from '../../vscode/src/sourceVerification';
 import { combinedRows, locationLabel, orderSearchHits, scoredPassageNote, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 
@@ -328,7 +329,7 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
     {verifiedScope && logicalBody && (root.partial === true || root.truncated === true) &&
       <p role="status">Some results or folders are missing from this page.</p>}
     {searchScoring && !scoringError && <section aria-label="Passage order">
-      <p role="status"><Text value={scoringMessage(searchScoring).replace(/ \([a-z_]+\)\.$/, '.')} /></p>
+      <p role="status"><Text value={scoringMessage(searchScoring)} /></p>
       {searchScoring.state === 'scored' && <button type="button" aria-pressed={ordinary}
         onClick={() => setOrdinaryView({ result: original, show: !ordinary })}>{ordinary ? 'Show scored order' : 'Show ordinary order'}</button>}
       <ol>{orderSearchHits(rated, searchScoring, ordinary).map(({ hit, member, position }) => {
@@ -347,13 +348,18 @@ function SearchResultPage({ state, request, binding, verifiedScope, logicalBody,
       const hits = readHits(packet);
       const failed = member.outcome === 'failed' || member.is_error === true || packet.error !== undefined;
       const incomplete = packet.truncated === true || packet.partial === true || member.outcome === 'unqueried' || member.cutoff !== undefined;
+      const publication = rec(root.publication_vector).members;
+      const indexed = Array.isArray(publication) ? publication.map(rec).find(row => row.index_id === member.index_id) : undefined;
+      const facts = searchMemberFacts(member, packet, indexed);
+      const verification = packet.source_verification ?? member.source_verification;
       const state = failed ? 'Couldn’t search' : member.outcome === 'unqueried' ? memberStates.unqueried
         : incomplete ? 'Partial results' : memberStates[label(member.outcome)] ?? 'Search status unavailable';
       return <section key={memberNumber} aria-label="Selected member evidence">
         <h4><Text value={memberLabel(member)} /> · {state}</h4>
         {failed && <p role="alert">{presentError(rec(packet.error), { action: 'search', dispatch: 'read' }).message}</p>}
         {incomplete && <p>Coverage is incomplete for this folder.</p>}
-        {packet.source_verification !== undefined && <p>{verificationLabel(packet.source_verification)}</p>}
+        {verification !== undefined && <p>{verificationLabel(verification)}</p>}
+        {facts.map((fact, position) => <p key={position}><Text value={fact} /></p>)}
         {rated.length === 0 && hits.map((hit, number) => {
           const citation = rec(hit.citation);
           return <article key={number}>

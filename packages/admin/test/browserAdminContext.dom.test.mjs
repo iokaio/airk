@@ -72,7 +72,13 @@ function nativeBridge() {
     }
     const readings = {
       search: () => ({ hits: args.query === 'absent phrase' ? [] : [{ citation, text: 'The session refreshes once after credentials change.' }],
-        truncated: args.query === 'session refresh' }),
+        freshness: { state: 'idle', live_source_verified: true, observed_unix_ms: 1796659200000 },
+        coverage: { state: args.query === 'session refresh' ? 'partial' : 'complete' },
+        ...(args.query === 'session refresh' && {
+          truncated: true, stop: { reason: 'count_limit' }, completeness: ['partial'],
+          warnings: ['Some indexed passages are outside this page.'],
+          assessment: { state: 'unverified' },
+        }) }),
       code_facts: () => facts(file, 'refreshSession', 'function refreshSession()', 12),
       symbols: () => facts(args.path_prefix ?? file, 'refreshSession', 'function refreshSession()', 12),
       outline: () => facts(file, 'refreshSession', 'function refreshSession()', 12),
