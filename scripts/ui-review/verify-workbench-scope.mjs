@@ -50,7 +50,9 @@ export async function run({ project, client, control, folder }) {
   session.bind({ path: client, sha256: process.env.AIRK_VERIFY_CLIENT_SHA256, version });
   const scope = new WindowScope(session, () => session.hello?.capabilities,
     { get: key => values.get(key), update: async (key, value) => { values.set(key, value); } },
-    () => ({ command: client, installDir: dirname(client), root: folder }), () => {}, libraryCommands(session));
+    () => ({ command: client, installDir: dirname(client), root: folder }),
+    message => observations.push({ scope_log: message }), libraryCommands(session));
+  session.onEvent(event => observations.push({ native_event: event.kind, reason: event.reason }));
   try {
     assert.equal((await session.control('health')).status, 'health');
     const choices = await scope.readSearchScope();
@@ -87,10 +89,30 @@ export async function run({ project, client, control, folder }) {
         assert.equal(rendered?.label, 'Fictional Project 2');
         const folder = rendered.nodes[0].children.find(row => row.label === 'combined2');
         assert.ok(folder?.children.length, 'The native tree retains the selected index and its source folders');
+        await tree.readStatus(folder.id);
+        const status = await readEditorEvidence(transport, { tool: 'airk_status', arguments: {} },
+          { project_ids: [project], index_ids: [index], member_availability: 'report' });
+        observations.push({ name, live_status: status.payload, shown_status: folder.readiness });
         const file = await readEditorEvidence(transport, { tool: 'airk_read_file',
           arguments: { path: 'api/probe.rs', start_line: 2, end_line: 2 } },
           { project_ids: [project], index_ids: [index], member_availability: 'report' });
         assert.ok(JSON.stringify(file.payload).includes('wb_probe'));
+        await scope.ensureDefault(folder.children[0].path);
+        const search = await readEditorEvidence(transport, { tool: 'airk_find_code',
+          arguments: { query: 'wb_probe', limit: 32, max_bytes: 65536, detail: true } },
+          { project_ids: [project], index_ids: [index], member_availability: 'report' });
+        assert.ok(JSON.stringify(search.payload).includes('wb_probe'));
+        const recipeArguments = { view: 'list', project_id: project, classes: ['saved_query', 'reusable_read_plan'], limit: 32 };
+        for (const args of [recipeArguments, { ...recipeArguments, response_mode: 'full' }]) {
+          try {
+            const reply = await transport.request('tools/call', { name: 'read_work', arguments: args }, 10000);
+            observations.push({ name, native_recipe_ready: reply.structuredContent?.schema,
+              requested_full_response: !!args.response_mode, reply });
+          } catch (error) {
+            observations.push({ name, native_recipe_error: { code: error.code, message: error.message },
+              requested_full_response: !!args.response_mode });
+          }
+        }
         observations.push({ name, source: 'api/probe.rs', native_read_confirmed: true,
           tree: { project: rendered.label, index: folder.label, sources: folder.children.length } });
       } finally { transport.close(); }

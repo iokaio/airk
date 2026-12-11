@@ -44,10 +44,19 @@ export async function verifyEditorControls(modes, ctx) {
   const mark = (control, evidence = {}) => receipt.push({ control, ...evidence });
   const tab = '[...document.querySelectorAll(".tabs-container [role=tab]")].find(tab => (tab.getAttribute("aria-label") ?? tab.textContent).includes("AIRK Workbench"))';
   const showWorkbench = async () => {
-    const root = '!!document.querySelector(".monaco-workbench")';
-    const target = await ui.workbench(tab + '?.getAttribute("aria-selected")');
-    if (target?.value !== 'true') {
-      await ui.dispatch(root, '!!(' + tab + ')', '(' + tab + ').click(); true', 'page');
+    const activeTab = '(' + tab + ')?.getAttribute("aria-selected") === "true"';
+    const selected = await ui.workbench(activeTab);
+    if (!selected?.value) {
+      const locate = '(() => { const tab = ' + tab + '; const bounds = tab?.getBoundingClientRect();'
+        + 'return bounds?.width && bounds.height ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 } : null; })()';
+      const target = await until(async () => {
+        const observed = await ui.workbench(locate);
+        return observed?.value ? observed : undefined;
+      }, 'visible Code Workbench tab', 12000);
+      const at = { ...target.value, button: 'left', clickCount: 1 };
+      await target.client.call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
+      await target.client.call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+      await until(async () => (await ui.workbench(activeTab))?.value, 'active Code Workbench tab', 12000);
     }
     await visible('!!document.querySelector(".wk-rail")', 'active Workbench editor');
   };
