@@ -2358,6 +2358,10 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
     parity.substitute_path(state.path(), "<STATE>");
     parity.service(&service);
     parity.mask_json_fields(CLOCK_FIELDS);
+    // The old transcript records Windows verbatim paths. Match the fixture's
+    // exact registered paths on hosts where that form does not exist.
+    let registered_root = parity.canonical(&serde_json::to_string(&service.project.root)?);
+    let registered_state = parity.canonical(&serde_json::to_string(&service.project.data_root)?);
     for command in [
         vec!["pause"],
         vec!["resume"],
@@ -2397,12 +2401,19 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
             &mut io,
             Some(service.fixture_discovery()),
         );
+        let expected = if cfg!(windows) {
+            old.stdout
+        } else {
+            old.stdout
+                .replace(r#""<ROOT_CANONICAL:json>""#, &registered_root)
+                .replace(r#""<STATE_CANONICAL:json>""#, &registered_state)
+        };
         assert_eq!(
             (
                 Some(i32::from(code)),
                 parity.canonical(&String::from_utf8(stdout)?)
             ),
-            (old.code, old.stdout),
+            (old.code, expected),
             "{command:?}: {}",
             String::from_utf8_lossy(&stderr)
         );
