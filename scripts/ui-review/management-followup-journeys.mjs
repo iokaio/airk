@@ -36,6 +36,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
   const service = scoped(port, selectors.service);
   const open = async () => {
     await go('indexes');
+    await port.click('Indexes', selectors.index);
     const packet = await result('catalog.detail', () => port.click(fixture.indexName,
       'main tr:has([data-index-id=' + q(fixture.indexId) + ']) button'), input => input.catalog_detail?.entity?.id === fixture.indexId);
     assert.equal(packet.output.result.detail.item.value.id, fixture.indexId);
@@ -127,7 +128,8 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
 
   await check(['Index sets tab', 'Access tab', 'Index sets containing it', 'Progress tab', 'Indexing progress', 'Maintenance tab', 'Check what will change'], async prove => {
     await go('indexes');
-    const sets = await result('catalog.page', () => port.click('Index sets', selectors.index),
+    await port.click('Index sets', selectors.index);
+    const sets = await result('catalog.page', () => port.click('Reload'),
       input => input.catalog_page?.request?.kind === 'projects');
     assert.ok(Array.isArray(sets.output.result.page.items));
     await port.text('Index sets');
@@ -485,7 +487,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     }
   });
 
-  if (editor) await check(['This window Check again', 'Cancel this window review', 'Open Workspace switching', 'Cancel scoring change'], async prove => {
+  if (editor) await check(['This window Check again', 'Cancel this window review', 'Open Workspace switching'], async prove => {
     await go('workspace');
     const windowView = '[aria-label="This window"]';
     await port.click('Check again', windowView + ' button');
@@ -496,17 +498,19 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     await screen.evaluate('(' + box + ').click(); true');
     await port.click('Review selection', windowView + ' button');
     await port.click('Cancel', windowView + ' button');
-    await port.click('Check again', windowView + ' button');
-    await screen.observed(box + '?.checked === ' + before);
-    prove('Cancel this window review', { reviewed: !before, restoredAfterRead: before });
+    await screen.observed('![...document.querySelectorAll(' + q(windowView + ' button') + ')].some(button => button.innerText === "Apply to this window")');
+    assert.doesNotMatch(await port.snapshot(), /The search selection for this window was updated/);
+    prove('Cancel this window review', { reviewed: !before, cancelled: true });
     await go('records');
     await port.disclose('Browse saved run activity');
-    const available = await screen.evaluate('[...document.querySelectorAll("main button")].some(button => button.innerText === "Open Workspace switching")');
+    const available = await screen.evaluate('[...document.querySelectorAll("main button")].some(button => button.innerText === "Open Workspaces")');
     if (available) {
-      await port.click('Open Workspace switching');
+      await port.click('Open Workspaces');
       await port.text('Saved folder defaults');
       prove('Open Workspace switching', { reached: 'Saved folder defaults' });
     }
+  });
+  if (editor) await check(['Cancel scoring change'], async prove => {
     await go('scoring');
     await port.click('Review setting');
     await port.click('Cancel');
