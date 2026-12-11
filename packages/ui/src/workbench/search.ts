@@ -610,6 +610,61 @@ export function passageTitle(hit: SearchCitation, facts: readonly SearchCitation
   return enclosing[0]?.outlineName || heading?.outlineName || hit.outlineName || block || hit.relative.split('/').at(-1)!;
 }
 
+type OutlineProgress<Receipt> = {
+  titles: string[];
+  outlineEntries: OutlineHeading[];
+  outlineNotes: string[];
+  titleReads: Receipt[];
+};
+
+const MAX_OUTLINE_SOURCES = 32;
+const OUTLINE_CONCURRENCY = 4;
+
+const outlineSource = (hit: SearchCitation) =>
+  JSON.stringify([hit.indexId, hit.rootId, hit.relative, hit.revision, [...hit.projects].sort()]);
+
+/** Enrich already published passages. Only active searches may start reads or publish updates. */
+export async function enrichPassageOutlines<Receipt>(
+  passages: readonly SearchCitation[],
+  read: (hit: SearchCitation, retain: (receipt: Receipt) => void) => Promise<Pick<SearchProjection, 'citations' | 'partial'>>,
+  current: () => boolean,
+  publish: (progress: OutlineProgress<Receipt>) => void,
+): Promise<void> {
+  const sources = new Map<string, SearchCitation>();
+  for (const hit of passages) {
+    const key = outlineSource(hit);
+    if (!sources.has(key)) sources.set(key, hit);
+  }
+  const jobs = [...sources].slice(0, MAX_OUTLINE_SOURCES).map(([key, hit]) => ({
+    key, hit, facts: [] as SearchCitation[], note: undefined as string | undefined, receipts: [] as Receipt[],
+  }));
+  const factsBySource = new Map(jobs.map(job => [job.key, job]));
+  const passageSources = passages.map(hit => factsBySource.get(outlineSource(hit)));
+  let next = 0;
+  async function worker() {
+    while (next < jobs.length && current()) {
+      const job = jobs[next++];
+      try {
+        const result = await read(job.hit, receipt => job.receipts.push(receipt));
+        job.facts = result.citations;
+        if (result.partial) job.note = 'Partial source outline · ' + job.hit.relative;
+      } catch {
+        job.note = 'Source outline unavailable · ' + job.hit.relative;
+      }
+      if (!current()) return;
+      const outlineNotes = jobs.flatMap(row => row.note ? [row.note] : []);
+      if (sources.size > jobs.length) outlineNotes.push('Some sources were left with their original passage titles.');
+      publish({
+        titles: passages.map((hit, i) => passageTitle(hit, passageSources[i]?.facts ?? [])),
+        outlineEntries: outlineHeadings(jobs.map(row => row.facts)),
+        outlineNotes,
+        titleReads: jobs.flatMap(row => row.receipts),
+      });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(OUTLINE_CONCURRENCY, jobs.length) }, worker));
+}
+
 /** Only text for the exact indexed publication, path and lines reaches the viewer. */
 export function citedText(body: Fields, citation: Pick<SearchCitation,'indexId'|'path'|'revision'|'range'|'hash'>): { text: string; truncated: boolean } | undefined {
   const member = fields(array(body.members)[0]);

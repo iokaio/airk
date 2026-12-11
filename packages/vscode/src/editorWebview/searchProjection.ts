@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { absoluteRoot, array, fields, outlineHeadings, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
-    type SearchCitation, type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
+import { absoluteRoot, array, enrichPassageOutlines, fields, passageTitle, publicationNotice, projectDocuments, projectPassages, relativePath, rootKey, string,
+    type SearchIndex, type SourceFolder, type SourceScope } from '../../../ui/src/workbench/search';
 export { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchCoverageReason, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from '../../../ui/src/workbench/search';
 export { appendEvent, emptyTranscript } from '../../../ui/src/workbench/turnTranscript';
 export { turnActivityPage } from '../../../ui/src/workbench/turnActivity';
 export { confirmedDisposition, dispositionLabels } from '../../../ui/src/workbench/disposition';
-import type { PassageIndex, ReadOutline } from '../workbench/searchProjection';
-import type { SearchLocation, SearchState } from '../workbench/contracts';
+import type { EditorPassageProjection, PassageIndex } from '../workbench/searchProjection';
+import type { SearchLocation } from '../workbench/contracts';
 import { createNameResolver } from '../../../ui/src/nameResolver';
 
 export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string {
@@ -43,32 +43,10 @@ function indexedSources(input: PassageIndex): SearchIndex {
     return {id:input.id,name:input.name,collection:input.collection,roots,projects,open:input.open};
 }
 
-export async function projectEditorPassages(payload: Record<string,unknown>, indexes: readonly PassageIndex[], query: string,
-    generation: number, readOutline: ReadOutline, check: () => void): Promise<Pick<SearchState,'coverage'|'partial'|'results'|'outlineEntries'|'outlineNotes'|'searchLimitNote'>> {
+export function projectEditorPassages(payload: Record<string,unknown>, indexes: readonly PassageIndex[], query: string,
+    generation: number): EditorPassageProjection {
     const selected = indexes.map(indexedSources);
-    const projected = projectPassages(payload,selected,query);
-    const outlineNotes: string[] = [];
-    const outlines = new Map<string, SearchCitation[]>();
-    for (const hit of projected.citations) {
-        const key = JSON.stringify([hit.indexId,hit.rootId,hit.relative,hit.revision,hit.projects]);
-        let facts = outlines.get(key);
-        if (!facts) {
-            check();
-            try {
-                const outline = await readOutline(hit.indexId,hit.projects,hit.path,hit.revision);
-                check();
-                const names = projectDocuments(outline,[selected.find(index=>index.id===hit.indexId)!]);
-                facts = names.citations;
-                if (names.partial) outlineNotes.push('Partial source outline · '+hit.relative);
-            } catch {
-                check();
-                facts=[];
-                outlineNotes.push('Source outline unavailable · '+hit.relative);
-            }
-            outlines.set(key,facts);
-        }
-        hit.title = passageTitle(hit,facts);
-    }
+    const projected = projectPassages(payload, selected, query);
     const vector = array(fields(payload.publication_vector).members).map(fields);
     const results = projected.citations.map((hit,order):SearchLocation => {
         const index = selected.find(index=>index.id===hit.indexId)!;
@@ -80,7 +58,7 @@ export async function projectEditorPassages(payload: Record<string,unknown>, ind
         const nativeHit=fields(pointer.slice(1).split('/').reduce<unknown>((value,part)=>Array.isArray(value)?value[Number(part)]:fields(value)[part],payload));
         return {id:crypto.randomUUID().replaceAll('-',''),generation,indexId:hit.indexId,indexName:hit.indexName,
             resultPointer:pointer,locator:hit.label,root:index.roots.get(hit.rootId)!.path,
-            relative:hit.path,name:hit.title,role:hit.label,contentHash:hit.hash,startLine:hit.range.start,endLine:hit.range.end,
+            relative:hit.path,name:passageTitle(hit, []),role:hit.label,contentHash:hit.hash,startLine:hit.range.start,endLine:hit.range.end,
             text:hit.excerpt ?? hit.text ?? '',sourceState:'indexed_only',coverage:projected.coverage.find(row=>row.indexId===hit.indexId)!.state,
             origin:{index_id:hit.indexId,source_root_id:hit.rootId,project_ids:[...hit.projects],
                 source_relative_path:hit.relative,publication:publication as SearchLocation['origin']['publication']},
@@ -89,7 +67,14 @@ export async function projectEditorPassages(payload: Record<string,unknown>, ind
     const inspected=[payload,...array(payload.members).map(fields).flatMap(member=>[member,fields(fields(member.result).structuredContent ?? member.result)])];
     const cutoff=inspected.some(row=>row.truncated===true || row.cutoff || row.cursor!=null || fields(row.page).cursor!=null || row.continuation_unavailable);
     const searchLimitNote=cutoff ? (payload.cursor || fields(payload.page).cursor ? 'Truncated · more results available':'Truncated · results are incomplete'):undefined;
-    return {results,outlineNotes,outlineEntries:outlineHeadings(outlines.values()),searchLimitNote,partial:projected.partial || cutoff,coverage:projected.coverage.map(row=>({
-        indexId:row.indexId,name:row.name,coverage:row.state,reasons:row.reasons,summary:row.summary
-    }))};
+    return {
+        results, searchLimitNote, partial: projected.partial || cutoff,
+        coverage: projected.coverage.map(row => ({
+            indexId: row.indexId, name: row.name, coverage: row.state, reasons: row.reasons, summary: row.summary,
+        })),
+        loadOutlines: (read, current, publish) => enrichPassageOutlines(projected.citations, async (hit, retain) => {
+            const outline = await read(hit.indexId, hit.projects, hit.path, hit.revision, retain);
+            return projectDocuments(outline, [selected.find(index => index.id === hit.indexId)!]);
+        }, current, publish),
+    };
 }

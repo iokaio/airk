@@ -195,6 +195,72 @@ test('Passages keeps the native order and host-memory fallback inside the bookma
 });
 
 
+test('browser Workbench keeps four outline reads in flight and caps a 35-source reply at 32 reads', { timeout: 5000 }, async () => {
+  const index = indexes[0];
+  const files = Array.from({ length: 35 }, (_, offset) => 'docs/guide-' + (offset + 1) + '.md');
+  const outlineRequests = [];
+  const release = Promise.withResolvers();
+  const firstBatch = Promise.withResolvers();
+  const snapshots = [];
+  let active = 0, peak = 0, completed = 0;
+  const origin = file => ({ index_id: index.id, project_ids: [project], source_root_id: index.rootId,
+    source_relative_path: file, publication_ref: { member: 0 } });
+  const citation = file => ({ path: file, start_line: 8, end_line: 8, content_hash: '56'.repeat(32) });
+  const port = browserWorkbenchSearch(projectObservation(describe([index]), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (id, operation, request) => {
+      assert.equal(id, project);
+      assert.deepEqual(request.selection.index_ids, [index.id]);
+      assert.deepEqual(request.selection.project_ids, [project]);
+      const { tool, arguments: args } = request.method.tools_call;
+      const reply = respond(operation, request);
+      const data = reply.result.structuredContent;
+      const member = data.members[0].result.structuredContent;
+      member.scope_observation.members[0].source_root_ids = [index.rootId];
+      member.scope_observation.members[0].memberships = [{ project_id: project }];
+      if (tool === 'airk_search') {
+        assert.equal(args.limit, 32);
+        member.hits = files.map((file, i) => ({ text: 'Indexed passage ' + (i + 1), citation: citation(file) }));
+        data.ranking = files.map((file, i) => ({ index_id: index.id, origin: origin(file),
+          result_pointer: '/members/0/result/structuredContent/hits/' + i }));
+      } else {
+        assert.equal(tool, 'airk_outline');
+        assert.equal(args.origin_publication, index.publication.token);
+        outlineRequests.push(args.path);
+        peak = Math.max(peak, ++active);
+        if (active === 4) firstBatch.resolve();
+        await release.promise;
+        active--;
+        completed++;
+        member.facts = [{ kind: 'heading', name: 'Reviewed ' + args.path, citation: citation(args.path) }];
+        data.ranking = [{ index_id: index.id, origin: origin(args.path), result_pointer: '/members/0/result/structuredContent/facts/0' }];
+      }
+      data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
+      reply.result.content = [{ type: 'text', text: JSON.stringify(data) }];
+      return ok(operation, reply);
+    });
+
+  const search = port.search(query, undefined, unchanged, index.id, 'passages', undefined, snapshot => snapshots.push(snapshot));
+  try {
+    await Promise.race([firstBatch.promise, search]);
+    assert.deepEqual(outlineRequests, files.slice(0, 4));
+    assert.equal(completed, 0);
+    assert.equal(snapshots[0].citations.length, 35);
+    assert.equal(snapshots[0].citations[0].title, 'guide-1.md');
+  } finally {
+    release.resolve();
+    await search;
+  }
+  const result = await search;
+  assert.equal(peak, 4);
+  assert.deepEqual(outlineRequests, files.slice(0, 32));
+  assert.equal(result.titleReads.length, 32);
+  assert.equal(result.citations.length, 35);
+  assert.equal(result.citations[31].title, 'Reviewed docs/guide-32.md');
+  assert.equal(result.citations[32].title, 'guide-33.md');
+  assert.match(result.notices.join(' '), /Some sources were left with their original passage titles/);
+});
+
 test('the browser tree reads watch state only for selected indexes and validates each page', async () => {
   const space=projectObservation(describe(),project), identity='5a'.repeat(32);
   const [first,second]=indexes, requests=[];

@@ -12743,3 +12743,48 @@ socket case passed. The base retention case passed after moving scratch
 out of the home directory's ACL ancestry. With the patch, all four
 named cases and the exact usage-report replay test passed on Neo.
 SSH and console both reported UID 501.
+
+### Workbench passage search latency on 11 December 2026
+
+The editor publishes the validated native passages and clears Searching before
+asking for source outlines. The browser already published passages first.
+Both hosts now update titles as the outlines arrive, with four reads in flight
+per search and one read per source and publication, up to 32. An unavailable
+outline leaves the original passage title and search results usable.
+
+The installed 1.8.231 editor showed its first results at 65.672 seconds with
+32 hits, all 10 scoring pairs completed, and 25 supplemental title reads.
+The editor trace did not timestamp native completion separately. The matched
+ready CLI request took 3.547 seconds. The 9.586-second CLI read was taken
+while indexing.
+
+The same scoped fixture reduced the editor host's time to its first results
+message from 1,166.7 ms at `dab65b6a4` to 157.0 ms with this fix, about 87%.
+The fixture returns 32 hits from 25 files and delays the native search by
+150 ms and each outline by 40 ms. The base waited for all 25 outlines.
+With the fix the results message followed the native reply by 2.6 ms, before
+any outline finished. These are fixture timings with the actual editor host
+and simulated native replies. The installed run records the original build.
+
+Compile with `npm run compile --prefix packages/vscode`. Run
+`node --test --test-name-pattern 'latency fixture' packages/vscode/out/test/workbenchSearch.test.js`
+for the timing. For the baseline, set `AIRK_TEST_SEARCH_LATENCY_BASELINE` to
+the absolute path of the compiled `out/workbench/panel.js` from `dab65b6a4`.
+The browser build was staged privately with
+`node packages/admin/build.mjs --output temp/admin-assets`.
+
+The review follow-up tests release the superseded search's four outline
+replies after the next search has finished. The old transports are closed,
+and the late replies cannot change the next search's passages or titles.
+The browser test supplies 35 sources and observes a peak of four reads and
+32 outline requests. The timing test now holds every outline reply on the
+fixed editor and asserts that the first result arrives while they are held.
+
+The packaged Workbench Help case passed against the freshly compiled
+extension. Its fixture disables native execution and reads the bundled
+manifest. The fresh `airk 1.9.0` CLI passed `airk workbench --help` separately.
+The CLI build at `79cade130` used
+`cargo build -p airkctl --bin airk --locked --offline -j 4 --timings --target-dir temp/help-cli-target`
+with incremental compilation disabled and finished in 104.1 seconds.
+The executable SHA-256 was
+`568222a7fc0560b306d5960a103695c116f77858bce5702e2ceae24ed49389b4`.
