@@ -22,6 +22,8 @@ import { LocalScoring } from '../../../admin/src/localScoring';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { CatalogExportRequest, IndexStatusRequest, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
 
+export { DESTINATION_ICONS } from '../../../ui/src/navigation';
+
 const ui = presentationComponents<JSX.Element>(h);
 
 const technical = (observation: PublicManagementObservation) => ({

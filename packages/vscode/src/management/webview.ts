@@ -20,7 +20,17 @@ ${appearanceStyles(nonce, true)}
 .airk-management .wk-header { grid-template-columns: minmax(0, 1fr); }
 .airk-management .wk-header h1 { grid-row: auto; padding: 0; font-size: var(--airk-heading-size, 19px); }
 .airk-management .wk-header p { margin: 0; font-size: var(--airk-body-size, 13px); }
-.airk-management .wk-rail nav button { white-space: normal; }
+.airk-management .wk-rail nav button { justify-content: start; padding-inline: 6px; white-space: nowrap; }
+.airk-management .mgmt-nav-icon { display: none; flex: none; }
+@media (max-width: 850px) {
+  .wk-shell.airk-management { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+  .airk-management .wk-rail { position: sticky; top: 0; max-height: 100vh; height: auto; }
+  .airk-management .wk-rail nav section { display: block; }
+  .airk-management .wk-rail nav button { justify-content: center; padding-inline: 0; }
+  .airk-management :is(.wk-rail .wk-eyebrow, .mgmt-nav-label) { display: none; }
+  .airk-management .mgmt-nav-icon { display: block; }
+  .airk-management .wk-rail nav [aria-current="page"] { border-inline-start: 2px solid var(--wk-nav-marker); }
+}
 .airk-management .panel, .airk-management .airk-outcome, .airk-management .airk-empty-state {
   margin-block: var(--airk-gap, 6px); padding: var(--airk-gap, 6px);
   border: 1px solid var(--wk-edge); background: var(--wk-white);
@@ -78,6 +88,11 @@ ${appearanceHeader(nonce, 'AIRK Management', mode)}
 const vscode = acquireVsCodeApi();
 initializeAirkAppearance(vscode);
 const definitions = ${screens};
+const { DESTINATION_ICONS: icons } = EditorManagement;
+const railIcons = {
+    indexes: icons.indexes, jobs: icons.activity, service: icons.service, agents: icons.agents,
+    workspace: icons.overview, records: icons.docs, scoring: icons.review, workbench: icons.search, help: icons.help,
+};
 const navigation = document.getElementById('navigation');
 const root = document.getElementById('shared-management');
 const send = message => vscode.postMessage(message);
@@ -120,10 +135,29 @@ for (const action of exportRoot.querySelectorAll('button[data-export]')) action.
 
 let activePage = '';
 let previousFocus = false;
-function navButton(label, action, selected) {
+function navButton(label, icon, action, selected) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = label;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.classList.add('mgmt-nav-icon');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.5');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', railIcons[icon]);
+    svg.append(path);
+    const name = document.createElement('span');
+    name.className = 'mgmt-nav-label';
+    name.textContent = label;
+    button.append(svg, name);
     if (selected) button.setAttribute('aria-current', 'page');
     button.addEventListener('click', action);
     return button;
@@ -142,12 +176,12 @@ function renderNavigation(state) {
         group.append(title);
         for (const id of ids) {
             const definition = definitions.find(screen => screen.id === id);
-            group.append(navButton(definition.title, () => send({ type: 'screen', screen: id }), id === state.screen));
+            group.append(navButton(definition.title, id, () => send({ type: 'screen', screen: id }), id === state.screen));
         }
         navigation.append(group);
     }
-    navigation.append(navButton('Back to Workbench', () => send({ type: state.focusedIndex ? 'focus.return' : 'open-workbench' })));
-    navigation.append(navButton('Help', () => send({ type: 'open-guides' })));
+    navigation.append(navButton('Back to Workbench', 'workbench', () => send({ type: state.focusedIndex ? 'focus.return' : 'open-workbench' })));
+    navigation.append(navButton('Help', 'help', () => send({ type: 'open-guides' })));
 }
 renderNavigation({ screen: 'indexes' });
 window.addEventListener('message', ({data}) => {

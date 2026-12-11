@@ -229,6 +229,7 @@ async function build() {
         '../ui/src/errorCatalog.ts',
         '../ui/src/errorMessages.ts',
         '../ui/src/nameResolver.ts',
+        '../ui/src/navigation.ts',
         '../ui/src/nativeSessionLifetime.ts',
         '../ui/src/pilotContract.ts',
         '../ui/src/pilotPresentation.ts',
