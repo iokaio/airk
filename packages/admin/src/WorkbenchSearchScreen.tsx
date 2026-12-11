@@ -27,7 +27,7 @@ import { indexedSourceLabel, selectionCoverage, type SelectionCoverage } from '.
 type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Run activity' | 'Records';
 type Curation = 'Context' | 'Brief';
 import type { TreeSearch } from './browserProjectTree';
-export type SearchCommand = { tree?:TreeSearch; sequence: number; activity: Activity; destination: Destination; query?: string };
+export type SearchCommand = { tree?:TreeSearch; sequence: number; activity: Activity; destination: Destination; query?: string; reviewBookmark?: boolean };
 type Viewer = {
   citation: SearchCitation;
   status: 'loading' | 'ready' | 'error';
@@ -63,10 +63,10 @@ export function WorkbenchSearchScreen(props: {
   const [workspace, setWorkspace] = useState<string>();
   const [index, setIndex] = useState('');
   const [picker, setPicker] = useState(false);
-  const [activity, setActivity] = useState<Activity>('Search');
-  const [impact, setImpact] = useState(false);
+  const [activity, setActivity] = useState<Activity>(props.command?.activity ?? 'Search');
+  const [impact, setImpact] = useState(props.command?.reviewBookmark === true);
   const impactScope = JSON.stringify([props.project.id, props.project.namespace, props.project.revision, props.project.state, props.project.members, props.project.truncated]);
-  useLayoutEffect(() => { setImpact(false); }, [impactScope]);
+  useLayoutEffect(() => { setImpact(props.command?.reviewBookmark === true); }, [impactScope]);
   const [busy, setBusy] = useState(false);
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
@@ -160,6 +160,7 @@ export function WorkbenchSearchScreen(props: {
     const command = props.command;
     if (!command) return;
     navigate(command.activity, false);
+    if (command.reviewBookmark) setImpact(true);
     setTreeFilter(command.tree);
     if(command.tree || treeFilter){serial.current++;setBusy(false);setResult(undefined);setProblem('');setViewer(undefined);}
     if (command.tree) input.current?.focus();

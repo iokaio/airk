@@ -107,6 +107,41 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
     }
   });
 
+test('Management Review opens the chosen project directly on changed-file evidence', { skip: !browserAvailable }, async () => {
+  const lookup = Promise.withResolvers();
+  const fixture = await projectShellFixture(files, { beforeDescribe: () => lookup.promise });
+  let browser;
+  const reviewPath = '/admin/spaces/service/manage/search#review/changes';
+  const bookmark = projectBase + '/workbench/search#review/changes';
+  const current = name => 'document.querySelector(' + JSON.stringify('.wk-rail nav [aria-label="' + name + '"]') + ')';
+  try {
+    browser = await browserHarness();
+    await browser.call('Page.navigate', { url: fixture.origin + reviewPath });
+    const link = 'document.querySelector(' + JSON.stringify('main a[href="' + bookmark + '"]') + ')';
+    await browser.observed(link);
+    await browser.evaluate(link + '.click()');
+    await browser.observed('location.pathname+location.hash===' + JSON.stringify(bookmark) + ' && !!document.querySelector(".wk-header h1")');
+    assert.equal(await browser.evaluate('document.querySelector(".wk-header h1").textContent'), 'Evidence desk');
+    assert.equal(await browser.evaluate(current('Search') + '.getAttribute("aria-current")'), null);
+    assert.equal(await browser.evaluate(current('Evidence desk') + '.getAttribute("aria-current")'), 'page');
+    lookup.resolve();
+    const task = 'document.querySelector(".project-impact fieldset select")';
+    await browser.observed(task + '?.value === "changes"');
+    assert.equal(await browser.evaluate('document.querySelector(".wk-breadcrumb strong").textContent'), projectName);
+    assert.equal(await browser.evaluate('document.querySelector(".project-impact fieldset label:nth-of-type(2) option:nth-of-type(2)").textContent'), 'Payout export');
+    assert.ok(fixture.requests.some(call => call.operation === 'project.describe' && call.path.includes(projectBase.split('/').at(-1))));
+    assert.equal(fixture.requests.some(call => call.operation === 'search.call'), false);
+    await browser.evaluate(current('Search') + '.click()');
+    await browser.observed(current('Search') + '?.getAttribute("aria-current") === "page" && location.hash === ""');
+    await browser.evaluate('history.back()');
+    await browser.observed(current('Evidence desk') + '?.getAttribute("aria-current") === "page" && ' + task + '?.value === "changes"');
+    assert.equal(await browser.evaluate('location.pathname+location.hash'), bookmark);
+  } finally {
+    lookup.resolve();
+    try { await browser?.close(); } finally { await fixture.close(); }
+  }
+});
+
 test('the Indexes sidebar link opens the in-page Index Library from project management and Workbench',
   { skip: !browserAvailable, timeout: 30_000 }, async () => {
     const fixture = await projectShellFixture(files);

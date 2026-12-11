@@ -4,7 +4,7 @@ import { bindAppearanceControl, browserAppearancePreference } from '../../ui/src
 import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
-import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
+import { browserPath, parseBrowserPath, LOCAL_SCORING_ANCHOR, PICKER, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, dropSession } from './session';
 import { endsSession } from './envelope';
@@ -25,7 +25,8 @@ async function start(): Promise<void> {
     render(<App initialGate={{ kind: 'invalid-page' }} browserView="overview" />, root);
     return;
   }
-  const searchAnchor = route.area === 'workbench' && route.view === 'search' && hash === LOCAL_SCORING_ANCHOR;
+  const searchAnchor = route.area === 'workbench' && route.view === 'search'
+    && (hash === LOCAL_SCORING_ANCHOR || hash === WORKBENCH_REVIEW_ANCHOR);
   const evidenceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'search'
     && isBrowserEvidenceRoute(hash.slice(1));
   const workspaceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'agents'

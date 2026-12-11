@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { browserPath, parseBrowserPath, PICKER, type BrowserRoute } from './browserRoutes';
+import { browserPath, parseBrowserPath, PICKER, WORKBENCH_REVIEW_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { BrowserFeedback } from './BrowserFeedback';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { BrowserComposer } from './BrowserComposer';
@@ -169,18 +169,21 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       }} setup={setupView}/>;
   }
   const page = route.area === 'manage' ? projectManagementPages[route.view] : undefined;
+  const reviewBookmark = route.area === 'workbench' && route.view === 'search' && window.location.hash === WORKBENCH_REVIEW_ANCHOR;
   const destination = page?.destination ?? (route.area === 'workbench'
-    ? route.view === 'search' ? 'Search' : route.view === 'records' ? 'Local records' : 'Conversation'
+    ? route.view === 'search' ? (reviewBookmark ? 'Evidence desk' : 'Search') : route.view === 'records' ? 'Local records' : 'Conversation'
     : undefined);
   const title = observation?.state === 'not_found' ? 'Project space not found'
-    : page?.title ?? route.view[0].toUpperCase() + route.view.slice(1).replaceAll('-', ' ');
+    : page?.title ?? (reviewBookmark ? 'Evidence desk' : route.view[0].toUpperCase() + route.view.slice(1).replaceAll('-', ' '));
   const unavailable = problem || observation?.state === 'not_found';
   const fallbackName = route.view === 'help' ? 'Help'
     : route.area === 'manage' ? (unavailable ? 'Project unavailable' : 'Project loading')
     : (unavailable ? 'Workspace unavailable' : 'Workspace loading');
   return <>{workbench.Shell({
     className: 'wk-theme', brandTitle: route.view === 'help' ? 'AIRK Help' : route.area === 'manage' ? 'AIRK Management' : 'AIRK Workbench', project: project?.name ?? fallbackName, title, destination, tree: [],
-    destinations: projectPageDestinations, link: item => projectDestinationPath(space, item), onNavigate: navigate,
+    destinations: reviewBookmark ? [...projectPageDestinations, 'Evidence desk'] : projectPageDestinations,
+    link: item => projectDestinationPath(space, item) + (item === 'Evidence desk' ? WORKBENCH_REVIEW_ANCHOR : ''),
+    onNavigate: item => { if (!reviewBookmark || item !== 'Evidence desk') navigate(item); },
     mainRef: node => { main.current = node; },
     switchProject: <><a href={PICKER}>Project picker</a>{' '}
       <a data-help-action="help" href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Help</a></>,

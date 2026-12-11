@@ -14,6 +14,7 @@ export type BrowserRoute =
   | { space: string; area: 'workbench'; view: 'compose' | 'records'; record?: string };
 
 export const LOCAL_SCORING_ANCHOR = '#local-scoring';
+export const WORKBENCH_REVIEW_ANCHOR = '#review/changes';
 export const WORKSPACE_SWITCHING_ANCHOR = '#agents?view=workspaces';
 export const PICKER = '/admin/spaces/service/manage/index-library';
 export { projectId };

@@ -2,7 +2,7 @@
 import type { JSX } from 'preact';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { useEffect, useState } from 'preact/hooks';
-import { browserPath, LOCAL_SCORING_ANCHOR } from './browserRoutes';
+import { browserPath, LOCAL_SCORING_ANCHOR, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
 import { listProjects, type KnownProject } from './projectSpace';
 
 const pickerTitles = {
@@ -22,7 +22,7 @@ function ProjectLinks({ project, purpose }: { project: KnownProject; purpose: Pi
     case 'search':
       return <a class="admin-action" aria-label={'Search ' + project.name} href={search}>Open Workbench</a>;
     case 'review':
-      return <a class="admin-action" aria-label={'Review project ' + project.name} href={search}>Open Workbench</a>;
+      return <a class="admin-action" aria-label={'Review project ' + project.name} href={search + WORKBENCH_REVIEW_ANCHOR}>Open Workbench</a>;
     case 'records':
       return <a class="admin-action" aria-label={project.name + ' records'} href={browserPath({ space, area: 'workbench', view: 'records' })}>View records</a>;
     case 'scoring':
@@ -56,7 +56,6 @@ export function BrowserProjects({ purpose = 'workspace' }: { purpose?: PickerPur
   const heading = purpose === 'workspace' ? 'browser-projects' : purpose + '-projects';
   return <section class="panel" aria-labelledby={heading}>
     <h2 id={heading}>{pickerTitles[purpose]}</h2>
-    {purpose === 'review' && <p>In Workbench, open Evidence desk, then Impact and agent facts.</p>}
     {problem ? <p role="alert">{problem} <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload projects</button></p>
       : projects === undefined ? <p role="status">Loading projects…</p>
       : projects.length ? <ul class="admin-projects">{projects.map(project => <li key={project.id}>

@@ -307,7 +307,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         await browser.observed('!window.beforeAdminReload && document.querySelector("main h1")?.textContent === "Review"');
         await browser.observed('document.querySelector(".admin-projects")?.innerText.includes("Coastal Atlas workspace")');
         const link = await browser.evaluate('document.querySelector(".admin-projects a").getAttribute("href")');
-        assert.equal(link, '/admin/spaces/' + project + '/workbench/search');
+        assert.equal(link, '/admin/spaces/' + project + '/workbench/search#review/changes');
         assert.equal(await browser.evaluate('location.hash'), '#review/changes');
         assert.deepEqual(requests.slice(start).map(row => row.operation), ['service.health', 'catalog.page']);
         assert.equal(await browser.evaluate('document.querySelector("main").innerText.includes(' + JSON.stringify(project) + ')'), false);
