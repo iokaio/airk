@@ -96,12 +96,25 @@ test('every project bookmark uses the Workbench shell and retains its destinatio
       const detail = fixture.requests.find(request => request.operation === 'catalog.detail');
       assert.equal(detail?.body?.catalog_detail?.entity?.id, await browser.evaluate(logField + '.value'));
       await browser.evaluate(loadLogs + '.click()');
-      await browser.observed('document.querySelector(".wk-main").innerText.includes("0 of 0 loaded entries shown")');
+      await browser.observed('document.querySelector(".wk-main").innerText.includes("No recent log entries for Payout export.")');
+      const projectPanel = 'document.querySelector(".wb-project-coverage")';
+      assert.equal(await browser.evaluate(projectPanel + '.innerText.includes(' + JSON.stringify(projectRoot) + ')'), false);
+      assert.equal(await browser.evaluate('document.querySelector(".wk-main").innerText.includes("0 of 0 loaded entries shown")'), false);
+      const pathDisclosure = projectPanel + '.querySelector(".airk-source-path")';
+      assert.equal(await browser.evaluate(pathDisclosure + '.open'), false);
+      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("summary").innerText'), 'Show folder path');
+      await browser.evaluate(pathDisclosure + '.querySelector("summary").click()');
+      assert.equal(await browser.evaluate(pathDisclosure + '.querySelector("p").innerText'), projectRoot);
+      await browser.evaluate(pathDisclosure + '.querySelector("summary").click()');
       const project = projectBase.split('/').at(-1);
       assert.deepEqual(fixture.requests.find(request => request.operation === 'logs.project_recent'), {
         path: '/admin/api/v1/spaces/' + project + '/call/logs.project_recent', operation: 'logs.project_recent',
         body: { scoped_logs: { request: { project: logBinding, limit: 32 } } },
       });
+      const directory = process.env.AIRK_UI_REVIEW_DIRECTORY;
+      if (directory && process.env.AIRK_UI_REVIEW_SCENES?.split(',').includes('project-folder-logs')) {
+        for (const path of await captureFixturePage(browser, { origin: fixture.origin, directory, scene: 'project-folder-logs' })) console.log(path);
+      }
       await browser.evaluate('history.back()');
       await browser.observed('location.pathname.endsWith("/manage/overview") && document.querySelector(".wk-header h1")?.textContent === "Project overview"');
     } finally {

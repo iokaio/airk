@@ -505,7 +505,7 @@ window.adminReply = function(message) {
   await browser.evaluate('{ const field = ' + folderPicker + '; field.value = ' + JSON.stringify(binding)
     + '; field.dispatchEvent(new Event("change", { bubbles: true })); }');
   await click('Check folder logs');
-  await contains('No recent logs');
+  await contains('No recent log entries for Coastal Atlas.');
   assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(previousNotice) + ')'), false);
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "logs.project_recent").payload.body'),
     { scoped_logs: { request: { project: binding, limit: 32 } } });

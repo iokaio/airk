@@ -77,10 +77,12 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     assert.equal(page.project, fixture.binding);
     assert.ok(Array.isArray(page.records));
     const count = page.records.filter(record => record.project === fixture.binding).length;
-    await port.text(count + ' of ' + page.records.length + ' loaded entries shown.');
+    if (page.records.length > 0) await port.text(count + ' of ' + page.records.length + ' loaded entries shown.');
+    if (count === 0) await port.text('No recent log entries for ' + fixture.indexName + '.');
+    if (page.tail_truncated) await port.text('Older entries are outside this view.');
+    if (page.malformed_records) await port.text('Some entries could not be read.');
     const visible = await port.snapshot();
     assert.ok(!visible.includes(fixture.binding) && !visible.includes(fixture.indexId));
-    if (count === 0) await port.text('No recent logs');
     let captures;
     const directory = process.env.AIRK_MANAGEMENT_LIVE_CAPTURE_DIRECTORY;
     if (directory) {

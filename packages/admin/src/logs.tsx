@@ -88,6 +88,7 @@ export function Logs({ target, project, onTargetChange }: { target?: LogTarget; 
   const records = Array.isArray(page?.records) ? page.records.filter((entry): entry is LogRecord =>
     entry !== null && typeof entry === 'object' && !Array.isArray(entry)) : [];
   const matches = records.filter(entry => (!filter?.job || entry.job === filter.job) && (!selection || entry.project === selection));
+  const selectedName = member ? memberNames.resolve('index', member.id).label : selection ? names.nameOf(selection) : undefined;
   const pending = logs.phase === 'pending';
   const canRead = !pending && !!session && (space ? !!selected?.binding : !filter?.project || isDigest(filter.project) && !browserOwner);
   return <Panel title="Recent service logs">
@@ -115,9 +116,10 @@ export function Logs({ target, project, onTargetChange }: { target?: LogTarget; 
     </p>}
     {pending && ui.LoadingState({ message: 'Checking recent logs…' })}
     {page && <>
-      <p role="status">{matches.length} of {records.length} loaded entries shown.
-        {page.tail_truncated ? ' Older entries are outside this view.' : ''}
-        {page.malformed_records ? ' Some entries could not be read.' : ''}</p>
+      {(records.length > 0 || page.tail_truncated || !!page.malformed_records) && <p role="status">
+        {records.length > 0 && `${matches.length} of ${records.length} loaded entries shown. `}
+        {page.tail_truncated && 'Older entries are outside this view. '}
+        {!!page.malformed_records && 'Some entries could not be read.'}</p>}
       {matches.length > 0 ? ui.CompactTable({
         label: 'Log entries', rows: matches, key: (entry) => String(records.indexOf(entry)),
         columns: [
@@ -128,7 +130,8 @@ export function Logs({ target, project, onTargetChange }: { target?: LogTarget; 
             ? 'Last seen ' + new Date(entry.previous_exit.last_log_unix_ms).toLocaleString()
             : entry.code ? presentError({ code: entry.code }, { action: 'this service request' }).message : '—' },
         ],
-      }) : ui.EmptyState({ title: filter?.job ? 'No loaded entries match this job' : 'No recent logs' })}
+      }) : ui.EmptyState({ title: filter?.job ? 'No loaded entries match this job'
+        : selectedName ? `No recent log entries for ${selectedName}.` : 'No recent logs' })}
     </>}
     {showingRequest && <><ProblemLine state={logs} /><Complete state={logs} /></>}
   </Panel>;
