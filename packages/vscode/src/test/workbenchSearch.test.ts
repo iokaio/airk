@@ -233,6 +233,7 @@ function passageSearchFixture(options: {
     const incarnation = '39'.repeat(16), revision = '94'.repeat(32);
     const publication = { token: ['airk-r1', incarnation, 3, revision].join(':'), collection, generation: 3, incarnation, revision };
     const files = Array.from({ length: options.sourceCount ?? 25 }, (_, i) => 'docs/source-' + (i + 1) + '.md');
+    const followUpFiles = files.map((_, i) => 'docs/follow-up-' + (i + 1) + '.md');
     const hash = '16'.repeat(32);
     const origin = (file: string) => ({
         index_id: index, source_root_id: rootId, source_relative_path: file,
@@ -248,6 +249,7 @@ function passageSearchFixture(options: {
         members: [{ index_id: index, outcome: 'complete', result }], ranking,
     });
     const outlineFiles: string[] = [];
+    const outlineSignals = new Map<string, AbortSignal>();
     let inFlight = 0, peak = 0, finished = 0, refusals = 0;
     let startedAt = 0, nativeAt = 0;
     Object.assign(f.host.windowScope, {
@@ -257,7 +259,7 @@ function passageSearchFixture(options: {
             indexes: [{ id: index, name: 'Coastal Atlas', backing: { root: roots[0].root, collection } }] }),
         refused: () => { refusals++; },
     });
-    f.session.invoke = async argv => {
+    f.session.invoke = async (argv, { signal } = {}) => {
         f.invocations.push([...argv]);
         const args = JSON.parse(argv[argv.indexOf('--args') + 1]);
         const reply = (value: Record<string, unknown>) => ({
@@ -276,8 +278,9 @@ function passageSearchFixture(options: {
         });
         if (argv[2] === 'airk_search') {
             startedAt = performance.now();
-            const hits = [...files, ...files.slice(0, Math.max(0, 32 - files.length))].map((file, i) => ({
-                text: 'Indexed passage ' + (i + 1),
+            const found = args.query === 'Follow-up passage' ? followUpFiles : files;
+            const hits = [...found, ...found.slice(0, Math.max(0, 32 - found.length))].map((file, i) => ({
+                text: args.query + ' ' + (i + 1),
                 citation: { path: file, start_line: 8 + i, end_line: 8 + i, content_hash: hash },
             }));
             const result = reply(combined({ scope_observation, hits }, hits.map((hit, i) => ({
@@ -293,11 +296,14 @@ function passageSearchFixture(options: {
         assert.deepEqual(args.index_ids, [index]);
         assert.deepEqual(args.project_ids, [originProject]);
         outlineFiles.push(file);
+        assert.ok(signal, 'an outline transport exposes its cancellation signal');
+        outlineSignals.set(file, signal);
         peak = Math.max(peak, ++inFlight);
         try {
             await options.beforeOutlineReply(file);
             if (file === files[1]) return reply({ error: { code: 'window_scope_not_granted' } });
-            const facts = file === files[0] ? [{ kind: 'heading', name: 'Reviewed section',
+            const heading = file === files[0] ? 'Reviewed section' : file === followUpFiles[0] ? 'Follow-up section' : undefined;
+            const facts = heading ? [{ kind: 'heading', name: heading,
                 citation: { path: file, start_line: 1, end_line: 40, content_hash: hash } }] : [];
             return reply(combined({ facts }, facts.map(() => ({
                 index_id: index, origin: origin(file), result_pointer: '/members/0/result/facts/0',
@@ -305,9 +311,12 @@ function passageSearchFixture(options: {
         } finally { inFlight--; finished++; }
     };
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine() {} } });
-    return { panel, files, outlineFiles, measurements: () => ({ startedAt, nativeAt, inFlight, peak, finished, refusals }),
-        run: () => f.send({ type: 'search', kind: 'passages', query: 'Indexed passage' }),
-        rendered: () => f.posted.filter(message => message.type === 'state').at(-1)?.state as import('../workbench/contracts').SearchState };
+    const renderedStates = (): import('../workbench/contracts').SearchState[] =>
+        f.posted.filter(message => message.type === 'state').map(message => message.state);
+    return { panel, files, followUpFiles, outlineFiles, outlineSignals, renderedStates,
+        measurements: () => ({ startedAt, nativeAt, inFlight, peak, finished, refusals }),
+        run: (query = 'Indexed passage') => f.send({ type: 'search', kind: 'passages', query }),
+        rendered: () => renderedStates().at(-1)! };
 }
 
 test('Workbench posts 32 usable passages before the 25 optional outlines and updates completed sources independently', async () => {
@@ -357,6 +366,51 @@ test('Workbench posts 32 usable passages before the 25 optional outlines and upd
     }
 });
 
+test('A superseded Workbench search closes its outline transports and cannot update the next results', async () => {
+    let releaseFirstSearch!: () => void;
+    const firstSearchOutlines = new Promise<void>(resolve => { releaseFirstSearch = resolve; });
+    const fixture = passageSearchFixture({
+        beforeOutlineReply: file => file.startsWith('docs/source-') ? firstSearchOutlines : Promise.resolve(),
+    });
+    const { panel, files, followUpFiles, outlineFiles, outlineSignals, rendered, renderedStates, run, measurements } = fixture;
+    const heldFiles = files.slice(0, 4);
+    await panel.open();
+    try {
+        run();
+        await until(() => outlineFiles.length >= 4 || !!rendered()?.error, 'search A did not start its optional reads');
+        assert.equal(rendered().error, undefined);
+        assert.equal(rendered().results[0].name, 'source-1.md');
+        assert.deepEqual(outlineFiles, heldFiles);
+        assert.equal(measurements().finished, 0);
+        const signals = heldFiles.map(file => outlineSignals.get(file)!);
+        assert.ok(signals.every(signal => !signal.aborted));
+
+        run('Follow-up passage');
+        await until(() => rendered()?.query === 'Follow-up passage'
+            && (rendered().titleReads?.length === 25 || !!rendered().error), 'search B did not settle');
+        const second = rendered();
+        assert.equal(second.error, undefined);
+        assert.equal(second.results.length, 32);
+        assert.equal(second.results[0].name, 'Follow-up section');
+        assert.equal(second.results[0].text, 'Follow-up passage 1');
+        assert.ok(signals.every(signal => signal.aborted), 'all four of A’s active transports were closed');
+        assert.deepEqual(outlineFiles, [...heldFiles, ...followUpFiles]);
+
+        // Model a late successful response even after the caller cancelled.
+        const beforeLateReplies = renderedStates().length;
+        releaseFirstSearch();
+        await until(() => measurements().finished === 29, 'the four late outline replies did not return');
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.deepEqual(renderedStates().slice(beforeLateReplies), [], 'the superseded replies posted no updates or errors');
+        assert.deepEqual(rendered().results, second.results);
+        assert.deepEqual(rendered().titleReads, second.titleReads);
+        assert.deepEqual(outlineFiles, [...heldFiles, ...followUpFiles], 'A did not start any new reads');
+    } finally {
+        panel.dispose();
+        releaseFirstSearch();
+    }
+});
+
 test('Workbench bounds optional outline requests even when a search reply exceeds its requested limit', async () => {
     const fixture = passageSearchFixture({ sourceCount: 35, beforeOutlineReply: async () => {} });
     await fixture.panel.open();
@@ -373,10 +427,13 @@ test('Workbench bounds optional outline requests even when a search reply exceed
 });
 
 test('Workbench measures first results with a 32-hit, 25-source scoped latency fixture', async t => {
+    const baseline = process.env.AIRK_TEST_SEARCH_LATENCY_BASELINE;
+    let releaseOutlines!: () => void;
+    const outlines = new Promise<void>(resolve => { releaseOutlines = resolve; });
     const fixture = passageSearchFixture({
-        panelPath: process.env.AIRK_TEST_SEARCH_LATENCY_BASELINE,
+        panelPath: baseline,
         beforeNativeReply: () => simulatedDelay(150),
-        beforeOutlineReply: () => simulatedDelay(40),
+        beforeOutlineReply: () => baseline ? simulatedDelay(40) : outlines,
     });
     await fixture.panel.open();
     try {
@@ -387,9 +444,13 @@ test('Workbench measures first results with a 32-hit, 25-source scoped latency f
         assert.equal(fixture.rendered().error, undefined);
         assert.equal(fixture.rendered().busy, false);
         assert.equal(fixture.rendered().results.length, 32);
+        assert.equal(finished, baseline ? 25 : 0, 'first results post while all optional reads are gated on the fixed editor');
         t.diagnostic('first results ' + (first - startedAt).toFixed(1) + ' ms · native reply ' + (nativeAt - startedAt).toFixed(1)
             + ' ms · post-reply ' + (first - nativeAt).toFixed(1) + ' ms · ' + finished + ' outlines finished · peak ' + peak);
-    } finally { fixture.panel.dispose(); }
+    } finally {
+        fixture.panel.dispose();
+        releaseOutlines();
+    }
 });
 
 test('tree search sends exact native node filters and refuses foreign hits before follow-up reads', async () => {
