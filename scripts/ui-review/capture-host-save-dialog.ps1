@@ -36,6 +36,9 @@ public static class SaveDialogWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flag);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
@@ -124,8 +127,12 @@ function Bounds([IntPtr]$window) {
     }
     return [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
 }
-$monitor = [Windows.Forms.Screen]::FromHandle($main).WorkingArea
+$screen = [Windows.Forms.Screen]::FromHandle($main)
+$monitor = $screen.WorkingArea
 try {
+    if ([SaveDialogWindow]::IsZoomed($main)) {
+        [SaveDialogWindow]::ShowWindow($main, 9) | Out-Null
+    }
     foreach ($size in @(@{ Name = 'panel'; Width = 1280; Height = 800 },
                         @{ Name = 'browser'; Width = 1520; Height = 1000 })) {
         $x = $monitor.Left + 8
@@ -135,19 +142,35 @@ try {
         if (![SaveDialogWindow]::SetWindowPos($main, [IntPtr]::Zero, $x, $y, $width, $height, 0x14)) {
             throw 'The private Code window could not be resized.'
         }
-        $frame = Bounds $main
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        do {
+            [SaveDialogWindow]::DwmFlush() | Out-Null
+            $frame = Bounds $main
+            if ([Math]::Abs($frame.Width - $width) -le 32 -and [Math]::Abs($frame.Height - $height) -le 32) {
+                break
+            }
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw "The private editor did not resize to ${width}x${height}. Observed $frame."
+            }
+        } while ($true)
         $modal = Bounds $dialog
         $left = $frame.Left + [int](($frame.Width - $modal.Width) / 2)
         $top = $frame.Top + [int](($frame.Height - $modal.Height) / 2)
         if (![SaveDialogWindow]::SetWindowPos($dialog, [IntPtr]::Zero, $left, $top, 0, 0, 0x15)) {
             throw 'The native save dialog could not be positioned inside its editor.'
         }
-        [SaveDialogWindow]::DwmFlush() | Out-Null
-        $frame = Bounds $main
-        $modal = Bounds $dialog
-        if ([SaveDialogWindow]::GetForegroundWindow() -ne $dialog -or !$frame.Contains($modal) -or !$monitor.Contains($frame)) {
-            throw 'The screenshot would include content outside the private editor.'
-        }
+        [SaveDialogWindow]::SetForegroundWindow($dialog) | Out-Null
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        do {
+            [SaveDialogWindow]::DwmFlush() | Out-Null
+            $frame = Bounds $main
+            $modal = Bounds $dialog
+            $foreground = [SaveDialogWindow]::GetForegroundWindow() -eq $dialog
+            if ($foreground -and $frame.Contains($modal) -and $screen.Bounds.Contains($frame)) { break }
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw "The private editor crop was rejected. Editor $frame. Dialog $modal. Monitor $($screen.Bounds). Dialog foreground: $foreground."
+            }
+        } while ($true)
         $file = Join-Path $directory ('n27-save-recipe-bundle-' + $Palette + '-' + $size.Name + '.png')
         Assert-AirkOutputPathObservation -Path $file -Root $directory -Identity $identity | Out-Null
         if (Test-Path -LiteralPath $file) { throw 'The native screenshot file already exists.' }
