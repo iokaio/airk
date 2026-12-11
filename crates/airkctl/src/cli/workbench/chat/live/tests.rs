@@ -13,11 +13,25 @@ use std::{
 
 #[test]
 fn witnessed_run_picker_lists_named_runs_once_and_guides_an_empty_session() {
-    use airk_core::workbench_records::{AssertionOutcome, CaseSelection, CaseWitness};
     let mut review = cases::CaseReview::default();
     let empty = review.run_choices();
     assert!(empty.contains("No witnessed runs are available in this session."));
     assert!(empty.contains("open a saved case decision from Records"));
+    let (index, run, witness) = witnessed_run_fixture();
+    review.remember_run(index, run, &witness);
+    review.remember_run(index, run, &witness);
+    let choices = review.run_choices();
+    assert_eq!(choices.matches("bin/exporter.exe").count(), 1);
+    assert!(choices.contains("1. Build: bin/exporter.exe · Fixture: cases/settlements.xlsx"));
+    assert!(!choices.contains(&index.to_string()) && !choices.contains(&"ab".repeat(32)));
+}
+
+fn witnessed_run_fixture() -> (
+    airk_core::index_catalog::IndexId,
+    airk_core::workbench_records::WorkbenchId,
+    airk_core::workbench_records::CaseWitness,
+) {
+    use airk_core::workbench_records::{AssertionOutcome, CaseSelection, CaseWitness};
     let hash = "ab".repeat(32);
     let index = "idx_22222222222222222222222222222222";
     let root = "src_33333333333333333333333333333333";
@@ -38,12 +52,60 @@ fn witnessed_run_picker_lists_named_runs_once_and_guides_an_empty_session() {
         [AssertionOutcome::Passed; 2],
     )
     .unwrap();
-    review.remember_run(index.parse().unwrap(), run, &witness);
-    review.remember_run(index.parse().unwrap(), run, &witness);
-    let choices = review.run_choices();
-    assert_eq!(choices.matches("bin/exporter.exe").count(), 1);
-    assert!(choices.contains("1. Build: bin/exporter.exe · Fixture: cases/settlements.xlsx"));
-    assert!(!choices.contains(index) && !choices.contains(&hash));
+    (index.parse().unwrap(), run, witness)
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires a dedicated visible console for the approved UI capture"]
+fn capture_windowed_console_results() {
+    let title: Vec<_> = "AIRK Host Review Private"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: The inspector names only the inherited console of this isolated fixture process.
+    assert_ne!(
+        unsafe { windows_sys::Win32::System::Console::SetConsoleTitleW(title.as_ptr()) },
+        0
+    );
+    let mut terminal = Terminal::open().unwrap();
+    let summary = super::views::read_summary(
+        "session_map",
+        &serde_json::json!({
+            "schema":"airk.agent.map/1", "publication":"fixture-publication", "focus":"components",
+            "files":3,"budget_tokens":1000,"approximate_tokens":80,"cuts":[],
+            "text":"Service owns the payout queue.\nThe exporter reads the settlement date."
+        }),
+    )
+    .unwrap();
+    let mut cases = cases::CaseReview::default();
+    let empty = cases.run_choices();
+    let (index, run, receipt) = witnessed_run_fixture();
+    cases.remember_run(index, run, &receipt);
+    let available = cases.run_choices();
+    let deadline = Instant::now() + Duration::from_secs(150);
+    let command_lines = console_commands().collect::<Vec<_>>().join("\n");
+    let screens = [
+        ("Session map", summary.as_str(), "/map components"),
+        (
+            "Open a witnessed QA run",
+            available.as_str(),
+            "/case open 1",
+        ),
+        ("Open a witnessed QA run", empty.as_str(), "/case open"),
+        ("Workbench tasks", command_lines.as_str(), ""),
+    ];
+    let mut page = 0;
+    while Instant::now() < deadline {
+        let (title, body, command) = screens[page];
+        let screen = Screen::new(title, "Coastal Atlas · Codex", title, body);
+        terminal.paint(&screen, command, 0).unwrap();
+        match terminal.read().unwrap() {
+            Some(Input::Command) => page = (page + 1) % screens.len(),
+            Some(Input::Quit) => return,
+            _ => {}
+        }
+    }
 }
 
 #[cfg(windows)]
