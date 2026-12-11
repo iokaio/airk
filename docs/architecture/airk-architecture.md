@@ -510,7 +510,7 @@ Paths below are repository-relative unless qualified by a crate. Private roots a
 | `crates/airk-catalog-control/`, `crates/airk-frontend/` | Catalog mutations and service-side client/read adapters | Owning source/tests; I1/I2/I3 where crossed |
 | `crates/airk-inference/`, `crates/airk-supervisor/` | Inference lifetime and in-process workers | Owning source/tests and `docs/architecture/process-model.md` |
 | `crates/airk-installer/`, `crates/airk-service/`, `crates/airk-cli/` | Installation, resident service/setup and thin `airksvc` executable | Service `src/setup_role/CONTRACT.md`; Core install-record contract |
-| `packages/vscode/` | VS Code host, Workbench, Management and Workbench Help | I2 plus `docs/split/contracts.md` |
+| `packages/vscode/` | VS Code host, Workbench, Management and Help | I2 plus `docs/split/contracts.md` |
 | `packages/admin/` | Browser/Admin presentation and shared UI workflows | I3 plus `docs/split/contracts.md` |
 | `scripts/`, `.github/workflows/` | Checks, packaging, installers and release workflows | `CONTRIBUTING.md`, `docs/development/ci-and-builds.md`, script tests |
 | `temp/`, `.airk/` and private fixture/state subpaths under `artifacts/` (listed in the current campaign instructions) | Local scratch and private/index state. Never staged, packaged or published. | none |
