@@ -14,7 +14,6 @@ const successor = '8'.repeat(64);
 const handle = '9'.repeat(32);
 const retry = { retry: { id: job } };
 const operation = 'jobs.retry';
-const input = (body: unknown) => ({ type: 'native', operation, body });
 
 test('the editor retains the original lost retry through Refresh and navigation', { timeout: 5000 }, async () => {
     const subscription = () => ({ dispose() {} });
@@ -68,13 +67,22 @@ test('the editor retains the original lost retry through Refresh and navigation'
     let receive!: (message: unknown) => void;
     let state!: ManagementState;
     let waiting: { predicate(value: ManagementState): boolean; resolve(value: ManagementState): void } | undefined;
+    let pending: { requestId: string; resolve(result: unknown): void } | undefined;
+    let serial = 0;
     const webview = {
-        postMessage: async (message: { state: ManagementState }) => {
-            state = message.state;
-            if (waiting?.predicate(state)) {
-                const done = waiting;
-                waiting = undefined;
-                done.resolve(state);
+        postMessage: async (message: { type: string; state?: ManagementState; requestId?: string; result?: unknown }) => {
+            if (pending && message.type === 'management.admin-result' && pending.requestId === message.requestId) {
+                const held = pending;
+                pending = undefined;
+                held.resolve(message.result);
+            }
+            if (message.state) {
+                state = message.state;
+                if (waiting?.predicate(state)) {
+                    const done = waiting;
+                    waiting = undefined;
+                    done.resolve(state);
+                }
             }
             return true;
         },
@@ -84,43 +92,47 @@ test('the editor retains the original lost retry through Refresh and navigation'
         waiting = { predicate, resolve };
         receive(message);
     });
+    const rpc = (operation?: string, body?: unknown) => new Promise<unknown>(resolve => {
+        const requestId = 'management-fixture-' + ++serial;
+        pending = { requestId, resolve };
+        receive(operation ? { v: 1, epoch: 1, type: 'admin.call', requestId, operation, payload: { body } }
+            : { v: 1, epoch: 1, type: 'admin.session', requestId });
+    });
     const onJobs = (value: ManagementState) => value.screen === 'jobs' && !value.busy;
     const retries = (value: ManagementState) => value.observations.filter(row => row.operation === operation);
-    const onRetryCount = (count: number) => (value: ManagementState) => onJobs(value) && retries(value).length === count;
-    const onRead = (screen: ManagementState['screen'], previous: string) => (value: ManagementState) =>
-        value.screen === screen && !value.busy && value.observations[0]?.id !== previous && value.observations.length > 0;
+    const onService = (value: ManagementState) => value.screen === 'service' && !value.busy && value.observations.length > 0;
 
     try {
         (controller as unknown as { attach(panel: WebviewPanel): void }).attach({ webview, onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as WebviewPanel);
-        await send({ type: 'screen', screen: 'jobs' }, onRead('jobs', ''));
-        const busy = await send({ type: 'native', operation: 'jobs.get', body: { job: { id: job } } },
-            value => value.observations.some(row => row.operation === 'jobs.get'));
-        const refusal = busy.observations.find(row => row.operation === 'jobs.get');
+        await send({ type: 'screen', screen: 'jobs' }, onJobs);
+        assert.deepEqual(await rpc(), { epoch: 1, serviceInstance: identity.serviceInstance, pending: [] });
+        await rpc('jobs.get', { job: { id: job } });
+        const refusal = state.observations.find(row => row.operation === 'jobs.get');
         assert.deepEqual(refusal?.output, retryDelayError);
         assert.equal(refusal?.retryable, true);
         assert.equal(refusal?.retryAfterMs, 275);
 
-        await send(input(retry), onRetryCount(1));
-        const lost = await send(input({ prepared: handle }), onRetryCount(2));
-        const retained = retries(lost);
+        await rpc(operation, retry);
+        await rpc(operation, { prepared: handle });
+        const retained = retries(state);
+        assert.equal(retained.length, 2);
         assert.deepEqual(transmitted, [retry, { prepared: handle }]);
         assert.equal(retained[1].retryable, null);
 
-        const refreshed = await send({ type: 'refresh' }, onRead('jobs', lost.observations[0].id));
+        const refreshed = await send({ type: 'refresh' }, onJobs);
         assert.deepEqual(retries(refreshed), retained);
-
-        const service = await send({ type: 'screen', screen: 'service' }, onRead('service', ''));
+        const service = await send({ type: 'screen', screen: 'service' }, onService);
         assert.deepEqual(retries(service), []);
-        const restored = await send({ type: 'screen', screen: 'jobs' }, onRead('jobs', ''));
+        const restored = await send({ type: 'screen', screen: 'jobs' }, onJobs);
         assert.deepEqual(retries(restored), retained);
 
-        const refused = await send(input(retry), onRetryCount(3));
-        assert.equal(retries(refused)[2].error, 'admin_ui_original_preparation_required');
+        assert.deepEqual(await rpc(operation, retry), { refusal: 'admin_ui_original_preparation_required' });
+        assert.equal(retries(state)[2].error, 'admin_ui_original_preparation_required');
         assert.deepEqual(transmitted, [retry, { prepared: handle }]);
 
-        const recovered = await send(input({ recover: handle }), onRetryCount(4));
+        await rpc(operation, { recover: handle });
         assert.deepEqual(transmitted, [retry, { prepared: handle }, { recover: handle }]);
-        assert.deepEqual(retries(recovered)[3].output, {
+        assert.deepEqual(retries(state)[3].output, {
             schema: 'airk-admin/1', ok: true, operation, result: { job: { id: successor } },
         });
         assert.equal(state.screen, 'jobs');

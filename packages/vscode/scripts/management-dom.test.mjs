@@ -1,0 +1,549 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
+import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.mjs';
+
+const require = createRequire(import.meta.url);
+const { managementHtml } = require('../out/management/webview.js');
+const fixture = JSON.parse(readFileSync(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8'));
+const nonce = 'fixture-nonce';
+const html = managementHtml(nonce).replace('</head>', `<script nonce="${nonce}">
+window.fixtureMessages = [];
+window.acquireVsCodeApi = () => ({
+  postMessage(message) {
+    window.fixtureMessages.push(message);
+    if (message.type === 'appearance.ready' || message.type === 'appearance.set') {
+      const mode = message.mode ?? 'dark';
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'appearance.state', mode } }));
+    }
+  },
+});
+</script></head>`);
+
+test('Management scoring exposes loading, unavailable, ready, and error states with closed technical details', {
+  skip: browserAvailable ? false : 'The private headless browser is unavailable',
+}, async t => {
+  const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await browserHarness();
+  t.after(async () => {
+    try { await browser.close(); }
+    finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
+  });
+
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Page.navigate', { url: origin });
+  await browser.observed('window.fixtureMessages.some(message => message.type === "ready")');
+  assert.equal(await browser.evaluate('document.querySelectorAll("#navigation button").length'), 9);
+  assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
+  const state = {
+    screen: 'scoring', busy: true, ready: { trusted: true, nativeEnabled: true, service: 'ready' },
+    observations: [], workspaceChoices: [], workspaceFolders: [],
+  };
+  async function show(update) {
+    Object.assign(state, update);
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message", {data: {type: "state", state: ' + JSON.stringify(state) + '}}))');
+  }
+  const page = 'document.querySelector("#shared-management")';
+  const captureDirectory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
+  async function captureScoring(scene) {
+    if (!captureDirectory) return;
+    assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").textContent'), 'Local scoring status');
+    t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory: captureDirectory, scene }) }));
+  }
+  const includes = value => page + '?.innerText.includes(' + JSON.stringify(value) + ')';
+  function read(output, ok = true) {
+    return {
+      id: 'scoring-read', operation: 'workbench.scoring_status', input: { argv: ['scoring', 'status', '--output', 'json'] },
+      output, ok, capturedAt: '2026-12-10T00:00:00.000Z', retryable: false, ...(ok ? {} : { error: 'scoring_owner_required' }),
+    };
+  }
+
+  await show({});
+  await browser.observed(includes('Checking local scoring…'));
+  await captureScoring('editor-scoring-loading');
+  assert.equal(await browser.evaluate(page + '.querySelectorAll("input").length'), 0);
+
+  const missing = { ...fixture.status, ...fixture.readiness.find(row => row.verification === 'missing') };
+  await show({ busy: false, observations: [read(missing)] });
+  await browser.observed(includes('Search is available in ordinary order.'));
+  assert.equal(await browser.evaluate(page + '.querySelector("details.airk-technical-details").open'), false);
+  assert.equal(await browser.evaluate(includes(missing.model_revision)), false);
+  await captureScoring('editor-scoring-unavailable');
+  await browser.evaluate(page + '.querySelector(".airk-technical-details summary").click()');
+  const details = await browser.evaluate(page + '.querySelector(".airk-technical-details pre").textContent');
+  assert.deepEqual(JSON.parse(details).output, missing);
+  await browser.evaluate(page + '.querySelector(".airk-technical-details summary").click()');
+
+  const ready = { ...fixture.status, search_enabled: true, verification: 'verified', availability: 'verified' };
+  await show({ observations: [read(ready)] });
+  await browser.observed(includes('Local scoring is ready'));
+  assert.deepEqual(await browser.evaluate('[...' + page + '.querySelectorAll("input[type=checkbox]")].map(node => node.checked)'),
+    [ready.search_enabled, ready.screen_context_enabled]);
+  await captureScoring('editor-scoring');
+  await browser.evaluate(page + '.querySelector(".airk-scoring-choice button").click()');
+  await browser.observed(includes('Turn off sort passage search results'));
+  await captureScoring('editor-scoring-review');
+  const apply = '[aria-label="Review Sort passage search results"] button';
+  await browser.evaluate(page + '.querySelector(' + JSON.stringify(apply) + ').click()');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.find(message => message.type === "scoring-setting")'),
+    { type: 'scoring-setting', setting: 'search', enabled: false, expectedRevision: ready.configuration_revision });
+
+  await show({ observations: [read({ code: 'scoring_owner_required' }, false)] });
+  await browser.observed(page + '.querySelector("[role=alert]") !== null');
+  assert.equal(await browser.evaluate(includes('scoring_owner_required')), false);
+  assert.equal(await browser.evaluate(page + '.querySelector(".airk-technical-details").open'), false);
+  await captureScoring('editor-scoring-error');
+
+  assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").textContent'), 'Local scoring status');
+  await browser.evaluate('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Back to Workbench").click()');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
+  await browser.evaluate('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Help").click()');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
+  assert.equal(await browser.evaluate('document.querySelector("[placeholder*=Topic]")'), null);
+});
+
+test('Management mounts shared pages using scoped fixture responses and named controls', {
+  skip: browserAvailable ? false : 'The private headless browser is unavailable',
+}, async t => {
+  const index = 'idx_' + '24'.repeat(16), set = 'prj_' + '15'.repeat(16), binding = '35'.repeat(32);
+  const instance = '46'.repeat(16), namespace = '57'.repeat(16), job = '68'.repeat(32);
+  const timestamp = 1796925600000;
+  const folder = 'C:\\Projects\\Coastal Atlas';
+  const settings = { schema: 'airk.settings/1', section: '', revision: '1234567890abcdef', entries: [
+    { key: 'workbench.records.conversation.capture', value: 'outline' },
+    { key: 'workbench.records.conversation.retention', value: 'days_90' },
+  ] };
+  const indexRow = { kind: 'index', value: { id: index, name: 'Coastal Atlas', tombstone: false,
+    backing: { root: folder, binding }, definition_revision: 1, source_revision: 1, source_import: 'complete' } };
+  const setRow = { kind: 'project', value: { id: set, name: 'Field guides', defaults_revision: 1, scope_revision: 1, definition_revision: 1 } };
+  const source = 'src_' + '37'.repeat(16);
+  const sourceRow = { kind: 'source', value: { id: source, index_id: index, owner: true, canonical_path: folder, aliases: [], enabled: true } };
+  const running = { kind: 'job_running', job, job_kind: 'index', project: binding, sequence: 1, observed_unix_ms: timestamp };
+  const status = { index_state: 'available', health: 'ok', files: 248, chunks: 1000, semantic_readiness: { state: 'ready' }, freshness: { state: 'idle' } };
+  const replies = {
+    'agents.endpoint': { status: 'agent_endpoint', endpoint: { url: 'http://127.0.0.1:9898/mcp', state: 'ready' }, manual: [] },
+    'indexes.list': { status: 'projects', page: { revision: 1, projects: [], after: null } },
+    'events.page': { status: 'events', page: { namespace, oldest_sequence: 1, snapshot_through: 1, events: [running] } },
+    'requests.list': { status: 'requests', pending: [] },
+    'scope.defaults': { status: 'workspace_scope_defaults', entries: [] },
+    'logs.recent': { status: 'logs', page: { records: [{ kind: 'service_started', observed_unix_ms: timestamp }], tail_truncated: false } },
+    'storage.inventory': { status: 'storage_inventory', inventory: { locations: [{ path: 'C:/Fixture AIRK storage', bytes: 2048, complete: true }] } },
+    'catalog.policy_status': { status: 'catalog_policy_status', index_id: index,
+      snapshot: { operation_id: '35'.repeat(16), policy: { denies: [] } } },
+    'service.health': { status: 'health', observation: { instance } },
+    'service.resources': { status: 'resources', observation: { configuration: { query_concurrency: 2 }, running_jobs: 1 } },
+  };
+  const rebuildRequired = { ...status, index_state: 'unavailable', index_error: {
+    code: 'vector_engine_reindex_required', collection: 'coastal-atlas', expected_engine: 'candle-cpu',
+    indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476',
+    retryable: false, action: 'reindex', message: 'This index was built with a previous vector engine. Open Management and reindex it to search again.',
+  } };
+  const requests = { instance, namespace, indexRow, setRow, sourceRow, status, rebuildRequired, replies, empty: false };
+  const bundled = html.replace('window.fixtureMessages = [];', `
+window.fixtureMessages = [];
+window.managementFixture = ${JSON.stringify(requests)};
+window.adminReply = function(message) {
+  const f = window.managementFixture;
+  if (!message.requestId) return;
+  let result;
+  if (message.type === 'management.catalog-export') result = JSON.stringify({ pages: [{ rows: [{ id: '1:/page/items/0', label: 'Coastal Atlas' }] }] });
+  else if (message.type === 'admin.session') result = { epoch: 1, serviceInstance: f.instance, pending: [] };
+  else if (message.type === 'management.index-status') result = { ok: true, output: { structuredContent: f.status, isError: false } };
+  else if (message.type === 'admin.call') {
+    let output = f.replies[message.operation] ?? {};
+    if (message.operation === 'catalog.page') {
+      const request = message.payload.body.catalog_page.request;
+      const { kind } = request;
+      const items = f.empty ? [] : kind === 'indexes' ? [f.indexRow] : kind === 'projects' ? [f.setRow] : kind === 'sources' ? [f.sourceRow] : [];
+      const page = Number(request.after?.after ?? 0);
+      const continuation = kind === 'indexes' && f.partialNames && page < 16
+        ? { namespace: f.namespace, revision: 1, after: String(page + 1) } : null;
+      output = { status: 'catalog_page', page: { namespace: f.namespace, revision: 1, items, continuation } };
+    }
+    if (message.operation === 'catalog.detail') output = { status: 'catalog_detail', detail: { namespace: f.namespace, revision: 1, item: f.indexRow } };
+    if (message.operation === 'catalog.index_setup_draft') {
+      const { name, primary_root, data_root, collection, setup_watch } = message.payload.body.catalog_index_setup_draft.selection;
+      const binding = 'ac'.repeat(32);
+      output = { status: 'catalog_index_setup_draft', draft: { storage_action: 'create',
+        preview_digest: '92'.repeat(32), request: { name, setup_watch,
+          registration: { root: primary_root, data_root, binding, collection }, sources: [{ owner: true, canonical_path: primary_root }] } } };
+      result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
+        operation: message.operation, review: '42'.repeat(16), result: output }) } };
+    } else if (message.operation === 'catalog.index_setup_apply') {
+      const refusal = f.setupState === 'refused' || f.setupState === 'unknown';
+      const httpStatus = f.setupState === 'refused' ? 403 : f.setupState === 'unknown' ? 503 : 200;
+      const error = f.setupState === 'refused' ? { code: 'folder_not_readable', class: 'forbidden', retryable: false }
+        : { code: 'catalog_index_setup_outcome_unknown', class: 'unavailable', retryable: false };
+      const request = { nonce: '19'.repeat(16), state: f.setupState };
+      result = { epoch: 1, current: true, reply: { httpStatus, body: JSON.stringify({ schema: 'airk-admin/1',
+        operation: message.operation, ok: !refusal, ...(refusal ? { error } : { request, result: { status: 'catalog_index_setup_applied',
+          receipt: { index_id: f.indexRow.value.id, stage: f.setupState === 'completed' ? 'ready' : 'prepared' } } }) }) } };
+      if (f.pauseSetup) {
+        window.completeSetup = () => window.dispatchEvent(new MessageEvent('message', { data: {
+          type: 'management.admin-result', requestId: message.requestId, result,
+        } }));
+        return;
+      }
+    } else if (message.operation === 'catalog.index_setup_receipt') {
+      output = { status: 'catalog_index_setup_receipt', receipt: { index_id: f.indexRow.value.id, stage: 'ready' } };
+      result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
+        operation: message.operation, result: output }) } };
+    } else if (message.operation === 'jobs.enqueue') {
+      result = { epoch: 1, current: true, reply: { httpStatus: 503, body: JSON.stringify({ schema: 'airk-admin/1', ok: false,
+        operation: message.operation, error: { code: 'service_request_outcome_unknown', class: 'unavailable', retryable: false } }) } };
+    } else result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true, operation: message.operation, result: output }) } };
+  }
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'management.admin-result', requestId: message.requestId, result } }));
+};
+`).replace('window.fixtureMessages.push(message);', 'window.fixtureMessages.push(message); window.adminReply(message);');
+
+  const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(bundled));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await browserHarness();
+  t.after(async () => {
+    try { await browser.close(); }
+    finally { t.diagnostic(JSON.stringify({ browser_ownership: browser.observation })); }
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Page.navigate', { url: origin });
+  await browser.observed('window.fixtureMessages.some(message => message.type === "ready")');
+  const observation = (operation, output) => ({
+    id: operation, operation, output, input: {}, ok: true, retryable: false, capturedAt: new Date(timestamp).toISOString(),
+  });
+  const baseline = {
+    ready: { trusted: true, nativeEnabled: true, service: 'ready' }, busy: false, workspaceChoices: [],
+    workspaceFolders: [folder], observations: [], serviceInstance: instance,
+  };
+  const panel = 'document.querySelector("#shared-management")';
+  async function show(screen, state = {}) {
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message", {data: {type: "state", state: '
+      + JSON.stringify({ ...baseline, screen, ...state }) + '}}))');
+  }
+  async function contains(text) {
+    try { await browser.observed(panel + '?.innerText.includes(' + JSON.stringify(text) + ')'); }
+    catch (error) { assert.fail('Missing ' + text + ' in ' + await browser.evaluate(panel + '?.innerText') + '\n' + error.message); }
+  }
+  async function click(label, selector = '#shared-management button') {
+    const expression = '[...document.querySelectorAll(' + JSON.stringify(selector)
+      + ')].find(button => !button.closest("[hidden]") && !button.disabled && button.textContent.trim() === ' + JSON.stringify(label) + ')';
+    await browser.observed(expression + ' != null');
+    await browser.evaluate(expression + '.click()');
+  }
+  async function capture(scene, expandedTechnicalDetails = false) {
+    if (!expandedTechnicalDetails) assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(index) + ')'), false);
+    assert.equal(await browser.evaluate('!!document.querySelector("#navigation [aria-current=page]")'), true);
+    assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
+    const directory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
+    if (directory) t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory, scene }) }));
+  }
+
+  await browser.evaluate('window.managementFixture.empty = true');
+  await show('indexes');
+  await contains('Add your first folder');
+  await contains('Your original files stay in place.');
+  await contains('Open the setup guide');
+  for (const label of ['Filter loaded indexes', 'Load more', '0 shown', 'Export']) {
+    assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(label) + ')'), false);
+  }
+  await click('Open the setup guide');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
+  await capture('editor-indexes-empty');
+  await browser.evaluate('window.managementFixture.empty = false');
+  await show('jobs');
+  await contains('Recent jobs');
+  await contains('Coastal Atlas');
+  await capture('editor-jobs');
+  await click('Events');
+  await contains('Recent events');
+  await contains('1 event shown');
+  await capture('editor-jobs-events');
+  await click('Requests');
+  await contains('Saved requests');
+  await contains('No requests are waiting.');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("0 saved requests")'), false);
+  await capture('editor-jobs-requests');
+  await click('Logs');
+  await click('Check recent service logs');
+  await contains('Service started');
+  await capture('editor-jobs-logs');
+  await click('Usage');
+  await contains('Show usage');
+  await capture('editor-jobs-usage');
+  await show('indexes');
+  await contains('Coastal Atlas');
+  await browser.evaluate('window.managementFixture.partialNames = true');
+  await show('jobs');
+  await contains('Load more folders');
+  await capture('editor-jobs-partial-folders');
+  await click('Load more folders');
+  await browser.observed('!' + panel + '.innerText.includes("Load more folders")');
+  assert.equal(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.page").payload.body.catalog_page.request.expected_catalog_revision'), 1);
+  await browser.evaluate('window.managementFixture.partialNames = false');
+  await show('indexes');
+  await contains('Coastal Atlas');
+  await contains('248');
+  await capture('editor-indexes');
+  await browser.evaluate('document.querySelector("#shared-management .wb-export > summary").click()');
+  await click('Select rows', '#shared-management .wb-export button');
+  await contains('Filter rows on export');
+  const exported = await browser.evaluate('window.fixtureMessages.findLast(message => message.type === "management.catalog-export").capture');
+  assert.equal(exported.kind, 'catalog');
+  assert.deepEqual(exported.selection, { mode: 'complete' });
+  assert.equal(exported.pages[0].request.catalog_page.request.kind, 'indexes');
+  assert.deepEqual(exported.pages[0].response.envelope.result.page.items, [indexRow]);
+  await browser.evaluate('document.querySelector("#shared-management .wb-export > summary").click()');
+  const filter = '#shared-management .catalog-list input[type=search]';
+  await browser.evaluate('(() => { const input = document.querySelector(' + JSON.stringify(filter) + '); input.value = "no match"; input.dispatchEvent(new Event("input", { bubbles: true })); })()');
+  await contains('No matching entries');
+  await capture('editor-indexes-filtered');
+  await click('Clear filter');
+  await contains('Coastal Atlas');
+  await browser.evaluate('window.managementFixture.status = window.managementFixture.rebuildRequired');
+  await click('Coastal Atlas', '#shared-management table button');
+  await contains('Selected index · Coastal Atlas');
+  await click('Check status');
+  await contains('Review rebuild');
+  await capture('editor-indexes-selected');
+  for (const [label, expected] of [
+    ['Sources', 'Change sources'], ['Access', 'Index sets containing it'], ['Settings', 'Check settings'],
+    ['Progress', 'Indexing progress'], ['Maintenance', 'Check what will change'],
+  ]) {
+    await click(label);
+    await contains(expected);
+    await capture('editor-indexes-' + label.toLowerCase());
+  }
+  await click('Overview');
+  await click('Review rebuild');
+  await contains('Rebuild Coastal Atlas');
+  await capture('editor-indexes-review');
+  assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "jobs.enqueue")'), false);
+  await click('Rebuild Coastal Atlas');
+  await contains('Change could not be confirmed');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.filter(message => message.operation === "jobs.enqueue").map(message => message.payload.body)'),
+    [{ enqueue: { project: binding, kind: 'rebuild' } }]);
+  await capture('editor-indexes-unknown');
+  await contains('Look for a Rebuild job for Coastal Atlas');
+  await click('Open Jobs and logs');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'screen', screen: 'jobs' });
+  await show('service');
+  await contains('The service is running');
+  await contains('Some measurements were unavailable.');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Unavailable of Unavailable")'), false);
+  await capture('editor-service');
+  await click('Review restart');
+  await contains('Stop AIRK Service for restart');
+  await capture('editor-service-restart-review');
+  await click('Cancel');
+  await click('Review stop');
+  await contains('Stop AIRK Service');
+  await capture('editor-service-stop-review');
+  await click('Cancel');
+  await click('Storage');
+  await click('Check storage');
+  await contains('2,048 bytes');
+  await capture('editor-service-storage');
+  await click('Verification');
+  await contains('Verification and recovery');
+  await capture('editor-service-verification');
+  await show('agents', { observations: [
+    observation('agents.list', { entries: [{ agent: 'codex', status: null }] }),
+    observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
+  ] });
+  await contains('Codex');
+  await contains('Ready to use');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("127.0.0.1")'), false);
+  await capture('editor-agents');
+  await click('Review connection');
+  await contains('Add the AIRK connection to the selected client configuration.');
+  await capture('editor-agents-review');
+  await click('Cancel');
+  await click('Review repairs');
+  await contains('Check and repair AIRK entries');
+  await capture('editor-agents-repair-review');
+  await click('Cancel');
+  await click('Review disconnection');
+  await contains('Remove the matching AIRK connections');
+  await capture('editor-agents-disconnect-review');
+  await click('Cancel');
+  await show('workspace', { workspaceChoices: [
+    { kind: 'index', id: index, name: 'Coastal Atlas', folder, selected: true },
+    { kind: 'set', id: set, name: 'Field guides', selected: false, memberNames: [folder] },
+  ], workspaceRevision: { namespace, revision: 1 } });
+  await contains('This window');
+  await contains('Field guides');
+  await contains('No workspace defaults are saved');
+  await capture('editor-workspace');
+  await browser.evaluate('document.querySelector(' + JSON.stringify('#shared-management input[value="' + set + '"]') + ').click()');
+  await click('Review selection');
+  await contains('Apply to this window');
+  await capture('editor-workspace-review');
+  await click('Cancel');
+  await browser.evaluate('window.managementFixture.replies["scope.defaults"].entries = ' + JSON.stringify([
+    { folder, index_ids: [index], index_set_ids: [set], applied_unix_ms: timestamp },
+  ]));
+  await click('Check again', '[aria-labelledby=workspace-defaults-heading] button');
+  await click('Edit ' + folder);
+  await capture('editor-workspace-saved-defaults');
+  await click('Review folder default');
+  await contains('Apply folder default');
+  await capture('editor-workspace-saved-default-review');
+  await click('Cancel');
+  await show('records', { observations: [
+    observation('workbench.records.settings', settings),
+    observation('workbench.records.settings.disclosure', { full_text: false }),
+  ] });
+  await contains('Conversation records');
+  await contains('90 days');
+  await capture('editor-records');
+  await show('records', { observations: [
+    observation('workbench.records.settings', settings),
+    { ...observation('workbench.records.settings.disclosure', null), ok: false, error: 'settings_file_unreadable' },
+  ] });
+  await contains('AIRK could not check whether other local programs can read full saved-record text.');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Review access")'), false);
+  await capture('editor-records-access-unavailable');
+  await show('records', { observations: [observation('workbench.records.settings', settings)] });
+  await contains('Conversation records');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Access by other local programs")'), false);
+  const activity = '#shared-management details.panel';
+  await browser.evaluate('document.querySelector(' + JSON.stringify(activity + ' > summary') + ').click()');
+  await contains('Choose a folder to read saved activity');
+  await capture('editor-records-activity-empty');
+  const savedSession = '6a'.repeat(16);
+  const activityScope = { window_scope_selection: { namespace, expected_catalog_revision: 1, index_ids: [index], project_ids: [set] },
+    scope_identity: 'bd'.repeat(32) };
+  const activityState = {
+    workspaceChoices: [{ kind: 'index', id: index, name: 'Coastal Atlas', folder, selected: true }],
+    recordActivityScope: activityScope,
+  };
+  const activityList = {
+    ...observation('agents.sessions', { schema: 'airk.workbench.trail-sessions/1', index_id: index, sessions: [savedSession], next_after: null, scan_limited: false }),
+    input: { index, selection: activityScope },
+  };
+  const trail = {
+    ...observation('trail_query', { structuredContent: { schema: 'airk.workbench.trail-query/1',
+      result: { status: 'found', recording: 'on', client_coverage: 'supported', disclosed_capture: 'outline', gaps: [], next_cursor: null,
+        events: [{ row: { id: '8d'.repeat(16), observed_at_ms: timestamp, witness: { client: 'codex' }, event: { kind: 'command_launch' } } }] } } }),
+    input: { selection: activityScope, request: { arguments: { recording_index: index, session: savedSession } } },
+  };
+  const activitySettings = observation('workbench.records.settings', settings);
+  await show('records', { ...activityState, observations: [activitySettings] });
+  await browser.evaluate('document.querySelector(' + JSON.stringify(activity + ' > summary') + ').click()');
+  await contains('Check saved sessions');
+  await click('Check saved sessions');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-sessions', index });
+  await show('records', { ...activityState, recordActivityPending: true, observations: [activitySettings] });
+  await contains('Reading saved activity…');
+  await capture('editor-records-activity-loading');
+  const activityMetadata = { ...trail, input: { ...trail.input, request: { arguments: { ...trail.input.request.arguments, limit: 1 } } } };
+  await show('records', { ...activityState, observations: [activitySettings, activityList, activityMetadata] });
+  const sessionSelector = activity + ' label:nth-of-type(1) select';
+  await browser.observed('document.querySelectorAll(' + JSON.stringify(sessionSelector) + ').length === 2');
+  await browser.evaluate('(() => { const select = [...document.querySelectorAll(' + JSON.stringify(sessionSelector) + ')].at(-1); select.value = '
+    + JSON.stringify(savedSession) + '; select.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  await click('Read activity');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'run-activity', index, session: savedSession });
+  await show('records', { ...activityState, observations: [activitySettings, activityList, activityMetadata, trail] });
+  await contains('Command started');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify(savedSession) + ')'), false);
+  assert.equal(await browser.evaluate('document.querySelector(' + JSON.stringify(activity + ' .airk-technical-details') + ').open'), false);
+  await capture('editor-records-activity-ready');
+  const error = { ...trail, ok: false, error: 'scoped_read_unavailable' };
+  await show('records', { ...activityState, observations: [activitySettings, activityList, activityMetadata, trail, error] });
+  await contains('Could not load the result');
+  await capture('editor-records-activity-error');
+
+  const hooks = { ...observation('agents.hooks', { events: [{ event: 'SessionEnd', installed: true, current: true }] }),
+    input: { argv: ['agents', 'hooks', 'status', '--client', 'codex'] } };
+  await show('agents', { ...activityState, observations: [activityList, activityMetadata, hooks] });
+  const openDetail = async label => {
+    const target = '[...document.querySelectorAll("#shared-management summary")].find(summary => summary.textContent.trim() === '
+      + JSON.stringify(label) + ')';
+    await browser.observed(target + ' != null');
+    await browser.evaluate(target + '.click()');
+  };
+  await openDetail('Activity recording');
+  await contains('1 activity hook installed for Codex.');
+  await click('Pause activity for this folder…');
+  await contains('This changes whether AIRK records future hook events');
+  await capture('editor-agents-activity-recording-review');
+  await click('Cancel');
+  await openDetail('Activity recording');
+  await openDetail('Browse saved run activity');
+  const agentsSession = 'document.querySelector(' + JSON.stringify('select:has(option[value="' + savedSession + '"])') + ')';
+  await browser.observed(agentsSession + ' !== null');
+  await browser.evaluate('(() => { const select = ' + agentsSession + '; select.value = ' + JSON.stringify(savedSession)
+    + '; select.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  await click('Review session removal');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-sessions', index, session: savedSession });
+  const removal = { ...observation('agents.sessions.preview', { index_id: index, review: 'ca'.repeat(16), plan: { session_id: savedSession, event_count: 4 } }),
+    input: { index, session: savedSession, selection: activityScope } };
+  await show('agents', { ...activityState, observations: [activityList, activityMetadata, hooks, removal] });
+  await contains('Remove 4 saved activity events');
+  await capture('editor-agents-activity-removal-review');
+  await click('Remove saved activity');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'),
+    { type: 'agent-sessions', index, session: savedSession, review: 'ca'.repeat(16) });
+
+  async function fill(label, value) {
+    const selector = '[...document.querySelectorAll("#shared-management label.field")].find(node => !node.closest("[hidden]") && node.textContent.trim() === '
+      + JSON.stringify(label) + ')?.querySelector("input")';
+    await browser.observed(selector + ' != null');
+    await browser.evaluate('(() => { const field = ' + selector + '; field.value = ' + JSON.stringify(value)
+      + '; field.dispatchEvent(new Event("input", { bubbles: true })); })()');
+  }
+
+  for (const [phase, notice] of [
+    ['submitted', 'Folder request sent'],
+    ['accepted', 'Indexing request accepted'],
+    ['completed', 'Folder added'],
+    ['refused', 'Folder could not be read'],
+    ['unknown', 'Change could not be confirmed'],
+  ]) {
+    await show('jobs');
+    await browser.evaluate('window.managementFixture.setupState = ' + JSON.stringify(phase)
+      + '; window.managementFixture.pauseSetup = ' + (phase === 'submitted'));
+    await show('indexes');
+    await click('Add a folder');
+    await fill('Folder to index', folder);
+    await fill('Index storage folder', 'C:/AIRK Fixture/Indexes/Coastal Atlas');
+    await click('Review setup');
+    await contains('AIRK will add this folder to the index library.');
+    assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify('ac'.repeat(32)) + ')'), false);
+    assert.equal(await browser.evaluate(panel + '.innerText.includes(' + JSON.stringify('92'.repeat(32)) + ')'), false);
+    if (phase === 'submitted') await capture('editor-add-folder-review');
+    await click('Add folder');
+    if (phase === 'submitted') {
+      await contains('Adding ');
+      await capture('editor-add-folder-loading');
+      await browser.evaluate('window.completeSetup()');
+    }
+    const outcome = '#shared-management .apply .airk-outcome';
+    await browser.observed('document.querySelector(' + JSON.stringify(outcome)
+      + ')?.innerText.includes(' + JSON.stringify(notice) + ')');
+    assert.equal(await browser.evaluate('document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details') + ').open'), false);
+    await capture('editor-add-folder-' + phase);
+    if (phase === 'unknown') {
+      await click('Check original request', outcome + ' button');
+      assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "catalog.index_setup_receipt").payload.body'),
+        { method: { catalog_index_setup_receipt: {} }, review: '42'.repeat(16) });
+    }
+    if (phase === 'completed') {
+      await browser.evaluate('document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details summary') + ').click()');
+      const details = await browser.evaluate('JSON.parse(document.querySelector(' + JSON.stringify(outcome + ' .airk-technical-details pre') + ').textContent)');
+      assert.equal(details.input.registration.binding, 'ac'.repeat(32));
+      assert.equal(details.response.envelope.result.receipt.index_id, index);
+      await capture('editor-add-folder-technical-details', true);
+    }
+  }
+});

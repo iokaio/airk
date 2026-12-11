@@ -152,7 +152,7 @@ async function editorUi(port,deadline=Date.now()+600000){
         }
     }
     const workbench=expression=>document('!!document.querySelector(".monaco-workbench")',expression,'page');
-    const management=expression=>document("document.title==='AIRK Management' && !!document.querySelector('#readiness')",expression);
+    const management=expression=>document("document.title==='AIRK Management' && !!document.querySelector('#shared-management')",expression);
     async function dispatch(predicate,ready,expression,type='iframe',knownClick=false){
         const diagnostic=beginUiDiagnostic(mutationDiagnostics,{next_dispatch:dispatches+1,type,ready_sha256:require('node:crypto').createHash('sha256').update(ready).digest('hex'),samples:[]});
         const discover=timeout=>until(async()=>{

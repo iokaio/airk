@@ -87,6 +87,64 @@ export class ManagementNative implements vscode.Disposable {
         await this.admin.request(request, () => this.context());
     }
 
+    /** Open the existing private Admin owner for the shared Management renderer. */
+    async requestSharedAdmin(screen: ManagementScreen, request: AdminUiRequest, current: () => boolean): Promise<unknown> {
+        const context = () => {
+            const observed = this.context();
+            return { ...observed, management: current() };
+        };
+        if (request.type === 'admin.session') {
+            const observed = context();
+            if (observed.management && observed.ready && observed.trusted && observed.nativeEnabled && observed.serviceInstance)
+                this.admin.alignService(observed.serviceInstance);
+            return this.admin.request(request, context);
+        }
+        // A renderer close invalidates its own view. The panel retains the host
+        // owner and unresolved preparations until its verified session ends.
+        if (request.type === 'admin.close') return { epoch: this.epoch, closed: true };
+        if (!(MANAGEMENT_OPERATIONS[screen] as readonly Operation[]).includes(request.operation)) throw Error('admin_ui_unsupported');
+        if (request.operation === 'agents.settings_apply') {
+            const live = context();
+            if (request.epoch !== this.epoch || !live.management || !live.ready || !live.trusted || !live.nativeEnabled || !live.serviceInstance)
+                throw Error('admin_ui_unavailable');
+            const receipt = await this.agents.applySettings(request.payload.body);
+            const httpStatus = receipt.ok ? 200 : receipt.nativeError ? 409 : 503;
+            const envelope = receipt.ok
+                ? { schema: 'airk-admin/1', ok: true, operation: request.operation, result: { document: receipt.output } }
+                : { schema: 'airk-admin/1', ok: false, operation: request.operation, error: {
+                    class: receipt.nativeError?.class ?? 'unavailable',
+                    code: receipt.nativeError?.code ?? 'service_request_outcome_unknown',
+                    retryable: receipt.nativeError?.retryable ?? false,
+                    native: receipt.output,
+                } };
+            return { epoch: this.epoch, current: current(), reply: { httpStatus, body: JSON.stringify(envelope) } } satisfies AdminUiObservation;
+        }
+        if (request.operation === 'logs.project_recent') {
+            const observation = await this.call(screen, request.operation, request.payload.body);
+            return { epoch: this.epoch, current: current(), reply: observation.httpStatus === null
+                ? { transport: true, httpStatus: null, message: observation.error ?? 'The scoped log read was unavailable.' }
+                : { httpStatus: observation.httpStatus, body: JSON.stringify(observation.output) } } satisfies AdminUiObservation;
+        }
+        return this.admin.request(request, context);
+    }
+
+    sharedAdminRefusal(screen: ManagementScreen, request: Extract<AdminUiRequest, { type: 'admin.call' }>, failure: unknown): NativeObservation {
+        const code = failure instanceof Error ? failure.message : 'admin_ui_unsupported';
+        const safeCode = /^admin_ui_[a-z_]+$/.test(code) ? code : 'admin_ui_unsupported';
+        return this.observation(screen, request.operation, request.payload.body, null, null, false, safeCode);
+    }
+
+    observeSharedAdmin(screen: ManagementScreen, request: Extract<AdminUiRequest, { type: 'admin.call' }>, response: AdminUiObservation): NativeObservation {
+        const reply = response.reply;
+        if ('transport' in reply) return this.observation(screen, request.operation, request.payload.body, reply, reply.httpStatus, false, reply.message);
+        let output: unknown = reply.body;
+        try { output = JSON.parse(reply.body); } catch { /* Preserve the exact non-JSON body. */ }
+        const envelope = record(output);
+        const ok = reply.httpStatus >= 200 && reply.httpStatus < 300 && envelope?.ok === true;
+        const code = record(envelope?.error)?.code;
+        return this.observation(screen, request.operation, request.payload.body, output, reply.httpStatus, ok, typeof code === 'string' ? code : undefined);
+    }
+
     private async adminCall(screen: ManagementScreen, operation: Operation, input: unknown, scopeSetup = false): Promise<NativeObservation> {
         if (!(MANAGEMENT_OPERATIONS[screen] as readonly string[]).includes(operation)
             && !(scopeSetup && operation === 'search.select_scope')) throw new Error(`Operation ${operation} is not available on ${screen}.`);
@@ -152,8 +210,9 @@ export class ManagementNative implements vscode.Disposable {
         } finally { session.close(); }
     }
 
-    async runActivity(session: string, cursor?: string): Promise<NativeObservation> {
-        const request = { name: 'trail_query', arguments: { session, capture: 'outline', ...(cursor ? { cursor } : {}) } };
+    async runActivity(session: string, cursor?: string, index?: string, summary = false): Promise<NativeObservation> {
+        const request = { name: 'trail_query', arguments: { session, capture: 'outline',
+            ...(index ? { recording_index: index } : {}), ...(cursor ? { cursor } : {}), ...(summary ? { limit: 1 } : {}) } };
         const screen = 'records';
         const scope = this.deps.host.windowScope;
         const selection = scope.identity();
@@ -164,7 +223,8 @@ export class ManagementNative implements vscode.Disposable {
             windowReadFailed: code => scope.refused(code),
         });
         try {
-            if (!current()) throw Error('Choose a Workbench read scope for this window before reading run activity.');
+            if (!current() || index && !scope.managementSelection()?.index_ids.includes(index))
+                throw Error('Choose a Workbench read scope for this window before reading run activity.');
             const response = await transport.request('tools/call', request, 90_000);
             if (!current()) throw Error('The Workbench scope changed while reading run activity.');
             const result = record(record(record(response)?.structuredContent)?.result);
@@ -180,6 +240,39 @@ export class ManagementNative implements vscode.Disposable {
         }
     }
 
+    async listRecordSessions(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>): Promise<NativeObservation> {
+        const scope = this.deps.host.windowScope;
+        const active = scope.identity();
+        if (!active || !scope.managementSelection()?.index_ids.includes(message.index) || message.session || message.review)
+            return this.observation('records', 'agents.sessions', { index: message.index }, null, null, false, 'scope_required');
+        const input = { index: message.index, after: message.after, selection: scope.retryScope() };
+        try {
+            const observed = await this.agents.agent(message);
+            if (scope.identity() !== active)
+                return this.observation('records', 'agents.sessions', input, null, null, false, 'scoped_read_unavailable');
+            return { ...observed, screen: 'records', input: { ...input, original: observed.input } };
+        } catch (error) {
+            return this.observation('records', 'agents.sessions', input, null, null, false,
+                error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    async reviewRecordSession(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>): Promise<NativeObservation> {
+        const scope = this.deps.host.windowScope;
+        const active = scope.identity();
+        const input = { index: message.index, session: message.session, selection: scope.retryScope() };
+        const operation = message.review ? 'agents.sessions.apply' : 'agents.sessions.preview';
+        if (!active || !scope.managementSelection()?.index_ids.includes(message.index) || !message.session)
+            return this.observation('agents', operation, input, null, null, false, 'scope_required');
+        try {
+            const receipt = await this.agents.agent(message, () => scope.identity() === active);
+            return { ...receipt, input: { ...input, original: receipt.input } };
+        } catch (error) {
+            return this.observation('agents', operation, input, null, null, false,
+                error instanceof Error ? error.message : String(error));
+        }
+    }
+
     private folders(): string[] {
         return (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
     }
@@ -189,13 +282,26 @@ export class ManagementNative implements vscode.Disposable {
     } {
         if (!loaded) return { choices: [] };
         const selectedIndexes = new Set(loaded.selectedIndexIds), selectedProjects = new Set(loaded.selectedProjectIds);
-        const choices: WorkspaceChoice[] = [
-            ...loaded.indexes.map(item => ({ kind: 'index' as const, id: String(item.id), name: String(item.name ?? item.id), selected: selectedIndexes.has(String(item.id)) })),
-            ...loaded.projects.map(item => ({ kind: 'set' as const, id: String(item.id), name: String(item.name ?? item.id), selected: selectedProjects.has(String(item.id)) })),
-        ];
-        const reviewed = loaded.namespace !== undefined && loaded.revision !== undefined
+        const indexes = loaded.indexes.map(item => {
+            const id = String(item.id), root = record(item.backing)?.root;
+            return { kind: 'index' as const, id, name: typeof item.name === 'string' ? item.name : 'Unnamed index',
+                folder: typeof root === 'string' ? root : undefined, selected: selectedIndexes.has(id) };
+        });
+        const sets = loaded.projects.map(item => {
+            const id = String(item.id);
+            return { kind: 'set' as const, id, name: typeof item.name === 'string' ? item.name : 'Unnamed index set',
+                memberNames: loaded.indexSetsComplete ? indexes.filter(index => loaded.indexSets?.[index.id]?.includes(id)).map(index => index.folder ?? index.name) : undefined,
+                selected: selectedProjects.has(id) };
+        });
+        const choices: WorkspaceChoice[] = [...indexes, ...sets];
+        const reviewed = !loaded.outOfDate && loaded.namespace !== undefined && loaded.revision !== undefined
             ? { namespace: loaded.namespace, revision: loaded.revision } : undefined;
         return { choices, reviewed };
+    }
+
+    recordActivityFolders(): WorkspaceChoice[] {
+        const selected = this.deps.host.windowScope.managementSelection()?.index_ids ?? [];
+        return this.workspaceSnapshot().choices.filter(choice => choice.kind === 'index' && selected.includes(choice.id));
     }
 
     onWorkspaceChange(listener: () => void): vscode.Disposable {
@@ -204,9 +310,12 @@ export class ManagementNative implements vscode.Disposable {
 
     private async workspace(): Promise<{ observation: NativeObservation; choices: WorkspaceChoice[]; reviewed?: ReviewedWorkspace }> {
         try {
-            const loaded = await this.deps.host.windowScope.readSearchScope();
-            return { ...this.workspaceSnapshot(loaded),
-                observation: this.observation('workspace', 'window.scope', { folders: this.folders() }, loaded, null, true) };
+            const owner = this.deps.host.windowScope;
+            const loaded = await owner.readSearchScope();
+            await owner.readIndexSets();
+            const scope = owner.searchScopeChoices() ?? loaded;
+            return { ...this.workspaceSnapshot(scope),
+                observation: this.observation('workspace', 'window.scope', { folders: this.folders() }, scope, null, true) };
         } catch (error) {
             return { observation: this.observation('workspace', 'window.scope', { folders: this.folders() }, null, null, false,
                 error instanceof Error ? error.message : String(error)), choices: [] };
@@ -235,18 +344,21 @@ export class ManagementNative implements vscode.Disposable {
             () => this.adminCall(screen, 'agents.endpoint', { agent_endpoint: {} }),
             () => this.adminCall(screen, 'agents.settings', { agent_settings: { section: '' } }));
         if (screen === 'agents' && folders.length) calls.push(() => this.agents.list(folders));
-        if (screen === 'records') calls.push(() => this.command(screen, 'workbench.records.settings', ['settings', 'show']));
+        if (screen === 'records') calls.push(
+            () => this.command(screen, 'workbench.records.settings', ['settings', 'show']),
+            () => this.command(screen, 'workbench.records.settings.disclosure', ['records', 'settings', 'disclosure']),
+        );
         if (screen === 'scoring') calls.push(() => this.scoringStatus());
-        if (screen === 'help') {
-            const local = { title: 'Help', screens: ['Indexes and sources', 'Jobs and logs', 'Service and recovery',
-                'Workspace switching', 'Agent connect and repair', 'Record settings', 'Local scoring status'], note: 'This bundled screen guide is available before AIRK Service setup. Native tool and command topics remain available from the exact airk_help response when the service is ready.' };
-            const observations = [this.observation(screen, 'management.help.offline', {}, local, null, true)];
-            if (this.readiness().service === 'ready') observations.push(await this.help(''));
-            return { observations, workspaceChoices: [], workspaceFolders: folders };
-        }
         if (screen === 'workspace') {
             const [scope, defaults] = await Promise.all([this.workspace(), this.command(screen, 'scope.defaults', ['scope', 'defaults'])]);
             return { observations: [scope.observation, defaults], workspaceChoices: scope.choices, workspaceRevision: scope.reviewed, workspaceFolders: folders };
+        }
+        const scope = this.deps.host.windowScope;
+        if (screen === 'agents' || screen === 'records') {
+            const [observations] = await Promise.all([Promise.all(calls.map(call => call())), scope.loadChoices()]);
+            const choices = screen === 'records' ? this.recordActivityFolders()
+                : this.workspaceSnapshot().choices.filter(choice => choice.kind === 'index');
+            return { observations, workspaceChoices: choices, workspaceFolders: folders };
         }
         return { observations: await Promise.all(calls.map(call => call())), workspaceChoices: [], workspaceFolders: folders };
     }
@@ -276,6 +388,10 @@ export class ManagementNative implements vscode.Disposable {
             }
         }
         return this.adminCall(screen, operation, body);
+    }
+
+    indexStatus(indexId: string): Promise<NativeObservation> {
+        return this.command('indexes', 'indexes.status', ['index', 'status', '--index', indexId], {});
     }
 
     async watchStatus(project: string): Promise<NativeObservation> {
@@ -308,7 +424,7 @@ export class ManagementNative implements vscode.Disposable {
         const selection = { index_ids: [...indexIds], project_ids: [...projectIds] };
         const input = { ...selection, namespace: reviewed.namespace, expected_catalog_revision: reviewed.revision };
         try {
-            const grant = await this.deps.host.windowScope.applySearchScope(selection, reviewed);
+            const grant = await this.deps.host.windowScope.applyManagementSelection(selection, reviewed);
             const binding = this.deps.host.windowScope.retryScope();
             return this.observation('workspace', 'window.scope.apply', input, { grant, binding }, null, true);
         } catch (error) {
@@ -327,18 +443,8 @@ export class ManagementNative implements vscode.Disposable {
             '--expected-revision', expectedRevision, ...(capture ? ['--capture', capture] : []), ...(retention ? ['--retention', retention] : [])]);
     }
 
-    async help(topic: string): Promise<NativeObservation> {
-        const session = new AirkctlToolSession(this.deps.airkctl.session, {});
-        try {
-            const output = await session.request('tools/call', { name: 'airk_help', arguments: topic ? { topic } : {} }, 60_000);
-            return this.observation('help', 'airk_help', { topic }, output, null, true);
-        } catch (error) {
-            return this.observation('help', 'airk_help', { topic }, null, null, false, error instanceof Error ? error.message : String(error));
-        } finally { session.close(); }
-    }
-
     recordDisclosure(enabled: boolean): Promise<NativeObservation> {
-        return this.command('records', 'workbench.records.settings.disclosure', ['records', 'settings', 'disclosure', '--full-text', String(enabled)]);
+        return this.command('records', 'workbench.records.settings.disclosure.apply', ['records', 'settings', 'disclosure', '--full-text', String(enabled)]);
     }
 
     dispose(): void { void this.admin.close().catch(error => console.error('AIRK management close failed', error)); }

@@ -42,7 +42,7 @@ export class AgentManagementHost {
         }
     }
 
-    async agent(message: AgentManagementMessage): Promise<NativeObservation> {
+    async agent(message: AgentManagementMessage, active: () => boolean = () => true): Promise<NativeObservation> {
         const ready = this.readiness();
         if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready') throw new Error('AIRK agent management is unavailable.');
         const folders = this.folders();
@@ -74,7 +74,7 @@ export class AgentManagementHost {
             case 'agent-hooks':
                 return this.agentCommand('agents.hooks', ['agents', 'hooks', message.action, '--client', message.client]);
             case 'agent-sessions':
-                return this.trailSessions(message);
+                return this.trailSessions(message, active);
             case 'agent-silence':
                 return this.agentCommand('agents.silence', ['agents', 'silence', ...(message.project ? [message.project] : []),
                     ...(message.action === 'remove' ? ['--remove'] : [])]);
@@ -83,7 +83,7 @@ export class AgentManagementHost {
         }
     }
 
-    private async trailSessions(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>): Promise<NativeObservation> {
+    private async trailSessions(message: Extract<AgentManagementMessage, { type: 'agent-sessions' }>, active: () => boolean): Promise<NativeObservation> {
         const generation = ++this.trailGeneration;
         const argv = ['agents', 'sessions', '--index', message.index];
         if (message.after) argv.push('--after', message.after);
@@ -93,12 +93,12 @@ export class AgentManagementHost {
             if (!preview || preview.index !== message.index || preview.session !== message.session || preview.review !== message.review)
                 throw new Error('Review the current native removal preview first.');
             const approved = await vscode.window.showWarningMessage(
-                'Remove ' + preview.count + ' Activity events from session ' + preview.session + ' in index ' + preview.index + '?',
+                'Remove ' + preview.count + ' saved activity events from the reviewed session?',
                 { modal: true }, 'Remove reviewed Activity');
             if (approved !== 'Remove reviewed Activity') return this.observation('agents.sessions.cancelled',
                 { index: message.index, session: message.session, review: message.review }, null, null, true);
             const ready = this.readiness();
-            if (this.trailGeneration !== generation || this.trailPreview !== preview
+            if (!active() || this.trailGeneration !== generation || this.trailPreview !== preview
                 || !ready.trusted || !ready.nativeEnabled || ready.service !== 'ready')
                 throw new Error('AIRK permissions or the reviewed selection changed.');
             this.trailPreview = undefined;
@@ -126,14 +126,21 @@ export class AgentManagementHost {
         if (!listed.ok) return listed;
         const entries = agentEntries(listed.output);
         if (!entries.length) return listed;
-        const items = entries.map(entry => ({ label: entry.agent + ' · ' + entry.serverKey, description: entry.file,
-            detail: [entry.scope, entry.transport, entry.status ?? 'status unavailable'].join(' · '), entry }));
-        const selected = await vscode.window.showQuickPick(items, { title: 'Disconnect AIRK agent entries',
-            placeHolder: 'Select exact entries to remove', canPickMany: true });
+        const labels: Readonly<Record<string, string>> = {
+            claude: 'Claude Code', codex: 'Codex', vscode: 'GitHub Copilot', copilot: 'GitHub Copilot',
+        };
+        const items = entries.map(entry => ({
+            label: Object.hasOwn(labels, entry.agent) ? labels[entry.agent] : 'AIRK agent connection',
+            description: entry.file,
+            detail: entry.scope === 'project' ? 'Workspace configuration' : 'User configuration',
+            entry,
+        }));
+        const selected = await vscode.window.showQuickPick(items, { title: 'Disconnect AIRK agents',
+            placeHolder: 'Choose the agent connections to remove', canPickMany: true });
         if (!selected?.length) return listed;
-        const answer = await vscode.window.showWarningMessage('Remove ' + selected.length + ' selected AIRK agent entries?',
-            { modal: true }, 'Remove exact entries');
-        if (answer !== 'Remove exact entries') return listed;
+        const answer = await vscode.window.showWarningMessage('Disconnect the selected AIRK agents?',
+            { modal: true, detail: selected.map(item => item.label + ' · ' + item.description).join('\n') }, 'Disconnect agents');
+        if (answer !== 'Disconnect agents') return listed;
         const ready = this.readiness();
         if (!ready.trusted || !ready.nativeEnabled || ready.service !== 'ready'
             || folders.some(folder => !this.folders().includes(folder)))

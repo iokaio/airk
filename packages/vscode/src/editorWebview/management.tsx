@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: Apache-2.0
+import { h, render, type JSX } from 'preact';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { presentResult } from '../../../ui/src/resultPresenter';
+import { AgentActivityHooks, Agents, type AgentActivityOwner, type AgentConnectionView } from '../../../admin/src/agents';
+import { AgentProfiles, type EditorAgentProfiles } from '../../../admin/src/AgentProfiles';
+import { AgentSettings } from '../../../admin/src/settings';
+import { ServiceWorkspace } from '../../../admin/src/service';
+import { indexStatusView, READINESS_LABEL } from '../../../admin/src/indexStatus';
+import { IndexLibrary } from '../../../admin/src/indexLibrary';
+import { NativeCatalogExport } from '../../../admin/src/WorkbenchExportControls';
+import { WorkspaceDefaults, type LiveWorkspace } from '../../../admin/src/workspaceDefaults';
+import type { CallResult } from '../../../admin/src/api';
+import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
+import { Usage } from '../../../admin/src/usage';
+import { presentationComponents } from '../../../ui/src/presentation';
+import type { AdminUiRequest } from '../adminUiContract';
+import { createManagementPort } from './managementPort';
+import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../../../admin/src/recordSettings';
+import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
+import { LocalScoring } from '../../../admin/src/localScoring';
+import { nativeScoringStatus } from '../scoringPresentation';
+import type { CatalogExportRequest, IndexStatusRequest, PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
+
+const ui = presentationComponents<JSX.Element>(h);
+
+const technical = (observation: PublicManagementObservation) => ({
+  operation: observation.operation,
+  observedAt: observation.capturedAt,
+  input: observation.input,
+  output: observation.output,
+});
+
+const diagnostic = (observation: PublicManagementObservation) => ({
+  code: observation.nativeError?.code ?? observation.error,
+  retryable: observation.retryable ?? undefined,
+  retry_after_ms: observation.retryAfterMs,
+});
+
+export function renderScoring(root: HTMLElement, state: ScoringPanelState, send: (message: ScoringChange | { type: 'refresh' }) => void) {
+  const last = [...state.observations].reverse().find(observation => observation.operation === 'workbench.scoring_status');
+  const status = last?.ok ? nativeScoringStatus(last.output) : undefined;
+  const change = state.scoringChange;
+  const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
+  render(<LocalScoring pending={state.busy} refresh={() => send({ type: 'refresh' })}
+    applying={state.scoringApplying}
+    change={ready ? change => send({ type: 'scoring-setting', ...change }) : undefined}
+    observation={last && (status ? { kind: 'ready', status, publicResult: technical(last) }
+      : { kind: 'failed', diagnostic: diagnostic(last), publicResult: technical(last) })}
+    result={change && {
+      label: change.message.setting === 'search' ? 'Sort passage search results' : 'Select screen context',
+      confirmed: change.receipt.ok,
+      diagnostic: diagnostic(change.receipt),
+      publicResult: technical(change.receipt),
+      dispatch: change.receipt.nativeError ? 'not-sent' : 'unknown',
+    }} />, root);
+}
+
+
+
+type RecordRequest = { type: 'refresh' | 'recipes' } | ({ type: 'record-settings' } & RecordPolicyChange)
+  | { type: 'record-disclosure'; enabled: boolean }
+  | { type: 'agent-sessions'; index: string; after?: string }
+  | { type: 'run-activity'; index: string; session: string; cursor?: string }
+  | { type: 'screen'; screen: 'workspace' };
+
+export function renderRecords(root: HTMLElement, state: SharedState, send: (message: RecordRequest) => void) {
+  const row = [...state.observations].reverse().find(observation => observation.operation === 'workbench.records.settings');
+  const value = row?.ok ? row.output as Partial<SettingsDocument> | null : undefined;
+  const document = value?.section === '' && typeof value.revision === 'string' && Array.isArray(value.entries) ? value as SettingsDocument : undefined;
+  const disclosure = [...state.observations].reverse().find(observation => observation.operation === 'workbench.records.settings.disclosure');
+  const fullText = disclosure?.ok ? (disclosure.output as { full_text?: unknown })?.full_text : undefined;
+  const changed = [...state.observations].reverse().find(observation => observation.operation === 'workbench.records.settings.set'
+    || observation.operation === 'workbench.records.settings.disclosure.apply');
+  const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
+  render(<RecordSettings document={document} pending={state.busy}
+    activity={<SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}
+      folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.recordActivityPending === true}
+      observations={state.observations}
+      scope={state.recordActivityScope}
+      chooseFolders={() => send({ type: 'screen', screen: 'workspace' })}
+      list={(index, after) => send({ type: 'agent-sessions', index, ...(after ? { after } : {}) })}
+      read={(index, session, cursor) => send({ type: 'run-activity', index, session, ...(cursor ? { cursor } : {}) })}
+    />}
+    diagnostic={row && !document ? diagnostic(row) : undefined}
+    publicResult={row && { settings: technical(row), access: disclosure && technical(disclosure) }}
+    fullText={typeof fullText === 'boolean' ? fullText : undefined}
+    accessUnavailable={disclosure !== undefined && typeof fullText !== 'boolean'}
+    refresh={() => send({ type: 'refresh' })} recipes={ready ? () => send({ type: 'recipes' }) : undefined}
+    save={ready ? change => send({ type: 'record-settings', ...change }) : undefined}
+    disclose={ready ? enabled => send({ type: 'record-disclosure', enabled }) : undefined}
+    result={changed && { ok: changed.ok, publicResult: technical(changed) }} />, root);
+}
+
+type WorkspaceWire = ScoringPanelState & {
+  workspaceChoices: readonly {
+    kind: 'index' | 'set'; id: string; name: string; folder?: string; memberNames?: readonly string[]; selected: boolean;
+  }[];
+  workspaceRevision?: { namespace: string; revision: number };
+};
+
+type WorkspaceMessage = { type: 'workspace'; indexIds: string[]; projectIds: string[]; reviewed: NonNullable<WorkspaceWire['workspaceRevision']> };
+type SharedState = WorkspaceWire & { screen: string; serviceInstance?: string; workspaceFolders: string[];
+  focusedIndex?: string; error?: string; serviceAdmin?: { kind: string };
+  lifecycle?: { phase: string };
+  recordActivityScope?: unknown;
+  recordActivityPending?: boolean;
+};
+type AgentRequest = { type: 'agent-clients' | 'agent-repair' | 'agent-disconnect' | 'open-folder' }
+  | { type: 'agent-connect'; client: 'claude' | 'codex' | 'vscode'; project: string }
+  | { type: 'agent-skills' | 'agent-level'; agent: AgentCli }
+  | { type: 'agent-level-change'; update: PermissionUpdate }
+  | { type: 'agent-skill-change'; change: SkillChange }
+  | { type: 'agent-hooks'; client: 'claude' | 'codex' | 'copilot'; action: 'status' | 'install' | 'repair' | 'remove' }
+  | { type: 'agent-silence'; action: 'list' | 'add' | 'remove'; project?: string }
+  | { type: 'agent-sessions'; index: string; after?: string; session?: string; review?: string }
+  | { type: 'run-activity'; index: string; session: string; cursor?: string };
+type SharedRequest = CatalogExportRequest | AgentRequest | { type: 'service-command' | 'service-reconnect' } | AdminUiRequest | IndexStatusRequest | WorkspaceMessage | { type: 'refresh' | 'open-workbench' | 'open-guides'; } | { type: 'screen'; screen: 'jobs' | 'workspace' };
+type SharedProps = { state: SharedState; send(message: SharedRequest): void };
+
+let sharedPage: { root: HTMLElement; props: SharedProps } | undefined;
+const owner = createManagementPort(() => { if (sharedPage) showPage(sharedPage.root, sharedPage.props); });
+const libraryParams = new URLSearchParams();
+
+function workspaceWindow(state: WorkspaceWire, send: (message: SharedRequest) => void): LiveWorkspace {
+  const last = [...state.observations].reverse().find(observation => observation.operation === 'window.scope.apply');
+  return {
+    choices: state.workspaceChoices,
+    reviewed: state.workspaceRevision,
+    pending: state.busy,
+    apply: (indexIds, projectIds, reviewed) => send({ type: 'workspace', indexIds, projectIds, reviewed }),
+    refresh: () => send({ type: 'refresh' }),
+    result: last && { ok: last.ok, publicResult: technical(last) },
+  };
+}
+
+async function indexStatus(id: string, send: SharedProps['send']): Promise<CallResult> {
+  const observed = await owner.indexStatus(id, send);
+  if (!observed) return { kind: 'no_session' };
+  if (observed.ok) return { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+    result: { status: 'tool_result', result: observed.output } } };
+  const error = observed.nativeError;
+  return { kind: 'failed', status: 409, envelope: { schema: 'airk-admin/1', ok: false,
+    error: { class: 'refused', code: error?.code ?? 'index_read_unavailable', retryable: error?.retryable ?? false,
+      retry_after_ms: error?.retry_after_ms, native: observed.output } } };
+}
+
+function agentView(state: SharedState, send: SharedProps['send']): AgentConnectionView {
+  const find = (operation: string) => [...state.observations].reverse().find(row => row.operation === operation && row.ok)?.output;
+  const checks = (find('workbench.clients') as { clients?: AgentConnectionView['checks'] } | undefined)?.clients;
+  const connections = (find('agents.list') as { entries?: AgentConnectionView['connections'] } | undefined)?.entries;
+  return {
+    folders: state.workspaceFolders,
+    ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready',
+    checks, connections,
+    results: state.observations.map(technical),
+    openFolder: () => send({ type: 'open-folder' }),
+    check: () => send({ type: 'agent-clients' }),
+    connect: (client, project) => send({ type: 'agent-connect', client, project }),
+    repair: () => send({ type: 'agent-repair' }),
+    disconnect: () => send({ type: 'agent-disconnect' }),
+  };
+}
+
+function editorProfiles(state: SharedState, send: SharedProps['send']): EditorAgentProfiles {
+  return {
+    ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready' && !state.busy,
+    observations(agent) {
+      const records = state.observations.filter(row => (row.operation === 'agents.skills' || row.operation === 'agents.permission')
+        && (row.input as { argv?: unknown[] } | null)?.argv?.includes(agent));
+      const permission = [...records].reverse().find(row => row.ok && row.operation === 'agents.permission')?.output as PermissionReview | undefined;
+      const skills = [...records].reverse().find(row => row.ok && row.operation === 'agents.skills')?.output;
+      const inventory = (Array.isArray(skills) ? skills[0] : skills) as AgentSkillInventory | undefined;
+      return {
+        permission: permission?.policy?.agent === agent ? permission : undefined,
+        inventory: inventory?.agent === agent && Array.isArray(inventory.skills) ? inventory : undefined,
+        failed: records.at(-1)?.ok === false,
+        receipt: records.length ? records.map(technical) : undefined,
+      };
+    },
+    inspect(agent) { send({ type: 'agent-skills', agent }); send({ type: 'agent-level', agent }); },
+    changePermission(agent, expected_revision, change) {
+      send({ type: 'agent-level-change', update: { agent, expected_revision, change } });
+    },
+    changeSkill(agent, row, action) {
+      send({ type: 'agent-skill-change', change: { agent, skill: row.skill, expected_revision: row.revision, action } });
+    },
+  };
+}
+
+function agentActivity(state: SharedState, send: SharedProps['send']): AgentActivityOwner {
+  const latest = [...state.observations].reverse();
+  const hooks = latest.find(row => row.operation === 'agents.hooks');
+  const args = (hooks?.input as { argv?: string[] } | undefined)?.argv;
+  const action = args?.[2], client = args?.[4];
+  const silence = latest.find(row => row.operation === 'agents.silence');
+  return {
+    ready: state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready' && !state.busy,
+    folders: state.workspaceFolders,
+    hooks: hooks && (client === 'claude' || client === 'codex' || client === 'copilot')
+      && (action === 'status' || action === 'install' || action === 'repair' || action === 'remove')
+        ? { client, action, ok: hooks.ok, output: hooks.output } : undefined,
+    silence: silence && { ok: silence.ok, output: silence.output },
+    read: (client, action) => send({ type: 'agent-hooks', client, action }),
+    changeFolder: (action, project) => send({ type: 'agent-silence', action, ...(project ? { project } : {}) }),
+  };
+}
+
+function AgentPolicy() {
+  const [visited, setVisited] = useState(false);
+  return <details class="panel" onToggle={event => { if (event.currentTarget.open) setVisited(true); }}>
+    <summary>Agent policy settings</summary>
+    {visited && <AgentSettings />}
+  </details>;
+}
+
+function showPage(root: HTMLElement, { state, send }: SharedProps) {
+  if (state.screen === 'agents') {
+    render(<Agents editor={agentView(state, send)} personal={<>
+      <details class="panel"><summary>Skills and permissions</summary><AgentProfiles editor={editorProfiles(state, send)} /></details>
+      <AgentActivityHooks owner={agentActivity(state, send)} />
+      <SavedRunActivity key={JSON.stringify(state.recordActivityScope) ?? ''}
+        folders={state.recordActivityScope ? state.workspaceChoices : []} pending={state.recordActivityPending === true}
+        observations={state.observations} scope={state.recordActivityScope}
+        chooseFolders={() => send({ type: 'screen', screen: 'workspace' })}
+        list={(index, after) => send({ type: 'agent-sessions', index, ...(after ? { after } : {}) })}
+        read={(index, session, cursor) => send({ type: 'run-activity', index, session, ...(cursor ? { cursor } : {}) })}
+        remove={(index, session, review) => send({ type: 'agent-sessions', index, session, ...(review ? { review } : {}) })}
+      />
+      {owner.isOpen() && <AgentPolicy />}
+    </>} />, root);
+    return;
+  }
+  if (state.screen === 'service') {
+    if (!owner.isOpen() && owner.pending()) render(ui.LoadingState({ message: 'Checking the service…' }), root);
+    else render(<ServiceWorkspace editor onLifecycle={() => undefined} stopped={state.ready.service === 'stopped'}
+      lifecyclePending={state.lifecycle?.phase === 'pending' || state.lifecycle?.phase === 'preparing'}
+      startService={() => send({ type: 'service-command' })}
+      reconnect={state.serviceAdmin?.kind === 'reconnect' ? () => { owner.reset(); send({ type: 'service-reconnect' }); } : undefined} />, root);
+    return;
+  }
+  if (state.screen === 'workspace') {
+    render(<WorkspaceDefaults live={workspaceWindow(state, send)} />, root);
+    return;
+  }
+  if (owner.isOpen()) {
+    if (state.screen === 'indexes') {
+      render(<NativeCatalogExport.Provider value={capture => owner.catalogExport(capture, send)}>
+        <IndexLibrary params={libraryParams} seq={0} onActivity={() => send({ type: 'screen', screen: 'jobs' })}
+          onUseScope={() => send({ type: 'open-workbench' })} onSetupGuide={() => send({ type: 'open-guides' })}
+          readIndexStatus={id => indexStatus(id, send)} />
+      </NativeCatalogExport.Provider>, root);
+    } else {
+      render(<JobsAndLogs usage={<Usage />} />, root);
+    }
+  } else {
+    const indexes = state.screen === 'indexes';
+    render(owner.pending() || state.busy ? ui.LoadingState({ message: indexes ? 'Checking your indexes…' : 'Checking recent jobs…' })
+      : ui.EmptyState({ title: indexes ? 'Indexes are unavailable' : 'Jobs are unavailable',
+        description: 'Check the local service to read this page.',
+        action: { label: 'Check again', run: () => { owner.reset(); send({ type: 'refresh' }); } } }), root);
+  }
+}
+
+export function renderManagement(root: HTMLElement, state: SharedState, send: SharedProps['send']) {
+  sharedPage = { root, props: { state, send } };
+  const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
+  owner.bind(ready ? state.serviceInstance : undefined, send);
+  showPage(root, sharedPage.props);
+}
+
+export function unmount(root: HTMLElement) {
+  sharedPage = undefined;
+  render(null, root);
+}
+
+type FocusRequest = { type: 'refresh' | 'focus.return' | 'focus.resume' | 'focus.reindex' };
+
+function FocusedIndex({ state, send }: { state: SharedState; send(message: FocusRequest): void }) {
+  const [review, setReview] = useState<'focus.resume' | 'focus.reindex'>();
+  const trigger = useRef<HTMLButtonElement>();
+  const confirm = useRef<HTMLButtonElement>(null);
+  const observation = state.observations.at(-1);
+  const job = state.screen === 'jobs';
+  const statusRead = [...state.observations].reverse().find(row => row.operation === 'airk_status');
+  const change = [...state.observations].reverse().find(row => row.operation === 'jobs.enqueue' || row.operation === 'indexes.pause');
+  const unknown = !!change && !change.ok && !change.nativeError;
+  useLayoutEffect(() => { if (review) confirm.current?.focus(); }, [review]);
+  const close = () => { setReview(undefined); trigger.current?.focus(); };
+  const value = observation?.output as { structuredContent?: unknown; result?: { page?: { records?: unknown[] } } } | undefined;
+  const status = !job && statusRead?.ok
+    ? indexStatusView({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+      result: { status: 'tool_result', result: statusRead.output } } }) : undefined;
+  const count = job && observation?.ok && Array.isArray(value?.result?.page?.records) ? value.result.page.records.length : undefined;
+  return <section class="panel">
+    <h2>{state.focusedIndex}</h2>
+    {ui.Toolbar({ label: 'Selected index actions', items: [
+      <button type="button" class="secondary" onClick={() => send({ type: 'focus.return' })}>Return to Workbench</button>,
+      <button type="button" disabled={state.busy} onClick={() => send({ type: 'refresh' })}>{job ? 'Check folder logs' : 'Check index'}</button>,
+      ...(!job && !state.error ? (['focus.resume', 'focus.reindex'] as const).map(type =>
+        <button key={type} type="button" class="secondary" disabled={state.busy || unknown}
+          onClick={event => { trigger.current = event.currentTarget; setReview(type); }}>
+          {type === 'focus.resume' ? 'Review resume' : 'Review index update'}
+        </button>) : []),
+    ] })}
+    {review && <section class="panel">
+      <h3>{review === 'focus.resume' ? 'Resume indexing' : 'Queue an index update'} for {state.focusedIndex}</h3>
+      <p>{review === 'focus.resume' ? 'Allow indexing to continue for this folder.' : 'Check the source folders for changes and queue work to update the index. The original files stay in place.'}</p>
+      <div class="actions">
+        <button ref={confirm} type="button" disabled={state.busy || unknown || !!state.error} onClick={() => { send({ type: review }); close(); }}>
+          {review === 'focus.resume' ? 'Resume indexing' : 'Queue index update'}
+        </button>
+        <button type="button" class="secondary" onClick={close}>Cancel</button>
+      </div>
+    </section>}
+    {state.busy && ui.LoadingState({ message: job ? 'Checking folder logs…' : 'Checking index status…' })}
+    {state.error && <p role="alert">The window selection changed. Return to Workbench and select a folder again.</p>}
+    {status && <p role="status">{status.reindexRequired ? 'Rebuild required' : READINESS_LABEL[status.readiness]}
+      {status.files === null ? '' : ' · ' + status.files.toLocaleString() + ' indexed files'}</p>}
+    {count !== undefined && <p role="status">{count} recent log entries for this folder.</p>}
+    {observation?.ok === false && !change && <p role="alert">AIRK could not complete this check. Check again or return to Workbench.</p>}
+    {change && ui.Outcome(presentResult(change.ok
+      ? { phase: change.operation === 'jobs.enqueue' ? 'accepted' : 'success', value: state.focusedIndex }
+      : { phase: 'error', diagnostic: diagnostic(change), context: { dispatch: unknown ? 'unknown' : 'not-sent' } }, {
+      title: 'Update the selected folder',
+      pending: 'Waiting for AIRK…',
+      accepted: name => ({ title: 'Index update queued', status: 'Follow the indexing job in Jobs and logs for ' + name + '.' }),
+      success: name => ({ title: 'Indexing resumed', status: 'AIRK can index ' + name + ' again.' }),
+    }))}
+    {observation && ui.TechnicalDetails({ filename: 'airk-selected-folder.json', value: state.observations.map(technical) })}
+  </section>;
+}
+
+export function renderFocused(root: HTMLElement, state: SharedState, send: (message: FocusRequest) => void) {
+  render(<FocusedIndex state={state} send={send} />, root);
+}

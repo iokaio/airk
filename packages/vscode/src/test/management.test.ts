@@ -23,7 +23,7 @@ const state = (observations: readonly NativeObservation[]): Pick<ManagementState
 });
 
 test('management destinations expose their reviewed operation groups', () => {
-    assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id), ['indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring', 'help']);
+    assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id), ['indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring']);
     assert.equal(new Set(MANAGEMENT_SCREENS.map(screen => screen.title)).size, MANAGEMENT_SCREENS.length);
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.index_setup_apply'));
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.source_resolve'));
@@ -184,14 +184,16 @@ test('management HTML is an accessible, self-contained IDE view', () => {
     assert.match(html, /Skip to management screen/);
     assert.match(html, /@media \(forced-colors: active\)/);
     assert.match(html, /aria-live="polite"/);
-    assert.match(html, /Copy or save…/);
+    assert.match(html, /Copy or save the public observations/);
     assert.match(html, /<header class="wk-title-bar">[\s\S]*?AIRK Management[\s\S]*?class="airk-appearance-toggle" type="button" role="switch" aria-label="Dark appearance" aria-checked="true"[\s\S]*?Dark<\/button>[\s\S]*?<\/header>/);
     assert.match(html, /Content-Security-Policy/);
     assert.doesNotMatch(html, /https:\/\//);
     assert.match(html, /record-disclosure/);
-    assert.match(html, /Search bundled guides/);
-    assert.match(html, /Feedback and issue reporting/);
-    assert.match(html, /type: 'feedback'/);
+    assert.match(html, /open-guides/);
+    const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+    assert.doesNotMatch(markup, /Help topic|Native Help|Run an exact native management operation|Complete native results/);
+    assert.match(html, /Technical details/);
+    assert.match(html, /renderManagement/);
 });
 
 test('Management applies the confirmed narrowing, clear and external WindowScope change to the choices it sends to the webview', async () => {

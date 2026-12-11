@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
-import type { Client } from '../airkctl/agents';
-import type { ErrorLine } from '../generated/i2';
+import type { PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
+export type { ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
 import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
 import type { Operation } from '../adminUiContract';
@@ -12,14 +12,13 @@ export const MAX_MANAGEMENT_COPY_BYTES = 1024 * 1024;
 export const MAX_MANAGEMENT_MESSAGE_BYTES = 64 * 1024;
 
 export const MANAGEMENT_SCREENS = [
-    { id: 'indexes', title: 'Indexes and sources', description: 'Index library, sources, setup, retirement and readiness.' },
+    { id: 'indexes', title: 'Indexes and sources', description: 'Manage the folders AIRK can search.' },
     { id: 'jobs', title: 'Jobs and logs', description: 'Jobs, events, client requests, usage and service logs.' },
     { id: 'service', title: 'Service and recovery', description: 'Health, resources, storage, lifecycle and repair plans.' },
     { id: 'workspace', title: 'Workspace switching', description: 'Choose this window\'s readable indexes and index sets.' },
-    { id: 'agents', title: 'Agent connect and repair', description: 'Endpoint, connection, repair and policy settings.' },
-    { id: 'records', title: 'Record settings', description: 'Owner-channel capture, retention and disclosure settings.' },
-    { id: 'scoring', title: 'Local scoring status', description: 'Offline scoring/model status. Search remains available without a model.' },
-    { id: 'help', title: 'Help', description: 'Offline screen guidance and exact native Help topics.' },
+    { id: 'agents', title: 'Agents', description: 'Endpoint, connection, repair and policy settings.' },
+    { id: 'records', title: 'Record settings', description: 'Choose what AIRK records and how long to keep it.' },
+    { id: 'scoring', title: 'Local scoring status', description: 'Choose how AIRK uses scoring on this computer.' },
 ] as const;
 export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
 
@@ -32,14 +31,13 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
         'catalog.pending_source', 'catalog.source_resolve', 'catalog.policy_status', 'catalog.policy_resume', 'catalog.policy_resume_receipt',
         'catalog.retirement_evidence', 'files.browse',
     ],
-    jobs: ['events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'logs.project_recent', 'usage.document', 'catalog.page'],
-    service: ['service.health', 'service.resources', 'service.configure_resources', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
+    jobs: ['indexes.list', 'indexes.pause', 'events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'logs.project_recent', 'usage.document', 'catalog.page'],
+    service: ['indexes.list', 'service.health', 'service.resources', 'service.configure_resources', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
         'storage.purge_plan', 'storage.purge', 'recovery.plan', 'recovery.plan_create', 'recovery.plan_items',
-        'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall'],
-    workspace: [],
+        'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall', 'catalog.page'],
+    workspace: ['catalog.page', 'scope.defaults', 'scope.default'],
     agents: ['agents.endpoint', 'agents.settings', 'agents.settings_apply', 'tools.catalog'],
     records: [], scoring: [],
-    help: ['tools.catalog', 'search.call'],
 };
 
 export const MUTATING_OPERATIONS = new Set<Operation>([
@@ -56,31 +54,19 @@ export interface ResultSignals {
     readonly continuation: unknown[];
     readonly truncated: boolean;
 }
-export interface NativeObservation {
+export interface NativeObservation extends PublicManagementObservation {
     readonly id: string;
     readonly screen: ManagementScreen;
-    readonly operation: string;
-    readonly input: unknown;
-    readonly output: unknown;
     readonly httpStatus: number | null;
-    readonly ok: boolean;
-    readonly error?: string;
-    readonly retryable: boolean | null;
-    readonly retryAfterMs?: number;
-    readonly capturedAt: string;
     readonly signals: ResultSignals;
-    readonly nativeError?: ErrorLine;
 }
 export interface WorkspaceChoice {
     readonly kind: 'index' | 'set';
     readonly id: string;
     readonly name: string;
+    readonly folder?: string;
+    readonly memberNames?: readonly string[];
     readonly selected: boolean;
-}
-export interface ManagementReadiness {
-    readonly trusted: boolean;
-    readonly nativeEnabled: boolean;
-    readonly service: string;
 }
 export interface ReviewedWorkspace { readonly namespace: string; readonly revision: number }
 export interface IndexFocus {
@@ -118,25 +104,22 @@ export function lifecycleReply(observation: NativeObservation, action: ReviewedL
     return { kind: 'unknown' };
 }
 
-export interface ManagementState {
+export interface ManagementState extends ScoringPanelState {
     readonly lifecycle?: LifecycleState;
     readonly serviceAdmin?: { readonly kind: 'connected' } | { readonly kind: 'reconnect'; readonly detail: string };
     readonly focusedIndex?: string;
     readonly screen: ManagementScreen;
-    readonly ready: ManagementReadiness;
-    readonly busy: boolean;
     readonly error?: string;
     readonly observations: readonly NativeObservation[];
     readonly workspaceChoices: readonly WorkspaceChoice[];
     readonly workspaceRevision?: ReviewedWorkspace;
     readonly workspaceFolders: readonly string[];
+    readonly recordActivityPending?: boolean;
 }
 export const SCORING_KEYS = {
     search: 'workbench.scoring.search',
     'screen-context': 'workbench.scoring.screenContext',
 } as const;
-export type ScoringSetting = keyof typeof SCORING_KEYS;
-export type ScoringChange = Extract<ManagementMessage, { type: 'scoring-setting' }>;
 
 export type ManagementExportFormat = 'json' | 'markdown';
 
@@ -144,7 +127,7 @@ export type AgentManagementMessage =
     | { readonly type: 'agent-skills' | 'agent-level'; readonly agent: import('../generated/i2').AgentCli }
     | { readonly type: 'agent-skill-change'; readonly change: import('../generated/i2').SkillChange }
     | { readonly type: 'agent-level-change'; readonly update: import('../generated/i2').PermissionUpdate }
-    | { readonly type: 'agent-connect' | 'agent-manual'; readonly client: Client; readonly project: string }
+    | { readonly type: 'agent-connect' | 'agent-manual'; readonly client: 'claude' | 'codex' | 'vscode'; readonly project: string }
     | { readonly type: 'agent-repair' | 'agent-disconnect' | 'agent-clients' }
     | { readonly type: 'agent-hooks'; readonly client: 'claude' | 'codex' | 'copilot'; readonly action: 'status' | 'install' | 'repair' | 'remove' }
     | { readonly type: 'agent-sessions'; readonly index: string; readonly after?: string; readonly session?: string; readonly review?: string }
@@ -161,9 +144,9 @@ export type ManagementMessage =
     | { readonly type: 'record-settings'; readonly recordClass: string; readonly expectedRevision: string; readonly capture?: string; readonly retention?: string }
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
     | { readonly type: 'recipes' }
-    | { readonly type: 'run-activity'; readonly session: string; readonly cursor?: string }
-    | { readonly type: 'scoring-setting'; readonly setting: ScoringSetting; readonly expectedRevision: string; readonly enabled: boolean }
-    | { readonly type: 'help'; readonly topic: string }
+    | { readonly type: 'run-activity'; readonly session: string; readonly cursor?: string; readonly index?: string }
+    | { readonly type: 'scoring-setting' } & Omit<ScoringChange, 'type'>
+    | { readonly type: 'open-workbench' | 'open-folder' }
     | { readonly type: 'open-guides' }
     | { readonly type: 'feedback' }
     | { readonly type: 'catalog-watch-status'; readonly project: string }
@@ -183,16 +166,18 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
     if (!row) return undefined;
     if (typeof row.type === 'string' && row.type.startsWith('agent-')) return parseAgentManagementMessage(row);
     if (row.type === 'run-activity') {
-        if (Object.keys(row).some(key => !['type', 'session', 'cursor'].includes(key))
+        if (Object.keys(row).some(key => !['type', 'session', 'cursor', 'index'].includes(key))
             || typeof row.session !== 'string' || !/^[0-9a-f]{32}$/.test(row.session) || row.session === '0'.repeat(32)
+            || (row.index !== undefined && (typeof row.index !== 'string' || !/^idx_[a-f0-9]{32}$/.test(row.index)))
             || (row.cursor !== undefined && (typeof row.cursor !== 'string' || !row.cursor || row.cursor.length > 4096 || Buffer.byteLength(row.cursor, 'utf8') > 4096))) return undefined;
-        return { type: 'run-activity', session: row.session, ...(typeof row.cursor === 'string' ? { cursor: row.cursor } : {}) };
+        return { type: 'run-activity', session: row.session, ...(typeof row.cursor === 'string' ? { cursor: row.cursor } : {}),
+            ...(typeof row.index === 'string' ? { index: row.index } : {}) };
     }
     if (!Object.keys(row).every(key => ['type', 'screen', 'operation', 'body', 'indexIds', 'projectIds', 'client', 'project',
-        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'topic', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
+        'recordClass', 'expectedRevision', 'capture', 'retention', 'enabled', 'selected', 'setting', 'action', 'profileSha256', 'format', 'reviewed'].includes(key))) return undefined;
     if (row.type === 'focus.resume' || row.type === 'focus.reindex' || row.type === 'focus.return')
         return Object.keys(row).length === 1 ? {type:row.type} : undefined;
-    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect' || row.type === 'open-guides' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
+    if (row.type === 'ready' || row.type === 'refresh' || row.type === 'service-command' || row.type === 'service-reconnect' || row.type === 'open-guides' || row.type === 'open-workbench' || row.type === 'open-folder' || row.type === 'feedback' || row.type === 'recipes') return Object.keys(row).length === 1 ? { type: row.type } : undefined;
     if (row.type === 'screen') { const screen = screenOf(row.screen); return screen && Object.keys(row).length === 2 ? { type: 'screen', screen } : undefined; }
     if (row.type === 'native') {
         const operation = typeof row.operation === 'string' ? row.operation : '';
@@ -225,7 +210,6 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         if ((row.setting !== 'search' && row.setting !== 'screen-context') || typeof row.enabled !== 'boolean') return undefined;
         return { type: row.type, setting: row.setting, expectedRevision: row.expectedRevision, enabled: row.enabled };
     }
-    if (row.type === 'help') return typeof row.topic === 'string' && row.topic.length <= 256 ? { type: 'help', topic: row.topic.trim() } : undefined;
     if (row.type === 'usage-document') return Object.keys(row).length === 3 && typeof row.id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(row.id)
         && (row.delivery === 'copy' || row.delivery === 'save') ? { type: row.type, id: row.id, delivery: row.delivery } : undefined;
     if (row.type === 'copy' || row.type === 'save' || row.type === 'export-catalog') {
