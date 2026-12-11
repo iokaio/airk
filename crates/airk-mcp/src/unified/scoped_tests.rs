@@ -773,7 +773,7 @@ async fn status_deadlines_during_service_warm_up_report_starting_and_never_an_in
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn concurrent_status_requests_probe_only_their_own_incarnation() -> Result<()> {
     let (_dir, unified, native) = fixture()?;
     let (first, second) = (
@@ -786,11 +786,16 @@ async fn concurrent_status_requests_probe_only_their_own_incarnation() -> Result
     *native.dispatch.lock().unwrap() =
         [("terse".to_owned(), first), ("full".to_owned(), second)].into();
     *native.startup.lock().unwrap() = [(first, 5_000)].into();
+    let observation_started = tokio::time::Instant::now();
     let (on_first, on_second) = tokio::join!(
         call(&unified, "index_status", json!({"response_mode":"terse"})),
         call(&unified, "index_status", json!({"response_mode":"full"})),
     );
     let (on_first, on_second) = (on_first?, on_second?);
+    assert_eq!(
+        observation_started.elapsed(),
+        std::time::Duration::from_secs(3)
+    );
     assert_ne!(on_first["isError"], true, "{on_first}");
     assert_eq!(
         body(&on_first).unwrap()["index_error"]["warm_up"]["uptime_ms"],

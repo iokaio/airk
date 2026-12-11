@@ -12972,3 +12972,13 @@ The 10 December owner decision retired the editor request and response flow beca
 The coordinator's 1.8.232 lane permits visible windows with private profiles, including the two simultaneous VS Code windows in 13.16 and the graphical installer journeys in 15.1 and 15.4-gui. The 1.8.231 verdicts still reflect the earlier window limit.
 
 The Windows token and default owner again matched TYAI\tdotn and SID S-1-5-21-3678370870-3858642417-826968105-1002. The focused browser and extension Node suites selected 43 tests, with 41 passes and two existing skips. Seven changed JavaScript files and the PowerShell launcher passed syntax checks. The PowerShell dry-run redirected an explicit 13.12 selection to N15 and preserved 13.11 and 13.16 selection. The repository check passed for 6,604 public files. The relocated transfer uses the same v3 assertions as the retired editor driver. Logs are under the verified user temporary directory airk-suite-n15-task_0996ac494105. The coordinator owns the installed 6.11, 13.12 and visible-window observations.
+
+### 11 December 2026 — Scoped index status observation budget
+
+The owner approved a three-second observation deadline for scoped index
+status after the Admin new-index readiness test returned
+scoped_status_timeout under the two-CPU, 7 GiB Linux release check.
+The scoped Unified dispatcher owns this budget. Cold preparation still
+has a ten-second allowance, and the startup health probe has 500 ms.
+Established frontend observation and combined status retain their
+respective deadlines. The scoped timeout response keeps its existing shape.

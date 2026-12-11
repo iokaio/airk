@@ -126,7 +126,7 @@ A completed status query that overlaps ordinary scalar-cache invalidation return
 
 **Why and when:** Answer the inexpensive question: what publication and readiness does this configured project currently expose?
 
-**How it works:** The frontend prepares the selected runtime, then obtains bounded scalar metadata. Successful observations can be reused for five seconds with their original observation time and cache age. The cold preparation allowance is ten seconds; established observation has a separate two-second allowance.
+**How it works:** The frontend prepares the selected runtime, then obtains bounded scalar metadata. Successful observations can be reused for five seconds with their original observation time and cache age. The cold preparation allowance is ten seconds. Established frontend observation has a separate two-second allowance, and the scoped status call has a three-second observation allowance.
 
 Deadline cancellation of setup admission retains its typed expiry through the shared outcome, including for later waiters. Accepted exact work stays owned until it settles; another pipeline operation cannot start on that expired attempt. The existing `status_timeout` with stage `setup` remains an unconfirmed observation. Genuine setup errors and session EOF retain their original failure classification.
 

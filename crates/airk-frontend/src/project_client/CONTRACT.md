@@ -113,7 +113,7 @@ record, a task-local scoped around that request's native call only. When
 `Backend` dispatches an `airk_status` request on a connection, it records
 that connection's service incarnation (`WorkerIdentity.service`) in the
 current request's record. No backend-wide or latest-wins record exists.
-When the request's two-second observation deadline expires, the scoped
+When the request's three-second observation deadline expires, the scoped
 handler (`airk_mcp::unified::service_starting`) passes the instance from
 that request's own record to `RemoteTools::service_startup`, and wrappers
 forward it. A request that reached no connection of its own records
@@ -137,9 +137,9 @@ five-minute startup window, the read returns a successful status:
 
 An unknown uptime, an uptime at or above the window, every typed native
 refusal and every non-deadline failure keep their existing refusals.
-The deadlines are unchanged. The window is an uptime bound, not proof
-that model warm-up is still running. The status never claims an index
-observation.
+On 11 December 2026, the owner raised the scoped observation deadline to
+three seconds. Cold setup allows ten seconds. The window measures service
+uptime. The status leaves index readiness and model warm-up unobserved.
 
 CLI text and JSON, MCP and the Admin native call all return this one
 body. The VS Code headline shows `starting…`. It takes precedence over retained or separately sampled work, job, route and freshness presentation; only the connection states and an empty project list come first. Combined (multi-index)
