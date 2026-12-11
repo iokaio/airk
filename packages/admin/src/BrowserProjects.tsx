@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
+import { createNameResolver } from '../../ui/src/nameResolver';
 import { useEffect, useState } from 'preact/hooks';
-import { browserPath, LOCAL_SCORING_ANCHOR } from './browserRoutes';
+import { browserPath, LOCAL_SCORING_ANCHOR, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
 import { listProjects, type KnownProject } from './projectSpace';
 
 const pickerTitles = {
   workspace: 'Project spaces',
+  search: 'Choose a project to search its folders',
+  review: 'Choose a project to review changed files',
   feedback: 'Choose a project for feedback',
   records: 'Choose a project to review its records',
   scoring: 'Choose a project to review scoring options',
@@ -16,6 +19,10 @@ function ProjectLinks({ project, purpose }: { project: KnownProject; purpose: Pi
   const space = project.id;
   const search = browserPath({ space, area: 'workbench', view: 'search' });
   switch (purpose) {
+    case 'search':
+      return <a class="admin-action" aria-label={'Search ' + project.name} href={search}>Open Workbench</a>;
+    case 'review':
+      return <a class="admin-action" aria-label={'Review project ' + project.name} href={search + WORKBENCH_REVIEW_ANCHOR}>Open Workbench</a>;
     case 'records':
       return <a class="admin-action" aria-label={project.name + ' records'} href={browserPath({ space, area: 'workbench', view: 'records' })}>View records</a>;
     case 'scoring':
@@ -45,14 +52,15 @@ export function BrowserProjects({ purpose = 'workspace' }: { purpose?: PickerPur
     return () => { live = false; };
   }, [reload]);
 
+  const names = createNameResolver((projects ?? []).map(project => ({ kind: 'project', id: project.id, name: project.name })));
   const heading = purpose === 'workspace' ? 'browser-projects' : purpose + '-projects';
   return <section class="panel" aria-labelledby={heading}>
     <h2 id={heading}>{pickerTitles[purpose]}</h2>
     {problem ? <p role="alert">{problem} <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload projects</button></p>
       : projects === undefined ? <p role="status">Loading projects…</p>
       : projects.length ? <ul class="admin-projects">{projects.map(project => <li key={project.id}>
-        <strong>{project.name}</strong>
-        <div class="admin-project-actions"><ProjectLinks project={project} purpose={purpose} /></div>
-      </li>)}</ul> : <p>No project spaces yet. Use Index Library to set up an index set.</p>}
+        <strong>{names.resolve('project', project.id).label}</strong>
+        <div class="admin-project-actions"><ProjectLinks project={{ ...project, name: names.resolve('project', project.id).label }} purpose={purpose} /></div>
+      </li>)}</ul> : <p>No project spaces yet. Use Indexes and sources to set up an index set.</p>}
   </section>;
 }

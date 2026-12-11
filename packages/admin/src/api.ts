@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Local browser transport and the existing private native Admin adapter.
-import { endsSession, parseEnvelope } from './envelope';
+import { endsSession, parseEnvelope, type ParsedResponse } from './envelope';
 import type { ApiResult } from '../../ui/src/apiPort';
 import { isNativeUiSession, nativeLifetimeOf } from '../../ui/src/nativeSessionLifetime';
 import { projectId, type Operation } from './operations';
-import { currentSession, dropSession, type Session } from './session';
+import { currentSession, dropSession, type BrowserSession, type Session } from './session';
 import type { ComposerOperation } from './composerApi';
 import { createPreparedMutations, preparationAdmissionRefused, preparationOf, preparationScope, preparedUnresolved, preparesMutation } from './preparedMutations';
 export { bindPreparationScope, preparationAdmissionRefused, preparationOf, recoverPreparedResult } from './preparedMutations';
@@ -111,7 +111,7 @@ export async function call(operation: Operation, body: unknown): Promise<CallRes
   if (preparesMutation(operation)) {
     let instance = serviceInstanceOf(session);
     if (!instance && session.kind === 'browser') {
-      const health = await observeBrowserHealth();
+      const health = await postBrowserForSession(session, CALL_PREFIX + 'service.health', 'health');
       if (currentSession() !== session) return { kind: 'no_session' };
       instance = observedInstance(health) ?? undefined;
       if (instance) observedInstances.set(session, instance);
@@ -165,11 +165,11 @@ async function send(session: Session, operation: Operation, body: unknown, ackno
     const owner = nativeLifetimeOf(session);
     if (!owner) return { kind: 'no_session' };
     const result = await owner.call(operation, body);
-    if (result.kind !== 'no_session' && endsSession(result) && currentSession() === session) dropSession();
+    if (result.kind !== 'no_session' && endsSession(result) && currentSession() === session) dropSession('expired');
     return result;
   }
   const lifecycle = operation === 'service.stop' || operation === 'service.restart';
-  return postBrowser(CALL_PREFIX + operation, body, acknowledgment,
+  return postBrowserForSession(session, CALL_PREFIX + operation, body, acknowledgment,
     lifecycle ? AbortSignal.timeout(15_000) : undefined);
 }
 
@@ -183,6 +183,10 @@ export function observedInstance(reply: CallResult): string | null {
   return typeof instance === 'string' && /^[0-9a-f]{32}$/.test(instance) ? instance : null;
 }
 
+export function browserServiceUnreachable(result: CallResult): boolean {
+  return result.kind === 'transport' && (result.status === null || result.status >= 500);
+}
+
 export function observeBrowserHealth(signal?: AbortSignal): Promise<CallResult> {
   return postBrowser(CALL_PREFIX + 'service.health', 'health', false, signal);
 }
@@ -191,7 +195,7 @@ export const CLIENT_INVENTORY_OPERATION = 'workbench.client_inventory';
 export async function observeBrowserClientInventory(): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser') return { kind: 'no_session' };
-  const result = await postBrowser(CALL_PREFIX + CLIENT_INVENTORY_OPERATION, {});
+  const result = await postBrowserForSession(session, CALL_PREFIX + CLIENT_INVENTORY_OPERATION, {});
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
@@ -205,7 +209,7 @@ export async function observeBrowserIndexStatus(indexId: string): Promise<CallRe
   const session = currentSession();
   if (session?.kind !== 'browser') return { kind: 'no_session' };
   const request: import('../../contracts-gen/i3').IndexStatusRequest = { index_id: indexId };
-  const result = await postBrowser(CALL_PREFIX + INDEX_STATUS_OPERATION, request);
+  const result = await postBrowserForSession(session, CALL_PREFIX + INDEX_STATUS_OPERATION, request);
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
@@ -213,7 +217,7 @@ export const BROWSER_SCORING_STATUS = 'workbench.scoring_status';
 export async function observeBrowserScoring(): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser') return { kind: 'no_session' };
-  const result = await postBrowser(CALL_PREFIX + BROWSER_SCORING_STATUS, {});
+  const result = await postBrowserForSession(session, CALL_PREFIX + BROWSER_SCORING_STATUS, {});
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
@@ -221,7 +225,7 @@ type ProjectOperation = 'project.describe' | 'search.call' | 'logs.project_recen
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {
   const session = currentSession();
   if (session?.kind !== 'browser' || session.space !== project || !projectId(project)) return { kind: 'no_session' };
-  const result = await postBrowser('/admin/api/v1/spaces/' + project + '/call/' + operation, request);
+  const result = await postBrowserForSession(session, '/admin/api/v1/spaces/' + project + '/call/' + operation, request);
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
@@ -229,7 +233,7 @@ export async function exportRetainedResult(project: string | undefined, request:
   if (project) return callProject(project, 'workbench.result.export', request);
   const session = currentSession();
   if (session?.kind !== 'browser') return { kind: 'no_session' };
-  const result = await postBrowser(CALL_PREFIX + 'workbench.result.export', request);
+  const result = await postBrowserForSession(session, CALL_PREFIX + 'workbench.result.export', request);
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
@@ -246,7 +250,16 @@ export function sendBrowserPost(path: string, body: unknown, signal?: AbortSigna
   });
 }
 
-async function postBrowser(path: string, body: unknown, acknowledgment = false, signal?: AbortSignal): Promise<CallResult> {
+async function postBrowserForSession(
+  session: BrowserSession, path: string, body: unknown, acknowledgment = false, signal?: AbortSignal,
+): Promise<ParsedResponse> {
+  const result = await postBrowser(path, body, acknowledgment, signal);
+  // Keep an unreadable reply available to the caller as an unconfirmed transport outcome.
+  if (result.kind === 'failed' && endsSession(result) && currentSession() === session) dropSession('expired');
+  return result;
+}
+
+async function postBrowser(path: string, body: unknown, acknowledgment = false, signal?: AbortSignal): Promise<ParsedResponse> {
   let response: Response;
   const controller = acknowledgment ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;

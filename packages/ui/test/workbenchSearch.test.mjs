@@ -44,6 +44,8 @@ test('the developer guide, code leads and workbook cell follow the Workbench rol
   const bounded = owner.projectDocuments(documentPacket, roots);
   assert.equal(bounded.partial, true);
   assert.deepEqual(bounded.coverage[2].reasons, ['more document results']);
+  assert.equal(bounded.coverage[2].state, 'complete', 'continuation is distinct from partial folder coverage');
+  assert.match(bounded.coverage[2].summary, /· Searched · More document results available ·/);
   const [cell] = document.citations;
   assert.equal(cell.title, 'Payouts');
   assert.equal(cell.label, 'Payouts!D18');
@@ -98,6 +100,31 @@ test('code, document and passage coverage preserve the native worker startup ref
     assert.equal(coverage[0].state, 'unavailable');
     assert.deepEqual(coverage[0].reasons.map(owner.searchCoverageReason), [expected]);
   }
+});
+
+test('folder summaries distinguish bounded retrieval, pagination and unavailable text verification', () => {
+  const raw = packet('search', [indexes[0]]);
+  const payload = raw.members[0].result.structuredContent;
+  Object.assign(payload, { publication: { member: 0 }, total: 24, cursor: 'native-cursor', truncated: true,
+    freshness: { live_source_verified: true }, source_verification: { status: 'verified' } });
+  const [paginated] = owner.projectPassages(raw, roots.slice(0, 1), query).coverage;
+  assert.equal(paginated.state, 'complete');
+  assert.equal(paginated.summary, 'Exporter · Indexed version 1 · Up to date · Searched · Showing ' +
+    raw.ranking.length + ' of 24 passages · More passages available · Text verification unavailable');
+  payload.stop = { reason: 'deadline' };
+  payload.warnings = [{ message: 'Some matches were excluded when the service ran out of time.' }];
+  const [bounded] = owner.projectPassages(raw, roots.slice(0, 1), query).coverage;
+  assert.equal(bounded.state, 'partial');
+  assert.match(bounded.summary, /Partly searched \(time limit reached\).*1 warning · Some matches were excluded/);
+  assert.ok(!bounded.summary.includes('Some results omitted'));
+  const combined = packet('search', indexes.slice(0, 2));
+  combined.cursor = 'global-cursor';
+  combined.members[1].outcome = 'unqueried';
+  combined.ranking = combined.ranking.filter(row => row.index_id !== indexes[1].id);
+  const projection = owner.projectPassages(combined, roots.slice(0, 2), query);
+  assert.equal(projection.partial, true);
+  assert.match(projection.coverage[1].summary, /· Not searched ·/);
+  assert.ok(projection.coverage.every(row => !row.summary.includes('More passages available')));
 });
 
 test('rail badges follow the current publication and preserve independent write access', () => {

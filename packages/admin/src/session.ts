@@ -11,23 +11,24 @@ export type BrowserSession = Readonly<{
   previousExit?: PreviousServiceExit;
 }>;
 export type Session = BrowserSession | NativeUiSession;
+export type SessionEnd = 'expired' | 'service-unreachable';
 
 let current: Session | null = null;
 let stopNativeObservation: (() => void) | null = null;
-const listeners = new Set<(session: Session | null) => void>();
+const listeners = new Set<(session: Session | null, end?: SessionEnd) => void>();
 
 export function currentSession(): Session | null {
   return current;
 }
 
-export function onSessionChange(listener: (session: Session | null) => void): () => void {
+export function onSessionChange(listener: (session: Session | null, end?: SessionEnd) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-function publish(session: Session | null): void {
+function publish(session: Session | null, end?: SessionEnd): void {
   current = session;
-  for (const listener of listeners) listener(session);
+  for (const listener of listeners) listener(session, end);
 }
 
 export function adoptBrowserSpace(space: string, serviceInstance: string | null, previousExit?: PreviousServiceExit): void {
@@ -52,13 +53,13 @@ export function adoptNativeSession(lifetime: NativeSessionLifetime): NativeUiSes
   return lifetime.session;
 }
 
-export function dropSession(): void {
+export function dropSession(end?: SessionEnd): void {
   if (current !== null && isNativeUiSession(current)) {
     const prior = current;
     nativeLifetimeOf(prior)?.invalidate();
     if (current !== prior) return;
   }
-  publish(null);
+  publish(null, end);
 }
 
 export async function logout(): Promise<void> {

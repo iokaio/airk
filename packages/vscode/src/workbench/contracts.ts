@@ -33,7 +33,7 @@ export interface SearchLocation {
     readonly origin: QualifiedOrigin;
     readonly truncated: boolean;
 }
-export interface CoverageRow { readonly indexId: string; readonly name: string; readonly coverage: AgentCoverage; readonly reasons: readonly string[] }
+export interface CoverageRow { readonly indexId: string; readonly name: string; readonly coverage: AgentCoverage; readonly reasons: readonly string[]; readonly summary?: string }
 export interface ContextDraft {
     readonly id: string;
     readonly nativeId: string;

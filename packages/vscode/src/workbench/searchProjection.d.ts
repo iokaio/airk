@@ -7,6 +7,10 @@ export function nativeCodeLocation(body: Record<string, unknown>, position: numb
 export function publicationNotice(member: Record<string, unknown>): string | undefined;
 export function workerStartRefusal(error: unknown): string | undefined;
 export function searchCoverageReason(reason: string): string;
+export function searchMemberPacket(member: Record<string, unknown>): Record<string, unknown>;
+export function searchMemberCoverage(member: Record<string, unknown>, packet: Record<string, unknown>, fallback: import('../generated/i3').AgentCoverage): import('../generated/i3').AgentCoverage;
+export function searchMemberSummary(folder: string, member: Record<string, unknown>, packet: Record<string, unknown>,
+    publication: Record<string, unknown> | undefined, options: { state: import('../generated/i3').AgentCoverage; reasons?: readonly string[] }): string;
 export function workbenchName(kind: 'index' | 'project', id: string, name: unknown): string;
 export function codeCoverageReasons(member: unknown, reasons: readonly string[]): readonly string[];
 export interface OwnerTranscript {text:string;through:number;gap:boolean;turn?:WorkbenchTurnSnapshot;permissions:Extract<WorkbenchOwnerEvent,{kind:'permission_request'}>[]}

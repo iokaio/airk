@@ -9,12 +9,16 @@
 // other formats. Every read keeps its complete native result in a collapsed JSON
 // block.
 import { Fragment, h, type ComponentChildren, type JSX } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
-import { call } from './api';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, isDigest, OPS, type UsageRead } from './operations';
-import { Field, Outcome, Panel, Text, visible, type CallState, useCall } from './render';
-import { SharedPilotPane } from './pilotPane';
-import { renderUsageNode, usagePresentation, type UsageTab } from '../../ui/src/usagePresentation';
+import { presentError } from '../../ui/src/errorCatalog';
+import { createNameResolver } from '../../ui/src/nameResolver';
+import { presentationComponents } from '../../ui/src/presentation';
+import type { UsageTab } from '../../ui/src/usagePresentation';
+import { browserPath } from './browserRoutes';
+import { CatalogObservation, useCatalogCall } from './CatalogObservation';
+import { Panel, Text, type CallState } from './render';
+import { currentSession } from './session';
 
 // ---------------------------------------------------------------------------
 // Readers over untyped native JSON.
@@ -61,6 +65,11 @@ function localTime(ms: unknown): string {
   return n === undefined ? 'not available' : new Date(n).toLocaleString();
 }
 
+function utcBoundary(ms: unknown): string {
+  const time = num(ms);
+  return time === undefined ? 'not available' : new Date(time).toLocaleString(undefined, { timeZone: 'UTC' });
+}
+
 function utcDay(ms: unknown): string {
   const n = num(ms);
   return n === undefined ? '?' : new Date(n).toISOString().slice(0, 10);
@@ -83,74 +92,23 @@ function documentOf(state: CallState): unknown {
 // ---------------------------------------------------------------------------
 // Failures and complete results.
 
-const FAILURES: Record<string, string> = {
-  operation_failed: 'The service could not complete the read.',
-  usage_read_failed: 'AIRK could not read this index’s usage.',
-  not_yet_served: 'This service version does not answer this read yet.',
-  admin_malformed_request: 'The service did not accept the request shape (a page and service version mismatch).',
-};
-
-function problemOf(state: CallState): { text: string; code?: string; detail?: string } | null {
+function problemOf(state: CallState, action = 'the usage read') {
   if (state.phase !== 'done') return null;
-  const r = state.result;
-  switch (r.kind) {
-    case 'no_session':
-      return { text: 'Your admin session has ended. Run airk open to start a new one.' };
-    case 'transport':
-      return { text: r.message };
-    case 'failed': {
-      const e = r.envelope.error;
-      const detail = str(obj(e.native)?.message);
-      const text = FAILURES[e.code] ?? `The service refused the read (${e.class}).`;
-      return detail === undefined ? { text, code: e.code } : { text, code: e.code, detail };
-    }
-    case 'ok': {
-      const result = obj(r.envelope.result);
-      if (str(result?.status) !== 'usage_read_failed') return null;
-      const message = str(result?.message);
-      const text = 'AIRK could not read this index’s usage.';
-      return message === undefined
-        ? { text, code: 'usage_read_failed' }
-        : { text, code: 'usage_read_failed', detail: message };
-    }
-  }
+  const result = state.result;
+  if (result.kind === 'ok' && okResult(state)?.status !== 'usage_read_failed') return null;
+  const error = result.kind === 'failed' ? result.envelope.error : undefined;
+  return presentError({ ...error, retry_after_ms: error?.retry_after_ms ?? undefined }, { action, dispatch: 'read' });
 }
 
-function Problem(props: { state: CallState }): JSX.Element | null {
-  const problem = problemOf(props.state);
-  if (problem === null) return null;
-  return (
-    <div class="au-problem" role="alert">
-      <p>
-        <Text value={problem.text} />
-        {problem.code !== undefined ? (
-          <>
-            {' '}
-            <code>
-              <Text value={problem.code} />
-            </code>
-          </>
-        ) : null}
-      </p>
-      {problem.detail !== undefined ? (
-        <p class="au-detail">
-          <Text value={problem.detail} />
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function Complete(props: { state: CallState; label?: string; open?: boolean }): JSX.Element | null {
-  const s = props.state;
-  if (s.phase === 'idle') return null;
-  if (s.phase === 'pending') return <p class="muted">Loading…</p>;
-  return (
-    <details class="au-complete" open={props.open ?? false}>
-      <summary>{props.label ?? 'Complete result (JSON)'}</summary>
-      <Outcome state={s} />
-    </details>
-  );
+function Problem({ state, action }: { state: CallState; action?: string }): JSX.Element | null {
+  if (state.phase === 'pending') return <p role="status">Reading {action ?? 'usage'}…</p>;
+  const problem = problemOf(state, action);
+  return problem && <div class="au-problem" role="alert">
+    <p>{problem.message}</p>
+    {problem.retryAfterSeconds !== undefined
+      ? <p>Wait at least {problem.retryAfterSeconds} {problem.retryAfterSeconds === 1 ? 'second' : 'seconds'} before trying again.</p>
+      : <p>{problem.nextStep}</p>}
+  </div>;
 }
 
 function Facts(props: { rows: [string, ComponentChildren][] }): JSX.Element {
@@ -166,92 +124,75 @@ function Facts(props: { rows: [string, ComponentChildren][] }): JSX.Element {
   );
 }
 
-function Cmd(props: { text: string }): JSX.Element {
-  return (
-    <div class="command">
-      <code>{visible(props.text)}</code>
-      <button type="button" class="small" onClick={() => void navigator.clipboard?.writeText(props.text)}>
-        Copy
-      </button>
-    </div>
-  );
-}
-
-function Tile(props: { label: string; value: string; note?: string }): JSX.Element {
-  return (
-    <div class="au-tile">
-      <div class="au-tile-value">{props.value}</div>
-      <div class="au-tile-label">{props.label}</div>
-      {props.note !== undefined ? <div class="au-tile-note">{props.note}</div> : null}
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Index choice: every `indexes` page of the catalog, following continuations.
 
 type Choice = { binding: string; label: string };
 
 function choicesOf(page: Obj | undefined): Choice[] {
-  const choices: Choice[] = [];
   const items = Array.isArray(page?.items) ? page.items : [];
-  for (const entry of items) {
+  const entries = items.flatMap(entry => {
     const item = obj(entry);
     const value = obj(item?.value);
-    if (item?.kind !== 'index' || value === undefined) continue;
-    const binding = str(obj(value.backing)?.binding);
-    if (binding === undefined || !isDigest(binding)) continue;
-    const name = str(value.name) ?? binding;
-    choices.push({ binding, label: `${name}${value.tombstone === true ? ' (retired)' : ''}` });
-  }
-  return choices;
+    const backing = obj(value?.backing);
+    const binding = str(backing?.binding);
+    if (item?.kind !== 'index' || value === undefined || binding === undefined || !isDigest(binding)) return [];
+    return [{ kind: 'index' as const, id: binding, name: str(value.name), folder: str(backing?.root), retired: value.tombstone === true }];
+  });
+  const names = createNameResolver(entries);
+  return entries.map(entry => {
+    const name = names.resolve('index', entry.id);
+    const disambiguation = name.folder && name.folder !== name.label ? ' · ' + name.folder : '';
+    return { binding: entry.id, label: name.label + disambiguation + (entry.retired ? ' (retired)' : '') };
+  });
 }
 
 type IndexList = {
   choices: Choice[];
   continuation: unknown;
   revision: number | null;
+  namespace: string | null;
   loading: boolean;
   error: string | null;
 };
 
-function useIndexes(): [IndexList, (more: boolean) => void] {
+function useIndexes() {
+  const [state, read, input] = useCatalogCall();
   const [list, setList] = useState<IndexList>({
-    choices: [],
-    continuation: null,
-    revision: null,
-    loading: false,
-    error: null,
+    choices: [], continuation: null, revision: null, namespace: null, loading: false, error: null,
   });
+  const latest = useRef(0);
   const load = (more: boolean): void => {
+    const session = currentSession();
+    const ticket = ++latest.current;
     const after = more ? list.continuation : null;
     const revision = more ? list.revision : null;
-    setList((current) => ({ ...current, loading: true, error: null }));
+    setList(current => ({ ...current, loading: true, error: null }));
     void (async () => {
-      const request = body.catalogPage('indexes', {}, after, revision);
-      const result = await call(OPS.catalogPage, request);
-      if (result.kind !== 'ok') {
-        const why =
-          result.kind === 'failed'
-            ? `The index list could not be read: ${result.envelope.error.code}.`
-            : result.kind === 'no_session'
-              ? 'Your admin session has ended. Run airk open to start a new one.'
-              : result.message;
-        setList((current) => ({ ...current, loading: false, error: why }));
+      const result = await read(OPS.catalogPage, body.catalogPage('indexes', {}, after, revision));
+      if (ticket !== latest.current || session !== currentSession()) return;
+      const page = result.kind === 'ok' ? obj(obj(result.envelope.result)?.page) : undefined;
+      const rev = num(page?.revision) ?? null;
+      const namespace = str(page?.namespace) ?? null;
+      if (!page || !Array.isArray(page.items) || rev === null || namespace === null) {
+        setList(current => ({ ...current, loading: false, error: 'AIRK couldn’t read the index list.' }));
         return;
       }
-      const page = obj(obj(result.envelope.result)?.page);
-      const rev = num(page?.revision) ?? null;
-      setList((current) => ({
+      if (more && (revision !== rev || list.namespace !== namespace)) {
+        setList(current => ({ ...current, loading: false, error: 'The index list changed. Check it again before continuing.' }));
+        return;
+      }
+      setList(current => ({
         choices: more ? [...current.choices, ...choicesOf(page)] : choicesOf(page),
-        continuation: page?.continuation ?? null,
+        continuation: page.continuation ?? null,
         revision: rev,
+        namespace,
         loading: false,
         error: null,
       }));
     })();
   };
-  return [list, load];
+  return { list, load, state, input };
 }
 
 // ---------------------------------------------------------------------------
@@ -265,8 +206,6 @@ const MODE_TEXT: Record<string, string> = {
     'On, daily totals plus short-lived diagnostic events (still without queries, paths, contents or tokens).',
 };
 
-const MODES = ['disabled', 'aggregates_only', 'diagnostic_events'] as const;
-
 /** UsagePolicy (crates/airk-core/src/usage.rs UsagePolicy), wherever the document carries it. */
 function policyIn(value: unknown, depth = 0): Obj | undefined {
   const o = obj(value);
@@ -279,40 +218,19 @@ function policyIn(value: unknown, depth = 0): Obj | undefined {
   return undefined;
 }
 
-function PolicyView(props: { policy: Obj; binding: string }): JSX.Element {
-  const p = props.policy;
-  const mode = str(p.mode) ?? 'unknown';
-  const [next, setNext] = useState<string>(mode === 'disabled' ? 'aggregates_only' : 'disabled');
-  return (
-    <>
-      <p>
-        <strong>Recording:</strong> <Text value={MODE_TEXT[mode] ?? mode} />
-      </p>
-      <Facts
-        rows={[
-          ['Daily totals kept for', `${count(p.aggregate_retention_days)} days`],
-          ['Diagnostic events kept for', `${count(p.diagnostic_retention_hours)} hours`],
-          ['Size limit for this index', bytes(p.max_collection_bytes)],
-          ['Size limit for its data folder', bytes(p.max_data_root_bytes)],
-        ]}
-      />
-      <h4>Change recording</h4>
-      <p class="muted">
-        Changing recording is a configuration request for this index, so it is made with airk on this machine.
-      </p>
-      <div class="row">
-        <label class="field">
-          New mode
-          <select value={next} onChange={(event) => setNext(event.currentTarget.value)}>
-            {MODES.map((m) => (
-              <option value={m}>{words(m)}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <Cmd text={`airk --service-project ${props.binding} usage configure --mode ${next}`} />
-    </>
-  );
+function PolicyView({ policy: p }: { policy: Obj }): JSX.Element {
+  const mode = str(p.mode) ?? '';
+  return <>
+    <p><strong>Recording</strong> <Text value={MODE_TEXT[mode] ?? 'Recording mode is unavailable.'} /></p>
+    <Facts rows={[
+      ['Daily totals kept for', `${count(p.aggregate_retention_days)} days`],
+      ['Diagnostic events kept for', `${count(p.diagnostic_retention_hours)} hours`],
+      ['Size limit for this index', bytes(p.max_collection_bytes)],
+      ['Size limit for its data folder', bytes(p.max_data_root_bytes)],
+    ]} />
+    <p>Manage recording from a local terminal in the index’s source folder.</p>
+    <a href={browserPath({ space: 'service', area: 'manage', view: 'help' })}>Open Help for usage reporting</a>
+  </>;
 }
 
 // ---------------------------------------------------------------------------
@@ -322,7 +240,7 @@ const STATUS_TEXT: Record<string, string> = {
   disabled: 'Recording is off for this index, so there is nothing new to report.',
   empty: 'Recording is on, but no calls were recorded in this window.',
   partial:
-    'Recorded calls are shown below. Totals are a lower bound: calls the recorder could not store are not included.',
+    'The report shows recorded calls. Totals can be higher if recording missed activity.',
 };
 
 const CLIENT_NAMES: Record<string, string> = {
@@ -332,6 +250,13 @@ const CLIENT_NAMES: Record<string, string> = {
   vscode: 'VS Code',
   claude_code: 'Claude Code',
   codex: 'Codex',
+  cursor: 'Cursor',
+  gemini: 'Gemini',
+  cline: 'Cline',
+  roo: 'Roo',
+  junie: 'Junie',
+  kilo: 'Kilo',
+  windsurf: 'Windsurf',
   copilot_cli: 'Copilot CLI',
   open_code: 'OpenCode',
   amazon_q: 'Amazon Q',
@@ -386,10 +311,11 @@ function ClientsTable(props: { clients: unknown; total: number }): JSX.Element {
 function OperationsTable(props: { operations: unknown }): JSX.Element {
   const rows = entries(props.operations).sort((a, b) => (num(obj(b[1])?.calls) ?? 0) - (num(obj(a[1])?.calls) ?? 0));
   if (rows.length === 0) return <p class="muted">No operations recorded in this window.</p>;
+  const measuredCount = (value: unknown) => num(value)?.toLocaleString() ?? '—';
   return (
     <div class="au-scroll">
       <table class="au-table">
-        <caption>Calls by operation</caption>
+        <caption>Calls by operation. A dash means the count or measurement was unavailable.</caption>
         <thead>
           <tr>
             <th scope="col">Operation</th>
@@ -435,14 +361,14 @@ function OperationsTable(props: { operations: unknown }): JSX.Element {
             return (
               <tr key={key}>
                 <td>{words(key)}</td>
-                <td class="num">{count(o.calls)}</td>
-                <td class="num">{count(o.successful)}</td>
-                <td class="num">{count(o.empty)}</td>
-                <td class={num(o.failed) ? 'num au-bad-text' : 'num'}>{count(o.failed)}</td>
-                <td class="num">{count(o.not_ready)}</td>
-                <td class="num">{count(o.cancelled)}</td>
-                <td class={num(o.capacity_limited) ? 'num au-warn-text' : 'num'}>{count(o.capacity_limited)}</td>
-                <td class={num(o.truncated) ? 'num au-warn-text' : 'num'}>{count(o.truncated)}</td>
+                <td class="num">{measuredCount(o.calls)}</td>
+                <td class="num">{measuredCount(o.successful)}</td>
+                <td class="num">{measuredCount(o.empty)}</td>
+                <td class={num(o.failed) ? 'num au-bad-text' : 'num'}>{measuredCount(o.failed)}</td>
+                <td class="num">{measuredCount(o.not_ready)}</td>
+                <td class="num">{measuredCount(o.cancelled)}</td>
+                <td class={num(o.capacity_limited) ? 'num au-warn-text' : 'num'}>{measuredCount(o.capacity_limited)}</td>
+                <td class={num(o.truncated) ? 'num au-warn-text' : 'num'}>{measuredCount(o.truncated)}</td>
                 <td class="num">{average === undefined ? '—' : `${average.toFixed(average < 10 ? 1 : 0)} ms`}</td>
                 <td class="num" title={`${count(o.measured_responses)} measured responses`}>
                   {measured > 0 ? bytes(o.returned_utf8_bytes) : '—'}
@@ -467,7 +393,7 @@ function HistoryChart(props: { history: unknown }): JSX.Element {
     .map((entry) => obj(entry))
     .filter((entry): entry is Obj => entry !== undefined)
     .sort((a, b) => (num(a.start_unix_ms) ?? 0) - (num(b.start_unix_ms) ?? 0));
-  if (days.length === 0) return <p class="muted">No recorded days in this window.</p>;
+  if (days.length === 0) return <p class="muted">No daily breakdown is available for this period.</p>;
   const max = Math.max(1, ...days.map((day) => num(day.calls) ?? 0));
   return (
     <div class="au-scroll">
@@ -517,6 +443,7 @@ function Estimates(props: { report: Obj }): JSX.Element {
   const r = props.report;
   const comparisons = entries(r.comparisons);
   const savings = r.estimated_bill_savings;
+  if (!comparisons.length && !r.calls) return <p>No comparisons are available for this window.</p>;
   return (
     <>
       <p class="muted">
@@ -586,7 +513,7 @@ function Estimates(props: { report: Obj }): JSX.Element {
           ['Calls without a baseline', count(r.missing_baseline_calls)],
           ['Calls with a mismatched baseline', count(r.mismatched_baseline_calls)],
           ['Calls excluded from estimates', count(r.excluded_from_estimation_calls)],
-          ['Provider token usage observed', r.provider_token_usage_observed === true ? 'yes' : 'no'],
+          ['Provider token usage observed', r.provider_token_usage_observed === true ? 'Yes' : r.provider_token_usage_observed === false ? 'Unavailable' : 'Unknown'],
           [
             'Estimated bill savings',
             typeof savings === 'string' ? (
@@ -595,7 +522,6 @@ function Estimates(props: { report: Obj }): JSX.Element {
               'Not available. AIRK does not see provider bills.'
             ),
           ],
-          ['Estimator', <Text value={str(r.estimator_version) ?? 'not available'} />],
         ]}
       />
       {entries(r.baseline_unavailable).length > 0 ? (
@@ -614,6 +540,12 @@ function Estimates(props: { report: Obj }): JSX.Element {
 function Health(props: { view: Obj; report: Obj }): JSX.Element {
   const h = obj(props.view.health) ?? {};
   const dropped = h.dropped_observations;
+  const feedback = [
+    [num(h.useful_feedback), 'useful'],
+    [num(h.partly_useful_feedback), 'partly useful'],
+    [num(h.not_useful_feedback), 'not useful'],
+  ] as const;
+  const feedbackCounts = feedback.flatMap(([value, label]) => value === undefined ? [] : [`${value.toLocaleString()} ${label}`]);
   return (
     <Facts
       rows={[
@@ -625,7 +557,7 @@ function Health(props: { view: Obj; report: Obj }): JSX.Element {
         [
           'Lost observations',
           dropped === null || dropped === undefined
-            ? 'Unknown. Losses are not counted here, which is not the same as none.'
+            ? 'Unknown'
             : count(dropped),
         ],
         ['Lost in this service process', count(props.view.process_dropped_observations)],
@@ -634,272 +566,300 @@ function Health(props: { view: Obj; report: Obj }): JSX.Element {
         ['Calls outside scope or window', count(props.report.outside_scope_or_window)],
         [
           'Feedback',
-          `${count(h.useful_feedback)} useful, ${count(h.partly_useful_feedback)} partly useful, ${count(h.not_useful_feedback)} not useful`,
+          feedbackCounts.length ? feedbackCounts.join(', ') : 'Feedback counts unavailable',
         ],
       ]}
     />
   );
 }
 
-function ReportView(props: { view: Obj; days: number }): JSX.Element {
-  const v = props.view;
-  const report = obj(v.report);
-  const status = str(v.status) ?? 'unknown';
-  if (report === undefined) {
-    return <p class="error">The document has no report section. See the complete result below.</p>;
+const supplementalSources: Record<string, string> = {
+  client_reported: 'Client report',
+  user_supplied: 'User supplied',
+  local_tokenizer: 'Local tokenizer',
+};
+
+const supplementalContent: Record<string, string> = {
+  code: 'Code',
+  structured_text: 'Structured text',
+  markdown: 'Markdown',
+  pdf: 'PDF',
+  docx: 'Word document',
+  xlsx: 'Excel workbook',
+  pptx: 'PowerPoint slides',
+  svg: 'SVG image',
+  plain_text: 'Plain text',
+  mixed: 'Mixed content',
+};
+
+function supplementalMeasurements(summary: Obj, baseline: string): string[] {
+  const amount = num(summary.measurements);
+  const lines = [amount === undefined ? 'Not reported' : `${count(amount)} ${amount === 1 ? 'measurement' : 'measurements'}`];
+  if ((num(summary.context_pairs) ?? 0) > 0) {
+    lines.push(baseline);
+    lines.push(`Returned context: ${count(summary.returned_utf8_bytes)} bytes · Baseline: ${count(summary.baseline_utf8_bytes)} bytes`);
   }
-  const total = num(report.calls) ?? 0;
-  const lifetime = obj(v.lifetime);
-  const notice = str(v.notice);
-  return (
-    <>
-      <p>
-        <Text value={STATUS_TEXT[status] ?? `Report status: ${status}.`} />
-      </p>
-      <div class="au-tiles">
-        <Tile label="Calls" value={count(report.calls)} note={`last ${props.days} day${props.days === 1 ? '' : 's'}`} />
-        <Tile label="Failed" value={failedIn(report).toLocaleString()} />
-        <Tile label="Clients" value={entries(report.clients).length.toLocaleString()} />
-        <Tile
-          label="Since recording began"
-          value={lifetime !== undefined ? count(lifetime.calls) : 'n/a'}
-          note={lifetime !== undefined ? 'partial totals' : 'not available'}
-        />
-      </div>
-      <p class="muted">
-        Window: {localTime(report.start_unix_ms)} to {localTime(report.end_unix_ms_exclusive)} (your local time;
-        AIRK counts whole UTC days).
-      </p>
-      <div class="au-grid">
-        <ClientsTable clients={report.clients} total={total} />
-        <div>
-          <HistoryChart history={v.history} />
-        </div>
-      </div>
-      <OperationsTable operations={report.operations} />
-      {entries(report.content_kinds).length > 0 ? (
-        <p class="muted">
-          Content returned:{' '}
-          {entries(report.content_kinds)
-            .map(([key, value]) => `${words(key)} ${count(value)}`)
-            .join(', ')}
-          .
-        </p>
-      ) : null}
-      <h3>Estimated savings</h3>
-      <Estimates report={report} />
-      <h3>Recording health</h3>
-      <Health view={v} report={report} />
-      {Array.isArray(v.supplemental) && v.supplemental.length > 0 ? (
-        <p class="muted">
-          {v.supplemental.length} supplemental session record{v.supplemental.length === 1 ? '' : 's'} are in the
-          complete result.
-        </p>
-      ) : null}
-      {notice !== undefined ? (
-        <p class="au-notice">
-          <Text value={notice} />
-        </p>
-      ) : null}
-    </>
-  );
+  if ((num(summary.tokenizer_pairs) ?? 0) > 0) {
+    lines.push(`Returned context: ${count(summary.returned_tokens)} tokens · Baseline: ${count(summary.baseline_tokens)} tokens`);
+  }
+  for (const [key, label] of [['sessions', 'Supplied sessions'], ['paired_with_airk', 'Paired sessions with AIRK'], ['paired_without_airk', 'Paired sessions without AIRK']]) {
+    const record = obj(summary[key]);
+    const sessions = num(record?.sessions) ?? 0;
+    if (!record || !sessions) continue;
+    lines.push(`${label}: ${count(sessions)} · Client requests: ${count(record.requests)}`);
+    for (const [field, title] of [['input', 'Input tokens'], ['output', 'Output tokens']]) {
+      const measured = num(record[`${field}_measured_sessions`]) ?? 0;
+      lines.push(`${title}: ${measured ? count(record[`${field}_tokens`]) : 'Not reported'}${measured && measured < sessions ? ` (${count(measured)} of ${count(sessions)} sessions)` : ''}`);
+    }
+  }
+  const quality = summary.paired_quality;
+  if (Array.isArray(quality)) {
+    const outcomes = ['passed both', 'passed only with AIRK', 'passed only without AIRK', 'failed both', 'outcome unknown'];
+    const observed = outcomes.flatMap((label, index) => (num(quality[index]) ?? 0) > 0
+      ? [`${count(quality[index])} ${label}`] : []);
+    if (observed.length) lines.push('Paired outcomes: ' + observed.join(' · '));
+  }
+  return lines;
 }
 
-// ---------------------------------------------------------------------------
+function AdditionalMeasurements({ supplemental }: { supplemental: unknown }): JSX.Element | null {
+  if (!Array.isArray(supplemental)) return null;
+  const rows = supplemental.flatMap(value => {
+    const bucket = obj(value);
+    const time = (num(bucket?.day) ?? NaN) * 86_400_000;
+    const day = Number.isSafeInteger(time) && Math.abs(time) <= 8.64e15 ? utcDay(time) : 'Not reported';
+    return Array.isArray(bucket?.summaries) ? bucket.summaries.flatMap(value => {
+      const summary = obj(value);
+      if (!summary) return [];
+      const group = obj(summary.stratum);
+      return [{
+        day, client: CLIENT_NAMES[str(group?.client) ?? ''] ?? 'Not reported',
+        content: supplementalContent[str(group?.content_kind) ?? ''] ?? 'Not reported',
+        source: supplementalSources[str(group?.provenance) ?? ''] ?? 'Not reported',
+        measurements: supplementalMeasurements(summary, BASELINE_NAMES[str(group?.baseline_kind) ?? ''] ?? 'Baseline description unavailable'),
+      }];
+    }) : [];
+  });
+  if (!rows.length) return null;
+  const ui = presentationComponents<JSX.Element>(h);
+  return <section>
+    <h3>Additional usage measurements</h3>
+    <p>{count(rows.length)} {rows.length === 1 ? 'measurement group' : 'measurement groups'}. These measurements are reported separately from recorded AIRK calls.</p>
+    {ui.CompactTable({
+      label: 'Additional usage measurements',
+      rows: rows.map((row, index) => ({ ...row, index })),
+      key: row => String(row.index),
+      columns: [
+        { label: 'Day (UTC)', cell: row => row.day },
+        { label: 'Client', cell: row => row.client },
+        { label: 'Content', cell: row => row.content },
+        { label: 'Source', cell: row => row.source },
+        { label: 'Measurements', cell: row => <div>{row.measurements.map((line, index) => <div key={index}>{line}</div>)}</div> },
+      ],
+    })}
+  </section>;
+}
 
-const DAY_CHOICES = [1, 7, 14, 30] as const;
+function ReportView({ view, days, tab }: { view: Obj; days: number; tab: UsageTab }): JSX.Element {
+  const report = obj(view.report);
+  if (!report) return <p role="alert">AIRK couldn’t read the report summary. The original reply is in Technical details.</p>;
+  const history = obj(view.health);
+  const coverage = history?.complete_history === true ? 'Complete for the selected period'
+    : history?.complete_history === false ? 'Some days or calls are missing' : 'Coverage unavailable';
+  const status = STATUS_TEXT[str(view.status) ?? ''];
+  const clientNames = entries(report.clients).map(([name]) => CLIENT_NAMES[name] ?? 'Unknown client');
+  return <>
+    <Facts rows={[
+      ['Period', days === 1 ? 'Today (UTC)' : `Last ${days} UTC days`],
+      ['Window starts (UTC)', utcBoundary(report.start_unix_ms)],
+      ['Window ends before (UTC)', utcBoundary(report.end_unix_ms_exclusive)],
+      ['Recording coverage', coverage],
+      ['Calls outside the selected folder or window', count(report.outside_scope_or_window)],
+    ]} />
+    {status && <p role="status">{status}</p>}
+    {tab === 'summary' && <div class="au-grid">
+      <section>
+        <h3>Measured activity</h3>
+        <Facts rows={[
+          ['Recorded calls', count(report.calls)],
+          ['Recorded failed calls', obj(report.operations) ? failedIn(report).toLocaleString() : 'not available'],
+          ['Clients observed', obj(report.clients)
+            ? [count(clientNames.length), ...clientNames].join(' · ') : 'not available'],
+          ['Calls retained since recording began', count(obj(view.lifetime)?.calls)],
+        ]} />
+      </section>
+      <section>
+        <h3>Estimated context savings</h3>
+        <Estimates report={report} />
+      </section>
+    </div>}
+    {tab === 'breakdown' && <>
+      <div class="au-grid">
+        <ClientsTable clients={report.clients} total={num(report.calls) ?? 0} />
+        <HistoryChart history={view.history} />
+      </div>
+      <OperationsTable operations={report.operations} />
+    </>}
+    {tab === 'recording' && <Health view={view} report={report} />}
+    <AdditionalMeasurements supplemental={view.supplemental} />
+  </>;
+}
 
-const SETTINGS_VIEWS = [
-  'extraction_policy',
-  'vector_selection',
-  'vector_status',
-  'roots',
-  'scan_limits',
-  'quota_policy',
-  'quota_status',
-] as const;
+const DAYS = [1, 7, 14, 30] as const;
+const SETTING_NAMES = {
+  roots: 'Source folders',
+  extraction_policy: 'File extraction',
+  vector_selection: 'Files selected for semantic search',
+  vector_status: 'Semantic search status',
+  scan_limits: 'File scan limits',
+  quota_policy: 'Storage limits',
+  quota_status: 'Storage usage',
+} as const;
+type SettingsView = keyof typeof SETTING_NAMES;
+type ExportFormat = 'markdown' | 'csv';
+const FORMATS: Record<ExportFormat, string> = { markdown: 'Markdown', csv: 'CSV' };
+
+function ReportExport({ text, format }: { text: string; format: ExportFormat }): JSX.Element {
+  const [problem, setProblem] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setProblem(false);
+    } catch {
+      setProblem(true);
+    }
+  };
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([text], { type: format === 'csv' ? 'text/csv' : 'text/markdown' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = format === 'csv' ? 'airk-usage.csv' : 'airk-usage.md';
+    anchor.rel = 'noopener noreferrer';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+  return <>
+    <button type="button" onClick={() => void copy()}>Copy {FORMATS[format]}</button>
+    <button type="button" onClick={save}>Download {FORMATS[format]}</button>
+    {problem && <p role="alert">Couldn’t copy the report. Download it to save a copy.</p>}
+  </>;
+}
 
 export function Usage(): JSX.Element {
   const [tab, setTab] = useState<UsageTab>('summary');
-  const [indexes, loadIndexes] = useIndexes();
-  const [report, runReport] = useCall();
-  const [policy, runPolicy] = useCall();
-  const [exported, runExport] = useCall();
-  const [settings, runSettings] = useCall();
+  const indexes = useIndexes();
+  const [report, runReport, reportInput] = useCatalogCall();
+  const [policy, runPolicy, policyInput] = useCatalogCall();
+  const [exported, runExport, exportInput] = useCatalogCall();
+  const [settings, runSettings, settingsInput] = useCatalogCall();
   const [binding, setBinding] = useState('');
   const [days, setDays] = useState(7);
-  const [shownDays, setShownDays] = useState(7);
-  const [format, setFormat] = useState<'markdown' | 'csv'>('markdown');
-  const [view, setView] = useState<string>('roots');
-  useEffect(() => loadIndexes(false), []);
-  const valid = isDigest(binding);
-  const chosen = indexes.choices.find((choice) => choice.binding === binding);
+  const [format, setFormat] = useState<ExportFormat>('markdown');
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('markdown');
+  const [view, setView] = useState<SettingsView>('roots');
+  const [loaded, setLoaded] = useState<{ binding: string; label: string; days: number }>();
+  const prior = useRef<{ value: Obj; state: CallState; request: unknown; label: string; days: number }>();
+  useEffect(() => indexes.load(false), []);
+  const chosen = indexes.list.choices.find(choice => choice.binding === binding);
   const read = (what: UsageRead) => body.usageDocument(binding, what);
-  // The index the shown results belong to (the selection may change after).
-  const [loaded, setLoaded] = useState<{ binding: string; label: string } | null>(null);
-  const load = (): void => {
-    setShownDays(days);
-    setLoaded({ binding, label: chosen?.label ?? `index ${binding.slice(0, 12)}` });
+  const busy = report.phase === 'pending' || policy.phase === 'pending';
+  const load = () => {
+    if (!chosen || busy) return;
+    setLoaded({ binding, label: chosen.label, days });
     void runReport(OPS.usageDocument, read({ report: { days, format: 'json' } }));
     void runPolicy(OPS.usageDocument, read('policy'));
   };
-  const reportView = obj(documentOf(report));
-  const policyValue = policyIn(documentOf(policy)) ?? policyIn(reportView);
-  return (
-    <>
-      <Panel title="Usage">
-        <p class="muted">
-          How agents and tools used one index: the same report as <code>airk usage report</code>. AIRK records
-          counts, timings and sizes only, never queries or file contents.
-        </p>
-        <div class="row">
-          <label class="field wide">
-            Index
-            <select value={binding} onChange={(event) => setBinding(event.currentTarget.value)}>
-              <option value="">Choose an index…</option>
-              {indexes.choices.map((choice) => (
-                <option value={choice.binding}>{`${choice.label} (${choice.binding.slice(0, 12)})`}</option>
-              ))}
-            </select>
-          </label>
-          <label class="field narrow">
-            Period
-            <select
-              value={String(days)}
-              onChange={(event) => setDays(Number.parseInt(event.currentTarget.value, 10))}
-            >
-              {DAY_CHOICES.map((d) => (
-                <option value={String(d)}>{d === 1 ? 'Today' : `${d} days`}</option>
-              ))}
-            </select>
-          </label>
-          <button type="button" disabled={!valid} onClick={load}>
-            Show usage
-          </button>
-        </div>
-        {indexes.loading ? <p class="muted">Loading indexes…</p> : null}
-        {indexes.error !== null ? (
-          <p class="error" role="alert">
-            <Text value={indexes.error} />
-          </p>
-        ) : null}
-        {indexes.continuation !== null && indexes.continuation !== undefined ? (
-          <p class="muted">
-            The list above shows the first {indexes.choices.length} indexes; more exist.{' '}
-            <button type="button" class="small" disabled={indexes.loading} onClick={() => loadIndexes(true)}>
-              Load more indexes
-            </button>
-          </p>
-        ) : null}
-        {!indexes.loading && indexes.error === null && indexes.choices.length === 0 ? (
-          <p class="muted">No indexes are listed. Enter a project binding below instead.</p>
-        ) : null}
-        <details>
-          <summary>Use a project binding instead</summary>
-          <div class="row">
-            <Field
-              label="Project binding (64 hex)"
-              wide
-              value={binding}
-              invalid={binding !== '' && !valid}
-              onInput={(value) => setBinding(value.trim().toLowerCase())}
-            />
-            <button type="button" class="secondary" onClick={() => loadIndexes(false)}>
-              Reload index list
-            </button>
-          </div>
-        </details>
-      </Panel>
+  const reportValue = obj(documentOf(report));
+  if (reportValue && loaded && report.phase === 'done') {
+    prior.current = { value: reportValue, state: report, request: reportInput, label: loaded.label, days: loaded.days };
+  }
+  const shown = prior.current;
+  const policyValue = policyIn(documentOf(policy)) ?? policyIn(reportValue);
+  const exportText = str(documentOf(exported));
+  const historical = shown?.state !== report;
 
-      <div class="actions" aria-label="Usage views">{(['summary', 'breakdown', 'recording'] as const).map(id =>
-        <button type="button" class={tab === id ? '' : 'secondary'} aria-pressed={tab === id} onClick={() => setTab(id)}>{id[0].toUpperCase() + id.slice(1)}</button>)}</div>
-      <div hidden={tab !== 'recording'}>
-      {policy.phase !== 'idle' || report.phase !== 'idle' ? (
-        <Panel title={`Recording${loaded !== null ? ` for ${loaded.label}` : ''}`}>
-          {reportView !== undefined ? renderUsageNode((tag, children): JSX.Element => h(tag, null, ...children),
-            usagePresentation(documentOf(report), { index: loaded?.binding ?? binding, days: shownDays }, 'recording')) : null}
-          {policyValue !== undefined && loaded !== null ? (
-            <PolicyView key={loaded.binding} policy={policyValue} binding={loaded.binding} />
-          ) : null}
-          {policyValue === undefined && policy.phase === 'done' && problemOf(policy) === null ? (
-            <p class="muted">The policy document has an unfamiliar shape; see the complete result.</p>
-          ) : null}
-          <Problem state={policy} />
-          <Complete state={policy} label="Complete policy result (JSON)" />
-        </Panel>
-      ) : null}
+  return <div class="admin-usage">
+    <Panel title="Usage report">
+      <p>AIRK records counts, timings and response sizes for the selected index.</p>
+      <div class="row">
+        <label class="field">Index and source folder
+          <select value={binding} onChange={event => setBinding(event.currentTarget.value)}>
+            <option value="">Choose an index</option>
+            {binding && !chosen && <option value={binding}>Selected index unavailable</option>}
+            {indexes.list.choices.map(choice => <option value={choice.binding} key={choice.binding}>{choice.label}</option>)}
+          </select>
+        </label>
+        <label class="field narrow">Date range
+          <select value={String(days)} onChange={event => setDays(Number(event.currentTarget.value))}>
+            {DAYS.map(day => <option key={day} value={day}>{day === 1 ? 'Today (UTC)' : `Last ${day} days`}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={!chosen || busy || indexes.list.loading} onClick={load}>Show usage</button>
+        {indexes.list.continuation != null &&
+          <button type="button" class="secondary" disabled={indexes.list.loading} onClick={() => indexes.load(true)}>Load more indexes</button>}
       </div>
+      {indexes.list.loading && <p role="status">Checking available indexes…</p>}
+      {indexes.list.error && <p role="alert">{indexes.list.error}
+        {' '}<button type="button" class="link" onClick={() => indexes.load(false)}>Check again</button>
+      </p>}
+      {indexes.state.phase === 'done' && !indexes.list.error && !indexes.list.choices.length &&
+        <p>Add an index to see its usage.</p>}
+      <CatalogObservation state={indexes.state} input={indexes.input} label="Usage index list" />
+    </Panel>
 
-      {report.phase !== 'idle' && tab !== 'recording' ? (
-        <Panel title={`${tab === 'summary' ? 'Summary' : 'Breakdown'}${loaded !== null ? ` for ${loaded.label}` : ''}`}>
-          {loaded !== null && loaded.binding !== binding ? (
-            <p class="muted">These results are for {loaded.label}; choose Show usage to read the selected index.</p>
-          ) : null}
-          {reportView !== undefined ? renderUsageNode((tag, children): JSX.Element => h(tag, null, ...children),
-            usagePresentation(documentOf(report), { index: loaded?.binding ?? binding, days: shownDays }, tab)) : null}
-          {reportView !== undefined && tab === 'breakdown' ? <details><summary>Detailed report tables</summary><ReportView view={reportView} days={shownDays} /></details> : null}
-          <Problem state={report} />
-          <Complete state={report} label="Complete report result (JSON)" />
-        </Panel>
-      ) : null}
+    <div class="actions admin-page-tabs" aria-label="Usage views">
+      {([['summary', 'Summary'], ['breakdown', 'Breakdown'], ['recording', 'Recording']] as const).map(([id, label]) =>
+        <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+    </div>
+    {report.phase === 'idle' && indexes.list.choices.length > 0 && <p>Choose an index and date range to see its usage.</p>}
+    {report.phase !== 'idle' && <Panel title={shown ? `Usage for ${shown.label}` : 'Report results'}>
+      {loaded && (loaded.binding !== binding || loaded.days !== days) && <p>Choose Show usage to read the current selection.</p>}
+      <Problem state={report} action="usage report" />
+      {shown && <>
+        {historical && shown.state.phase === 'done' &&
+          <p>Showing the previous report, read {new Date(shown.state.at).toLocaleString()}.</p>}
+        <ReportView view={shown.value} days={shown.days} tab={tab} />
+        {historical && <CatalogObservation state={shown.state} input={shown.request} label="Previous usage report" />}
+      </>}
+      <CatalogObservation state={report} input={reportInput} label="Usage report" />
+      {tab === 'recording' && <>
+        {policyValue ? <PolicyView policy={policyValue} /> : null}
+        <Problem state={policy} action="recording policy" />
+        <CatalogObservation state={policy} input={policyInput} label="Recording policy" />
+      </>}
+    </Panel>}
 
-      <details><summary>Exports, index settings and read preview</summary>
-      <Panel title="Export a report">
-        <p class="muted">The same report as Markdown or CSV, as the CLI prints it.</p>
-        <div class="row">
-          <label class="field narrow">
-            Format
-            <select
-              value={format}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                if (value === 'markdown' || value === 'csv') setFormat(value);
-              }}
-            >
-              <option value="markdown">Markdown</option>
-              <option value="csv">CSV</option>
-            </select>
-          </label>
-          <button
-            type="button"
-            class="secondary"
-            disabled={!valid}
-            onClick={() => void runExport(OPS.usageDocument, read({ report: { days, format } }))}
-          >
-            Read {format === 'csv' ? 'CSV' : 'Markdown'}
-          </button>
-        </div>
-        <Problem state={exported} />
-        <Complete state={exported} label="Report text and complete result" open />
-      </Panel>
-
-      <Panel title="Index settings documents">
-        <p class="muted">
-          The settings documents <code>airk settings project</code> reads for the same index.
-        </p>
-        <div class="row">
-          <label class="field">
-            Document
-            <select value={view} onChange={(event) => setView(event.currentTarget.value)}>
-              {SETTINGS_VIEWS.map((name) => (
-                <option value={name}>{words(name)}</option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            class="secondary"
-            disabled={!valid}
-            onClick={() => void runSettings(OPS.usageDocument, read({ settings: { view } }))}
-          >
-            Read
-          </button>
-        </div>
-        <Problem state={settings} />
-        <Complete state={settings} open />
-      </Panel>
-      <SharedPilotPane read={{ kind: 'usage-json', binding, days }} />
-      </details>
-    </>
-  );
+    {chosen && <details class="panel">
+      <summary>Exports and index settings</summary>
+      <div class="row">
+        <label class="field">Report format
+          <select value={format} onChange={event => setFormat(event.currentTarget.value === 'csv' ? 'csv' : 'markdown')}>
+            <option value="markdown">Markdown</option><option value="csv">CSV</option>
+          </select>
+        </label>
+        <button type="button" class="secondary" disabled={exported.phase === 'pending'} onClick={() => {
+          setExportFormat(format);
+          void runExport(OPS.usageDocument, read({ report: { days, format } }));
+        }}>Prepare export</button>
+      </div>
+      <Problem state={exported} action="report export" />
+      {exportText !== undefined && <div class="actions">
+        <p role="status">{FORMATS[exportFormat]} report ready to export.</p>
+        <ReportExport text={exportText} format={exportFormat} />
+      </div>}
+      <CatalogObservation state={exported} input={exportInput} label="Report export" />
+      <div class="row">
+        <label class="field">Index settings
+          <select value={view} onChange={event => setView(event.currentTarget.value as SettingsView)}>
+            {Object.entries(SETTING_NAMES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <button type="button" class="secondary" disabled={settings.phase === 'pending'}
+          onClick={() => void runSettings(OPS.usageDocument, read({ settings: { view } }))}>Read settings</button>
+      </div>
+      <Problem state={settings} action="index settings" />
+      {documentOf(settings) !== undefined && <p role="status">Index settings are available in Technical details.</p>}
+      <CatalogObservation state={settings} input={settingsInput} label="Index settings" />
+    </details>}
+  </div>;
 }

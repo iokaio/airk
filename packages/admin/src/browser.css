@@ -88,3 +88,252 @@
   .admin-console .wk-brand { font-size: 1rem; }
   .admin-projects li { align-items: flex-start; flex-direction: column; }
 }
+
+/* Management pairs dense tables with the details of the selected item. */
+.admin-console.wk-theme {
+  font-size: var(--airk-body-size);
+}
+.admin-console > main {
+  width: 100%;
+  max-width: none;
+  padding: 0 12px 12px;
+}
+.admin-console > main h1 {
+  margin: var(--airk-gap) 0;
+  font-size: var(--airk-heading-size);
+}
+.admin-console .admin-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--airk-gap);
+  min-height: var(--airk-row-height);
+  margin: 0;
+  color: var(--wk-muted);
+  border-bottom: 1px solid var(--wk-edge);
+}
+.admin-console .admin-breadcrumb strong {
+  color: var(--wk-ink);
+}
+.admin-console .wk-navigation {
+  gap: 0;
+  padding: var(--airk-gap);
+}
+.admin-console .wk-navigation h2 {
+  margin: 0;
+  padding: 0 6px;
+  font-size: .9em;
+  line-height: var(--airk-row-height);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.admin-console .wk-navigation button.nav {
+  min-height: var(--airk-row-height);
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 0;
+  font-size: var(--airk-body-size);
+}
+.admin-console .panel {
+  border-radius: 0;
+  padding: var(--airk-gap) 9px;
+  margin-bottom: var(--airk-gap);
+}
+.admin-console .panel > h2 {
+  display: flex;
+  align-items: center;
+  min-height: var(--airk-row-height);
+  margin: calc(-1 * var(--airk-gap)) -9px var(--airk-gap);
+  padding: 2px 9px;
+  font-size: var(--airk-panel-heading-size);
+  border-bottom: 1px solid var(--wk-edge);
+  background: var(--wk-canvas);
+}
+.admin-console .panel p {
+  margin-block: var(--airk-gap);
+}
+.admin-console :is(.row, .actions, .airk-toolbar) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--airk-gap);
+  margin-block: var(--airk-gap);
+}
+.admin-console :is(button, select, input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--airk-control-height);
+  font: inherit;
+}
+.admin-console :is(button, select, input:not([type="checkbox"], [type="radio"])):not(.nav) {
+  padding: 2px 7px;
+}
+.admin-console button.link {
+  color: var(--wk-purple);
+}
+.admin-console .airk-compact-table {
+  width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: anywhere;
+}
+.admin-console .airk-compact-table th {
+  text-align: left;
+  background: var(--wk-canvas);
+  color: var(--wk-muted);
+}
+.admin-console .airk-compact-table :is(th, td) {
+  height: var(--airk-row-height);
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--wk-edge);
+}
+.admin-console .airk-technical-details pre {
+  max-height: 22em;
+  overflow: auto;
+}
+
+.admin-console.browser-management > nav {
+  padding: var(--airk-gap);
+}
+.admin-console .wk-navigation a {
+  min-height: var(--airk-row-height);
+  padding: 2px 6px;
+  font-size: var(--airk-body-size);
+}
+@media (min-width: 721px) {
+  #app > .wk-title-bar + .admin-console {
+    height: calc(100dvh - var(--wk-title-bar-height));
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #app > .wk-title-bar + .admin-console > :is(main, nav) {
+    min-height: 0;
+    overflow: auto;
+  }
+  #app > .wk-title-bar + .admin-console.browser-management {
+    grid-template-columns: 183px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .admin-console.browser-management > .admin-mobile-menu {
+    display: none;
+  }
+  .admin-console.browser-management > nav {
+    height: calc(100dvh - var(--wk-title-bar-height));
+  }
+}
+.admin-console :is(.admin-projects li, .admin-scoring > div) {
+  min-height: var(--airk-row-height);
+  padding-block: 2px;
+}
+.admin-console .admin-action {
+  min-height: var(--airk-control-height);
+  padding: 2px 7px;
+}
+.admin-console .admin-usage .au-table :is(th, td) {
+  height: var(--airk-row-height);
+  padding: 2px 6px;
+  font-size: var(--airk-body-size);
+}
+
+.admin-console .admin-page-tabs {
+  align-items: center;
+  margin-block: 0 var(--airk-gap);
+  border-bottom: 1px solid var(--wk-edge);
+}
+.admin-console .admin-page-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--wk-muted);
+}
+.admin-console .admin-page-tabs button[aria-pressed="true"] {
+  border-bottom-color: var(--wk-purple);
+  color: var(--wk-purple);
+  font-weight: 650;
+}
+.admin-console .admin-overview :is(fieldset, .airk-compact-list) {
+  margin: 0;
+}
+.admin-console .admin-overview .airk-compact-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--airk-gap);
+  min-height: var(--airk-row-height);
+}
+.admin-console .admin-overview .field select {
+  max-width: 24em;
+}
+.admin-console .admin-usage .au-grid > section {
+  min-width: 0;
+}
+.admin-console .admin-usage h3 {
+  font-size: var(--airk-panel-heading-size);
+  margin: var(--airk-gap) 0;
+}
+
+.admin-console .evidence-tools section > section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--airk-gap);
+  margin-block: var(--airk-gap);
+}
+.admin-console .evidence-tools section > section > :is(h3, p) {
+  flex-basis: 100%;
+  margin: 0;
+}
+.project-impact .project-impact-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--airk-gap);
+  align-items: start;
+}
+.project-impact-fields > label {
+  display: grid;
+  gap: var(--airk-gap);
+}
+.project-impact-fields > label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+}
+.project-impact-fields > :is(p, label:has(textarea)) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.project-impact-fields > button {
+  justify-self: start;
+}
+.project-impact .airk-compact-list button[aria-pressed="true"] {
+  background: var(--wk-purple);
+  color: var(--airk-accent-text);
+  border-color: var(--wk-purple);
+}
+.admin-console .airk-citation-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--airk-gap);
+  width: 100%;
+  margin-block: var(--airk-gap);
+}
+.admin-console .airk-citation-editor textarea {
+  width: 100%;
+  resize: vertical;
+}
+.admin-console .gate.admin-session-gate {
+  max-width: none;
+  margin: var(--airk-gap) 0;
+}
+.admin-console .admin-session-gate h1 {
+  margin: 0;
+}
+.admin-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--airk-gap);
+  margin-top: var(--airk-gap);
+}
+.admin-session-actions p {
+  margin: 0;
+}
+.admin-session-actions button {
+  min-height: var(--airk-control-height);
+  padding: 2px 7px;
+}

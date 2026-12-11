@@ -15,14 +15,15 @@ test('browser Evidence tools shows its supported guided routes and retains its a
   await browser.observed(`document.querySelector('[aria-label="Evidence tools hub"]')`);
   assert.equal(await browser.evaluate('window.nativeFetches'),0,'hub first entry never mounts or runs the query owner');
   assert.equal(await browser.evaluate(`document.body.textContent.includes('Browser workflow migration is not complete')`),false,'completed guided routes are no longer described as unavailable');
-  assert.deepEqual(await browser.evaluate(`Object.fromEntries([...document.querySelectorAll('[aria-label="Evidence tools hub"] section section')].map(section=>[section.querySelector('h3').textContent,[...section.querySelectorAll('button')].map(button=>button.textContent)]))`),{Code:['Code: Symbols','Code: Textual references','Code: Selected-source outline'],Documents:['Documents: Document facts'],Evidence:['Evidence: Inspector','Evidence: Check citations'],Review:['Review: Git changes','Review: Impact candidates','Review: Test candidates']});
+  assert.deepEqual(await browser.evaluate(`Object.fromEntries([...document.querySelectorAll('[aria-label="Evidence tools hub"] section section')].map(section=>[section.querySelector('h3').textContent,[...section.querySelectorAll('button')].map(button=>button.textContent)]))`),{Code:['Find symbols','Find text references','Show file outline'],Documents:['Find document facts'],Evidence:['Inspect source','Check citations'],Review:['Review supplied changes','Find impact candidates','Find test candidates']});
   assert.equal(await browser.evaluate(`document.querySelectorAll('[aria-label="Evidence tools hub"] a[href^="#help?guide="]').length`),4);
   await browser.evaluate(`[...document.querySelectorAll('button')].find(button=>button.textContent==='Query').click()`);
-  await browser.observed(`document.querySelector('input[placeholder="Where is request cancellation handled?"]')`);
-  await browser.evaluate(`{const input=document.querySelector('input[placeholder="Where is request cancellation handled?"]');input.value='retained browser question';input.dispatchEvent(new Event('input',{bubbles:true}));}`);
+  const query = `[...document.querySelectorAll('label')].find(label=>label.textContent.trim()==='Query')?.querySelector('input')`;
+  await browser.observed(query);
+  await browser.evaluate(`{const input=${query};input.value='retained browser question';input.dispatchEvent(new Event('input',{bubbles:true}));}`);
   await browser.evaluate(`[...document.querySelectorAll('[aria-label="Search views"] button')].find(button=>button.textContent==='Evidence tools').click()`);
   await browser.observed(`document.querySelector('[aria-label="Evidence tools hub"]')`);
   await browser.evaluate(`[...document.querySelectorAll('[aria-label="Search views"] button')].find(button=>button.textContent==='Query').click()`);
-  assert.equal(await browser.evaluate(`document.querySelector('input[placeholder="Where is request cancellation handled?"]').value`),'retained browser question');
+  assert.equal(await browser.evaluate(`(${query}).value`),'retained browser question');
  }finally{try{await browser?.close();}finally{t.diagnostic(JSON.stringify({browser_ownership:browser?.observation}));}}
 });

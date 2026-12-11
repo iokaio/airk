@@ -68,7 +68,7 @@ async function bundle() {
   const js = await esbuild.build({
     entryPoints: [join(here, 'src', 'main.tsx')],
     bundle: true,
-    format: 'esm',
+    format: 'iife',
     platform: 'browser',
     target: ['es2022'],
     supported: JAVASCRIPT_SUPPORTED,
@@ -98,7 +98,7 @@ async function bundle() {
   return { js: Buffer.from(js.outputFiles[0].contents), css: Buffer.from(css.outputFiles[0].contents) };
 }
 
-async function build(target) {
+export async function buildAdminAssets() {
   checkOperations();
   checkSinks();
   const { js, css } = await bundle();
@@ -128,6 +128,11 @@ async function build(target) {
   const manifest = { files: manifestFiles, schema: 'airk-admin-assets/1' };
   files.set('manifest.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8'));
 
+  return files;
+}
+
+async function build(target) {
+  const files = await buildAdminAssets();
   mkdirSync(target, { recursive: true });
   for (const entry of readdirSync(target)) {
     if (!files.has(entry)) rmSync(join(target, entry), { recursive: true, force: true });
@@ -149,7 +154,11 @@ function compare(expected, actualDir) {
 }
 
 async function main() {
-  const check = process.argv.includes('--check');
+  const args = process.argv.slice(2);
+  const check = args.length === 1 && args[0] === '--check';
+  const stage = args.length === 2 && args[0] === '--output' ? resolve(args[1]) : null;
+  if (args.length && !check && !stage) throw new Error('Usage: node build.mjs [--check | --output <new-directory>]');
+  if (stage && existsSync(stage)) throw new Error('The private Admin output directory already exists.');
   if (check) {
     const temp = mkdtempSync(join(tmpdir(), 'airk-admin-'));
     try {
@@ -166,7 +175,7 @@ async function main() {
       rmSync(temp, { recursive: true, force: true });
     }
   } else {
-    const files = await build(outDir);
+    const files = await build(stage ?? outDir);
     for (const [name, bytes] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
       console.log(`${name}\t${bytes.length} bytes`);
     }

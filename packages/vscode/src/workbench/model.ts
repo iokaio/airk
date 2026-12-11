@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { nativeContextSelection } from '../scoringPresentation';
-import { codeCoverageReasons, nativeCodeLocation, publicationNotice, workerStartRefusal } from './searchProjection';
+import { codeCoverageReasons, nativeCodeLocation, publicationNotice, searchMemberCoverage, searchMemberPacket, searchMemberSummary, workerStartRefusal } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
     AgentEvidence, SelectedScopeObservation, TurnRequest, WorkbenchFeedbackDraft, WorkbenchFeedbackForm,
@@ -155,10 +155,12 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
     const coverage = evidence.members.map((member, i) => {
         const head = vectorMembers[i];
         const notice = publicationNotice(head?.index_id === member.index_id ? head : {});
-        const reasons = codeCoverageReasons(Array.isArray(payload.members) ? payload.members[i] : undefined, member.reasons);
-        return {indexId:member.index_id, name:byId.get(member.index_id)?.name ?? member.index_id,
-            coverage:notice && member.coverage === 'complete' ? 'unavailable' as const : member.coverage,
-            reasons:notice ? [notice,...reasons] : reasons};
+        const native = Array.isArray(payload.members) ? object(payload.members[i]) : {};
+        const reasons = codeCoverageReasons(native, member.reasons);
+        const state = searchMemberCoverage(native, searchMemberPacket(native),
+            notice && member.coverage === 'complete' ? 'unavailable' : member.coverage);
+        return {indexId:member.index_id, name:byId.get(member.index_id)?.name ?? 'Folder unavailable',
+            coverage:state, reasons:notice ? [notice,...reasons] : reasons, summary: ''};
     });
     const results: SearchLocation[] = [];
     for (const [memberIndex, member] of evidence.members.entries()) {
@@ -194,6 +196,12 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
             if (row.coverage === 'complete') row.coverage = 'partial';
             row.reasons = [...row.reasons, 'unverified citation'];
         }
+    }
+    for (const [position, row] of coverage.entries()) {
+        const packet = Array.isArray(payload.members) ? object(payload.members[position]) : {};
+        const head = vectorMembers[position];
+        row.summary = searchMemberSummary(row.name, packet, searchMemberPacket(packet), head?.index_id === row.indexId ? head : undefined,
+            { state: row.coverage, reasons: row.reasons });
     }
     const query = text(object(object(payload.request)).query, prior?.query ?? '');
     return { generation, query, busy: false, initialized: true, results, coverage, partial: payload.partial === true

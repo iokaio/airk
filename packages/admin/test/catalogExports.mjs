@@ -19,7 +19,7 @@ async function terminal(fixture, args, input) {
   return Buffer.concat(stdout);
 }
 
-async function download(browser, button, file, directory) {
+export async function download(browser, button, file, directory) {
   const events = watch(directory,{signal:AbortSignal.timeout(15000)});
   const result = (async () => {
     for await (const event of events) {

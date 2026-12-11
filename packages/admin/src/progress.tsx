@@ -5,13 +5,17 @@
 // seconds while a job runs or waits to run, once otherwise, and never while the
 // tab is hidden. The readable summary never replaces the complete native result,
 // which stays available below it.
-import type { JSX } from 'preact';
+import { h, type JSX } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
-import { Badge, Complete, JOB_STATE, jobKind, ProblemLine } from './activity';
+import { Badge, JOB_STATE, jobKind } from './activity';
+import { presentError } from '../../ui/src/errorCatalog';
+import { presentationComponents } from '../../ui/src/presentation';
 import { call } from './api';
 import { body, isDigest, OPS } from './operations';
-import { Text, type CallState } from './render';
+import type { CallState } from './render';
+
+const ui = presentationComponents<JSX.Element>(h);
 
 /** The refresh interval while work is running or queued. */
 const POLL_MS = 2000;
@@ -36,7 +40,7 @@ const PHASE: Record<string, string> = {
   retiring: 'Retiring',
   finished: 'Finished',
 };
-const phaseText = (phase: unknown): string => PHASE[str(phase) ?? ''] ?? str(phase) ?? 'unknown';
+const phaseText = (phase: unknown): string => PHASE[str(phase) ?? ''] ?? 'Stage unavailable';
 
 /** A millisecond duration as `1 h 2 min`, `3 min 4 s` or `5.6 s`. */
 function duration(value: unknown): string {
@@ -77,25 +81,18 @@ function isActive(result: Rec): boolean {
   return pending !== null || arr(result.queued_jobs).length > 0;
 }
 
-/** JobRecord: kind, state, attempts and id. */
-function JobLine(props: { job: Rec }): JSX.Element {
-  const j = props.job;
-  const state = str(j.state) ?? '';
-  const badge = JOB_STATE[state] ?? { text: state || 'unknown', tone: 'muted' };
-  const outcome = rec(j.outcome);
-  return (
-    <>
-      {jobKind(j.kind)} <Badge tone={badge.tone}>{badge.text}</Badge> · attempts {count(j.attempts)} · worker
-      generation {count(j.fencing_generation)}
-      {outcome !== null && str(outcome.code) !== null ? (
-        <>
-          {' '}
-          · <code><Text value={str(outcome.code) ?? ''} /></code>
-        </>
-      ) : null}{' '}
-      · <code title="job id"><Text value={str(j.id) ?? '—'} /></code>
-    </>
-  );
+function JobLine({ job }: { job: Rec }): JSX.Element {
+  const badge = JOB_STATE[str(job.state) ?? ''] ?? { text: 'Status unavailable', tone: 'muted' };
+  const kind = jobKind(job.kind);
+  const error = rec(job.outcome);
+  const problem = job.state === 'failed'
+    ? presentError({ code: str(error?.code) ?? undefined }, { action: 'the indexing job' })
+    : null;
+  return <>
+    {kind === job.kind ? 'Index job' : kind} <Badge tone={badge.tone}>{badge.text}</Badge>
+    {num(job.attempts) !== null ? ` · ${count(job.attempts)} attempts` : ''}
+    {problem ? <p>{problem.message}</p> : null}
+  </>;
 }
 
 function Summary(props: { result: Rec }): JSX.Element {
@@ -126,10 +123,7 @@ function Summary(props: { result: Rec }): JSX.Element {
         {progress !== null ? (
           <>
             {' '}
-            {phaseText(progress.phase)}{' '}
-            <span class="muted">
-              (<Text value={str(progress.phase) ?? ''} />)
-            </span>
+            {phaseText(progress.phase)}
           </>
         ) : null}
       </dd>
@@ -176,10 +170,6 @@ function Summary(props: { result: Rec }): JSX.Element {
               : `${duration(progress.last_advance_age_ms)} ago`}
             {' · '}idle while unpaused {duration(progress.unpaused_idle_ms)}
           </dd>
-          <dt>Flags</dt>
-          <dd>
-            {progress.stalled === true ? 'stalled' : 'not stalled'} · {progress.paused === true ? 'paused' : 'not paused'}
-          </dd>
           {totals.length > 0 ? (
             <>
               <dt>Time per phase</dt>
@@ -214,7 +204,7 @@ function Summary(props: { result: Rec }): JSX.Element {
           </ul>
         )}
         {r.queue_truncated === true ? (
-          <p class="muted">The queue has more jobs than this answer lists; see the complete result.</p>
+          <p class="muted">There are more queued jobs. Open Jobs and logs to follow them.</p>
         ) : null}
       </dd>
       <dt>Index paused</dt>
@@ -225,7 +215,6 @@ function Summary(props: { result: Rec }): JSX.Element {
       <dt>Observed</dt>
       <dd>
         {localTime(r.observed_unix_ms ?? observation?.observed_unix_ms)}
-        {observation !== null ? ` · worker generation ${count(observation.current_fencing_generation)}` : ''}
       </dd>
     </dl>
   );
@@ -235,10 +224,10 @@ type Live = 'loading' | 'polling' | 'idle' | 'hidden' | 'failed';
 
 const LIVE_TEXT: Record<Live, string> = {
   loading: 'Reading progress…',
-  polling: 'Refreshing every 2 seconds while a job runs or waits.',
-  idle: 'No job is running or waiting; not refreshing. Use Refresh to read again.',
-  hidden: 'Refreshing stopped while this tab is hidden.',
-  failed: 'The last read failed; not refreshing. Use Refresh to try again.',
+  polling: 'Following indexing as it progresses.',
+  idle: 'No job is running or waiting.',
+  hidden: 'Progress checks are paused while this page is hidden.',
+  failed: 'The last progress check failed. Check again to retry.',
 };
 
 /** Live progress of one registered index, by its 64-hex project binding. */
@@ -313,7 +302,7 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
   }, [props.binding, visible]);
 
   if (!isDigest(props.binding)) {
-    return <p class="muted">This index has no project binding, so its progress cannot be read.</p>;
+    return <p class="muted">Indexing progress is unavailable for this folder.</p>;
   }
   const current = shown !== null && shown.binding === props.binding ? shown.state : null;
   const value =
@@ -330,21 +319,23 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
           disabled={live === 'loading'}
           onClick={() => void refresh(props.binding)}
         >
-          Refresh
+          Check progress
         </button>
         <span class="muted" role="status" aria-live="polite">
           {LIVE_TEXT[live]}
         </span>
       </div>
-      {current === null ? <p class="muted">Reading progress…</p> : null}
-      {current !== null ? <ProblemLine state={current} /> : null}
       {mismatch ? (
         <p class="error" role="alert">
-          The service answered for a different index; the summary is not shown.
+          The result belongs to another index. Check the selected folder again.
         </p>
       ) : null}
-      {value !== null && !mismatch ? <Summary result={value} /> : null}
-      {current !== null ? <Complete state={current} label="Progress: complete result (JSON)" /> : null}
+      {value !== null && !mismatch && (live !== 'idle' || value.observation != null || value.project_paused === true)
+        ? <Summary result={value} /> : null}
+      {current?.phase === 'done' ? ui.TechnicalDetails({
+        filename: 'airk-indexing-progress.json',
+        value: { operation: current.operation, input: body.indexesProgress(props.binding), output: current.result, observedAt: current.at },
+      }) : null}
     </div>
   );
 }

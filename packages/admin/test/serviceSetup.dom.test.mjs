@@ -24,9 +24,9 @@ test('actual shell has eleven distinct accessible icons and opens current Servic
  await browser.observed(`document.querySelectorAll('nav[aria-label="AIRK main navigation"] button').length===11`);
  assert.equal(await browser.evaluate(`document.querySelector('nav').querySelectorAll('h2').length`),3);
  const labels=await browser.evaluate(`[...document.querySelectorAll('nav[aria-label="AIRK main navigation"] button')].map(button=>button.getAttribute('aria-label'))`);
- assert.deepEqual(labels,['Overview','Indexes','Activity','Agents','Service','Search','Code','Documents','Evidence','Review','Help']);
+ assert.deepEqual(labels,['Overview','Indexes and sources','Jobs and logs','Service and recovery','Agents','Search','Code','Documents','Evidence','Review','Help']);
  assert.equal(await browser.evaluate(`new Set([...document.querySelectorAll('nav[aria-label="AIRK main navigation"] svg path')].map(path=>path.getAttribute('d'))).size`),11);
- await browser.evaluate(`document.querySelector('nav button[aria-label="Service"]').click()`);
+ await browser.evaluate(`document.querySelector('nav button[aria-label="Service and recovery"]').click()`);
  await browser.observed(`window.calls.some(row=>row.operation==='service.resources')&&document.body.textContent.includes('8 logical CPUs')`);
  assert.equal(await browser.evaluate(`document.querySelector('main .panel details')?.open`),false,'complete resources stay collapsed while the summary is primary');assert.equal(await browser.evaluate(`document.body.textContent.includes('2.0 GiB')&&document.body.textContent.includes('8 logical CPUs')`),true);
  assert.equal(await browser.evaluate(`window.calls.some(row=>/arbiter\.(?:provision|configure|initialize|remove)/.test(row.operation))`),false);
@@ -34,8 +34,8 @@ test('actual shell has eleven distinct accessible icons and opens current Servic
 });
 test('opening the Service page reads CPU resources without changing settings',live,async()=>{
  await reset();await browser.evaluate('window.startSession();window.mountShell()');
- await browser.observed(`!!document.querySelector('nav button[aria-label="Service"]')`);
- await browser.evaluate(`document.querySelector('nav button[aria-label="Service"]').click()`);
+ await browser.observed(`!!document.querySelector('nav button[aria-label="Service and recovery"]')`);
+ await browser.evaluate(`document.querySelector('nav button[aria-label="Service and recovery"]').click()`);
  await browser.observed(`document.body.textContent.includes('8 logical CPUs')`);
  assert.equal(await browser.evaluate(`window.calls.some(row=>row.operation==='service.configure_resources')`),false);
 });
@@ -60,13 +60,13 @@ test('compact Admin menu opens a guided link and browser Back restores the prior
   await browser.evaluate('window.startSession();window.mountShell()');
   await browser.observed(`document.querySelector('.console-menu')?.getAttribute('aria-expanded')==='false'`);
   assert.equal(await browser.evaluate(`getComputedStyle(document.querySelector('#console-navigation')).display`),'none');
-  await browser.evaluate(`document.querySelector('.console-menu').click();document.querySelector('nav button[aria-label="Service"]').click()`);
-  await browser.observed(`location.hash==='#service'&&document.querySelector('main h1')?.textContent==='Service'`);
+  await browser.evaluate(`document.querySelector('.console-menu').click();document.querySelector('nav button[aria-label="Service and recovery"]').click()`);
+  await browser.observed(`location.hash==='#service'&&document.querySelector('main h1')?.textContent==='Service and recovery'`);
   await browser.evaluate(`document.querySelector('.console-menu').click();document.querySelector('nav button[aria-label="Code"]').click()`);
   await browser.observed(`location.hash==='#code/symbols'&&document.querySelector('main h1')?.textContent==='Code'`);
   assert.equal(await browser.evaluate(`document.activeElement===document.querySelector('main')`),true);
   await browser.evaluate('history.back()');
-  await browser.observed(`location.hash==='#service'&&document.querySelector('main h1')?.textContent==='Service'`);
+  await browser.observed(`location.hash==='#service'&&document.querySelector('main h1')?.textContent==='Service and recovery'`);
  } finally {
   await browser.call('Emulation.clearDeviceMetricsOverride');
  }

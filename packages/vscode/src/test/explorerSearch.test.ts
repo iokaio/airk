@@ -135,7 +135,7 @@ test('local scoring retains the original passages and toggles order without anot
         ordinary_count: 2, eligible_count: 2, scored: [{ ordinary_rank: 2, score: 0.8 }, { ordinary_rank: 1, score: 0.1 }] };
     const scoring = scoredSearch(meta, original, capture)!;
     const expired = scoredSearch({ state: 'ordinary', scope, reason: 'timed_out' }, original, capture)!;
-    assert.equal(scoringMessage(expired), 'Showing ordinary order because local scoring missed its deadline (timed_out).');
+    assert.equal(scoringMessage(expired), 'Showing ordinary order because local scoring missed its deadline.');
     assert.match(scoringMessage(scoring), /unverified/);
     const verified = scoredSearch({...meta, availability:'verified'}, original, capture)!;
     assert.match(scoringMessage(verified), /Verified: matches this build's fingerprints/);
@@ -210,7 +210,8 @@ test('host-memory fallback is visible and keeps every ordinary passage in order'
     } };
     const fallback = scoredSearch({ state: 'ordinary', reason: 'insufficient_host_memory', scope }, projection,
         { owner: 'admin', revision: 9, identity: scope.scope_identity, indexes: [index], projects: [] })!;
-    assert.match(scoringMessage(fallback), /insufficient_host_memory/);
+    assert.equal(fallback?.state === 'ordinary' && fallback.reason, 'insufficient_host_memory');
+    assert.equal(fallback && scoringMessage(fallback), 'Showing ordinary order because local scoring needs more system memory.');
     assert.equal(orderSearchHits(projection.hits, fallback, false), projection.hits);
 });
 

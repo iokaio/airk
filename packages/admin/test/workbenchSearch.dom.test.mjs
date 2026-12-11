@@ -228,6 +228,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
       member.scope_observation.members[0].source_root_ids = [index.rootId];
       member.scope_observation.members[0].memberships = [{ project_id: project }];
       const queryText = request.method.tools_call.arguments.query;
+      member.freshness = { state: 'idle', live_source_verified: true };
       const original = member.hits[0];
       member.hits = queryText === 'no matching passage' ? [] : ['First', 'Second', 'Third'].map(label => ({...original, text:query+' '+label}));
       data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
@@ -287,6 +288,9 @@ test('browser Workbench renders indexed passages while their optional outlines a
 
   const results = 'document.querySelector(\'[aria-labelledby="wb-results"] .wb-citations\')';
   await browser.observed(results + '?.innerText.includes("src/csv.rs")');
+  const observedFolders = 'document.querySelector(\'[aria-label="Searched and skipped folders"]\')';
+  assert.equal(await browser.evaluate(observedFolders + '.innerText.trim()'), 'Exporter · Indexed version 1 · Up to date · Searched · Text not checked');
+  assert.equal(await browser.evaluate('!!(' + observedFolders + '.compareDocumentPosition(' + results + ') & Node.DOCUMENT_POSITION_FOLLOWING)'), true);
   const excerpts = () => browser.evaluate('[...'+results+'.querySelectorAll(".wk-result-excerpt")].map(el=>el.textContent)');
   assert.deepEqual(await excerpts(), ['Second','First','Third'].map(label=>query+' '+label));
   assert.match(await browser.evaluate(results+'.querySelector(".wk-score").title'), /0[.]90.*position before scoring 2.*30 tokens/);
@@ -312,6 +316,7 @@ test('browser Workbench renders indexed passages while their optional outlines a
   };
   await search('no matching passage');
   await browser.observed('document.querySelector(".wb-search [role=status]")?.innerText.includes("No matches in 1 folder searched")');
+  assert.equal(await browser.evaluate(observedFolders + '?.innerText.trim()'), 'Exporter · Indexed version 1 · Up to date · Searched · Text not checked');
   await captureReview(t, browser, origin, 'search-empty');
   await search('read unavailable');
   await browser.observed('document.querySelector(".wb-search [role=alert]")?.innerText.includes("Check your folders in Search options, then select Search again.")');
@@ -611,13 +616,14 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
   await click('Impact and agent facts');
   const impact = 'document.querySelector(\x27[aria-label="Workbench impact and agent facts"]\x27)';
-  await browser.observed(impact + '?.textContent.includes("Browser Admin cannot observe Git staging")');
+  await browser.observed(impact + '?.innerText.includes("Supply changed paths or a Git unified diff")');
   await browser.evaluate('{const select=' + impact + '.querySelectorAll("select")[1];select.value='
     + JSON.stringify(indexes[0].id) + ';select.dispatchEvent(new Event("change",{bubbles:true}));}');
   await browser.evaluate('{const input=' + impact + '.querySelector("textarea");input.value="src/probe.rs";input.dispatchEvent(new Event("input",{bubbles:true}));}');
   await browser.observed('!' + impact + '.querySelector("button").disabled');
   await browser.evaluate(impact + '.querySelector("button").click()');
-  await browser.observed(impact + '?.textContent.includes("Original requests and complete native results")');
+  await browser.observed(impact + '?.querySelector(".airk-technical-details")');
+  assert.equal(await browser.evaluate(impact + '.querySelector(".airk-technical-details").open'), false);
   const review = calls.at(-1);
   assert.equal(review.operation, 'search.call');
   assert.deepEqual(review.request.method.tools_call, {
@@ -688,8 +694,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await enterImpactPath();
   crossedImpact = true;
   await browser.evaluate(impact + '.querySelector("button").click()');
-  await browser.observed(impact + '?.textContent.includes("review result did not match")');
-  assert.equal(await browser.evaluate(impact + '.querySelector("details") === null'), true);
+  await browser.observed(impact + '?.querySelector("[role=alert]")?.innerText.includes("AIRK couldn’t finish the review")');
+  assert.equal(await browser.evaluate(impact + '.querySelector(".airk-technical-details")?.open'), false);
+  assert.equal(await browser.evaluate(impact + '.querySelector("table")'), null);
   crossedImpact = false;
 
   await browser.evaluate('window.impactReadsSettled=0;const originalImpactFetch=window.fetch;window.fetch=async (...args)=>{'
@@ -1003,9 +1010,10 @@ test('project records browse both indexes and bookmarks fetch one record only on
     unavailable: [{ sequence: 7, turn_id: session, reason: 'out_of_scope' }],
     gaps: [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
     events: [{ row: { sequence: cursor ? 2 : 1, id: session, observed_at_ms: 1796820000000, status: 'observed',
-      witness: { kind: 'typed_receipt' }, event: { kind: 'test_receipt', runner: 'cargo',
-        completion: 'finished_tests', capture_state: 'unknown', counts: { passed: 0, failed: 1, ignored: 0 },
-        failing_names: ['cases::fails'] } } }],
+      witness: { kind: 'typed_receipt' }, event: cursor
+        ? { kind: 'command_exit', termination: { kind: 'timeout' } }
+        : { kind: 'test_receipt', runner: 'cargo', completion: 'finished_tests', capture_state: 'unknown',
+          counts: { passed: 0, failed: 1, ignored: 0 }, failing_names: ['cases::fails'] } } }],
   } });
   let origin;
   const server = createServer(async (req, res) => {
@@ -1254,15 +1262,23 @@ test('project records browse both indexes and bookmarks fetch one record only on
   const sessionRow = activity + '?.querySelector(\'[aria-label="Recorded sessions"] button\')';
   await browser.observed(sessionRow + '?.textContent.includes("First recorded activity")');
   await browser.evaluate(sessionRow + '.click()');
-  await browser.observed(activity + '.textContent.includes("cases::fails")');
+  const eventRow = activity + '.querySelector(\'table[aria-label="Activity events"] tbody tr\')';
+  await browser.observed(eventRow + '?.textContent.includes("cases::fails")');
+  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
+    ['1 · Test results', 'Cargo', '0 passed, 1 failed, 0 ignored · cases::fails']);
+  assert.equal(await browser.evaluate(eventRow + '.querySelector("time").dateTime'), new Date(1796820000000).toISOString());
+  assert.equal(await browser.evaluate(sessionRow + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await browser.evaluate(activity + '.querySelector(".airk-technical-details").open'), false);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline' });
   await narrowLayout('Records run activity');
   const activityText = await browser.evaluate(activity + '.textContent');
   assert.match(activityText, /Some activity could not be recorded/);
   assert.match(activityText, /agent worked outside the indexed project/);
   assert.match(activityText, /One activity is unavailable/);
-  await click('Show more activity');
-  await browser.observed(activity + '.querySelector("ol li")?.textContent.startsWith("2 ·")');
+  await click('Load more activity');
+  await browser.observed(eventRow + '?.textContent.includes("Timed out")');
+  assert.deepEqual(await browser.evaluate('[...' + eventRow + '.cells].slice(1).map(cell => cell.innerText)'),
+    ['2 · Command finished', 'Command text unavailable', 'Timed out']);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
   if (process.env.AIRK_WORKBENCH_CAPTURE_DIRECTORY) await browser.call('Emulation.setEmulatedMedia', { features: [] });
   await captureReview(t, browser, origin, 'records-and-run-activity');

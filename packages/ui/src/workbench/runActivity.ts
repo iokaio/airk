@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Observation, TrailEvent, TrailPage, TrailQueryOutcome, TrailStatus } from '../../../contracts-gen/workbench_reads';
+import type { Observation, TrailPage, TrailQueryOutcome, TrailStatus } from '../../../contracts-gen/workbench_reads';
 import { presentationComponents } from '../presentation';
 import { snapshotNotice } from './disposition';
 
@@ -19,29 +19,13 @@ export function trailReadStatus(result: TrailQueryOutcome): string {
   return 'Could not read activity for this session in the selected folder.';
 }
 
-export function trailEventLabel(row: TrailEvent): string {
-  const eventTitles: Record<TrailEvent['event']['kind'], string> = {
-    command_launch: 'Command started', command_exit: 'Command finished', agent_statement: 'Agent reported',
-    output_assertion: 'Output checked', file_action: 'File action observed', test_receipt: 'Test results',
-    case_witness: 'Test case observed', mcp_read: 'Indexed evidence read', agent_decision: 'Agent decision',
-    gap: 'Recording gap', workspace_change: 'File changed', workspace_change_coverage: 'Workspace changes checked',
-  };
-  const label = [String(row.sequence), eventTitles[row.event.kind]];
-  if (row.event.kind === 'test_receipt') {
-    const { counts, failing_names } = row.event;
-    if (!counts) label.push('Test counts unavailable');
-    if (counts) label.push(counts.passed + ' passed, ' + counts.failed + ' failed, ' + counts.ignored + ' ignored');
-    if (failing_names.length) label.push(failing_names.join(', '));
-  }
-  return label.join(' · ');
-}
-
 const eventTitles: Record<Observation['kind'], string> = {
   command_launch: 'Command started', command_exit: 'Command finished', agent_statement: 'Agent statement',
   output_assertion: 'Output checked', file_action: 'File action observed', test_receipt: 'Test results',
   case_witness: 'Test case observed', mcp_read: 'Indexed evidence read', agent_decision: 'Agent decision',
   gap: 'Recording gap', workspace_change: 'File changed', workspace_change_coverage: 'Workspace changes checked',
 };
+const runners = { cargo: 'Cargo', dotnet_test: '.NET tests', pytest: 'pytest', unknown: 'Test runner unavailable' };
 const localTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 function eventOutcome(event: Observation): string | undefined {
@@ -99,12 +83,35 @@ function eventOutcome(event: Observation): string | undefined {
   }
 }
 
+function displaySubject(value: string | null | undefined): string | undefined {
+  const plain = value?.replace(/\b(?:airk-r1:[0-9a-f:]+|(?:idx|prj|src|grt|dny)_[0-9a-f]+|[0-9a-f]{32,})\b/gi, '[identifier]')
+    .replace(/\s+/g, ' ').trim();
+  return plain && plain.length > 180 ? plain.slice(0, 179) + '…' : plain || undefined;
+}
+
+function eventSubject(event: Observation, command: (execution: string) => string | null | undefined): string | null {
+  switch (event.kind) {
+    case 'command_launch': return displaySubject(event.command_text) ?? 'Command text unavailable';
+    case 'command_exit': return displaySubject(command(event.execution_id)) ?? 'Command text unavailable';
+    case 'agent_statement': return displaySubject(event.statement_text) ?? 'Statement text unavailable';
+    case 'output_assertion': return displaySubject(event.output?.source_relative_path) ?? null;
+    case 'file_action': return displaySubject(event.source.source_relative_path) ?? null;
+    case 'test_receipt': return runners[event.runner] ?? runners.unknown;
+    case 'case_witness': return displaySubject(event.fixture.source_relative_path) ?? null;
+    case 'mcp_read': return displaySubject(event.citations?.map(source => source.source_relative_path).join(', ')) ?? null;
+    case 'workspace_change': return displaySubject(event.path) ?? null;
+    default: return null;
+  }
+}
+
 export function renderTrailPage<N>(h: Parameters<typeof presentationComponents<N>>[0], page: TrailPage, options: {
   pending: boolean; onMore(cursor: string): void;
 }): N {
   const ui = presentationComponents(h);
   const cursor = page.next_cursor;
   const events = page.events;
+  const commands = new Map(events.flatMap(({ row: { event } }) => event.kind === 'command_launch'
+    ? [[event.execution_id, event.command_text] as const] : []));
   const unavailable = page.unavailable?.length ?? 0;
   return h('div', null,
     page.status === 'found' ? h('p', null, events.length
@@ -118,7 +125,8 @@ export function renderTrailPage<N>(h: Parameters<typeof presentationComponents<N
       columns: [
         { label: 'Time (local)', cell: ({ row }) => Number.isSafeInteger(row.observed_at_ms) && Math.abs(row.observed_at_ms) <= 8.64e15
           ? h('time', { dateTime: new Date(row.observed_at_ms).toISOString() }, localTime.format(row.observed_at_ms)) : 'Time unavailable' },
-        { label: 'Event', cell: ({ row }) => eventTitles[row.event.kind] },
+        { label: 'Event', cell: ({ row }) => (Number.isSafeInteger(row.sequence) ? row.sequence + ' · ' : '') + eventTitles[row.event.kind] },
+        { label: 'Subject', cell: ({ row }) => eventSubject(row.event, execution => commands.get(execution)) },
         { label: 'Outcome', cell: ({ row, snapshot_status }) => {
           const outcome = eventOutcome(row.event);
           const text = outcome ? (row.status === 'asserted' ? 'Reported: ' : '') + outcome : 'Outcome not recorded.';

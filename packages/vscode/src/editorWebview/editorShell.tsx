@@ -9,7 +9,7 @@ import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
 import { confirmedContext, contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
-import { fields, indexedVersion, nativeRoot, rootKey, searchFolderStatus, searchSummary } from '../../../ui/src/workbench/search';
+import { fields, indexedVersion, nativeRoot, rootKey, searchFolderStatus, searchMemberSummary, searchSummary } from '../../../ui/src/workbench/search';
 import { createNameResolver } from '../../../ui/src/nameResolver';
 import { presentError } from '../../../ui/src/errorCatalog';
 import { presentationComponents } from '../../../ui/src/presentation';
@@ -368,10 +368,10 @@ function Editor({ state, send, order }: { state: SearchState; send: Send; order:
           folders: state.coverage.map(row => ({ id: row.indexId, state: row.coverage })) })}</p>
         {state.searchLimitNote && !state.busy && <p>{state.searchLimitNote}</p>}
         {state.scoringWithheld && !state.busy && <p>{state.scoringWithheld}</p>}
-        {state.coverage.length>0 && <details><summary>Searched and skipped folders</summary><ul>{state.coverage.map(row=><li key={row.indexId}>
-          {row.name} · {searchFolderStatus(row.coverage)}
-          {row.coverage !== 'complete' && row.reasons[0] ? ' · ' + workbenchErrorText(row.reasons[0], 'searching this folder') : ''}</li>)}</ul>
-          {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}</details>}
+        {state.coverage.length>0 && <ul class="wb-member-summaries" aria-label="Searched and skipped folders">{state.coverage.map(row=><li key={row.indexId}>
+          {row.summary ?? searchMemberSummary(row.name, {}, {}, undefined, { state: row.coverage, reasons: row.reasons })}
+        </li>)}</ul>}
+        {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}
         {state.codeScoring && !state.busy && <p role="status">{searchScoringSummary(state.codeScoring)}</p>}
         <Controls ids="missing scoringControl scoringProgress codeScoring codeOrder"/>
         <ul class="wb-citations wb-results" aria-label="Search results" tabindex={0}>{order.ordered.map(row=>{

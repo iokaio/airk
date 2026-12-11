@@ -75,9 +75,30 @@ test('actual I3 catalog grant and full compressed read enter real Search DOM wit
   for(const id of selected.project_ids){const offset=projectRows.findIndex(row=>row.value.id===id);assert.ok(offset>=0);await browser.observed(`document.querySelectorAll('fieldset').length>0`);await browser.evaluate(`(()=>{const field=[...document.querySelectorAll('fieldset')].find(node=>node.querySelector('legend')?.textContent==='Named index sets');field.querySelectorAll('input')[${offset}].click();})()`);await browser.observed(`[...document.querySelectorAll('fieldset')].find(node=>node.querySelector('legend')?.textContent==='Named index sets').querySelectorAll('input:checked').length===${selected.project_ids.indexOf(id)+1}`);}
   for(let offset=0;offset<selected.index_ids.length;offset++){await browser.evaluate(`(()=>{const field=[...document.querySelectorAll('fieldset')].find(node=>node.querySelector('legend')?.textContent==='Indexes in these sets');field.querySelectorAll('input')[${offset}].click();})()`);await browser.observed(`[...document.querySelectorAll('fieldset')].find(node=>node.querySelector('legend')?.textContent==='Indexes in these sets').querySelectorAll('input:checked').length===${offset+1}`);}
   await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Use selected sources').click()`);await browser.observed(`document.body.textContent.includes('Applied scope:')`);
-  await browser.evaluate(`(()=>{const label=[...document.querySelectorAll('label')].find(node=>node.textContent.startsWith('Use an advanced native tool'));label.querySelector('input').click();const area=document.querySelector('form textarea');area.value=JSON.stringify(window.nativePackets.result.request.tools_call.arguments);area.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const { tools_call: capturedSearch } = fixture.result.request;
+  assert.equal(capturedSearch.tool, 'search');
+  assert.equal(capturedSearch.response_mode, 'full');
+  const args = capturedSearch.arguments;
+  assert.ok(Object.keys(args).every(key => ['query', 'mode', 'limit', 'path_prefix', 'limit_per_index', 'verification', 'verification_max_sources'].includes(key)));
+  await browser.evaluate(`(() => {
+    const set = (label, value) => {
+      const field = [...document.querySelectorAll('form label')].find(node => node.textContent.trim().startsWith(label)).querySelector('input, select');
+      field.value = value ?? '';
+      field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+    };
+    const args = window.nativePackets.result.request.tools_call.arguments;
+    set('Query', args.query);
+    set('Retrieval mode', args.mode);
+    set('Result limit', args.limit);
+    set('Path prefix', args.path_prefix);
+    set('Results per folder', args.limit_per_index);
+    set('Saved source checks', args.verification);
+    set('Files to check', args.verification_max_sources);
+  })()`);
   await browser.observed(`!document.querySelector('form button[type="submit"]').disabled`);await browser.evaluate(`document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
   await browser.observed(`document.body.textContent.includes('boundaryscopeproof')&&[...document.querySelectorAll('button')].some(node=>node.textContent==='Copy complete JSON')`);
+  assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Search results"] .airk-technical-details').open`), false);
+  await browser.evaluate(`document.querySelector('[aria-label="Search results"] .airk-technical-details summary').click()`);
   await browser.evaluate(`[...document.querySelectorAll('button')].find(node=>node.textContent==='Copy complete JSON').click()`);await browser.observed(`window.copied!==undefined`);
   assert.deepEqual(JSON.parse(await browser.evaluate('window.copied')),fixture.result.envelope.result);
   const calls=await browser.evaluate('window.calls');assert.deepEqual(calls.find(call=>call.operation==='search.select_scope').request,fixture.grant.request);assert.deepEqual(calls.find(call=>call.operation==='search.call').request,fixture.result.request);
