@@ -14,7 +14,8 @@ Pass `--management-audit` to capture the reviewed activity-removal dialog,
 an oversized Management request, and a failed saved-record browser handoff.
 The capture checks the recovery destinations in the real editor and cancels
 the reviewed removal. The fixture supplies fictional session receipts and
-refuses any attempt to apply a removal.
+refuses any attempt to apply a removal. Use `--management-activity` to
+capture only the activity-removal dialog.
 
 ## Private live-service checks
 

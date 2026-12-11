@@ -12,7 +12,8 @@ import { launchWindowsBrowserJob } from '../../packages/ui/test/windowsBrowserJo
 
 const [executable, directory, selection] = process.argv.slice(2);
 assert.ok(executable && path.isAbsolute(executable) && directory);
-assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only', '--management-audit'].includes(selection));
+assert.ok(selection === undefined || ['--follow-up', '--save-only', '--reconnect-only', '--import-only', '--audit-only', '--management-audit', '--management-activity'].includes(selection));
+const managementAudit = selection === '--management-audit' || selection === '--management-activity';
 if (selection) assert.match(process.env.AIRK_HOST_REVIEW_SID ?? '', /^S-1-5-21-\d+-\d+-\d+-\d+$/);
 const code = await realpath(executable);
 assert.equal(path.basename(code).toLowerCase(), 'code.exe');
@@ -25,7 +26,7 @@ const fixtureSource = fileURLToPath(new URL('./host-console-fixture', import.met
 const extension = fileURLToPath(new URL('../../packages/vscode/', import.meta.url));
 const fixture = path.join(output, 'fixture-extension');
 await cp(fixtureSource, fixture, { recursive: true, force: false, errorOnExist: true });
-if (selection === '--management-audit') {
+if (managementAudit) {
     // The editor driver only admits webviews belonging to the AIRK identity prefix.
     const manifest = path.join(fixture, 'package.json');
     const value = JSON.parse(await readFile(manifest, 'utf8'));
@@ -64,7 +65,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
         '--disable-extension', 'vscode.github-authentication', '--disable-extension', 'vscode.microsoft-authentication',
         '--disable-updates', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--folder-uri', pathToFileURL(workspace).href];
     const environment = uiHelpers.privateEditorEnvironment();
-    if (selection === '--management-audit') {
+    if (managementAudit) {
         const agentHome = path.join(parent, 'agent-home');
         Object.assign(environment, uiHelpers.privateClientEnvironment(environment, agentHome));
         environment.COPILOT_HOME = path.join(agentHome, '.copilot');
@@ -77,7 +78,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
     Object.assign(process.env, environment, {
         AIRK_HOST_REVIEW_WORKSPACE: workspace, AIRK_HOST_REVIEW_SAVE_ONLY: String(selection === '--save-only'),
         AIRK_HOST_REVIEW_AUDIT: String(selection === '--audit-only'),
-        AIRK_HOST_REVIEW_MANAGEMENT_AUDIT: String(selection === '--management-audit'),
+        AIRK_HOST_REVIEW_MANAGEMENT_AUDIT: String(managementAudit),
     });
     for (const key of Object.keys(process.env)) {
         if (key.toUpperCase().startsWith('VSCODE_') || key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_COMPILE_CACHE') delete process.env[key];
@@ -255,7 +256,7 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             }
         }
         const editorShell = '!!document.querySelector(".monaco-workbench")';
-        if (selection === '--management-audit') {
+        if (managementAudit) {
             const management = 'document.title === "AIRK Management"';
             const activity = '[...document.querySelectorAll("summary")].find(node => node.textContent.trim() === "Browse saved run activity")';
             const clickPage = async (target, label) => {
@@ -264,12 +265,6 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
             };
             const button = label => '[...document.querySelectorAll("button")].find(node=>node.textContent.trim() === '
                 + JSON.stringify(label) + ')';
-            const clickNotice = async label => {
-                const target = '[...document.querySelectorAll(".notifications-toasts .monaco-button")].find(node=>node.textContent.trim() === '
-                    + JSON.stringify(label) + ')';
-                await waitText(notices, label);
-                return ui.dispatch(editorShell, '!!(' + target + ')', '(' + target + ').click(); true', 'page');
-            };
             await start('Activity Removal');
             await clickPage(activity, 'saved activity disclosure');
             await clickPage(button('Check saved sessions'), 'saved activity list');
@@ -279,10 +274,22 @@ for (const [palette, theme] of [['dark', 'Dark Modern'], ['light', 'Light Modern
                 + '; picker.selectedIndex = 1; picker.dispatchEvent(new Event("change",{bubbles:true})); return true; })()');
             await clickPage(button('Review session removal'), 'review a named session');
             await clickPage(button('Remove saved activity'), 'open the native confirmation');
+            await waitText(modal, 'Session: Codex ·');
             await waitText(modal, 'Folder: Coastal Atlas');
+            assert.doesNotMatch(await evaluate(widget(modal)), /host-visible/);
             await shot('audit-460-activity-removal', modal, 'Remove 3 saved activity events?');
             await key('Escape', 27);
-
+            await until(() => evaluate('!(' + widget(modal) + ').includes("Remove 3 saved activity events?")'),
+                'cancelled activity removal');
+        }
+        if (selection === '--management-audit') {
+            const management = 'document.title === "AIRK Management"';
+            const clickNotice = async label => {
+                const target = '[...document.querySelectorAll(".notifications-toasts .monaco-button")].find(node=>node.textContent.trim() === '
+                    + JSON.stringify(label) + ')';
+                await waitText(notices, label);
+                return ui.dispatch(editorShell, '!!(' + target + ')', '(' + target + ').click(); true', 'page');
+            };
             await start('Invalid Management Request');
             await waitText(notices, 'Select up to 256 results per export.');
             await shot('audit-507-invalid-management-request', notices, 'Reopen Management');

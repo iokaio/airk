@@ -30,6 +30,24 @@ export interface ManagementRead {
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const RECORDED_CLIENTS: Readonly<Record<string, string>> = {
+    claude_code: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', grok: 'Grok', antigravity: 'Google Antigravity',
+};
+
+function recordingFolderLabel(selected: WorkspaceChoice, folders: readonly WorkspaceChoice[]): string {
+    const parts = (folder: WorkspaceChoice) => folder.folder?.split(/[\\/]+/).filter(Boolean) ?? [];
+    const path = parts(selected);
+    const peers = folders.filter(folder => folder.id !== selected.id && folder.name === selected.name && folder.folder);
+    if (!path.length || !peers.length) return selected.name;
+    for (let depth = 1; depth <= path.length; depth++) {
+        const tail = path.slice(-depth);
+        if (peers.some(folder => isDeepStrictEqual(parts(folder).slice(-depth), tail))) continue;
+        const parent = tail.at(-1) === selected.name ? tail.slice(0, -1) : tail;
+        return parent.length ? selected.name + ' (' + parent.join(' / ') + ')' : selected.name;
+    }
+    return selected.name;
+}
+
 const CLI_CLASSES: Record<string, string> = {
     activity: 'activity', conversation: 'conversation', brief: 'brief', decision: 'decision', selectedEvidence: 'selected-evidence',
     changeReport: 'change-report', reviewNote: 'review-note', savedQuery: 'saved-query', reusableReadPlan: 'reusable-read-plan',
@@ -275,7 +293,8 @@ export class ManagementNative implements vscode.Disposable {
     }
 
     private activityRemovalTarget(index: string, session: string, selection: unknown, activity: readonly NativeObservation[]) {
-        const folder = this.recordActivityFolders().find(row => row.id === index);
+        const folders = this.recordActivityFolders();
+        const folder = folders.find(row => row.id === index);
         if (!folder || !selection) return;
         const scoped = activity.filter(row => row.ok && isDeepStrictEqual(record(row.input)?.selection, selection));
         const roster = new Set<string>();
@@ -296,10 +315,13 @@ export class ManagementNative implements vscode.Disposable {
         const trail = record(packet?.result);
         const event = packet?.schema === 'airk.workbench.trail-query/1' && trail?.session_id === session && trail.index_id === index
             && Array.isArray(trail.events) ? record(record(trail.events[0])?.row) : undefined;
+        const witness = record(event?.witness)?.client;
+        const client = typeof witness === 'string' && Object.hasOwn(RECORDED_CLIENTS, witness) ? RECORDED_CLIENTS[witness] : undefined;
         const at = typeof event?.observed_at_ms === 'number' ? new Date(event.observed_at_ms) : undefined;
+        const date = at && Number.isFinite(at.getTime()) ? at.toLocaleString() : undefined;
         return {
-            folderLabel: folder.folder && folder.folder !== folder.name ? folder.name + ' (' + folder.folder + ')' : folder.name,
-            sessionLabel: 'Saved session ' + (position + 1) + (at && Number.isFinite(at.getTime()) ? ' · ' + at.toLocaleString() : ''),
+            folderLabel: recordingFolderLabel(folder, folders),
+            sessionLabel: [client ?? 'Saved session ' + (position + 1), date ?? (client ? 'Date unavailable' : undefined)].filter(Boolean).join(' · '),
         };
     }
 

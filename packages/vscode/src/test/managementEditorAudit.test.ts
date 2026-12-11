@@ -30,7 +30,9 @@ let Controller: typeof import('../management/panel').ManagementController;
 try { ({ ManagementController: Controller } = require('../management/panel')); }
 finally { loader._load = original; }
 
-function fixture() {
+function fixture(folders = [folder]) {
+    const indexIds = folders.map(choice => choice.id);
+    const observedScope = { ...scope, window_scope_selection: { ...scope.window_scope_selection, index_ids: indexIds } };
     let handler: (message: unknown) => void = () => assert.fail('No Management message listener');
     let warningChoice: string | undefined, pick: string | Error | undefined;
     let browserFailure = '';
@@ -56,10 +58,10 @@ function fixture() {
     const host = {
         trusted: () => true, windowScope: {
             identity: () => admitted ? scope.scope_identity : undefined,
-            managementSelection: () => scope.window_scope_selection, retryScope: () => admitted ? scope : undefined,
+            managementSelection: () => observedScope.window_scope_selection, retryScope: () => admitted ? observedScope : undefined,
             searchScopeSummary: () => ({ label: folder.name, automatic: !admitted }), onDidChange: signal,
-            searchScopeChoices: () => ({ indexes: [{ id: index, name: folder.name, backing: { root: folder.folder } }],
-                selectedIndexIds: [index], selectedProjectIds: [project], projects: [] }),
+            searchScopeChoices: () => ({ indexes: folders.map(choice => ({ id: choice.id, name: choice.name, backing: { root: choice.folder } })),
+                selectedIndexIds: indexIds, selectedProjectIds: [project], projects: [] }),
         },
     };
     const airkctl = { state: { kind: 'ready' }, onDidChangeState: signal,
@@ -80,7 +82,7 @@ function fixture() {
     };
     testHost.native.read = async () => ({ observations: [], workspaceChoices: [], workspaceFolders: [] });
     return {
-        controller, testHost, confirmations, calls, diagnostics, onMessage: (input: unknown) => handler(input),
+        controller, testHost, confirmations, calls, diagnostics, observedScope, onMessage: (input: unknown) => handler(input),
         notice: () => notice, state: () => state, reveals: () => reveals,
         chooseWarning: (value: string) => { warningChoice = value; },
         chooseRecipe: (value: typeof pick) => { pick = value; }, browserError: (error: string) => { browserFailure = error; },
@@ -103,7 +105,7 @@ test('Activity removal confirmation names the scoped saved session and folder be
         const time = Date.UTC(2026, 11, 9, 14, 0, 0);
         f.testHost.recordObservation(observed('trail_query', { selection: scope, request: { arguments: { session, recording_index: index, limit: 1 } } }, {
             structuredContent: { schema: 'airk.workbench.trail-query/1', result: { index_id: index, session_id: session,
-                events: [{ row: { observed_at_ms: time } }] } },
+                events: [{ row: { observed_at_ms: time, witness: { client: 'codex' } } }] } },
         }));
         await f.testHost.receive({ type: 'agent-sessions', index, session });
         const expected = ['agents', 'sessions', '--index', index, '--clear', '--session', session];
@@ -114,13 +116,28 @@ test('Activity removal confirmation names the scoped saved session and folder be
 
         await f.testHost.receive({ type: 'agent-sessions', index, session, review });
         assert.deepEqual(f.confirmations.at(-1), { text: 'Remove 1 saved activity event?',
-            detail: 'Session: Saved session 2 · ' + new Date(time).toLocaleString() + '\nFolder: Coastal Atlas (C:/fictional/coastal-atlas)',
+            detail: 'Session: Codex · ' + new Date(time).toLocaleString() + '\nFolder: Coastal Atlas',
             label: 'Remove reviewed activity' });
         assert.deepEqual(f.calls, [expected], 'Cancel makes no native removal call');
 
         f.chooseWarning('Remove reviewed activity');
         await f.testHost.receive({ type: 'agent-sessions', index, session, review });
         assert.deepEqual(f.calls, [expected, [...expected, '--review', review]]);
+    } finally { f.controller.dispose(); }
+});
+
+test('activity removal disambiguates duplicate folder names and numbers a session with no observed client', async () => {
+    const f = fixture([{ ...folder, folder: 'C:/fictional/North/Coastal Atlas' },
+        { ...folder, id: 'idx_' + '88'.repeat(16), folder: 'C:/fictional/South/Coastal Atlas' }]);
+    try {
+        await f.controller.open('agents');
+        f.testHost.recordObservation(observed('agents.sessions', { index, selection: f.observedScope }, {
+            schema: 'airk.workbench.trail-sessions/1', index_id: index, sessions: [session], next_after: null,
+        }));
+        await f.testHost.receive({ type: 'agent-sessions', index, session });
+        await f.testHost.receive({ type: 'agent-sessions', index, session, review });
+        assert.equal(f.confirmations.at(-1)?.detail, 'Session: Saved session 1\nFolder: Coastal Atlas (North)');
+        assert.equal(f.calls.length, 1);
     } finally { f.controller.dispose(); }
 });
 
