@@ -6,7 +6,7 @@ import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SettingEntry } from '../../contracts-gen/i3';
 import { call } from './api';
-import { Outcome, Panel, Text, type CallState } from './render';
+import { JsonBlock, Panel, Text, type CallState } from './render';
 import {
   checkDraft,
   createSettingsWorkspace,
@@ -31,15 +31,13 @@ export function groupsOf(entries: readonly SettingEntry[]): { group: string; ent
 
 const inputId = (key: string): string => `au-setting-${key}`;
 
-function Complete(props: { state: CallState; label: string }): JSX.Element | null {
-  if (props.state.phase === 'idle') return null;
-  if (props.state.phase === 'pending') return <p class="muted">Loading…</p>;
-  return (
-    <details class="au-complete">
-      <summary>{props.label}</summary>
-      <Outcome state={props.state} />
-    </details>
-  );
+function SettingsDetails(props: { state: CallState; filename: string }): JSX.Element | null {
+  if (props.state.phase !== 'done') return null;
+  const { result } = props.state;
+  if (result.kind !== 'ok' && result.kind !== 'failed') return null;
+  const envelope = { ...result.envelope };
+  delete envelope.review;
+  return <JsonBlock name={props.filename} value={envelope} />;
 }
 
 function SettingInput(props: {
@@ -124,11 +122,11 @@ function Row(props: { entry: SettingEntry; view: SettingsView; owner: SettingsWo
   return (
     <div class="au-setting" data-key={entry.key}>
       <p class="au-setting-head">
-        <label for={inputId(entry.key)}><code><Text value={entry.key} /></code></label>{' '}
+        <label for={inputId(entry.key)}><Text value={entry.description} /></label>{' '}
         {entry.stored ? <span class="au-badge au-warn" title="The file holds a value for this key">{section === '' ? 'Changed' : 'Set in this section'}</span> : null}{' '}
         {entry.global_only ? <span class="au-badge au-neutral">Global only</span> : null}
       </p>
-      <p class="muted"><Text value={entry.description} /></p>
+
       <div class="row">
         <SettingInput entry={entry} draft={draft} disabled={locked || busy} invalid={error !== null} onEdit={next => owner.edit(entry.key, next)} />
         <span class="muted">Default: <code><Text value={defaultText(entry)} /></code></span>
@@ -168,26 +166,15 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
           <dl class="summary">
             <dt>File</dt><dd><code><Text value={document.path} /></code></dd>
             <dt>File exists</dt><dd>{document.exists ? 'Yes' : 'No: every value is its default until the first change is applied'}</dd>
-            <dt>Digest of the values in force</dt><dd><code><Text value={document.digest} /></code></dd>
-            <dt>Revision read</dt><dd><code><Text value={document.revision} /></code></dd>
           </dl>
         ) : null}
         {view.readProblem !== null ? <div class="au-problem" role="alert"><p><Text value={view.readProblem} /></p></div> : null}
         {document !== null && document.problems.length > 0 ? (
           <div class="au-problems" role="alert">
-            <p>The file holds {document.problems.length} value{document.problems.length === 1 ? '' : 's'} that could not be used:</p>
-            <ul>
-              {document.problems.map((problem, index) => (
-                <li key={index} class="au-problem">
-                  <code><Text value={problem.section === '' ? 'global' : problem.section} /></code>{' '}
-                  <code><Text value={problem.key === '' ? '(file)' : problem.key} /></code>{' '}
-                  <code><Text value={problem.code} /></code>: <Text value={problem.detail} />
-                </li>
-              ))}
-            </ul>
+            <p>AIRK could not use {document.problems.length} saved {document.problems.length === 1 ? 'setting' : 'settings'}. Check Technical details before changing the affected settings.</p>
           </div>
         ) : null}
-        <Complete state={view.readState} label="Complete read result (JSON)" />
+        <SettingsDetails state={view.readState} filename="airk-agent-settings.json" />
       </Panel>
       {document !== null ? (
         <>
@@ -263,7 +250,9 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
             </p>
             {view.plan.invalid.length > 0 ? (
               <ul class="au-invalid" role="alert">
-                {view.plan.invalid.map(entry => <li key={entry.key}><code><Text value={entry.key} /></code>: <Text value={entry.error} /></li>)}
+                {view.plan.invalid.map(entry => <li key={entry.key}>
+                  <Text value={document.entries.find(setting => setting.key === entry.key)?.description ?? 'Selected setting'} />. <Text value={entry.error} />
+                </li>)}
               </ul>
             ) : null}
             <div class="row">
@@ -279,7 +268,7 @@ export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspa
                 <Text value={view.notice.text} />
               </p>
             ) : null}
-            <Complete state={view.applyState} label="Complete apply result (JSON)" />
+            <SettingsDetails state={view.applyState} filename="airk-agent-settings-change.json" />
           </Panel>
           {groupsOf(document.entries).map(group => (
             <Panel key={group.group} title={group.group}>
@@ -297,8 +286,9 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
   const document = view.document;
   return <>
     <Panel title="Policy settings">
-      <p>Change this in the CLI or VS Code. Open <strong>AIRK: Connect and Repair Agents</strong> or use{' '}
-        <code>airk settings show</code> and <code>airk settings apply</code> with the reviewed revision.</p>
+      <details><summary>How to change agent settings</summary>
+        <p>In the VS Code Command Palette, open AIRK Management. Choose Agents, then Agent policy settings.</p>
+      </details>
       <button type="button" class="secondary" disabled={view.reading} onClick={() => void owner.read()}>Refresh policy</button>
       {view.reading ? <p role="status">Reading policy…</p> : null}
       {view.readProblem ? <p role="alert">{view.readProblem}</p> : null}
@@ -309,14 +299,12 @@ function ReadOnlySettings(props: { view: SettingsView; owner: SettingsWorkspace 
       </select></label> : null}
       {document ? <dl class="summary">
         <dt>File</dt><dd><code>{document.path}</code></dd>
-        <dt>Revision</dt><dd><code>{document.revision}</code></dd>
-        <dt>Effective digest</dt><dd><code>{document.digest}</code></dd>
       </dl> : null}
-      <Complete state={view.readState} label="Complete read result (JSON)" />
+      <SettingsDetails state={view.readState} filename="airk-agent-settings.json" />
     </Panel>
     {document ? groupsOf(document.entries).map(group => <Panel key={group.group} title={group.group}>
       <dl>{group.entries.map(entry => <div class="au-setting" key={entry.key}>
-        <dt><code>{entry.key}</code></dt>
+        <dt>{entry.description}</dt>
         <dd><output>{String(draftOf(entry))}</output></dd>
       </div>)}</dl>
     </Panel>) : null}
