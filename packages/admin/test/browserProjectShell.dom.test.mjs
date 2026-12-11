@@ -277,7 +277,9 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         if (!directory || selected && !selected.includes(scene)) return;
         const destination = scene.startsWith('project-run-activity') ? 'Run activity' : 'Evidence desk';
         assert.equal(await browser.evaluate(rail(destination) + '?.getAttribute("aria-current")'), 'page');
-        assert.equal(await browser.evaluate(area + '.querySelector("h2")?.innerText'), destination);
+        assert.equal(await browser.evaluate('document.querySelector(".wk-header h1")?.innerText'), destination);
+        assert.equal(await browser.evaluate(area + '.querySelector("h2")'), null);
+        assert.equal(await browser.evaluate('document.querySelector(".wb-activities")'), null);
         if (focus) await browser.evaluate(focus + '?.scrollIntoView({ block: "start" })');
         const paths = await captureFixturePage(browser, { origin: fixture.origin, directory, scene });
         paths.forEach(path => t.diagnostic(path));
@@ -301,6 +303,8 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
       ]) {
         await select(1, mode);
         await browser.observed(area + '.querySelector("select").selectedOptions[0].textContent === ' + JSON.stringify(title));
+        assert.equal(await browser.evaluate(area + '.querySelector("fieldset > label").firstChild.textContent.trim()'), 'Task');
+        if (mode === 'related') await seen('Enter a file, symbol or change to find related code');
         await capture('project-evidence-' + mode + '-ready');
         await select(2, indexes[0].id);
         if (toolName === 'review_changes') await enter('textarea', [sourcePath, testPath].join('\n'), 'input');
@@ -348,7 +352,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
       await go('Search', 'Search');
       await browser.observed('!!document.querySelector("#wb-query")');
       await go('Run activity', 'Run activity');
-      await seen('Run activity');
+      await seen('Choose an index to see its recorded sessions');
       await capture('project-run-activity-ready');
       await select(2, indexes[0].id);
       const checkSessions = '[...' + area + '.querySelectorAll("button")].find(button => button.textContent.trim() === "Check saved sessions")';
@@ -359,6 +363,7 @@ test('project Evidence desk retains scoped results and the Workbench navigation'
         const date = await browser.evaluate('new Date(' + observedAt + ').toLocaleString()');
         assert.equal(await browser.evaluate(sessionChoice + '.textContent'), date);
         await browser.evaluate(sessionChoice + '.click()');
+        await browser.observed(sessionChoice + '?.getAttribute("aria-pressed") === "true"');
         await capture('project-run-activity-selected', sessionChoice);
         await run();
         await seen('1 recorded event in this view.');
