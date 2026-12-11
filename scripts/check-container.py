@@ -28,8 +28,8 @@ def identifier(value, prefix="", length=32):
     return value
 
 
-def reviewed_fixture(rpc, collection):
-    """Review native setup and one full-root Project grant; never replay a mutation."""
+def reviewed_fixture(rpc, collection, *, open_read=False):
+    """Review native setup and select a scoped read for the runtime contract."""
     source, data = "/workspaces/" + collection, "/data/indexes/" + collection
     def key():
         response = rpc("request_epoch")
@@ -104,6 +104,13 @@ def reviewed_fixture(rpc, collection):
     joined = apply({"operation": "set_membership", "membership": membership,
                    "expected_scope_revision": 1, "expected_membership_revision": None})
     assert joined["receipt"]["authority_fence_required"] is True, joined
+    scope = {"collection": collection, "registration": registration, "source_id": source_id, "membership": membership}
+    if open_read:
+        # Schema 4 uses the current named-index read contract. Reviewed grants
+        # belong to the retained predecessor runtime.
+        scope.update(open_read=True, selection={"schema": 1, "context_key": context, "namespace": namespace,
+                    "expected_catalog_revision": revision, "project_ids": [project], "index_ids": [index]})
+        return scope
     descriptor = rpc({"catalog_host_context": {"key": context, "expected_catalog_revision": revision}})["descriptor"]
     assert descriptor["namespace"] == namespace and descriptor["catalog_revision"] == revision
     grant_review = rpc({"catalog_grant_draft": {"context_key": context, "selection": {"key": key(),
@@ -125,8 +132,7 @@ def reviewed_fixture(rpc, collection):
     selected = {"schema": 1, "context_key": context, "namespace": namespace,
                 "expected_catalog_revision": granted["receipt"]["catalog_revision"], "grant_id": grant_id,
                 "expected_grant_revision": frozen["revision"], "project_ids": [project], "index_ids": [index]}
-    return {"collection": collection, "registration": registration, "selection": selected,
-            "source_id": source_id, "membership": membership}
+    return {**scope, "selection": selected}
 
 
 def catalog_snapshot(rpc, scope):
@@ -134,8 +140,11 @@ def catalog_snapshot(rpc, scope):
     descriptor = rpc({"catalog_host_context": {"key": selected["context_key"], "expected_catalog_revision": None}})["descriptor"]
     assert descriptor["namespace"] == selected["namespace"]
     revision = descriptor["catalog_revision"]
+    entities = [("index", selected["index_ids"][0]), ("project", selected["project_ids"][0])]
+    if not scope.get("open_read"):
+        entities.append(("grant", selected["grant_id"]))
     result = {}
-    for kind, identity in (("index", selected["index_ids"][0]), ("project", selected["project_ids"][0]), ("grant", selected["grant_id"])):
+    for kind, identity in entities:
         detail = rpc({"catalog_detail": {"entity": {"kind": kind, "id": identity}, "expected_catalog_revision": revision}})["detail"]
         assert detail["namespace"] == selected["namespace"] and detail["revision"] == revision and detail["item"]["kind"] == kind, detail
         result[kind] = detail["item"]["value"]
@@ -628,7 +637,11 @@ def main():
             response = subprocess.run(arguments, input=exact, text=True, capture_output=True,
                                       check=False, timeout=clients.remaining(until, 60))
             record.update({"stdout": response.stdout, "stderr": response.stderr, "exit_code": response.returncode})
-            response.check_returncode()
+            if response.returncode:
+                label = method if isinstance(method, str) else next(iter(method))
+                print(f"Container RPC {label} exited {response.returncode}. stderr tail:",
+                      response.stderr[-8192:].rstrip(), file=sys.stderr, flush=True)
+                response.check_returncode()
             return json.loads(response.stdout)
         return clients.metadata_rpc(invoke, method, deadline)
 
@@ -691,8 +704,7 @@ def main():
         install = json.loads(docker("exec", name, "/usr/lib/airk/airksvc" if split else "airk", *(["__airk_role", "setup-interim"] if split else []), "runtime", "location").stdout)["install_dir"]
         modern = image_runtime["schema"] in (2, 4)
         for collection in ("project-a", "project-b"):
-            scopes[collection] = reviewed_fixture(rpc, collection)
-            scopes[collection]["open_read"] = split
+            scopes[collection] = reviewed_fixture(rpc, collection, open_read=split)
             binding = scopes[collection]["registration"]["binding"]
             accepted_command = ("exec", name, "airk", "--service-runtime-dir", control, "--service-project", binding, "index")
             indexed = docker(*accepted_command)
