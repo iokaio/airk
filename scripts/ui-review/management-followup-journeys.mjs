@@ -180,7 +180,7 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
       await port.text('removes it from every index set and keeps its history');
       prove('Named retirement evidence', { evidence, visible: await port.snapshot() });
     });
-    const sourceActions = ['Apply a reviewed source change', 'Read the original source receipt', 'Observe the original source change'];
+    const sourceActions = ['Apply a reviewed source change', 'Read the original source receipt', 'Observe the original source change', 'Resolve the original source change'];
     await check(['Pending source change observation', 'Source policy observation', 'Reviewed source-folder impact',
       ...(!editor ? sourceActions : [])], async prove => {
       await open();
@@ -230,6 +230,23 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
         if (record.completion) await port.text('AIRK confirmed the folder update.');
         else if (record.job?.state === 'succeeded') await port.text('The folder update has yet to be confirmed.');
         prove('Observe the original source change', { observed, visible: await port.snapshot() });
+        if (!record.completion) {
+          const resolved = await receipt('catalog.source_resolve', () => port.click('Resolve'),
+            input => input.catalog_source_change_resolve?.begin_operation === appliedId);
+          if (resolved.output.ok) {
+            assert.equal(resolved.output.result.observation.begin.metadata.operation_id, appliedId);
+            await port.text('Add a source folder in ' + fixture.indexName);
+            if (resolved.output.result.observation.completion) await port.text('AIRK confirmed the folder update.');
+          } else {
+            assert.equal(resolved.output.error.code, 'source_change_resolution_outcome_unknown');
+            await port.text('Change could not be confirmed');
+            await port.text('Check original source change');
+          }
+          prove('Resolve the original source change', { resolved, visible: await port.snapshot() });
+        } else {
+          assert.equal(await screen.evaluate('[...document.querySelectorAll("main button")].some(button => button.getClientRects().length && button.textContent.trim() === "Resolve")'), false);
+          prove('Resolve the original source change', { alreadyComplete: true, observed });
+        }
       }
     });
     await semanticReview();
