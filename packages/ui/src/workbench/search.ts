@@ -398,7 +398,7 @@ function lineLabel(lines: LineRange): string {
   return lines.start === lines.end ? 'Line ' + lines.start : 'Lines ' + lines.start + '–' + lines.end;
 }
 
-function sourceLabel(native: Fields, lines: LineRange): string {
+export function sourceLabel(native: Fields, lines: LineRange): string {
   const loc = fields(fields(native.citation).location);
   const worksheet = fields(loc.WorksheetRow);
   if (typeof worksheet.sheet === 'string' && worksheet.sheet && !control.test(worksheet.sheet) && positive(worksheet.row)) {

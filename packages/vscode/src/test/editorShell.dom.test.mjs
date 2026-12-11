@@ -92,6 +92,74 @@ test('editor connection keeps the title and navigation before the host sends sta
   } finally { await browser.close(); }
 });
 
+test('Evidence can read a scoped project folder before any search', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser);
+    const folder = indexes[0];
+    const state = { ...initialState(), tree: { binding: 'project-fixture', label: 'Harbor', nodes: [] },
+      reviewProjects: [{ id: project, name: 'Harbor', members: [{ id: folder.id, name: 'Harbor sources',
+        roots: [{ id: 'src_' + '34'.repeat(16), path: 'C:/private/harbor' }] }] }],
+      navigation: { destination: 'Evidence desk', sequence: 1 } };
+    await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state }) + '})); true');
+    const area = 'document.querySelector(\'[aria-label="Project evidence"]\')';
+    const picker = area + '?.querySelector(\'select[aria-label="Evidence folder"]\')';
+    const search = area + '?.querySelector("form input")';
+    await browser.observed(search + ' && !(' + search + ').disabled');
+    assert.deepEqual(await browser.evaluate('[...(' + picker + ').options].map(option => option.textContent)'),
+      ['All selected folders', 'Harbor sources']);
+    await browser.evaluate('(() => { const picker = ' + picker + '; picker.selectedIndex = 1;'
+      + 'picker.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await browser.evaluate('(() => { const input = ' + search + '; input.value = "wb_probe";'
+      + 'input.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await browser.evaluate('(' + search + ').form.requestSubmit()');
+    await browser.observed('posts.some(message => message.type === "evidence.read")');
+    const posted = await browser.evaluate('posts.find(message => message.type === "evidence.read")');
+    assert.equal(posted?.tool, 'airk_search');
+    assert.deepEqual(posted?.arguments?.index_ids, [folder.id]);
+    assert.equal(posted?.arguments?.query, 'wb_probe');
+  } finally { await browser.close(); }
+});
+
+test('the editor permission controls dispatch the native save and clear requests', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser);
+    const base = initialState();
+    const client = { id: 'claude', workingDirectory: 'C:/private/harbor', destination: 'Local test client',
+      billingMode: 'unknown', capabilitiesVerified: true, editModes: ['ask_before_editing'] };
+    const policy = { agent: 'claude', saved_level: null, settings_revision: 'one', full_access_acknowledged: false };
+    const permission = { policy, effective: 'ask_before_editing', requested: { level: 'ask_before_editing', source: 'draft' } };
+    const present = saved => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' +
+      JSON.stringify({ type: 'state', state: { ...base, navigation: { destination: 'Conversation', sequence: 1 },
+        composer: { ...base.composer, selectedClient: client.id, clients: [client], permission:
+          { ...permission, policy: { ...policy, saved_level: saved ? 'ask_before_editing' : null } } },
+      } }) + '})); true');
+    await present(false);
+    const save = 'document.querySelector(\'[data-action="composer.saveLevel"]\')';
+    const clear = 'document.querySelector("#clearLevel")';
+    await browser.observed(save + ' && !document.querySelector("#permissionSettings").hidden');
+    await browser.evaluate(save + '.click()');
+    assert.deepEqual(await browser.evaluate('posts.find(message => message.type === "composer.saveLevel")'), { type: 'composer.saveLevel' });
+    await present(true);
+    await browser.observed(clear + '?.hidden === false');
+    await browser.evaluate(clear + '.click()');
+    assert.deepEqual(await browser.evaluate('posts.find(message => message.type === "composer.clearLevel")'), { type: 'composer.clearLevel' });
+  } finally { await browser.close(); }
+});
+
+test('an uncertain failed turn offers Stop only while teardown remains unconfirmed', { skip: !browserAvailable }, async () => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser);
+    const decisions = await browser.evaluate(`["not_started", "stopped", "unconfirmed"].map(stop_status =>
+      EditorWorkbench.canStopComposerTurn({ turn: { phase: "uncertain", stop_status,
+        agent_failure: { reason: "agent_error" } } }))`);
+    assert.deepEqual(decisions, [false, false, true]);
+  } finally { await browser.close(); }
+});
+
 test('the shared Workbench shell keeps navigation and search legible at 600 px', { skip: !browserAvailable }, async () => {
   const browser = await browserHarness();
   try {
@@ -195,7 +263,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
         lines: { first: 12, last: 12 }, text: 'Record the highest water level after the tide turns.',
       }] });
-      const client = { id: 'Harbor Code', version: '1.1', capabilitiesVerified: true, permissionRelay: true,
+      const client = { id: 'Harbor Code', version: '1.1', capabilitiesVerified: true, permissionRelay: true, editModes: ['ask_before_editing'],
         workingDirectory: 'C:\\Workspaces\\Coastal Atlas\\Survey guides', destination: 'Harbor Code', billingMode: 'Local' };
       const excerpt = { id: 'survey-excerpt', nativeId: 'ae'.repeat(16), label: 'Survey guide',
         originalText: 'Record the highest water level after the tide turns.', text: 'Record the highest water level after the tide turns.',
@@ -207,7 +275,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
         history:[{role:'user',text:'Check whether the tide reading needs a time stamp.'}],
         attachment_utf8:attachment,attachment_budget_bytes:4096,context_enabled:true};
       const preview = { request, clientId: client.id, draftRevision: composer.revision,
-        binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination },
+        binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination, effective_edit_mode: 'ask_before_editing' },
         receipt: { included_item_ids: ['kept'], omissions: [{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}] } };
       await present({ ...composer, preview });
       const visible = 'document.body.innerText';
@@ -219,6 +287,10 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       assert.match(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText'), /Harbor Code · Billing · Local/);
       assert.ok(!(await browser.evaluate('document.querySelector(".wk-packet-summary").innerText')).includes('Harbor Code · Harbor Code'));
       await capture('outgoing-preview');
+      await present({ ...composer, clients: [{ ...client, editModes: ['automatic'] }], preview });
+      await browser.observed(visible + '.includes("Choose an editing level this agent supports")');
+      assert.equal(await browser.evaluate('document.getElementById("send").disabled'), true);
+      assert.equal(await browser.evaluate('document.querySelector(".wk-rail [aria-current=page]").textContent'), 'Conversation');
       await present({ ...composer, clients: [{ ...client, destination: 'Another agent' }], preview });
       await browser.observed(visible + '.includes("draft, agent or working folder changed")');
       assert.equal(await browser.evaluate('document.getElementById("send").disabled'), true);
@@ -239,6 +311,13 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       assert.ok(!(await browser.evaluate(visible)).includes('workbench_search_unavailable'));
       assert.ok(await browser.evaluate('document.getElementById("send").disabled'));
       await capture('outgoing-error');
+      const turn = { phase: 'streaming', stop_status: 'running', terminal_kind: null,
+        receipt: { adapter_id: 'claude', click_id: '11'.repeat(16), conversation_id: '22'.repeat(16) } };
+      await present({ ...composer, turn });
+      await browser.observed('!document.getElementById("stop").disabled');
+      await present({ ...composer, turn: { ...turn, phase: 'terminal', terminal_kind: 'cancelled', stop_status: 'stopping' } });
+      await browser.observed('document.getElementById("stop").disabled');
+      await browser.observed('document.querySelector(".wk-agent").innerText.includes("Stopped")');
     } finally { await browser.close(); }
   });
 
@@ -420,6 +499,23 @@ test('editor evidence renders task drafts, loading, success, error and closed te
     await browser.observed(area + '.innerText.includes("cannot access Survey guides")');
     assert.ok(!(await browser.evaluate(area + '.innerText')).includes('Try again in'));
     assert.equal(await browser.evaluate('[...' + area + '.querySelectorAll("button")].some(button=>button.textContent==="Retry")'), false);
+    const minimal = { items: [
+      { name: 'sampleTide', file: 0, lines: [5, 7], signature: 'fn sampleTide()' },
+      { name: 'unbound', file: 1, lines: [5, 7] },
+    ], files: [{ path: 'harbor.rs' }], provenance: [] };
+    const showNative = (name, result) => present({ ...initial, evidence: { busy: false, observations: [{ request: { name }, response: {
+      members: [{ index_id: index.id, outcome: 'complete', result: { structuredContent: result } }],
+    } }] } });
+    await showNative('airk_symbols', { minimal });
+    const compact = area + '.querySelector(\'[aria-label="Evidence results"]\')';
+    await browser.observed(compact + '?.innerText.includes("harbor.rs · lines 5–7")');
+    assert.match(await browser.evaluate(compact + '.innerText'), /sampleTide[\s\S]*Survey guides[\s\S]*fn sampleTide\(\)/);
+    assert.doesNotMatch(await browser.evaluate(compact + '.innerText'), /unbound/);
+    await showNative('airk_outline', { read: { status: 'success' }, content: {
+      representation: 'minimal', items: [{ name: 'section', lines: [3, 3], location: { Page: { number: 4 } } }],
+      files: [{ path: 'outline.pdf' }], provenance: [],
+    } });
+    await browser.observed(compact + '?.innerText.includes("outline.pdf · Page 4")');
   } finally { await browser.close(); }
 });
 
@@ -461,6 +557,51 @@ test('editor saved decisions show the scoped titles returned by the host', { ski
       error: 'The workspace changed. Choose a folder and find saved decisions again.' });
     await browser.observed(area + '?.innerText.includes("Could not list saved decisions")');
     assert.equal(await browser.evaluate(button('Find saved decisions') + '.disabled'), false);
+  } finally { await browser.close(); }
+});
+
+test('editor review shows each planned and confirmed citation by indexed source rather than record ID', { skip: !browserAvailable }, async t => {
+  const browser = await browserHarness();
+  try {
+    await loadShell(browser, t);
+    const initial = initialState(), index = indexes[0], binding = '9e'.repeat(32);
+    const nativeId = '6a'.repeat(16), publication = index.publication;
+    const item = { id: 'included-citation', nativeId, label: 'Survey guide',
+      origin: { source_relative_path: 'survey.md', index_id: index.id, source_root_id: index.rootId,
+        project_ids: [project], publication },
+      lines: { first: 12, last: 13 }, edit: 'original', originalText: 'Record the tide.', text: 'Record the tide.',
+      pinned: false, removed: false };
+    const fixture = { ...initial, tree: { label: 'Coastal Atlas', binding, nodes: [] },
+      composer: { ...initial.composer, items: [item] }, reviewProjects: [{
+        id: project, name: 'Coastal Atlas', binding, namespace: '5a'.repeat(16), revision: 7,
+        members: [{ id: index.id, name: 'Survey guides', roots: [{ id: index.rootId, path: index.root, missing: false }] }],
+      }] };
+    const emit = data => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:' + JSON.stringify(data) + '})); true');
+    await emit({ type: 'state', state: fixture });
+    const button = '[...document.querySelectorAll("button")].find(el=>el.textContent==="Local records")';
+    await browser.observed(button);
+    await browser.evaluate(button + '.click()');
+    const area = 'document.querySelector(\'[aria-label="Review decisions"]\')';
+    await browser.observed(area);
+    assert.match(await browser.evaluate(area + '.innerText'), /1 selected citation\s+survey\.md · lines 12–13 · Survey guides/);
+    await browser.evaluate(`for(const [query,value] of [['form input','Harbor QA'],['form textarea','Retain the tide measurement']]){
+      const field=${area}.querySelector(query);field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));
+    }`);
+    await browser.evaluate(area + '.querySelector("form").requestSubmit()');
+    const sent = await browser.evaluate('posts.find(message=>message.type==="review.call")');
+    assert.deepEqual(sent.intent.items, [nativeId]);
+    assert.equal(sent.intent.text, 'Retain the tide measurement');
+    await emit({ type: 'review.result', scope: binding, ticket: sent.ticket, result: {
+      status: 'saved', id: sent.id, evidence_omitted: false, evidence: [{ id: nativeId, class: 'selected_evidence', locator: {
+        index_id: index.id, source_root_id: index.rootId, source_relative_path: 'survey.md',
+        lines: { first: 12, last: 13 }, publication: publication.token, content_sha256: null,
+      } }],
+    } });
+    const outcome = area + '.querySelector(\'[aria-label="Saved decision outcome"]\')';
+    await browser.observed(outcome);
+    const visible = await browser.evaluate(outcome + '.innerText');
+    assert.match(visible, /Decision saved with 1 citation\.\s+survey\.md · lines 12–13/);
+    assert.ok(!visible.includes(nativeId) && !visible.includes(sent.id));
   } finally { await browser.close(); }
 });
 

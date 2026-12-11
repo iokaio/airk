@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { dispositionEvidence, type ContextItem } from './composeDraft';
+import type { ProjectDispositionOutcome } from '../../../contracts-gen/i3';
 import { dispositionMessage } from './disposition';
+import { savedDecisionOutcome } from './dispositionScreen';
 import { indexedSourceLabel } from './roleReview';
 import { emptyRunDraft, runLabels, worksheetPassages, type RunDraft, type RunFlow, type TurnReport } from './runReview';
 import { saveProjectReview, type ReviewHost, type SaveAttempt } from './reviewHost';
@@ -21,7 +23,8 @@ export function createRunEvidenceReview<N, Project extends {
         const { flow, project, report } = props, labels = runLabels[flow];
         const [draft, setDraft] = useState<RunDraft>(emptyRunDraft);
         const [editing, setEditing] = useState(false), [inspecting, setInspecting] = useState<'source' | 'log' | 'candidate'>();
-        const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [saved, setSaved] = useState('');
+        const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+        const [saved, setSaved] = useState<{ content: string; receipt: Extract<ProjectDispositionOutcome, { status: 'saved' }> }>();
         const members = composerIndexes(project);
         const [index, setIndex] = useState(members[0]?.id ?? '');
         const items = props.items.filter(item => !item.evidence.removed && 'index_id' in item.evidence.origin);
@@ -55,8 +58,7 @@ export function createRunEvidenceReview<N, Project extends {
                 if (ticket !== sequence.current)
                     return;
                 if (receipt.status === 'saved') {
-                    setSaved(content);
-                    setMessage('Saved ' + receipt.id + ' with ' + receipt.evidence.length + ' citations.' + (receipt.evidence_omitted ? ' Recording policy omitted selected evidence.' : ''));
+                    setSaved({ content, receipt });
                 }
                 else
                     setMessage(receipt.status === 'recording_off' ? 'Recording is off for review notes.' : 'Save was not confirmed.');
@@ -99,11 +101,13 @@ export function createRunEvidenceReview<N, Project extends {
                     h("select", { "data-run-index": true, value: index, onChange: e => setIndex(e.currentTarget.value) }, members.map(member => h("option", { key: member.id, value: member.id }, member.name)))),
                 h("p", null, "Saving records the review text, follow-up and qualified citations under the current recording policy.")),
             h("button", { type: "button", onClick: () => setEditing(false) }, "Done editing"));
-        return fragment(workbench.RunReview({ flow, draft, report, log, output, candidate: candidate && indexedSourceLabel(candidate), ready, saved: saved === content,
+        const confirmed = saved?.content === content ? saved.receipt : undefined;
+        return fragment(workbench.RunReview({ flow, draft, report, log, output, candidate: candidate && indexedSourceLabel(candidate), ready, saved: !!confirmed,
                 action: h("button", { type: "button", class: "wk-primary", "data-run-action": flow, disabled: flow === 'worksheet' ? !log : !ready || busy, onClick: () => flow === 'worksheet' ? setInspecting(inspecting === 'log' ? undefined : 'log') : void save() }, labels.action),
                 settings: h("button", { type: "button", class: "wk-link", disabled: busy, onClick: () => setEditing(!editing), "aria-expanded": editing }, "Edit review"),
                 feedback: fragment(editor,
-                    message && h("p", { role: "status" }, message)) }),
+                    message && h("p", { role: "status" }, message),
+                    confirmed && savedDecisionOutcome(h, confirmed)) }),
             workbench.Source(source?.title ?? labels.source, source ? h("p", null,
                 root(source),
                 " \u00B7 ",

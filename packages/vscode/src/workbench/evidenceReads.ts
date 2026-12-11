@@ -5,7 +5,7 @@ import { absentFromIndex, publicationOf, type NativeTool } from '../explorerEvid
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
 
 export const EVIDENCE_READS = {
-    airk_search: ['Search passages', { query: '', mode: 'hybrid', language: '', path_prefix: '', limit: 32 }],
+    airk_search: ['Search passages', { query: '', limit: 32 }],
     airk_find_code: ['Find code', { query: '' }],
     airk_symbols: ['Symbols', { name: '', path_prefix: '', limit: 50 }],
     airk_code_facts: ['Code facts', { name: '', path_prefix: '', limit: 50 }],
@@ -44,7 +44,7 @@ export function evidenceTaskRequest(task: EvidenceTask, values: Readonly<Record<
             const line = Number(value);
             if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(line) || line < 1) throw Error('Enter a positive whole line number.');
             args[key] = line;
-        } else args[key] = value;
+        } else if (value) args[key] = value; else delete args[key];
     }
     if (Number(args.end_line) < Number(args.start_line)) throw Error('The last line must be at or after the first line.');
     if (ORIGIN_READS.includes(task) && !index) throw Error('Choose the folder that indexes this file.');
@@ -95,6 +95,8 @@ export function selectedEvidenceIndexes(input: EvidenceRequest, admitted: readon
 
 /** Decode the native body without changing or discarding the response envelope. */
 export function evidencePayload(response: unknown): EvidenceInput | undefined {
+    const structured = object(object(response)?.structuredContent);
+    if (structured && Object.keys(structured).length) return structured;
     const body = readResultBody(response);
     if (body !== response || !Array.isArray(body.content)) return body;
     const text = object(body.content[0])?.text;

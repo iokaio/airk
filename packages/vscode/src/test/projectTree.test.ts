@@ -67,7 +67,7 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
         index_id:index,outcome:'complete',is_error:false,result:{discovery_readiness:{state:'ready'},
             scope_observation:{selection:{...selection().selection,scope_identity:identity},members:[{index_id:index,memberships:[{project_id:project}]}]}}}]});
     answer=args=>{
-        assert.deepEqual(args.index_ids,[index]);assert.deepEqual(args.project_ids,[project]);assert.equal(args.max_bytes,32768);
+        assert.deepEqual(args, { index_ids: [index], project_ids: [project], member_availability: 'report', response_mode: 'full' });
         return status(identity);
     };
     await tree.readStatus(i.id);

@@ -114,7 +114,7 @@ export function WorkbenchEvidenceScreen({ port, project, passages, showHeading =
     try {
       if (action === 'check' && report) {
         const result = await checkEvidenceCitations(report, request => capture.read(folder
-          ? { ...request, arguments: { ...request.arguments, index_ids: [folder] } } : request, current, retain));
+          ? { ...request, arguments: { ...request.arguments, index_ids: [folder] } } : request, current, retain, true));
         current();
         setBatch(result);
       } else if (input) {
