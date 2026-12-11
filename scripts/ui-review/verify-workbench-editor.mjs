@@ -159,7 +159,14 @@ export async function run({ entry, project, client, control, folder, catalogRoot
         catch (cause) {
           const workbench = await observe('document.body.innerText.slice(0, 4000)').catch(() => undefined);
           const management = await ui.management('document.body.innerText.slice(0, 2500)').catch(() => undefined);
-          const native = await ui.workbench('document.querySelector(".quick-input-widget")?.innerText.slice(0, 1400)').catch(() => undefined);
+          const native = await ui.workbench(`({
+            picker: [...document.querySelectorAll(".quick-input-widget")].filter(node => node.getBoundingClientRect().height)
+              .map(node => ({ title: node.querySelector(".quick-input-title")?.textContent,
+                rows: [...node.querySelectorAll(".monaco-list-row")].map(row => row.innerText) })),
+            notifications: [...document.querySelectorAll(".notification-list-item")].map(node => node.innerText),
+            tabs: [...document.querySelectorAll(".tabs-container [role=tab]")].map(node => ({
+              label: node.getAttribute("aria-label"), active: node.getAttribute("aria-selected") })),
+          })`).catch(() => undefined);
           checks.push({ control: name, error: cause.message.slice(0, 1000), workbench, management: management?.value, native: native?.value });
         }
       };

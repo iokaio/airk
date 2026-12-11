@@ -299,7 +299,7 @@ export async function run({ entry, project, client, control, folder, catalogRoot
 
     const sweep = sweepModes ?? new Set((process.env.AIRK_WORKBENCH_SWEEP ?? '').split(',').filter(Boolean));
     if (sweep.size) {
-      for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'evidence'].includes(mode));
+      for (const mode of sweep) assert.ok(['navigation', 'search', 'tree', 'recipes', 'recipe-details', 'evidence'].includes(mode));
       if (sweep.has('tree') || sweep.has('evidence')) {
         await check('Seed and queue the scoped fixture source pages', async () => {
           publicCase('Immutable test source pages and native indexing request', await seedSweepFiles({ client, control, folder, project }));

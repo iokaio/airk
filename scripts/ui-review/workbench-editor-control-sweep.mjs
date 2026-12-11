@@ -125,13 +125,19 @@ export async function verifyEditorControls(modes, ctx) {
       const tree = element('.wk-project-tree');
       const index = tree + '?.querySelector(":scope > details.wk-tree-node")';
       await visible(index, 'refreshed native tree index');
-      await click(index + '.querySelector("summary")');
+      const open = async branch => {
+        await visible(branch, 'native tree branch');
+        if (!await observe('(' + branch + ')?.open')) await click('(' + branch + ')?.querySelector("summary")');
+        await visible('(' + branch + ')?.open', 'expanded native tree branch');
+      };
+      await open(index);
       const readiness = named('.wk-project-tree button', 'Check index status for combined2');
       await click(readiness);
-      await visible('(' + readiness + ')?.innerText.includes("Index status")', 'qualified native index readiness');
-      mark('Editor native index status completed', { status: await observe('(' + readiness + ')?.innerText') });
+      const indexStatus = '(' + index + ')?.querySelector(":scope > .wk-tree-status")?.textContent';
+      await visible('(' + indexStatus + ')?.includes("Index status")', 'qualified native index readiness');
+      mark('Editor native index status completed', { status: await observe(indexStatus) });
       const root = index + '?.querySelector(":scope > details.wk-tree-node")';
-      await click(root + '?.querySelector("summary")');
+      await open(root);
       const more = named('.wk-project-tree button', 'Load more files');
       await visible(more, 'tree file continuation');
       const count = await observe(root + '.querySelectorAll(":scope > details").length');
@@ -251,20 +257,27 @@ export async function verifyEditorControls(modes, ctx) {
       await until(readPanel(management, records), 'native record settings ready for recipe actions', 12000);
       await ui.dispatch(management, records, '(' + button + ').click(); true');
       const native = expression => async () => (await ui.workbench(expression))?.value;
-      const pickerHas = (title, label) => native('(() => { const menu = document.querySelector(".quick-input-widget");'
-        + 'return !!menu?.getBoundingClientRect().height && menu.innerText.includes(' + q(title) + ')'
-        + ' && [...menu.querySelectorAll(".monaco-list-row")].some(row => row.innerText.includes(' + q(label) + ')); })()');
+      const menu = '[...document.querySelectorAll(".quick-input-widget")].find(node => node.getBoundingClientRect().height)';
+      const titleIs = title => '(' + menu + ')?.querySelector(".quick-input-title")?.textContent.trim() === ' + q(title);
+      const key = async (client, name, keyCode) => {
+        await client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: keyCode });
+        await client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: keyCode });
+      };
       const pick = async (label, title) => {
-        await until(pickerHas(title, label), title + ' contains ' + label, 12000);
-        await ui.quickPick(label, title);
+        const shown = titleIs(title);
+        await until(native(shown + ' && !!(' + menu + ')?.querySelector("input:focus")'), title + ' with native picker focus', 12000);
+        const { client } = await ui.workbench(shown);
+        await client.call('Input.insertText', { text: label });
+        await until(native(shown + ' && [...(' + menu + ').querySelectorAll(".monaco-list-row.focused")]'
+          + '.some(row => row.textContent.includes(' + q(label) + '))'), title + ' selects ' + label, 12000);
+        await key(client, 'Enter', 13);
       };
       await pick('List saved recipes', 'Saved searches and workflow guides');
       await pick('Load more saved recipes', 'Saved recipes · page 1');
       await pick('Previous page', 'Saved recipes · page 2');
-      await until(pickerHas('Saved recipes · page 1', 'Load more saved recipes'), 'restored first native saved-recipe page', 12000);
-      const widget = await ui.workbench('!!document.querySelector(".quick-input-widget input:focus")');
-      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      await widget.client.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await until(native(titleIs('Saved recipes · page 1')), 'restored first native saved-recipe page', 12000);
+      const widget = await ui.workbench('!!(' + menu + ')?.querySelector("input:focus")');
+      await key(widget.client, 'Escape', 27);
       mark('Editor traverses both native saved-query and workflow-guide pages');
       await showWorkbench();
     });
