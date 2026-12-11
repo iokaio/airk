@@ -12292,3 +12292,9 @@ complete native Help results captured at the network boundary.
   `temp/help-implementation/help-recheck/screen-list.md`. It links the
   exact-size views and the full-document evidence, including the approved
   expired-session capture from Browser Admin.
+- The design reviewer approved all 43 rows and independently checked the
+  dimensions of the 172 primary PNGs. A later VS Code run exposed a focus
+  test that used programmatic focus after a mouse action from the preceding
+  case. The test now uses Tab to reach the switch and retains the focus-ring,
+  activation, and high-contrast assertions. The capture sources and
+  appearance behavior are the same.
