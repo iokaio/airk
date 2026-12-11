@@ -163,6 +163,7 @@ async fn screen_context(
             ticket: _state.scoring_runtime.ticket(),
             query: _query,
             inputs: candidates.iter().map(|item| item.text.clone()).collect(),
+            startup_diagnostics: false,
         };
         match _state.scoring_runtime.score(job, &context).await {
             Ok(score) if settings_match(&_revision, ScoringUse::ScreenContext) => {

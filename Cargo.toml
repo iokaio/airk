@@ -97,6 +97,11 @@ opt-level = 3
 [profile.test.package.gemm-f32]
 opt-level = 3
 
+# Native fixture staging and startup authenticate hundreds of MiB of embedded
+# assets repeatedly. Use the optimized digest implementation in CI tests.
+[profile.test.package.sha2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

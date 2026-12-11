@@ -1793,7 +1793,9 @@ impl Fixture {
         #[cfg(unix)]
         changes.include_socket_directory(Path::new(&address))?;
         let mut service = OwnedProcess::start_with_process_limit(command, 32 + 3)?;
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(20);
+        let mut last_wake = "initial";
         loop {
             let response = crate::common::registry::request_until(
                 &self.control,
@@ -1803,6 +1805,11 @@ impl Fixture {
             )
             .await;
             if matches!(response, Ok(ControlResponse::RequestEpoch { .. })) {
+                common::diagnostic(&format!(
+                    "combined readiness observed after {} ms on {last_wake}; {}",
+                    started.elapsed().as_millis(),
+                    common::service_diagnostic_tail(&log)
+                ));
                 if readers > 0 {
                     // Cover the startup inference reservation, query working
                     // space, and the test's required residents.
@@ -1848,9 +1855,9 @@ impl Fixture {
             ensure!(
                 service.child.try_wait()?.is_none(),
                 "service exited: {}",
-                fs::read_to_string(&log)?
+                common::service_diagnostic_tail(&log)
             );
-            changes.changed(deadline).await.with_context(|| {
+            let notified = changes.startup_step(deadline).await.with_context(|| {
                 let observation = match &response {
                     Ok(reply) => serde_json::to_string(reply).unwrap_or_else(|e| e.to_string()),
                     Err(error) => format!("{error:#}"),
@@ -1862,10 +1869,16 @@ impl Fixture {
                         .collect::<Vec<_>>()
                 });
                 format!(
-                    "service startup failed at {address}: {observation}; native log={native:?}; stderr={}",
-                    fs::read_to_string(&log).unwrap_or_default()
+                    "service startup failed after {} ms at {address} after {last_wake}: {observation}; native log={native:?}; stderr={}",
+                    started.elapsed().as_millis(),
+                    common::service_diagnostic_tail(&log)
                 )
             })?;
+            last_wake = if notified {
+                "filesystem event"
+            } else {
+                "fallback check"
+            };
         }
     }
 
@@ -8208,8 +8221,21 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
 // Represent an owner setting retained from an earlier working installation.
 // This fixture has an empty private model cache.
 fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
-    use airk_core::agent_assist::settings::{SETTINGS_FILE, SettingChange, SettingsApply, Store};
-    let store = Store::new(control.join(SETTINGS_FILE));
+    use airk_core::agent_assist::settings::{
+        MAX_FILE_BYTES, SETTINGS_FILE, SettingChange, SettingsApply, Store,
+    };
+    // Render changes with the Core settings writer in a disposable directory.
+    // Only the private-record writer may publish the live control record.
+    let staging = tempfile::tempdir()?;
+    let directory = staging.path().join("private");
+    airk_cli::local_ipc::prepare_root(&directory)?;
+    let path = directory.join(SETTINGS_FILE);
+    if let Some(existing) =
+        airk_ipc::private_record::read_private(control, SETTINGS_FILE, MAX_FILE_BYTES)?
+    {
+        fs::write(&path, existing)?;
+    }
+    let store = Store::new(path.clone());
     store
         .apply_owner(&SettingsApply {
             expected_revision: store.document("").revision,
@@ -8225,6 +8251,64 @@ fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
             remove_section: false,
         })
         .map_err(|(code, message)| anyhow::anyhow!("{code}: {message}"))?;
+    airk_ipc::private_record::write_private(
+        control,
+        SETTINGS_FILE,
+        &fs::read(path)?,
+        MAX_FILE_BYTES,
+        true,
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_scoring_seed_is_private_under_unix_umask_022() -> Result<()> {
+    use airk_core::agent_assist::settings::{MAX_FILE_BYTES, SETTINGS_FILE};
+    use airk_core::workbench_scoring::SEARCH_KEY;
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+
+    const CHILD: &str = "AIRK_TEST_RETAINED_SCORING_UMASK_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let owner = tempfile::tempdir()?;
+        let control = owner.path().join("control");
+        airk_cli::local_ipc::prepare_root(&control)?;
+        seed_retained_scoring(&control, &[SEARCH_KEY])?;
+        let path = control.join(SETTINGS_FILE);
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+        let bytes =
+            airk_ipc::private_record::read_private(&control, SETTINGS_FILE, MAX_FILE_BYTES)?
+                .context("missing retained settings")?;
+        ensure!(
+            std::str::from_utf8(&bytes)?.contains(SEARCH_KEY),
+            "missing scorer setting"
+        );
+        return Ok(());
+    }
+    let mut child = Command::new(std::env::current_exe()?);
+    child
+        .args([
+            "--exact",
+            "retained_scoring_seed_is_private_under_unix_umask_022",
+            "--nocapture",
+        ])
+        .env(CHILD, "1");
+    // SAFETY: umask is async-signal-safe and changes only the spawned child.
+    unsafe {
+        child.pre_exec(|| {
+            libc::umask(0o022);
+            Ok(())
+        });
+    }
+    let output = child.output()?;
+    ensure!(
+        output.status.success(),
+        "private settings seed failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    ensure!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "umask child selected no tests"
+    );
     Ok(())
 }
 

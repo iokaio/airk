@@ -5,6 +5,15 @@ connections and dispatches them to their native owning components. The I1
 request/response formats remain owned by `airk-ipc` and Core; this contract
 records the service lifetime obligations at the connection delivery boundary.
 
+## Native startup diagnostics
+
+Debug runs with `AIRK_PROCESS_DIAGNOSTICS` record elapsed time from the
+service-start record through catalog attachment, metadata Ready and listener
+bind. Ready still follows the exact predecessor drain and the restoration
+of durable fences. The native administrative read diagnostic identifies
+admission or the producer boundary before the client receives its existing
+rebind response. It reports fixed reason codes without request payloads.
+
 ## Exact set selection
 
 W4 and A2 validate a nonempty roster of exact index IDs at the requested

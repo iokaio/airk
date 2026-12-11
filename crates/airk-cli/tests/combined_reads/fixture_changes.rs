@@ -50,6 +50,17 @@ impl FixtureChanges {
         Ok(())
     }
 
+    /// A missed or coalesced socket notification must not consume the whole
+    /// startup deadline. The caller still has to prove readiness over IPC.
+    pub(crate) async fn startup_step(&mut self, until: Instant) -> Result<bool> {
+        let check = Instant::now() + std::time::Duration::from_millis(250);
+        tokio::select! {
+            biased;
+            result = self.changed(until) => result.map(|()| true),
+            _ = tokio::time::sleep_until(check.into()), if check < until => Ok(false),
+        }
+    }
+
     pub(crate) async fn changed(&mut self, until: Instant) -> Result<()> {
         tokio::select! {
             biased;
@@ -75,6 +86,23 @@ async fn a_published_change_before_or_after_observation_wakes_the_fixture() -> R
     changed?;
     written?;
     assert_eq!(std::fs::read(output)?, b"second");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_fallback_checks_ready_socket_when_no_event_is_delivered() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let control = owner.path().join("control");
+    std::fs::create_dir(&control)?;
+    let mut changes = FixtureChanges::watch(&control)?;
+    // The socket is outside the only watched directory, so it cannot wake it.
+    let address = owner.path().join("ready.sock");
+    let listener = tokio::net::UnixListener::bind(&address)?;
+    let until = Instant::now() + std::time::Duration::from_secs(2);
+    assert!(!changes.startup_step(until).await?);
+    let _connection = tokio::net::UnixStream::connect(&address).await?;
+    let _accepted = listener.accept().await?;
     Ok(())
 }
 

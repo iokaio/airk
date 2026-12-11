@@ -280,6 +280,7 @@ impl Search {
                 ticket: self.ticket.clone(),
                 query: self.query.clone(),
                 inputs: passages,
+                startup_diagnostics: false,
             };
             let score = _state.scoring_runtime.score(job, _context).await?;
             Ok(SearchScoring::Scored {

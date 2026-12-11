@@ -400,6 +400,36 @@ fn admin_scope_check(control: std::path::PathBuf) -> airk_https::admin_plane::Sc
     })
 }
 
+fn native_admin_rebind_diagnostic(phase: &'static str, error: &anyhow::Error) {
+    if cfg!(debug_assertions) && std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some() {
+        use airk_catalog_control::{
+            catalog_admission::CatalogAdmissionPending, catalog_coordinator::CatalogRevisionChanged,
+        };
+        let reason = if error.is::<CatalogAdmissionPending>() {
+            "catalog_admission_pending"
+        } else if error.is::<CatalogRevisionChanged>() {
+            "catalog_revision_changed"
+        } else if error.is::<airk_core::scoped_reads::ScopeReadRefused>() {
+            "scope_read_refused"
+        } else {
+            match error
+                .downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind)
+            {
+                Some(std::io::ErrorKind::TimedOut) => "io_timeout",
+                Some(std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe) => {
+                    "io_closed"
+                }
+                _ => "other",
+            }
+        };
+        let boundary = error
+            .downcast_ref::<crate::native_admin_connections::ReadBoundary>()
+            .map_or("none", |boundary| boundary.0);
+        eprintln!("airk-native-admin: phase={phase} boundary={boundary} reason={reason}");
+    }
+}
+
 /// The real outer NativeRead seam. A fixture may supply the producer for race
 /// tests, but admission, framing and byte delivery use the native gate. Only a
 /// failure before protected bytes may return to the ordinary failure writer.
@@ -417,14 +447,23 @@ where
             code: "native_administrative_connection_rebind".into(),
         })
     };
-    let Some(ticket) = gate
+    let issue = gate
         .catalog_clock()
-        .and_then(|clock| gate.begin_issue(clock.namespace, clock.revision).ok())
-    else {
-        return Ok(unavailable());
+        .context("native administrative clock unavailable")
+        .and_then(|clock| gate.begin_issue(clock.namespace, clock.revision));
+    let ticket = match issue {
+        Ok(ticket) => ticket,
+        Err(error) => {
+            native_admin_rebind_diagnostic("admission", &error);
+            return Ok(unavailable());
+        }
     };
-    let Ok(result) = produce.await else {
-        return Ok(unavailable());
+    let result = match produce.await {
+        Ok(result) => result,
+        Err(error) => {
+            native_admin_rebind_diagnostic("producer", &error);
+            return Ok(unavailable());
+        }
     };
     // A completed worker reply may be retained here while a policy fence
     // begins. Each resumed write rechecks the original admission clock.
@@ -1580,7 +1619,9 @@ async fn serve_with_admission(
     }
     lifecycle::require_saved_start(root)?;
     let ownership = Arc::new(lease);
+    let started = Instant::now();
     let (log, log_guard) = startup.start();
+    service_startup_diagnostic(started, "service_started");
     let result = run_resident(
         root,
         idle_grace,
@@ -1588,10 +1629,20 @@ async fn serve_with_admission(
         setup_start_guard,
         instance,
         &log,
+        started,
     )
     .await;
     drop(log_guard);
     terminal::record(&log, result)
+}
+
+fn service_startup_diagnostic(started: Instant, phase: &'static str) {
+    if cfg!(debug_assertions) && std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some() {
+        eprintln!(
+            "airk-service-startup: {phase} elapsed_ms={}",
+            started.elapsed().as_millis()
+        );
+    }
 }
 
 async fn run_resident(
@@ -1601,6 +1652,7 @@ async fn run_resident(
     setup_start_guard: Option<airk_ipc::private_record::PrivateLock>,
     instance: Incarnation,
     log: &airk_host::service_logs::Log,
+    started: Instant,
 ) -> Result<()> {
     ownership
         .prepare_control_endpoint()
@@ -1686,17 +1738,26 @@ async fn run_resident(
     // The listener still waits for exact predecessor recovery through Attach
     // and for saved fence restoration by the registry actor.
     let catalog_binding = match catalog_at_start {
-        Some((gate, registry)) => Some(crate::service_management::CatalogBinding {
-            control: supervisor.catalog_control(gate.clone())?,
-            gate,
-            registry,
-        }),
-        None => None,
+        Some((gate, registry)) => {
+            service_startup_diagnostic(started, "catalog_attach_begin");
+            let control = supervisor.catalog_control(gate.clone())?;
+            service_startup_diagnostic(started, "catalog_attached");
+            Some(crate::service_management::CatalogBinding {
+                control,
+                gate,
+                registry,
+            })
+        }
+        None => {
+            service_startup_diagnostic(started, "legacy_catalog");
+            None
+        }
     };
     // The same attached port, for owner revocation of window grants.
     let selection_control = catalog_binding
         .as_ref()
         .map(|binding| binding.control.clone());
+    service_startup_diagnostic(started, "metadata_ready_wait");
     let management = crate::service_management::Management::start_with_catalog(
         root.canonicalize()?,
         instance,
@@ -1709,9 +1770,12 @@ async fn run_resident(
     )?;
     // Publish no control listener until native pending fences have been restored
     // by the accepted metadata owner and its strict Ready handshake completed.
+    service_startup_diagnostic(started, "metadata_ready");
     sources.set_missing_reporter(management.missing_reporter())?;
     let address = local_ipc::endpoint(root, "control")?;
+    service_startup_diagnostic(started, "control_bind_begin");
     let mut listener = Listener::bind(&address).context(terminal::Failure::ControlBind)?;
+    service_startup_diagnostic(started, "control_bound");
     let plane = windows(instance, root.canonicalize()?, catalog_gate.clone());
     let catalog_gate_for_agents = catalog_gate.clone();
     // The A2 read runs in process; `State` is bound once it exists.

@@ -906,8 +906,13 @@ pub(super) fn start(
     label: &str,
     owner: &Path,
 ) -> Result<ReviewedService> {
+    let started = Instant::now();
     let (root, data, owner) = prepare_reviewed_roots(root, data, owner)?;
     let (payload, digest) = payload(&owner)?;
+    super::diagnostic(&format!(
+        "reviewed payload sealed at {} ms",
+        started.elapsed().as_millis()
+    ));
     let executable = payload.join(airk_cli::install_files::main_name());
     let install = owner.join("install");
     let state = owner.join("state");
@@ -935,6 +940,10 @@ pub(super) fn start(
         None,
         &owner,
     )?;
+    super::diagnostic(&format!(
+        "reviewed payload staged at {} ms",
+        started.elapsed().as_millis()
+    ));
     let result = (|| -> Result<_> {
         cli(
             &executable,
@@ -950,10 +959,18 @@ pub(super) fn start(
             &owner,
         )?;
         let (control, executable) = installed_paths(&executable, &install, &state, &owner)?;
+        super::diagnostic(&format!(
+            "reviewed service activated at {} ms",
+            started.elapsed().as_millis()
+        ));
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         assert_private_pointer(&owner, &control)?;
         let (project, namespace, scope) =
             setup_reviewed_project(&control, &owner, &root, &data, label)?;
+        super::diagnostic(&format!(
+            "reviewed project bound at {} ms",
+            started.elapsed().as_millis()
+        ));
         Ok(ReviewedService {
             install: install.clone(),
             control,

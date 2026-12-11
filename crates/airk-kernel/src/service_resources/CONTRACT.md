@@ -21,6 +21,16 @@ Admission compares a sum of reservations with the memory limit. The reservations
 
 No shared model is charged per project. The built-in scoring session runs on CPU (decision 86) and is not charged to a project. It reserves 1,280 MiB for the first Candle lane and 256 MiB for a second. The host observation must cover that charge plus 256 MiB of headroom. The configured service memory limit and current reservations apply independently. Its thread count follows the resource preset.
 
+With local inference and the default Balanced memory policy, the service can
+increase its automatic limit when the first scorer lane cannot fit alongside
+the service, encoder and ordinary query reserve. The resulting floor also
+leaves room for one minimum background job. The floor includes the
+second-lane reservation from eight logical CPUs onward.
+The increase requires known total memory and the resulting minimum must fit
+within half of it. The original preset budget still determines encoder threads
+and resident/query capacity. Other presets and explicit memory limits keep
+their original admission rules.
+
 ## Resident limit and caps
 
 The computed resident limit is `(limit − model − service − one job) / 512 MiB`, clamped to 1–32. Default and override inference-thread counts are lowered, down to one, until the limit holds the service, one job and one resident.
@@ -53,7 +63,7 @@ reports the configuration error, fences admission and accepts an explicit repair
 
 ## Default Balanced admission (eight processors)
 
-| Memory | Limit | Computed residents | Effective residents |
+| Memory | Ordinary preset limit | Computed residents | Effective residents |
 |---|---|---|---|
 | 8 GiB | 2,048 MiB | 1 | 1 |
 | 16 GiB | 4,096 MiB | 4 | 2 |

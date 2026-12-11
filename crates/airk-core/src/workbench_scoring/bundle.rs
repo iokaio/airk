@@ -22,6 +22,12 @@ pub const GTE_MAX_QUERY_TOKENS: usize = 256;
 /// Maximum wait to acquire the single scorer lane.
 pub const GTE_LANE_WAIT_MS: u64 = 2000;
 pub const GTE_COLD_MS: u64 = 10_000;
+/// Peak service reservation for the first resident CPU scorer lane.
+pub const GTE_FIRST_LANE_BYTES: u64 = 1280 << 20;
+/// Additional service reservation for a second scorer lane.
+pub const GTE_EXTRA_LANE_BYTES: u64 = 256 << 20;
+/// CPU threshold for considering a second lane under Balanced or Throughput.
+pub const GTE_SECOND_LANE_MIN_CPUS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GteRoute {

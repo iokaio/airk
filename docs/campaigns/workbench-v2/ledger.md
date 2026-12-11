@@ -12580,3 +12580,131 @@ The design lead verified final integration `a1ac311d0581191fd29eda2791a77b74f484
 The final-suite witness test stopped at a pagination prompt that was never shown. Its two records fit on one page. The Windows driver now waits for the completed Records screen in that case. Paginated cases check their expected loaded count and the pagination label shared with the console renderer. The captured native `full_text` reply is still checked before the cross-transport comparison.
 
 On `ui/parity-marker` based on `869346762`, the witness regression, project Records pagination and Search citation parity passed in the private Windows I4 fixture. The run used Python 3.13.7 with pywin32, one owned Cargo target, four build jobs and incremental compilation off. Scoped Clippy and formatting passed. The fixture commands and image hashes are retained in `temp/host-console/parity-marker/`.
+### Hosted Windows owner and container startup corrections
+
+The branch `fix/ci-elevated-owner` corrects two failures from run
+48669433918 at `6d7714e02`. Windows reached the Git-home fixture with
+an Administrators-owned parent. The shared IPC guard accepts that owner
+only when the process token is elevated and has the same default owner.
+Exact user binding and the other access checks remain in force. The
+container entrypoint launched `airksvc`, while the host compared it with
+the split `airk` client. The host now checks the running image against
+the digest-pinned manifest's service entry. The smoke harness prints the
+owned container's exit code and redacted log tail before cleanup.
+[Hosted run](https://github.com/iokaio/airk/actions/runs/48669433918)
+
+Under `TYAI\tdotn` with the human default owner, Windows passed 470 CLI
+and 47 IPC cases, with 21 filtered and none failed. That run took 61.896
+seconds. The focused runtime and installer run passed 13 cases, with
+464 filtered and none failed, in 138.936 seconds. The Python harness
+passed all 11 tests. Both scoped Clippy runs passed, as did formatting,
+repository, boundary and whitespace checks. The Windows build used six
+jobs, incremental compilation and the owned warm target.
+
+Docker Desktop was reachable through the verified Windows CLI. The
+exact recipe uses Linux UIDs 0 and 10001, so the prescribed execution
+identity prevented the local build and smoke. The startup root cause
+was established from the hosted failure and the split entrypoint and
+manifest paths. The Windows regression exercises the split and prior
+single-image layout. Live container verification remains open.
+
+### Hosted Apple silicon scorer admission and PDF timing
+
+Run 48669433918 passed 163 of 175 selected native service tests, with
+11 failures, one timeout and five filtered. The gte startup log showed
+valid Mach availability well above the 1,536-MiB host requirement.
+The default 2,048-MiB service limit could not hold 544 MiB of existing
+charges, 512 MiB of query headroom and the 1,280-MiB scorer lane.
+Admission refused before model verification. The 30-second fixture
+wait could not make that attempt succeed. The fix sizes the automatic
+Balanced budget to support the scorer when the known host capacity
+permits it, while retaining ordinary query and minimum job headroom.
+Explicit limits, larger defaults and the existing 10-second cold
+product budget remain in force. The fixture now reports bounded
+startup phases and derives its outer ceiling from that budget.
+[Hosted job](https://github.com/iokaio/airk/actions/runs/48669433918/job/149595287389)
+
+Four cases failed at the common scorer wait. Five separate tests
+failed to observe `RequestEpoch` before the restarted service
+socket became visible to the fixture. The settings fixture seeded
+the file with plain I/O, which can omit the owner-private mode required
+on the service read. The retention case was refused by the native
+administrative connection gate while reading index counters.
+The hosted PDF watchdog killed the case at 60 seconds. The updated
+test profile optimizes the repeated SHA-256 checks and the case
+reports reviewed setup, indexing, evidence reads and teardown.
+
+Windows passed 26 selected cases, with 467 filtered and zero failures,
+and both the original 16-GiB admission regression and the new simulated
+7-GiB case passed. The final Nextest command took 69.297 seconds.
+The PDF case took 12.806 seconds and spent 7.845 seconds in setup.
+Warnings-denied Clippy, repository, boundary, format and whitespace
+checks passed. Windows used the verified `TYAI\tdotn` account and
+human default owner, an isolated warm target, six jobs and incremental
+compilation.
+
+Neo passed 18 of 19 selected cases and filtered 444. All scorer, restart,
+settings and retention cases passed. Retention took 291.885 seconds.
+The PDF case alone timed out at 60.005 seconds, before its first index.
+The payload staged at 20.939 seconds and activation with installed-path
+verification returned at 58.925 seconds. The project bound at 59.295
+seconds. The live scorer recorded admission at 20 ms, verified assets
+at 790 ms, loaded at 1,101 ms and completed warm-up at 1,430 ms.
+Nextest took 769 seconds including compilation. The verified 501/501
+SSH and console identity used the Darwin per-user scratch and target.
+The PDF timeout's residual private process was stopped and the
+batch cleaned its target and scratch, with free bytes changing from
+106,500,206,592 before the batch to 106,351,235,072 after it.
+
+### Remaining hosted macOS fixtures and owner pause
+
+Commit `3cf332cb3` adds bounded Attach, Ready, bind and administrative
+read diagnostics. The startup observer preserves its 20-second deadline
+and checks native readiness after filesystem events or a bounded fallback.
+The settings fixture publishes through the private-record writer and
+has a subprocess check under umask 022. The PDF fixture uses an owned
+foreground service. The earlier timing isolated its watchdog failure
+to installer setup before indexing.
+
+Windows passed all eight requested integration cases and all four
+native fence cases. PDF finished in 11.074 seconds. The old hosted
+UsageReport failure landed near the worker's 15-second idle boundary.
+An exiting worker retained in the supervisor map is the leading
+explanation. The generic hosted response cannot prove the individual
+branch. The new diagnostic distinguishes the issue gate and the worker
+boundaries. [Hosted job](https://github.com/iokaio/airk/actions/runs/48669433918/job/149595287389)
+
+The owner paused testing. Neo had passed three selected cases, including
+the missing-wake regression and two restart cases. Two cases were stopped
+with SIGTERM and nine were never started. The umask 022, retention and PDF
+cases remain unrun on Neo. SSH and console both reported UID 501.
+The surviving fixtures were stopped and the per-user temporary target
+and scratch were removed. Evidence is outside the lane. Neo free space
+was 106,347,528,192 bytes before the batch and 106,349,015,040 after
+cleanup. The final Windows census found no scoped writers.
+
+### Windows PDF worker fixture validation
+
+Copilot found that the PDF worker regressed on Windows after switching
+from the reviewed fixture to foreground startup. Both paths require
+the private I4 fixture feature on Windows. The Windows-only PDF
+CI step now enables `local-inference,test-i4-fixture` and builds the
+matching pinned debug `airk` client from `airkctl` in the same Cargo target.
+It verifies the fixture selector before Nextest starts. The test verifies
+the private I4 install record and pointer and runs the copied service.
+Windows installer staging and activation are covered by the installed
+integrated suite. Unix retains foreground startup because macOS
+installation setup previously consumed the 60-second watchdog.
+
+The exact Windows CI step passed all 13 selected tests with zero
+filtered. The PDF case passed in 13.941 seconds. The first local
+attempt inherited an empty external payload override from the harness.
+With that override removed, the old feature set sealed the payload
+and then reached the separate reviewed-runtime feature guard. The
+new CI step uses the verified installed pair.
+
+The kernel Balanced memory-budget case passed with 287 filtered and
+the pinned model cache provisioned. Formatting and the original
+warnings-denied airk-cli Clippy run passed. Warnings-denied Clippy
+under the final CI features passed. Windows used the verified
+human owner, four Cargo jobs and incremental compilation off.

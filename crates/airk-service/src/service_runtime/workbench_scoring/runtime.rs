@@ -91,6 +91,7 @@ pub(super) struct Job {
     pub ticket: CancellationToken,
     pub query: String,
     pub inputs: Vec<String>,
+    pub startup_diagnostics: bool,
 }
 
 pub(super) trait ScoreJob<T>: Send + 'static {
@@ -128,6 +129,18 @@ fn log_memory_refusal(
     );
 }
 
+fn log_startup_phase(log: &airk_host::service_logs::Log, started: Instant, phase: &str) {
+    log.record_code(
+        airk_core::service_logs::LogKind::ModelRecovery,
+        None,
+        None,
+        Some(&format!(
+            "gte_startup_{phase}_ms_{}",
+            started.elapsed().as_millis()
+        )),
+    );
+}
+
 impl Job {
     fn open(&self, deadline: Instant, verified: &mut bool) -> Result<Resident, ReadRefusal> {
         let state = self
@@ -157,12 +170,22 @@ impl Job {
                     .or(observation.available_memory_bytes),
             );
         })?;
+        if self.startup_diagnostics {
+            log_startup_phase(&state.log, self.started, "admitted");
+        }
         let bundle = Bundle::load(deadline)?;
         *verified = true;
+        if self.startup_diagnostics {
+            log_startup_phase(&state.log, self.started, "verified");
+        }
         if Instant::now() >= deadline {
             return Err(ReadRefusal::TimedOut);
         }
-        Resident::open(bundle, policy, Some(reservation))
+        let resident = Resident::open(bundle, policy, Some(reservation))?;
+        if self.startup_diagnostics {
+            log_startup_phase(&state.log, self.started, "loaded");
+        }
+        Ok(resident)
     }
 }
 
@@ -257,7 +280,13 @@ pub(in crate::service_runtime) fn prewarm(
     let expected_revision = settings.revision.clone();
     let warming = Arc::clone(state);
     tokio::spawn(async move {
-        let _ = warming
+        let start = Instant::now();
+        let startup_diagnostics =
+            cfg!(debug_assertions) && std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some();
+        if startup_diagnostics {
+            log_startup_phase(&warming.log, start, "queued");
+        }
+        let outcome = warming
             .scoring_runtime
             .warm_up(ticket.clone(), move |started| {
                 let job = Job {
@@ -268,6 +297,7 @@ pub(in crate::service_runtime) fn prewarm(
                     ticket,
                     query: "Local ranking".into(),
                     inputs: vec!["Rank passages on this device.".into()],
+                    startup_diagnostics,
                 };
                 let context = ReadAttemptContext::new(
                     started + Duration::from_millis(GTE_COLD_MS),
@@ -276,6 +306,13 @@ pub(in crate::service_runtime) fn prewarm(
                 (job, context)
             })
             .await;
+        if startup_diagnostics {
+            let phase = outcome.map_or_else(
+                |reason| format!("refused_{reason:?}").to_ascii_lowercase(),
+                |_| "ready".into(),
+            );
+            log_startup_phase(&warming.log, start, &phase);
+        }
     });
 }
 

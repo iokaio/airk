@@ -54,8 +54,11 @@ The same-user local transport between `airk` and its clients:
   metadata); protected parents permit root/user ownership and reject foreign
   write bits, with the existing root-owned sticky-directory exception.
   Windows queries owner/DACL through `GetSecurityInfo` on READ_CONTROL
-  handles. Private objects require this user's owner and no allowed principals
-  beyond this user, SYSTEM and Administrators. Protected parents use the
+  handles. Private objects require the current user SID or the built-in
+  Administrators SID when the elevated process token names it as its default
+  owner. Allowed principals remain this user, SYSTEM and Administrators.
+  The browser secret still requires its protected single-user DACL.
+  Protected parents use the
   existing `foreign_write_grant` rule and trusted-owner set. Unknown/null ACLs,
   unsupported ACEs, wrong object types, reparse objects and aliased metadata
   refuse. These functions neither open/traverse nor pin a path, change ACLs,

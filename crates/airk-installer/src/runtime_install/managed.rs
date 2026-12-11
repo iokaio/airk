@@ -232,6 +232,20 @@ pub(super) fn verify_topology_checked(
     Ok(())
 }
 
+/// Bind container startup to the service path named by the pinned image manifest.
+pub fn require_container_entrypoint(
+    source: &Path,
+    approved: &str,
+    executable: &Path,
+) -> Result<()> {
+    let (_, inventory) = manifest_metadata(source, approved)?;
+    ensure!(
+        executable.canonicalize()? == source.join(inventory.service_path()).canonicalize()?,
+        "container host must run the approved image's own service executable"
+    );
+    Ok(())
+}
+
 /// The caller supplies trusted machine/user policy, never workspace executable settings.
 #[allow(clippy::too_many_arguments)]
 pub async fn configure(

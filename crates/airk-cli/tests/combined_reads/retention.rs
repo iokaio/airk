@@ -168,8 +168,9 @@ async fn counters(f: &Fixture) -> Result<OperationSummary> {
         .await?;
         let ControlResponse::NativeRead { result } = response else {
             anyhow::bail!(
-                "native index counters refused: {}",
-                serde_json::to_string(&response)?
+                "native index counters refused: {}; service tail: {}",
+                serde_json::to_string(&response)?,
+                crate::common::service_diagnostic_tail(&f.owner.path().join("service.log"))
             );
         };
         ensure!(

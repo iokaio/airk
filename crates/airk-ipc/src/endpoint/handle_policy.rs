@@ -125,12 +125,15 @@ fn require(file: &File, policy: Policy) -> Result<()> {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use crate::endpoint::platform::{
+        current_process_token, sid_string, token_elevation_and_owner, token_user,
+    };
     use std::{ffi::c_void, io, mem, os::windows::io::AsRawHandle};
     use windows_sys::Win32::{
         Foundation::LocalFree,
         Security::{
             ACCESS_ALLOWED_ACE,
-            Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT},
+            Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
             DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
             OWNER_SECURITY_INFORMATION, SE_DACL_PRESENT, SE_DACL_PROTECTED,
         },
@@ -146,29 +149,27 @@ mod windows {
         }
     }
 
-    fn sid_string(sid: *mut c_void) -> Result<String> {
-        let mut text = std::ptr::null_mut();
-        // SAFETY: SID belongs to a successful live OS security descriptor;
-        // writable output receives an OS allocation, freed after conversion.
-        ensure!(
-            unsafe { ConvertSidToStringSidW(sid, &mut text) } != 0,
-            "cannot inspect private owner SID"
-        );
-        let _allocation = Allocation(text.cast());
-        let mut length = 0;
-        // SAFETY: the successful conversion returns a terminated UTF-16 string.
-        unsafe {
-            while *text.add(length) != 0 {
-                length += 1;
-            }
+    const SYSTEM: &str = "S-1-5-18";
+    const ADMINISTRATORS: &str = "S-1-5-32-544";
+
+    pub(super) fn owns_private_object(
+        owner: &str,
+        user: &str,
+        read_default: impl FnOnce() -> Result<(bool, String)>,
+    ) -> Result<bool> {
+        if owner == user {
+            return Ok(true);
         }
-        Ok(String::from_utf16(unsafe {
-            std::slice::from_raw_parts(text, length)
-        })?)
+        if owner != ADMINISTRATORS {
+            return Ok(false);
+        }
+        let (elevated, default_owner) = read_default()?;
+        Ok(elevated && default_owner == ADMINISTRATORS)
     }
 
     pub(super) fn require(file: &File, policy: Policy) -> Result<()> {
-        let user = crate::endpoint::current_user()?;
+        let token = current_process_token()?;
+        let user = token_user(&token)?;
         let (mut descriptor, mut owner, mut dacl) = (
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -209,11 +210,13 @@ mod windows {
             "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
         let parent =
             matches!(policy, Policy::ProtectedParent) || fixture_ancestor || fixture_parent;
-        let privileged_owner = matches!(owner.as_str(), "S-1-5-18" | "S-1-5-32-544");
+        let privileged_owner = matches!(owner.as_str(), SYSTEM | ADMINISTRATORS);
+        let trusted_ancestor = !fixture_parent && parent && privileged_owner
+            || fixture_ancestor && owner == TRUSTED_INSTALLER;
         ensure!(
-            owner == user && !(fixture_parent && privileged_owner)
-                || !fixture_parent && parent && privileged_owner
-                || fixture_ancestor && owner == TRUSTED_INSTALLER,
+            trusted_ancestor
+                || (!(fixture_parent && owner == SYSTEM)
+                    && owns_private_object(&owner, &user, || token_elevation_and_owner(&token))?),
             "private object has a foreign owner"
         );
         // SAFETY: GetSecurityInfo returned a nonnull ACL in the live descriptor.

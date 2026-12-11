@@ -101,6 +101,38 @@ fn public_permissions(file: &File, write: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn private_owner_admits_only_the_users_sid_or_the_elevated_administrators_default() -> Result<()> {
+    const USER: &str = "S-1-5-21-1-2-3-1001";
+    const OTHER: &str = "S-1-5-21-1-2-3-1002";
+    const ADMINISTRATORS: &str = "S-1-5-32-544";
+    const SYSTEM: &str = "S-1-5-18";
+    for (owner, elevated, default_owner, accepted) in [
+        (USER, false, USER, true),
+        (USER, true, ADMINISTRATORS, true),
+        (ADMINISTRATORS, true, ADMINISTRATORS, true),
+        (ADMINISTRATORS, false, ADMINISTRATORS, false),
+        (ADMINISTRATORS, true, USER, false),
+        (OTHER, true, ADMINISTRATORS, false),
+        (OTHER, true, OTHER, false),
+        (SYSTEM, true, SYSTEM, false),
+    ] {
+        assert_eq!(
+            windows::owns_private_object(owner, USER, || Ok((elevated, default_owner.into())))?,
+            accepted,
+            "owner={owner}, elevated={elevated}, default owner={default_owner}",
+        );
+    }
+    assert!(
+        windows::owns_private_object(ADMINISTRATORS, USER, || {
+            anyhow::bail!("token default owner unavailable")
+        })
+        .is_err()
+    );
+    Ok(())
+}
+
 #[test]
 fn private_handle_policy_checks_private_objects_and_types() -> Result<()> {
     let temp = tempfile::tempdir()?;

@@ -154,7 +154,21 @@ pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
     );
 }
 
-fn diagnostic(stage: &str) {
+pub(crate) fn service_diagnostic_tail(path: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    const MAX_BYTES: u64 = 4096;
+    let read = || -> std::io::Result<String> {
+        let mut file = std::fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(MAX_BYTES)))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    read().unwrap_or_default()
+}
+
+pub(crate) fn diagnostic(stage: &str) {
     if std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some() {
         eprintln!("airk-service fixture: {stage}");
     }
@@ -170,22 +184,47 @@ pub struct Service {
     pub project: ProjectRegistration,
 }
 
+fn scorer_startup_codes(control: &Path) -> Vec<String> {
+    airk_host::service_logs::recent(control, 24)
+        .map(|page| {
+            page.records
+                .into_iter()
+                .rev()
+                .take_while(|record| {
+                    record.kind != airk_core::service_logs::LogKind::ServiceStarted
+                })
+                .filter_map(|record| record.code)
+                .filter(|code| code.starts_with("gte_startup_") || code.starts_with("gte_host_"))
+                .take(8)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Compare native views only after the embedded scorer's startup attempt settles.
 pub(crate) async fn scorer_settled(control: &Path) -> anyhow::Result<()> {
-    use airk_core::workbench_scoring::{Request, Verification};
+    use airk_core::workbench_scoring::{GTE_COLD_MS, Request, Verification};
 
     if !cfg!(feature = "local-inference") {
         return Ok(());
     }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let reply = airk_cli::service_runtime::request(
-            control,
-            Method::WorkbenchScoring {
-                request: Request::Status,
-            },
+    let started = Instant::now();
+    // A resource reconfiguration can wait for an earlier warm-up to retire.
+    // Allow two cold attempts and one cold-budget interval for observation.
+    let deadline = started + Duration::from_millis(3 * GTE_COLD_MS);
+    let mut observation = String::from("no status reply");
+    while Instant::now() < deadline {
+        let reply = tokio::time::timeout_at(
+            deadline.into(),
+            airk_cli::service_runtime::request(
+                control,
+                Method::WorkbenchScoring {
+                    request: Request::Status,
+                },
+            ),
         )
         .await;
+        let Ok(reply) = reply else { break };
         if let Ok(Response::WorkbenchScoring { scoring }) = &reply
             && (scoring.availability.is_some()
                 || !(scoring.search_enabled || scoring.screen_context_enabled)
@@ -194,18 +233,32 @@ pub(crate) async fn scorer_settled(control: &Path) -> anyhow::Result<()> {
                     Verification::Missing | Verification::IntegrityFailed
                 ))
         {
+            if std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some() {
+                diagnostic(&format!(
+                    "scorer settled after {} ms; latest startup phases {:?}",
+                    started.elapsed().as_millis(),
+                    scorer_startup_codes(control)
+                ));
+            }
             return Ok(());
         }
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "the embedded scorer did not settle after service start: {}",
-            match &reply {
-                Ok(reply) => serde_json::to_string(reply)?,
-                Err(error) => format!("{error:#}"),
-            }
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        observation = match &reply {
+            Ok(reply) => serde_json::to_string(reply)?,
+            Err(error) => format!("{error:#}"),
+        };
+        tokio::time::sleep_until(
+            deadline
+                .min(Instant::now() + Duration::from_millis(25))
+                .into(),
+        )
+        .await;
     }
+    anyhow::bail!(
+        "the embedded scorer did not settle after {} ms; latest startup phases {:?}; last status {}",
+        started.elapsed().as_millis(),
+        scorer_startup_codes(control),
+        observation.chars().take(1024).collect::<String>()
+    )
 }
 
 /// Run `future` on its own current-thread runtime on its own thread, so a
